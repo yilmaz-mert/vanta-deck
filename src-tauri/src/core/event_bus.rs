@@ -1,0 +1,119 @@
+//! In-process domain event bus.
+//!
+//! The only channel through which domain modules talk to each other: a
+//! module never imports another module; it publishes a [`DomainEvent`] and
+//! whoever cares subscribes.
+//!
+//! # Interface
+//! - [`EventBus::publish`] never blocks and never fails. With no subscribers
+//!   the event is dropped (returns `0`).
+//! - [`EventBus::subscribe`] sees only events published *after* the call.
+//! - Delivery is fan-out: every subscriber gets every event, in publish order.
+//! - A subscriber more than `capacity` events behind gets
+//!   `RecvError::Lagged(n)` once, then resumes from the oldest retained event.
+//!   Subscribers must handle `Lagged` (log and continue), not treat it as fatal.
+//! - `EventBus` is a cheap `Clone` handle; all clones share one channel.
+
+use serde::Serialize;
+use tokio::sync::broadcast::{self, error::RecvError};
+
+/// Retained-event buffer per subscriber before it starts lagging.
+pub const DEFAULT_CAPACITY: usize = 256;
+
+/// Everything that can happen across module seams. Variants are added as
+/// modules land; keep payloads small and owned (ids, not whole records).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[expect(dead_code, reason = "constructed by Faz 1 modules (library, cloud_save)")]
+pub enum DomainEvent {
+    GameLaunched { game_id: String },
+    GameExited { game_id: String, session_secs: u64 },
+    SaveSynced { game_id: String, snapshot_id: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct EventBus {
+    tx: broadcast::Sender<DomainEvent>,
+}
+
+impl EventBus {
+    pub fn new(capacity: usize) -> Self {
+        let (tx, _rx) = broadcast::channel(capacity.max(1));
+        Self { tx }
+    }
+
+    /// Publishes `event` to every current subscriber; returns how many received it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "called by Faz 1 modules (library, cloud_save)"))]
+    pub fn publish(&self, event: DomainEvent) -> usize {
+        self.tx.send(event).unwrap_or(0)
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<DomainEvent> {
+        self.tx.subscribe()
+    }
+}
+
+/// Traces every domain event at `debug` level. Runs for the app's lifetime.
+pub fn spawn_event_logger(bus: &EventBus) {
+    let mut rx = bus.subscribe();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => tracing::debug!(?event, "domain event"),
+                Err(RecvError::Lagged(skipped)) => {
+                    tracing::warn!(skipped, "event logger lagged");
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launched(id: &str) -> DomainEvent {
+        DomainEvent::GameLaunched { game_id: id.into() }
+    }
+
+    #[tokio::test]
+    async fn fans_out_to_every_subscriber_in_order() -> Result<(), RecvError> {
+        let bus = EventBus::new(8);
+        let mut a = bus.subscribe();
+        let mut b = bus.subscribe();
+
+        assert_eq!(bus.publish(launched("1")), 2);
+        assert_eq!(bus.publish(launched("2")), 2);
+
+        assert_eq!(a.recv().await?, launched("1"));
+        assert_eq!(a.recv().await?, launched("2"));
+        assert_eq!(b.recv().await?, launched("1"));
+        Ok(())
+    }
+
+    #[test]
+    fn publish_without_subscribers_is_not_an_error() {
+        let bus = EventBus::new(8);
+        assert_eq!(bus.publish(launched("1")), 0);
+    }
+
+    #[tokio::test]
+    async fn slow_subscriber_lags_then_resumes() {
+        let bus = EventBus::new(2);
+        let mut rx = bus.subscribe();
+        for i in 0..5 {
+            bus.publish(launched(&i.to_string()));
+        }
+        assert!(matches!(rx.recv().await, Err(RecvError::Lagged(3))));
+        assert!(matches!(rx.recv().await, Ok(e) if e == launched("3")));
+    }
+
+    #[test]
+    fn serializes_with_type_tag_and_camel_case() -> Result<(), serde_json::Error> {
+        let event = DomainEvent::GameExited { game_id: "g".into(), session_secs: 42 };
+        let json = serde_json::to_value(&event)?;
+        assert_eq!(json, serde_json::json!({ "type": "gameExited", "gameId": "g", "sessionSecs": 42 }));
+        Ok(())
+    }
+}

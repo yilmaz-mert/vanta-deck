@@ -1,0 +1,54 @@
+# Vanta Deck — Geliştirme Kuralları
+
+Windows-only Tauri v2 masaüstü uygulaması. Mimari, yol haritası ve tasarım tokenları: **`docs/ARCHITECTURE.md`** — her yeni modül/komut/izin ondan önce okunur ve onunla uyumlu olmalıdır; mimariyi değiştiren karar orada güncellenir.
+
+## Stack
+- **Backend:** Rust (edition 2024), Tauri **v2** (v3 alpha kullanma), `tokio`, `serde`, `thiserror`, `tracing`.
+- **Frontend:** React 19, TypeScript strict, Vite, Tailwind CSS v4, `lucide-react`, `framer-motion`, `zustand`, `cmdk`, shadcn/ui kalıbı (`cva` + `cn`).
+- **Paket yöneticisi:** yalnızca `pnpm` (npm/yarn lock dosyası oluşturma).
+
+## Komutlar
+```sh
+pnpm tauri dev                 # uygulamayı geliştirme modunda aç
+pnpm build                     # tsc -b + vite build
+pnpm typecheck                 # yalnızca TS kontrolü
+cd src-tauri && cargo check --all-targets
+cd src-tauri && cargo test
+cd src-tauri && cargo clippy --all-targets
+```
+`pnpm tauri …` doğrudan CLI değil `scripts/tauri.mjs` sarmalayıcısıdır: Windows'ta MSVC ortamı yoksa x64 C++ araç seti tam olan VS kurulumunun `vcvars64.bat`'ını yükler (bu makinede VS Community 2026'nın C++ araç seti eksik; çıplak `cargo` `LNK1104: msvcrt.lib` verir). Çıplak `cargo` komutlarını "x64 Native Tools Command Prompt" (BuildTools 2026) içinden çalıştır.
+
+Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo test` ve `cargo clippy` hatasız geçmelidir.
+
+## Klasör yapısı
+- `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`). Modüllere bağımlı olamaz.
+- `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` + iç dosyalar.
+- `src/lib/tauri.ts` — tipli IPC seam'i. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
+
+## Rust kuralları
+- `unwrap()`, `expect()`, `panic!` **yasak** (clippy `deny`). Hataları `?` ile yay. Testlerde de `Result` döndür.
+- Hatalar `thiserror` ile `core::error::AppError` varyantı olarak tanımlanır; komutlar `AppResult<T>` döner. `String` hata tipi kullanma.
+- Bir modül kardeş modülü **import etmez**; iletişim `DomainEvent` + `EventBus` üzerinden.
+- Dış bağımlılıklar (ağ, dosya sistemi, saat) modüle dışarıdan verilir; seam'i yalnızca gerçek ikinci adapter (ör. test fake'i) varsa aç.
+- Bloklayan I/O komut handler'ında yapılmaz: `async` komut + `tokio` / `spawn_blocking`.
+- Loglama `tracing` ile; `println!` yok. Log'a token, secret veya kişisel veri yazma.
+- `unsafe` yasak (`forbid`). Windows API ihtiyacı doğarsa önce kararı `docs/ARCHITECTURE.md`'ye yaz.
+
+## IPC tip güvenliği
+- `@tauri-apps/api` yalnızca `src/lib/tauri.ts` içinde import edilir. Feature'lar `ipc.*` / `appWindow.*` kullanır.
+- Yeni komut = aynı değişiklikte: Rust komutu → `lib.rs` `generate_handler!` → `tauri.ts` `Commands` tablosu + tip aynası → gerekiyorsa `capabilities/default.json` izni.
+- Rust struct'ları `#[serde(rename_all = "camelCase")]`; TS tarafı birebir aynı alanlar. `any` yasak; dış veri `unknown` olarak alınıp daraltılır.
+
+## React kuralları
+- Feature başına bir `zustand` store; bileşenler **selector** ile dar dilim okur (`useStore(s => s.x)`), tüm store'u değil.
+- Uzun listeler (kütüphane) sanallaştırılır; görseller sabit boyutlu ve `loading="lazy"`.
+- Ağır feature'lar `React.lazy` ile bölünür; `useEffect` içinde veri çekiminde iptal/yarış korunur.
+- Gereksiz `useMemo`/`useCallback` ekleme; ölçülmüş bir sorun yoksa sade kod.
+- Animasyon yalnızca `transform`/`opacity`; `MotionConfig reducedMotion="user"` kökte kalır.
+- Renk/yazı tipi için ham hex değil token utility'leri (`bg-surface`, `border-hairline`, `numeric`…). Sayısal telemetri her zaman `numeric` (JetBrains Mono + tabular-nums).
+
+## Güvenlik — pazarlık yok
+- Gizli anahtar, client secret, token **asla** koda, config'e, `.env`'e veya store JSON'una gömülmez/commit edilmez.
+- Kullanıcı kimlik bilgileri **Windows Credential Manager**'da tutulur; yalnızca Rust okur, frontend'e gönderilmez.
+- UI süreci asla Admin yetkisi istemez. Ayrıcalıklı iş = Faz 3 servis/sidecar + Named Pipe.
+- Capability'ler en az yetki: izin, onu kullanan özellikle birlikte ve gerekçesiyle eklenir. CSP gevşetmek bilinçli karardır.

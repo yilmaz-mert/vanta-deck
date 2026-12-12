@@ -1,0 +1,112 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/jetbrains-mono";
+@import "tailwindcss";
+
+/*
+ * Obsidian Bento — design tokens (source of truth: docs/ARCHITECTURE.md §Design system).
+ * Use the semantic utilities (bg-canvas, bg-surface, border-hairline, text-muted-foreground …),
+ * never raw hex values in components.
+ */
+:root {
+  /* Surfaces */
+  --canvas: #09090b;
+  --surface: #111114;
+  --elevated: #18181b;
+  --hairline: rgb(255 255 255 / 0.07);
+
+  /* Text */
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-faint: #71717a;
+
+  /* Dynamic accent — overridden at runtime (e.g. game detail ambience). */
+  --brand: #7c6cff; /* Electric Indigo */
+  --brand-alt: #4fc3d9; /* Slate Cyan */
+  --ambient: rgb(124 108 255 / 0.14);
+
+  --radius: 0.75rem;
+
+  /* shadcn/ui semantic aliases, mapped onto the tokens above. */
+  --background: var(--canvas);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--elevated);
+  --popover-foreground: var(--text);
+  --primary: var(--brand);
+  --primary-foreground: #ffffff;
+  --secondary: var(--elevated);
+  --secondary-foreground: var(--text);
+  --muted: var(--elevated);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--elevated);
+  --accent-foreground: var(--text);
+  --destructive: #ef4444;
+  --border: var(--hairline);
+  --input: var(--hairline);
+  --ring: var(--brand);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-hairline: var(--hairline);
+  --color-faint: var(--text-faint);
+  --color-brand: var(--brand);
+  --color-brand-alt: var(--brand-alt);
+  --color-ambient: var(--ambient);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --font-sans: "Geist Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-canvas font-sans text-foreground antialiased;
+    /* Desktop app, not a document: no rubber-band scroll, no accidental text selection on chrome. */
+    overflow: hidden;
+    user-select: none;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--brand) 35%, transparent);
+  }
+}
+
+/* All numeric telemetry (durations, sizes, temps, speeds) uses this. */
+@utility numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
