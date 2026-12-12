@@ -5,7 +5,7 @@ use tauri::State;
 
 use super::artwork::{ArtworkOption, SgdbGame};
 use super::model::{ArtworkKind, Game, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
-use super::scanner::ScanCandidate;
+use super::scanner::ScanReport;
 use super::service::Library;
 use crate::core::error::AppResult;
 
@@ -15,7 +15,7 @@ pub async fn list_games(library: State<'_, Library>) -> AppResult<Vec<Game>> {
 }
 
 #[tauri::command]
-pub async fn scan_folder(library: State<'_, Library>, path: String) -> AppResult<Vec<ScanCandidate>> {
+pub async fn scan_folder(library: State<'_, Library>, path: String) -> AppResult<ScanReport> {
     library.scan(path).await
 }
 

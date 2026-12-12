@@ -14,7 +14,7 @@ use super::artwork::{ArtworkOption, ArtworkStore, SgdbGame, SteamGridDb, StoredI
 use super::launcher;
 use super::model::{ArtworkKind, Game, GameDetails, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
 use super::repo::{self, SlotOutcome, SlotWrite};
-use super::scanner::{self, ScanCandidate};
+use super::scanner::{self, ScanReport};
 use super::tracker::{self, FinishedSession, Launch, Tracker};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
@@ -107,11 +107,11 @@ impl Library {
     }
 
     /// Scans `path` and remembers it as a scan root. Writes no games.
-    pub async fn scan(&self, path: String) -> AppResult<Vec<ScanCandidate>> {
+    pub async fn scan(&self, path: String) -> AppResult<ScanReport> {
         let root = PathBuf::from(path.trim());
         let known: HashSet<String> = self.db.run(|c| repo::known_exe_paths(c)).await?.into_iter().collect();
         let scan_root = root.clone();
-        let candidates = blocking(move || {
+        let report = blocking(move || {
             if !scan_root.is_absolute() || !scan_root.is_dir() {
                 return Err(AppError::NotFound("Klasör".into()));
             }
@@ -120,7 +120,7 @@ impl Library {
         .await?;
         let root_text = root.to_string_lossy().into_owned();
         self.db.run(move |c| repo::add_scan_root(c, &root_text, unix_now())).await?;
-        Ok(candidates)
+        Ok(report)
     }
 
     /// Adds the confirmed scan results; exes already in the library are skipped.

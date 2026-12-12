@@ -33,6 +33,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }        # SQLite compiled
 keyring = "4"                                                  # default `v1` → Windows Credential Manager
 reqwest = { version = "0.13", features = ["json"] }            # default TLS = rustls
 uuid = { version = "1", features = ["v4"] }
+regex = "1"                                                    # scanner title cleanup (already in the tree via tauri)
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 

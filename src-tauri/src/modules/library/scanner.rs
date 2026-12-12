@@ -1,88 +1,163 @@
 //! Finds games under a folder and guesses which `.exe` starts each one.
 //!
 //! # Interface
-//! - [`scan`] walks a root (depth- and entry-limited, symlinks/junctions
-//!   skipped) and returns one [`ScanCandidate`] per game folder, with its exe
-//!   options best-first. Nothing is written anywhere: the caller shows the
-//!   preview and imports what the user confirms.
-//! - Layout rules: if the root itself holds a plausible game exe, the root is
-//!   one game; otherwise every immediate sub-folder is one game. A Steam
-//!   library root (`…/steamapps/common`) is entered automatically.
+//! - [`scan`] walks a root and returns a [`ScanReport`]: one [`ScanCandidate`]
+//!   per *game folder* (exe options best-first) plus counters that explain an
+//!   empty result. Nothing is written anywhere: the caller shows the preview
+//!   and imports what the user confirms.
+//! - **Discovery** is top-down. A folder is a *game folder* when it holds a
+//!   playable exe directly, or inside an engine sub-folder (`bin`, `x64`,
+//!   `Binaries`, `Game`, `<Name>_Data`…; an `Engine` folder makes every child
+//!   count). Otherwise it is a *container* and its sub-folders are examined,
+//!   up to [`MAX_GAME_DEPTH`] levels below the root. A folder that holds two
+//!   or more self-named games (`Hades/Hades.exe`, `Celeste/Celeste.exe`) is a
+//!   container even if a stray exe sits in it, unless its own exe is named
+//!   after it. Drive roots and Steam libraries (`…/steamapps/common`) are
+//!   always containers; folders with no playable exe never become candidates.
+//! - Symlinks and junctions are never followed (no cycles); installer,
+//!   runtime, soundtrack, mod and system folders are skipped; the walk is
+//!   bounded by a folder budget and per-game entry budget.
 //! - Ranking ([`rank_exes`]) is pure: noise (installers, redistributables,
-//!   crash handlers, anti-cheat, updaters…) is dropped; the rest is scored by
-//!   name similarity to the folder, closeness to the folder root and size.
+//!   crash handlers, anti-cheat, updaters, servers…) is dropped; the rest is
+//!   scored by name similarity to the folder, engine hints (Unreal
+//!   `*-Win64-Shipping`, Unity `<Name>_Data`), closeness to the folder root
+//!   and size. [`clean_title`] turns release-style folder names into titles.
 
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::Serialize;
 
-/// How deep inside one game folder an exe may sit (`Game/Binaries/Win64/x.exe` = 3).
+/// How many folders below the scan root a game folder may sit
+/// (`D:\` → `SteamLibrary\steamapps\common\Hades` = 4).
+const MAX_GAME_DEPTH: usize = 5;
+/// How deep inside one game folder an exe may sit (`Game/Proj/Binaries/Win64/x.exe` = 3).
 const MAX_EXE_DEPTH: usize = 4;
+/// How deep inside an engine sub-folder a probe looks for an exe.
+const PROBE_DEPTH: usize = 3;
 /// Directory entries visited per game folder before giving up on it.
 const MAX_ENTRIES_PER_GAME: usize = 4_000;
+/// Directory entries a single probe may visit.
+const MAX_ENTRIES_PER_PROBE: usize = 1_500;
+/// Folders listed during discovery before the scan stops early.
+const MAX_FOLDERS: usize = 20_000;
 /// Exe options offered per game in the preview dropdown.
 const MAX_OPTIONS: usize = 8;
+/// A name score at or above this means "this exe is named after the folder".
+const SELF_NAMED: i32 = 35;
 
-/// Folder names never descended into: they only hold installers and runtimes.
+/// Folder names never descended into: installers, runtimes, extras, user
+/// data and Windows system folders. Compared lower-cased.
 const SKIPPED_DIRS: &[&str] = &[
     "_commonredist",
     "commonredist",
     "redist",
+    "_redist",
     "redistributable",
     "redistributables",
-    "_redist",
     "directx",
-    "vcredist",
     "dotnet",
+    "dotnetcore",
+    "vcredist",
     "prereq",
     "prerequisites",
     "__installer",
     "installer",
     "installers",
     "support",
+    "bonus",
+    "extras",
+    "soundtrack",
+    "ost",
+    "artbook",
+    "wallpapers",
+    "saves",
+    "mods",
+    "tools",
+    "sdk",
     "easyanticheat",
     "battleye",
     "crashpad",
-    "crashreportclient",
     "$recycle.bin",
     "system volume information",
+];
+
+/// Windows system folders, skipped only directly under a drive root (a game
+/// may ship its build in `MyGame\Windows\`).
+const SYSTEM_DIRS: &[&str] =
+    &["windows", "windowsapps", "wpsystem", "programdata", "perflogs", "recovery", "$windows.~bt", "$windows.~ws", "msocache", "config.msi"];
+
+/// Folder-name prefixes never descended into.
+const SKIPPED_DIR_PREFIXES: &[&str] = &["crashreport", "."];
+
+/// Engine/binary sub-folders: an exe inside one makes the *parent* the game folder.
+const ENGINE_DIRS: &[&str] = &[
+    "binaries", "engine", "bin", "bin32", "bin64", "x64", "x86", "win32", "win64", "game", "data", "live", "retail",
+    "release",
 ];
 
 /// File-stem prefixes of executables that are never the game.
 const NOISE_PREFIXES: &[&str] = &[
     "unins",
     "setup",
+    "install",
     "vcredist",
     "vc_redist",
     "dxsetup",
     "dxwebsetup",
+    "dotnet",
+    "ndp",
+    "crash",
+    "createdump",
+    "unitycrashhandler",
     "ueprereq",
+    "unrealcefsubprocess",
+    "cef",
+    "launcher_update",
+    "updater",
+    "report",
+    "config",
+    "benchmark",
+    "server",
+    "dedicated",
+    "helper",
+    "7z",
+    "rar",
+    "quicksfv",
+    "verify",
     "easyanticheat",
     "battleye",
     "beservice",
-    "dotnet",
-    "ndp",
     "oalinst",
     "physx",
-    "install",
     "touchup",
     "cleanup",
 ];
 
 /// Substrings of file stems that mark tooling rather than the game.
 const NOISE_PARTS: &[&str] = &[
-    "crash",
+    "crashhandler",
+    "crashreport",
+    "crashpad",
+    "crash_report",
+    "crashsender",
+    "unrar",
+    "winrar",
     "redist",
     "helper",
     "updater",
     "uninstall",
-    "unitycrashhandler",
-    "cefprocess",
-    "webhelper",
+    "installer",
     "errorreporter",
     "bugreport",
+    "webhelper",
+    "cefprocess",
+    "subprocess",
+    "handler",
+    "runtime",
     "quicksfv",
 ];
 
@@ -90,7 +165,7 @@ const NOISE_PARTS: &[&str] = &[
 #[serde(rename_all = "camelCase")]
 pub struct ExeOption {
     pub path: String,
-    /// Path relative to the game folder, for display.
+    /// Path relative to the game folder, for display (`bin\x64\Game.exe`).
     pub relative: String,
     pub size_bytes: u64,
     pub score: i32,
@@ -103,8 +178,33 @@ pub struct ScanCandidate {
     pub install_dir: String,
     /// Best first; never empty.
     pub exe_options: Vec<ExeOption>,
-    /// The best exe is already in the library.
+    /// One of the exe options is already in the library.
     pub already_added: bool,
+}
+
+/// What one scan found, and enough counters to explain an empty result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    /// Sorted by title.
+    pub candidates: Vec<ScanCandidate>,
+    /// Folders examined while looking for games.
+    pub folders_checked: usize,
+    /// Executables dropped as installers, crash handlers, runtimes…
+    pub exes_ignored: usize,
+    /// The folder budget ran out before the whole tree was seen.
+    pub limit_reached: bool,
+}
+
+/// Engine evidence attached to an exe; worth extra score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EngineHint {
+    #[default]
+    None,
+    /// Unity player: `<Name>.exe` next to a `<Name>_Data` folder.
+    UnityPlayer,
+    /// Unreal packaged game: `<Project>-Win64-Shipping.exe` (or `-WinGDK-`).
+    UnrealShipping,
 }
 
 /// One executable found inside a game folder.
@@ -114,13 +214,31 @@ pub struct ExeFile {
     /// Folders between the game folder and the exe (0 = directly inside).
     pub depth: usize,
     pub size: u64,
+    pub engine: EngineHint,
 }
 
-/// `true` when the exe is an installer, runtime, crash handler, anti-cheat
-/// or updater — never offered as the game.
+// ── Pure helpers ─────────────────────────────────────────────────────────
+
+/// `true` when the exe is an installer, runtime, crash handler, anti-cheat,
+/// updater or server — never offered as the game.
 pub fn is_noise(file_stem: &str) -> bool {
     let stem = file_stem.to_lowercase();
     NOISE_PREFIXES.iter().any(|p| stem.starts_with(p)) || NOISE_PARTS.iter().any(|p| stem.contains(p))
+}
+
+fn is_skipped_dir(name: &str) -> bool {
+    let name = name.to_lowercase();
+    SKIPPED_DIRS.contains(&name.as_str()) || SKIPPED_DIR_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+fn is_engine_dir(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ENGINE_DIRS.contains(&name.as_str()) || (name.len() > "_data".len() && name.ends_with("_data"))
+}
+
+fn is_unreal_shipping(stem: &str) -> bool {
+    let stem = stem.to_lowercase();
+    stem.ends_with("-win64-shipping") || stem.ends_with("-wingdk-shipping")
 }
 
 /// Lower-case alphanumerics only: `"Hollow_Knight-v1.5"` → `"hollowknightv15"`.
@@ -156,6 +274,11 @@ fn words(s: &str) -> Vec<String> {
 
 /// 0–60: how strongly the exe name points at the game folder's name.
 fn name_score(exe_stem: &str, folder: &str) -> i32 {
+    let lower = exe_stem.to_lowercase();
+    let exe_stem = ["-win64-shipping", "-wingdk-shipping"]
+        .iter()
+        .find(|suffix| lower.ends_with(*suffix))
+        .map_or(exe_stem, |suffix| &exe_stem[..exe_stem.len() - suffix.len()]);
     let (exe, dir) = (compact(exe_stem), compact(folder));
     if exe.is_empty() || dir.is_empty() {
         return 0;
@@ -200,6 +323,14 @@ fn size_score(size: u64, largest: u64) -> i32 {
     ((size as f64 / largest as f64) * 20.0).round() as i32
 }
 
+/// 0 or 20: engine layouts identify the real game binary.
+fn engine_score(engine: EngineHint) -> i32 {
+    match engine {
+        EngineHint::None => 0,
+        EngineHint::UnityPlayer | EngineHint::UnrealShipping => 20,
+    }
+}
+
 /// Drops noise and orders the rest best-first. Ties keep the shallower,
 /// then the larger exe, then path order — deterministic.
 pub fn rank_exes(files: Vec<ExeFile>, folder_name: &str) -> Vec<(ExeFile, i32)> {
@@ -208,7 +339,10 @@ pub fn rank_exes(files: Vec<ExeFile>, folder_name: &str) -> Vec<(ExeFile, i32)> 
     let mut ranked: Vec<(ExeFile, i32)> = files
         .into_iter()
         .map(|f| {
-            let score = name_score(&stem_of(&f.path), folder_name) + depth_score(f.depth) + size_score(f.size, largest);
+            let score = name_score(&stem_of(&f.path), folder_name)
+                + depth_score(f.depth)
+                + size_score(f.size, largest)
+                + engine_score(f.engine);
             (f, score)
         })
         .collect();
@@ -222,104 +356,314 @@ fn stem_of(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Display title from a folder name: separators become spaces.
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Display title from a folder name: separators become spaces. Used for
+/// exe stems, where no release tags are expected.
 pub fn title_from_folder(name: &str) -> String {
     let spaced: String = name.chars().map(|c| if c == '_' || c == '.' { ' ' } else { c }).collect();
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Bracketed groups: `[v1.2]`, `(2024)`, `{GOG}`.
+static BRACKETS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}").ok());
+/// Version, build and release tags outside brackets.
+static RELEASE_TAGS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:",
+        r"v\d+(?:[._]\d+)*[a-z]?",                // v1.0.4, v2_1
+        r"|\d+(?:\.\d+){1,3}",                    // 1.0.4 (a lone number like 2077 stays)
+        r"|build[\s._-]*\d+",                     // Build 12345
+        r"|gog|portable|win64|win32|x64|x86|repack|steamrip|multi\d*|drm[\s._-]?free",
+        r")\b",
+    ))
+    .ok()
+});
+
+/// Title from a release-style folder name: bracketed groups and version /
+/// build / store / platform tags go; dots and underscores become spaces
+/// (dots only when the name has no spaces, so `Mr. Prepper` keeps its dot);
+/// a spaceless CamelCase name is split when every word has ≥ 3 letters
+/// (`OxygenNotIncluded` → `Oxygen Not Included`, `AoE2DE` stays).
+pub fn clean_title(name: &str) -> String {
+    let mut text = name.replace('_', " ");
+    if let Some(re) = BRACKETS.as_ref() {
+        text = re.replace_all(&text, " ").into_owned();
+    }
+    if let Some(re) = RELEASE_TAGS.as_ref() {
+        text = re.replace_all(&text, " ").into_owned();
+    }
+    let has_space = name.trim().contains(' ');
+    let text: String = text.chars().map(|c| if c == '_' || (c == '.' && !has_space) { ' ' } else { c }).collect();
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| matches!(c, '-' | '–' | ':' | '+')))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut title = words.join(" ");
+    if !title.contains(' ') {
+        title = split_camel(&title);
+    }
+    if title.is_empty() { title_from_folder(name) } else { title }
+}
+
+fn split_camel(word: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut prev_lower = false;
+    for c in word.chars() {
+        if c.is_uppercase() && prev_lower {
+            parts.push(String::new());
+        }
+        if parts.is_empty() {
+            parts.push(String::new());
+        }
+        if let Some(last) = parts.last_mut() {
+            last.push(c);
+        }
+        prev_lower = c.is_lowercase();
+    }
+    let all_words = parts.len() >= 2 && parts.iter().all(|p| p.chars().count() >= 3 && p.chars().all(char::is_alphabetic));
+    if all_words { parts.join(" ") } else { word.to_owned() }
 }
 
 fn is_exe(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
 }
 
-fn is_skipped_dir(name: &str) -> bool {
-    let name = name.to_lowercase();
-    SKIPPED_DIRS.contains(&name.as_str())
+// ── File-system walk ─────────────────────────────────────────────────────
+
+/// One folder's direct contents. Symlinks/junctions are dropped
+/// (`DirEntry::file_type` does not follow links), skipped folders too.
+struct Listing {
+    exes: Vec<(PathBuf, u64)>,
+    dirs: Vec<PathBuf>,
 }
 
-/// Breadth-first exe search under one game folder, within the depth and
-/// entry budgets. Unreadable folders are skipped, not fatal.
-fn collect_exes(game_dir: &Path) -> Vec<ExeFile> {
-    let mut found = Vec::new();
-    let mut queue = VecDeque::from([(game_dir.to_path_buf(), 0usize)]);
-    let mut visited = 0usize;
-    while let Some((dir, depth)) = queue.pop_front() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            visited += 1;
-            if visited > MAX_ENTRIES_PER_GAME {
-                return found;
+fn list(dir: &Path) -> Option<Listing> {
+    let entries = fs::read_dir(dir).ok()?;
+    let mut listing = Listing { exes: Vec::new(), dirs: Vec::new() };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else { continue };
+        let path = entry.path();
+        if file_type.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let system = is_drive_root(dir) && SYSTEM_DIRS.contains(&name.as_str());
+            if !system && !is_skipped_dir(&name) {
+                listing.dirs.push(path);
             }
-            // `file_type` does not follow links: symlinks and junctions are skipped.
-            let Ok(file_type) = entry.file_type() else { continue };
-            let path = entry.path();
-            if file_type.is_dir() {
-                if depth < MAX_EXE_DEPTH && !is_skipped_dir(&entry.file_name().to_string_lossy()) {
-                    queue.push_back((path, depth + 1));
-                }
-            } else if file_type.is_file() && is_exe(&path) {
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                found.push(ExeFile { path, depth, size });
-            }
+        } else if file_type.is_file() && is_exe(&path) {
+            listing.exes.push((path, entry.metadata().map(|m| m.len()).unwrap_or(0)));
         }
     }
-    found
+    listing.dirs.sort();
+    listing.exes.sort();
+    Some(listing)
 }
 
-/// Root-level exes only (no descent): used to decide whether the root is itself one game.
-fn root_has_game_exe(root: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(root) else { return false };
-    entries.flatten().any(|e| {
-        let path = e.path();
-        e.file_type().is_ok_and(|t| t.is_file()) && is_exe(&path) && !is_noise(&stem_of(&path))
-    })
+/// A drive root (`D:\`) or anything without a final name.
+fn is_drive_root(dir: &Path) -> bool {
+    dir.parent().is_none() || dir.file_name().is_none()
 }
 
-fn candidate_for(game_dir: &Path, known: &HashSet<String>) -> Option<ScanCandidate> {
-    let folder_name = game_dir.file_name()?.to_string_lossy().into_owned();
-    let ranked = rank_exes(collect_exes(game_dir), &folder_name);
-    if ranked.is_empty() {
-        return None;
+/// The `steamapps/common` folder when `dir` is a Steam library root, its
+/// `steamapps` folder, or `common` itself.
+fn steam_common(dir: &Path) -> Option<PathBuf> {
+    let is_steamapps = |p: &Path| name_of(p).eq_ignore_ascii_case("steamapps");
+    if name_of(dir).eq_ignore_ascii_case("common") && dir.parent().is_some_and(is_steamapps) {
+        return Some(dir.to_path_buf());
     }
-    let exe_options: Vec<ExeOption> = ranked
-        .into_iter()
-        .take(MAX_OPTIONS)
-        .map(|(file, score)| ExeOption {
-            relative: file.path.strip_prefix(game_dir).unwrap_or(&file.path).to_string_lossy().into_owned(),
-            path: file.path.to_string_lossy().into_owned(),
-            size_bytes: file.size,
-            score,
+    let common = if is_steamapps(dir) { dir.join("common") } else { dir.join("steamapps").join("common") };
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+    (real_dir(&common) && common.parent().is_some_and(real_dir)).then_some(common)
+}
+
+struct Walk<'a> {
+    known: &'a HashSet<String>,
+    folders: usize,
+    noise: HashSet<PathBuf>,
+    limit_reached: bool,
+    found: Vec<ScanCandidate>,
+}
+
+impl Walk<'_> {
+    fn note_noise(&mut self, path: &Path) -> bool {
+        let noise = is_noise(&stem_of(path));
+        if noise {
+            self.noise.insert(path.to_path_buf());
+        }
+        noise
+    }
+
+    /// Breadth-first exe search under `dir`, within `max_depth` and
+    /// `budget` entries. `stop_at_first` returns after one playable exe.
+    fn exes_under(&mut self, dir: &Path, max_depth: usize, budget: usize, stop_at_first: bool) -> Vec<ExeFile> {
+        let mut found = Vec::new();
+        let mut queue = VecDeque::from([(dir.to_path_buf(), 0usize)]);
+        let mut visited = 0usize;
+        while let Some((current, depth)) = queue.pop_front() {
+            let Some(listing) = list(&current) else { continue };
+            visited += listing.exes.len() + listing.dirs.len();
+            for (path, size) in listing.exes {
+                if self.note_noise(&path) {
+                    continue;
+                }
+                let stem = stem_of(&path);
+                let engine = if is_unreal_shipping(&stem) {
+                    EngineHint::UnrealShipping
+                } else if current.join(format!("{stem}_Data")).is_dir() {
+                    EngineHint::UnityPlayer
+                } else {
+                    EngineHint::None
+                };
+                found.push(ExeFile { path, depth, size, engine });
+                if stop_at_first {
+                    return found;
+                }
+            }
+            if visited > budget {
+                break;
+            }
+            if depth < max_depth {
+                queue.extend(listing.dirs.into_iter().map(|d| (d, depth + 1)));
+            }
+        }
+        found
+    }
+
+    /// Exes that make `dir` a game folder: direct ones, or ones inside its
+    /// engine sub-folders (every sub-folder, when an `Engine` folder exists).
+    fn has_game_exe(&mut self, listing: &Listing) -> bool {
+        let mut direct = false;
+        for (path, _) in &listing.exes {
+            direct |= !self.note_noise(path);
+        }
+        if direct {
+            return true;
+        }
+        let unreal = listing.dirs.iter().any(|d| name_of(d).eq_ignore_ascii_case("engine"));
+        listing
+            .dirs
+            .iter()
+            .filter(|d| unreal || is_engine_dir(&name_of(d)))
+            .any(|d| !self.exes_under(d, PROBE_DEPTH, MAX_ENTRIES_PER_PROBE, true).is_empty())
+    }
+
+    /// `true` when `dir` is a game folder whose own exe is named after it —
+    /// strong evidence of an independent game (`Hades/Hades.exe`).
+    fn is_self_named_game(&mut self, dir: &Path) -> bool {
+        let Some(listing) = list(dir) else { return false };
+        if !self.has_game_exe(&listing) {
+            return false;
+        }
+        let folder = name_of(dir);
+        self.exes_under(dir, 2, MAX_ENTRIES_PER_PROBE, false)
+            .iter()
+            .any(|f| name_score(&stem_of(&f.path), &folder) >= SELF_NAMED)
+    }
+
+    /// A folder that looks like a game but really holds games: two or more
+    /// game-like sub-folders, or — when only a stray direct exe made it look
+    /// like a game — one self-named game below it. Never when its own exe is
+    /// named after it or it is an Unreal root (`Engine` sub-folder).
+    fn holds_several_games(&mut self, dir: &Path, listing: &Listing) -> bool {
+        let folder = name_of(dir);
+        if listing.exes.iter().any(|(p, _)| !is_noise(&stem_of(p)) && name_score(&stem_of(p), &folder) >= SELF_NAMED) {
+            return false;
+        }
+        if listing.dirs.iter().any(|d| name_of(d).eq_ignore_ascii_case("engine")) {
+            return false;
+        }
+        let engine_evidence = listing.dirs.iter().any(|d| is_engine_dir(&name_of(d)));
+        let (mut games, mut self_named) = (0, 0);
+        for child in listing.dirs.iter().filter(|d| !is_engine_dir(&name_of(d))) {
+            let Some(child_listing) = list(child) else { continue };
+            if !self.has_game_exe(&child_listing) {
+                continue;
+            }
+            games += 1;
+            if self.is_self_named_game(child) {
+                self_named += 1;
+            }
+            if games >= 2 || (!engine_evidence && self_named >= 1) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn discover(&mut self, dir: &Path, depth: usize, container: bool) {
+        if self.folders >= MAX_FOLDERS {
+            self.limit_reached = true;
+            return;
+        }
+        self.folders += 1;
+        let mut container = container || is_drive_root(dir);
+        match steam_common(dir) {
+            Some(common) if common != dir => {
+                let hops = common.components().count().saturating_sub(dir.components().count());
+                self.discover(&common, depth + hops, true);
+                return;
+            }
+            Some(_) => container = true,
+            None => {}
+        }
+        let Some(listing) = list(dir) else { return };
+        if !container && self.has_game_exe(&listing) && !self.holds_several_games(dir, &listing) {
+            if let Some(candidate) = self.candidate_for(dir) {
+                self.found.push(candidate);
+            }
+            return;
+        }
+        if depth >= MAX_GAME_DEPTH {
+            return;
+        }
+        for child in &listing.dirs {
+            self.discover(child, depth + 1, false);
+        }
+    }
+
+    fn candidate_for(&mut self, game_dir: &Path) -> Option<ScanCandidate> {
+        let folder_name = name_of(game_dir);
+        let exes = self.exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
+        let ranked = rank_exes(exes, &folder_name);
+        if ranked.is_empty() {
+            return None;
+        }
+        let already_added = ranked.iter().any(|(f, _)| self.known.contains(&f.path.to_string_lossy().to_lowercase()));
+        let exe_options: Vec<ExeOption> = ranked
+            .into_iter()
+            .take(MAX_OPTIONS)
+            .map(|(file, score)| ExeOption {
+                relative: file.path.strip_prefix(game_dir).unwrap_or(&file.path).to_string_lossy().into_owned(),
+                path: file.path.to_string_lossy().into_owned(),
+                size_bytes: file.size,
+                score,
+            })
+            .collect();
+        Some(ScanCandidate {
+            title: clean_title(&folder_name),
+            install_dir: game_dir.to_string_lossy().into_owned(),
+            exe_options,
+            already_added,
         })
-        .collect();
-    let already_added = exe_options.first().is_some_and(|o| known.contains(&o.path.to_lowercase()));
-    Some(ScanCandidate {
-        title: title_from_folder(&folder_name),
-        install_dir: game_dir.to_string_lossy().into_owned(),
-        exe_options,
-        already_added,
-    })
+    }
 }
 
 /// Scans `root` for games. `known_exes` are lower-cased exe paths already in
 /// the library; matching candidates are flagged, not hidden. Blocking.
-pub fn scan(root: &Path, known_exes: &HashSet<String>) -> Vec<ScanCandidate> {
-    let steam_common = root.join("steamapps").join("common");
-    let root = if steam_common.is_dir() { steam_common.as_path() } else { root };
-
-    if root_has_game_exe(root) {
-        return candidate_for(root, known_exes).into_iter().collect();
+pub fn scan(root: &Path, known_exes: &HashSet<String>) -> ScanReport {
+    let mut walk = Walk { known: known_exes, folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+    walk.discover(root, 0, false);
+    let mut candidates = walk.found;
+    candidates.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.install_dir.cmp(&b.install_dir)));
+    ScanReport {
+        candidates,
+        folders_checked: walk.folders,
+        exes_ignored: walk.noise.len(),
+        limit_reached: walk.limit_reached,
     }
-    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
-    let mut dirs: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| !is_skipped_dir(&e.file_name().to_string_lossy()))
-        .map(|e| e.path())
-        .collect();
-    dirs.sort();
-    let mut candidates: Vec<ScanCandidate> = dirs.iter().filter_map(|d| candidate_for(d, known_exes)).collect();
-    candidates.sort_by_key(|c| c.title.to_lowercase());
-    candidates
 }
 
 #[cfg(test)]
@@ -327,7 +671,7 @@ mod tests {
     use super::*;
 
     fn exe(path: &str, depth: usize, size: u64) -> ExeFile {
-        ExeFile { path: PathBuf::from(path), depth, size }
+        ExeFile { path: PathBuf::from(path), depth, size, engine: EngineHint::None }
     }
 
     fn best(files: Vec<ExeFile>, folder: &str) -> Option<String> {
@@ -339,22 +683,40 @@ mod tests {
         for stem in [
             "unins000",
             "Setup",
+            "install_game",
             "vcredist_x64",
             "VC_redist.x64",
             "DXSETUP",
+            "dotNetFx40_Full",
             "UnityCrashHandler64",
             "CrashReportClient",
+            "crs-handler",
+            "createdump",
             "UEPrereqSetup_x64",
+            "UnrealCEFSubProcess",
+            "CefSharp.BrowserSubprocess",
+            "launcher_update",
+            "Updater",
+            "ReportTool",
+            "ConfigTool",
+            "Benchmark",
+            "ServerLauncher",
+            "DedicatedServer",
+            "7zFM",
+            "UnRAR",
+            "rar",
+            "QuickSFV",
+            "verify_integrity",
             "EasyAntiCheat_EOS_Setup",
             "BattlEye_Launcher_Helper",
-            "dotnetfx35",
-            "notification_helper",
-            "GameUpdater",
+            "RainbowSixHelper",
+            "launcher-installer-windows_2024.14",
+            "windowsdesktop-runtime-6.0.11-win-x64",
             "steamwebhelper",
         ] {
             assert!(is_noise(stem), "{stem} should be noise");
         }
-        for stem in ["Hades", "eldenring", "Cyberpunk2077", "HollowKnight", "Launcher", "BattleBrothers"] {
+        for stem in ["Hades", "eldenring", "Cyberpunk2077", "HollowKnight", "Launcher", "BattleBrothers", "PalServer"] {
             assert!(!is_noise(stem), "{stem} should not be noise");
         }
     }
@@ -399,15 +761,25 @@ mod tests {
     }
 
     #[test]
-    fn unreal_shipping_binary_is_preferred_over_unrelated_tools() {
+    fn unreal_shipping_binary_beats_the_bootstrap_and_drops_tools() {
+        let mut shipping = exe("Stray\\Hk_project\\Binaries\\Win64\\Stray-Win64-Shipping.exe", 3, 90_000_000);
+        shipping.engine = EngineHint::UnrealShipping;
         let files = vec![
             exe("Stray\\Stray.exe", 0, 300_000),
-            exe("Stray\\Hk_project\\Binaries\\Win64\\Stray-Win64-Shipping.exe", 3, 90_000_000),
+            shipping,
             exe("Stray\\Engine\\Binaries\\Win64\\CrashReportClient.exe", 3, 20_000_000),
         ];
-        let ranked = rank_exes(files, "Stray");
-        let stems: Vec<String> = ranked.iter().map(|(f, _)| stem_of(&f.path)).collect();
-        assert_eq!(stems, ["Stray", "Stray-Win64-Shipping"]);
+        let stems: Vec<String> = rank_exes(files, "Stray").iter().map(|(f, _)| stem_of(&f.path)).collect();
+        assert_eq!(stems, ["Stray-Win64-Shipping", "Stray"]);
+    }
+
+    #[test]
+    fn unity_player_beats_a_bigger_unrelated_exe() {
+        // Without the hint the bigger launcher would win on size.
+        let mut player = exe("PEAK\\PEAK.exe", 0, 60_000_000);
+        player.engine = EngineHint::UnityPlayer;
+        let files = vec![exe("X\\Launcher.exe", 0, 80_000_000), player];
+        assert_eq!(best(files, "Unrelated").as_deref(), Some("PEAK"));
     }
 
     #[test]
@@ -417,10 +789,27 @@ mod tests {
     }
 
     #[test]
-    fn titles_come_from_folder_names() {
-        assert_eq!(title_from_folder("Hollow_Knight"), "Hollow Knight");
-        assert_eq!(title_from_folder("  Disco.Elysium "), "Disco Elysium");
-        assert_eq!(title_from_folder("ELDEN RING"), "ELDEN RING");
+    fn titles_lose_release_tags_and_separators() {
+        for (folder, title) in [
+            ("Hollow_Knight", "Hollow Knight"),
+            ("  Disco.Elysium ", "Disco Elysium"),
+            ("ELDEN RING", "ELDEN RING"),
+            ("Cyberpunk 2077 [v2.1] (2020)", "Cyberpunk 2077"),
+            ("Hades v1.38290 GOG", "Hades"),
+            ("Disco.Elysium.v1.2-GOG", "Disco Elysium"),
+            ("Stardew Valley Build 12345 Portable x64", "Stardew Valley"),
+            ("Celeste 1.4.0.0 Win64", "Celeste"),
+            ("OxygenNotIncluded", "Oxygen Not Included"),
+            ("AoE2DE", "AoE2DE"),
+            ("Half-Life 2", "Half-Life 2"),
+            ("Mr. Prepper", "Mr. Prepper"),
+            ("Cities_Skylines", "Cities Skylines"),
+            ("Tom Clancy's Rainbow Six Siege", "Tom Clancy's Rainbow Six Siege"),
+            ("Hollow_Knight_v1.5", "Hollow Knight"),
+            ("Stardew_Valley_GOG", "Stardew Valley"),
+        ] {
+            assert_eq!(clean_title(folder), title, "{folder}");
+        }
     }
 
     #[test]
@@ -433,17 +822,34 @@ mod tests {
     struct TempTree(PathBuf);
 
     impl TempTree {
-        fn new(files: &[(&str, usize)]) -> std::io::Result<Self> {
+        /// Paths ending in `/` are created as empty folders.
+        fn new(entries: &[(&str, usize)]) -> std::io::Result<Self> {
             let root = std::env::temp_dir().join(format!("vanta-scan-{}", uuid::Uuid::new_v4()));
-            for (rel, size) in files {
+            fs::create_dir_all(&root)?;
+            for (rel, size) in entries {
                 let path = root.join(rel);
+                if rel.ends_with('/') {
+                    fs::create_dir_all(&path)?;
+                    continue;
+                }
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)?;
                 }
                 fs::write(&path, vec![0u8; *size])?;
             }
-            fs::create_dir_all(&root)?;
             Ok(Self(root))
+        }
+
+        fn scan(&self, known: &HashSet<String>) -> ScanReport {
+            scan(&self.0, known)
+        }
+
+        fn scan_sub(&self, rel: &str) -> ScanReport {
+            scan(&self.0.join(rel), &HashSet::new())
+        }
+
+        fn known(&self, rels: &[&str]) -> HashSet<String> {
+            rels.iter().map(|r| self.0.join(r.replace('/', "\\")).to_string_lossy().to_lowercase()).collect()
         }
     }
 
@@ -453,41 +859,259 @@ mod tests {
         }
     }
 
+    /// `(title, install dir relative to the tree, best exe relative to the game)`.
+    fn summary(tree: &TempTree, report: &ScanReport) -> Vec<(String, String, String)> {
+        report
+            .candidates
+            .iter()
+            .map(|c| {
+                let dir = Path::new(&c.install_dir).strip_prefix(&tree.0).map(|p| p.to_string_lossy().replace('\\', "/"));
+                let exe = c.exe_options.first().map(|o| o.relative.replace('\\', "/")).unwrap_or_default();
+                (c.title.clone(), dir.unwrap_or_default(), exe)
+            })
+            .collect()
+    }
+
+    fn row(title: &str, dir: &str, exe: &str) -> (String, String, String) {
+        (title.to_owned(), dir.to_owned(), exe.to_owned())
+    }
+
     #[test]
-    fn scan_treats_each_subfolder_as_a_game() -> std::io::Result<()> {
+    fn an_empty_folder_yields_nothing_and_says_how_much_it_looked_at() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("Docs/readme.txt", 4), ("Empty/", 0)])?;
+        let report = tree.scan(&HashSet::new());
+        assert!(report.candidates.is_empty());
+        assert_eq!(report.folders_checked, 3);
+        assert!(!report.limit_reached);
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_root_lists_each_game_not_itself() -> std::io::Result<()> {
         let tree = TempTree::new(&[
             ("Hades/Hades.exe", 64),
             ("Hades/_CommonRedist/vcredist.exe", 128),
             ("Celeste/Celeste.exe", 32),
             ("Celeste/unins000.exe", 512),
-            ("Empty/readme.txt", 4),
-            ("Deep/a/b/c/d/e/too_deep.exe", 8),
+            ("Stub Without Exe/appmanifest.txt", 4),
         ])?;
-        let known: HashSet<String> =
-            [tree.0.join("Celeste").join("Celeste.exe").to_string_lossy().to_lowercase()].into_iter().collect();
-        let found = scan(&tree.0, &known);
-        let summary: Vec<(&str, usize, bool)> =
-            found.iter().map(|c| (c.title.as_str(), c.exe_options.len(), c.already_added)).collect();
-        assert_eq!(summary, [("Celeste", 1, true), ("Hades", 1, false)]);
+        let report = tree.scan(&HashSet::new());
+        assert_eq!(
+            summary(&tree, &report),
+            [row("Celeste", "Celeste", "Celeste.exe"), row("Hades", "Hades", "Hades.exe")]
+        );
+        assert_eq!(report.exes_ignored, 1, "unins000 counted; _CommonRedist never entered");
         Ok(())
     }
 
     #[test]
-    fn scan_of_a_single_game_folder_returns_that_game() -> std::io::Result<()> {
-        // The temp folder's random name matches neither exe, so depth decides.
-        let tree = TempTree::new(&[("Game.exe", 48), ("Binaries/Win64/Game-Win64-Shipping.exe", 64)])?;
-        let found = scan(&tree.0, &HashSet::new());
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].exe_options.len(), 2);
-        assert_eq!(found[0].exe_options[0].relative, "Game.exe");
+    fn a_stray_tool_in_the_library_root_does_not_turn_it_into_one_game() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("tool.exe", 900), ("Hades/Hades.exe", 64), ("Celeste/Celeste.exe", 32)])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Celeste", "Hades"]);
         Ok(())
     }
 
     #[test]
-    fn scan_enters_a_steam_library_automatically() -> std::io::Result<()> {
-        let tree = TempTree::new(&[("steamapps/common/Hades/Hades.exe", 16)])?;
-        let found = scan(&tree.0, &HashSet::new());
-        assert_eq!(found.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Hades"]);
+    fn a_single_game_folder_is_one_game_even_with_exes_only_in_engine_folders() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Cyberpunk 2077/bin/x64/Cyberpunk2077.exe", 900),
+            ("Cyberpunk 2077/bin/x64/REDprelauncher.exe", 100),
+            ("Cyberpunk 2077/archive/pc/content/basegame.archive", 10),
+            ("Cyberpunk 2077/tools/redmod/bin/redMod.exe", 300),
+        ])?;
+        let report = tree.scan_sub("Cyberpunk 2077");
+        assert_eq!(summary(&tree, &report), [row("Cyberpunk 2077", "Cyberpunk 2077", "bin/x64/Cyberpunk2077.exe")]);
+        assert_eq!(report.candidates[0].exe_options.len(), 2, "tools/ is never offered");
+        Ok(())
+    }
+
+    #[test]
+    fn category_folders_are_entered_to_find_the_real_games() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("RPG/The Witcher 3/bin/x64/witcher3.exe", 900),
+            ("RPG/Baldurs Gate 3/bin/bg3.exe", 800),
+            ("RPG/Baldurs Gate 3/Launcher/LariLauncher.exe", 100),
+            ("RPG/Baldurs Gate 3/DotNetCore/windowsdesktop-runtime-6.0.11-win-x64.exe", 500),
+            ("Indie/Hades/x64/Hades.exe", 64),
+            ("Indie/Pixel/Games/Celeste/Celeste.exe", 32),
+        ])?;
+        assert_eq!(
+            summary(&tree, &tree.scan(&HashSet::new())),
+            [
+                row("Baldurs Gate 3", "RPG/Baldurs Gate 3", "bin/bg3.exe"),
+                row("Celeste", "Indie/Pixel/Games/Celeste", "Celeste.exe"),
+                row("Hades", "Indie/Hades", "x64/Hades.exe"),
+                row("The Witcher 3", "RPG/The Witcher 3", "bin/x64/witcher3.exe"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn publisher_folders_are_containers_and_wrapper_folders_belong_to_their_game() -> std::io::Result<()> {
+        // Mirrors a real `Riot Games` install.
+        let tree = TempTree::new(&[
+            ("Riot Games/League of Legends/LeagueClient.exe", 400),
+            ("Riot Games/League of Legends/LeagueCrashHandler64.exe", 100),
+            ("Riot Games/League of Legends/Game/League of Legends.exe", 900),
+            ("Riot Games/Riot Client/RiotClientServices.exe", 300),
+            ("Riot Games/Teamfight Tactics/Live/TFTClient.exe", 500),
+        ])?;
+        assert_eq!(
+            summary(&tree, &tree.scan(&HashSet::new())),
+            [
+                row("League of Legends", "Riot Games/League of Legends", "Game/League of Legends.exe"),
+                row("Riot Client", "Riot Games/Riot Client", "RiotClientServices.exe"),
+                row("Teamfight Tactics", "Riot Games/Teamfight Tactics", "Live/TFTClient.exe"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unreal_layout_is_one_game_rooted_above_binaries() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Games/Stray/Engine/Binaries/Win64/CrashReportClient.exe", 500),
+            ("Games/Stray/Hk_project/Binaries/Win64/Hk_project-Win64-Shipping.exe", 900),
+            ("Games/Satisfactory/Engine/Binaries/ThirdParty/x.dll", 1),
+            ("Games/Satisfactory/FactoryGame/Binaries/Win64/FactoryGame-Win64-Shipping.exe", 900),
+            ("Games/Satisfactory/FactoryGame.exe", 50),
+        ])?;
+        assert_eq!(
+            summary(&tree, &tree.scan(&HashSet::new())),
+            [
+                row("Satisfactory", "Games/Satisfactory", "FactoryGame/Binaries/Win64/FactoryGame-Win64-Shipping.exe"),
+                row("Stray", "Games/Stray", "Hk_project/Binaries/Win64/Hk_project-Win64-Shipping.exe"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unity_player_is_found_next_to_its_data_folder() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("PEAK/PEAK.exe", 60),
+            ("PEAK/PEAK_Data/level0", 1),
+            ("PEAK/UnityCrashHandler64.exe", 160),
+            ("PEAK/ModTool.exe", 900),
+        ])?;
+        let report = tree.scan(&HashSet::new());
+        assert_eq!(summary(&tree, &report), [row("PEAK", "PEAK", "PEAK.exe")]);
+        assert_eq!(report.exes_ignored, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn noise_folders_and_noise_only_folders_never_become_games() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("_CommonRedist/DirectX/DXSETUP.exe", 10),
+            ("Soundtrack/player.exe", 10),
+            ("Installers/setup_game.exe", 10),
+            ("Only Noise/unins000.exe", 10),
+            ("Only Noise/UnityCrashHandler64.exe", 10),
+            ("CrashReports/CrashReportClient.exe", 10),
+            ("Hades/Hades.exe", 64),
+        ])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Hades"]);
+        Ok(())
+    }
+
+    #[test]
+    fn steam_libraries_are_entered_and_uninstalled_stubs_skipped() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("SteamLibrary/steamapps/common/Slay the Spire 2/SlayTheSpire2.exe", 64),
+            ("SteamLibrary/steamapps/common/Palworld/appmanifest.txt", 1),
+            ("SteamLibrary/steamapps/common/Crimson Desert/bin64/CrimsonDesert.exe", 900),
+            ("SteamLibrary/steamapps/common/Crimson Desert/bin64/crashpad_handler.exe", 90),
+            ("SteamLibrary/steamapps/shadercache/123/fozpipelinesv6/x.foz", 1),
+            ("SteamLibrary/steamapps/workshop/content/1/mod.exe", 1),
+            ("SteamLibrary/steam.dll", 1),
+        ])?;
+        assert_eq!(
+            summary(&tree, &tree.scan(&HashSet::new())),
+            [
+                row("Crimson Desert", "SteamLibrary/steamapps/common/Crimson Desert", "bin64/CrimsonDesert.exe"),
+                row("Slay the Spire 2", "SteamLibrary/steamapps/common/Slay the Spire 2", "SlayTheSpire2.exe"),
+            ]
+        );
+        // Picking `steamapps` or `common` directly works the same way.
+        assert_eq!(tree.scan_sub("SteamLibrary/steamapps").candidates.len(), 2);
+        assert_eq!(tree.scan_sub("SteamLibrary/steamapps/common").candidates.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn games_deeper_than_the_depth_limit_are_not_reached() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("a/b/c/d/Five/Five.exe", 8), ("a/b/c/d/e/Six/Six.exe", 8)])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Five"]);
+        Ok(())
+    }
+
+    #[test]
+    fn games_already_in_the_library_are_flagged_by_any_of_their_exes() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Hades/Hades.exe", 64),
+            ("Hades/Launcher.exe", 8),
+            ("Celeste/Celeste.exe", 32),
+        ])?;
+        // The library launches Hades through its launcher: still the same game.
+        let report = tree.scan(&tree.known(&["Hades/Launcher.exe"]));
+        let flags: Vec<(String, bool)> = report.candidates.into_iter().map(|c| (c.title, c.already_added)).collect();
+        assert_eq!(flags, [("Celeste".to_owned(), false), ("Hades".to_owned(), true)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_self_named_exe_keeps_a_game_whole_despite_sub_games() -> std::io::Result<()> {
+        // Bonus content shipped as separate self-named folders inside the game.
+        let tree = TempTree::new(&[
+            ("Celeste/Celeste.exe", 64),
+            ("Celeste/Farewell/Farewell.exe", 8),
+            ("Celeste/Prologue/Prologue.exe", 8),
+        ])?;
+        assert_eq!(summary(&tree, &tree.scan_sub("Celeste")), [row("Celeste", "Celeste", "Celeste.exe")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_stray_exe_with_unrelated_game_names_still_means_a_container() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("tools.exe", 900),
+            ("Satisfactory/FactoryGame.exe", 64),
+            ("Cyberpunk 2077/bin/x64/Cyberpunk2077.exe", 900),
+            ("RPG/tool.exe", 10),
+            ("RPG/The Witcher 3/bin/x64/witcher3.exe", 900),
+        ])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Cyberpunk 2077", "Satisfactory", "The Witcher 3"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_windows_build_folder_inside_a_game_is_not_skipped() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("MyGame/Windows/MyGame.exe", 64)])?;
+        assert_eq!(tree.scan(&HashSet::new()).candidates.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn junction_loops_are_not_followed() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("Hades/Hades.exe", 64), ("Loop/readme.txt", 1)])?;
+        let link = tree.0.join("Loop").join("back");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&tree.0)
+            .output()?;
+        if !made.status.success() {
+            return Ok(()); // junctions unavailable here; nothing to test
+        }
+        let report = tree.scan(&HashSet::new());
+        assert_eq!(report.candidates.len(), 1, "Hades found once, never through the junction");
+        let _ = fs::remove_dir(&link);
         Ok(())
     }
 }

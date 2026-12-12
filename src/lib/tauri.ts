@@ -116,7 +116,16 @@ export interface ScanCandidate {
   title: string;
   installDir: string;
   exeOptions: ExeOption[];
+  /** One of the exe options is already in the library. */
   alreadyAdded: boolean;
+}
+
+/** `scanner::ScanReport` — the counters explain an empty result. */
+export interface ScanReport {
+  candidates: ScanCandidate[];
+  foldersChecked: number;
+  exesIgnored: number;
+  limitReached: boolean;
 }
 
 /** `artwork::SgdbGame` */
@@ -166,7 +175,7 @@ interface Commands {
   quit_app: { args: NoArgs; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
-  scan_folder: { args: { path: string }; result: ScanCandidate[] };
+  scan_folder: { args: { path: string }; result: ScanReport };
   import_games: { args: { games: NewGame[] }; result: ImportReport };
   add_game_manual: { args: { title: string; exePath: string }; result: Game };
   update_game: { args: { id: string; patch: GamePatch }; result: Game };
