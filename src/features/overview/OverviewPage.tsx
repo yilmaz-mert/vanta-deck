@@ -1,15 +1,17 @@
 import { motion, type Variants } from "framer-motion";
-import { Check, CloudUpload, Command, Cpu, Gamepad2 } from "lucide-react";
+import { ArrowRight, Check, CloudUpload, Command, Cpu, Gamepad2, Play } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { describeGlobalShortcut, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
+import { featuredGames, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
+import { GameCover } from "@/components/game/GameCover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
-import { ipc } from "@/lib/tauri";
+import { type Game, ipc } from "@/lib/tauri";
 
 // The page's single orchestrated moment: the bento settles in once per app launch.
 let introPlayed = false;
@@ -68,6 +70,82 @@ const coverStack = (
 );
 
 function RecentGamesCard() {
+  const games = useLibrary((s) => s.games);
+  if (games.length === 0) return <EmptyRecentGames />;
+
+  const featured = featuredGames(games, 4);
+  return <RecentGamesList games={featured.games} heading={featured.played ? "Son oynananlar" : "Son eklenenler"} />;
+}
+
+function RecentGamesList({ games, heading }: { games: Game[]; heading: string }) {
+  const navigate = useUiStore((s) => s.navigate);
+  const openGame = useUiStore((s) => s.openGame);
+  const running = useLibrary((s) => s.running);
+
+  return (
+    <Panel className="flex-1">
+      <PanelHeader
+        icon={Gamepad2}
+        title={heading}
+        aside={
+          <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
+            Kütüphane
+            <ArrowRight />
+          </Button>
+        }
+      />
+      <ul className="flex flex-col px-3 pb-3">
+        {games.map((game) => {
+          const playtime = formatPlaytime(game.totalPlaytimeSecs);
+          const isRunning = game.id in running;
+          return (
+            <li key={game.id} className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
+              <button
+                type="button"
+                onClick={() => openGame(game.id)}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <GameCover game={game} className="w-10 shrink-0 rounded-md border border-hairline" />
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
+                  <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+                    {isRunning ? (
+                      <span className="text-brand-alt">Oynanıyor</span>
+                    ) : (
+                      <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>
+                    )}
+                    {playtime ? (
+                      <>
+                        <span className="text-faint">, toplam </span>
+                        <span className="numeric">{playtime}</span>
+                      </>
+                    ) : null}
+                  </span>
+                </span>
+              </button>
+              {isRunning ? (
+                <span aria-hidden className="live-dot mr-3 size-2 rounded-full bg-brand-alt" />
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`${game.title} oyna`}
+                  onClick={() => void launchGame(game)}
+                  className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  <Play fill="currentColor" />
+                  Oyna
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
+
+function EmptyRecentGames() {
   const navigate = useUiStore((s) => s.navigate);
   return (
     <Panel className="flex-1">
@@ -214,8 +292,8 @@ const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ label: stri
       { label: "Uygulama kabuğu", status: "done" },
       { label: "Komut paleti", status: "done" },
       { label: "Sistem tepsisi", status: "done" },
-      { label: "Oyun kütüphanesi", status: "next" },
-      { label: "Cloud Save", status: "planned" },
+      { label: "Oyun kütüphanesi", status: "done" },
+      { label: "Cloud Save", status: "next" },
     ],
   },
   {

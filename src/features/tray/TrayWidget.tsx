@@ -1,6 +1,12 @@
-import { AppWindow, CloudUpload, Cpu, Gamepad2, Maximize2, Power } from "lucide-react";
+import { AppWindow, CloudUpload, Cpu, Gamepad2, Maximize2, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { describeGlobalShortcut, ensureCoreStatus, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
+import { ensureLibrary, featuredGames, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
+import { useNotices } from "@/app/notices";
+import { GameCover } from "@/components/game/GameCover";
+import { SessionClock } from "@/components/game/SessionClock";
+import { PlayingBadge } from "@/components/game/PlayingBadge";
+import { NoticeStack } from "@/components/ui/notice-stack";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { Button } from "@/components/ui/button";
 import { KeyCombo } from "@/components/ui/kbd";
@@ -8,7 +14,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-const CORE_MODULES = ["Uygulama kabuğu", "Komut paleti", "Sistem tepsisi"] as const;
+const CORE_MODULES = ["Uygulama kabuğu", "Komut paleti", "Sistem tepsisi", "Oyun kütüphanesi"] as const;
 
 function openMain() {
   ipc.showMainWindow().catch((err: unknown) => console.error("show main failed", err));
@@ -26,6 +32,7 @@ export function TrayWidget() {
 
   useEffect(() => {
     ensureCoreStatus();
+    ensureLibrary();
     // The webview stays alive while hidden; refresh live numbers each time it is shown.
     const onFocus = () => void useCoreStatus.getState().refresh();
     const onKeyDown = (e: KeyboardEvent) => {
@@ -71,15 +78,7 @@ export function TrayWidget() {
           <StatusDot tone="idle" />
         </WidgetCard>
 
-        <WidgetCard>
-          <div aria-hidden className="grid h-[52px] w-9 shrink-0 place-items-center rounded-md border border-dashed border-hairline-strong">
-            <Gamepad2 className="size-4 text-faint" strokeWidth={1.75} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] text-faint">Son oynanan</p>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">Henüz oyun oynanmadı</p>
-          </div>
-        </WidgetCard>
+        <GameCard />
 
         <WidgetCard className="flex-col items-stretch gap-3">
           <div className="flex items-center gap-3">
@@ -118,8 +117,71 @@ export function TrayWidget() {
           Çıkış
         </Button>
       </footer>
+      <WidgetNotices />
     </div>
   );
+}
+
+/** The running game (live), else the last played one, ready to launch. */
+function GameCard() {
+  const games = useLibrary((s) => s.games);
+  const running = useLibrary((s) => s.running);
+  const runningId = Object.keys(running)[0];
+  const game =
+    (runningId ? games.find((g) => g.id === runningId) : undefined) ?? featuredGames(games, 1).games[0];
+
+  if (!game) {
+    return (
+      <WidgetCard>
+        <div aria-hidden className="grid h-[52px] w-9 shrink-0 place-items-center rounded-md border border-dashed border-hairline-strong">
+          <Gamepad2 className="size-4 text-faint" strokeWidth={1.75} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[12px] text-faint">Son oynanan</p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">Kütüphanede henüz oyun yok</p>
+        </div>
+      </WidgetCard>
+    );
+  }
+
+  const startedAt = running[game.id];
+  const playtime = formatPlaytime(game.totalPlaytimeSecs);
+  return (
+    <WidgetCard>
+      <GameCover game={game} className="w-9 shrink-0 rounded-md border border-hairline" />
+      <div className="min-w-0 flex-1">
+        <p className="text-[12px] text-faint">{startedAt !== undefined ? "Şu an" : game.lastPlayedAt ? "Son oynanan" : "Son eklenen"}</p>
+        <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">{game.title}</p>
+        <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
+          {startedAt !== undefined ? (
+            <span className="numeric">
+              <SessionClock startedAt={startedAt} />
+            </span>
+          ) : (
+            <>
+              <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>
+              {playtime ? <span className="numeric">, {playtime}</span> : null}
+            </>
+          )}
+        </p>
+      </div>
+      {startedAt !== undefined ? (
+        <PlayingBadge />
+      ) : (
+        <Button size="sm" variant="primary" aria-label={`${game.title} oyna`} onClick={() => void launchGame(game)}>
+          <Play fill="currentColor" />
+          Oyna
+        </Button>
+      )}
+    </WidgetCard>
+  );
+}
+
+
+function WidgetNotices() {
+  const notices = useNotices((s) => s.notices);
+  const dismiss = useNotices((s) => s.dismiss);
+  return <NoticeStack notices={notices} onDismiss={dismiss} className="right-3 bottom-[72px] w-[calc(100vw-24px)]" />;
 }
 
 function WidgetCard({ children, className }: { children: ReactNode; className?: string }) {

@@ -7,10 +7,13 @@
 mod core;
 mod modules;
 
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
+use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, shell, tray};
+use crate::modules::library::{self, commands as lib_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
@@ -28,6 +31,10 @@ pub fn run() {
             let bus = bus.clone();
             move |app| {
                 event_bus::spawn_event_logger(&bus);
+                let data_dir = app.path().app_data_dir()?;
+                std::fs::create_dir_all(&data_dir)?;
+                let db = Db::open(&data_dir.join(db::DB_FILE))?;
+                library::init(app.handle(), db, bus.clone(), &data_dir)?;
                 tray::init(app.handle())?;
                 shell::init(app.handle());
                 tracing::info!("Vanta Deck ready");
@@ -46,6 +53,26 @@ pub fn run() {
             shell::hide_main_window,
             shell::quit_app,
             tray::toggle_tray_widget,
+            lib_cmd::list_games,
+            lib_cmd::scan_folder,
+            lib_cmd::import_games,
+            lib_cmd::add_game_manual,
+            lib_cmd::update_game,
+            lib_cmd::set_favorite,
+            lib_cmd::remove_game,
+            lib_cmd::launch_game,
+            lib_cmd::running_games,
+            lib_cmd::open_game_folder,
+            lib_cmd::list_scan_roots,
+            lib_cmd::remove_scan_root,
+            lib_cmd::search_artwork_games,
+            lib_cmd::list_artwork,
+            lib_cmd::apply_artwork,
+            lib_cmd::set_local_artwork,
+            lib_cmd::clear_artwork,
+            lib_cmd::steamgriddb_key_status,
+            lib_cmd::set_steamgriddb_key,
+            lib_cmd::delete_steamgriddb_key,
         ])
         .run(tauri::generate_context!());
 

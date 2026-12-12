@@ -15,10 +15,15 @@ interface Prefs {
 
 interface UiState {
   page: PageId;
+  /** Library detail view; `null` shows the grid. Cleared by `navigate`. */
+  detailGameId: string | null;
   sidebarCollapsed: boolean;
   paletteOpen: boolean;
   prefs: Prefs;
   navigate: (page: PageId) => void;
+  /** Opens a game's detail view in the library. */
+  openGame: (id: string) => void;
+  closeGame: () => void;
   toggleSidebar: () => void;
   setPaletteOpen: (open: boolean) => void;
   togglePalette: () => void;
@@ -43,10 +48,13 @@ export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
       page: "overview",
+      detailGameId: null,
       sidebarCollapsed: DEFAULT_PREFS.sidebarStartsCollapsed,
       paletteOpen: false,
       prefs: DEFAULT_PREFS,
-      navigate: (page) => set({ page }),
+      navigate: (page) => set({ page, detailGameId: null }),
+      openGame: (id) => set({ page: "library", detailGameId: id }),
+      closeGame: () => set({ detailGameId: null }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),

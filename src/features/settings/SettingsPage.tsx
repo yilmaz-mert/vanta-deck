@@ -9,13 +9,16 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { ipc } from "@/lib/tauri";
+import { ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
 
 export function SettingsPage() {
   return (
     <>
-      <PageHeader title="Ayarlar" description="Arayüz tercihleri, kısayollar ve uygulama verisi." />
+      <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, kısayollar ve uygulama verisi." />
       <div className="mt-7 flex max-w-[780px] flex-col gap-3">
         <InterfaceSection />
+        <SteamGridDbSection />
+        <ScanRootsSection />
         <ShortcutsSection />
         <WindowSection />
         <DataSection />

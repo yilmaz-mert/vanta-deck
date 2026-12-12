@@ -1,18 +1,22 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ensureCoreStatus } from "@/app/core-status";
+import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save/CloudSavePage";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
-import { LibraryPage } from "@/features/library/LibraryPage";
+import "@/features/library/libraryCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
 import { PlannedModulePage } from "@/features/planned/PlannedModulePage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
+import { useNotices } from "@/app/notices";
+import { NoticeStack } from "@/components/ui/notice-stack";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
 
 const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 export function MainShell() {
   usePaletteHotkeys();
@@ -20,6 +24,7 @@ export function MainShell() {
 
   useEffect(() => {
     ensureCoreStatus();
+    ensureLibrary();
     // Warm the palette chunk once the shell is idle so the first Ctrl+K is instant.
     const id = requestIdleCallback(() => void loadPalette());
     return () => cancelIdleCallback(id);
@@ -30,14 +35,17 @@ export function MainShell() {
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
-        <main className="relative min-w-0 flex-1 overflow-y-auto">
+        <main data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto">
           <div aria-hidden className="ambient-top pointer-events-none absolute inset-x-0 top-0 h-80" />
           <div className="@container relative mx-auto w-full max-w-[1200px] px-8 pt-8 pb-12">
-            <PageView page={page} />
+            <Suspense fallback={null}>
+              <PageView page={page} />
+            </Suspense>
           </div>
         </main>
       </div>
       <PaletteHost />
+      <Notices />
     </div>
   );
 }
@@ -54,6 +62,12 @@ function PageView({ page }: { page: PageId }) {
     case "settings":
       return <SettingsPage />;
   }
+}
+
+function Notices() {
+  const notices = useNotices((s) => s.notices);
+  const dismiss = useNotices((s) => s.dismiss);
+  return <NoticeStack notices={notices} onDismiss={dismiss} />;
 }
 
 /** Mounts the (lazy) palette on first open and keeps it mounted afterwards. */

@@ -1,0 +1,126 @@
+//! IPC commands of the library module. Thin: each forwards to [`Library`].
+//! Mirrored in the `Commands` table of `src/lib/tauri.ts`.
+
+use tauri::State;
+
+use super::artwork::{ArtworkOption, SgdbGame};
+use super::model::{ArtworkKind, Game, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
+use super::scanner::ScanCandidate;
+use super::service::Library;
+use crate::core::error::AppResult;
+
+#[tauri::command]
+pub async fn list_games(library: State<'_, Library>) -> AppResult<Vec<Game>> {
+    library.list().await
+}
+
+#[tauri::command]
+pub async fn scan_folder(library: State<'_, Library>, path: String) -> AppResult<Vec<ScanCandidate>> {
+    library.scan(path).await
+}
+
+#[tauri::command]
+pub async fn import_games(library: State<'_, Library>, games: Vec<NewGame>) -> AppResult<ImportReport> {
+    library.import(games).await
+}
+
+#[tauri::command]
+pub async fn add_game_manual(library: State<'_, Library>, title: String, exe_path: String) -> AppResult<Game> {
+    library.add_manual(title, exe_path).await
+}
+
+#[tauri::command]
+pub async fn update_game(library: State<'_, Library>, id: String, patch: GamePatch) -> AppResult<Game> {
+    library.update(id, patch).await
+}
+
+#[tauri::command]
+pub async fn set_favorite(library: State<'_, Library>, id: String, favorite: bool) -> AppResult<Game> {
+    library.set_favorite(id, favorite).await
+}
+
+#[tauri::command]
+pub async fn remove_game(library: State<'_, Library>, id: String) -> AppResult<()> {
+    library.remove(id).await
+}
+
+#[tauri::command]
+pub async fn launch_game(library: State<'_, Library>, id: String) -> AppResult<GameStatus> {
+    library.launch(id).await
+}
+
+#[tauri::command]
+pub fn running_games(library: State<'_, Library>) -> AppResult<Vec<GameStatus>> {
+    Ok(library.running())
+}
+
+#[tauri::command]
+pub async fn open_game_folder(library: State<'_, Library>, id: String) -> AppResult<()> {
+    library.open_folder(id).await
+}
+
+#[tauri::command]
+pub async fn list_scan_roots(library: State<'_, Library>) -> AppResult<Vec<ScanRoot>> {
+    library.scan_roots().await
+}
+
+#[tauri::command]
+pub async fn remove_scan_root(library: State<'_, Library>, id: i64) -> AppResult<()> {
+    library.remove_scan_root(id).await
+}
+
+#[tauri::command]
+pub async fn search_artwork_games(library: State<'_, Library>, term: String) -> AppResult<Vec<SgdbGame>> {
+    library.search_artwork_games(term).await
+}
+
+#[tauri::command]
+pub async fn list_artwork(
+    library: State<'_, Library>,
+    sgdb_game_id: i64,
+    kind: ArtworkKind,
+) -> AppResult<Vec<ArtworkOption>> {
+    library.artwork_options(sgdb_game_id, kind).await
+}
+
+#[tauri::command]
+pub async fn apply_artwork(
+    library: State<'_, Library>,
+    game_id: String,
+    kind: ArtworkKind,
+    url: String,
+    sgdb_game_id: Option<i64>,
+) -> AppResult<Game> {
+    library.apply_artwork(game_id, kind, url, sgdb_game_id).await
+}
+
+#[tauri::command]
+pub async fn set_local_artwork(
+    library: State<'_, Library>,
+    game_id: String,
+    kind: ArtworkKind,
+    path: String,
+) -> AppResult<Game> {
+    library.set_local_artwork(game_id, kind, path).await
+}
+
+#[tauri::command]
+pub async fn clear_artwork(library: State<'_, Library>, game_id: String, kind: ArtworkKind) -> AppResult<Game> {
+    library.clear_artwork(game_id, kind).await
+}
+
+/// Whether a SteamGridDB key is stored. The key itself never leaves Rust.
+#[tauri::command]
+pub async fn steamgriddb_key_status(library: State<'_, Library>) -> AppResult<bool> {
+    library.api_key_configured().await
+}
+
+#[tauri::command]
+pub async fn set_steamgriddb_key(library: State<'_, Library>, key: String) -> AppResult<()> {
+    library.set_api_key(key).await
+}
+
+#[tauri::command]
+pub async fn delete_steamgriddb_key(library: State<'_, Library>) -> AppResult<()> {
+    library.delete_api_key().await
+}

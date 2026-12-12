@@ -1,7 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tray-widget",
-  "description": "Tray mini widget. Talks to Rust only through app commands (show_main_window, quit_app, app_info, core_status) and listens to events; core:default covers IPC, events and reading its own window state.",
-  "windows": ["tray-widget"],
-  "permissions": ["core:default"]
+  "description": "Tray mini widget. Read-only library view plus one-click launch; it cannot scan, edit, remove games or touch the SteamGridDB key.",
+  "windows": [
+    "tray-widget"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-app-info",
+    "allow-core-status",
+    "allow-show-main-window",
+    "allow-toggle-tray-widget",
+    "allow-quit-app",
+    "allow-list-games",
+    "allow-running-games",
+    "allow-launch-game",
+    "allow-steamgriddb-key-status"
+  ]
 }

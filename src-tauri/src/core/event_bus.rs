@@ -24,10 +24,13 @@ pub const DEFAULT_CAPACITY: usize = 256;
 /// modules land; keep payloads small and owned (ids, not whole records).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[expect(dead_code, reason = "constructed by Faz 1 modules (library, cloud_save)")]
 pub enum DomainEvent {
-    GameLaunched { game_id: String },
-    GameExited { game_id: String, session_secs: u64 },
+    /// A library game process was started. `started_at` is unix seconds.
+    GameLaunched { game_id: String, title: String, started_at: i64 },
+    /// The tracked game (and every process it handed off to) has exited.
+    /// Step 3's cloud-save module subscribes to this to snapshot saves.
+    GameExited { game_id: String, title: String, duration_secs: u64 },
+    #[expect(dead_code, reason = "published by the Step 3 cloud_save module")]
     SaveSynced { game_id: String, snapshot_id: String },
 }
 
@@ -57,7 +60,6 @@ impl EventBus {
     }
 
     /// Publishes `event` to every current subscriber; returns how many received it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "called by Faz 1 modules (library, cloud_save)"))]
     pub fn publish(&self, event: DomainEvent) -> usize {
         self.tx.send(event).unwrap_or(0)
     }
@@ -88,7 +90,7 @@ mod tests {
     use super::*;
 
     fn launched(id: &str) -> DomainEvent {
-        DomainEvent::GameLaunched { game_id: id.into() }
+        DomainEvent::GameLaunched { game_id: id.into(), title: "Game".into(), started_at: 0 }
     }
 
     #[tokio::test]
@@ -135,9 +137,13 @@ mod tests {
 
     #[test]
     fn serializes_with_type_tag_and_camel_case() -> Result<(), serde_json::Error> {
-        let event = DomainEvent::GameExited { game_id: "g".into(), session_secs: 42 };
+        let event =
+            DomainEvent::GameExited { game_id: "g".into(), title: "Hades".into(), duration_secs: 42 };
         let json = serde_json::to_value(&event)?;
-        assert_eq!(json, serde_json::json!({ "type": "gameExited", "gameId": "g", "sessionSecs": 42 }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "gameExited", "gameId": "g", "title": "Hades", "durationSecs": 42 })
+        );
         Ok(())
     }
 }

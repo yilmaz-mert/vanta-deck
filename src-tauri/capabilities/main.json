@@ -1,13 +1,42 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window. Least privilege: grant a plugin permission (dialog, fs, store, shell…) in the same change as the feature that calls it.",
-  "windows": ["main"],
+  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
-    "core:window:allow-is-maximized"
+    "core:window:allow-is-maximized",
+    "dialog:allow-open",
+    "allow-app-info",
+    "allow-core-status",
+    "allow-show-main-window",
+    "allow-hide-main-window",
+    "allow-quit-app",
+    "allow-toggle-tray-widget",
+    "allow-list-games",
+    "allow-scan-folder",
+    "allow-import-games",
+    "allow-add-game-manual",
+    "allow-update-game",
+    "allow-set-favorite",
+    "allow-remove-game",
+    "allow-launch-game",
+    "allow-running-games",
+    "allow-open-game-folder",
+    "allow-list-scan-roots",
+    "allow-remove-scan-root",
+    "allow-search-artwork-games",
+    "allow-list-artwork",
+    "allow-apply-artwork",
+    "allow-set-local-artwork",
+    "allow-clear-artwork",
+    "allow-steamgriddb-key-status",
+    "allow-set-steamgriddb-key",
+    "allow-delete-steamgriddb-key"
   ]
 }

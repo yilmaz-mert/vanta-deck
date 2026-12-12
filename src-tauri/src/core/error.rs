@@ -1,9 +1,11 @@
 //! The single error type that crosses the IPC seam.
 //!
 //! Every `#[tauri::command]` returns `AppResult<T>`. On the frontend the
-//! error arrives as `{ kind, message }` — mirrored by `IpcError` in
+//! error arrives as `{ kind, message }` — mirrored by `IpcErrorKind` in
 //! `src/lib/tauri.ts`. Add a variant here (never a bare `String`) when a
 //! module introduces a new failure mode callers must distinguish.
+//!
+//! Messages must never carry secrets: no variant formats an API key or token.
 
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 
@@ -14,6 +16,38 @@ pub enum AppError {
 
     #[error("Tauri error: {0}")]
     Tauri(#[from] tauri::Error),
+
+    #[error("Database error: {0}")]
+    Db(#[from] rusqlite::Error),
+
+    #[error("Credential store error: {0}")]
+    Secret(#[from] keyring::Error),
+
+    #[error("Network error: {0}")]
+    Http(#[from] reqwest::Error),
+
+    #[error("Image error: {0}")]
+    Image(#[from] image::ImageError),
+
+    /// A record or file the caller referenced does not exist.
+    #[error("{0} bulunamadı")]
+    NotFound(String),
+
+    /// The caller sent something we refuse to act on (bad path, empty title…).
+    #[error("{0}")]
+    InvalidInput(String),
+
+    /// The action conflicts with current state (e.g. the game is already running).
+    #[error("{0}")]
+    Conflict(String),
+
+    /// The executable's manifest demands admin rights. We never elevate.
+    #[error("Bu uygulama yönetici yetkisi istiyor; Vanta Deck yetki yükseltmez")]
+    ElevationRequired,
+
+    /// A remote service rejected or failed the request.
+    #[error("{0}")]
+    Remote(String),
 }
 
 impl AppError {
@@ -22,6 +56,15 @@ impl AppError {
         match self {
             Self::Io(_) => "io",
             Self::Tauri(_) => "tauri",
+            Self::Db(_) => "db",
+            Self::Secret(_) => "secret",
+            Self::Http(_) => "http",
+            Self::Image(_) => "image",
+            Self::NotFound(_) => "notFound",
+            Self::InvalidInput(_) => "invalidInput",
+            Self::Conflict(_) => "conflict",
+            Self::ElevationRequired => "elevationRequired",
+            Self::Remote(_) => "remote",
         }
     }
 }
@@ -47,6 +90,16 @@ mod tests {
         let json = serde_json::to_value(&err)?;
         assert_eq!(json["kind"], "io");
         assert_eq!(json["message"], "I/O error: disk gone");
+        Ok(())
+    }
+
+    #[test]
+    fn domain_variants_use_camel_case_kinds() -> Result<(), serde_json::Error> {
+        let json = serde_json::to_value(AppError::ElevationRequired)?;
+        assert_eq!(json["kind"], "elevationRequired");
+        let json = serde_json::to_value(AppError::NotFound("Oyun".into()))?;
+        assert_eq!(json["kind"], "notFound");
+        assert_eq!(json["message"], "Oyun bulunamadı");
         Ok(())
     }
 }

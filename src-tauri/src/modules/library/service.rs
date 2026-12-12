@@ -1,0 +1,556 @@
+//! The library's behaviour behind the IPC commands: every command is a
+//! one-line call into [`Library`]. Owns the event emission and keeps all
+//! blocking work (SQLite, filesystem, Credential Manager, process table) off
+//! the async workers.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter};
+use tokio::sync::Notify;
+
+use super::artwork::{ArtworkOption, ArtworkStore, SgdbGame, SteamGridDb, StoredImage};
+use super::launcher;
+use super::model::{ArtworkKind, Game, GameDetails, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
+use super::repo::{self, SlotOutcome, SlotWrite};
+use super::scanner::{self, ScanCandidate};
+use super::tracker::{self, FinishedSession, Launch, Tracker};
+use crate::core::clock::unix_now;
+use crate::core::db::Db;
+use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::{DomainEvent, EventBus};
+use crate::core::secrets::{self, SecretKey};
+
+/// Pushed to every window when a game starts or stops. Payload: [`GameStatus`].
+pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
+/// Pushed to every window after any library mutation. Payload: none.
+pub const LIBRARY_CHANGED_EVENT: &str = "vanta://library-changed";
+/// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
+const HEARTBEAT_EVERY_POLLS: u32 = 15;
+
+/// Cheap `Clone` handle; all clones share state.
+#[derive(Clone)]
+pub struct Library {
+    db: Db,
+    bus: EventBus,
+    app: AppHandle,
+    tracker: Arc<Tracker>,
+    wake: Arc<Notify>,
+    sgdb: SteamGridDb,
+    store: ArtworkStore,
+}
+
+/// Runs blocking work on the blocking pool.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(f).await?
+}
+
+/// An absolute path to an existing `.exe`.
+fn existing_exe(path: &str) -> AppResult<PathBuf> {
+    let exe = PathBuf::from(path.trim());
+    let is_exe = exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !exe.is_absolute() || !is_exe {
+        return Err(AppError::InvalidInput("Bir .exe dosyası seçin".into()));
+    }
+    if !exe.is_file() {
+        return Err(AppError::NotFound("Çalıştırılabilir dosya".into()));
+    }
+    Ok(exe)
+}
+
+fn parent_dir(exe: &Path) -> String {
+    exe.parent().unwrap_or(exe).to_string_lossy().into_owned()
+}
+
+fn clean_title(title: &str, exe: &Path) -> String {
+    let title = title.trim();
+    if title.is_empty() {
+        exe.file_stem().map(|s| scanner::title_from_folder(&s.to_string_lossy())).unwrap_or_default()
+    } else {
+        title.chars().take(200).collect()
+    }
+}
+
+impl Library {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, covers_dir: PathBuf) -> AppResult<Self> {
+        Ok(Self {
+            db,
+            bus,
+            app,
+            tracker: Arc::new(Tracker::default()),
+            wake: Arc::new(Notify::new()),
+            sgdb: SteamGridDb::new()?,
+            store: ArtworkStore::new(covers_dir),
+        })
+    }
+
+    fn emit<S: serde::Serialize + Clone>(&self, event: &str, payload: S) {
+        if let Err(err) = self.app.emit(event, payload) {
+            tracing::warn!(error = %err, event, "could not emit event");
+        }
+    }
+
+    fn changed(&self) {
+        self.emit(LIBRARY_CHANGED_EVENT, ());
+    }
+
+    async fn game(&self, id: &str) -> AppResult<Game> {
+        let id = id.to_owned();
+        self.db.run(move |c| repo::get_game(c, &id)).await
+    }
+
+    // ── Library records ──────────────────────────────────────────────────
+
+    pub async fn list(&self) -> AppResult<Vec<Game>> {
+        self.db.run(|c| repo::list_games(c)).await
+    }
+
+    /// Scans `path` and remembers it as a scan root. Writes no games.
+    pub async fn scan(&self, path: String) -> AppResult<Vec<ScanCandidate>> {
+        let root = PathBuf::from(path.trim());
+        let known: HashSet<String> = self.db.run(|c| repo::known_exe_paths(c)).await?.into_iter().collect();
+        let scan_root = root.clone();
+        let candidates = blocking(move || {
+            if !scan_root.is_absolute() || !scan_root.is_dir() {
+                return Err(AppError::NotFound("Klasör".into()));
+            }
+            Ok(scanner::scan(&scan_root, &known))
+        })
+        .await?;
+        let root_text = root.to_string_lossy().into_owned();
+        self.db.run(move |c| repo::add_scan_root(c, &root_text, unix_now())).await?;
+        Ok(candidates)
+    }
+
+    /// Adds the confirmed scan results; exes already in the library are skipped.
+    pub async fn import(&self, games: Vec<NewGame>) -> AppResult<ImportReport> {
+        let requested = games.len();
+        let valid = blocking(move || {
+            let mut valid = Vec::with_capacity(games.len());
+            for game in games {
+                let Ok(exe) = existing_exe(&game.exe_path) else { continue };
+                let install_dir = if Path::new(&game.install_dir).is_dir() { game.install_dir } else { parent_dir(&exe) };
+                valid.push(NewGame {
+                    title: clean_title(&game.title, &exe),
+                    exe_path: exe.to_string_lossy().into_owned(),
+                    install_dir,
+                });
+            }
+            Ok(valid)
+        })
+        .await?;
+        let (mut report, ids) = self.db.run(move |c| repo::insert_games(c, &valid, unix_now())).await?;
+        // Entries dropped by validation (exe gone, not an .exe) count as skipped too.
+        report.skipped = requested.saturating_sub(report.added);
+        self.changed();
+        self.fetch_artwork_in_background(ids);
+        Ok(report)
+    }
+
+    pub async fn add_manual(&self, title: String, exe_path: String) -> AppResult<Game> {
+        let exe = blocking(move || existing_exe(&exe_path)).await?;
+        let game = NewGame {
+            title: clean_title(&title, &exe),
+            exe_path: exe.to_string_lossy().into_owned(),
+            install_dir: parent_dir(&exe),
+        };
+        let (_, ids) = self.db.run(move |c| repo::insert_games(c, &[game], unix_now())).await?;
+        let Some(id) = ids.into_iter().next() else {
+            return Err(AppError::Conflict("Bu oyun zaten kütüphanede".into()));
+        };
+        self.changed();
+        self.fetch_artwork_in_background(vec![id.clone()]);
+        self.game(&id).await
+    }
+
+    pub async fn update(&self, id: String, patch: GamePatch) -> AppResult<Game> {
+        let current = self.game(&id).await?;
+        let requested_exe = patch.exe_path.clone();
+        let exe = blocking(move || existing_exe(&requested_exe)).await?;
+        let title = clean_title(&patch.title, &exe);
+        // Keep the install folder while the exe stays inside it.
+        let install_dir = if exe.starts_with(&current.install_dir) { current.install_dir } else { parent_dir(&exe) };
+        let details = GameDetails {
+            title,
+            exe_path: exe.to_string_lossy().into_owned(),
+            install_dir,
+            launch_args: patch.launch_args.trim().chars().take(2_000).collect(),
+        };
+        let game = self.db.run(move |c| repo::update_details(c, &id, &details, unix_now())).await?;
+        self.changed();
+        Ok(game)
+    }
+
+    pub async fn set_favorite(&self, id: String, favorite: bool) -> AppResult<Game> {
+        let game = self.db.run(move |c| repo::set_favorite(c, &id, favorite, unix_now())).await?;
+        self.changed();
+        Ok(game)
+    }
+
+    /// Forgets the game: its record, sessions and cached artwork. The game's
+    /// own files on disk are never touched.
+    pub async fn remove(&self, id: String) -> AppResult<()> {
+        // Its exit must still be recorded and announced (cloud save listens).
+        if self.tracker.is_busy(&id) {
+            return Err(AppError::Conflict("Oyun çalışırken kütüphaneden kaldırılamaz".into()));
+        }
+        let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
+        let store = self.store.clone();
+        let game_id = removed.id.clone();
+        blocking(move || {
+            store.discard_game(&game_id);
+            Ok(())
+        })
+        .await?;
+        self.changed();
+        Ok(())
+    }
+
+    pub async fn open_folder(&self, id: String) -> AppResult<()> {
+        let game = self.game(&id).await?;
+        blocking(move || {
+            let dir = PathBuf::from(&game.install_dir);
+            let dir = if dir.is_dir() { dir } else { PathBuf::from(parent_dir(Path::new(&game.exe_path))) };
+            launcher::open_folder(&dir)
+        })
+        .await
+    }
+
+    pub async fn scan_roots(&self) -> AppResult<Vec<ScanRoot>> {
+        self.db.run(|c| repo::list_scan_roots(c)).await
+    }
+
+    pub async fn remove_scan_root(&self, id: i64) -> AppResult<()> {
+        self.db.run(move |c| repo::remove_scan_root(c, id)).await
+    }
+
+    // ── Playing ──────────────────────────────────────────────────────────
+
+    pub async fn launch(&self, id: String) -> AppResult<GameStatus> {
+        let game = self.game(&id).await?;
+        if !self.tracker.try_reserve(&game.id) {
+            return Err(AppError::Conflict("Oyun zaten çalışıyor".into()));
+        }
+        let result = self.start(&game).await;
+        if result.is_err() {
+            self.tracker.release(&game.id);
+        }
+        result
+    }
+
+    async fn start(&self, game: &Game) -> AppResult<GameStatus> {
+        // The session row exists before the process does, so a running game is
+        // never left untracked by a database failure.
+        let started_at = unix_now();
+        let game_id = game.id.clone();
+        let session_id = self.db.run(move |c| repo::start_session(c, &game_id, started_at)).await?;
+
+        let exe = PathBuf::from(&game.exe_path);
+        let install_dir = PathBuf::from(&game.install_dir);
+        let args = launcher::split_args(&game.launch_args);
+        let launched = blocking(move || {
+            // The exe's own folder first: most games resolve data relative to it.
+            let cwd = match exe.parent() {
+                Some(dir) if dir.is_dir() => dir.to_path_buf(),
+                _ => install_dir,
+            };
+            launcher::launch(&exe, &cwd, &args)
+        })
+        .await;
+        let pid = match launched {
+            Ok(pid) => pid,
+            Err(err) => {
+                if let Err(cleanup) = self.db.run(move |c| repo::delete_session(c, session_id)).await {
+                    tracing::warn!(error = %cleanup, "could not drop the session of a failed launch");
+                }
+                return Err(err);
+            }
+        };
+        self.tracker.begin(&Launch {
+            game_id: &game.id,
+            title: &game.title,
+            exe_path: &game.exe_path,
+            install_dir: &game.install_dir,
+            pid,
+            session_id,
+            started_at,
+        });
+        self.wake.notify_one();
+        tracing::info!(game_id = %game.id, pid, "game launched");
+
+        self.bus.publish(DomainEvent::GameLaunched {
+            game_id: game.id.clone(),
+            title: game.title.clone(),
+            started_at,
+        });
+        let status = GameStatus { game_id: game.id.clone(), running: true, started_at: Some(started_at) };
+        self.emit(GAME_STATUS_EVENT, status.clone());
+        Ok(status)
+    }
+
+    pub fn running(&self) -> Vec<GameStatus> {
+        self.tracker.running()
+    }
+
+    /// Polls the process table every [`tracker::POLL_INTERVAL`] while at
+    /// least one game is running; parks on a notification otherwise.
+    pub fn spawn_tracker(&self) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut system: Option<sysinfo::System> = None;
+            let mut polls: u32 = 0;
+            loop {
+                if library.tracker.is_idle() {
+                    // Release the process table while nothing is tracked.
+                    system = None;
+                    library.wake.notified().await;
+                    continue;
+                }
+                tokio::time::sleep(tracker::POLL_INTERVAL).await;
+                let current = match system.take() {
+                    Some(s) => s,
+                    None => match sysinfo::System::new() {
+                        Ok(s) => s,
+                        Err(err) => {
+                            tracing::warn!(error = %err, "process table unavailable");
+                            continue;
+                        }
+                    },
+                };
+                let polled = tauri::async_runtime::spawn_blocking(move || {
+                    let mut current = current;
+                    let procs = tracker::snapshot(&mut current);
+                    (current, procs)
+                })
+                .await;
+                let Ok((current, procs)) = polled else {
+                    tracing::warn!("process snapshot task failed");
+                    continue;
+                };
+                system = Some(current);
+                for finished in library.tracker.poll(&procs, unix_now()) {
+                    library.finish(finished).await;
+                }
+                polls = polls.wrapping_add(1);
+                if polls.is_multiple_of(HEARTBEAT_EVERY_POLLS) {
+                    library.heartbeat().await;
+                }
+            }
+        });
+    }
+
+    async fn finish(&self, session: FinishedSession) {
+        let FinishedSession { game_id, title, session_id, ended_at, duration_secs } = session;
+        if let Err(err) = self.db.run(move |c| repo::finish_session(c, session_id, ended_at, duration_secs)).await {
+            tracing::error!(error = %err, %game_id, "could not record play session");
+        }
+        tracing::info!(%game_id, duration_secs, "game exited");
+        self.bus.publish(DomainEvent::GameExited { game_id: game_id.clone(), title, duration_secs });
+        self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: false, started_at: None });
+        self.changed();
+    }
+
+    async fn heartbeat(&self) {
+        let seen = self.tracker.heartbeats();
+        if seen.is_empty() {
+            return;
+        }
+        if let Err(err) = self.db.run(move |c| repo::touch_sessions(c, &seen)).await {
+            tracing::warn!(error = %err, "could not record session heartbeat");
+        }
+    }
+
+    /// Closes sessions a previous run left open (quit or crash mid-game),
+    /// counting each up to its last heartbeat.
+    pub fn recover_open_sessions(&self) -> AppResult<()> {
+        let recovered = self.db.run_blocking(repo::recover_open_sessions)?;
+        if recovered > 0 {
+            tracing::warn!(recovered, "closed play sessions left open by a previous run");
+        }
+        Ok(())
+    }
+
+    // ── Artwork ──────────────────────────────────────────────────────────
+
+    async fn api_key(&self) -> AppResult<Option<String>> {
+        blocking(|| secrets::get(SecretKey::SteamGridDbApiKey)).await
+    }
+
+    async fn require_api_key(&self) -> AppResult<String> {
+        self.api_key().await?.ok_or_else(|| AppError::InvalidInput("SteamGridDB API anahtarı ayarlanmadı".into()))
+    }
+
+    pub async fn search_artwork_games(&self, term: String) -> AppResult<Vec<SgdbGame>> {
+        let key = self.require_api_key().await?;
+        self.sgdb.search(&key, &term).await
+    }
+
+    pub async fn artwork_options(&self, sgdb_game_id: i64, kind: ArtworkKind) -> AppResult<Vec<ArtworkOption>> {
+        let key = self.require_api_key().await?;
+        self.sgdb.images(&key, kind, sgdb_game_id).await
+    }
+
+    /// Writes a stored image into a slot, updates the accent and deletes the
+    /// file it replaced (or, if `FillEmpty` kept the slot, the new file).
+    /// Emits nothing: callers announce the change once.
+    async fn assign(
+        &self,
+        game_id: &str,
+        kind: ArtworkKind,
+        stored: Option<StoredImage>,
+        mode: SlotWrite,
+    ) -> AppResult<(Game, SlotOutcome)> {
+        let id = game_id.to_owned();
+        let new_path = stored.as_ref().map(|s| s.path.clone());
+        let (game, outcome) = self
+            .db
+            .run(move |c| {
+                let has_cover = repo::get_game(c, &id)?.cover_path.is_some();
+                let path = stored.as_ref().map(|s| s.path.as_str());
+                let outcome = repo::set_artwork(c, &id, kind, path, mode, unix_now())?;
+                // The glow follows the cover; the hero stands in when there is none.
+                let follows_glow = kind == ArtworkKind::Cover || (kind == ArtworkKind::Hero && !has_cover);
+                if follows_glow && matches!(outcome, SlotOutcome::Written { .. }) {
+                    repo::set_accent(c, &id, stored.as_ref().and_then(|s| s.accent.as_deref()))?;
+                }
+                Ok((repo::get_game(c, &id)?, outcome))
+            })
+            .await?;
+        let orphan = match &outcome {
+            SlotOutcome::Written { previous } => previous.clone(),
+            SlotOutcome::Kept => new_path,
+        };
+        if let Some(orphan) = orphan {
+            let store = self.store.clone();
+            blocking(move || {
+                store.discard(&orphan);
+                Ok(())
+            })
+            .await?;
+        }
+        Ok((game, outcome))
+    }
+
+    /// The user's own choice for a slot: replaces, then announces.
+    async fn assign_chosen(&self, game_id: &str, kind: ArtworkKind, stored: Option<StoredImage>) -> AppResult<Game> {
+        let (game, _) = self.assign(game_id, kind, stored, SlotWrite::Replace).await?;
+        self.changed();
+        Ok(game)
+    }
+
+    /// Downloads a SteamGridDB image and validates/stores it in the cache.
+    async fn download_into_cache(&self, game_id: &str, kind: ArtworkKind, url: &str) -> AppResult<StoredImage> {
+        let bytes = self.sgdb.download(url).await?;
+        let store = self.store.clone();
+        let id = game_id.to_owned();
+        blocking(move || store.save(&id, kind, &bytes)).await
+    }
+
+    pub async fn apply_artwork(
+        &self,
+        game_id: String,
+        kind: ArtworkKind,
+        url: String,
+        sgdb_game_id: Option<i64>,
+    ) -> AppResult<Game> {
+        self.game(&game_id).await?;
+        let stored = self.download_into_cache(&game_id, kind, &url).await?;
+        if let Some(sgdb_id) = sgdb_game_id {
+            let id = game_id.clone();
+            self.db.run(move |c| repo::set_steamgriddb_id(c, &id, sgdb_id)).await?;
+        }
+        self.assign_chosen(&game_id, kind, Some(stored)).await
+    }
+
+    pub async fn set_local_artwork(&self, game_id: String, kind: ArtworkKind, source: String) -> AppResult<Game> {
+        self.game(&game_id).await?;
+        let store = self.store.clone();
+        let id = game_id.clone();
+        let stored = blocking(move || store.import_local(&id, kind, Path::new(&source))).await?;
+        self.assign_chosen(&game_id, kind, Some(stored)).await
+    }
+
+    pub async fn clear_artwork(&self, game_id: String, kind: ArtworkKind) -> AppResult<Game> {
+        self.assign_chosen(&game_id, kind, None).await
+    }
+
+    /// Best-effort cover/hero/logo for freshly added games. Silent without
+    /// an API key; failures are logged, never surfaced.
+    fn fetch_artwork_in_background(&self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let key = match library.api_key().await {
+                Ok(Some(key)) => key,
+                Ok(None) => return,
+                Err(err) => {
+                    tracing::warn!(error = %err, "could not read the SteamGridDB key");
+                    return;
+                }
+            };
+            for id in ids {
+                if let Err(err) = library.auto_artwork(&key, &id).await {
+                    tracing::warn!(error = %err, game_id = %id, "automatic artwork lookup failed");
+                }
+            }
+        });
+    }
+
+    /// Fills the empty slots of one game; a failing slot does not stop the
+    /// others. Announces one change per game, not per image.
+    async fn auto_artwork(&self, key: &str, game_id: &str) -> AppResult<()> {
+        let game = self.game(game_id).await?;
+        let Some(sgdb) = self.sgdb.search(key, &game.title).await?.into_iter().next() else {
+            return Ok(());
+        };
+        let id = game.id.clone();
+        self.db.run(move |c| repo::set_steamgriddb_id(c, &id, sgdb.id)).await?;
+        let mut changed = false;
+        for kind in [ArtworkKind::Cover, ArtworkKind::Hero, ArtworkKind::Logo] {
+            match self.auto_fill_slot(key, &game.id, kind, sgdb.id).await {
+                Ok(filled) => changed |= filled,
+                Err(err) => tracing::warn!(error = %err, game_id = %game.id, ?kind, "automatic artwork slot failed"),
+            }
+        }
+        if changed {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// `true` if the slot was empty and is now filled.
+    async fn auto_fill_slot(&self, key: &str, game_id: &str, kind: ArtworkKind, sgdb_id: i64) -> AppResult<bool> {
+        let Some(option) = self.sgdb.images(key, kind, sgdb_id).await?.into_iter().next() else {
+            return Ok(false);
+        };
+        let stored = self.download_into_cache(game_id, kind, &option.url).await?;
+        let (_, outcome) = self.assign(game_id, kind, Some(stored), SlotWrite::FillEmpty).await?;
+        Ok(matches!(outcome, SlotOutcome::Written { .. }))
+    }
+
+    // ── SteamGridDB key ──────────────────────────────────────────────────
+
+    pub async fn api_key_configured(&self) -> AppResult<bool> {
+        Ok(self.api_key().await?.is_some())
+    }
+
+    /// Validates `key` against SteamGridDB, then stores it. Invalid keys are
+    /// rejected and never stored.
+    pub async fn set_api_key(&self, key: String) -> AppResult<()> {
+        let key = key.trim().to_owned();
+        if key.is_empty() || key.len() > 256 || key.chars().any(char::is_whitespace) {
+            return Err(AppError::InvalidInput("API anahtarı biçimi geçersiz".into()));
+        }
+        if !self.sgdb.validate_key(&key).await? {
+            return Err(AppError::InvalidInput("SteamGridDB bu API anahtarını kabul etmedi".into()));
+        }
+        blocking(move || secrets::set(SecretKey::SteamGridDbApiKey, &key)).await
+    }
+
+    pub async fn delete_api_key(&self) -> AppResult<()> {
+        blocking(|| secrets::delete(SecretKey::SteamGridDbApiKey)).await
+    }
+}

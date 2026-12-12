@@ -1,0 +1,71 @@
+import { AnimatePresence, motion } from "framer-motion";
+import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+type NoticeTone = "success" | "error" | "info";
+
+export interface NoticeItem {
+  id: number;
+  tone: NoticeTone;
+  title: string;
+  message?: string | undefined;
+}
+
+const ICONS = { success: CircleCheck, error: CircleAlert, info: Info } as const;
+const ICON_TONE: Record<NoticeTone, string> = {
+  success: "text-brand-alt",
+  error: "text-destructive",
+  info: "text-brand",
+};
+
+/** Bottom-right stack of transient notices (toasts). Presentational: the caller owns the list. */
+export function NoticeStack({
+  notices,
+  onDismiss,
+  className,
+}: {
+  notices: readonly NoticeItem[];
+  onDismiss: (id: number) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      aria-live="polite"
+      className={cn("pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(360px,calc(100vw-32px))] flex-col gap-2", className)}
+    >
+      <AnimatePresence initial={false}>
+        {notices.map((notice) => {
+          const Icon = ICONS[notice.tone];
+          return (
+            <motion.div
+              key={notice.id}
+              layout
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.12 } }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              role={notice.tone === "error" ? "alert" : "status"}
+              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-hairline-strong bg-elevated p-3.5 shadow-xl shadow-black/50"
+            >
+              <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium text-foreground">{notice.title}</p>
+                {notice.message ? (
+                  <p className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">{notice.message}</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                aria-label="Bildirimi kapat"
+                onClick={() => onDismiss(notice.id)}
+                className="-mt-1 -mr-1 grid size-7 shrink-0 place-items-center rounded-md text-faint outline-none hover:bg-highlight hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+    </div>
+  );
+}

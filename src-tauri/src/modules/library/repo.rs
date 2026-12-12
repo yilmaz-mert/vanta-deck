@@ -1,0 +1,422 @@
+//! SQL for the library tables. Plain functions over a borrowed connection:
+//! callers pick the thread (`Db::run`) and the transaction boundary.
+//! No filesystem or network access here.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::model::{ArtworkKind, Game, GameDetails, ImportReport, NewGame, ScanRoot};
+use crate::core::error::{AppError, AppResult};
+
+const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
+     logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
+     added_at, updated_at";
+
+fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
+    Ok(Game {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        exe_path: row.get(2)?,
+        install_dir: row.get(3)?,
+        launch_args: row.get(4)?,
+        cover_path: row.get(5)?,
+        hero_path: row.get(6)?,
+        logo_path: row.get(7)?,
+        accent_color: row.get(8)?,
+        steamgriddb_id: row.get(9)?,
+        total_playtime_secs: row.get(10)?,
+        last_played_at: row.get(11)?,
+        is_favorite: row.get(12)?,
+        added_at: row.get(13)?,
+        updated_at: row.get(14)?,
+    })
+}
+
+pub fn list_games(conn: &Connection) -> AppResult<Vec<Game>> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {GAME_COLUMNS} FROM games ORDER BY title COLLATE NOCASE"))?;
+    let games = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(games)
+}
+
+pub fn find_game(conn: &Connection, id: &str) -> AppResult<Option<Game>> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {GAME_COLUMNS} FROM games WHERE id = ?1"))?;
+    Ok(stmt.query_row([id], game_from_row).optional()?)
+}
+
+/// Like [`find_game`] but a missing id is an error.
+pub fn get_game(conn: &Connection, id: &str) -> AppResult<Game> {
+    find_game(conn, id)?.ok_or_else(|| AppError::NotFound("Oyun".into()))
+}
+
+/// Lower-cased exe paths already in the library (for scan previews).
+pub fn known_exe_paths(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare_cached("SELECT lower(exe_path) FROM games")?;
+    let paths = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paths)
+}
+
+/// Inserts every game whose exe is not in the library yet, in one transaction.
+/// Returns the inserted ids alongside the counts.
+pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppResult<(ImportReport, Vec<String>)> {
+    let tx = conn.transaction()?;
+    let mut ids = Vec::with_capacity(games.len());
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(exe_path) DO NOTHING",
+        )?;
+        for game in games {
+            let id = uuid::Uuid::new_v4().to_string();
+            if stmt.execute(params![id, game.title, game.exe_path, game.install_dir, now])? == 1 {
+                ids.push(id);
+            }
+        }
+    }
+    tx.commit()?;
+    let report = ImportReport { added: ids.len(), skipped: games.len() - ids.len() };
+    Ok((report, ids))
+}
+
+pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i64) -> AppResult<Game> {
+    let GameDetails { title, exe_path, install_dir, launch_args } = details;
+    let changed = conn
+        .execute(
+            "UPDATE games SET title = ?2, exe_path = ?3, install_dir = ?4, launch_args = ?5, updated_at = ?6
+             WHERE id = ?1",
+            params![id, title, exe_path, install_dir, launch_args, now],
+        )
+        .map_err(|err| match err {
+            rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+                AppError::Conflict("Bu çalıştırılabilir dosya başka bir oyuna ait".into())
+            }
+            other => other.into(),
+        })?;
+    if changed == 0 {
+        return Err(AppError::NotFound("Oyun".into()));
+    }
+    get_game(conn, id)
+}
+
+pub fn set_favorite(conn: &Connection, id: &str, favorite: bool, now: i64) -> AppResult<Game> {
+    let changed =
+        conn.execute("UPDATE games SET is_favorite = ?2, updated_at = ?3 WHERE id = ?1", params![id, favorite, now])?;
+    if changed == 0 {
+        return Err(AppError::NotFound("Oyun".into()));
+    }
+    get_game(conn, id)
+}
+
+/// How [`set_artwork`] treats a slot that already holds an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotWrite {
+    /// The user chose this image: replace whatever is there.
+    Replace,
+    /// Automatic lookup: never overwrite an image that is already set.
+    FillEmpty,
+}
+
+/// Result of [`set_artwork`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotOutcome {
+    /// Written; carries the path it replaced (to delete the old file).
+    Written { previous: Option<String> },
+    /// `FillEmpty` found the slot taken; nothing changed.
+    Kept,
+}
+
+/// Points one artwork slot at `path` (or clears it), atomically with the
+/// emptiness check.
+pub fn set_artwork(
+    conn: &mut Connection,
+    id: &str,
+    kind: ArtworkKind,
+    path: Option<&str>,
+    mode: SlotWrite,
+    now: i64,
+) -> AppResult<SlotOutcome> {
+    let tx = conn.transaction()?;
+    let column = kind.column();
+    let previous: Option<String> = tx
+        .query_row(&format!("SELECT {column} FROM games WHERE id = ?1"), [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Oyun".into()))?;
+    if mode == SlotWrite::FillEmpty && previous.is_some() {
+        return Ok(SlotOutcome::Kept);
+    }
+    tx.execute(&format!("UPDATE games SET {column} = ?2, updated_at = ?3 WHERE id = ?1"), params![id, path, now])?;
+    tx.commit()?;
+    Ok(SlotOutcome::Written { previous })
+}
+
+pub fn set_accent(conn: &Connection, id: &str, accent: Option<&str>) -> AppResult<()> {
+    conn.execute("UPDATE games SET accent_color = ?2 WHERE id = ?1", params![id, accent])?;
+    Ok(())
+}
+
+pub fn set_steamgriddb_id(conn: &Connection, id: &str, sgdb_id: i64) -> AppResult<()> {
+    conn.execute("UPDATE games SET steamgriddb_id = ?2 WHERE id = ?1", params![id, sgdb_id])?;
+    Ok(())
+}
+
+/// Deletes the record (sessions cascade). Never touches the game's files.
+pub fn delete_game(conn: &Connection, id: &str) -> AppResult<Game> {
+    let game = get_game(conn, id)?;
+    conn.execute("DELETE FROM games WHERE id = ?1", [id])?;
+    Ok(game)
+}
+
+/// Opens a session row; returns its id.
+pub fn start_session(conn: &Connection, game_id: &str, started_at: i64) -> AppResult<i64> {
+    conn.execute(
+        "INSERT INTO play_sessions (game_id, started_at, last_seen_at) VALUES (?1, ?2, ?2)",
+        params![game_id, started_at],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Removes a session that never really started (the launch failed).
+pub fn delete_session(conn: &Connection, session_id: i64) -> AppResult<()> {
+    conn.execute("DELETE FROM play_sessions WHERE id = ?1 AND ended_at IS NULL", [session_id])?;
+    Ok(())
+}
+
+/// Records that running sessions were alive at the given times.
+pub fn touch_sessions(conn: &mut Connection, seen: &[(i64, i64)]) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "UPDATE play_sessions SET last_seen_at = max(coalesce(last_seen_at, 0), ?2) WHERE id = ?1 AND ended_at IS NULL",
+        )?;
+        for (session_id, last_seen) in seen {
+            stmt.execute(params![session_id, last_seen])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Closes a session and folds its duration into the game's totals, atomically.
+/// A game removed mid-session simply has nothing left to update.
+pub fn finish_session(conn: &mut Connection, session_id: i64, ended_at: i64, duration_secs: u64) -> AppResult<()> {
+    let duration = i64::try_from(duration_secs).unwrap_or(i64::MAX);
+    let tx = conn.transaction()?;
+    let game_id: Option<String> = tx
+        .query_row("SELECT game_id FROM play_sessions WHERE id = ?1", [session_id], |r| r.get(0))
+        .optional()?;
+    if let Some(game_id) = game_id {
+        tx.execute(
+            "UPDATE play_sessions SET ended_at = ?2, duration_secs = ?3 WHERE id = ?1",
+            params![session_id, ended_at, duration],
+        )?;
+        tx.execute(
+            "UPDATE games SET total_playtime_secs = total_playtime_secs + ?2, last_played_at = ?3, updated_at = ?3
+             WHERE id = ?1",
+            params![game_id, duration, ended_at],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Closes sessions a previous run left open (app quit or crashed while a game
+/// ran): each ends at its last heartbeat and counts up to there. Returns how
+/// many were recovered.
+pub fn recover_open_sessions(conn: &mut Connection) -> AppResult<usize> {
+    let open: Vec<(i64, i64, i64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, started_at, coalesce(last_seen_at, started_at) FROM play_sessions WHERE ended_at IS NULL",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (session_id, started_at, last_seen) in &open {
+        let ended_at = (*last_seen).max(*started_at);
+        let duration = u64::try_from(ended_at - started_at).unwrap_or(0);
+        finish_session(conn, *session_id, ended_at, duration)?;
+    }
+    Ok(open.len())
+}
+
+pub fn list_scan_roots(conn: &Connection) -> AppResult<Vec<ScanRoot>> {
+    let mut stmt = conn.prepare_cached("SELECT id, path, added_at FROM scan_roots ORDER BY added_at DESC, id DESC")?;
+    let roots = stmt
+        .query_map([], |r| Ok(ScanRoot { id: r.get(0)?, path: r.get(1)?, added_at: r.get(2)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(roots)
+}
+
+/// Remembers a scanned folder. Re-adding an existing path is a no-op.
+pub fn add_scan_root(conn: &Connection, path: &str, now: i64) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO scan_roots (path, added_at) VALUES (?1, ?2) ON CONFLICT(path) DO NOTHING",
+        params![path, now],
+    )?;
+    Ok(())
+}
+
+pub fn remove_scan_root(conn: &Connection, id: i64) -> AppResult<()> {
+    conn.execute("DELETE FROM scan_roots WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::db::Db;
+
+    fn new_game(title: &str, exe: &str) -> NewGame {
+        NewGame { title: title.into(), exe_path: exe.into(), install_dir: "C:\\Games".into() }
+    }
+
+    #[test]
+    fn import_skips_exes_already_in_the_library() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (first, ids) = insert_games(c, &[new_game("Hades", "C:\\Games\\Hades\\Hades.exe")], 10)?;
+            assert_eq!(first, ImportReport { added: 1, skipped: 0 });
+            assert_eq!(ids.len(), 1);
+
+            let batch = [new_game("Hades", "c:\\games\\hades\\hades.exe"), new_game("Celeste", "C:\\Games\\Celeste.exe")];
+            let (second, _) = insert_games(c, &batch, 20)?;
+            assert_eq!(second, ImportReport { added: 1, skipped: 1 });
+
+            let titles: Vec<String> = list_games(c)?.into_iter().map(|g| g.title).collect();
+            assert_eq!(titles, ["Celeste", "Hades"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn finishing_a_session_accumulates_playtime() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let id = &ids[0];
+
+            let s1 = start_session(c, id, 100)?;
+            finish_session(c, s1, 400, 300)?;
+            let s2 = start_session(c, id, 1000)?;
+            finish_session(c, s2, 1060, 60)?;
+
+            let game = get_game(c, id)?;
+            assert_eq!(game.total_playtime_secs, 360);
+            assert_eq!(game.last_played_at, Some(1060));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn finishing_a_session_of_a_removed_game_is_harmless() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let session = start_session(c, &ids[0], 100)?;
+            delete_game(c, &ids[0])?;
+            finish_session(c, session, 200, 100)?;
+            assert!(list_games(c)?.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn open_sessions_are_recovered_up_to_their_last_heartbeat() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let done = start_session(c, &ids[0], 0)?;
+            finish_session(c, done, 50, 50)?;
+            // App quit while the game ran: last seen 300 s in.
+            let open = start_session(c, &ids[0], 100)?;
+            touch_sessions(c, &[(open, 400)])?;
+            touch_sessions(c, &[(open, 350)])?; // never moves backwards
+            // A launch that crashed before any heartbeat counts zero.
+            start_session(c, &ids[0], 1_000)?;
+
+            assert_eq!(recover_open_sessions(c)?, 2);
+            let game = get_game(c, &ids[0])?;
+            assert_eq!(game.total_playtime_secs, 350);
+            assert_eq!(game.last_played_at, Some(1_000));
+            assert_eq!(recover_open_sessions(c)?, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_failed_launch_leaves_no_session() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let session = start_session(c, &ids[0], 100)?;
+            delete_session(c, session)?;
+            assert_eq!(recover_open_sessions(c)?, 0);
+            assert_eq!(get_game(c, &ids[0])?.last_played_at, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn set_artwork_returns_the_replaced_path() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let replace = SlotWrite::Replace;
+            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Cover, Some("a.png"), replace, 1)?, SlotOutcome::Written {
+                previous: None
+            });
+            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Cover, Some("b.png"), replace, 2)?, SlotOutcome::Written {
+                previous: Some("a.png".into())
+            });
+            assert_eq!(get_game(c, &ids[0])?.cover_path.as_deref(), Some("b.png"));
+            assert!(matches!(
+                set_artwork(c, "missing", ArtworkKind::Hero, None, replace, 3),
+                Err(AppError::NotFound(_))
+            ));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn automatic_artwork_never_overwrites_a_users_pick() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            set_artwork(c, &ids[0], ArtworkKind::Cover, Some("mine.png"), SlotWrite::Replace, 1)?;
+            let auto = set_artwork(c, &ids[0], ArtworkKind::Cover, Some("auto.png"), SlotWrite::FillEmpty, 2)?;
+            assert_eq!(auto, SlotOutcome::Kept);
+            assert_eq!(get_game(c, &ids[0])?.cover_path.as_deref(), Some("mine.png"));
+            let hero = set_artwork(c, &ids[0], ArtworkKind::Hero, Some("hero.png"), SlotWrite::FillEmpty, 3)?;
+            assert_eq!(hero, SlotOutcome::Written { previous: None });
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn editing_to_another_games_exe_is_a_conflict() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("A", "C:\\A.exe"), new_game("B", "C:\\B.exe")], 0)?;
+            let details = GameDetails {
+                title: "B".into(),
+                exe_path: "c:\\a.exe".into(),
+                install_dir: "C:\\".into(),
+                launch_args: String::new(),
+            };
+            let result = update_details(c, &ids[1], &details, 1);
+            assert!(matches!(result, Err(AppError::Conflict(_))));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn scan_roots_are_unique_ignoring_case() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            add_scan_root(c, "D:\\Games", 1)?;
+            add_scan_root(c, "d:\\games", 2)?;
+            let roots = list_scan_roots(c)?;
+            assert_eq!(roots.len(), 1);
+            remove_scan_root(c, roots[0].id)?;
+            assert!(list_scan_roots(c)?.is_empty());
+            Ok(())
+        })
+    }
+}

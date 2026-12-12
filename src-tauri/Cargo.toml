@@ -14,7 +14,7 @@ name = "vanta_deck_lib"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
@@ -27,6 +27,14 @@ serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Step 2 — library, persistence, artwork
+rusqlite = { version = "0.44", features = ["bundled"] }        # SQLite compiled in: no external DLL
+keyring = "4"                                                  # default `v1` → Windows Credential Manager
+reqwest = { version = "0.13", features = ["json"] }            # default TLS = rustls
+uuid = { version = "1", features = ["v4"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [lints.rust]
 unsafe_code = "forbid"

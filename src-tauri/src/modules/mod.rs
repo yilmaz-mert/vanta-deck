@@ -6,4 +6,7 @@
 //! - Each module exposes a small interface (`mod.rs`) and its own
 //!   `#[tauri::command]`s in `commands.rs`, registered in `lib.rs`.
 //!
-//! Planned (Faz 1): `library`, `cloud_save`, `tray`, `palette`.
+//! - `library` (Step 2): local games, artwork, launching, playtime.
+//! - Planned: `cloud_save` (Step 3).
+
+pub mod library;

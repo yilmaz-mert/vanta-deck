@@ -21,8 +21,9 @@ cd src-tauri && cargo clippy --all-targets
 Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo test` ve `cargo clippy` hatasız geçmelidir.
 
 ## Klasör yapısı
-- `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`). Modüllere bağımlı olamaz.
-- `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` + iç dosyalar.
+- `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`, `db`, `secrets`, `shell`, `tray`). Modüllere bağımlı olamaz.
+- `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` (ince) + iç dosyalar. Örnek: `library/` (`service.rs` davranış, `repo.rs` SQL, saf `scanner`/`tracker` mantığı testli).
+- Şema değişikliği = `core/db.rs` `MIGRATIONS` dizisine yeni giriş; yayımlanmış migration düzenlenmez.
 - `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`).
 - `src/lib/tauri.ts` — tipli IPC seam'i. `src/app/` — uygulama geneli store'lar ve navigasyon metadatası. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
 - Palete komut eklemek: `registerCommandProvider` (`features/command-palette/commandRegistry.ts`); palet UI'ına dokunma.
@@ -38,7 +39,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 
 ## IPC tip güvenliği
 - `@tauri-apps/api` yalnızca `src/lib/tauri.ts` içinde import edilir. Feature'lar `ipc.*` / `appWindow.*` kullanır.
-- Yeni komut = aynı değişiklikte: Rust komutu → `lib.rs` `generate_handler!` → `tauri.ts` `Commands` tablosu + tip aynası → gerekiyorsa `capabilities/default.json` izni.
+- Yeni komut = aynı değişiklikte: Rust komutu → `lib.rs` `generate_handler!` → `build.rs` `COMMANDS` → onu çağıran pencerenin `capabilities/<pencere>.json` dosyasına `allow-<komut-adı>` → `tauri.ts` `Commands` tablosu + tip aynası. Yeni `AppError` varyantı → `IpcErrorKind` aynası.
 - Rust struct'ları `#[serde(rename_all = "camelCase")]`; TS tarafı birebir aynı alanlar. `any` yasak; dış veri `unknown` olarak alınıp daraltılır.
 
 ## React kuralları
