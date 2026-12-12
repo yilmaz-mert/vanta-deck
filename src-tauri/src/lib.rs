@@ -1,8 +1,8 @@
 //! Vanta Deck — Tauri application entry point.
 //!
-//! Wiring only: plugins, shared state (the event bus) and the IPC command
-//! table. Domain behaviour lives in `modules/*`; cross-cutting pieces in
-//! `core/*`. See `docs/ARCHITECTURE.md`.
+//! Wiring only: plugins, shared state (the event bus), window-event routing
+//! and the IPC command table. Domain behaviour lives in `modules/*`;
+//! cross-cutting pieces in `core/*`. See `docs/ARCHITECTURE.md`.
 
 mod core;
 mod modules;
@@ -10,6 +10,7 @@ mod modules;
 use tracing_subscriber::EnvFilter;
 
 use crate::core::event_bus::{self, EventBus};
+use crate::core::{app_info, shell, tray};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
@@ -25,14 +26,27 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup({
             let bus = bus.clone();
-            move |_app| {
+            move |app| {
                 event_bus::spawn_event_logger(&bus);
+                tray::init(app.handle())?;
+                shell::init(app.handle());
                 tracing::info!("Vanta Deck ready");
                 Ok(())
             }
         })
         .manage(bus)
-        .invoke_handler(tauri::generate_handler![core::app_info::app_info])
+        .on_window_event(|window, event| {
+            shell::on_window_event(window, event);
+            tray::on_window_event(window, event);
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info::app_info,
+            app_info::core_status,
+            shell::show_main_window,
+            shell::hide_main_window,
+            shell::quit_app,
+            tray::toggle_tray_widget,
+        ])
         .run(tauri::generate_context!());
 
     if let Err(err) = result {

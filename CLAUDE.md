@@ -23,7 +23,9 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 ## Klasör yapısı
 - `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`). Modüllere bağımlı olamaz.
 - `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` + iç dosyalar.
-- `src/lib/tauri.ts` — tipli IPC seam'i. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
+- `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`).
+- `src/lib/tauri.ts` — tipli IPC seam'i. `src/app/` — uygulama geneli store'lar ve navigasyon metadatası. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
+- Palete komut eklemek: `registerCommandProvider` (`features/command-palette/commandRegistry.ts`); palet UI'ına dokunma.
 
 ## Rust kuralları
 - `unwrap()`, `expect()`, `panic!` **yasak** (clippy `deny`). Hataları `?` ile yay. Testlerde de `Result` döndür.
@@ -40,7 +42,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 - Rust struct'ları `#[serde(rename_all = "camelCase")]`; TS tarafı birebir aynı alanlar. `any` yasak; dış veri `unknown` olarak alınıp daraltılır.
 
 ## React kuralları
-- Feature başına bir `zustand` store; bileşenler **selector** ile dar dilim okur (`useStore(s => s.x)`), tüm store'u değil.
+- Uygulama geneli state `src/app/`'te, feature'a özgü state feature'ın kendi `zustand` store'unda; bileşenler **selector** ile dar dilim okur (`useStore(s => s.x)`), tüm store'u değil.
 - Uzun listeler (kütüphane) sanallaştırılır; görseller sabit boyutlu ve `loading="lazy"`.
 - Ağır feature'lar `React.lazy` ile bölünür; `useEffect` içinde veri çekiminde iptal/yarış korunur.
 - Gereksiz `useMemo`/`useCallback` ekleme; ölçülmüş bir sorun yoksa sade kod.

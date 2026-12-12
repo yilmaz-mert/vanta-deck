@@ -34,12 +34,26 @@ pub enum DomainEvent {
 #[derive(Debug, Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<DomainEvent>,
+    capacity: usize,
+}
+
+/// Point-in-time snapshot for diagnostics UI. Mirrored in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventBusStats {
+    pub capacity: usize,
+    pub subscribers: usize,
 }
 
 impl EventBus {
     pub fn new(capacity: usize) -> Self {
-        let (tx, _rx) = broadcast::channel(capacity.max(1));
-        Self { tx }
+        let capacity = capacity.max(1);
+        let (tx, _rx) = broadcast::channel(capacity);
+        Self { tx, capacity }
+    }
+
+    pub fn stats(&self) -> EventBusStats {
+        EventBusStats { capacity: self.capacity, subscribers: self.tx.receiver_count() }
     }
 
     /// Publishes `event` to every current subscriber; returns how many received it.
@@ -90,6 +104,16 @@ mod tests {
         assert_eq!(a.recv().await?, launched("2"));
         assert_eq!(b.recv().await?, launched("1"));
         Ok(())
+    }
+
+    #[test]
+    fn stats_track_live_subscribers() {
+        let bus = EventBus::new(0);
+        assert_eq!(bus.stats(), EventBusStats { capacity: 1, subscribers: 0 });
+        let rx = bus.subscribe();
+        assert_eq!(bus.stats().subscribers, 1);
+        drop(rx);
+        assert_eq!(bus.stats().subscribers, 0);
     }
 
     #[test]

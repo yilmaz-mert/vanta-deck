@@ -1,14 +1,17 @@
 import { MotionConfig } from "framer-motion";
-import { ReadyScreen } from "@/features/shell/ReadyScreen";
-import { TitleBar } from "@/features/shell/TitleBar";
+import { lazy, Suspense } from "react";
+import { currentWindowLabel } from "@/lib/tauri";
+
+// Each window downloads only its own UI: the tray widget never loads the main shell.
+const MainShell = lazy(() => import("@/features/shell/MainShell").then((m) => ({ default: m.MainShell })));
+const TrayWidget = lazy(() => import("@/features/tray/TrayWidget").then((m) => ({ default: m.TrayWidget })));
+
+const windowLabel = currentWindowLabel();
 
 export function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-full flex-col bg-canvas">
-        <TitleBar />
-        <ReadyScreen />
-      </div>
+      <Suspense fallback={null}>{windowLabel === "tray-widget" ? <TrayWidget /> : <MainShell />}</Suspense>
     </MotionConfig>
   );
 }

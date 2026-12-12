@@ -38,16 +38,18 @@
 - Masaüstü UI süreci ve oyun başlatıcı **ASLA** yönetici (Admin) yetkisiyle çalışmaz. Manifest `asInvoker` kalır; UAC yükseltmesi istenmez.
 - Yönetici yetkisi gerektiren her şey (Faz 3: DNS/DPI, fan kontrolü, servis kurulumu) ayrı bir **Windows Service** veya **sidecar** sürecinde yaşar.
 - UI ↔ ayrıcalıklı süreç iletişimi yalnızca **Named Pipes** (veya eşdeğeri yerel RPC) üzerinden; pipe ACL'i yalnızca etkileşimli kullanıcının SID'ine izin verir. Protokol dar, sürümlü ve allow-list tabanlıdır: ayrıcalıklı taraf rastgele komut/yol kabul etmez.
-- Tauri capability'leri (`src-tauri/capabilities/`) en az yetki ilkesiyle tutulur: bir izin, onu kullanan özellikle aynı değişiklikte eklenir.
+- Tauri capability'leri (`src-tauri/capabilities/`) en az yetki ilkesiyle tutulur: bir izin, onu kullanan özellikle aynı değişiklikte eklenir. **Pencere başına bir dosya:** `main.json` (pencere kontrolleri; eklenti izinleri onları kullanan özellikle eklenir), `tray-widget.json` (yalnızca `core:default`). Yeni pencere = yeni capability dosyası; uygulamanın kendi `#[tauri::command]`'ları tüm pencerelere açıktır, eklenti izinleri değildir.
 
 ### 3.2 Modüler Çekirdek & Event Bus (Rust)
 ```
 src-tauri/src/
-├── lib.rs                # Sadece kablolama: plugin'ler, state, generate_handler!
+├── lib.rs                # Sadece kablolama: plugin'ler, state, pencere olayı yönlendirme, generate_handler!
 ├── core/                 # Modüllerden bağımsız ortak yapı taşları
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── event_bus.rs      # EventBus + DomainEvent (tokio broadcast)
-│   └── app_info.rs
+│   ├── shell.rs          # main pencere yaşam döngüsü, Alt+Shift+V global kısayolu, pencere komutları
+│   ├── tray.rs           # Tepsi ikonu + menü, tray-widget konumlama (DPI-aware) ve blur/yeniden açılma koruması
+│   └── app_info.rs       # app_info + core_status (tanılama)
 └── modules/              # Her domain izole bir klasör
     ├── library/          # mod.rs (interface) · commands.rs · iç dosyalar
     └── cloud_save/
@@ -58,6 +60,8 @@ src-tauri/src/
 - **Event payload'ları küçük ve sahipli:** id'ler ve skaler değerler; tüm kayıt değil. Alıcı detay gerekiyorsa kendi verisinden okur.
 - **Modül tasarımı — deep module:** her modülün `mod.rs`'i küçük bir interface sunar (birkaç fonksiyon/tip), karmaşıklık içeride kalır. Değişen dış bağımlılıklar (Drive API, dosya sistemi, saat) bir trait seam'inin arkasına alınır ve modüle **dışarıdan verilir**; testler bu seam'de in-memory adapter kullanır. Tek adapter'ı olan seam hipotetiktir — gerçek bir ikinci adapter (ör. test fake'i) yoksa seam açılmaz.
 - **Uzun işler** (`tokio`) Tauri'nin async runtime'ında (`tauri::async_runtime`) koşar; UI thread'i ve komut handler'ları bloklanmaz. İlerleme, frontend'e Tauri event'leriyle akıtılır.
+- **Pencereler ve yaşam döngüsü:** iki pencere vardır: `main` ve `tray-widget` (360×440, başlangıçta gizli, görev çubuğunda yok, her zaman üstte). `main` kapatılınca gizlenir, uygulama tepside yaşar; gerçek çıkış yalnızca `shell::quit` (tepsi menüsü, palet, widget). Widget odak kaybında gizlenir; tepsi tıklamasının yarattığı blur'dan sonraki 200 ms içindeki toggle yutulur (kapat-aç titremesi yok). Her `core` dosyası pencere olaylarından yalnızca kendi etiketini işler; `lib.rs` tümünü sırayla yönlendirir.
+- **Global kısayollar Rust'ta kaydedilir** (`tauri-plugin-global-shortcut`, `on_shortcut`). Kayıt başarısızsa (başka program tutuyorsa) uygulama `warn` loglar ve devam eder; durum `core_status` ile UI'a raporlanır. Frontend'e yalnızca sonuç event'i gider (`vanta://open-command-palette`), bu yüzden JS tarafına global-shortcut izni verilmez.
 
 ### 3.3 IPC Sözleşmesi
 - Her `#[tauri::command]` `AppResult<T>` döner; hata frontend'e `{ kind, message }` olarak serileşir.
@@ -68,20 +72,29 @@ src-tauri/src/
 ### 3.4 Frontend Modülerliği
 ```
 src/
-├── main.tsx / App.tsx    # Kök: provider'lar + shell
+├── main.tsx / App.tsx    # Kök; App pencere etiketine göre MainShell ya da TrayWidget'ı lazy yükler
 ├── index.css             # Tailwind v4 + Obsidian Bento tokenları (tek kaynak)
+├── app/                  # Uygulama geneli durum ve metadata (feature'lardan bağımsız)
+│   ├── navigation.ts     # PageId, nav grupları (Faz 1–3), planlı modül metinleri — saf veri
+│   ├── ui-store.ts       # zustand: sayfa, sol menü, palet, kalıcı tercihler (localStorage, sürümlü)
+│   └── core-status.ts    # app_info + core_status anlık görüntüsü, pencere başına bir kez yüklenir
 ├── lib/
-│   ├── tauri.ts          # Tipli IPC seam'i
+│   ├── tauri.ts          # Tipli IPC seam'i (ipc, events, appWindow, currentWindowLabel)
+│   ├── use-subscription.ts # Async Tauri aboneliği için güvenli hook
 │   └── utils.ts          # cn() (clsx + tailwind-merge)
-├── components/ui/        # shadcn/ui uyumlu, domain bilgisi olmayan primitive'ler
-└── features/             # Feature-based: her feature kendi bileşen/hook/store'u ile
-    ├── shell/            # TitleBar, layout, ReadyScreen
-    ├── library/          # (Faz 1)
-    ├── cloud-save/       # (Faz 1)
-    └── palette/          # (Faz 1)
+├── components/ui/        # shadcn/ui uyumlu, domain bilgisi olmayan primitive'ler (button, badge, panel…)
+├── components/brand/     # LogoMark
+└── features/             # Feature-based: her feature kendi bileşen/hook'u ile
+    ├── shell/            # MainShell (sayfa kompozisyonu), TitleBar, Sidebar
+    ├── command-palette/  # cmdk paleti + commandRegistry (modüllerin komut eklediği seam)
+    ├── tray/             # TrayWidget (tray-widget penceresi)
+    ├── overview/ library/ cloud-save/ settings/
+    └── planned/          # Faz 2/3 modülleri için ortak önizleme sayfası
 ```
-- Bir feature başka bir feature'ın iç dosyasını import etmez; paylaşılacak şey `components/ui` veya `lib`'e taşınır.
-- Global state `zustand` ile, **feature başına bir store**; bileşenler selector ile yalnızca ihtiyaç duydukları dilimi okur.
+- Feature'lar `app/`, `lib/`, `components/` import eder; bir feature başka bir feature'ın iç dosyasını import etmez. İstisna: `shell/MainShell` sayfaları birleştiren kompozisyon köküdür ve her feature'ın sayfa bileşenini import eder.
+- **Komut paleti seam'i:** bir modül palete `registerCommandProvider(id, () => commands)` ile komut ekler; palet UI'ına dokunmaz. Provider'lar her açılışta çağrılır, başlıklar canlı durumu yansıtabilir.
+- Uygulama geneli state `src/app/` altındaki zustand store'larında; feature'a özgü state o feature'ın store'unda. Bileşenler selector ile yalnızca ihtiyaç duydukları dilimi okur.
+- Her pencere yalnızca kendi UI chunk'ını yükler (`React.lazy`); palet ilk açılıştan önce boşta önceden yüklenir.
 - `components/ui` primitive'leri shadcn/ui kalıbını izler (`cva` varyantları + `cn`), `components.json` ile CLI uyumludur.
 
 ## 4. Tasarım Sistemi — "Obsidian Bento"
@@ -93,8 +106,11 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | `canvas` | `#09090B` | Uygulama arka planı (pencere `backgroundColor` ile aynı → beyaz flaş yok) |
 | `surface` | `#111114` | Bento kartları |
 | `elevated` | `#18181B` | Hover, popover, palet |
+| `elevated-hover` | `#1F1F23` | Elevated yüzeyin hover hali |
 | `hairline` | `rgba(255,255,255,0.07)` | 1px kenarlıklar |
-| `brand` | `#7C6CFF` | Electric Indigo — varsayılan vurgu |
+| `text-faint` | `#85858F` | Üçüncül metin; surface/elevated üzerinde ≥4.5:1 |
+| `brand` | `#7C6CFF` | Electric Indigo — varsayılan vurgu (gösterge, odak halkası) |
+| `brand-strong` | `#6656F5` | Dolu butonlar; beyaz metinle ≥4.5:1 |
 | `brand-alt` | `#4FC3D9` | Slate Cyan — ikincil vurgu, durum |
 | `ambient` | `rgb(124 108 255 / .14)` | Ambiyans parıltısı; oyun detayında kapaktan türetilen renkle runtime'da ezilir |
 
@@ -125,3 +141,6 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-12 | Modüller arası iletişim yalnızca `EventBus` | Modüller bağımsız test edilir, eklenip çıkarılabilir |
 | 2026-12-12 | `rust-version` = kurulu stable (1.95) | Düşük MSRV, Cargo'nun MSRV-aware resolver'ı ile eski Tauri crate'lerini seçtiriyor ve npm paketleriyle major/minor uyuşmazlığı (Tauri CLI hatası) doğuruyor. Rust crate ↔ `@tauri-apps/*` sürümleri aynı minor'da tutulur |
 | 2026-12-12 | `pnpm tauri` → `scripts/tauri.mjs` sarmalayıcısı | Bu makinede VS Community 2026 C++ araç seti eksik; sarmalayıcı x64 araç seti tam olan kurulumun `vcvars64.bat` ortamını yükler |
+| 2026-12-13 | Capability'ler pencere başına ayrı dosya; JS global-shortcut izinleri kaldırıldı | En az yetki: widget yalnızca `core:default`; kısayollar Rust'ta kaydedildiği için webview'ın kısayol kaydetmesine gerek yok |
+| 2026-12-13 | `main` kapatılınca tepsiye gizlenir | Komut merkezi arka planda yaşar; global kısayol ve tepsi her zaman çalışır. Çıkış açık bir eylemdir |
+| 2026-12-13 | Router kütüphanesi yok; sayfa `ui-store.page` | Tek pencereli masaüstü kabuğu, derin link/geri tuşu ihtiyacı yok. İhtiyaç doğarsa yeniden değerlendirilir |

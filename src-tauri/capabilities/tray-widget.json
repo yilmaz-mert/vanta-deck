@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray-widget",
+  "description": "Tray mini widget. Talks to Rust only through app commands (show_main_window, quit_app, app_info, core_status) and listens to events; core:default covers IPC, events and reading its own window state.",
+  "windows": ["tray-widget"],
+  "permissions": ["core:default"]
+}

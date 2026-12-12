@@ -1,0 +1,286 @@
+//! System tray icon and the `tray-widget` mini window.
+//!
+//! # Interface
+//! - [`init`] — call once from `setup`: builds the tray icon, its context menu
+//!   and the widget state.
+//! - [`toggle_widget`] — hide the widget if visible; otherwise place it in the
+//!   bottom-right corner of the work area of the monitor under the mouse
+//!   cursor (the "active" monitor), DPI-aware, then show + focus.
+//! - Command `toggle_tray_widget` — the same, for the frontend.
+//! - [`on_window_event`] — route every window event here; only the widget's
+//!   are handled. The widget hides when it loses focus (including when `main`
+//!   is focused) and on close requests.
+//!
+//! Re-open guard: clicking the tray icon while the widget is open blurs (and
+//! hides) the widget before the click completes. The left-button *press*
+//! therefore records whether the widget was open — visible, or blur-hidden
+//! within [`REOPEN_GUARD`] — and the *release* closes instead of reopening.
+//! Measuring at the press keeps this correct however long the button is held.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent};
+
+use super::error::AppResult;
+use super::shell;
+
+pub const WIDGET_WINDOW: &str = "tray-widget";
+
+const TRAY_ID: &str = "vanta-tray";
+const MENU_OPEN_MAIN: &str = "open-main";
+const MENU_TOGGLE_WIDGET: &str = "toggle-widget";
+const MENU_QUIT: &str = "quit";
+
+/// Logical (DIP) size; must match `tray-widget` in `tauri.conf.json`.
+const WIDGET_SIZE: (f64, f64) = (360.0, 440.0);
+/// Logical gap between the widget and the work-area edges.
+const EDGE_MARGIN: f64 = 12.0;
+const REOPEN_GUARD: Duration = Duration::from_millis(200);
+
+#[derive(Default)]
+struct WidgetState {
+    last_blur_hide: Mutex<Option<Instant>>,
+    /// Set on left-button press: the widget was open when the click began.
+    press_found_open: AtomicBool,
+}
+
+impl WidgetState {
+    fn mark_blur_hide(&self) {
+        *self.last_blur_hide.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    fn hidden_by_blur_just_now(&self) -> bool {
+        self.last_blur_hide
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+    }
+}
+
+pub fn init(app: &AppHandle) -> tauri::Result<()> {
+    app.manage(WidgetState::default());
+
+    let open = MenuItem::with_id(app, MENU_OPEN_MAIN, "Vanta Deck'i Aç", true, None::<&str>)?;
+    let widget = MenuItem::with_id(app, MENU_TOGGLE_WIDGET, "Mini Widget", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, "Çıkış", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &widget, &separator, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Vanta Deck")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            MENU_OPEN_MAIN => log_err("show main window", shell::show_main(app)),
+            MENU_TOGGLE_WIDGET => log_err("toggle tray widget", toggle_widget(app)),
+            MENU_QUIT => shell::quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            let TrayIconEvent::Click { button: MouseButton::Left, button_state, position, .. } = event else {
+                return;
+            };
+            let app = tray.app_handle();
+            match button_state {
+                MouseButtonState::Down => remember_press(app),
+                MouseButtonState::Up => log_err("toggle tray widget", on_tray_release(app, position)),
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+pub fn toggle_widget(app: &AppHandle) -> tauri::Result<()> {
+    let Some(widget) = app.get_webview_window(WIDGET_WINDOW) else {
+        tracing::warn!("tray widget window missing");
+        return Ok(());
+    };
+    if widget.is_visible()? {
+        return widget.hide();
+    }
+    if app.state::<WidgetState>().hidden_by_blur_just_now() {
+        return Ok(());
+    }
+    show_widget(app, None)
+}
+
+#[tauri::command]
+pub fn toggle_tray_widget(app: AppHandle) -> AppResult<()> {
+    Ok(toggle_widget(&app)?)
+}
+
+fn remember_press(app: &AppHandle) {
+    let state = app.state::<WidgetState>();
+    let visible = app
+        .get_webview_window(WIDGET_WINDOW)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    state.press_found_open.store(visible || state.hidden_by_blur_just_now(), Ordering::Relaxed);
+}
+
+fn on_tray_release(app: &AppHandle, click: PhysicalPosition<f64>) -> tauri::Result<()> {
+    if app.state::<WidgetState>().press_found_open.swap(false, Ordering::Relaxed) {
+        // The click started on an open widget: it means "close". It may already be blur-hidden.
+        return match app.get_webview_window(WIDGET_WINDOW) {
+            Some(widget) => widget.hide(),
+            None => Ok(()),
+        };
+    }
+    show_widget(app, Some(click))
+}
+
+/// Places the widget on the monitor under `tray_click` (or the cursor), then shows and focuses it.
+fn show_widget(app: &AppHandle, tray_click: Option<PhysicalPosition<f64>>) -> tauri::Result<()> {
+    let Some(widget) = app.get_webview_window(WIDGET_WINDOW) else {
+        tracing::warn!("tray widget window missing");
+        return Ok(());
+    };
+
+    let point = match tray_click {
+        Some(p) => Some(p),
+        None => app.cursor_position().ok(),
+    };
+    let monitor = match point {
+        Some(p) => app.monitor_from_point(p.x, p.y)?,
+        None => None,
+    };
+    match monitor.or(app.primary_monitor()?) {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let area = monitor.work_area();
+            let work_area = PxRect {
+                x: area.position.x,
+                y: area.position.y,
+                width: i32::try_from(area.size.width).unwrap_or(i32::MAX),
+                height: i32::try_from(area.size.height).unwrap_or(i32::MAX),
+            };
+            let size = (to_physical(WIDGET_SIZE.0, scale), to_physical(WIDGET_SIZE.1, scale));
+            let (x, y) = flyout_position(
+                work_area,
+                size,
+                to_physical(EDGE_MARGIN, scale),
+                // Only a tray click says where the taskbar is; the cursor could be anywhere.
+                tray_click.map(|p| p.y.round() as i32),
+            );
+            // Position first so a DPI change on monitor switch happens before sizing,
+            // then pin the physical size for the target monitor and re-assert the position.
+            let position = PhysicalPosition::new(x, y);
+            widget.set_position(position)?;
+            widget.set_size(PhysicalSize::new(size.0.max(1) as u32, size.1.max(1) as u32))?;
+            widget.set_position(position)?;
+        }
+        None => widget.center()?,
+    }
+
+    widget.show()?;
+    widget.set_focus()
+}
+
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != WIDGET_WINDOW {
+        return;
+    }
+    match event {
+        WindowEvent::Focused(false) if window.is_visible().unwrap_or(false) => {
+            log_err("hide tray widget on blur", window.hide());
+            window.state::<WidgetState>().mark_blur_hide();
+        }
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            log_err("hide tray widget on close", window.hide());
+        }
+        _ => {}
+    }
+}
+
+fn log_err(action: &str, result: tauri::Result<()>) {
+    if let Err(err) = result {
+        tracing::warn!(error = %err, action, "tray action failed");
+    }
+}
+
+fn to_physical(logical: f64, scale: f64) -> i32 {
+    (logical * scale).round() as i32
+}
+
+/// A rectangle in physical pixels (virtual-desktop coordinates; may be negative).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PxRect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+/// Top-left corner for a `size` flyout inside `work_area`, `margin` away from
+/// the right edge and from the taskbar edge.
+///
+/// The taskbar edge is inferred from `anchor_y` (the tray click): a click in the
+/// upper half of the work area means a top taskbar, otherwise bottom. The result
+/// is clamped so the flyout stays inside the work area; if it cannot fit, it is
+/// pinned to the work area's top-left corner.
+fn flyout_position(work_area: PxRect, size: (i32, i32), margin: i32, anchor_y: Option<i32>) -> (i32, i32) {
+    let right = work_area.x + work_area.width;
+    let bottom = work_area.y + work_area.height;
+    let top_taskbar = anchor_y.is_some_and(|y| y < work_area.y + work_area.height / 2);
+
+    let x = right - size.0 - margin;
+    let y = if top_taskbar { work_area.y + margin } else { bottom - size.1 - margin };
+
+    // `max` keeps min <= max so `clamp` cannot panic.
+    (
+        x.clamp(work_area.x, (right - size.0).max(work_area.x)),
+        y.clamp(work_area.y, (bottom - size.1).max(work_area.y)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FHD: PxRect = PxRect { x: 0, y: 0, width: 1920, height: 1032 };
+
+    #[test]
+    fn bottom_right_above_taskbar_at_100_percent() {
+        assert_eq!(flyout_position(FHD, (360, 440), 12, Some(1060)), (1548, 580));
+    }
+
+    #[test]
+    fn scales_size_and_margin_at_150_percent() {
+        let area = PxRect { x: 0, y: 0, width: 2560, height: 1392 };
+        let size = (to_physical(360.0, 1.5), to_physical(440.0, 1.5));
+        assert_eq!(size, (540, 660));
+        assert_eq!(flyout_position(area, size, to_physical(12.0, 1.5), None), (2002, 714));
+    }
+
+    #[test]
+    fn top_taskbar_places_flyout_under_it() {
+        let area = PxRect { x: 0, y: 48, width: 1920, height: 1032 };
+        assert_eq!(flyout_position(area, (360, 440), 12, Some(20)), (1548, 60));
+    }
+
+    #[test]
+    fn secondary_monitor_left_of_primary() {
+        let area = PxRect { x: -1920, y: 0, width: 1920, height: 1040 };
+        assert_eq!(flyout_position(area, (360, 440), 12, Some(1060)), (-372, 588));
+    }
+
+    #[test]
+    fn clamps_to_work_area_when_flyout_does_not_fit() {
+        let tiny = PxRect { x: 100, y: 50, width: 300, height: 400 };
+        assert_eq!(flyout_position(tiny, (360, 440), 12, None), (100, 50));
+    }
+
+    #[test]
+    fn never_leaves_work_area_with_huge_margin() {
+        let (x, y) = flyout_position(FHD, (360, 440), 5000, None);
+        assert!((0..=1920 - 360).contains(&x));
+        assert!((0..=1032 - 440).contains(&y));
+    }
+}

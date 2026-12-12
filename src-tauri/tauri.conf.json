@@ -24,6 +24,22 @@
         "shadow": true,
         "theme": "Dark",
         "backgroundColor": "#09090B"
+      },
+      {
+        "label": "tray-widget",
+        "title": "Vanta Deck Mini",
+        "width": 360,
+        "height": 440,
+        "visible": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "shadow": true,
+        "theme": "Dark",
+        "backgroundColor": "#09090B"
       }
     ],
     "security": {

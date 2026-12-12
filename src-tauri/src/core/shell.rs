@@ -1,0 +1,116 @@
+//! Main-window lifecycle, the global palette shortcut and window IPC commands.
+//!
+//! # Interface
+//! - [`init`] — call once from `setup`: registers `Alt+Shift+V`. If another
+//!   program owns the combination, it logs a warning and carries on; the
+//!   result is reported by `core_status`.
+//! - [`show_main`] / [`quit`] — used by the tray and by commands.
+//! - [`on_window_event`] — closing `main` hides it to the tray instead of
+//!   exiting; real exit is only [`quit`] (tray menu, palette, widget).
+//! - Commands: `show_main_window`, `hide_main_window`, `quit_app`.
+//!
+//! `shell` does not know about the tray widget: focusing `main` blurs the
+//! widget, which hides itself (see `tray`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+use super::error::AppResult;
+
+pub const MAIN_WINDOW: &str = "main";
+/// Emitted to `main` when the global shortcut fires. Mirrored in `src/lib/tauri.ts`.
+pub const OPEN_PALETTE_EVENT: &str = "vanta://open-command-palette";
+pub const PALETTE_SHORTCUT_LABEL: &str = "Alt+Shift+V";
+
+#[derive(Default)]
+pub struct ShellState {
+    palette_shortcut_registered: AtomicBool,
+}
+
+impl ShellState {
+    pub fn palette_shortcut_registered(&self) -> bool {
+        self.palette_shortcut_registered.load(Ordering::Relaxed)
+    }
+}
+
+pub fn init(app: &AppHandle) {
+    app.manage(ShellState::default());
+
+    let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyV);
+    let registered = app.global_shortcut().on_shortcut(shortcut, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            open_command_palette(app);
+        }
+    });
+    match registered {
+        Ok(()) => {
+            app.state::<ShellState>().palette_shortcut_registered.store(true, Ordering::Relaxed);
+            tracing::info!(shortcut = PALETTE_SHORTCUT_LABEL, "global shortcut registered");
+        }
+        Err(err) => {
+            tracing::warn!(shortcut = PALETTE_SHORTCUT_LABEL, error = %err, "global shortcut unavailable; continuing without it");
+        }
+    }
+}
+
+fn open_command_palette(app: &AppHandle) {
+    if let Err(err) = show_main(app) {
+        tracing::warn!(error = %err, "could not show main window for palette");
+    }
+    if let Err(err) = app.emit_to(MAIN_WINDOW, OPEN_PALETTE_EVENT, ()) {
+        tracing::warn!(error = %err, "could not emit open-command-palette");
+    }
+}
+
+/// Restores, shows and focuses `main`.
+pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    let Some(main) = app.get_webview_window(MAIN_WINDOW) else {
+        tracing::warn!("main window missing");
+        return Ok(());
+    };
+    main.unminimize()?;
+    main.show()?;
+    main.set_focus()
+}
+
+fn hide_main(app: &AppHandle) -> tauri::Result<()> {
+    match app.get_webview_window(MAIN_WINDOW) {
+        Some(main) => main.hide(),
+        None => Ok(()),
+    }
+}
+
+pub fn quit(app: &AppHandle) {
+    tracing::info!("quit requested");
+    app.exit(0);
+}
+
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != MAIN_WINDOW {
+        return;
+    }
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        api.prevent_close();
+        if let Err(err) = window.hide() {
+            tracing::warn!(error = %err, "could not hide main window on close");
+        }
+    }
+}
+
+#[tauri::command]
+pub fn show_main_window(app: AppHandle) -> AppResult<()> {
+    Ok(show_main(&app)?)
+}
+
+#[tauri::command]
+pub fn hide_main_window(app: AppHandle) -> AppResult<()> {
+    Ok(hide_main(&app)?)
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) -> AppResult<()> {
+    quit(&app);
+    Ok(())
+}

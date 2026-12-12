@@ -1,9 +1,12 @@
-//! `app_info` — the first typed IPC command; used by the shell's ready screen.
+//! App introspection commands: `app_info` (static facts) and `core_status`
+//! (live state of core services). Used by the shell, overview and tray widget.
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
 use super::error::AppResult;
+use super::event_bus::{EventBus, EventBusStats};
+use super::shell::{PALETTE_SHORTCUT_LABEL, ShellState};
 
 /// Mirrored by `AppInfo` in `src/lib/tauri.ts`.
 #[derive(Debug, Serialize)]
@@ -21,5 +24,31 @@ pub fn app_info(app: AppHandle) -> AppResult<AppInfo> {
         name: pkg.name.clone(),
         version: pkg.version.to_string(),
         data_dir: app.path().app_data_dir()?.display().to_string(),
+    })
+}
+
+/// Mirrored by `CoreStatus` in `src/lib/tauri.ts`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreStatus {
+    pub event_bus: EventBusStats,
+    pub global_shortcut: GlobalShortcutStatus,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalShortcutStatus {
+    pub accelerator: &'static str,
+    pub registered: bool,
+}
+
+#[tauri::command]
+pub fn core_status(bus: State<'_, EventBus>, shell: State<'_, ShellState>) -> AppResult<CoreStatus> {
+    Ok(CoreStatus {
+        event_bus: bus.stats(),
+        global_shortcut: GlobalShortcutStatus {
+            accelerator: PALETTE_SHORTCUT_LABEL,
+            registered: shell.palette_shortcut_registered(),
+        },
     })
 }

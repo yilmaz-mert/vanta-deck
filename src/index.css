@@ -12,15 +12,21 @@
   --canvas: #09090b;
   --surface: #111114;
   --elevated: #18181b;
+  --elevated-hover: #1f1f23;
   --hairline: rgb(255 255 255 / 0.07);
+  --hairline-strong: rgb(255 255 255 / 0.12); /* hover borders, dashed placeholders */
+  --highlight: rgb(255 255 255 / 0.06); /* selected list row */
+  --scrim: rgb(0 0 0 / 0.55); /* modal backdrop */
 
   /* Text */
   --text: #fafafa;
   --text-muted: #a1a1aa;
-  --text-faint: #71717a;
+  --text-faint: #85858f; /* ≥4.5:1 on surface and elevated */
 
   /* Dynamic accent — overridden at runtime (e.g. game detail ambience). */
   --brand: #7c6cff; /* Electric Indigo */
+  --brand-strong: #6656f5; /* filled controls: white text ≥4.5:1 */
+  --brand-strong-hover: #5a4aec;
   --brand-alt: #4fc3d9; /* Slate Cyan */
   --ambient: rgb(124 108 255 / 0.14);
 
@@ -33,7 +39,7 @@
   --card-foreground: var(--text);
   --popover: var(--elevated);
   --popover-foreground: var(--text);
-  --primary: var(--brand);
+  --primary: var(--brand-strong);
   --primary-foreground: #ffffff;
   --secondary: var(--elevated);
   --secondary-foreground: var(--text);
@@ -51,9 +57,15 @@
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-elevated: var(--elevated);
+  --color-elevated-hover: var(--elevated-hover);
   --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-highlight: var(--highlight);
+  --color-scrim: var(--scrim);
   --color-faint: var(--text-faint);
   --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-strong-hover: var(--brand-strong-hover);
   --color-brand-alt: var(--brand-alt);
   --color-ambient: var(--ambient);
 
@@ -109,4 +121,33 @@
 @utility numeric {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Thin dark scrollbars (WebView2 / Chromium). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a30 transparent;
+}
+
+/* Very soft indigo/cyan light at the top of a surface. */
+@utility ambient-top {
+  background:
+    radial-gradient(55% 100% at 28% 0%, color-mix(in srgb, var(--brand) 11%, transparent), transparent 72%),
+    radial-gradient(38% 80% at 88% 0%, color-mix(in srgb, var(--brand-alt) 6%, transparent), transparent 70%);
+}
+
+/* Command palette (Radix dialog via cmdk) — enter only; exit is instant. */
+@keyframes palette-overlay-in {
+  from { opacity: 0; }
+}
+@keyframes palette-content-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .palette-overlay[data-state="open"] {
+    animation: palette-overlay-in 120ms ease-out;
+  }
+  .palette-content[data-state="open"] {
+    animation: palette-content-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }

@@ -1,34 +1,59 @@
-import { Minus, Square, X } from "lucide-react";
-import type { ReactNode } from "react";
-import { appWindow } from "@/lib/tauri";
+import { Copy, Minus, Search, Square, X } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { useUiStore } from "@/app/ui-store";
+import { LogoMark } from "@/components/brand/LogoMark";
+import { KeyCombo } from "@/components/ui/kbd";
+import { appWindow, ipc } from "@/lib/tauri";
+import { useSubscription } from "@/lib/use-subscription";
 import { cn } from "@/lib/utils";
 
 /**
- * Custom title bar for the frameless window. The bar itself is the drag
- * region (double-click toggles maximize); buttons opt out by not carrying
- * the attribute.
+ * Frameless window chrome. The header and its empty space are the drag region
+ * (double-click toggles maximize); interactive children are not.
  */
 export function TitleBar() {
+  const isMaximized = useIsMaximized();
+  const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
+
   return (
     <header
       data-tauri-drag-region
-      className="relative z-10 flex h-10 shrink-0 items-center justify-between border-b border-hairline bg-canvas/80 backdrop-blur"
+      className="relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline bg-canvas"
     >
-      <div data-tauri-drag-region className="flex items-center gap-2.5 pl-4">
-        <LogoMark />
-        <span data-tauri-drag-region className="text-[13px] font-medium tracking-tight text-muted-foreground">
+      <div data-tauri-drag-region className="flex h-full items-center gap-2.5 pl-4">
+        <LogoMark className="pointer-events-none size-[18px] text-foreground" />
+        <span className="pointer-events-none text-[13px] font-semibold tracking-[-0.01em] text-foreground">
           Vanta Deck
         </span>
       </div>
 
-      <nav className="flex h-full" aria-label="Pencere kontrolleri">
+      <button
+        type="button"
+        onClick={() => setPaletteOpen(true)}
+        aria-label="Komut paletini aç"
+        className={cn(
+          "group flex h-8 w-[clamp(260px,34vw,440px)] items-center gap-2.5 rounded-lg border border-hairline bg-surface px-3",
+          "text-[13px] text-faint transition-colors duration-150 hover:border-hairline-strong hover:bg-elevated hover:text-muted-foreground",
+          "outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        )}
+      >
+        <Search className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">Komut veya oyun ara…</span>
+        <KeyCombo keys={["Ctrl", "K"]} className="ml-auto" />
+      </button>
+
+      <nav className="flex h-full justify-self-end" aria-label="Pencere kontrolleri">
         <WindowButton label="Küçült" onClick={appWindow.minimize}>
           <Minus className="size-4" strokeWidth={1.5} />
         </WindowButton>
-        <WindowButton label="Ekranı kapla" onClick={appWindow.toggleMaximize}>
-          <Square className="size-3.5" strokeWidth={1.5} />
+        <WindowButton label={isMaximized ? "Önceki boyuta getir" : "Ekranı kapla"} onClick={appWindow.toggleMaximize}>
+          {isMaximized ? (
+            <Copy className="size-3.5 -scale-x-100" strokeWidth={1.5} />
+          ) : (
+            <Square className="size-3.5" strokeWidth={1.5} />
+          )}
         </WindowButton>
-        <WindowButton label="Kapat" onClick={appWindow.close} danger>
+        <WindowButton label="Tepsiye gizle" onClick={ipc.hideMainWindow}>
           <X className="size-4" strokeWidth={1.5} />
         </WindowButton>
       </nav>
@@ -36,27 +61,19 @@ export function TitleBar() {
   );
 }
 
-function WindowButton({
-  label,
-  onClick,
-  danger = false,
-  children,
-}: {
-  label: string;
-  onClick: () => Promise<void>;
-  danger?: boolean;
-  children: ReactNode;
-}) {
+function WindowButton({ label, onClick, children }: { label: string; onClick: () => Promise<void>; children: ReactNode }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
-      onClick={() => void onClick()}
+      onClick={() => {
+        onClick().catch((err: unknown) => console.error(`${label} failed`, err));
+      }}
       className={cn(
-        "grid h-full w-12 place-items-center text-muted-foreground transition-colors duration-150",
-        "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        danger ? "hover:bg-[#e81123] hover:text-white" : "hover:bg-elevated hover:text-foreground",
+        "grid h-full w-[46px] place-items-center text-muted-foreground transition-colors duration-150",
+        "hover:bg-elevated hover:text-foreground",
+        "outline-none focus-visible:bg-elevated focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
       )}
     >
       {children}
@@ -64,23 +81,24 @@ function WindowButton({
   );
 }
 
-export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-4", className)}>
-      <defs>
-        <linearGradient id="vd-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--brand)" />
-          <stop offset="1" stopColor="var(--brand-alt)" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M5 6 L12 19 L19 6"
-        fill="none"
-        stroke="url(#vd-mark)"
-        strokeWidth={3}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+/** Tracks maximize state; resize events are coalesced to one IPC call per frame. */
+function useIsMaximized(): boolean {
+  const [isMaximized, setIsMaximized] = useState(false);
+  const frame = useRef(0);
+
+  useSubscription(subscribeAndSync, () => {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      appWindow.isMaximized().then(setIsMaximized, () => {});
+    });
+  });
+
+  return isMaximized;
+}
+
+/** Subscribe to resizes and fire once immediately for the initial state. */
+function subscribeAndSync(handler: () => void) {
+  handler();
+  return appWindow.onResized(handler);
 }
