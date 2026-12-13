@@ -14,6 +14,7 @@ use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, appearance, shell, tray};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
+use crate::modules::feeds::{self, commands as feeds_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
@@ -36,6 +37,7 @@ pub fn run() {
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                feeds::init(app.handle(), db.clone(), &data_dir)?;
                 cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
@@ -106,6 +108,16 @@ pub fn run() {
             cloud_cmd::cloud_set_game_ignored,
             cloud_cmd::cloud_scan_disk,
             cloud_cmd::cloud_archives,
+            feeds_cmd::list_feeds,
+            feeds_cmd::add_feed,
+            feeds_cmd::remove_feed,
+            feeds_cmd::list_feed_items,
+            feeds_cmd::refresh_feeds,
+            feeds_cmd::mark_feed_items_read,
+            feeds_cmd::mark_all_feed_items_read,
+            feeds_cmd::get_feed_settings,
+            feeds_cmd::set_feed_settings,
+            feeds_cmd::open_feed_item,
         ])
         .run(tauri::generate_context!());
 

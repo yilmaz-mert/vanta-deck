@@ -18,14 +18,14 @@
 | **App Shell** | Obsidian Bento layout + Mica materyali, özel başlık çubuğu, frameless pencere |
 | **Local Oyun Kütüphanesi** (`modules/library`) — ✅ Adım 2 | Klasör tarama + exe puanlama, SQLite kayıtları, SteamGridDB kapak/hero/logo (yerel önbellek), yükseltmesiz başlatma, oynama süresi takibi (§3.4) |
 | **Cloud Save** (`modules/cloud_save`) — ✅ Adım 3 | Kullanıcının kendi Google istemcisiyle Drive yedekleme (PKCE loopback OAuth, `drive.file`); kayıt konumları Ludusavi/PCGamingWiki manifest'inden + elle; SHA-256 ile değişiklik tespiti, tar + zstd, doğrulanmış yüklemeden sonra oyun başına N (varsayılan 5) snapshot rotasyonu; güvenli geri yükleme; OAuth bilgileri yalnızca Windows Credential Manager'da (§3.5) |
+| **Haber Akışı** (`modules/feeds`) — ✅ Adım 3.5 | Kullanıcının eklediği RSS / Atom / JSON Feed kaynakları, kütüphane adları ve anahtar kelimelerle eşleştirme, okunmamış rozeti (§3.5.2) |
 | **Sistem Tepsisi Mini Widget** (`modules/tray`) | Tepsi ikonu + hızlı erişim paneli |
 | **Komut Paleti** (`features/palette`) | `Ctrl+K`, `cmdk` tabanlı; modüller komutlarını kayıt ederek palete katılır |
 
 ### Faz 2 — Planlı
 - Bağımlılık & Bakım Merkezi (runtime'lar, sürücüler, temizlik)
 - Otomasyon Motoru (olay → eylem kuralları; Event Bus'ın doğal tüketicisi)
-- `rqbit` tabanlı Torrent istemcisi
-- Genel RSS / Atom / JSON Feed okuyucu & oyun yama takipçisi
+- Gömülü Torrent istemcisi (`librqbit`; "İndirmeler" sayfası, migration 7 ayrılmış) — Adım 3.6
 
 ### Faz 3 — Planlı
 - Ayrıcalıklı **Windows Service** (yönetici işlemleri için tek giriş noktası)
@@ -49,6 +49,7 @@ src-tauri/src/
 │   ├── appearance.rs     # görünüm tercihleri (appearance.json) + pencereleri boyalı kurma
 │   ├── title.rs          # başlık normalizasyonu + arama sonucu puanlama
 │   ├── markup.rs         # uzak BBCode/HTML → düz metin satırları
+│   ├── net.rs            # SSRF korumalı https getirici (yalnızca https, yalnızca genel IP, ≤5 doğrulanmış yönlendirme, boyut/süre sınırı, ETag)
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
 │   ├── secrets.rs        # Windows Credential Manager (keyring) — SecretKey enum'u, değer Rust'tan çıkmaz
@@ -63,6 +64,8 @@ src-tauri/src/
                           # model · repo (SQL) · paths (yol şablonları) · manifest (Ludusavi) · archive (tar+zstd, saf)
                           # discovery (kütüphanede olmayan oyunların kayıtları, saf) · online (çevrimiçi oyun tespiti)
                           # oauth (PKCE loopback, token'lar) · drive (Drive v3 REST) · sync (yükle→doğrula→buda, saf)
+    └── feeds/            # mod.rs (init) · commands.rs (ince) · service.rs (zamanlayıcı, yenileme, görseller)
+                          # model · repo (SQL) · parse (feed-rs → öğe, saf) · filter (eşleştirme + sayfalama, saf) · images (küçültme, saf)
 ```
 - **Bağımlılık yönü:** `modules/* → core`. `core` hiçbir modülü bilmez; bir modül **asla** kardeş modülü import etmez.
 - **Modüller arası iletişim yalnızca `DomainEvent` ile** (ör. `GameLaunched`, `GameExited`, `SaveSynced`). Örnek: `library` oyun kapanınca `GameExited` yayınlar; `cloud_save` buna abone olup yedeği tetikler — iki modül birbirinden habersizdir.
@@ -113,6 +116,17 @@ src-tauri/src/
 - **App ID:** önbellek → `cache/ludusavi-index.json` içindeki `steamId` → Steam mağaza araması (aynı ad ya da ad + sürüm sözcükleri; devam oyunu, yan oyun, soundtrack, demo değil). API anahtarı gerekmez. `library` o dosyayı yalnızca **okur**; `cloud_save` yazar — `games` tablosundaki istisna gibi, ortak olan biçimdir, kod değil (index biçimi 2).
 - **Güvenlik:** gövdeler Rust'ta BBCode/HTML'den yapısal bloklara çevrilir (`patch_blocks`: başlık, paragraf, madde listesi, görsel, YouTube, bağlantı; metin temizliği `core/markup`); frontend işaretleme almaz, `dangerouslySetInnerHTML` yok. Görsel adresi yalnızca `https` ve 5 Steam/YouTube görsel host'undan (tam eşleşme; CSP `img-src` ile aynı liste). Eski satır biçimindeki önbellek kayıtları okunamaz sayılıp yeniden çekilir. `open_patch_note` / `open_patch_link` URL değil kimlik (ve blok sırası) alır, Rust önbellekteki `https` bağlantısını açar. Haberler `maxlength` olmadan istenir (Steam kısaltırken satır yapısını da siliyor); uzunluk Rust'ta sınırlanır (60 satır, satır başına 1000 karakter, yanıt ≤2 MB). Ağ seam'i `NewsSource` (`SteamWeb` / test fake'i).
 - **Medya görüntüleyici (Adım 3.4):** görseller uygulama içi lightbox'ta, YouTube videoları `youtube-nocookie.com/embed/<id>` iframe'inde açılır. Video id frontend'de de `^[A-Za-z0-9_-]{11}$` ile doğrulanır; iframe `sandbox`'lıdır; pencerede yalnızca başlık ve kapatma düğmesi vardır (YouTube'un kendi başlığı kaynağa götürür).
+
+### 3.5.2 Haber Akışı (`modules/feeds`, Adım 3.5)
+- **Kapsam:** genel amaçlı okuyucu; kullanıcı kendi RSS/Atom/JSON Feed adresini ekler. Hazır kaynak listesi yok; indirme bağlantısı çıkarılmaz (torrent/indirme Adım 3.6'dadır ve yalnızca koda gömülü, doğrulanmış serbest yayıncı akışlarında tek tık sunacaktır).
+- **Veri:** migration 6 — `feeds` (url UNIQUE, başlık, etag, last_modified, last_error, last_fetched_at), `feed_items` (`feed_id` FK `ON DELETE CASCADE`, guid UNIQUE feed başına, başlık, düz metin özet, `https` bağlantı, görsel adresi/yerel yolu, yayın tarihi, `read_at`), `feed_settings` (tek satır: aralık, anahtar kelimeler JSON). Kaynak başına en yeni 200 öğe tutulur; yeniden çekmede okundu bilgisi ve değişmeyen görsel korunur.
+- **Ağ güvenliği (`core::net`):** yalnızca `https`; kullanıcı bilgisi, `localhost`, özel/loopback/link-local/CGNAT/benchmark/NAT64/belge aralığı IP'leri ve IPv4-mapped IPv6 reddedilir. DNS çözümü özel bir resolver'dan geçer ve yalnızca genel adresler tutulur (bağlantı doğrulanmış adrese gider; DNS-rebinding kapalı); sistem proxy'si yok; yönlendirme ≤5 ve her adım yeniden doğrulanır; bağlantı 8 sn, toplam 20 sn; gövde parça parça okunur ve sınırı aşınca kesilir (akış 5 MB, görsel 2 MB). Feed ve ileride torrent aynı getiriciyi kullanır; birbirini import etmez.
+- **Ayrıştırma:** `feed-rs` (RSS, Atom, JSON Feed). Öğe başına yalnızca başlık, `core::markup::clean_body` ile düz metin özet, `https` sayfa bağlantısı, görsel adresi (media thumbnail → görsel media content → ilk `<img>`) ve tarih saklanır; başlığı ve metni olmayan öğe atılır. Akış olmayan adres `InvalidInput` ile reddedilir; `add_feed` adresi önce çekip doğrular.
+- **Görseller:** Rust indirir (≤2 MB), çözer (≤8192 px, ≤40 M piksel), ≤640 px'e küçültüp JPEG (kalite 82; saf Rust `image` kodlayıcısı, ek C bağımlılığı yok) olarak `$APPDATA/feed-images/<feed_id>/<sha256 ilk 8 bayt>.jpg` yazar. Yenileme başına en çok 20 görsel. Asset scope yalnızca `$APPDATA/feed-images/**` ile genişledi; CSP değişmedi. Silinen kaynağın ve budanan öğenin dosyaları yalnızca bu klasör içinde silinir.
+- **Zamanlayıcı:** tokio döngüsü her 60 sn uyanır, aralığı `feed_settings`'ten alır (elle / 15 / 30 (varsayılan) / 60 / 360 dk); ilk yenileme açılıştan 20 sn sonra; kaynaklar sırayla ve koşullu GET (`ETag`/`Last-Modified`) ile çekilir; tek yenileme kilidi çakışmayı önler. Değişiklikte `vanta://feeds-changed` (UI 150 ms debounce ile yeniden okur).
+- **Eşleştirme:** `core::title::normalize_title` + kelime sınırlı `has_words` ("Hades" ≠ "Hadesville"), en az 3 karakterlik anahtar. Kütüphane adları `games` tablosundan salt okunur gelir (cloud_save'deki istisna gibi; Rust import'u yok). Anahtar kelimeler en çok 30 adet, 60 karakter. Öğe `matches: string[]` ile döner; kapsam: Tümü / Kütüphanemdeki oyunlar / Anahtar kelimelerim.
+- **IPC (yalnızca `main`):** `list_feeds`, `add_feed`, `remove_feed`, `list_feed_items`, `refresh_feeds`, `mark_feed_items_read`, `mark_all_feed_items_read`, `get_feed_settings`, `set_feed_settings`, `open_feed_item`. Webview öğe bağlantısını hiç görmez (`hasLink` bayrağı); `open_feed_item` kimlik alır, Rust `https` bağlantıyı `tauri_plugin_opener` ile açar ve öğeyi okundu sayar.
+- **Arayüz:** Haberler sayfası (`features/feeds`), Ayarlar'ın 5. sekmesi "Haber Akışı", kenar çubuğunda okunmamış rozeti (daraltılmışta nokta), palette "Akışları yenile". Planlı "Torrent & Feed" öğesi "İndirmeler" oldu.
 
 ### 3.6 Frontend Modülerliği
 ```
@@ -234,3 +248,6 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-13 | CSP `frame-src https://www.youtube-nocookie.com` | Yama notu videoları uygulama içinde; çerezsiz host, script-src değişmedi |
 | 2026-12-13 | Çevrimiçi oyunlar otomatik yoksayılır, kullanıcı kararı her zaman üstündür | Kayıt tutmayan oyun toplu yedekte hata ve gürültü üretiyordu |
 | 2026-12-13 | Süreç kimliği (pid, başlangıç zamanı); `GetExitCodeProcess` yok | `unsafe` yasak (§5); sysinfo'nun `start_time`'ı pid yeniden kullanımını aynı güvenceyle engeller. Steam oyununda yalnızca oyunun kendi süreçleri canlılık sayılır |
+| 2026-12-13 | Feed ve torrent için ortak `core::net` (SSRF korumalı https getirici) | Kullanıcı adresleri çekilirken iç ağ/loopback'e gidilemesin; koruma tek yerde, iki modül birbirini import etmeden paylaşır |
+| 2026-12-13 | Feed görselleri Rust'ta indirilip JPEG'e küçültülür, `$APPDATA/feed-images` asset scope'una eklenir | Rastgele uzak görsel host'ları için CSP gevşetmek yerine; saf Rust kodlayıcı (`libwebp` gibi C bağımlılığı yok) |
+| 2026-12-13 | `feeds` `games` tablosunu salt okur (§3.5.2) | Kütüphane adı eşleştirmesi için; olay payload'ı şişirmek ya da kopya tablo tutmak yerine, cloud_save ile aynı istisna |

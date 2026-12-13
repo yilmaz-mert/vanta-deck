@@ -47,6 +47,7 @@ getrandom = "0.4"                                              # PKCE verifier +
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize", "huge_documents"] }  # Ludusavi YAML, panic-free
 glob = "0.3"                                                   # manifest save-path wildcards
 dirs = "7"                                                     # Windows known folders
+feed-rs = "3.1.0"
 
 [lints.rust]
 unsafe_code = "forbid"

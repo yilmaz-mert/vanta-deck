@@ -8,6 +8,8 @@
 //!
 //! - `library` (Step 2): local games, artwork, launching, playtime.
 //! - `cloud_save` (Step 3): Google Drive save snapshots; reacts to `GameExited`.
+//! - `feeds` (Step 3.5): user-added RSS / Atom / JSON news sources.
 
 pub mod cloud_save;
+pub mod feeds;
 pub mod library;

@@ -1,6 +1,7 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCoreStatus } from "@/app/core-status";
+import { totalUnread, useFeeds } from "@/app/feeds";
 import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
 import { cn } from "@/lib/utils";
@@ -103,6 +104,7 @@ function NavButton({
   planned: boolean;
 }) {
   const navigate = useUiStore((s) => s.navigate);
+  const unread = useFeeds((s) => (item.id === "feeds" ? totalUnread(s.feeds) : 0));
   const Icon = item.icon;
 
   // The highlight is static per item: a shared one sliding between buttons is
@@ -120,9 +122,9 @@ function NavButton({
         type="button"
         onClick={() => navigate(item.id)}
         aria-current={active ? "page" : undefined}
-        aria-label={collapsed ? item.label : undefined}
+        aria-label={collapsed ? (unread > 0 ? `${item.label}, ${unread} okunmamış` : item.label) : undefined}
         className={cn(
-          "flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
+          "relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
           active
             ? "bg-elevated text-foreground"
@@ -136,6 +138,13 @@ function NavButton({
         <span className={cn("min-w-0 overflow-hidden", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
           {item.label}
         </span>
+        {unread > 0 ? (
+          collapsed ? (
+            <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-brand" />
+          ) : (
+            <span className="numeric ml-auto rounded-md bg-brand/15 px-1.5 text-[12px] text-foreground">{unread > 99 ? "99+" : unread}</span>
+          )
+        ) : null}
       </button>
       {tooltip ? (
         <span

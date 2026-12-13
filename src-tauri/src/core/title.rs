@@ -56,7 +56,7 @@ const COMPANIONS: &[&str] = &[
 ];
 
 /// `phrase` appears in `key` as whole words.
-fn has_words(key: &str, phrase: &str) -> bool {
+pub fn has_words(key: &str, phrase: &str) -> bool {
     format!(" {key} ").contains(&format!(" {phrase} "))
 }
 

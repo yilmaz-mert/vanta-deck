@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
+import { ensureFeeds } from "@/app/feeds";
 import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
+import "@/features/feeds/feedsCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
@@ -19,6 +21,7 @@ import { TitleBar } from "./TitleBar";
 
 const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const FeedsPage = lazy(() => import("@/features/feeds/FeedsPage").then((m) => ({ default: m.FeedsPage })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 /** The cover grid fills the window; dashboards widen; forms and prose stay narrow. */
@@ -42,6 +45,7 @@ export function MainShell() {
   useEffect(() => {
     ensureCoreStatus();
     ensureLibrary();
+    ensureFeeds();
     ensureCloudStatus(true);
     loadCloudGames();
     // Warm the palette chunk once the shell is idle so the first Ctrl+K is instant.
@@ -80,6 +84,8 @@ function PageView({ page }: { page: PageId }) {
       return <LibraryPage />;
     case "cloud-save":
       return <CloudSavePage />;
+    case "feeds":
+      return <FeedsPage />;
     case "settings":
       return <SettingsPage />;
   }

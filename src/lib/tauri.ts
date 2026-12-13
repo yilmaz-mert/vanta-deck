@@ -348,6 +348,60 @@ export interface SyncProgress {
 }
 
 /** `core::error::AppError::kind()` — extend in lockstep with Rust. */
+/** `modules::feeds::model` — a subscribed RSS / Atom / JSON Feed source. */
+export interface Feed {
+  id: number;
+  url: string;
+  title: string;
+  lastError: string | null;
+  lastFetchedAt: number | null;
+  itemCount: number;
+  unreadCount: number;
+}
+
+/** One news entry; the page link stays in Rust (open it with `ipc.feeds.openItem`). */
+export interface FeedItem {
+  id: number;
+  feedId: number;
+  feedTitle: string;
+  title: string;
+  summary: string;
+  hasLink: boolean;
+  /** Local copy served by the asset protocol; never a remote address. */
+  imagePath: string | null;
+  publishedAt: number | null;
+  read: boolean;
+  /** Library games and keywords this item mentions. */
+  matches: string[];
+}
+
+export type FeedScope = "all" | "library" | "keywords";
+
+export interface FeedItemFilter {
+  scope: FeedScope;
+  unreadOnly: boolean;
+  feedId: number | null;
+  offset: number;
+  limit: number;
+}
+
+export interface FeedItemPage {
+  items: FeedItem[];
+  total: number;
+}
+
+export interface FeedSettings {
+  /** Minutes between refreshes: 0 (only on request), 15, 30, 60 or 360. */
+  intervalMins: number;
+  keywords: string[];
+}
+
+export interface FeedRefreshReport {
+  feeds: number;
+  newItems: number;
+  failed: number;
+}
+
 export type IpcErrorKind =
   | "io"
   | "tauri"
@@ -430,6 +484,16 @@ interface Commands {
   cloud_set_game_ignored: { args: { gameId: string; ignored: boolean }; result: CloudGame };
   cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
   cloud_archives: { args: NoArgs; result: CloudGame[] };
+  list_feeds: { args: NoArgs; result: Feed[] };
+  add_feed: { args: { url: string }; result: Feed };
+  remove_feed: { args: { id: number }; result: null };
+  list_feed_items: { args: { filter: FeedItemFilter }; result: FeedItemPage };
+  refresh_feeds: { args: NoArgs; result: FeedRefreshReport };
+  mark_feed_items_read: { args: { ids: number[] }; result: null };
+  mark_all_feed_items_read: { args: { feedId: number | null }; result: null };
+  get_feed_settings: { args: NoArgs; result: FeedSettings };
+  set_feed_settings: { args: { settings: FeedSettings }; result: FeedSettings };
+  open_feed_item: { args: { id: number }; result: null };
 }
 
 export class IpcCallError extends Error {
@@ -566,6 +630,21 @@ export const ipc = {
     scanDisk: () => call("cloud_scan_disk", {}),
     archives: () => call("cloud_archives", {}),
   },
+
+  /** News sources. Addresses are fetched by Rust (https, public hosts only). */
+  feeds: {
+    list: () => call("list_feeds", {}),
+    add: (url: string) => call("add_feed", { url }),
+    remove: (id: number) => call("remove_feed", { id }),
+    items: (filter: FeedItemFilter) => call("list_feed_items", { filter }),
+    refresh: () => call("refresh_feeds", {}),
+    markRead: (ids: number[]) => call("mark_feed_items_read", { ids }),
+    markAllRead: (feedId: number | null) => call("mark_all_feed_items_read", { feedId }),
+    settings: () => call("get_feed_settings", {}),
+    setSettings: (settings: FeedSettings) => call("set_feed_settings", { settings }),
+    /** Opens the item's page in the browser (Rust picks the address) and marks it read. */
+    openItem: (id: number) => call("open_feed_item", { id }),
+  },
 } as const;
 
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
@@ -578,6 +657,9 @@ const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
 const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
+
+/** Mirrors `feeds::service::FEEDS_CHANGED_EVENT`; broadcast to every window. */
+const FEEDS_CHANGED_EVENT = "vanta://feeds-changed";
 
 /** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
 const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
@@ -671,6 +753,8 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onCloudChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onFeedsChanged: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? listen(FEEDS_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
 } as const;
 
 /** Native pickers (main window only — `dialog:allow-open`). `null` = cancelled. */

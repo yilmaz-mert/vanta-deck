@@ -1,4 +1,4 @@
-import { AppWindow, CloudUpload, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Palette, PanelLeft } from "lucide-react";
+import { AppWindow, CloudUpload, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Newspaper, Palette, PanelLeft } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
@@ -10,6 +10,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
+import { FeedsSettingsSection } from "@/features/feeds";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
@@ -19,6 +20,7 @@ const TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: LucideIcon }> 
   { id: "appearance", label: "Görünüm", icon: Palette },
   { id: "library", label: "Kütüphane", icon: Gamepad2 },
   { id: "cloud", label: "Cloud Save", icon: CloudUpload },
+  { id: "feeds", label: "Haber Akışı", icon: Newspaper },
   { id: "system", label: "Kısayollar & Sistem", icon: Keyboard },
 ];
 
@@ -41,7 +43,7 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-[1040px]">
-      <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, kısayollar ve uygulama verisi." />
+      <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, haber kaynakları, kısayollar ve uygulama verisi." />
       <div className="mt-7 grid items-start gap-x-6 gap-y-4 @3xl:grid-cols-[200px_minmax(0,1fr)]">
         <div
           role="tablist"
@@ -96,6 +98,8 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       );
     case "cloud":
       return <CloudSettingsSection />;
+    case "feeds":
+      return <FeedsSettingsSection />;
     case "system":
       return (
         <>

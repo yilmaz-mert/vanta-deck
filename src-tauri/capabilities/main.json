@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust. Patch notes (Step 3.2): open_patch_note takes ids, never a URL; Rust opens the cached https link.",
+  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust. News feeds (Step 3.5): feeds commands only; sources are fetched by Rust (https, public addresses), item links are opened from ids, pictures are local copies under $APPDATA/feed-images. Patch notes (Step 3.2): open_patch_note takes ids, never a URL; Rust opens the cached https link.",
   "windows": [
     "main"
   ],
@@ -64,6 +64,16 @@
     "allow-cloud-restore",
     "allow-cloud-set-game-ignored",
     "allow-cloud-scan-disk",
-    "allow-cloud-archives"
+    "allow-cloud-archives",
+    "allow-list-feeds",
+    "allow-add-feed",
+    "allow-remove-feed",
+    "allow-list-feed-items",
+    "allow-refresh-feeds",
+    "allow-mark-feed-items-read",
+    "allow-mark-all-feed-items-read",
+    "allow-get-feed-settings",
+    "allow-set-feed-settings",
+    "allow-open-feed-item"
   ]
 }

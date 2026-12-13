@@ -61,6 +61,16 @@ const COMMANDS: &[&str] = &[
     "cloud_set_game_ignored",
     "cloud_scan_disk",
     "cloud_archives",
+    "list_feeds",
+    "add_feed",
+    "remove_feed",
+    "list_feed_items",
+    "refresh_feeds",
+    "mark_feed_items_read",
+    "mark_all_feed_items_read",
+    "get_feed_settings",
+    "set_feed_settings",
+    "open_feed_item",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

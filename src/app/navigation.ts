@@ -6,10 +6,11 @@
 import {
   CloudUpload,
   Gamepad2,
+  Download,
   LayoutGrid,
   type LucideIcon,
+  Newspaper,
   Radar,
-  Rss,
   Settings,
   Wrench,
 } from "lucide-react";
@@ -18,6 +19,7 @@ export type PageId =
   | "overview"
   | "library"
   | "cloud-save"
+  | "feeds"
   | "maintenance"
   | "torrent-feed"
   | "network-fan"
@@ -47,6 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { id: "overview", label: "Genel Bakış", icon: LayoutGrid, keywords: ["dashboard", "ana sayfa", "overview"] },
       { id: "library", label: "Oyun Kütüphanesi", icon: Gamepad2, keywords: ["oyunlar", "games", "library"] },
       { id: "cloud-save", label: "Cloud Save", icon: CloudUpload, keywords: ["yedek", "google drive", "kayıt"] },
+      { id: "feeds", label: "Haberler", icon: Newspaper, keywords: ["rss", "atom", "feed", "haber", "yama", "sürüm"] },
     ],
   },
   {
@@ -54,7 +57,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     status: "Planlı",
     items: [
       { id: "maintenance", label: "Bakım & Otomasyon", icon: Wrench, keywords: ["bağımlılık", "otomasyon", "temizlik"] },
-      { id: "torrent-feed", label: "Torrent & Feed", icon: Rss, keywords: ["rqbit", "rss", "yama"] },
+      { id: "torrent-feed", label: "İndirmeler", icon: Download, keywords: ["torrent", "rqbit", "indir", "magnet"] },
     ],
   },
   {
@@ -103,17 +106,17 @@ export const PLANNED_MODULES: Record<PlannedPageId, PlannedModule> = {
     ],
   },
   "torrent-feed": {
-    title: "Torrent & Feed",
+    title: "İndirmeler",
     phase: 2,
-    summary: "İndirmeleri ve takip ettiğin kaynakları uygulamadan çıkmadan yönetir.",
+    summary: "Magnet bağlantılarını ve .torrent dosyalarını uygulamadan çıkmadan indirir.",
     capabilities: [
-      "rqbit tabanlı, uygulama içinde çalışan torrent istemcisi.",
-      "RSS, Atom ve JSON Feed kaynakları için tek bir okuyucu.",
-      "Kütüphanedeki oyunların yama notlarını takip eder.",
+      "Uygulama içinde çalışan torrent istemcisi; indirmeden önce dosya listesi ve hedef klasör onaylanır.",
+      "Haberler'deki doğrulanmış serbest dağıtım kaynaklarında tek tıkla indirme.",
+      "Gönderim (seed) varsayılan olarak kapalıdır, ayardan açılır.",
     ],
     architecture: [
-      "rqbit bir Rust kütüphanesi olarak aynı süreçte çalışır, ayrı servis gerekmez.",
-      "Feed yenileme arka planda zamanlanır, arayüzü bloklamaz.",
+      "Torrent kütüphanesi aynı süreçte çalışır, ayrı servis ve yönetici yetkisi gerekmez.",
+      "Haberler modülü indirme isteğini olayla iletir; iki modül birbirini içe aktarmaz.",
     ],
   },
   "network-fan": {

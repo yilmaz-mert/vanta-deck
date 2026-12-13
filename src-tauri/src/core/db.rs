@@ -132,6 +132,39 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE game_save_configs ADD COLUMN ignore_decided INTEGER NOT NULL DEFAULT 0;
     -- Rows that exist were touched by the user or already hold save paths.
     UPDATE game_save_configs SET ignore_decided = 1;",
+    // 6 — Step 3.5: news feeds. Items follow their source; the picture path is
+    // a local copy (the remote address is only remembered to fetch it).
+    "CREATE TABLE feeds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        etag TEXT,
+        last_modified TEXT,
+        last_error TEXT,
+        last_fetched_at INTEGER,
+        added_at INTEGER NOT NULL
+    );
+    CREATE TABLE feed_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+        guid TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        url TEXT,
+        image_url TEXT,
+        image_path TEXT,
+        published_at INTEGER,
+        fetched_at INTEGER NOT NULL,
+        read_at INTEGER,
+        UNIQUE (feed_id, guid)
+    );
+    CREATE INDEX idx_feed_items_feed ON feed_items (feed_id, published_at DESC);
+    CREATE TABLE feed_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        interval_mins INTEGER NOT NULL DEFAULT 30,
+        keywords_json TEXT NOT NULL DEFAULT '[]'
+    );
+    INSERT INTO feed_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]
@@ -251,6 +284,26 @@ mod tests {
         let ignored: i64 = conn.query_row("SELECT ignored FROM game_save_configs WHERE game_id = 'a'", [], |r| r.get(0))?;
         assert_eq!(ignored, 0);
         Ok(())
+    }
+
+    #[test]
+    fn migration_6_adds_feeds_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..5] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 5)?;
+        conn.execute_batch(
+            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES ('g', 'G', 'a.exe', 'C:\\G', 0, 0);",
+        )?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let games: i64 = c.query_row("SELECT count(*) FROM games", [], |r| r.get(0))?;
+            let interval: i64 = c.query_row("SELECT interval_mins FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
+            let feeds: i64 = c.query_row("SELECT count(*) FROM feeds", [], |r| r.get(0))?;
+            assert_eq!((games, interval, feeds), (1, 30, 0));
+            Ok(())
+        })
     }
 
     #[test]
