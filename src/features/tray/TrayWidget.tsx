@@ -2,10 +2,11 @@ import { AppWindow, CloudUpload, LoaderCircle, Maximize2, Play, Power } from "lu
 import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
-import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, stopTracking, useLibrary } from "@/app/library";
+import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
 import { useNotices } from "@/app/notices";
 import { GameCover } from "@/components/game/GameCover";
 import { SessionClock } from "@/components/game/SessionClock";
+import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { Button } from "@/components/ui/button";
@@ -182,9 +183,7 @@ function QuickLaunch() {
                   </p>
                 </div>
                 {startedAt !== undefined ? (
-                  <Button size="sm" variant="ghost" title="Süre sayacını kapatır; oyuna dokunmaz" onClick={() => void stopTracking(game.id)}>
-                    Takibi Durdur
-                  </Button>
+                  <PlayingBadge />
                 ) : (
                   <Button size="icon" variant="primary" aria-label={`${game.title} oyna`} onClick={() => void launchGame(game)}>
                     <Play fill="currentColor" />

@@ -24,7 +24,6 @@ const COMMANDS: &[&str] = &[
     "remove_game",
     "launch_game",
     "running_games",
-    "stop_game_tracking",
     "open_game_folder",
     "list_scan_roots",
     "remove_scan_root",

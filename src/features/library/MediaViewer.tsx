@@ -1,5 +1,5 @@
 /** In-app viewers for patch note media: a picture lightbox and a YouTube player. */
-import { ChevronLeft, ChevronRight, ExternalLink, Maximize2, Minimize2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
@@ -88,30 +88,15 @@ export function Lightbox({
 export function VideoModal({
   videoId,
   title,
-  onOpenInBrowser,
   onClose,
 }: {
   videoId: string;
   title: string;
-  onOpenInBrowser: () => void;
   onClose: () => void;
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        size="xl"
-        title={title}
-        description={
-          <button
-            type="button"
-            onClick={onOpenInBrowser}
-            className="inline-flex items-center gap-1.5 rounded text-brand underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Tarayıcıda aç
-            <ExternalLink className="size-3.5" aria-hidden />
-          </button>
-        }
-      >
+      <DialogContent size="xl" title={title}>
         <DialogBody>
           {VIDEO_ID.test(videoId) ? (
             <iframe

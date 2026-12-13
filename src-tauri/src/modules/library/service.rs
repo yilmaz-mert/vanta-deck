@@ -45,14 +45,6 @@ const ARTWORK_GIVE_UP_AFTER: u32 = 3;
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
 
-/// Why a session is being closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ending {
-    /// The tracker saw the game go (or never come).
-    Observed,
-    StoppedByUser,
-}
-
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
 pub struct Library {
@@ -391,14 +383,6 @@ impl Library {
         .await
     }
 
-    /// Closes the session by hand. The game itself is not touched.
-    pub async fn stop_tracking(&self, game_id: String) -> AppResult<()> {
-        if let Some(session) = self.tracker.stop(&game_id) {
-            self.finish(session, Ending::StoppedByUser).await;
-        }
-        Ok(())
-    }
-
     pub fn running(&self) -> Vec<GameStatus> {
         self.tracker.running()
     }
@@ -444,7 +428,7 @@ impl Library {
                     library.begin_awaited(appeared).await;
                 }
                 for session in finished {
-                    library.finish(session, Ending::Observed).await;
+                    library.finish(session).await;
                 }
                 polls = polls.wrapping_add(1);
                 if polls.is_multiple_of(HEARTBEAT_EVERY_POLLS) {
@@ -462,7 +446,7 @@ impl Library {
         self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: true, started_at: Some(at) });
     }
 
-    async fn finish(&self, session: FinishedSession, ending: Ending) {
+    async fn finish(&self, session: FinishedSession) {
         let FinishedSession { game_id, title, session_id, ended_at, duration_secs, discard } = session;
         let recorded = self
             .db
@@ -479,9 +463,9 @@ impl Library {
         }
         // Only a game seen to have run and gone is "exited": that is what
         // triggers a backup of its saves.
-        let event = if discard || ending == Ending::StoppedByUser {
-            tracing::info!(%game_id, discard, "tracking stopped");
-            DomainEvent::TrackingStopped { game_id: game_id.clone() }
+        let event = if discard {
+            tracing::info!(%game_id, "game never appeared; session dropped");
+            DomainEvent::NeverStarted { game_id: game_id.clone() }
         } else {
             tracing::info!(%game_id, duration_secs, "game exited");
             DomainEvent::GameExited { game_id: game_id.clone(), title, duration_secs }
@@ -492,6 +476,9 @@ impl Library {
     }
 
     async fn heartbeat(&self) {
+        for (game_id, holders) in self.tracker.holders() {
+            tracing::debug!(%game_id, ?holders, "game kept alive by");
+        }
         let seen = self.tracker.heartbeats();
         if seen.is_empty() {
             return;

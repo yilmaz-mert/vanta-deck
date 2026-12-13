@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tray-widget",
-  "description": "Tray mini widget. Read-only library view plus one-click launch and ending a play-time session (stop_game_tracking: the game is not touched), and read-only cloud-save status; plus reading the appearance and \"back up all\" (cloud_backup_all: only uploads changed saves of already configured games); it cannot scan, edit, remove games, touch the SteamGridDB key, restore backups or change the Google connection.",
+  "description": "Tray mini widget. Read-only library view plus one-click launch and read-only cloud-save status; plus reading the appearance and \"back up all\" (cloud_backup_all: only uploads changed saves of already configured games); it cannot scan, edit, remove games, touch the SteamGridDB key, restore backups or change the Google connection.",
   "windows": [
     "tray-widget"
   ],
@@ -15,7 +15,6 @@
     "allow-list-games",
     "allow-running-games",
     "allow-launch-game",
-    "allow-stop-game-tracking",
     "allow-steamgriddb-key-status",
     "allow-cloud-status",
     "allow-cloud-backup-all",

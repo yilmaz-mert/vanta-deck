@@ -29,7 +29,7 @@
     "allow-set-favorite",
     "allow-remove-game",
     "allow-launch-game",
-    "allow-running-games", "allow-stop-game-tracking",
+    "allow-running-games",
     "allow-open-game-folder",
     "allow-list-scan-roots",
     "allow-remove-scan-root",

@@ -203,7 +203,7 @@ impl CloudSave {
                     Ok(DomainEvent::GameLaunched { game_id, .. }) => {
                         lock(&service.running).insert(game_id);
                     }
-                    Ok(DomainEvent::TrackingStopped { game_id }) => {
+                    Ok(DomainEvent::NeverStarted { game_id }) => {
                         lock(&service.running).remove(&game_id);
                     }
                     Ok(DomainEvent::GameExited { game_id, .. }) => {

@@ -6,7 +6,6 @@ import {
   LoaderCircle,
   Pencil,
   Play,
-  Square,
   Star,
   Trash2,
 } from "lucide-react";
@@ -18,7 +17,6 @@ import {
   formatLastPlayed,
   formatPlaytime,
   launchGame,
-  stopTracking,
   useLibrary,
 } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -196,17 +194,11 @@ function PlayControl({ game, startedAt }: { game: Game; startedAt: number | unde
   const [starting, setStarting] = useState(false);
   if (startedAt !== undefined) {
     return (
-      <>
-        <PlayingBadge size="lg">
-          <span className="numeric text-muted-foreground">
-            <SessionClock startedAt={startedAt} />
-          </span>
-        </PlayingBadge>
-        <Button variant="ghost" size="sm" title="Süre sayacını kapatır; oyuna dokunmaz" onClick={() => void stopTracking(game.id)}>
-          <Square />
-          Takibi Durdur
-        </Button>
-      </>
+      <PlayingBadge size="lg">
+        <span className="numeric text-muted-foreground">
+          <SessionClock startedAt={startedAt} />
+        </span>
+      </PlayingBadge>
     );
   }
   return (

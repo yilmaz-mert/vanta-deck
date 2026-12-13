@@ -1,7 +1,6 @@
 //! Decides when a launched game has really exited.
 //!
 //! # Interface
-//! - [`Tracker::stop`] ends a session by hand; the game is left alone.
 //! - [`Tracker::try_reserve`] → launch → [`Tracker::begin`] (or
 //!   [`Tracker::release`] on failure): at most one session per game, even
 //!   under double clicks.
@@ -12,8 +11,13 @@
 //!   any descendant of it, or any process whose exe lives under the game's
 //!   install folder (catches launcher → game handoffs). Too-broad folders
 //!   (drive roots, `Program Files`…) only use the first two.
-//! - Store clients, shells, crash reporters and browsers are never the game,
-//!   whoever started them.
+//! - Such a game is kept alive only by its own exe and the processes inside
+//!   its folder: a helper it leaves running elsewhere cannot hold the
+//!   session open.
+//! - Store clients, shells, crash reporters, redistributable installers and
+//!   browsers are never the game, whoever started them.
+//! - A process is identified by pid *and* start time: Windows may hand a dead
+//!   game's pid to an unrelated program.
 //! - A game started through Steam has no process of ours: it has
 //!   [`STEAM_WAIT_SECS`] to appear, its time counts from then, and a session
 //!   it never appeared in is discarded.
@@ -54,12 +58,24 @@ const NEVER_THE_GAME: &[&str] = &[
     "cmd.exe",
     "explorer.exe",
     "crashpad_handler.exe",
+    "unitycrashhandler32.exe",
+    "unitycrashhandler64.exe",
+    "unrealcefsubprocess.exe",
+    "crashreportclient.exe",
+    "steamerrorreporter.exe",
+    "steamerrorreporter64.exe",
+    "bssndrpt.exe",
+    "bssndrpt64.exe",
+    "dxsetup.exe",
     "chrome.exe",
     "msedge.exe",
     "firefox.exe",
     "brave.exe",
     "opera.exe",
 ];
+
+/// Name prefixes of installers and prerequisites that ship in game folders.
+const NEVER_THE_GAME_PREFIXES: &[&str] = &["vcredist", "vc_redist", "ueprereq", "dotnetfx"];
 
 /// Folder names too generic to claim every process inside them.
 const SHARED_FOLDERS: &[&str] = &[
@@ -112,6 +128,8 @@ pub struct ProcessInfo {
     pub parent: Option<u32>,
     /// Lower-case file name.
     pub name: String,
+    /// Start time (seconds since the epoch): with the pid it names one process.
+    pub started: u64,
     /// Normalized exe path when readable (protected processes hide it).
     pub exe: Option<String>,
 }
@@ -119,18 +137,24 @@ pub struct ProcessInfo {
 /// Which processes belong to one launched game.
 #[derive(Debug)]
 struct ProcessFamily {
-    members: HashSet<u32>,
+    /// pid → start time; `None` for the process we spawned until first seen.
+    members: HashMap<u32, Option<u64>>,
+    root_pid: Option<u32>,
     exe_path: String,
     install_dir: Option<String>,
+    /// Names of what kept the game alive at the last poll (diagnostics).
+    holders: Vec<String>,
 }
 
 impl ProcessFamily {
     /// `root_pid`: the process we spawned, if we spawned one.
     fn new(root_pid: Option<u32>, exe_path: &str, install_dir: &str) -> Self {
         Self {
-            members: root_pid.into_iter().collect(),
+            members: root_pid.map(|pid| (pid, None)).into_iter().collect(),
+            root_pid,
             exe_path: normalize_path(exe_path),
             install_dir: claimable_dir(install_dir),
+            holders: Vec::new(),
         }
     }
 
@@ -142,33 +166,56 @@ impl ProcessFamily {
         })
     }
 
+    /// Started through Steam in a folder of its own: only the game's own
+    /// processes count, not whatever they spawned.
+    fn is_strict(&self) -> bool {
+        self.root_pid.is_none() && self.install_dir.is_some()
+    }
+
     /// Refreshes membership from `procs` and reports whether anything of the
     /// game is still running.
     fn is_alive(&mut self, procs: &[ProcessInfo]) -> bool {
-        let present: HashSet<u32> = procs.iter().map(|p| p.pid).collect();
-        // Dead pids leave the family before Windows can reuse them.
-        self.members.retain(|pid| present.contains(pid));
-        let own: Vec<u32> = procs.iter().filter(|p| self.is_from_the_game(p)).map(|p| p.pid).collect();
-        self.members.extend(own);
-        // Adopt descendants until nothing new joins.
-        loop {
-            let joined: Vec<u32> = procs
-                .iter()
-                .filter(|p| !self.members.contains(&p.pid) && !is_never_the_game(&p.name))
-                .filter(|p| p.parent.is_some_and(|parent| self.members.contains(&parent)))
-                .map(|p| p.pid)
-                .collect();
-            if joined.is_empty() {
-                break;
+        // A member is the same process only if pid and start time agree; a
+        // dead game's pid may already belong to a stranger.
+        self.members.retain(|pid, started| {
+            procs.iter().any(|p| p.pid == *pid && started.is_none_or(|s| s == p.started))
+        });
+        for p in procs {
+            if let Some(started @ None) = self.members.get_mut(&p.pid) {
+                *started = Some(p.started);
             }
-            self.members.extend(joined);
         }
-        !self.members.is_empty()
+        let own: Vec<&ProcessInfo> = procs.iter().filter(|p| self.is_from_the_game(p)).collect();
+        for p in &own {
+            self.members.insert(p.pid, Some(p.started));
+        }
+        let strict = self.is_strict();
+        if !strict {
+            // Adopt descendants until nothing new joins.
+            loop {
+                let joined: Vec<&ProcessInfo> = procs
+                    .iter()
+                    .filter(|p| !self.members.contains_key(&p.pid) && !is_never_the_game(&p.name))
+                    .filter(|p| p.parent.is_some_and(|parent| self.members.contains_key(&parent)))
+                    .collect();
+                if joined.is_empty() {
+                    break;
+                }
+                for p in joined {
+                    self.members.insert(p.pid, Some(p.started));
+                }
+            }
+        }
+        let counts = |p: &&ProcessInfo| {
+            self.members.contains_key(&p.pid) && (!strict || own.iter().any(|o| o.pid == p.pid))
+        };
+        self.holders = procs.iter().filter(counts).map(|p| p.name.clone()).collect();
+        !self.holders.is_empty() || (!strict && !self.members.is_empty())
     }
 }
 
 fn is_never_the_game(name: &str) -> bool {
-    NEVER_THE_GAME.contains(&name)
+    NEVER_THE_GAME.contains(&name) || NEVER_THE_GAME_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// When a session ends, from a stream of alive/not-alive observations.
@@ -368,10 +415,9 @@ impl Tracker {
             .collect()
     }
 
-    /// Stops watching `game_id`, counting what was seen of it.
-    pub fn stop(&self, game_id: &str) -> Option<FinishedSession> {
-        let session = self.lock().sessions.remove(game_id)?;
-        Some(session.finished(game_id, session.clock.last_alive_at, session.clock.played_secs()))
+    /// What keeps each running game alive right now, by process name.
+    pub fn holders(&self) -> Vec<(String, Vec<String>)> {
+        self.lock().sessions.iter().map(|(id, s)| (id.clone(), s.family.holders.clone())).collect()
     }
 
     /// Feeds one snapshot to every session; removes and returns those that ended.
@@ -387,6 +433,7 @@ impl Tracker {
             match session.clock.observe(alive, now) {
                 Verdict::Running => true,
                 Verdict::Ended { ended_at, duration_secs } => {
+                    tracing::debug!(%game_id, last_holders = ?session.family.holders, "session ended");
                     finished.push(session.finished(game_id, ended_at, duration_secs));
                     false
                 }
@@ -411,6 +458,7 @@ pub fn snapshot(system: &mut sysinfo::System) -> Vec<ProcessInfo> {
             pid: pid.as_u32(),
             parent: p.parent().map(sysinfo::Pid::as_u32),
             name: p.name().to_string_lossy().to_lowercase(),
+            started: p.start_time(),
             exe: p.exe().map(|e| normalize_path(&e.to_string_lossy())),
         })
         .collect()
@@ -423,7 +471,12 @@ mod tests {
     fn proc(pid: u32, parent: Option<u32>, exe: Option<&str>) -> ProcessInfo {
         let exe = exe.map(normalize_path);
         let name = exe.as_deref().and_then(|e| e.rsplit('\\').next()).unwrap_or_default().to_owned();
-        ProcessInfo { pid, parent, name, exe }
+        ProcessInfo { pid, parent, name, started: 0, exe }
+    }
+
+    fn proc_at(started: u64, mut p: ProcessInfo) -> ProcessInfo {
+        p.started = started;
+        p
     }
 
     #[test]
@@ -482,17 +535,6 @@ mod tests {
         assert!(tracker.poll(&[], 1_010).is_empty());
         let done = tracker.poll(&[], 1_045);
         assert_eq!((done[0].discard, done[0].duration_secs), (false, 0));
-    }
-
-    #[test]
-    fn tracking_can_be_stopped_by_hand() {
-        let tracker = Tracker::default();
-        tracker.begin(&launch_of("g"));
-        tracker.poll(&[proc(10, Some(1), None)], 1_300);
-        let stopped = tracker.stop("g");
-        assert_eq!(stopped.map(|s| (s.ended_at, s.duration_secs, s.discard)), Some((1_300, 300, false)));
-        assert!(tracker.stop("g").is_none());
-        assert!(tracker.try_reserve("g"));
     }
 
     #[test]
@@ -584,6 +626,66 @@ mod tests {
         assert!(!family.is_alive(&[]));
         // pid 10 comes back as an unrelated process
         assert!(!family.is_alive(&[proc(10, Some(1), Some(r"C:\Windows\notepad.exe"))]));
+    }
+
+    #[test]
+    fn a_pid_reused_after_the_game_died_does_not_keep_it_alive() {
+        let mut family = ProcessFamily::new(Some(10), r"D:\G\Game\g.exe", r"D:\G\Game");
+        let game = proc_at(100, proc(10, Some(1), Some(r"D:\G\Game\g.exe")));
+        assert!(family.is_alive(&[game]));
+        // Same pid, another program, started later — even one that looks game-like by parent.
+        let stranger = proc_at(500, proc(10, Some(1), Some(r"C:\Tools\other.exe")));
+        assert!(!family.is_alive(&[stranger]));
+    }
+
+    #[test]
+    fn a_steam_game_is_not_held_open_by_what_it_left_running_elsewhere() {
+        let mut family = ProcessFamily::new(None, r"D:\S\steamapps\common\StS2\sts2.exe", r"D:\S\steamapps\common\StS2");
+        let game = proc(20, Some(5), Some(r"D:\S\steamapps\common\StS2\sts2.exe"));
+        let child = proc(21, Some(20), Some(r"C:\Elsewhere\reporter.exe"));
+        assert!(family.is_alive(&[game, child.clone()]));
+        assert!(!family.is_alive(&[child]));
+        assert!(family.holders.is_empty());
+    }
+
+    #[test]
+    fn installers_and_crash_tools_in_the_game_folder_are_not_the_game() {
+        for name in ["vc_redist.x64.exe", "vcredist_x86.exe", "ueprereqsetup_x64.exe", "dotnetfx35.exe", "unitycrashhandler64.exe", "unrealcefsubprocess.exe", "bssndrpt64.exe", "steamerrorreporter.exe"] {
+            let mut family = ProcessFamily::new(None, r"D:\G\Game\g.exe", r"D:\G\Game");
+            assert!(!family.is_alive(&[proc(30, Some(1), Some(&format!(r"D:\G\Game\{name}")))]), "{name}");
+        }
+    }
+
+    /// A real process that exits by itself ends the session with nobody stopping it.
+    #[test]
+    fn a_real_process_that_exits_ends_its_session_on_its_own() -> Result<(), Box<dyn std::error::Error>> {
+        let ping = std::path::PathBuf::from(r"C:\Windows\System32\PING.EXE");
+        let mut child = std::process::Command::new(&ping).args(["-n", "2", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn()?;
+        let tracker = Tracker::default();
+        let exe = ping.to_string_lossy().into_owned();
+        tracker.begin(&Launch {
+            game_id: "g",
+            title: "Ping",
+            exe_path: &exe,
+            install_dir: r"C:\Windows\System32",
+            pid: Some(child.id()),
+            session_id: 1,
+            started_at: 1_000,
+        });
+        let mut system = sysinfo::System::new()?;
+        assert!(tracker.poll(&snapshot(&mut system), 1_001).is_empty());
+        child.wait()?;
+        drop(child); // the exited process is no longer held open by our handle
+        let mut done = Vec::new();
+        for now in [1_002, 1_020, 1_100] {
+            done = tracker.poll(&snapshot(&mut system), now);
+            if !done.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(done.len(), 1);
+        assert!(tracker.is_idle());
+        Ok(())
     }
 
     fn launch_of(game_id: &str) -> Launch<'_> {

@@ -171,7 +171,6 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
         <VideoModal
           videoId={video.block.videoId}
           title={note.title}
-          onOpenInBrowser={() => openLink(video.index)}
           onClose={() => setViewing(null)}
         />
       ) : null}
