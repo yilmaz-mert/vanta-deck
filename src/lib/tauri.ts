@@ -359,6 +359,15 @@ export interface Feed {
   unreadCount: number;
 }
 
+/** One `Label: value` detail of an item (Tür, Boyut, Sürüm, Dil…). */
+export interface FeedMeta {
+  key: string;
+  value: string;
+}
+
+/** What an item can send to the torrent client; the address itself stays in Rust. */
+export type FeedDownload = "magnet" | "torrentFile";
+
 /** One news entry; the page link stays in Rust (open it with `ipc.feeds.openItem`). */
 export interface FeedItem {
   id: number;
@@ -367,6 +376,10 @@ export interface FeedItem {
   title: string;
   summary: string;
   hasLink: boolean;
+  meta: FeedMeta[];
+  download: FeedDownload | null;
+  /** Size the source announced for the download, in bytes. */
+  downloadBytes: number | null;
   /** Local copy served by the asset protocol; never a remote address. */
   imagePath: string | null;
   publishedAt: number | null;
@@ -381,6 +394,11 @@ export interface FeedItemFilter {
   scope: FeedScope;
   unreadOnly: boolean;
   feedId: number | null;
+  /** Words the item must all contain (title, summary, details, source name). */
+  query: string;
+  downloadableOnly: boolean;
+  /** Also list items the hidden-title rules cover. */
+  showHidden: boolean;
   offset: number;
   limit: number;
 }
@@ -388,12 +406,16 @@ export interface FeedItemFilter {
 export interface FeedItemPage {
   items: FeedItem[];
   total: number;
+  /** Items (otherwise matching) the hidden-title rules cover. */
+  hidden: number;
 }
 
 export interface FeedSettings {
   /** Minutes between refreshes: 0 (only on request), 15, 30, 60 or 360. */
   intervalMins: number;
   keywords: string[];
+  /** Titles that mention any of these are hidden. */
+  blocked: string[];
 }
 
 export interface FeedRefreshReport {

@@ -108,7 +108,6 @@ function SourcesPanel() {
 
 function PreferencesPanel() {
   const [settings, setSettings] = useState<FeedSettings | null>(null);
-  const [draft, setDraft] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -131,17 +130,9 @@ function PreferencesPanel() {
 
   if (!settings) return null;
 
-  const addKeyword = (e: FormEvent) => {
-    e.preventDefault();
-    const word = draft.trim();
-    if (word === "") return;
-    setDraft("");
-    void save({ ...settings, keywords: [...settings.keywords, word] });
-  };
-
   return (
     <Panel>
-      <PanelHeader icon={Rss} title="Yenileme ve anahtar kelimeler" />
+      <PanelHeader icon={Rss} title="Yenileme, anahtar kelimeler ve gizleme" />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
         <Field id="feed-interval" label="Otomatik yenileme">
           <Select id="feed-interval" className="max-w-[260px]" value={settings.intervalMins} onChange={(e) => void save({ ...settings, intervalMins: Number(e.target.value) })}>
@@ -152,34 +143,82 @@ function PreferencesPanel() {
             ))}
           </Select>
         </Field>
-        <div>
-          <form onSubmit={addKeyword} className="flex items-end gap-2">
-            <Field id="feed-keyword" label="Anahtar kelimeler" hint="Haberlerde bu ifadeler (tam sözcük olarak) geçince “Anahtar kelimelerim” süzgecinde görünür." className="max-w-[420px] flex-1">
-              <Input id="feed-keyword" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="ör. nvidia driver" maxLength={60} />
-            </Field>
-            <Button type="submit" disabled={draft.trim() === ""} className="mb-[26px]">
-              Ekle
-            </Button>
-          </form>
-          {settings.keywords.length > 0 ? (
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {settings.keywords.map((k) => (
-                <li key={k} className="inline-flex items-center gap-1 rounded-md border border-hairline bg-elevated py-0.5 pr-1 pl-2.5 text-[13px] text-foreground">
-                  {k}
-                  <button
-                    type="button"
-                    aria-label={`${k} anahtar kelimesini kaldır`}
-                    onClick={() => void save({ ...settings, keywords: settings.keywords.filter((w) => w !== k) })}
-                    className="grid size-5 place-items-center rounded text-faint outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <X className="size-3.5" aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+        <TermEditor
+          id="feed-keyword"
+          label="Anahtar kelimeler"
+          hint="Haberlerde bu ifadeler (tam sözcük olarak) geçince “Anahtar kelimelerim” süzgecinde görünür."
+          placeholder="ör. nvidia driver"
+          noun="anahtar kelimesini"
+          terms={settings.keywords}
+          onChange={(keywords) => void save({ ...settings, keywords })}
+        />
+        <TermEditor
+          id="feed-blocked"
+          label="Gizlenecek başlıklar"
+          hint="Başlığında bu ifade (tam sözcük olarak) geçen haberler listeden, okunmamış sayısından ve rozetten çıkar. Kuralı silince haberler geri gelir."
+          placeholder="ör. haftalık fırsatlar"
+          noun="gizleme kuralını"
+          terms={settings.blocked}
+          onChange={(blocked) => void save({ ...settings, blocked })}
+        />
       </div>
     </Panel>
+  );
+}
+
+/** A short list of words or phrases: add one, remove any. */
+function TermEditor({
+  id,
+  label,
+  hint,
+  placeholder,
+  noun,
+  terms,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  placeholder: string;
+  noun: string;
+  terms: string[];
+  onChange: (terms: string[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    const word = draft.trim();
+    if (word === "") return;
+    setDraft("");
+    onChange([...terms, word]);
+  };
+  return (
+    <div>
+      <form onSubmit={add} className="flex items-end gap-2">
+        <Field id={id} label={label} hint={hint} className="max-w-[420px] flex-1">
+          <Input id={id} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={placeholder} maxLength={60} />
+        </Field>
+        <Button type="submit" disabled={draft.trim() === ""} className="mb-[26px]">
+          Ekle
+        </Button>
+      </form>
+      {terms.length > 0 ? (
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {terms.map((term) => (
+            <li key={term} className="inline-flex items-center gap-1 rounded-md border border-hairline bg-elevated py-0.5 pr-1 pl-2.5 text-[13px] text-foreground">
+              {term}
+              <button
+                type="button"
+                aria-label={`${term} ${noun} kaldır`}
+                onClick={() => onChange(terms.filter((w) => w !== term))}
+                className="grid size-5 place-items-center rounded text-faint outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }

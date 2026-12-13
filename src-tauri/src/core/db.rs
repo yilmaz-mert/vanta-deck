@@ -165,6 +165,15 @@ const MIGRATIONS: &[&str] = &[
         keywords_json TEXT NOT NULL DEFAULT '[]'
     );
     INSERT INTO feed_settings (id) VALUES (1);",
+    // 7: feed enrichment — key-value details, download links, hidden titles.
+    // Stored validators are cleared so the next refresh re-reads every source
+    // (a 304 would keep old items without the new fields).
+    "ALTER TABLE feed_items ADD COLUMN meta_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE feed_items ADD COLUMN magnet TEXT;
+    ALTER TABLE feed_items ADD COLUMN enclosure_url TEXT;
+    ALTER TABLE feed_items ADD COLUMN enclosure_bytes INTEGER;
+    ALTER TABLE feed_settings ADD COLUMN blocked_json TEXT NOT NULL DEFAULT '[]';
+    UPDATE feeds SET etag = NULL, last_modified = NULL;",
 ];
 
 #[derive(Clone)]
@@ -302,6 +311,31 @@ mod tests {
             let interval: i64 = c.query_row("SELECT interval_mins FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
             let feeds: i64 = c.query_row("SELECT count(*) FROM feeds", [], |r| r.get(0))?;
             assert_eq!((games, interval, feeds), (1, 30, 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_7_enriches_feeds_and_clears_validators() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..6] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 6)?;
+        conn.execute_batch(
+            "INSERT INTO feeds (id, url, title, etag, last_modified, added_at) VALUES (1, 'https://a.test/f', 'A', 'W/\"x\"', 'Sat', 0);
+             INSERT INTO feed_items (feed_id, guid, title, fetched_at, read_at) VALUES (1, 'g', 'T', 0, 5);",
+        )?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let (etag, modified): (Option<String>, Option<String>) =
+                c.query_row("SELECT etag, last_modified FROM feeds WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!((etag, modified), (None, None));
+            let (meta, magnet, read): (String, Option<String>, Option<i64>) =
+                c.query_row("SELECT meta_json, magnet, read_at FROM feed_items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            assert_eq!((meta.as_str(), magnet, read), ("[]", None, Some(5)));
+            let blocked: String = c.query_row("SELECT blocked_json FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
+            assert_eq!(blocked, "[]");
             Ok(())
         })
     }

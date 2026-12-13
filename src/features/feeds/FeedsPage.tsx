@@ -1,19 +1,23 @@
-import { CheckCheck, ExternalLink, Newspaper, RefreshCw, Settings as SettingsIcon } from "lucide-react";
+import { CheckCheck, ExternalLink, FileDown, Magnet, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
+import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { assetUrl, errorMessage, type FeedItem, type FeedScope, ipc } from "@/lib/tauri";
+import { assetUrl, errorMessage, type FeedItem, type FeedMeta, type FeedScope, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 30;
+const SEARCH_DELAY_MS = 250;
+/** Details shown in digits: sizes and versions line up in `numeric`. */
+const NUMERIC_DETAILS = new Set(["Boyut", "Sürüm", "Tarih"]);
 
 const SCOPES: Record<FeedScope, string> = {
   all: "Tümü",
@@ -30,6 +34,10 @@ export function FeedsPage() {
   const [scope, setScope] = useState<FeedScope>("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [feedId, setFeedId] = useState<number | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [query, setQuery] = useState("");
+  const [downloadableOnly, setDownloadableOnly] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
   const [count, setCount] = useState(PAGE_SIZE);
 
   // The chosen source may have been removed in Settings meanwhile.
@@ -38,17 +46,28 @@ export function FeedsPage() {
   }, [feeds, feedId]);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [hidden, setHidden] = useState(0);
   const [loaded, setLoaded] = useState(false);
+
+  // The search runs once typing pauses.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(searchText.trim());
+      setCount(PAGE_SIZE);
+    }, SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
 
   // One request carries every item shown so far, so a refresh keeps the list in place.
   useEffect(() => {
     let cancelled = false;
     ipc.feeds
-      .items({ scope, unreadOnly, feedId, offset: 0, limit: count })
+      .items({ scope, unreadOnly, feedId, query, downloadableOnly, showHidden, offset: 0, limit: count })
       .then((page) => {
         if (cancelled) return;
         setItems(page.items);
         setTotal(page.total);
+        setHidden(page.hidden);
         setLoaded(true);
       })
       .catch((e: unknown) => {
@@ -57,7 +76,7 @@ export function FeedsPage() {
     return () => {
       cancelled = true;
     };
-  }, [scope, unreadOnly, feedId, count, revision]);
+  }, [scope, unreadOnly, feedId, query, downloadableOnly, showHidden, count, revision]);
 
   const changeFilter = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
@@ -119,6 +138,36 @@ export function FeedsPage() {
               <Switch checked={unreadOnly} onCheckedChange={changeFilter(setUnreadOnly)} aria-label="Yalnızca okunmamışlar" />
               Yalnız okunmamış
             </label>
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] text-muted-foreground">
+              <Switch checked={downloadableOnly} onCheckedChange={changeFilter(setDownloadableOnly)} aria-label="Yalnızca indirilebilir olanlar" />
+              Yalnız indirilebilir
+            </label>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="relative w-full max-w-[380px]">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+              <Input
+                type="search"
+                aria-label="Haberlerde ara"
+                placeholder="Başlık, özet, tür, boyut ara…"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+            {hidden > 0 ? (
+              <p aria-live="polite" className="text-[13px] text-muted-foreground">
+                <span className="numeric">{hidden}</span> haber gizleme kuralına uyuyor ·{" "}
+                <button
+                  type="button"
+                  onClick={() => changeFilter(setShowHidden)(!showHidden)}
+                  className="rounded text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {showHidden ? "Gizle" : "Göster"}
+                </button>
+              </p>
+            ) : null}
           </div>
 
           {loaded && items.length === 0 ? (
@@ -126,7 +175,11 @@ export function FeedsPage() {
               className="mt-6"
               icon={Newspaper}
               title="Gösterilecek haber yok"
-              description={scope === "all" && !unreadOnly ? "Kaynaklar henüz haber vermedi; Yenile'yi dene." : "Bu süzgece uyan haber yok."}
+              description={
+                scope === "all" && !unreadOnly && query === "" && !downloadableOnly
+                  ? "Kaynaklar henüz haber vermedi; Yenile'yi dene."
+                  : "Bu süzgece ya da aramaya uyan haber yok."
+              }
             />
           ) : (
             <ul className="mt-5 flex flex-col gap-3">
@@ -174,8 +227,25 @@ function ItemCard({ item }: { item: FeedItem }) {
         <h2 className={cn("mt-1 text-[15px] leading-snug font-medium text-pretty select-text", item.read ? "text-muted-foreground" : "text-foreground")}>
           {item.title}
         </h2>
-        {item.summary ? <p className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-muted-foreground select-text">{item.summary}</p> : null}
+        {item.meta.length > 0 ? (
+          <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Ayrıntılar">
+            {item.meta.map((m) => (
+              <MetaChip key={m.key} meta={m} />
+            ))}
+          </ul>
+        ) : null}
+        {item.summary ? <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-muted-foreground select-text">{item.summary}</p> : null}
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          {item.download ? (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-md border border-hairline bg-elevated px-2 py-0.5 text-[12px] text-foreground"
+              title="Bu haber bir torrent bağlantısı içeriyor"
+            >
+              {item.download === "magnet" ? <Magnet className="size-3.5" aria-hidden /> : <FileDown className="size-3.5" aria-hidden />}
+              {item.download === "magnet" ? "Magnet" : ".torrent"}
+              {item.downloadBytes ? <span className="numeric text-muted-foreground">{formatBytes(item.downloadBytes)}</span> : null}
+            </span>
+          ) : null}
           {item.matches.map((m) => (
             <span key={m} className="rounded-md border border-brand/30 bg-brand/10 px-2 py-0.5 text-[12px] text-foreground">
               {m}
@@ -189,6 +259,15 @@ function ItemCard({ item }: { item: FeedItem }) {
           ) : null}
         </div>
       </div>
+    </li>
+  );
+}
+
+function MetaChip({ meta }: { meta: FeedMeta }) {
+  return (
+    <li className="inline-flex max-w-full items-baseline gap-1.5 rounded-md border border-hairline bg-elevated px-2 py-0.5 text-[12px]" title={`${meta.key}: ${meta.value}`}>
+      <span className="shrink-0 text-faint">{meta.key}</span>
+      <span className={cn("min-w-0 truncate text-foreground", NUMERIC_DETAILS.has(meta.key) && "numeric")}>{meta.value}</span>
     </li>
   );
 }

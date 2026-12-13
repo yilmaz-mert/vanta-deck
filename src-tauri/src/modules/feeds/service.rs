@@ -9,16 +9,17 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, Notify};
 
-use super::filter::{self, Matcher};
+use super::filter::{self, MIN_KEY_CHARS, Matcher};
 use super::images;
 use super::model::{
-    Feed, FeedSettings, INTERVALS, ItemFilter, ItemPage, MAX_KEYWORD_CHARS, MAX_KEYWORDS, RefreshReport,
+    Feed, FeedSettings, INTERVALS, ItemFilter, ItemPage, MAX_BLOCKED, MAX_KEYWORD_CHARS, MAX_KEYWORDS, RefreshReport,
 };
 use super::parse::{self, ParsedFeed};
 use super::repo::{self, FeedRow, KEEP_ITEMS};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::title::normalize_title;
 use crate::core::net::{self, Validators};
 
 /// Pushed to every window whenever sources, items or read marks change.
@@ -70,14 +71,14 @@ impl Feeds {
     // ── Reading ──────────────────────────────────────────────────────────
 
     pub async fn list(&self) -> AppResult<Vec<Feed>> {
-        self.db().run(|c| repo::feeds(c)).await
+        self.db().run(|c| visible_feeds(c)).await
     }
 
     pub async fn items(&self, filter: ItemFilter) -> AppResult<ItemPage> {
         self.db()
             .run(move |c| {
                 let settings = repo::settings(c)?;
-                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords);
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords, &settings.blocked);
                 let rows = repo::items(c, filter.feed_id, filter.unread_only)?;
                 Ok(filter::select_page(rows, &matcher, &filter))
             })
@@ -123,7 +124,7 @@ impl Feeds {
             feeds.fetch_images(id).await;
             feeds.changed();
         });
-        self.db().run(move |c| repo::feed(c, id)).await
+        self.db().run(move |c| visible_feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))).await
     }
 
     pub async fn remove(&self, id: i64) -> AppResult<()> {
@@ -325,26 +326,56 @@ fn host_of(url: &str) -> String {
     reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| url.to_owned())
 }
 
-/// Settings the page may send: a known interval and a few short keywords.
+/// The sources with unread counts that leave out hidden titles, so the badge
+/// and the page never promise items the user chose not to see.
+fn visible_feeds(c: &rusqlite::Connection) -> AppResult<Vec<Feed>> {
+    let mut feeds = repo::feeds(c)?;
+    let blocked = repo::settings(c)?.blocked;
+    if !blocked.is_empty() {
+        let matcher = Matcher::new(&[], &[], &blocked);
+        for (feed_id, title) in repo::unread_titles(c)? {
+            if matcher.is_blocked(&title)
+                && let Some(feed) = feeds.iter_mut().find(|f| f.id == feed_id)
+            {
+                feed.unread_count = feed.unread_count.saturating_sub(1);
+            }
+        }
+    }
+    Ok(feeds)
+}
+
+/// Settings the page may send: a known interval and a few short words to
+/// look for and to hide.
 fn validated(settings: FeedSettings) -> AppResult<FeedSettings> {
     if !INTERVALS.contains(&settings.interval_mins) {
         return Err(AppError::InvalidInput("Geçersiz yenileme aralığı".into()));
     }
-    let mut keywords: Vec<String> = Vec::new();
-    for raw in settings.keywords {
+    let keywords = clean_terms(settings.keywords, MAX_KEYWORDS, "Anahtar kelime", "anahtar kelime")?;
+    let blocked = clean_terms(settings.blocked, MAX_BLOCKED, "Gizlenecek ifade", "gizlenecek ifade")?;
+    Ok(FeedSettings { interval_mins: settings.interval_mins, keywords, blocked })
+}
+
+/// Trims, drops blanks and case-insensitive duplicates, and enforces the limits.
+fn clean_terms(raw: Vec<String>, max_count: usize, singular: &str, plural: &str) -> AppResult<Vec<String>> {
+    let mut terms: Vec<String> = Vec::new();
+    for raw in raw {
         let word = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        if word.is_empty() || keywords.iter().any(|k| k.eq_ignore_ascii_case(&word)) {
+        if word.is_empty() || terms.iter().any(|k| k.eq_ignore_ascii_case(&word)) {
             continue;
         }
         if word.chars().count() > MAX_KEYWORD_CHARS {
-            return Err(AppError::InvalidInput(format!("Anahtar kelime en fazla {MAX_KEYWORD_CHARS} karakter olabilir")));
+            return Err(AppError::InvalidInput(format!("{singular} en fazla {MAX_KEYWORD_CHARS} karakter olabilir")));
         }
-        keywords.push(word);
+        // Shorter ones are too common to match anything (see `filter::MIN_KEY_CHARS`).
+        if normalize_title(&word).chars().count() < MIN_KEY_CHARS {
+            return Err(AppError::InvalidInput(format!("{singular} en az {MIN_KEY_CHARS} harf ya da rakam içermeli")));
+        }
+        terms.push(word);
     }
-    if keywords.len() > MAX_KEYWORDS {
-        return Err(AppError::InvalidInput(format!("En fazla {MAX_KEYWORDS} anahtar kelime eklenebilir")));
+    if terms.len() > max_count {
+        return Err(AppError::InvalidInput(format!("En fazla {max_count} {plural} eklenebilir")));
     }
-    Ok(FeedSettings { interval_mins: settings.interval_mins, keywords })
+    Ok(terms)
 }
 
 #[cfg(test)]
@@ -352,7 +383,18 @@ mod tests {
     use super::*;
 
     fn settings(interval: u32, words: &[&str]) -> FeedSettings {
-        FeedSettings { interval_mins: interval, keywords: words.iter().map(|w| (*w).to_owned()).collect() }
+        FeedSettings { interval_mins: interval, keywords: words.iter().map(|w| (*w).to_owned()).collect(), blocked: vec![] }
+    }
+
+    #[test]
+    fn hidden_phrases_are_cleaned_and_bounded_like_keywords() -> AppResult<()> {
+        let with = |blocked: Vec<String>| FeedSettings { interval_mins: 30, keywords: vec![], blocked };
+        let ok = validated(with(vec!["  daily   deal ".into(), "Daily Deal".into(), "".into(), "weather".into()]))?;
+        assert_eq!(ok.blocked, ["daily deal", "weather"]);
+        assert!(validated(with(vec!["x".repeat(61)])).is_err());
+        assert!(validated(with(vec!["AI".into()])).is_err(), "too short to ever match");
+        assert!(validated(with((0..31).map(|n| format!("rule{n}")).collect())).is_err());
+        Ok(())
     }
 
     #[test]

@@ -25,7 +25,8 @@
 ### Faz 2 — Planlı
 - Bağımlılık & Bakım Merkezi (runtime'lar, sürücüler, temizlik)
 - Otomasyon Motoru (olay → eylem kuralları; Event Bus'ın doğal tüketicisi)
-- Gömülü Torrent istemcisi (`librqbit`; "İndirmeler" sayfası, migration 7 ayrılmış) — Adım 3.6
+- Gömülü Torrent istemcisi (`librqbit`; "İndirmeler" sayfası, migration 8 ayrılmış) — Adım 3.6
+- Torznab/Newznab arama köprüsü (`modules/indexer`; kullanıcının kendi indeksleyicisi, migration 9 ayrılmış) — Adım 3.7
 
 ### Faz 3 — Planlı
 - Ayrıcalıklı **Windows Service** (yönetici işlemleri için tek giriş noktası)
@@ -65,7 +66,7 @@ src-tauri/src/
                           # discovery (kütüphanede olmayan oyunların kayıtları, saf) · online (çevrimiçi oyun tespiti)
                           # oauth (PKCE loopback, token'lar) · drive (Drive v3 REST) · sync (yükle→doğrula→buda, saf)
     └── feeds/            # mod.rs (init) · commands.rs (ince) · service.rs (zamanlayıcı, yenileme, görseller)
-                          # model · repo (SQL) · parse (feed-rs → öğe, saf) · filter (eşleştirme + sayfalama, saf) · images (küçültme, saf)
+                          # model · repo (SQL) · parse (feed-rs → öğe, saf) · details (Etiket: değer + magnet, saf) · filter (eşleştirme, arama, gizleme, sayfalama, saf) · images (küçültme, saf)
 ```
 - **Bağımlılık yönü:** `modules/* → core`. `core` hiçbir modülü bilmez; bir modül **asla** kardeş modülü import etmez.
 - **Modüller arası iletişim yalnızca `DomainEvent` ile** (ör. `GameLaunched`, `GameExited`, `SaveSynced`). Örnek: `library` oyun kapanınca `GameExited` yayınlar; `cloud_save` buna abone olup yedeği tetikler — iki modül birbirinden habersizdir.
@@ -125,6 +126,12 @@ src-tauri/src/
 - **Görseller:** Rust indirir (≤2 MB), çözer (≤8192 px, ≤40 M piksel), ≤640 px'e küçültüp JPEG (kalite 82; saf Rust `image` kodlayıcısı, ek C bağımlılığı yok) olarak `$APPDATA/feed-images/<feed_id>/<sha256 ilk 8 bayt>.jpg` yazar. Yenileme başına en çok 20 görsel. Asset scope yalnızca `$APPDATA/feed-images/**` ile genişledi; CSP değişmedi. Silinen kaynağın ve budanan öğenin dosyaları yalnızca bu klasör içinde silinir.
 - **Zamanlayıcı:** tokio döngüsü her 60 sn uyanır, aralığı `feed_settings`'ten alır (elle / 15 / 30 (varsayılan) / 60 / 360 dk); ilk yenileme açılıştan 20 sn sonra; kaynaklar sırayla ve koşullu GET (`ETag`/`Last-Modified`) ile çekilir; tek yenileme kilidi çakışmayı önler. Değişiklikte `vanta://feeds-changed` (UI 150 ms debounce ile yeniden okur).
 - **Eşleştirme:** `core::title::normalize_title` + kelime sınırlı `has_words` ("Hades" ≠ "Hadesville"), en az 3 karakterlik anahtar. Kütüphane adları `games` tablosundan salt okunur gelir (cloud_save'deki istisna gibi; Rust import'u yok). Anahtar kelimeler en çok 30 adet, 60 karakter. Öğe `matches: string[]` ile döner; kapsam: Tümü / Kütüphanemdeki oyunlar / Anahtar kelimelerim.
+- **Zenginleştirme (Adım 3.5.1, migration 7):** `feed_items` + `meta_json`, `magnet`, `enclosure_url`, `enclosure_bytes`; `feed_settings` + `blocked_json`. Migration kaynakların `etag`/`last_modified` değerlerini siler (304 eski öğeleri zenginleştirmesiz bırakırdı); `upsert_items` çakışmada okundu bilgisini ve değişmeyen yerel görseli korur, özet/meta/magnet/enclosure alanlarını günceller.
+  - **Meta veri (`details::meta_of`):** siteye özel kural yok. `clean_body` satırlarında (`<br>`, `<li>`, tablo satırı hepsi satıra iner) kısa `Etiket: değer` biçimi aranır (etiket ≤24, değer ≤120 karakter, ≤10 çift). Bilinen etiketler (Genre/Tags/Tür, Size/Boyut, Version/Sürüm, Language/Dil, Developer/Yapımcı, Release Date/Tarih) Türkçe kanonik adla gösterilir; bilinmeyen etiket yalnızca öğede en az 2 bilinen etiket varsa (gerçek bir ayrıntı bloğu) kabul edilir — haber metnindeki "Önemli: …" çip olmaz. Kullanılan satırlar özetten çıkar. Kaynak kategorileri / JSON Feed `tags` "Etiketler" olur.
+  - **Kapak:** media thumbnail → görsel media/enclosure/JSON Feed `image` → metindeki ilk uygun `<img>`; göreli adresler öğe bağlantısına göre çözülür, `http://` `https://`'e yükseltilir, ≤32 px, emoji/avatar/takip pikseli elenir. Öğenin web sayfası çekilmez (`og:image` yok).
+  - **İndirme bağlantısı:** yalnızca öğenin kendi verisinden — içerik HTML'indeki `magnet:?xt=urn:btih:…` (40 hex / 32 base32; ≤2 KB; yalnızca `xt`, `dn` ve ≤10 `http(s)/udp` `tr` saklanır) ya da `https` `.torrent` enclosure'ı (MIME `application/x-bittorrent` veya dosya adı; ses/video enclosure'ları sayılmaz). Webview adresi görmez: yalnızca `download` (`magnet` | `torrentFile`) ve duyurulan boyutu alır. Gönderme düğmesi ve `DownloadRequested` olayı Adım 3.6'dadır; her gönderim kullanıcı tıklaması + `torrent_inspect` + onay diyaloğu gerektirir. Kazıma, siteye özel hazır kaynak/ayrıştırıcı/test verisi yok.
+  - **Arama:** `ItemFilter.query` — başlık, özet, ayrıntı değerleri ve kaynak adında `normalize_title` ile aksan/büyük-küçük harf duyarsız, her sözcük bir sözcüğün öneki (AND). Kaynak başına 200 öğe sınırı nedeniyle Rust içinde süzülür (FTS5 gerekmez; 50 bin öğeyi aşarsa yeniden değerlendirilir).
+  - **Gizleme:** `FeedSettings.blocked` (≤30 ifade, ≤60 karakter) yalnızca **başlıkta**, tam sözcük/ifade (`has_words`) eşleşir; sorgu anında uygulanır, bu yüzden kural eklemek/silmek geçmişi de etkiler ve veri silinmez. Okunmamış sayısı ve kenar çubuğu rozeti gizlenenleri saymaz (`visible_feeds`). `ItemPage.hidden` süzgece uyup gizlenen sayıyı verir; sayfa "N haber gizleme kuralına uyuyor · Göster" ile bunları açabilir.
 - **IPC (yalnızca `main`):** `list_feeds`, `add_feed`, `remove_feed`, `list_feed_items`, `refresh_feeds`, `mark_feed_items_read`, `mark_all_feed_items_read`, `get_feed_settings`, `set_feed_settings`, `open_feed_item`. Webview öğe bağlantısını hiç görmez (`hasLink` bayrağı); `open_feed_item` kimlik alır, Rust `https` bağlantıyı `tauri_plugin_opener` ile açar ve öğeyi okundu sayar.
 - **Arayüz:** Haberler sayfası (`features/feeds`), Ayarlar'ın 5. sekmesi "Haber Akışı", kenar çubuğunda okunmamış rozeti (daraltılmışta nokta), palette "Akışları yenile". Planlı "Torrent & Feed" öğesi "İndirmeler" oldu.
 
@@ -250,4 +257,7 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-13 | Süreç kimliği (pid, başlangıç zamanı); `GetExitCodeProcess` yok | `unsafe` yasak (§5); sysinfo'nun `start_time`'ı pid yeniden kullanımını aynı güvenceyle engeller. Steam oyununda yalnızca oyunun kendi süreçleri canlılık sayılır |
 | 2026-12-13 | Feed ve torrent için ortak `core::net` (SSRF korumalı https getirici) | Kullanıcı adresleri çekilirken iç ağ/loopback'e gidilemesin; koruma tek yerde, iki modül birbirini import etmeden paylaşır |
 | 2026-12-13 | Feed görselleri Rust'ta indirilip JPEG'e küçültülür, `$APPDATA/feed-images` asset scope'una eklenir | Rastgele uzak görsel host'ları için CSP gevşetmek yerine; saf Rust kodlayıcı (`libwebp` gibi C bağımlılığı yok) |
+| 2026-12-13 | Feed'den torrent bağlantısı: herhangi bir kullanıcı akışında, yalnızca öğenin kendi verisinden, her zaman onay diyaloğuyla | Önceki "yalnızca gömülü doğrulanmış yayıncı akışları" sınırının yerini alır (genel amaçlı RSS→torrent akışı, qBittorrent RSS gibi). Kazıma yok; siteye özel kaynak/ayrıştırıcı/test verisi yok; kendiliğinden indirme yok |
+| 2026-12-13 | Özel "JSON katalog" şeması yazılmadı | Üreticisi olmayan adaptör (spekülatif); standart JSON Feed (`image`, `tags`, `attachments`) zaten ayrıştırılıyor |
+| 2026-12-13 | Torznab köprüsü Adım 3.7'de, ayrı `modules/indexer` | Kullanıcının kendi (genelde yerel/http) indeksleyicisi `core::net`'in genel-IP/https kuralıyla çakışır: tek origin'lik, yönlendirmesiz ayrı bir istisna ve Credential Manager'da API anahtarı ister; 3.6'ya katılırsa inceleme/geri alma zorlaşır |
 | 2026-12-13 | `feeds` `games` tablosunu salt okur (§3.5.2) | Kütüphane adı eşleştirmesi için; olay payload'ı şişirmek ya da kopya tablo tutmak yerine, cloud_save ile aynı istisna |

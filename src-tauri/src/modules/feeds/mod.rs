@@ -16,6 +16,7 @@
 //! (documented in `docs/ARCHITECTURE.md`).
 
 pub mod commands;
+mod details;
 mod filter;
 mod images;
 mod model;
