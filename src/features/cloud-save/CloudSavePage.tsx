@@ -1,87 +1,362 @@
-import { CloudUpload, History, KeyRound, Workflow } from "lucide-react";
+import { CloudDownload, CloudUpload, FolderSearch, HardDriveDownload, History, LoaderCircle, Settings2, Unlink } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import {
+  backupAll,
+  backupGame,
+  formatAgo,
+  formatDateTime,
+  isActivePhase,
+  loadCloudGames,
+  mutateCloudGame,
+  scanRemote,
+  useCloud,
+} from "@/app/cloud";
+import { formatBytes, useLibrary } from "@/app/library";
+import { useUiStore } from "@/app/ui-store";
+import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Select } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
+import { type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { ConnectGuide } from "./ConnectGuide";
+import { ProgressBar, SaveStateLabel, SnapshotSlots } from "./parts";
+import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
-const STEPS: ReadonlyArray<{ title: string; detail: string }> = [
-  { title: "Kayıt konumunu bul", detail: "Her oyunun kayıt klasörü PCGamingWiki manifestinden çözülür." },
-  { title: "Değişikliği tespit et", detail: "Dosyaların SHA-256 özeti alınır; değişmeyen kayıtlar yeniden yüklenmez." },
-  { title: "Sıkıştır ve yükle", detail: "Kayıt zstd ile sıkıştırılıp Google Drive'daki uygulama klasörüne yüklenir." },
-  { title: "Sürümleri koru", detail: "Oyun başına son 5 snapshot saklanır; daha eskileri silinir." },
-];
-
-/** Step 3 fills this: Google Drive OAuth, manifest lookup, snapshots. The chrome is final. */
 export function CloudSavePage() {
+  const status = useCloud((s) => s.status);
+  const load = useCloud((s) => s.load);
+
+  useEffect(() => {
+    loadCloudGames();
+  }, []);
+
+  if (load === "offline") {
+    return (
+      <>
+        <Header />
+        <EmptyState
+          className="mt-7"
+          icon={CloudUpload}
+          title="Cloud Save masaüstü uygulamasında çalışır"
+          description="Bu önizleme tarayıcıda açıldı; Google Drive bağlantısı yalnızca Vanta Deck içinde kurulabilir."
+        />
+      </>
+    );
+  }
+  if (!status) return <Header />;
+  if (!status.connected) {
+    return (
+      <>
+        <Header />
+        <ConnectGuide />
+      </>
+    );
+  }
   return (
     <>
-      <PageHeader
-        title="Cloud Save"
-        description="Oyun kayıtlarını Google Drive'a sürümlü ve sıkıştırılmış olarak yedekler."
-        actions={
+      <Header actions={<HeaderActions />} />
+      <AccountStrip />
+      <GamesPanel />
+      <UnmatchedPanel />
+    </>
+  );
+}
+
+function Header({ actions }: { actions?: ReactNode }) {
+  return (
+    <PageHeader
+      title="Cloud Save"
+      description="Oyun kayıtlarını Google Drive'a sıkıştırılmış ve sürümlü olarak yedekler; oyun kapanınca kendiliğinden."
+      actions={actions}
+    />
+  );
+}
+
+function HeaderActions() {
+  const [running, setRunning] = useState<"all" | "scan" | null>(null);
+  const run = async (kind: "all" | "scan") => {
+    setRunning(kind);
+    await (kind === "all" ? backupAll() : scanRemote());
+    setRunning(null);
+  };
+  return (
+    <>
+      <Button onClick={() => void run("scan")} disabled={running !== null}>
+        {running === "scan" ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudDownload />}
+        Buluttan tara
+      </Button>
+      <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
+        {running === "all" ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+        Tümünü yedekle
+      </Button>
+    </>
+  );
+}
+
+function AccountStrip() {
+  const status = useCloud((s) => s.status);
+  const navigate = useUiStore((s) => s.navigate);
+  if (!status) return null;
+  const { settings } = status;
+  return (
+    <Panel className="mt-7 flex-row flex-wrap items-center gap-x-10 gap-y-4 px-5 py-4">
+      <Fact term="Hesap">
+        <span className="flex items-center gap-2">
+          <StatusDot tone="ok" />
+          <span className="truncate">{status.accountEmail}</span>
+        </span>
+      </Fact>
+      <Fact term="Son yedekleme">
+        <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
+      </Fact>
+      <Fact term="Oyun kapanınca">
+        {settings.autoBackup ? (
           <>
-            <span className="text-[12px] text-faint">Adım 3'te etkinleşir</span>
-            <Button variant="primary" disabled>
-              <CloudUpload />
-              Google Drive'ı bağla
-            </Button>
+            <span className="numeric">{settings.backupDelaySecs}</span> sn sonra yedekle
           </>
-        }
-      />
+        ) : (
+          "Otomatik yedekleme kapalı"
+        )}
+      </Fact>
+      <Fact term="Saklanan sürüm">
+        <span className="numeric">{settings.keepCount}</span> oyun başına
+      </Fact>
+      <Button variant="ghost" size="sm" className="ml-auto" onClick={() => navigate("settings")}>
+        <Settings2 />
+        Ayarlar
+      </Button>
+    </Panel>
+  );
+}
 
-      <div className="mt-7 grid grid-cols-12 gap-3">
-        <Panel className="col-span-12 @4xl:col-span-7">
-          <PanelHeader icon={Workflow} title="Yedekleme nasıl çalışacak" />
-          <ol className="flex flex-col gap-4 px-5 pt-2 pb-5">
-            {STEPS.map((step, i) => (
-              <li key={step.title} className="flex gap-3.5">
-                <span className="numeric grid size-6 shrink-0 place-items-center rounded-md border border-hairline bg-elevated text-[12px] text-muted-foreground">
-                  {i + 1}
-                </span>
-                <div className="min-w-0 pt-0.5">
-                  <p className="text-[13px] font-medium text-foreground">{step.title}</p>
-                  <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">{step.detail}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </Panel>
+function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[12px] text-faint">{term}</p>
+      <p className="mt-1 text-[13px] text-foreground">{children}</p>
+    </div>
+  );
+}
 
-        <Panel className="col-span-12 @4xl:col-span-5">
-          <PanelHeader
-            icon={KeyRound}
-            title="Bağlantı"
-            aside={
-              <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-                <StatusDot tone="idle" />
-                Bağlı değil
-              </span>
-            }
-          />
-          <p className="px-5 pt-2 text-[13px] leading-relaxed text-muted-foreground">
-            Google hesabını bağladığında erişim anahtarı Windows Credential Manager'da saklanır. Uygulama dosyalarına ya da
-            ayarlara yazılmaz.
-          </p>
-          <dl className="mt-auto grid grid-cols-2 gap-x-6 gap-y-3 px-5 pt-5 pb-5">
-            <div>
-              <dt className="text-[12px] text-faint">Hesap</dt>
-              <dd className="mt-1 text-[13px] text-muted-foreground">—</dd>
-            </div>
-            <div>
-              <dt className="text-[12px] text-faint">Son eşitleme</dt>
-              <dd className="mt-1 text-[13px] text-muted-foreground">—</dd>
-            </div>
-          </dl>
-        </Panel>
-      </div>
+// ── Games ─────────────────────────────────────────────────────────────────
 
+function GamesPanel() {
+  const games = useCloud((s) => s.games);
+  const libraryCount = useLibrary((s) => s.games.length);
+  const navigate = useUiStore((s) => s.navigate);
+
+  if (games === null) return null;
+  if (libraryCount === 0) {
+    return (
       <EmptyState
         className="mt-3"
         icon={History}
-        title="Henüz yedek yok"
-        description="Bağlantı kurulduktan sonra her oyunun son 5 kaydı burada listelenir ve istediğin sürüme tek tıkla dönebilirsin."
-      />
+        title="Yedeklenecek oyun yok"
+        description="Kütüphaneye oyun eklediğinde kayıt konumları PCGamingWiki verisinden bulunur ve burada listelenir."
+      >
+        <Button className="mt-5" onClick={() => navigate("library")}>
+          Kütüphaneyi aç
+        </Button>
+      </EmptyState>
+    );
+  }
+
+  const located = games.filter((g) => g.paths.length > 0);
+  const unlocated = games.filter((g) => g.paths.length === 0);
+  return (
+    <>
+      <Panel className="mt-3">
+        <PanelHeader
+          icon={CloudUpload}
+          title="Yedeklenen oyunlar"
+          aside={
+            <span className="text-[12px] text-muted-foreground">
+              <span className="numeric text-foreground">{located.length}</span> oyunun kayıt konumu biliniyor
+            </span>
+          }
+        />
+        {located.length === 0 ? (
+          <p className="max-w-[68ch] px-5 pt-1 pb-5 text-[13px] leading-relaxed text-muted-foreground">
+            Henüz hiçbir oyunun kayıt konumu yok. Aşağıdaki listeden "Konum bul" ile PCGamingWiki verisini kullanabilir ya da oyun
+            detayından klasörü elle ekleyebilirsin.
+          </p>
+        ) : (
+          <ul className="px-3 pb-3">
+            {located.map((g) => (
+              <GameRow key={g.gameId} game={g} />
+            ))}
+          </ul>
+        )}
+      </Panel>
+      {unlocated.length > 0 ? <UnlocatedPanel games={unlocated} /> : null}
     </>
+  );
+}
+
+function GameRow({ game }: { game: CloudGame }) {
+  const cover = useLibrary((s) => s.games.find((g) => g.id === game.gameId));
+  const job = useCloud((s) => s.jobs[game.gameId]);
+  const keep = useCloud((s) => s.status?.settings.keepCount ?? 5);
+  const openGame = useUiStore((s) => s.openGame);
+  const active = job ? isActivePhase(job.phase) : game.busy;
+  const canBackup = !active && game.state !== "noFiles";
+
+  return (
+    <li className="group flex items-center gap-4 rounded-xl px-2 py-2.5 hover:bg-elevated">
+      <button
+        type="button"
+        onClick={() => openGame(game.gameId)}
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {cover ? <GameCover game={cover} className="w-9 shrink-0 rounded-md border border-hairline" /> : null}
+        <span className="min-w-0">
+          <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
+          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+            {game.localFiles > 0 ? (
+              <>
+                <span className="numeric">{game.localFiles}</span> dosya, <span className="numeric">{formatBytes(game.localBytes)}</span>
+              </>
+            ) : (
+              "Bu bilgisayarda kayıt dosyası yok"
+            )}
+          </span>
+        </span>
+      </button>
+      <div className="hidden w-[168px] shrink-0 flex-col gap-1.5 @3xl:flex">
+        <SaveStateLabel state={game.state} job={job} />
+        {active ? <ProgressBar value={job?.progress ?? null} /> : null}
+        {!active && game.lastError ? (
+          <span className="truncate text-[12px] text-destructive" title={game.lastError}>
+            {game.lastError}
+          </span>
+        ) : null}
+      </div>
+      <div className="hidden w-[132px] shrink-0 flex-col gap-1.5 @4xl:flex">
+        <SnapshotSlots count={game.snapshotCount} keep={keep} />
+        <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : "Yedek yok"}</span>
+      </div>
+      <Button
+        size="sm"
+        disabled={!canBackup}
+        aria-label={`${game.title} yedekle`}
+        onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
+      >
+        {active ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+        Yedekle
+      </Button>
+    </li>
+  );
+}
+
+function UnlocatedPanel({ games }: { games: CloudGame[] }) {
+  const [finding, setFinding] = useState<string | null>(null);
+  const find = async (game: CloudGame) => {
+    setFinding(game.gameId);
+    await mutateCloudGame(`${game.title} için kayıt konumu bulunamadı`, () => ipc.cloud.detectPaths(game.gameId, null));
+    setFinding(null);
+  };
+  const openGame = useUiStore((s) => s.openGame);
+  return (
+    <Panel className="mt-3">
+      <PanelHeader
+        icon={FolderSearch}
+        title="Kayıt konumu bilinmeyen oyunlar"
+        aside={<span className="numeric text-[12px] text-muted-foreground">{games.length}</span>}
+      />
+      <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
+        Konum PCGamingWiki verisinde (Ludusavi manifesti) oyun adıyla ya da kurulum klasörünün adıyla aranır. Bulunamazsa oyun
+        detayından klasörü elle ekle.
+      </p>
+      <ul className="px-5 pt-2 pb-3">
+        {games.map((g) => (
+          <li key={g.gameId} className="flex items-center gap-3 border-b border-hairline py-2.5 last:border-b-0">
+            <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{g.title}</span>
+            <Button size="sm" variant="ghost" onClick={() => openGame(g.gameId)}>
+              Elle ekle
+            </Button>
+            <Button size="sm" onClick={() => void find(g)} disabled={finding !== null}>
+              {finding === g.gameId ? <LoaderCircle className="animate-spin" aria-hidden /> : <FolderSearch />}
+              Konum bul
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+// ── Unmatched cloud backups ───────────────────────────────────────────────
+
+function UnmatchedPanel() {
+  const unmatched = useCloud((s) => s.unmatched);
+  const [request, setRequest] = useState<RestoreRequest | null>(null);
+  if (unmatched.length === 0) return null;
+  return (
+    <Panel className="mt-3">
+      <PanelHeader icon={Unlink} title="Eşleşmeyen bulut yedekleri" />
+      <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
+        Drive'da olup bu kütüphanedeki hiçbir oyuna ait olmayan yedekler; genellikle Windows yeniden kurulduktan sonra görülür.
+        Bir oyuna geri yüklediğinde yedek klasörü o oyuna bağlanır.
+      </p>
+      <ul className="px-5 pt-2 pb-3">
+        {unmatched.map((u) => (
+          <UnmatchedRow key={u.gameId} backup={u} onRestore={setRequest} />
+        ))}
+      </ul>
+      <RestoreDialog request={request} onClose={() => setRequest(null)} />
+    </Panel>
+  );
+}
+
+function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestore: (r: RestoreRequest) => void }) {
+  const games = useLibrary((s) => s.games);
+  const [target, setTarget] = useState(backup.suggestedGameId ?? "");
+  const targetGame = games.find((g) => g.id === target);
+  const selectId = `unmatched-${backup.gameId}`;
+  return (
+    <li className="flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13px] font-medium text-foreground">{backup.title}</p>
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
+          <span className="numeric">{backup.snapshotCount}</span> sürüm, en yenisi{" "}
+          <span className="numeric">{formatDateTime(backup.latestAt)}</span>,{" "}
+          <span className="numeric">{formatBytes(backup.latestSizeBytes)}</span>
+        </p>
+      </div>
+      <label htmlFor={selectId} className="sr-only">
+        {backup.title} yedeğini geri yüklenecek oyun
+      </label>
+      <Select id={selectId} value={target} onChange={(e) => setTarget(e.target.value)} className="w-[220px]">
+        <option value="">Oyun seç…</option>
+        {games.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.title}
+          </option>
+        ))}
+      </Select>
+      <Button
+        size="sm"
+        disabled={!targetGame}
+        onClick={() =>
+          targetGame &&
+          onRestore({
+            gameId: targetGame.id,
+            title: targetGame.title,
+            snapshotId: backup.latestSnapshotId,
+            createdAt: backup.latestAt,
+            sizeBytes: backup.latestSizeBytes,
+            fileCount: null,
+            targets: [],
+            fromOtherRecord: backup.title,
+          })
+        }
+      >
+        <HardDriveDownload />
+        Geri yükle
+      </Button>
+    </li>
   );
 }

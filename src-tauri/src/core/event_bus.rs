@@ -28,10 +28,12 @@ pub enum DomainEvent {
     /// A library game process was started. `started_at` is unix seconds.
     GameLaunched { game_id: String, title: String, started_at: i64 },
     /// The tracked game (and every process it handed off to) has exited.
-    /// Step 3's cloud-save module subscribes to this to snapshot saves.
+    /// The cloud-save module subscribes to this to snapshot saves.
     GameExited { game_id: String, title: String, duration_secs: u64 },
-    #[expect(dead_code, reason = "published by the Step 3 cloud_save module")]
+    /// A save snapshot was uploaded and verified. `snapshot_id` is the Drive file id.
     SaveSynced { game_id: String, snapshot_id: String },
+    /// A save backup failed. `reason` is user-facing text and never carries a secret.
+    SaveSyncFailed { game_id: String, reason: String },
 }
 
 #[derive(Debug, Clone)]

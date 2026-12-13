@@ -1,0 +1,87 @@
+/** Small cloud-save visuals shared by the page, the game panel and the overview. */
+import { isActivePhase, PHASE_COPY, STATE_COPY } from "@/app/cloud";
+import { StatusDot } from "@/components/ui/status-dot";
+import type { SaveState, SyncProgress } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+
+/**
+ * The rotation made visible: one slot per kept version, filled for each
+ * snapshot on Drive. Newest on the left.
+ */
+export function SnapshotSlots({
+  count,
+  keep,
+  size = "sm",
+  className,
+}: {
+  count: number;
+  keep: number;
+  size?: "sm" | "lg";
+  className?: string;
+}) {
+  const filled = Math.min(count, keep);
+  return (
+    <span
+      role="img"
+      aria-label={`${keep} sürümlük alanın ${filled} tanesi dolu`}
+      className={cn("inline-flex shrink-0 items-center", size === "lg" ? "gap-1.5" : "gap-1", className)}
+    >
+      {Array.from({ length: keep }, (_, i) => (
+        <span
+          key={i}
+          className={cn(
+            "rounded-[3px]",
+            size === "lg" ? "h-7 w-3" : "h-3.5 w-1.5",
+            i < filled ? (i === 0 ? "bg-brand-alt" : "bg-brand-alt/45") : "border border-dashed border-hairline-strong",
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** Determinate when `value` is known, a sweeping bar otherwise. */
+export function ProgressBar({ value, className }: { value: number | null; className?: string }) {
+  return (
+    <span
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value === null ? undefined : Math.round(value * 100)}
+      className={cn("relative block h-1 overflow-hidden rounded-full bg-elevated", className)}
+    >
+      {value === null ? (
+        <span className="progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full bg-brand" />
+      ) : (
+        <span
+          className="absolute inset-0 origin-left rounded-full bg-brand transition-transform duration-300 ease-out"
+          style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, value))})` }}
+        />
+      )}
+    </span>
+  );
+}
+
+/** A live job wins over the stored state. */
+export function SaveStateLabel({ state, job, className }: { state: SaveState; job?: SyncProgress | undefined; className?: string }) {
+  if (job) {
+    const active = isActivePhase(job.phase);
+    const tone = job.phase === "failed" ? "warn" : active ? "idle" : "ok";
+    return (
+      <span className={cn("inline-flex items-center gap-1.5 text-[12px]", active ? "text-brand" : "text-muted-foreground", className)}>
+        {active ? <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" /> : <StatusDot tone={tone} />}
+        {PHASE_COPY[job.phase]}
+        {job.phase === "uploading" || job.phase === "downloading" ? (
+          job.progress !== null ? <span className="numeric">{Math.round(job.progress * 100)}%</span> : null
+        ) : null}
+      </span>
+    );
+  }
+  const copy = STATE_COPY[state];
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-[12px] text-muted-foreground", className)}>
+      <StatusDot tone={copy.tone} />
+      {copy.label}
+    </span>
+  );
+}

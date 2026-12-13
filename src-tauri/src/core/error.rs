@@ -48,6 +48,16 @@ pub enum AppError {
     /// A remote service rejected or failed the request.
     #[error("{0}")]
     Remote(String),
+
+    /// The stored Google authorisation is gone or was revoked: the user must
+    /// connect Google Drive again. Tokens are dropped when this is returned.
+    #[error("Google Drive bağlantısı yenilenmeli; lütfen yeniden bağlan")]
+    AuthRequired,
+
+    /// Data failed a checksum or structural check (corrupt or tampered
+    /// snapshot, a file that changed while it was being read…).
+    #[error("{0}")]
+    Integrity(String),
 }
 
 impl AppError {
@@ -65,6 +75,8 @@ impl AppError {
             Self::Conflict(_) => "conflict",
             Self::ElevationRequired => "elevationRequired",
             Self::Remote(_) => "remote",
+            Self::AuthRequired => "authRequired",
+            Self::Integrity(_) => "integrity",
         }
     }
 }

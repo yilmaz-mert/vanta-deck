@@ -32,6 +32,25 @@ const COMMANDS: &[&str] = &[
     "steamgriddb_key_status",
     "set_steamgriddb_key",
     "delete_steamgriddb_key",
+    // cloud save
+    "cloud_status",
+    "cloud_connect",
+    "cloud_cancel_connect",
+    "cloud_disconnect",
+    "cloud_update_settings",
+    "cloud_refresh_manifest",
+    "cloud_search_manifest",
+    "cloud_games",
+    "cloud_game_detail",
+    "cloud_detect_paths",
+    "cloud_add_path",
+    "cloud_remove_path",
+    "cloud_set_game_auto",
+    "cloud_backup_game",
+    "cloud_backup_all",
+    "cloud_scan_remote",
+    "cloud_unmatched",
+    "cloud_restore",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

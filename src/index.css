@@ -157,6 +157,17 @@
   }
 }
 
+/* Indeterminate progress (cloud sync phases without a byte count): transform only. */
+@keyframes progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@utility progress-indeterminate {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: progress-sweep 1.3s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+
 /* Radix dialogs (command palette, library dialogs) — enter only; exit is instant. */
 @keyframes palette-overlay-in {
   from { opacity: 0; }

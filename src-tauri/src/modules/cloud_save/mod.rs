@@ -1,0 +1,61 @@
+//! Cloud save: game saves → versioned, compressed snapshots on the user's
+//! Google Drive.
+//!
+//! # Interface
+//! - [`init`] wires the module into the app: manages the [`CloudSave`] state
+//!   the `commands` use, subscribes to `DomainEvent::GameExited` (delayed
+//!   automatic backup, one job per game at a time) and loads the save-path
+//!   manifest cache in the background.
+//! - `commands::*` are the IPC surface (registered in `lib.rs`).
+//! - Publishes `DomainEvent::SaveSynced` / `DomainEvent::SaveSyncFailed`;
+//!   pushes `vanta://cloud-sync` (progress) and `vanta://cloud-changed` to
+//!   every window.
+//!
+//! Inside: `paths` (portable templates) · `manifest` (Ludusavi index) ·
+//! `archive` (collect, hash, tar+zstd, safe unpack) · `sync` (rotation seam)
+//! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
+//! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
+//!
+//! Depends only on `core`; reads the `games` table read-only (documented in
+//! `docs/ARCHITECTURE.md`).
+
+mod archive;
+pub mod commands;
+mod drive;
+mod manifest;
+mod model;
+mod oauth;
+mod paths;
+mod repo;
+mod service;
+mod sync;
+
+use std::path::Path;
+
+use tauri::{AppHandle, Manager};
+
+use crate::core::db::Db;
+use crate::core::error::AppResult;
+use crate::core::event_bus::EventBus;
+use service::{CloudSave, Dirs};
+
+/// `$APPDATA/cache/` — the Ludusavi index.
+const CACHE_DIR: &str = "cache";
+/// `$APPDATA/cloud-tmp/` — archives being uploaded/downloaded; emptied at start.
+const TMP_DIR: &str = "cloud-tmp";
+/// `$APPDATA/restore-backups/` — local copies of files a restore overwrote.
+const RESTORE_BACKUPS_DIR: &str = "restore-backups";
+
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
+    let dirs = Dirs {
+        cache: data_dir.join(CACHE_DIR),
+        tmp: data_dir.join(TMP_DIR),
+        backups: data_dir.join(RESTORE_BACKUPS_DIR),
+    };
+    std::fs::create_dir_all(&dirs.cache)?;
+    let cloud = CloudSave::new(app.clone(), db, bus, dirs)?;
+    cloud.spawn_exit_listener();
+    cloud.start_background();
+    app.manage(cloud);
+    Ok(())
+}

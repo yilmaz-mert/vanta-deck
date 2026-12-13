@@ -1,5 +1,6 @@
 import { AppWindow, CloudUpload, Cpu, Gamepad2, Maximize2, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
+import { ensureCloudStatus, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { describeGlobalShortcut, ensureCoreStatus, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useNotices } from "@/app/notices";
@@ -14,7 +15,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-const CORE_MODULES = ["Uygulama kabuğu", "Komut paleti", "Sistem tepsisi", "Oyun kütüphanesi"] as const;
+const CORE_MODULES = ["Uygulama kabuğu", "Komut paleti", "Sistem tepsisi", "Oyun kütüphanesi", "Cloud Save"] as const;
 
 function openMain() {
   ipc.showMainWindow().catch((err: unknown) => console.error("show main failed", err));
@@ -33,8 +34,12 @@ export function TrayWidget() {
   useEffect(() => {
     ensureCoreStatus();
     ensureLibrary();
+    ensureCloudStatus(false);
     // The webview stays alive while hidden; refresh live numbers each time it is shown.
-    const onFocus = () => void useCoreStatus.getState().refresh();
+    const onFocus = () => {
+      void useCoreStatus.getState().refresh();
+      void useCloud.getState().refreshStatus();
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") ipc.toggleTrayWidget().catch((err: unknown) => console.error("hide widget failed", err));
     };
@@ -67,16 +72,7 @@ export function TrayWidget() {
       </header>
 
       <div className="relative flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3">
-        <WidgetCard>
-          <IconTile>
-            <CloudUpload />
-          </IconTile>
-          <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium text-foreground">Cloud Save</p>
-            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">Google Drive bağlı değil</p>
-          </div>
-          <StatusDot tone="idle" />
-        </WidgetCard>
+        <CloudCard />
 
         <GameCard />
 
@@ -119,6 +115,51 @@ export function TrayWidget() {
       </footer>
       <WidgetNotices />
     </div>
+  );
+}
+
+/** Live Cloud Save line: the job in flight, else the last sync. */
+function CloudCard() {
+  const status = useCloud((s) => s.status);
+  const jobs = useCloud((s) => s.jobs);
+  const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
+  const connected = status?.connected ?? false;
+
+  let line: ReactNode;
+  if (active) {
+    line = (
+      <>
+        {PHASE_COPY[active.phase]}: {active.title}
+        {active.progress !== null ? <span className="numeric">, {Math.round(active.progress * 100)}%</span> : null}
+      </>
+    );
+  } else if (connected) {
+    line = status?.lastSyncAt ? (
+      <>
+        Son yedek <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
+      </>
+    ) : (
+      "Google Drive bağlı, henüz yedek yok"
+    );
+  } else {
+    line = status === null ? "…" : "Google Drive bağlı değil";
+  }
+
+  return (
+    <WidgetCard>
+      <IconTile>
+        <CloudUpload />
+      </IconTile>
+      <div className="min-w-0 flex-1" aria-live="polite">
+        <p className="text-[13px] font-medium text-foreground">Cloud Save</p>
+        <p className={cn("mt-0.5 truncate text-[12px]", active ? "text-brand" : "text-muted-foreground")}>{line}</p>
+      </div>
+      {active ? (
+        <span aria-hidden className="live-dot size-1.5 shrink-0 rounded-full bg-brand" />
+      ) : (
+        <StatusDot tone={connected ? "ok" : "idle"} />
+      )}
+    </WidgetCard>
   );
 }
 

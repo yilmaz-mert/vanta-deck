@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   Clock,
-  CloudUpload,
   FolderOpen,
   HardDrive,
   LoaderCircle,
@@ -29,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { StatusDot } from "@/components/ui/status-dot";
+import { GameCloudSection } from "@/features/cloud-save";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -130,7 +129,7 @@ export function GameDetailView({ id }: { id: string }) {
           </dl>
         </Panel>
 
-        <CloudSaveSlot />
+        <GameCloudSection gameId={game.id} running={startedAt !== undefined} />
 
         <Panel className="col-span-12">
           <PanelHeader icon={HardDrive} title="Kurulum" />
@@ -225,36 +224,6 @@ function FavoriteButton({ game }: { game: Game }) {
     >
       <Star fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />
     </Button>
-  );
-}
-
-/** Step 3 plugs Google Drive save sync in here. */
-function CloudSaveSlot() {
-  return (
-    <Panel className="col-span-12 @3xl:col-span-5">
-      <PanelHeader
-        icon={CloudUpload}
-        title="Cloud Save"
-        aside={
-          <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <StatusDot tone="idle" />
-            Henüz bağlanmadı
-          </span>
-        }
-      />
-      <div className="flex flex-1 flex-col px-5 pt-2 pb-5">
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Oyunu kapattığında kayıt dosyaların sıkıştırılıp Google Drive'a yedeklenecek; son beş sürüm saklanacak.
-        </p>
-        <div className="mt-auto flex items-center gap-3 pt-4">
-          <Button size="sm" disabled>
-            <CloudUpload />
-            Kayıt klasörünü bağla
-          </Button>
-          <span className="text-[12px] text-faint">Adım 3'te etkinleşir</span>
-        </div>
-      </div>
-    </Panel>
   );
 }
 

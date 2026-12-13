@@ -1,0 +1,1004 @@
+//! Save snapshots on disk: collecting a game's save files, hashing them,
+//! packing them into a `.tar.zst`, and unpacking one safely.
+//!
+//! # Interface
+//! - [`collect`] expands portable templates (`%APPDATA%/Game/*.sav`) into
+//!   the files that exist on this PC, grouped under *roots* (the template of
+//!   the folder they are relative to). Symlinks/junctions are not followed.
+//! - [`fingerprint`] is a cheap digest (names, sizes, mtimes — no reads) used
+//!   to show "changed since the last backup" without hashing.
+//! - [`digest`] reads every file once and returns the deterministic
+//!   **content hash**: SHA-256 over sorted `template / path / size / sha256`
+//!   lines. Equal content ⇒ equal hash, whatever the mtimes or archive bytes.
+//! - [`pack`] writes `vanta-manifest.json` then `files/<root>/<path>` into a
+//!   zstd tar and returns the archive's own SHA-256 and size. A file that
+//!   changes between [`digest`] and [`pack`] fails the pack (`Integrity`).
+//! - [`unpack`] is the only reader. It trusts nothing in the archive: the
+//!   manifest comes first, every entry must be a regular file the manifest
+//!   declares, every path is checked by [`safe_components`] (no `..`, no
+//!   absolute or drive paths, no `\`, `:` or device names), sizes and hashes
+//!   must match. Any violation rejects the whole archive before a single
+//!   byte reaches a save folder — files land in a staging dir only.
+//! - [`restore_targets`] maps an unpacked manifest onto this PC and refuses
+//!   roots the game does not own.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::paths::KnownFolders;
+use crate::core::error::{AppError, AppResult};
+
+/// First entry of every archive.
+pub const MANIFEST_ENTRY: &str = "vanta-manifest.json";
+const FILES_PREFIX: &str = "files/";
+pub const FORMAT_VERSION: u32 = 1;
+/// Refuse to snapshot (or restore) more than this many files…
+pub const MAX_FILES: usize = 50_000;
+/// …or more than this many bytes of saves.
+pub const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ROOTS: usize = 64;
+const MAX_REL_LEN: usize = 1_024;
+const ZSTD_LEVEL: i32 = 9;
+
+/// A save file found on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveFile {
+    /// Index into [`Collected::roots`].
+    pub root: usize,
+    /// Path below the root, `/`-separated, validated by [`safe_components`].
+    pub rel: String,
+    pub abs: PathBuf,
+    pub size: u64,
+    pub modified: i64,
+}
+
+/// The save files of one game, deterministic order (roots, then paths).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Collected {
+    /// Portable templates of the folders files are relative to.
+    pub roots: Vec<String>,
+    pub files: Vec<SaveFile>,
+}
+
+impl Collected {
+    pub fn total_bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestFile {
+    pub root: usize,
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+    pub modified: i64,
+}
+
+/// `vanta-manifest.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveManifest {
+    pub format: u32,
+    pub game_id: String,
+    pub game_title: String,
+    pub created_at: i64,
+    pub content_hash: String,
+    pub roots: Vec<String>,
+    pub files: Vec<ManifestFile>,
+}
+
+/// Result of [`digest`]: per-file hashes plus the content hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentDigest {
+    pub content_hash: String,
+    pub files: Vec<ManifestFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackInfo {
+    /// SHA-256 of the archive file.
+    pub sha256: String,
+    pub size: u64,
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(char::from(DIGITS[usize::from(b >> 4)]));
+        out.push(char::from(DIGITS[usize::from(b & 0x0f)]));
+    }
+    out
+}
+
+// ── Paths ─────────────────────────────────────────────────────────────────
+
+const RESERVED_NAMES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// Splits a `/`-separated relative path and rejects anything that could
+/// escape the folder it is joined to or alias another file on Windows.
+pub fn safe_components(rel: &str) -> AppResult<Vec<&str>> {
+    let unsafe_path = || AppError::Integrity(format!("Arşivde güvensiz dosya yolu: {}", truncate(rel, 120)));
+    if rel.is_empty() || rel.len() > MAX_REL_LEN {
+        return Err(unsafe_path());
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    for part in &parts {
+        let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_lowercase();
+        let bad = part.is_empty()
+            || *part == "."
+            || *part == ".."
+            || part.ends_with('.')
+            || part.ends_with(' ')
+            || part.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+            || RESERVED_NAMES.contains(&stem.as_str());
+        if bad {
+            return Err(unsafe_path());
+        }
+    }
+    Ok(parts)
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// `base` joined with already-validated components.
+fn join_safe(base: &Path, rel: &str) -> AppResult<PathBuf> {
+    let mut out = base.to_path_buf();
+    for part in safe_components(rel)? {
+        out.push(part);
+    }
+    Ok(out)
+}
+
+fn has_glob(segment: &str) -> bool {
+    segment.contains(['*', '?', '['])
+}
+
+/// `%APPDATA%/Game/*.sav` → (`%APPDATA%/Game`, `*.sav`).
+fn split_glob(template: &str) -> (String, String) {
+    let parts: Vec<&str> = template.split('/').collect();
+    let first_glob = parts.iter().position(|p| has_glob(p)).unwrap_or(parts.len());
+    (parts[..first_glob].join("/"), parts[first_glob..].join("/"))
+}
+
+fn parent_template(template: &str) -> Option<(&str, &str)> {
+    template.rsplit_once('/')
+}
+
+// ── Collecting ────────────────────────────────────────────────────────────
+
+struct Collector {
+    roots: Vec<String>,
+    root_index: HashMap<String, usize>,
+    seen: HashSet<(usize, String)>,
+    files: Vec<SaveFile>,
+    total: u64,
+}
+
+impl Collector {
+    fn root(&mut self, template: &str) -> usize {
+        let key = template.to_lowercase();
+        if let Some(&i) = self.root_index.get(&key) {
+            return i;
+        }
+        self.roots.push(template.to_owned());
+        self.root_index.insert(key, self.roots.len() - 1);
+        self.roots.len() - 1
+    }
+
+    fn add_file(&mut self, root: usize, rel: String, abs: &Path, meta: &fs::Metadata) -> AppResult<()> {
+        if safe_components(&rel).is_err() {
+            tracing::warn!("skipping a save file with an unsupported name");
+            return Ok(());
+        }
+        if !self.seen.insert((root, rel.to_lowercase())) {
+            return Ok(());
+        }
+        self.total = self.total.saturating_add(meta.len());
+        if self.files.len() >= MAX_FILES || self.total > MAX_TOTAL_BYTES {
+            return Err(AppError::InvalidInput(
+                "Kayıt klasörü çok büyük (en fazla 50.000 dosya / 4 GB yedeklenir)".into(),
+            ));
+        }
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        self.files.push(SaveFile { root, rel, abs: abs.to_path_buf(), size: meta.len(), modified });
+        Ok(())
+    }
+
+    /// Adds `path` (file or folder, never a link) under `root` with `prefix`.
+    fn add_tree(&mut self, root: usize, prefix: &str, path: &Path) -> AppResult<()> {
+        let Ok(meta) = fs::symlink_metadata(path) else { return Ok(()) };
+        if meta.file_type().is_symlink() {
+            return Ok(());
+        }
+        if meta.is_file() {
+            return self.add_file(root, prefix.to_owned(), path, &meta);
+        }
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let mut entries: Vec<_> = match fs::read_dir(path) {
+            Ok(rd) => rd.filter_map(Result::ok).collect(),
+            Err(err) => {
+                tracing::warn!(error = %err, "could not list a save folder");
+                return Ok(());
+            }
+        };
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            self.add_tree(root, &rel, &entry.path())?;
+        }
+        Ok(())
+    }
+}
+
+/// Every save file the templates point at on this PC. Templates whose
+/// variable has no value here (e.g. `<install_dir>` for a game without one)
+/// and paths that do not exist are skipped, not errors.
+pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collected> {
+    let mut c = Collector {
+        roots: Vec::new(),
+        root_index: HashMap::new(),
+        seen: HashSet::new(),
+        files: Vec::new(),
+        total: 0,
+    };
+    for template in templates {
+        let (base, pattern) = split_glob(template);
+        let Ok(base_abs) = folders.resolve(&base) else { continue };
+        if pattern.is_empty() {
+            let Ok(meta) = fs::symlink_metadata(&base_abs) else { continue };
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                let root = c.root(&base);
+                c.add_tree(root, "", &base_abs)?;
+            } else if meta.is_file() {
+                // A single file: its folder is the root.
+                let Some((parent, name)) = parent_template(&base) else { continue };
+                let root = c.root(parent);
+                c.add_file(root, name.to_owned(), &base_abs, &meta)?;
+            }
+            continue;
+        }
+        let pattern_text = format!(
+            "{}/{}",
+            glob::Pattern::escape(&base_abs.to_string_lossy()),
+            pattern
+        );
+        let options = glob::MatchOptions {
+            case_sensitive: false,
+            require_literal_separator: true,
+            require_literal_leading_dot: false,
+        };
+        let Ok(matches) = glob::glob_with(&pattern_text, options) else {
+            tracing::warn!("invalid save-path pattern skipped");
+            continue;
+        };
+        let mut found: Vec<PathBuf> = matches.filter_map(Result::ok).collect();
+        found.sort();
+        if found.is_empty() {
+            continue;
+        }
+        let root = c.root(&base);
+        for path in found {
+            let Ok(rest) = path.strip_prefix(&base_abs) else { continue };
+            let rel = rest
+                .components()
+                .map(|p| p.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if rel.is_empty() {
+                continue;
+            }
+            c.add_tree(root, &rel, &path)?;
+        }
+    }
+    let mut collected = Collected { roots: c.roots, files: c.files };
+    sort(&mut collected);
+    Ok(collected)
+}
+
+/// Whether anything on this PC matches `template` (no walking).
+pub fn template_matches(folders: &KnownFolders, template: &str) -> bool {
+    let (base, pattern) = split_glob(template);
+    let Ok(base_abs) = folders.resolve(&base) else { return false };
+    if pattern.is_empty() {
+        return base_abs.exists();
+    }
+    let pattern_text = format!("{}/{}", glob::Pattern::escape(&base_abs.to_string_lossy()), pattern);
+    let options = glob::MatchOptions { case_sensitive: false, require_literal_separator: true, require_literal_leading_dot: false };
+    glob::glob_with(&pattern_text, options).is_ok_and(|mut m| m.any(|p| p.is_ok()))
+}
+
+/// Roots alphabetically (case-insensitive), files by root then path.
+fn sort(c: &mut Collected) {
+    let mut order: Vec<usize> = (0..c.roots.len()).collect();
+    order.sort_by_key(|&i| c.roots[i].to_lowercase());
+    let mut remap = vec![0; c.roots.len()];
+    for (new, &old) in order.iter().enumerate() {
+        remap[old] = new;
+    }
+    c.roots = order.iter().map(|&i| c.roots[i].clone()).collect();
+    for f in &mut c.files {
+        f.root = remap[f.root];
+    }
+    c.files.sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.rel.cmp(&b.rel)));
+}
+
+/// Digest of names, sizes and mtimes only — no file is read.
+pub fn fingerprint(c: &Collected) -> String {
+    let mut h = Sha256::new();
+    for f in &c.files {
+        h.update(c.roots[f.root].to_lowercase().as_bytes());
+        h.update(b"\n");
+        h.update(f.rel.as_bytes());
+        h.update(format!("\n{}\n{}\n", f.size, f.modified).as_bytes());
+    }
+    hex(&h.finalize())
+}
+
+fn content_hash(roots: &[String], files: &[ManifestFile]) -> String {
+    let mut h = Sha256::new();
+    for f in files {
+        let root = roots.get(f.root).map(|r| r.to_lowercase()).unwrap_or_default();
+        h.update(format!("{root}\n{}\n{}\n{}\n", f.path, f.size, f.sha256).as_bytes());
+    }
+    hex(&h.finalize())
+}
+
+fn hash_file(path: &Path) -> AppResult<(u64, String)> {
+    let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut size = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((size, hex(&h.finalize())))
+}
+
+/// Reads every collected file once.
+pub fn digest(c: &Collected) -> AppResult<ContentDigest> {
+    let mut files = Vec::with_capacity(c.files.len());
+    for f in &c.files {
+        let (size, sha256) = hash_file(&f.abs)?;
+        files.push(ManifestFile { root: f.root, path: f.rel.clone(), size, sha256, modified: f.modified });
+    }
+    Ok(ContentDigest { content_hash: content_hash(&c.roots, &files), files })
+}
+
+// ── Packing ───────────────────────────────────────────────────────────────
+
+/// Counts and hashes everything written through it.
+struct HashingWriter<W: Write> {
+    inner: W,
+    hasher: Sha256,
+    written: u64,
+}
+
+impl<W: Write> Write for HashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.written += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Yields exactly `expected` bytes or fails, hashing them on the way.
+struct ExactReader<R: Read> {
+    inner: R,
+    remaining: u64,
+    hasher: Sha256,
+}
+
+impl<R: Read> Read for ExactReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 {
+            return Ok(0);
+        }
+        let max = usize::try_from(self.remaining).unwrap_or(usize::MAX).min(buf.len());
+        let n = self.inner.read(&mut buf[..max])?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file shrank while being archived"));
+        }
+        self.hasher.update(&buf[..n]);
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+}
+
+fn changed_during_backup() -> AppError {
+    AppError::Integrity("Kayıt dosyaları yedekleme sırasında değişti; oyun hâlâ yazıyor olabilir. Biraz sonra tekrar dene.".into())
+}
+
+fn entry_header(size: u64, mtime: i64) -> tar::Header {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_size(size);
+    header.set_mode(0o644);
+    header.set_mtime(u64::try_from(mtime).unwrap_or(0));
+    header
+}
+
+/// Writes the snapshot to `dest`. `digest` must come from the same
+/// `collected`; a file whose bytes no longer match fails the pack.
+pub fn pack(collected: &Collected, digest: &ContentDigest, manifest: &ArchiveManifest, dest: &Path) -> AppResult<PackInfo> {
+    let file = File::create(dest)?;
+    let writer = HashingWriter { inner: BufWriter::new(file), hasher: Sha256::new(), written: 0 };
+    let mut encoder = zstd::Encoder::new(writer, ZSTD_LEVEL)?;
+    encoder.include_checksum(true)?;
+    let mut builder = tar::Builder::new(encoder);
+
+    let json = serde_json::to_vec(manifest).map_err(|e| AppError::Integrity(format!("Manifest yazılamadı: {e}")))?;
+    let mut header = entry_header(json.len() as u64, manifest.created_at);
+    builder.append_data(&mut header, MANIFEST_ENTRY, json.as_slice())?;
+
+    for (file, expected) in collected.files.iter().zip(&digest.files) {
+        let mut reader =
+            ExactReader { inner: BufReader::new(File::open(&file.abs)?), remaining: expected.size, hasher: Sha256::new() };
+        let mut header = entry_header(expected.size, file.modified);
+        let name = format!("{FILES_PREFIX}{}/{}", file.root, file.rel);
+        match builder.append_data(&mut header, &name, &mut reader) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => return Err(changed_during_backup()),
+            Err(err) => return Err(err.into()),
+        }
+        if hex(&reader.hasher.finalize()) != expected.sha256 {
+            return Err(changed_during_backup());
+        }
+    }
+
+    let encoder = builder.into_inner()?;
+    let mut writer = encoder.finish()?;
+    writer.flush()?;
+    let HashingWriter { inner, hasher, written } = writer;
+    let file = inner.into_inner().map_err(|e| AppError::Io(e.into_error()))?;
+    file.sync_all()?;
+    Ok(PackInfo { sha256: hex(&hasher.finalize()), size: written })
+}
+
+/// SHA-256 of a file on disk (downloaded archives).
+pub fn sha256_file(path: &Path) -> AppResult<String> {
+    Ok(hash_file(path)?.1)
+}
+
+// ── Unpacking ─────────────────────────────────────────────────────────────
+
+fn integrity(message: &str) -> AppError {
+    AppError::Integrity(format!("Yedek arşivi reddedildi: {message}"))
+}
+
+fn validate_manifest(m: &ArchiveManifest) -> AppResult<HashMap<(usize, String), usize>> {
+    if m.format != FORMAT_VERSION {
+        return Err(integrity("desteklenmeyen arşiv sürümü"));
+    }
+    if m.roots.is_empty() || m.roots.len() > MAX_ROOTS || m.files.is_empty() || m.files.len() > MAX_FILES {
+        return Err(integrity("geçersiz dosya listesi"));
+    }
+    let mut total = 0u64;
+    let mut index = HashMap::with_capacity(m.files.len());
+    for (i, f) in m.files.iter().enumerate() {
+        if f.root >= m.roots.len() {
+            return Err(integrity("bilinmeyen kök klasör"));
+        }
+        safe_components(&f.path)?;
+        total = total.saturating_add(f.size);
+        if index.insert((f.root, f.path.to_lowercase()), i).is_some() {
+            return Err(integrity("aynı dosya iki kez listelenmiş"));
+        }
+    }
+    if total > MAX_TOTAL_BYTES {
+        return Err(integrity("arşiv çok büyük"));
+    }
+    if content_hash(&m.roots, &m.files) != m.content_hash {
+        return Err(integrity("içerik özeti tutmuyor"));
+    }
+    Ok(index)
+}
+
+/// `files/<root>/<path>` → (root, path).
+fn parse_entry_name(name: &str) -> AppResult<(usize, &str)> {
+    let rest = name.strip_prefix(FILES_PREFIX).ok_or_else(|| integrity("beklenmeyen giriş"))?;
+    let (root, path) = rest.split_once('/').ok_or_else(|| integrity("beklenmeyen giriş"))?;
+    if root.is_empty() || root.len() > 3 || !root.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(integrity("beklenmeyen giriş"));
+    }
+    let root: usize = root.parse().map_err(|_| integrity("beklenmeyen giriş"))?;
+    safe_components(path)?;
+    Ok((root, path))
+}
+
+/// Verifies `archive` and extracts its files into `staging/<root>/<path>`.
+/// On error `staging` may hold partial files; the caller deletes it.
+pub fn unpack(archive: &Path, staging: &Path) -> AppResult<ArchiveManifest> {
+    let decoder = zstd::Decoder::new(File::open(archive)?)?;
+    let mut tar = tar::Archive::new(decoder);
+    let mut entries = tar.entries()?;
+
+    let mut first = entries.next().ok_or_else(|| integrity("arşiv boş"))??;
+    if first.header().entry_type() != tar::EntryType::Regular
+        || first.path_bytes().as_ref() != MANIFEST_ENTRY.as_bytes()
+        || first.size() > MAX_MANIFEST_BYTES
+    {
+        return Err(integrity("manifest bulunamadı"));
+    }
+    let mut json = Vec::new();
+    (&mut first).take(MAX_MANIFEST_BYTES).read_to_end(&mut json)?;
+    let manifest: ArchiveManifest = serde_json::from_slice(&json).map_err(|_| integrity("manifest okunamadı"))?;
+    let index = validate_manifest(&manifest)?;
+    let mut done = vec![false; manifest.files.len()];
+
+    for entry in entries {
+        let mut entry = entry?;
+        if entry.header().entry_type() != tar::EntryType::Regular {
+            return Err(integrity("bağlantı veya özel dosya içeriyor"));
+        }
+        let name_bytes = entry.path_bytes().into_owned();
+        let name = std::str::from_utf8(&name_bytes).map_err(|_| integrity("geçersiz dosya adı"))?;
+        let (root, path) = parse_entry_name(name)?;
+        let &i = index.get(&(root, path.to_lowercase())).ok_or_else(|| integrity("manifestte olmayan dosya"))?;
+        let expected = &manifest.files[i];
+        if done[i] || entry.size() != expected.size {
+            return Err(integrity("dosya boyutu tutmuyor"));
+        }
+        let target = join_safe(&staging.join(root.to_string()), path)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out = HashingWriter { inner: BufWriter::new(File::create(&target)?), hasher: Sha256::new(), written: 0 };
+        io::copy(&mut (&mut entry).take(expected.size), &mut out)?;
+        out.flush()?;
+        if out.written != expected.size || hex(&out.hasher.finalize()) != expected.sha256 {
+            return Err(integrity("dosya özeti tutmuyor"));
+        }
+        done[i] = true;
+    }
+    if done.iter().any(|d| !d) {
+        return Err(integrity("eksik dosya"));
+    }
+    Ok(manifest)
+}
+
+/// Where each file of an unpacked snapshot goes on this PC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreTarget {
+    pub staged: PathBuf,
+    pub target: PathBuf,
+    pub root: usize,
+    pub rel: String,
+}
+
+/// Maps `manifest` onto this PC. A root must be a known-folder template
+/// (`%APPDATA%/…`, `<install_dir>/…`) or one of `allowed` (the game's own
+/// configured folders): an archive cannot name `C:/Windows` and get written.
+pub fn restore_targets(
+    manifest: &ArchiveManifest,
+    folders: &KnownFolders,
+    allowed: &[String],
+    staging: &Path,
+) -> AppResult<Vec<RestoreTarget>> {
+    let mut roots = Vec::with_capacity(manifest.roots.len());
+    for template in &manifest.roots {
+        let variable = template.starts_with('%') || template.starts_with('<');
+        let configured = allowed.iter().any(|a| {
+            let (base, _) = split_glob(a);
+            base.eq_ignore_ascii_case(template) || parent_template(&base).is_some_and(|(p, _)| p.eq_ignore_ascii_case(template))
+        });
+        let trusted = configured || (variable && plausible_save_root(template));
+        if !trusted {
+            return Err(AppError::InvalidInput(format!(
+                "Yedek, bu oyun için tanımlı olmayan bir konuma yazmak istiyor: {template}"
+            )));
+        }
+        roots.push(folders.resolve(template)?);
+    }
+    manifest
+        .files
+        .iter()
+        .map(|f| {
+            let root = roots.get(f.root).ok_or_else(|| integrity("bilinmeyen kök klasör"))?;
+            let target = join_safe(root, &f.path)?;
+            if !target.starts_with(root) {
+                return Err(integrity("klasör dışına yazma girişimi"));
+            }
+            Ok(RestoreTarget {
+                staged: join_safe(&staging.join(f.root.to_string()), &f.path)?,
+                target,
+                root: f.root,
+                rel: f.path.clone(),
+            })
+        })
+        .collect()
+}
+
+/// A root the game has not configured is only trusted when it looks like a
+/// game's own save folder: a known-folder variable plus at least one folder
+/// (`%APPDATA%/Game`, not bare `%APPDATA%`), outside Windows' own trees
+/// (`%APPDATA%/Microsoft/Windows/Start Menu/…/Startup` runs at log-on).
+/// `<install_dir>` alone is fine: it is the game's own folder.
+fn plausible_save_root(template: &str) -> bool {
+    let (head, rest) = template.split_once('/').unwrap_or((template, ""));
+    if head.eq_ignore_ascii_case("<install_dir>") {
+        return true;
+    }
+    let first = rest.split('/').find(|p| !p.is_empty());
+    first.is_some_and(|f| !f.eq_ignore_ascii_case("Microsoft") && !f.eq_ignore_ascii_case("Windows"))
+}
+
+/// Copies staged files over their targets (temp file + rename per file).
+/// Overwrites, never deletes.
+pub fn apply(targets: &[RestoreTarget]) -> AppResult<usize> {
+    for t in targets {
+        if t.target.is_dir() {
+            return Err(AppError::Conflict(format!("Hedef bir klasör: {}", t.target.display())));
+        }
+    }
+    for t in targets {
+        if let Some(parent) = t.target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut tmp = t.target.clone().into_os_string();
+        tmp.push(".vanta-restore");
+        let tmp = PathBuf::from(tmp);
+        fs::copy(&t.staged, &tmp)?;
+        if let Err(err) = fs::rename(&tmp, &t.target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+    }
+    Ok(targets.len())
+}
+
+/// The files `targets` would overwrite, as a [`Collected`] over the
+/// manifest's roots — packed into a safety backup before restoring.
+pub fn existing_targets(manifest: &ArchiveManifest, targets: &[RestoreTarget]) -> Collected {
+    let files = targets
+        .iter()
+        .filter_map(|t| {
+            let meta = fs::symlink_metadata(&t.target).ok().filter(|m| m.is_file())?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            Some(SaveFile { root: t.root, rel: t.rel.clone(), abs: t.target.clone(), size: meta.len(), modified })
+        })
+        .collect();
+    Collected { roots: manifest.roots.clone(), files }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> AppResult<Self> {
+            let dir = std::env::temp_dir().join(format!("vanta-archive-test-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn folders(base: &Path) -> KnownFolders {
+        KnownFolders {
+            app_data: Some(base.join("Roaming")),
+            local_app_data: Some(base.join("Local")),
+            documents: Some(base.join("Documents")),
+            install_dir: Some(base.join("Games").join("Hades")),
+            ..KnownFolders::default()
+        }
+    }
+
+    fn write(path: &Path, bytes: &[u8]) -> AppResult<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        Ok(fs::write(path, bytes)?)
+    }
+
+    fn manifest_for(c: &Collected, d: &ContentDigest) -> ArchiveManifest {
+        ArchiveManifest {
+            format: FORMAT_VERSION,
+            game_id: "g1".into(),
+            game_title: "Hades".into(),
+            created_at: 1_700_000_000,
+            content_hash: d.content_hash.clone(),
+            roots: c.roots.clone(),
+            files: d.files.clone(),
+        }
+    }
+
+    /// A save tree: a folder, a nested file and a glob-only extension.
+    fn saves(t: &TempDir) -> AppResult<Vec<String>> {
+        write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"profile one")?;
+        write(&t.0.join(r"Roaming\Hades\sub\Profile2.sav"), b"profile two")?;
+        write(&t.0.join(r"Games\Hades\save\slot1.dat"), b"slot")?;
+        write(&t.0.join(r"Games\Hades\save\readme.txt"), b"not a save")?;
+        Ok(vec!["%APPDATA%/Hades".into(), "<install_dir>/save/*.dat".into(), "%LOCALAPPDATA%/Missing".into()])
+    }
+
+    #[test]
+    fn collect_expands_folders_and_globs_in_a_stable_order() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let c = collect(&folders(&t.0), &templates)?;
+        assert_eq!(c.roots, vec!["%APPDATA%/Hades".to_owned(), "<install_dir>/save".to_owned()]);
+        let rels: Vec<(usize, &str)> = c.files.iter().map(|f| (f.root, f.rel.as_str())).collect();
+        assert_eq!(rels, vec![(0, "Profile1.sav"), (0, "sub/Profile2.sav"), (1, "slot1.dat")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_single_file_template_uses_its_folder_as_root() -> AppResult<()> {
+        let t = TempDir::new()?;
+        write(&t.0.join(r"Documents\My Games\X\config.sav"), b"x")?;
+        let c = collect(&folders(&t.0), &["%DOCUMENTS%/My Games/X/config.sav".into()])?;
+        assert_eq!(c.roots, vec!["%DOCUMENTS%/My Games/X".to_owned()]);
+        assert_eq!(c.files[0].rel, "config.sav");
+        Ok(())
+    }
+
+    #[test]
+    fn content_hash_ignores_mtimes_but_not_bytes() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let f = folders(&t.0);
+        let first = digest(&collect(&f, &templates)?)?;
+        let mut again = collect(&f, &templates)?;
+        again.files.iter_mut().for_each(|file| file.modified += 100);
+        assert_eq!(digest(&again)?.content_hash, first.content_hash, "same bytes, same hash");
+
+        write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"profile ONE")?;
+        assert_ne!(digest(&collect(&f, &templates)?)?.content_hash, first.content_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn content_hash_matches_a_known_value() {
+        // Independent reference: sha256("%appdata%/x\na.sav\n3\nabc\n") computed with `sha256sum`.
+        let files = vec![ManifestFile { root: 0, path: "a.sav".into(), size: 3, sha256: "abc".into(), modified: 9 }];
+        assert_eq!(
+            content_hash(&["%APPDATA%/X".into()], &files),
+            "3b3a3b77c24c26027f7ca35897f0a1eef172461b41face7e1cd2bba81a8e539f".to_owned()
+        );
+    }
+
+    #[test]
+    fn pack_then_unpack_round_trips_every_byte() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let c = collect(&folders(&t.0), &templates)?;
+        let d = digest(&c)?;
+        let archive = t.0.join("snap.tar.zst");
+        let info = pack(&c, &d, &manifest_for(&c, &d), &archive)?;
+        assert_eq!(info.sha256, sha256_file(&archive)?);
+        assert_eq!(info.size, fs::metadata(&archive)?.len());
+
+        let staging = t.0.join("staging");
+        let manifest = unpack(&archive, &staging)?;
+        assert_eq!(manifest.content_hash, d.content_hash);
+        assert_eq!(fs::read(staging.join(r"0\sub\Profile2.sav"))?, b"profile two");
+        assert_eq!(fs::read(staging.join(r"1\slot1.dat"))?, b"slot");
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_changing_mid_backup_fails_the_pack() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let c = collect(&folders(&t.0), &templates)?;
+        let d = digest(&c)?;
+        write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"profile 1!!")?; // same size, new bytes
+        let err = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("x.tar.zst"));
+        assert!(matches!(err, Err(AppError::Integrity(_))));
+        write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"short")?;
+        let err = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("y.tar.zst"));
+        assert!(matches!(err, Err(AppError::Integrity(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn unsafe_relative_paths_are_rejected() {
+        for bad in [
+            "../evil.dll",
+            "a/../../evil",
+            "/abs",
+            "a//b",
+            "C:/Windows/x",
+            "c:evil",
+            "a\\..\\b",
+            "save.dat:stream",
+            "CON",
+            "nul.txt",
+            "Com1.sav",
+            "trailing.",
+            "trailing ",
+            ".",
+            "",
+            "tab\there",
+        ] {
+            assert!(safe_components(bad).is_err(), "{bad:?} must be rejected");
+        }
+        for good in ["save.dat", "Profile 1/slot.sav", ".hidden/x", "console.sav", "über/ç.sav"] {
+            assert!(safe_components(good).is_ok(), "{good:?} must be accepted");
+        }
+    }
+
+    /// Builds a zstd tar with raw (unvalidated) entry names, like an attacker would.
+    fn evil_archive(dest: &Path, manifest: &ArchiveManifest, entries: &[(&str, &[u8], tar::EntryType)]) -> AppResult<()> {
+        let mut builder = tar::Builder::new(zstd::Encoder::new(File::create(dest)?, 3)?);
+        let json = serde_json::to_vec(manifest).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        let mut header = entry_header(json.len() as u64, 0);
+        builder.append_data(&mut header, MANIFEST_ENTRY, json.as_slice())?;
+        for (name, data, kind) in entries {
+            let mut header = entry_header(data.len() as u64, 0);
+            header.set_entry_type(*kind);
+            let gnu = header.as_gnu_mut().ok_or_else(|| AppError::InvalidInput("gnu".into()))?;
+            gnu.name = [0; 100];
+            gnu.name[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_cksum();
+            builder.append(&header, *data)?;
+        }
+        builder.into_inner()?.finish()?;
+        Ok(())
+    }
+
+    fn one_file_manifest(path: &str, data: &[u8]) -> ArchiveManifest {
+        let mut h = Sha256::new();
+        h.update(data);
+        let files = vec![ManifestFile { root: 0, path: path.into(), size: data.len() as u64, sha256: hex(&h.finalize()), modified: 0 }];
+        let roots = vec!["%APPDATA%/Hades".to_owned()];
+        ArchiveManifest {
+            format: FORMAT_VERSION,
+            game_id: "g".into(),
+            game_title: "T".into(),
+            created_at: 0,
+            content_hash: content_hash(&roots, &files),
+            roots,
+            files,
+        }
+    }
+
+    #[test]
+    fn zip_slip_entries_are_rejected_and_nothing_escapes_staging() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let staging = t.0.join("staging");
+        let outside = t.0.join("evil.txt");
+        for name in ["files/0/../../evil.txt", "files/0/..\\..\\evil.txt", "../evil.txt", "/evil.txt", "files/0/C:/evil.txt"] {
+            let archive = t.0.join("evil.tar.zst");
+            let rel = name.strip_prefix("files/0/").unwrap_or(name);
+            // Honest manifest + hostile entry name, and a manifest that lists the hostile path too.
+            for manifest in [one_file_manifest("pwned.txt", b"pwned"), one_file_manifest(rel, b"pwned")] {
+                evil_archive(&archive, &manifest, &[(name, b"pwned", tar::EntryType::Regular)])?;
+                assert!(matches!(unpack(&archive, &staging), Err(AppError::Integrity(_))), "{name} must be rejected");
+                assert!(!outside.exists(), "{name} escaped the staging folder");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn links_undeclared_files_and_tampered_bytes_are_rejected() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let staging = t.0.join("staging");
+        let archive = t.0.join("a.tar.zst");
+        let manifest = one_file_manifest("save.dat", b"good");
+
+        evil_archive(&archive, &manifest, &[("files/0/save.dat", b"", tar::EntryType::Symlink)])?;
+        assert!(unpack(&archive, &staging).is_err(), "symlink entry");
+
+        evil_archive(&archive, &manifest, &[("files/0/save.dat", b"good", tar::EntryType::Regular), ("files/0/extra.dat", b"x", tar::EntryType::Regular)])?;
+        assert!(unpack(&archive, &staging).is_err(), "file not in the manifest");
+
+        evil_archive(&archive, &manifest, &[("files/0/save.dat", b"evil", tar::EntryType::Regular)])?;
+        assert!(unpack(&archive, &staging).is_err(), "bytes do not match the manifest hash");
+
+        evil_archive(&archive, &manifest, &[])?;
+        assert!(unpack(&archive, &staging).is_err(), "declared file missing");
+
+        let mut forged = manifest.clone();
+        forged.content_hash = "0".repeat(64);
+        evil_archive(&archive, &forged, &[("files/0/save.dat", b"good", tar::EntryType::Regular)])?;
+        assert!(unpack(&archive, &staging).is_err(), "content hash forged");
+
+        evil_archive(&archive, &manifest, &[("files/0/save.dat", b"good", tar::EntryType::Regular)])?;
+        assert!(unpack(&archive, &staging).is_ok(), "control: the honest archive passes");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_refuses_roots_the_game_does_not_own() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let mut manifest = one_file_manifest("x.dll", b"x");
+        manifest.roots = vec!["C:/Windows/System32".into()];
+        let err = restore_targets(&manifest, &folders(&t.0), &[], &t.0);
+        assert!(matches!(err, Err(AppError::InvalidInput(_))));
+        // The same absolute root is fine when the user configured it for this game.
+        let ok = restore_targets(&manifest, &folders(&t.0), &["C:/Windows/System32/*.dll".into()], &t.0);
+        assert!(ok.is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn restore_refuses_variable_roots_that_escape_or_reach_system_folders() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let f = folders(&t.0);
+        for root in [
+            r"%APPDATA%/..\..\..\Windows",
+            r"%APPDATA%/C:\Windows\System32",
+            "%APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup",
+            "%LOCALAPPDATA%/microsoft/WindowsApps",
+            "%APPDATA%",
+        ] {
+            let mut manifest = one_file_manifest("x.bat", b"x");
+            manifest.roots = vec![root.into()];
+            assert!(restore_targets(&manifest, &f, &[], &t.0).is_err(), "{root} must be refused");
+        }
+        // A plain game folder under a known folder restores on a fresh PC.
+        let mut manifest = one_file_manifest("save.dat", b"x");
+        manifest.roots = vec!["%APPDATA%/Hades".into()];
+        assert!(restore_targets(&manifest, &f, &[], &t.0).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn restore_overwrites_into_the_resolved_folders_on_another_pc() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let c = collect(&folders(&t.0), &templates)?;
+        let d = digest(&c)?;
+        let archive = t.0.join("snap.tar.zst");
+        pack(&c, &d, &manifest_for(&c, &d), &archive)?;
+
+        // "Another PC": different folders; one save exists already.
+        let other = t.0.join("other");
+        let other_folders = folders(&other);
+        write(&other.join(r"Roaming\Hades\Profile1.sav"), b"old local")?;
+        write(&other.join(r"Roaming\Hades\keep.me"), b"untouched")?;
+
+        let staging = t.0.join("staging");
+        let manifest = unpack(&archive, &staging)?;
+        let targets = restore_targets(&manifest, &other_folders, &[], &staging)?;
+        let existing = existing_targets(&manifest, &targets);
+        assert_eq!(existing.files.len(), 1, "only Profile1.sav would be overwritten");
+        assert_eq!(apply(&targets)?, 3);
+        assert_eq!(fs::read(other.join(r"Roaming\Hades\Profile1.sav"))?, b"profile one");
+        assert_eq!(fs::read(other.join(r"Games\Hades\save\slot1.dat"))?, b"slot");
+        assert_eq!(fs::read(other.join(r"Roaming\Hades\keep.me"))?, b"untouched", "restore never deletes");
+        Ok(())
+    }
+}

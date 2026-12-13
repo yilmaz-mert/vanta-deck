@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
 import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
-import { CloudSavePage } from "@/features/cloud-save/CloudSavePage";
+import { CloudSavePage } from "@/features/cloud-save";
+import "@/features/cloud-save/cloudCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
@@ -25,6 +27,8 @@ export function MainShell() {
   useEffect(() => {
     ensureCoreStatus();
     ensureLibrary();
+    ensureCloudStatus(true);
+    loadCloudGames();
     // Warm the palette chunk once the shell is idle so the first Ctrl+K is instant.
     const id = requestIdleCallback(() => void loadPalette());
     return () => cancelIdleCallback(id);

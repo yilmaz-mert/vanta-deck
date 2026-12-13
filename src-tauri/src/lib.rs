@@ -13,6 +13,7 @@ use tracing_subscriber::EnvFilter;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, shell, tray};
+use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
@@ -34,7 +35,8 @@ pub fn run() {
                 let data_dir = app.path().app_data_dir()?;
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
-                library::init(app.handle(), db, bus.clone(), &data_dir)?;
+                library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
                 tray::init(app.handle())?;
                 shell::init(app.handle());
                 tracing::info!("Vanta Deck ready");
@@ -73,6 +75,24 @@ pub fn run() {
             lib_cmd::steamgriddb_key_status,
             lib_cmd::set_steamgriddb_key,
             lib_cmd::delete_steamgriddb_key,
+            cloud_cmd::cloud_status,
+            cloud_cmd::cloud_connect,
+            cloud_cmd::cloud_cancel_connect,
+            cloud_cmd::cloud_disconnect,
+            cloud_cmd::cloud_update_settings,
+            cloud_cmd::cloud_refresh_manifest,
+            cloud_cmd::cloud_search_manifest,
+            cloud_cmd::cloud_games,
+            cloud_cmd::cloud_game_detail,
+            cloud_cmd::cloud_detect_paths,
+            cloud_cmd::cloud_add_path,
+            cloud_cmd::cloud_remove_path,
+            cloud_cmd::cloud_set_game_auto,
+            cloud_cmd::cloud_backup_game,
+            cloud_cmd::cloud_backup_all,
+            cloud_cmd::cloud_scan_remote,
+            cloud_cmd::cloud_unmatched,
+            cloud_cmd::cloud_restore,
         ])
         .run(tauri::generate_context!());
 

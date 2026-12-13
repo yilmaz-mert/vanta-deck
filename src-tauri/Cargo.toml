@@ -21,7 +21,7 @@ tauri-plugin-fs = "2"
 tauri-plugin-store = "2"
 tauri-plugin-global-shortcut = "2"
 
-tokio = { version = "1", features = ["sync", "macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["sync", "macros", "rt-multi-thread", "time", "net", "io-util"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -31,11 +31,22 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # Step 2 — library, persistence, artwork
 rusqlite = { version = "0.44", features = ["bundled"] }        # SQLite compiled in: no external DLL
 keyring = "4"                                                  # default `v1` → Windows Credential Manager
-reqwest = { version = "0.13", features = ["json"] }            # default TLS = rustls
+reqwest = { version = "0.13", features = ["json", "form", "query"] }  # default TLS = rustls
 uuid = { version = "1", features = ["v4"] }
 regex = "1"                                                    # scanner title cleanup (already in the tree via tauri)
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+# Step 3 — cloud save
+tauri-plugin-opener = "2"                                      # Rust-only: opens the Google consent URL (no JS permission)
+tar = { version = "0.4", default-features = false }            # snapshot container (no xattrs)
+zstd = "0.13"                                                  # snapshot compression
+sha2 = "0.11"                                                  # content / archive hashes, PKCE S256
+base64 = "0.23"                                                # PKCE verifier/challenge (base64url)
+getrandom = "0.4"                                              # PKCE verifier + OAuth state
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize", "huge_documents"] }  # Ludusavi YAML, panic-free
+glob = "0.3"                                                   # manifest save-path wildcards
+dirs = "7"                                                     # Windows known folders
 
 [lints.rust]
 unsafe_code = "forbid"

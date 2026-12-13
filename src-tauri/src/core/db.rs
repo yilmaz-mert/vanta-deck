@@ -59,6 +59,45 @@ const MIGRATIONS: &[&str] = &[
         path     TEXT NOT NULL UNIQUE COLLATE NOCASE,
         added_at INTEGER NOT NULL
     );",
+    // 2 — Step 3: cloud save. No OAuth value is ever stored here (Credential
+    // Manager only); these tables hold paths, hashes and Drive file ids.
+    "CREATE TABLE game_save_configs (
+        game_id          TEXT PRIMARY KEY NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        -- Ludusavi / PCGamingWiki entry the paths came from, if any
+        manifest_name    TEXT,
+        -- JSON [{ template, source }]: portable templates (%APPDATA%/…, <install_dir>/…)
+        paths_json       TEXT NOT NULL DEFAULT '[]',
+        auto_backup      INTEGER NOT NULL DEFAULT 1,
+        drive_folder_id  TEXT,
+        -- content hash of the last uploaded snapshot: unchanged saves are not re-uploaded
+        last_local_hash  TEXT,
+        -- cheap (count/size/mtime) digest of the saves at the last backup
+        last_fingerprint TEXT,
+        last_backup_at   INTEGER,
+        last_error       TEXT,
+        updated_at       INTEGER NOT NULL
+    );
+    -- Local cache of the snapshots on Drive. No FK on game_id: a snapshot made
+    -- before a reinstall may belong to no local game yet (unmatched).
+    CREATE TABLE cloud_snapshots (
+        id           TEXT PRIMARY KEY NOT NULL,
+        game_id      TEXT NOT NULL,
+        game_title   TEXT NOT NULL,
+        folder_id    TEXT NOT NULL,
+        file_name    TEXT NOT NULL,
+        created_at   INTEGER NOT NULL,
+        size_bytes   INTEGER NOT NULL,
+        -- SHA-256 of the .tar.zst file (verified on download)
+        sha256       TEXT NOT NULL,
+        -- SHA-256 over the save files themselves
+        content_hash TEXT NOT NULL,
+        file_count   INTEGER NOT NULL
+    );
+    CREATE INDEX idx_cloud_snapshots_game ON cloud_snapshots(game_id, created_at DESC);
+    CREATE TABLE cloud_settings (
+        key   TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -215,6 +254,34 @@ mod tests {
         db.run_blocking(|c| {
             let orphan = c.execute("INSERT INTO play_sessions (game_id, started_at) VALUES ('nope', 1)", []);
             assert!(orphan.is_err());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn save_configs_follow_their_game_but_snapshots_outlive_it() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            insert_game(c, "a", "C:\\G\\a.exe")?;
+            c.execute("INSERT INTO game_save_configs (game_id, updated_at) VALUES ('a', 0)", [])?;
+            c.execute(
+                "INSERT INTO cloud_snapshots (id, game_id, game_title, folder_id, file_name, created_at,
+                 size_bytes, sha256, content_hash, file_count) VALUES ('f', 'a', 'T', 'd', 'n', 0, 1, 's', 'c', 1)",
+                [],
+            )?;
+            c.execute("DELETE FROM games WHERE id = 'a'", [])?;
+            let configs: i64 = c.query_row("SELECT COUNT(*) FROM game_save_configs", [], |r| r.get(0))?;
+            let snapshots: i64 = c.query_row("SELECT COUNT(*) FROM cloud_snapshots", [], |r| r.get(0))?;
+            assert_eq!((configs, snapshots), (0, 1));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_save_config_needs_an_existing_game() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            assert!(c.execute("INSERT INTO game_save_configs (game_id, updated_at) VALUES ('nope', 0)", []).is_err());
             Ok(())
         })
     }

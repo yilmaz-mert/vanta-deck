@@ -1,6 +1,7 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, Check, CloudUpload, Command, Cpu, Gamepad2, Play } from "lucide-react";
+import { ArrowRight, Check, CloudUpload, Command, Cpu, Gamepad2, LoaderCircle, Play } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { backupAll, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { describeGlobalShortcut, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
 import { featuredGames, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
@@ -11,7 +12,8 @@ import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
-import { type Game, ipc } from "@/lib/tauri";
+import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
+import { type CloudGame, type Game, ipc } from "@/lib/tauri";
 
 // The page's single orchestrated moment: the bento settles in once per app launch.
 let introPlayed = false;
@@ -171,37 +173,107 @@ function EmptyRecentGames() {
 // ── Cloud Save ────────────────────────────────────────────────────────────
 
 function CloudSaveCard() {
+  const load = useCloud((s) => s.load);
+  const status = useCloud((s) => s.status);
+  const navigate = useUiStore((s) => s.navigate);
+
+  if (load !== "ready" || !status?.connected) {
+    return (
+      <Panel className="flex-1">
+        <PanelHeader
+          icon={CloudUpload}
+          title="Google Drive yedekleme"
+          aside={
+            <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
+              <StatusDot tone="idle" />
+              {load === "offline" ? "Masaüstünde çalışır" : "Bağlı değil"}
+            </span>
+          }
+        />
+        <p className="px-5 pt-2 text-[13px] leading-relaxed text-muted-foreground">
+          Oyun kapanınca kayıtların zstd ile sıkıştırılıp kendi Google Drive'ına yüklenir; her yükleme SHA-256 ile
+          doğrulanır ve oyun başına son sürümler saklanır.
+        </p>
+        <div className="mt-auto flex items-center gap-3 px-5 pt-4 pb-5">
+          <Button size="sm" disabled={load !== "ready"} onClick={() => navigate("cloud-save")}>
+            <CloudUpload />
+            Google Drive'ı bağla
+          </Button>
+        </div>
+      </Panel>
+    );
+  }
+  return <ConnectedCloudCard keep={status.settings.keepCount} lastSyncAt={status.lastSyncAt} email={status.accountEmail} />;
+}
+
+function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyncAt: number | null; email: string | null }) {
+  const games = useCloud((s) => s.games);
+  const jobs = useCloud((s) => s.jobs);
+  const navigate = useUiStore((s) => s.navigate);
+  const [backingUp, setBackingUp] = useState(false);
+
+  const tracked = (games ?? []).filter((g) => g.paths.length > 0);
+  const pending = tracked.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length;
+  const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
+  const latest = tracked.reduce<CloudGame | null>(
+    (best, g) => (g.lastBackupAt !== null && (best?.lastBackupAt ?? 0) < g.lastBackupAt ? g : best),
+    null,
+  );
+
   return (
     <Panel className="flex-1">
       <PanelHeader
         icon={CloudUpload}
         title="Google Drive yedekleme"
         aside={
-          <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <StatusDot tone="idle" />
-            Bağlı değil
+          <span className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+            <StatusDot tone="ok" />
+            <span className="truncate">{email ?? "Bağlı"}</span>
           </span>
         }
       />
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 pt-3 pb-5">
-        <Spec term="Sıkıştırma" value="zstd" />
-        <Spec
-          term="Saklanan sürüm"
-          value={
-            <>
-              <span className="numeric">5</span> snapshot, oyun başına
-            </>
-          }
-        />
-        <Spec term="Bütünlük kontrolü" value="SHA-256" />
-        <Spec term="Kimlik bilgisi" value="Windows Credential Manager" />
-      </dl>
-      <div className="mt-auto flex items-center gap-3 border-t border-hairline px-5 py-3.5">
-        <Button size="sm" disabled>
-          <CloudUpload />
-          Google Drive'ı bağla
+      <div className="flex flex-col gap-4 px-5 pt-3 pb-4">
+        {active ? (
+          <div aria-live="polite">
+            <p className="truncate text-[13px] text-foreground">
+              {PHASE_COPY[active.phase]}: <span className="font-medium">{active.title}</span>
+            </p>
+            <ProgressBar value={active.progress} className="mt-2" />
+          </div>
+        ) : latest ? (
+          <div className="flex items-center gap-3">
+            <SnapshotSlots count={latest.snapshotCount} keep={keep} />
+            <p className="min-w-0 truncate text-[13px] text-muted-foreground">
+              <span className="text-foreground">{latest.title}</span>,{" "}
+              <span className="numeric">{formatAgo(latest.lastBackupAt)}</span>
+            </p>
+          </div>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">Henüz yedek yok. Kayıt konumu bilinen oyunları tek seferde yedekleyebilirsin.</p>
+        )}
+        <dl className="grid grid-cols-3 gap-x-6">
+          <Spec term="Takip edilen" value={<span className="numeric">{tracked.length}</span>} />
+          <Spec term="Yedek bekleyen" value={<span className="numeric">{pending}</span>} />
+          <Spec term="Son eşitleme" value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
+        </dl>
+      </div>
+      <div className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3.5">
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={backingUp || active !== undefined || tracked.length === 0}
+          onClick={() => {
+            setBackingUp(true);
+            void backupAll().finally(() => setBackingUp(false));
+          }}
+        >
+          {backingUp ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+          Tümünü yedekle
         </Button>
-        <span className="text-[12px] text-faint">Adım 3'te etkinleşir</span>
+        <Button size="sm" variant="ghost" onClick={() => navigate("cloud-save")}>
+          Cloud Save
+          <ArrowRight />
+        </Button>
       </div>
     </Panel>
   );
@@ -293,13 +365,13 @@ const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ label: stri
       { label: "Komut paleti", status: "done" },
       { label: "Sistem tepsisi", status: "done" },
       { label: "Oyun kütüphanesi", status: "done" },
-      { label: "Cloud Save", status: "next" },
+      { label: "Cloud Save", status: "done" },
     ],
   },
   {
     phase: 2,
     items: [
-      { label: "Bakım merkezi", status: "planned" },
+      { label: "Bakım merkezi", status: "next" },
       { label: "Otomasyon", status: "planned" },
       { label: "Torrent", status: "planned" },
       { label: "Feed takibi", status: "planned" },

@@ -145,6 +145,144 @@ export interface ArtworkOption {
   height: number;
 }
 
+// ── Cloud save (mirror `modules::cloud_save::model`) ───────────────────────
+
+/** `model::PathSource` */
+export type PathSource = "manifest" | "manual";
+
+/** `model::SavePathView` — `template` is portable (`%APPDATA%/…`, `<install_dir>/…`). */
+export interface SavePathView {
+  template: string;
+  source: PathSource;
+  resolved: string | null;
+  found: boolean;
+}
+
+/** `model::SaveState` */
+export type SaveState = "noPaths" | "noFiles" | "neverBackedUp" | "upToDate" | "changed";
+
+/** `model::CloudGame` */
+export interface CloudGame {
+  gameId: string;
+  title: string;
+  manifestName: string | null;
+  paths: SavePathView[];
+  autoBackup: boolean;
+  state: SaveState;
+  localFiles: number;
+  localBytes: number;
+  lastBackupAt: number | null;
+  lastError: string | null;
+  snapshotCount: number;
+  busy: boolean;
+}
+
+/** `model::Snapshot` — `id` is the Drive file id. */
+export interface Snapshot {
+  id: string;
+  gameId: string;
+  gameTitle: string;
+  fileName: string;
+  createdAt: number;
+  sizeBytes: number;
+  fileCount: number;
+  sha256: string;
+  contentHash: string;
+}
+
+/** `model::CloudGameDetail` — snapshots newest first. */
+export interface CloudGameDetail {
+  game: CloudGame;
+  snapshots: Snapshot[];
+}
+
+/** `model::CloudSettings` */
+export interface CloudSettings {
+  autoBackup: boolean;
+  keepCount: number;
+  backupDelaySecs: number;
+}
+
+/** `model::ManifestStatus` */
+export interface ManifestStatus {
+  available: boolean;
+  fetchedAt: number | null;
+  games: number;
+}
+
+/** `model::CloudStatus` — OAuth values never reach the frontend, only `clientConfigured`. */
+export interface CloudStatus {
+  connected: boolean;
+  connecting: boolean;
+  clientConfigured: boolean;
+  accountEmail: string | null;
+  lastSyncAt: number | null;
+  activeJobs: string[];
+  settings: CloudSettings;
+  manifest: ManifestStatus;
+}
+
+/** `model::BackupResult` — `uploaded: false` = unchanged, nothing sent. */
+export interface BackupResult {
+  uploaded: boolean;
+  snapshot: Snapshot | null;
+  pruned: number;
+}
+
+/** `model::BackupAllReport` */
+export interface BackupAllReport {
+  uploaded: number;
+  unchanged: number;
+  failed: number;
+  skipped: number;
+}
+
+/** `model::UnmatchedBackup` — backups on Drive whose game is not in this library. */
+export interface UnmatchedBackup {
+  gameId: string;
+  title: string;
+  snapshotCount: number;
+  latestSnapshotId: string;
+  latestAt: number;
+  latestSizeBytes: number;
+  suggestedGameId: string | null;
+}
+
+/** `model::RemoteScanReport` */
+export interface RemoteScanReport {
+  folders: number;
+  snapshots: number;
+  unmatched: UnmatchedBackup[];
+}
+
+/** `model::RestoreReport` */
+export interface RestoreReport {
+  filesRestored: number;
+  safetyBackup: string | null;
+}
+
+/** `model::SyncPhase` */
+export type SyncPhase =
+  | "queued"
+  | "scanning"
+  | "packing"
+  | "uploading"
+  | "unchanged"
+  | "done"
+  | "failed"
+  | "downloading"
+  | "restoring"
+  | "restored";
+
+/** `model::SyncProgress` — payload of `vanta://cloud-sync`. */
+export interface SyncProgress {
+  gameId: string;
+  title: string;
+  phase: SyncPhase;
+  progress: number | null;
+  message: string | null;
+}
+
 /** `core::error::AppError::kind()` — extend in lockstep with Rust. */
 export type IpcErrorKind =
   | "io"
@@ -157,7 +295,9 @@ export type IpcErrorKind =
   | "invalidInput"
   | "conflict"
   | "elevationRequired"
-  | "remote";
+  | "remote"
+  | "authRequired"
+  | "integrity";
 
 /** Window labels from `tauri.conf.json`. */
 export type WindowLabel = "main" | "tray-widget";
@@ -197,6 +337,25 @@ interface Commands {
   steamgriddb_key_status: { args: NoArgs; result: boolean };
   set_steamgriddb_key: { args: { key: string }; result: void };
   delete_steamgriddb_key: { args: NoArgs; result: void };
+  // cloud save
+  cloud_status: { args: NoArgs; result: CloudStatus };
+  cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
+  cloud_cancel_connect: { args: NoArgs; result: void };
+  cloud_disconnect: { args: { forgetClient: boolean }; result: CloudStatus };
+  cloud_update_settings: { args: { settings: CloudSettings }; result: CloudStatus };
+  cloud_refresh_manifest: { args: NoArgs; result: CloudStatus };
+  cloud_search_manifest: { args: { query: string }; result: string[] };
+  cloud_games: { args: NoArgs; result: CloudGame[] };
+  cloud_game_detail: { args: { gameId: string }; result: CloudGameDetail };
+  cloud_detect_paths: { args: { gameId: string; manifestName: string | null }; result: CloudGame };
+  cloud_add_path: { args: { gameId: string; path: string }; result: CloudGame };
+  cloud_remove_path: { args: { gameId: string; template: string }; result: CloudGame };
+  cloud_set_game_auto: { args: { gameId: string; enabled: boolean }; result: CloudGame };
+  cloud_backup_game: { args: { gameId: string; force: boolean }; result: BackupResult };
+  cloud_backup_all: { args: NoArgs; result: BackupAllReport };
+  cloud_scan_remote: { args: NoArgs; result: RemoteScanReport };
+  cloud_unmatched: { args: NoArgs; result: UnmatchedBackup[] };
+  cloud_restore: { args: { gameId: string; snapshotId: string }; result: RestoreReport };
 }
 
 export class IpcCallError extends Error {
@@ -290,6 +449,31 @@ export const ipc = {
     setKey: (key: string) => call("set_steamgriddb_key", { key }),
     deleteKey: () => call("delete_steamgriddb_key", {}),
   },
+
+  /** Google Drive cloud save. Tokens and the client secret never come back from Rust. */
+  cloud: {
+    /** The only cloud command the tray widget may call. */
+    status: () => call("cloud_status", {}),
+    /** Opens Google's consent page and resolves when the browser flow ends (≤ 5 min). Empty strings reuse the stored client. */
+    connect: (clientId: string, clientSecret: string) => call("cloud_connect", { clientId, clientSecret }),
+    cancelConnect: () => call("cloud_cancel_connect", {}),
+    disconnect: (forgetClient: boolean) => call("cloud_disconnect", { forgetClient }),
+    updateSettings: (settings: CloudSettings) => call("cloud_update_settings", { settings }),
+    refreshManifest: () => call("cloud_refresh_manifest", {}),
+    searchManifest: (query: string) => call("cloud_search_manifest", { query }),
+    games: () => call("cloud_games", {}),
+    gameDetail: (gameId: string) => call("cloud_game_detail", { gameId }),
+    detectPaths: (gameId: string, manifestName: string | null) => call("cloud_detect_paths", { gameId, manifestName }),
+    addPath: (gameId: string, path: string) => call("cloud_add_path", { gameId, path }),
+    removePath: (gameId: string, template: string) => call("cloud_remove_path", { gameId, template }),
+    setGameAuto: (gameId: string, enabled: boolean) => call("cloud_set_game_auto", { gameId, enabled }),
+    backupGame: (gameId: string, force: boolean) => call("cloud_backup_game", { gameId, force }),
+    backupAll: () => call("cloud_backup_all", {}),
+    scanRemote: () => call("cloud_scan_remote", {}),
+    unmatched: () => call("cloud_unmatched", {}),
+    /** Overwrites (never deletes) after a local safety backup of every overwritten file. */
+    restore: (gameId: string, snapshotId: string) => call("cloud_restore", { gameId, snapshotId }),
+  },
 } as const;
 
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
@@ -298,6 +482,41 @@ const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 const GAME_STATUS_EVENT = "vanta://game-status";
 /** Mirrors `library::service::LIBRARY_CHANGED_EVENT`; broadcast to every window. */
 const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
+/** Mirrors `cloud_save::service::CLOUD_SYNC_EVENT`; broadcast to every window. */
+const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
+/** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
+const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
+
+const SYNC_PHASES: readonly string[] = [
+  "queued",
+  "scanning",
+  "packing",
+  "uploading",
+  "unchanged",
+  "done",
+  "failed",
+  "downloading",
+  "restoring",
+  "restored",
+];
+
+function isSyncProgress(p: unknown): p is SyncProgress {
+  return (
+    typeof p === "object" &&
+    p !== null &&
+    "gameId" in p &&
+    typeof p.gameId === "string" &&
+    "title" in p &&
+    typeof p.title === "string" &&
+    "phase" in p &&
+    typeof p.phase === "string" &&
+    SYNC_PHASES.includes(p.phase) &&
+    "progress" in p &&
+    (p.progress === null || typeof p.progress === "number") &&
+    "message" in p &&
+    (p.message === null || typeof p.message === "string")
+  );
+}
 
 const noopUnlisten: UnlistenFn = () => {};
 
@@ -323,6 +542,14 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onLibraryChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(LIBRARY_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onCloudSync: (handler: (progress: SyncProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(CLOUD_SYNC_EVENT, (e) => {
+          if (isSyncProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onCloudChanged: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
 } as const;
 
 /** Native pickers (main window only — `dialog:allow-open`). `null` = cancelled. */
@@ -335,6 +562,12 @@ export const dialogs = {
   pickExe: async (title: string): Promise<string | null> => {
     if (!isTauri()) return null;
     const picked = await open({ multiple: false, title, filters: [{ name: "Uygulama", extensions: ["exe"] }] });
+    return typeof picked === "string" ? picked : null;
+  },
+  /** Any single file (a save file); the path is re-validated in Rust. */
+  pickFile: async (title: string): Promise<string | null> => {
+    if (!isTauri()) return null;
+    const picked = await open({ multiple: false, directory: false, title });
     return typeof picked === "string" ? picked : null;
   },
   pickImage: async (title: string): Promise<string | null> => {

@@ -7,6 +7,7 @@
 //!   `#[tauri::command]`s in `commands.rs`, registered in `lib.rs`.
 //!
 //! - `library` (Step 2): local games, artwork, launching, playtime.
-//! - Planned: `cloud_save` (Step 3).
+//! - `cloud_save` (Step 3): Google Drive save snapshots; reacts to `GameExited`.
 
+pub mod cloud_save;
 pub mod library;

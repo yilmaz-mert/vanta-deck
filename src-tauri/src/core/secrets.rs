@@ -7,8 +7,12 @@
 //!   nothing here logs a value. Callers must not either.
 //! - Calls are blocking OS calls: use them from `spawn_blocking`.
 //!
-//! Step 2 stores the SteamGridDB API key; Step 3 adds the Google Drive OAuth
-//! tokens as new [`SecretKey`] variants.
+//! Step 2 stores the SteamGridDB API key; Step 3 the user's own Google OAuth
+//! client (id + secret) and the tokens it was granted. Nothing OAuth-related
+//! is ever written to SQLite, JSON stores or logs.
+//!
+//! Credential Manager caps a value at 2,560 bytes; every value stored here is
+//! far below that.
 
 use crate::core::error::AppResult;
 
@@ -18,12 +22,25 @@ const SERVICE: &str = "dev.vantadeck.app";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretKey {
     SteamGridDbApiKey,
+    /// The user's Google Cloud "Desktop app" OAuth client id.
+    GoogleClientId,
+    /// The matching client secret (Desktop clients still send one).
+    GoogleClientSecret,
+    /// Long-lived; exchanged for access tokens.
+    GoogleRefreshToken,
+    /// JSON `{ token, expiresAt }` — short-lived, cached so a restart does not
+    /// need a refresh round-trip.
+    GoogleAccessToken,
 }
 
 impl SecretKey {
     fn account(self) -> &'static str {
         match self {
             Self::SteamGridDbApiKey => "steamgriddb-api-key",
+            Self::GoogleClientId => "google-oauth-client-id",
+            Self::GoogleClientSecret => "google-oauth-client-secret",
+            Self::GoogleRefreshToken => "google-oauth-refresh-token",
+            Self::GoogleAccessToken => "google-oauth-access-token",
         }
     }
 

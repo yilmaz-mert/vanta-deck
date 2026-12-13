@@ -1,0 +1,373 @@
+//! SQL for cloud save: `game_save_configs`, `cloud_snapshots`,
+//! `cloud_settings` — and read-only access to the library's `games` table
+//! (a documented schema dependency, not a module import). Every function
+//! takes a `&Connection` and runs inside `Db::run`.
+
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::model::{CloudSettings, GameRef, SaveConfig, SavePath, Snapshot};
+use crate::core::error::{AppError, AppResult};
+
+// ── Settings ──────────────────────────────────────────────────────────────
+
+pub const KEY_AUTO_BACKUP: &str = "auto_backup";
+pub const KEY_KEEP_COUNT: &str = "keep_count";
+pub const KEY_DELAY: &str = "backup_delay_secs";
+pub const KEY_ROOT_FOLDER: &str = "root_folder_id";
+pub const KEY_ACCOUNT_EMAIL: &str = "account_email";
+pub const KEY_CONNECTED_AT: &str = "connected_at";
+pub const KEY_LAST_SYNC: &str = "last_sync_at";
+
+pub fn setting(c: &Connection, key: &str) -> AppResult<Option<String>> {
+    Ok(c.query_row("SELECT value FROM cloud_settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+}
+
+pub fn set_setting(c: &Connection, key: &str, value: &str) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO cloud_settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+pub fn delete_setting(c: &Connection, key: &str) -> AppResult<()> {
+    c.execute("DELETE FROM cloud_settings WHERE key = ?1", [key])?;
+    Ok(())
+}
+
+pub fn settings(c: &Connection) -> AppResult<CloudSettings> {
+    let defaults = CloudSettings::default();
+    let number = |key: &str, default: u32, max: u32| -> AppResult<u32> {
+        Ok(setting(c, key)?.and_then(|v| v.parse().ok()).map_or(default, |v: u32| v.min(max)))
+    };
+    Ok(CloudSettings {
+        auto_backup: setting(c, KEY_AUTO_BACKUP)?.is_none_or(|v| v != "0"),
+        keep_count: number(KEY_KEEP_COUNT, defaults.keep_count, 20)?.max(1),
+        backup_delay_secs: number(KEY_DELAY, defaults.backup_delay_secs, 600)?,
+    })
+}
+
+pub fn save_settings(c: &mut Connection, s: &CloudSettings) -> AppResult<()> {
+    let tx = c.transaction()?;
+    set_setting(&tx, KEY_AUTO_BACKUP, if s.auto_backup { "1" } else { "0" })?;
+    set_setting(&tx, KEY_KEEP_COUNT, &s.keep_count.clamp(1, 20).to_string())?;
+    set_setting(&tx, KEY_DELAY, &s.backup_delay_secs.min(600).to_string())?;
+    tx.commit()?;
+    Ok(())
+}
+
+// ── Games (read-only) ─────────────────────────────────────────────────────
+
+fn game_from_row(r: &Row<'_>) -> rusqlite::Result<GameRef> {
+    Ok(GameRef { id: r.get(0)?, title: r.get(1)?, install_dir: r.get(2)? })
+}
+
+pub fn game(c: &Connection, id: &str) -> AppResult<GameRef> {
+    c.query_row("SELECT id, title, install_dir FROM games WHERE id = ?1", [id], game_from_row)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Oyun".into()))
+}
+
+pub fn games(c: &Connection) -> AppResult<Vec<GameRef>> {
+    let mut stmt = c.prepare("SELECT id, title, install_dir FROM games ORDER BY title COLLATE NOCASE")?;
+    let rows = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+// ── Configs ───────────────────────────────────────────────────────────────
+
+fn config_from_row(r: &Row<'_>) -> rusqlite::Result<(SaveConfig, String)> {
+    Ok((
+        SaveConfig {
+            game_id: r.get(0)?,
+            manifest_name: r.get(1)?,
+            paths: Vec::new(),
+            auto_backup: r.get::<_, i64>(3)? != 0,
+            drive_folder_id: r.get(4)?,
+            last_local_hash: r.get(5)?,
+            last_fingerprint: r.get(6)?,
+            last_backup_at: r.get(7)?,
+            last_error: r.get(8)?,
+        },
+        r.get(2)?,
+    ))
+}
+
+fn with_paths((mut config, json): (SaveConfig, String)) -> SaveConfig {
+    config.paths = serde_json::from_str::<Vec<SavePath>>(&json).unwrap_or_default();
+    config
+}
+
+const CONFIG_COLUMNS: &str = "game_id, manifest_name, paths_json, auto_backup, drive_folder_id, last_local_hash, last_fingerprint, last_backup_at, last_error";
+
+pub fn config(c: &Connection, game_id: &str) -> AppResult<Option<SaveConfig>> {
+    let sql = format!("SELECT {CONFIG_COLUMNS} FROM game_save_configs WHERE game_id = ?1");
+    Ok(c.query_row(&sql, [game_id], config_from_row).optional()?.map(with_paths))
+}
+
+pub fn configs(c: &Connection) -> AppResult<HashMap<String, SaveConfig>> {
+    let sql = format!("SELECT {CONFIG_COLUMNS} FROM game_save_configs");
+    let mut stmt = c.prepare(&sql)?;
+    let rows = stmt.query_map([], config_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().map(with_paths).map(|cfg| (cfg.game_id.clone(), cfg)).collect())
+}
+
+pub fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> {
+    let paths = serde_json::to_string(&cfg.paths).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    c.execute(
+        "INSERT INTO game_save_configs (game_id, manifest_name, paths_json, auto_backup, drive_folder_id,
+            last_local_hash, last_fingerprint, last_backup_at, last_error, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(game_id) DO UPDATE SET manifest_name = excluded.manifest_name, paths_json = excluded.paths_json,
+            auto_backup = excluded.auto_backup, drive_folder_id = excluded.drive_folder_id,
+            last_local_hash = excluded.last_local_hash, last_fingerprint = excluded.last_fingerprint,
+            last_backup_at = excluded.last_backup_at, last_error = excluded.last_error, updated_at = excluded.updated_at",
+        params![
+            cfg.game_id,
+            cfg.manifest_name,
+            paths,
+            i64::from(cfg.auto_backup),
+            cfg.drive_folder_id,
+            cfg.last_local_hash,
+            cfg.last_fingerprint,
+            cfg.last_backup_at,
+            cfg.last_error,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn set_error(c: &Connection, game_id: &str, error: Option<&str>, now: i64) -> AppResult<()> {
+    c.execute(
+        "UPDATE game_save_configs SET last_error = ?2, updated_at = ?3 WHERE game_id = ?1",
+        params![game_id, error, now],
+    )?;
+    Ok(())
+}
+
+// ── Snapshots ─────────────────────────────────────────────────────────────
+
+fn snapshot_from_row(r: &Row<'_>) -> rusqlite::Result<Snapshot> {
+    Ok(Snapshot {
+        id: r.get(0)?,
+        game_id: r.get(1)?,
+        game_title: r.get(2)?,
+        file_name: r.get(3)?,
+        created_at: r.get(4)?,
+        size_bytes: u64::try_from(r.get::<_, i64>(5)?).unwrap_or(0),
+        file_count: u32::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+        sha256: r.get(7)?,
+        content_hash: r.get(8)?,
+    })
+}
+
+const SNAPSHOT_COLUMNS: &str = "id, game_id, game_title, file_name, created_at, size_bytes, file_count, sha256, content_hash";
+
+/// A snapshot to cache, with the Drive folder it lives in.
+pub struct SnapshotRow<'a> {
+    pub snapshot: &'a Snapshot,
+    pub folder_id: &'a str,
+}
+
+fn insert_snapshot(c: &Connection, row: &SnapshotRow<'_>) -> AppResult<()> {
+    let s = row.snapshot;
+    c.execute(
+        "INSERT OR REPLACE INTO cloud_snapshots (id, game_id, game_title, folder_id, file_name, created_at,
+            size_bytes, sha256, content_hash, file_count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            s.id,
+            s.game_id,
+            s.game_title,
+            row.folder_id,
+            s.file_name,
+            s.created_at,
+            i64::try_from(s.size_bytes).unwrap_or(i64::MAX),
+            s.sha256,
+            s.content_hash,
+            i64::from(s.file_count)
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn snapshots(c: &Connection, game_id: &str) -> AppResult<Vec<Snapshot>> {
+    let sql = format!("SELECT {SNAPSHOT_COLUMNS} FROM cloud_snapshots WHERE game_id = ?1 ORDER BY created_at DESC, id");
+    let mut stmt = c.prepare(&sql)?;
+    let rows = stmt.query_map([game_id], snapshot_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn snapshot(c: &Connection, id: &str) -> AppResult<Option<Snapshot>> {
+    let sql = format!("SELECT {SNAPSHOT_COLUMNS} FROM cloud_snapshots WHERE id = ?1");
+    Ok(c.query_row(&sql, [id], snapshot_from_row).optional()?)
+}
+
+pub fn snapshot_counts(c: &Connection) -> AppResult<HashMap<String, u32>> {
+    let mut stmt = c.prepare("SELECT game_id, COUNT(*) FROM cloud_snapshots GROUP BY game_id")?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, u32::try_from(r.get::<_, i64>(1)?).unwrap_or(0))))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Snapshots whose game is not in the library, newest first.
+pub fn orphan_snapshots(c: &Connection) -> AppResult<Vec<Snapshot>> {
+    let sql = format!(
+        "SELECT {SNAPSHOT_COLUMNS} FROM cloud_snapshots WHERE game_id NOT IN (SELECT id FROM games) ORDER BY created_at DESC, id"
+    );
+    let mut stmt = c.prepare(&sql)?;
+    let rows = stmt.query_map([], snapshot_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Records a verified upload in one transaction: the config's new hashes
+/// and folder, the snapshot row, and the rows of pruned snapshots.
+pub fn record_backup(
+    c: &mut Connection,
+    cfg: &SaveConfig,
+    uploaded: &SnapshotRow<'_>,
+    pruned: &[String],
+    now: i64,
+) -> AppResult<()> {
+    let tx = c.transaction()?;
+    save_config(&tx, cfg, now)?;
+    insert_snapshot(&tx, uploaded)?;
+    for id in pruned {
+        tx.execute("DELETE FROM cloud_snapshots WHERE id = ?1", [id])?;
+    }
+    set_setting(&tx, KEY_LAST_SYNC, &now.to_string())?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Replaces the whole snapshot cache with what a Drive scan found.
+pub fn replace_snapshots(c: &mut Connection, rows: &[SnapshotRow<'_>], folders: &[(String, String)], now: i64) -> AppResult<()> {
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM cloud_snapshots", [])?;
+    for row in rows {
+        insert_snapshot(&tx, row)?;
+    }
+    // Remember each library game's folder (game_id, folder_id).
+    for (game_id, folder_id) in folders {
+        tx.execute(
+            "UPDATE game_save_configs SET drive_folder_id = ?2, updated_at = ?3 WHERE game_id = ?1",
+            params![game_id, folder_id, now],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Forgets everything tied to the Drive account (on disconnect).
+pub fn clear_remote_state(c: &mut Connection) -> AppResult<()> {
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM cloud_snapshots", [])?;
+    tx.execute("UPDATE game_save_configs SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
+    for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC] {
+        delete_setting(&tx, key)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::db::Db;
+    use crate::modules::cloud_save::model::PathSource;
+
+    fn db_with_game() -> AppResult<Db> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES ('g1', 'Hades', 'C:\\G\\h.exe', 'C:\\G', 0, 0)",
+                [],
+            )?;
+            Ok(())
+        })?;
+        Ok(db)
+    }
+
+    fn snap(id: &str, game: &str, at: i64) -> Snapshot {
+        Snapshot {
+            id: id.into(),
+            game_id: game.into(),
+            game_title: "T".into(),
+            file_name: format!("{id}.tar.zst"),
+            created_at: at,
+            size_bytes: 10,
+            file_count: 1,
+            sha256: "s".into(),
+            content_hash: "c".into(),
+        }
+    }
+
+    #[test]
+    fn settings_default_then_clamp() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            assert_eq!(settings(c)?, CloudSettings::default());
+            save_settings(c, &CloudSettings { auto_backup: false, keep_count: 99, backup_delay_secs: 9_999 })?;
+            assert_eq!(settings(c)?, CloudSettings { auto_backup: false, keep_count: 20, backup_delay_secs: 600 });
+            save_settings(c, &CloudSettings { auto_backup: true, keep_count: 0, backup_delay_secs: 0 })?;
+            assert_eq!(settings(c)?.keep_count, 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn configs_round_trip_their_paths() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            assert_eq!(config(c, "g1")?, None);
+            let mut cfg = SaveConfig::new("g1");
+            cfg.paths = vec![SavePath { template: "%APPDATA%/Hades".into(), source: PathSource::Manifest }];
+            cfg.manifest_name = Some("Hades".into());
+            save_config(c, &cfg, 1)?;
+            assert_eq!(config(c, "g1")?, Some(cfg.clone()));
+            cfg.auto_backup = false;
+            save_config(c, &cfg, 2)?;
+            assert_eq!(configs(c)?.get("g1").map(|x| x.auto_backup), Some(false));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_backup_records_the_snapshot_and_drops_pruned_rows() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            let cfg = SaveConfig { last_local_hash: Some("h".into()), ..SaveConfig::new("g1") };
+            record_backup(c, &cfg, &SnapshotRow { snapshot: &snap("old", "g1", 1), folder_id: "f" }, &[], 1)?;
+            record_backup(c, &cfg, &SnapshotRow { snapshot: &snap("new", "g1", 2), folder_id: "f" }, &["old".into()], 2)?;
+            let ids: Vec<String> = snapshots(c, "g1")?.into_iter().map(|s| s.id).collect();
+            assert_eq!(ids, vec!["new".to_owned()]);
+            assert_eq!(setting(c, KEY_LAST_SYNC)?.as_deref(), Some("2"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn snapshots_of_unknown_games_are_orphans() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            let mine = snap("a", "g1", 1);
+            let theirs = snap("b", "gone", 2);
+            replace_snapshots(
+                c,
+                &[SnapshotRow { snapshot: &mine, folder_id: "f1" }, SnapshotRow { snapshot: &theirs, folder_id: "f2" }],
+                &[],
+                3,
+            )?;
+            let orphans: Vec<String> = orphan_snapshots(c)?.into_iter().map(|s| s.id).collect();
+            assert_eq!(orphans, vec!["b".to_owned()]);
+            assert_eq!(snapshot_counts(c)?.get("g1"), Some(&1));
+            clear_remote_state(c)?;
+            assert!(snapshot_counts(c)?.is_empty());
+            Ok(())
+        })
+    }
+}

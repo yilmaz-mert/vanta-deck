@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it.",
+  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust.",
   "windows": [
     "main"
   ],
@@ -37,6 +37,24 @@
     "allow-clear-artwork",
     "allow-steamgriddb-key-status",
     "allow-set-steamgriddb-key",
-    "allow-delete-steamgriddb-key"
+    "allow-delete-steamgriddb-key",
+    "allow-cloud-status",
+    "allow-cloud-connect",
+    "allow-cloud-cancel-connect",
+    "allow-cloud-disconnect",
+    "allow-cloud-update-settings",
+    "allow-cloud-refresh-manifest",
+    "allow-cloud-search-manifest",
+    "allow-cloud-games",
+    "allow-cloud-game-detail",
+    "allow-cloud-detect-paths",
+    "allow-cloud-add-path",
+    "allow-cloud-remove-path",
+    "allow-cloud-set-game-auto",
+    "allow-cloud-backup-game",
+    "allow-cloud-backup-all",
+    "allow-cloud-scan-remote",
+    "allow-cloud-unmatched",
+    "allow-cloud-restore"
   ]
 }

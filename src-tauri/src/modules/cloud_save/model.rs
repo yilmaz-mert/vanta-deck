@@ -1,0 +1,244 @@
+//! Cloud-save records and the IPC payloads built from them. Mirrored
+//! field-for-field in `src/lib/tauri.ts` (serde `camelCase`).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PathSource {
+    /// From the Ludusavi / PCGamingWiki manifest.
+    Manifest,
+    /// Added by the user, or adopted from a restored snapshot.
+    Manual,
+}
+
+/// One configured save location (stored as JSON in `game_save_configs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavePath {
+    /// Portable template, e.g. `%APPDATA%/Game/Saves` or `<install_dir>/save/*.sav`.
+    pub template: String,
+    pub source: PathSource,
+}
+
+/// A row of `game_save_configs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveConfig {
+    pub game_id: String,
+    pub manifest_name: Option<String>,
+    pub paths: Vec<SavePath>,
+    pub auto_backup: bool,
+    pub drive_folder_id: Option<String>,
+    pub last_local_hash: Option<String>,
+    pub last_fingerprint: Option<String>,
+    pub last_backup_at: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+impl SaveConfig {
+    pub fn new(game_id: &str) -> Self {
+        Self {
+            game_id: game_id.to_owned(),
+            manifest_name: None,
+            paths: Vec::new(),
+            auto_backup: true,
+            drive_folder_id: None,
+            last_local_hash: None,
+            last_fingerprint: None,
+            last_backup_at: None,
+            last_error: None,
+        }
+    }
+
+    pub fn templates(&self) -> Vec<String> {
+        self.paths.iter().map(|p| p.template.clone()).collect()
+    }
+}
+
+/// The library fields cloud save needs (read-only from `games`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameRef {
+    pub id: String,
+    pub title: String,
+    pub install_dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavePathView {
+    pub template: String,
+    pub source: PathSource,
+    /// Absolute path on this PC (`None` if a variable has no value here).
+    pub resolved: Option<String>,
+    /// Whether anything matches it right now.
+    pub found: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveState {
+    /// No save location configured.
+    NoPaths,
+    /// Locations configured, but no save file exists yet.
+    NoFiles,
+    NeverBackedUp,
+    UpToDate,
+    Changed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudGame {
+    pub game_id: String,
+    pub title: String,
+    pub manifest_name: Option<String>,
+    pub paths: Vec<SavePathView>,
+    pub auto_backup: bool,
+    pub state: SaveState,
+    pub local_files: u32,
+    pub local_bytes: u64,
+    pub last_backup_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub snapshot_count: u32,
+    pub busy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    /// Drive file id.
+    pub id: String,
+    pub game_id: String,
+    pub game_title: String,
+    pub file_name: String,
+    pub created_at: i64,
+    pub size_bytes: u64,
+    pub file_count: u32,
+    pub sha256: String,
+    pub content_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudGameDetail {
+    pub game: CloudGame,
+    /// Newest first.
+    pub snapshots: Vec<Snapshot>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSettings {
+    /// Back up automatically when a game exits.
+    pub auto_backup: bool,
+    /// Snapshots kept per game (1–20).
+    pub keep_count: u32,
+    /// Wait after a game exits before backing up (0–600 s).
+    pub backup_delay_secs: u32,
+}
+
+impl Default for CloudSettings {
+    fn default() -> Self {
+        Self { auto_backup: true, keep_count: 5, backup_delay_secs: 15 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestStatus {
+    pub available: bool,
+    pub fetched_at: Option<i64>,
+    pub games: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudStatus {
+    pub connected: bool,
+    /// A browser consent flow is waiting.
+    pub connecting: bool,
+    /// The user's OAuth client is stored (the values never leave Rust).
+    pub client_configured: bool,
+    pub account_email: Option<String>,
+    pub last_sync_at: Option<i64>,
+    /// Games being backed up or restored right now.
+    pub active_jobs: Vec<String>,
+    pub settings: CloudSettings,
+    pub manifest: ManifestStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupResult {
+    /// `false` = saves unchanged since the last snapshot; nothing uploaded.
+    pub uploaded: bool,
+    pub snapshot: Option<Snapshot>,
+    pub pruned: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupAllReport {
+    pub uploaded: u32,
+    pub unchanged: u32,
+    pub failed: u32,
+    /// No save location or no files.
+    pub skipped: u32,
+}
+
+/// Snapshots on Drive whose game is not in this library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmatchedBackup {
+    pub game_id: String,
+    pub title: String,
+    pub snapshot_count: u32,
+    pub latest_snapshot_id: String,
+    pub latest_at: i64,
+    pub latest_size_bytes: u64,
+    /// A library game whose title matches, if any.
+    pub suggested_game_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteScanReport {
+    pub folders: u32,
+    pub snapshots: u32,
+    pub unmatched: Vec<UnmatchedBackup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreReport {
+    pub files_restored: u32,
+    /// Where the overwritten files were saved first (`None` = nothing was overwritten).
+    pub safety_backup: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncPhase {
+    Queued,
+    Scanning,
+    Packing,
+    Uploading,
+    Unchanged,
+    Done,
+    Failed,
+    Downloading,
+    Restoring,
+    Restored,
+}
+
+/// Payload of `vanta://cloud-sync`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncProgress {
+    pub game_id: String,
+    pub title: String,
+    pub phase: SyncPhase,
+    /// 0–1 while uploading/downloading.
+    pub progress: Option<f64>,
+    pub message: Option<String>,
+}
