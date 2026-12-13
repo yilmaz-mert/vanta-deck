@@ -48,6 +48,7 @@ src-tauri/src/
 ├── core/                 # Modüllerden bağımsız ortak yapı taşları
 │   ├── appearance.rs     # görünüm tercihleri (appearance.json) + pencereleri boyalı kurma
 │   ├── title.rs          # başlık normalizasyonu + arama sonucu puanlama
+│   ├── markup.rs         # uzak BBCode/HTML → düz metin satırları
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
 │   ├── secrets.rs        # Windows Credential Manager (keyring) — SecretKey enum'u, değer Rust'tan çıkmaz
@@ -105,9 +106,9 @@ src-tauri/src/
 - **Olaylar ve eşzamanlılık:** `GameExited` → ayarlı gecikme (varsayılan 15 sn) → oyun yeniden başlamadıysa arka planda yedek. Oyun başına iş kilidi (yedek/geri yükleme aynı anda olmaz; çakışan otomatik yedek "değişiklik yok" ile kapanır). Sonuç `DomainEvent::SaveSynced` / `SaveSyncFailed`; UI'a `vanta://cloud-sync` (`SyncProgress`) ve `vanta://cloud-changed`.
 
 ### 3.5.1 Steam Yama Notları (`library::news`, Adım 3.2)
-- **Veri:** migration 4 — `game_news_cache` (`game_id` FK `ON DELETE CASCADE`, çözüldüğü normalize başlık, `steam_app_id` — NULL = akış yok, düz metin öğeler JSON, `fetched_at`). TTL 6 saat; yeniden adlandırma yeniden çözer; "Yenile" zorlar; ağ yoksa önbellek `stale` olarak döner.
+- **Veri:** migration 4 — `game_news_cache` (`game_id` FK `ON DELETE CASCADE`, çözüldüğü normalize başlık, `steam_app_id` — NULL = akış yok, yapısal blok öğeleri JSON, `fetched_at`). TTL 6 saat; yeniden adlandırma yeniden çözer; "Yenile" zorlar; ağ yoksa önbellek `stale` olarak döner.
 - **App ID:** önbellek → `cache/ludusavi-index.json` içindeki `steamId` → Steam mağaza araması (aynı ad ya da ad + sürüm sözcükleri; devam oyunu, yan oyun, soundtrack, demo değil). API anahtarı gerekmez. `library` o dosyayı yalnızca **okur**; `cloud_save` yazar — `games` tablosundaki istisna gibi, ortak olan biçimdir, kod değil (index biçimi 2).
-- **Güvenlik:** gövdeler Rust'ta BBCode/HTML'den düz satırlara çevrilir; frontend işaretleme almaz. `open_patch_note` URL değil kimlik alır, Rust önbellekteki `https` bağlantısını açar. Haberler `maxlength` olmadan istenir (Steam kısaltırken satır yapısını da siliyor); uzunluk Rust'ta sınırlanır (60 satır, satır başına 1000 karakter, yanıt ≤2 MB). Ağ seam'i `NewsSource` (`SteamWeb` / test fake'i).
+- **Güvenlik:** gövdeler Rust'ta BBCode/HTML'den yapısal bloklara çevrilir (`patch_blocks`: başlık, paragraf, madde listesi, görsel, YouTube, bağlantı; metin temizliği `core/markup`); frontend işaretleme almaz, `dangerouslySetInnerHTML` yok. Görsel adresi yalnızca `https` ve 5 Steam/YouTube görsel host'undan (tam eşleşme; CSP `img-src` ile aynı liste). Eski satır biçimindeki önbellek kayıtları okunamaz sayılıp yeniden çekilir. `open_patch_note` / `open_patch_link` URL değil kimlik (ve blok sırası) alır, Rust önbellekteki `https` bağlantısını açar. Haberler `maxlength` olmadan istenir (Steam kısaltırken satır yapısını da siliyor); uzunluk Rust'ta sınırlanır (60 satır, satır başına 1000 karakter, yanıt ≤2 MB). Ağ seam'i `NewsSource` (`SteamWeb` / test fake'i).
 
 ### 3.6 Frontend Modülerliği
 ```
@@ -188,6 +189,7 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 - **Google OAuth** client id/secret ve access/refresh token Credential Manager'da (`google-oauth-*`); log'a yazılmaz, IPC'den geçmez. Ağ istekleri Rust'tan çıktığı için CSP `connect-src` değişmedi.
 - `open_data_dir` opener'ın `open_path`'ini yalnızca uygulama veri klasörü için kullanır; webview'dan yol almaz.
 - CSP `tauri.conf.json` içindedir; yeni bir dış kaynak (ör. görsel CDN) eklemek bilinçli bir CSP değişikliğidir. Uzak görseller tercihen Rust tarafında indirilip yerel önbellekten (`asset:`) sunulur.
+- CSP `img-src`'teki Steam/YouTube görsel host'ları yalnızca yama notu önizlemeleri içindir; `script-src` / `connect-src` değişmedi.
 - **Asset protokolü** yalnızca `$APPDATA/covers/**` kapsamındadır; webview başka hiçbir yerel dosyayı okuyamaz.
 - **SteamGridDB API anahtarı** Credential Manager'da (`dev.vantadeck.app` / `steamgriddb-api-key`); kaydetmeden önce SteamGridDB'ye karşı doğrulanır. Frontend yalnızca "kayıtlı mı" bilgisini alır.
 - Kullanıcının seçtiği yollar (klasör, exe, görsel) Rust'ta yeniden doğrulanır: mutlak yol, var olan dosya, `.exe` uzantısı; görseller çözülerek doğrulanır ve boyut sınırlıdır.
@@ -221,4 +223,5 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-13 | Widget'a `cloud_backup_all` izni | Günlük kullanımda tek tık yedek; komut argümansızdır ve yalnızca yapılandırılmış kayıtları yükler |
 | 2026-12-13 | Yüklü olmayan oyun kayıtları aynı snapshot hattını `sa-` kimliğiyle kullanır | İkinci bir yedek/geri yükleme yolu yazmamak; güvenlik kontrolleri tek yerde kalır |
 | 2026-12-13 | Yama notları `library` içinde, yalnızca Steam'in anahtarsız uçları | Genel RSS okuyucu Faz 2'de; oyun detayı için ayrı bir modül ve olay trafiği gereksiz |
+| 2026-12-13 | Yama notu görselleri Steam/YouTube görsel host'larından doğrudan yüklenir (CSP `img-src`) | Kart başına 1–2 küçük, `lazy` önizleme; indirme/önbellek hattı kurmaya değmez. Host listesi Rust'ta ve CSP'de aynı |
 | 2026-12-13 | Feature'lar arası bölüm paylaşımı yalnızca `features/<x>/index.ts` üzerinden | Oyun detayı/Ayarlar/Genel bakış Cloud Save bölümlerini gösterir; iç dosyalar özel kalır |

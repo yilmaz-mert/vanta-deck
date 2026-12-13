@@ -46,12 +46,21 @@ export interface CoreStatus {
   globalShortcut: GlobalShortcutStatus;
 }
 
-/** `modules::library::news::PatchNote`. Plain text only, never markup. */
+/** `modules::library::patch_blocks::PatchBlock`. Plain text and vetted URLs, never markup. */
+export type PatchBlock =
+  | { type: "heading"; text: string }
+  | { type: "paragraph"; text: string }
+  | { type: "bulletList"; items: string[] }
+  | { type: "image"; url: string }
+  | { type: "youtube"; videoId: string; thumbnailUrl: string; watchUrl: string }
+  | { type: "link"; text: string; url: string };
+
+/** `modules::library::news::PatchNote`. */
 export interface PatchNote {
   id: string;
   title: string;
   publishedAt: number;
-  lines: string[];
+  blocks: PatchBlock[];
   url: string | null;
 }
 
@@ -394,6 +403,7 @@ interface Commands {
   fetch_missing_artwork: { args: NoArgs; result: ArtworkBatchReport };
   get_game_patch_notes: { args: { gameId: string; forceRefresh: boolean }; result: PatchNotes };
   open_patch_note: { args: { gameId: string; itemId: string }; result: null };
+  open_patch_link: { args: { gameId: string; itemId: string; blockIndex: number }; result: null };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
@@ -500,6 +510,9 @@ export const ipc = {
     patchNotes: (gameId: string, forceRefresh: boolean) => call("get_game_patch_notes", { gameId, forceRefresh }),
     /** Opens a cached item's page; Rust picks the URL. */
     openPatchNote: (gameId: string, itemId: string) => call("open_patch_note", { gameId, itemId }),
+    /** Opens the video or link at `blockIndex` of an item. */
+    openPatchLink: (gameId: string, itemId: string, blockIndex: number) =>
+      call("open_patch_link", { gameId, itemId, blockIndex }),
   },
 
   artwork: {

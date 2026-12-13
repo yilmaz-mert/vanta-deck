@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { ProgressBar, SaveStateLabel } from "./parts";
+import { CELL, ProgressBar, ROW_GRID, SaveStateLabel } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Save folders of games that are not in the library: find, back up, restore. */
@@ -67,8 +67,8 @@ function ArchiveRow({
 
   return (
     <li className="rounded-xl px-2 py-2.5 hover:bg-elevated">
-      <div className="flex items-center gap-4">
-        <div className="min-w-0 flex-1">
+      <div className={ROW_GRID}>
+        <div className={CELL.name}>
           <p className="truncate text-[13px] font-medium text-foreground">{archive.title}</p>
           <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={folder}>
             {archive.localFiles > 0 ? (
@@ -82,7 +82,7 @@ function ArchiveRow({
             {folder ? <span className="numeric text-faint">, {folder}</span> : null}
           </p>
         </div>
-        <div className="hidden w-[168px] shrink-0 flex-col gap-1.5 @3xl:flex">
+        <div className={CELL.status}>
           <SaveStateLabel state={archive.state} job={job} />
           {active ? <ProgressBar value={job?.progress ?? null} /> : null}
           {!active && archive.lastError ? (
@@ -91,15 +91,19 @@ function ArchiveRow({
             </span>
           ) : null}
         </div>
-        {archive.snapshotCount > 0 ? (
-          <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            <History />
-            <span className="numeric">{archive.snapshotCount}</span> sürüm
-            <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
-          </Button>
-        ) : null}
+        {/* Kept when empty: it holds the column. */}
+        <div className={CELL.versions}>
+          {archive.snapshotCount > 0 ? (
+            <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+              <History />
+              <span className="numeric">{archive.snapshotCount}</span> sürüm
+              <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
+            </Button>
+          ) : null}
+        </div>
         <Button
           size="sm"
+          className={CELL.action}
           disabled={!connected || active || archive.localFiles === 0}
           title={connected ? undefined : "Yedeklemek için Google Drive'ı bağla"}
           aria-label={`${archive.title} yedekle`}

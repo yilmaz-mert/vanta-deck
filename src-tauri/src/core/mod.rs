@@ -7,6 +7,7 @@ pub mod clock;
 pub mod db;
 pub mod error;
 pub mod event_bus;
+pub mod markup;
 pub mod secrets;
 pub mod shell;
 pub mod title;

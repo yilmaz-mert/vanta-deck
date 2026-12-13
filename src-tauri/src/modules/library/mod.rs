@@ -16,6 +16,7 @@ pub mod commands;
 mod launcher;
 mod model;
 mod news;
+mod patch_blocks;
 mod repo;
 mod scanner;
 mod service;

@@ -5,6 +5,19 @@ import type { SaveState, SyncProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 /**
+ * One column template for every backup list, so status, versions and buttons
+ * line up row to row. Narrow: the status drops under the name.
+ */
+export const ROW_GRID =
+  "grid grid-cols-[minmax(0,1fr)_128px_104px] items-center gap-x-4 gap-y-1.5 @2xl:grid-cols-[minmax(0,1fr)_136px_128px_104px]";
+export const CELL = {
+  name: "col-start-1 row-start-1 min-w-0",
+  status: "col-start-1 row-start-2 flex min-w-0 flex-col gap-1.5 @2xl:col-start-2 @2xl:row-start-1",
+  versions: "col-start-2 row-start-1 flex min-w-0 flex-col items-start gap-1.5 @2xl:col-start-3",
+  action: "col-start-3 row-start-1 justify-self-end @2xl:col-start-4",
+} as const;
+
+/**
  * The rotation made visible: one slot per kept version, filled for each
  * snapshot on Drive. Newest on the left.
  */

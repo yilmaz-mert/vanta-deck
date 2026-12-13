@@ -1,9 +1,9 @@
-import { ChevronDown, ExternalLink, Newspaper, RefreshCw } from "lucide-react";
+import { ChevronDown, ExternalLink, Newspaper, Play, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attempt, formatDate } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { errorMessage, ipc, type PatchNote, type PatchNotes } from "@/lib/tauri";
+import { errorMessage, ipc, type PatchBlock, type PatchNote, type PatchNotes } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 /** Lines shown before an entry is expanded. */
@@ -91,26 +91,78 @@ export function PatchNotesSection({ gameId, title }: { gameId: string; title: st
   );
 }
 
+type TextBlock = Exclude<PatchBlock, { type: "image" | "youtube" }>;
+
+function isText(block: PatchBlock): block is TextBlock {
+  return block.type !== "image" && block.type !== "youtube";
+}
+
+function kindOf(title: string): "Yama" | "Güncelleme" | "Duyuru" {
+  if (/patch|hot-?fix|yama/i.test(title)) return "Yama";
+  if (/update|güncelleme|version|\bv?\d+\.\d+/i.test(title)) return "Güncelleme";
+  return "Duyuru";
+}
+
+/** The first `PREVIEW_LINES` lines of a note; a bullet counts as a line. */
+function preview(blocks: ReadonlyArray<{ block: TextBlock; index: number }>) {
+  const shown: { block: TextBlock; index: number }[] = [];
+  let room = PREVIEW_LINES;
+  for (const { block, index } of blocks) {
+    if (room <= 0) break;
+    if (block.type === "bulletList") {
+      shown.push({ block: { ...block, items: block.items.slice(0, room) }, index });
+      room -= block.items.length;
+    } else {
+      shown.push({ block, index });
+      room -= 1;
+    }
+  }
+  return shown;
+}
+
 function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
   const [open, setOpen] = useState(false);
-  const expandable = note.lines.length > PREVIEW_LINES || note.lines.some((l) => l.length > 160);
-  const lines = open ? note.lines : note.lines.slice(0, PREVIEW_LINES);
+  // The index is what Rust is asked to open, so it is kept through filtering.
+  const indexed = note.blocks.map((block, index) => ({ block, index }));
+  const text = indexed.filter((b): b is { block: TextBlock; index: number } => isText(b.block));
+  const video = indexed.find((b) => b.block.type === "youtube");
+  // Two pictures a card at most, the video's thumbnail being one of them.
+  const images = [...new Set(note.blocks.flatMap((b) => (b.type === "image" ? [b.url] : [])))].slice(0, video ? 1 : 2);
+  const lineCount = text.reduce((n, { block }) => n + (block.type === "bulletList" ? block.items.length : 1), 0);
+  const long = text.some(({ block }) => (block.type === "paragraph" ? block.text.length > 160 : false));
+  const expandable = lineCount > PREVIEW_LINES || long;
+  const openLink = (index: number) =>
+    void attempt("Sayfa açılamadı", () => ipc.library.openPatchLink(gameId, note.id, index));
 
   return (
     <li className="rounded-xl border border-hairline bg-canvas px-4 py-3">
-      <h3 className="text-[14px] leading-snug font-medium text-pretty text-foreground select-text">{note.title}</h3>
-      <p className="mt-1 text-[12px] text-faint">
-        {formatRelative(note.publishedAt)}, <span className="numeric">{formatDate(note.publishedAt)}</span>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-faint">
+        <span className="rounded-md bg-brand/12 px-1.5 py-0.5 font-medium text-brand">{kindOf(note.title)}</span>
+        <span>
+          {formatRelative(note.publishedAt)}, <span className="numeric">{formatDate(note.publishedAt)}</span>
+        </span>
       </p>
-      {lines.length > 0 ? (
-        <div className="mt-2 max-w-[80ch] space-y-1 text-[13px] leading-relaxed text-muted-foreground select-text">
-          {lines.map((line, i) => (
-            <p key={i} className={cn("break-words", !open && expandable && "line-clamp-2")}>
-              {line}
-            </p>
+      <h3 className="mt-1.5 text-[14px] leading-snug font-medium text-pretty text-foreground select-text">{note.title}</h3>
+
+      {images.length > 0 || video ? (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {images.map((url) => (
+            <PreviewImage key={url} url={url} />
+          ))}
+          {video?.block.type === "youtube" ? (
+            <VideoCard thumbnailUrl={video.block.thumbnailUrl} title={note.title} onOpen={() => openLink(video.index)} />
+          ) : null}
+        </div>
+      ) : null}
+
+      {text.length > 0 ? (
+        <div className="mt-2 max-w-[80ch] space-y-1.5 text-[13px] leading-relaxed text-muted-foreground select-text">
+          {(open ? text : preview(text)).map(({ block, index }) => (
+            <Block key={index} block={block} clamp={!open && expandable} onOpen={() => openLink(index)} />
           ))}
         </div>
       ) : null}
+
       <div className="mt-2 -ml-2.5 flex flex-wrap gap-1">
         {expandable ? (
           <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -130,5 +182,80 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
         ) : null}
       </div>
     </li>
+  );
+}
+
+function Block({ block, clamp, onOpen }: { block: TextBlock; clamp: boolean; onOpen: () => void }) {
+  switch (block.type) {
+    case "heading":
+      return <h4 className="pt-1 text-[13px] font-semibold text-foreground first:pt-0">{block.text}</h4>;
+    case "paragraph":
+      return <p className={cn("break-words", clamp && "line-clamp-2")}>{block.text}</p>;
+    case "bulletList":
+      return (
+        <ul className="list-disc space-y-1 pl-4 marker:text-brand">
+          {block.items.map((item, i) => (
+            <li key={i} className="break-words">
+              <span className={cn(clamp && "line-clamp-2")}>{item}</span>
+            </li>
+          ))}
+        </ul>
+      );
+    case "link":
+      return (
+        <p>
+          <button
+            type="button"
+            onClick={onOpen}
+            title={block.url}
+            className="inline-flex max-w-full items-center gap-1.5 rounded text-left text-brand underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="truncate">{block.text}</span>
+            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+          </button>
+        </p>
+      );
+  }
+}
+
+/** A picture that cannot be loaded disappears without a trace. */
+function PreviewImage({ url }: { url: string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return null;
+  return (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setBroken(true)}
+      className="aspect-video w-52 rounded-lg border border-hairline bg-elevated object-cover"
+    />
+  );
+}
+
+function VideoCard({ thumbnailUrl, title, onOpen }: { thumbnailUrl: string; title: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`${title}: videoyu tarayıcıda oynat`}
+      title="YouTube'da oynat"
+      className="group relative aspect-video w-52 overflow-hidden rounded-lg border border-hairline bg-elevated outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <img
+        src={thumbnailUrl}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={(e) => e.currentTarget.classList.add("invisible")}
+        className="size-full object-cover"
+      />
+      <span className="absolute inset-0 grid place-items-center bg-black/30 transition-colors group-hover:bg-black/45">
+        <span className="grid size-10 place-items-center rounded-full bg-black/70 text-white">
+          <Play className="size-4 fill-current" aria-hidden />
+        </span>
+      </span>
+    </button>
   );
 }

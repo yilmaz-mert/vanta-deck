@@ -8,26 +8,24 @@
 //! - [`NewsSource`] is the network seam: [`SteamWeb`] in the app, a fake in
 //!   tests.
 //!
-//! Item bodies leave this module as plain text lines ([`clean_body`]): the
-//! frontend never receives markup.
+//! Item bodies leave this module as structural blocks of plain text
+//! ([`patch_blocks`](super::patch_blocks)): the frontend never receives markup.
 
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::time::Duration;
 
-use regex::Regex;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
+use super::patch_blocks::{self, PatchBlock};
 use super::repo::{self, NewsCache};
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::markup::decode_entities;
 use crate::core::title::{match_score, normalize_title};
 
 /// A cached answer (including "no feed") is reused for this long.
 const TTL_SECS: i64 = 6 * 3600;
-const MAX_LINES: usize = 60;
-const MAX_LINE_CHARS: usize = 1_000;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,8 +34,7 @@ pub struct PatchNote {
     pub id: String,
     pub title: String,
     pub published_at: i64,
-    /// Plain text, one entry per line.
-    pub lines: Vec<String>,
+    pub blocks: Vec<PatchBlock>,
     /// Always `https://`.
     pub url: Option<String>,
 }
@@ -147,12 +144,22 @@ pub async fn patch_notes(
     Ok(answer(cache, false))
 }
 
-/// The `https` link of a cached item; the webview never supplies a URL.
-pub async fn link_of(db: &Db, game_id: String, item_id: &str) -> AppResult<String> {
+/// The `https` link of a cached item — its own page, or with `block` the video
+/// or link at that index. The webview never supplies a URL.
+pub async fn link_of(db: &Db, game_id: String, item_id: &str, block: Option<usize>) -> AppResult<String> {
     db.run(move |c| repo::news_cache(c, &game_id))
         .await?
         .and_then(|cache| cache.items.into_iter().find(|i| i.id == item_id))
-        .and_then(|item| item.url.as_deref().and_then(https_url))
+        .and_then(|item| match block {
+            None => item.url,
+            Some(index) => match item.blocks.into_iter().nth(index) {
+                Some(PatchBlock::YouTube { watch_url, .. }) => Some(watch_url),
+                Some(PatchBlock::Link { url, .. }) => Some(url),
+                _ => None,
+            },
+        })
+        .as_deref()
+        .and_then(https_url)
         .ok_or_else(|| AppError::NotFound("Yama notu bağlantısı".into()))
 }
 
@@ -223,7 +230,7 @@ fn pick_store_app(title: &str, apps: Vec<StoreApp>) -> Option<u32> {
     exact.or_else(edition).map(|a| a.id)
 }
 
-fn https_url(raw: &str) -> Option<String> {
+pub(super) fn https_url(raw: &str) -> Option<String> {
     Url::parse(raw.trim()).ok().filter(|u| u.scheme() == "https" && u.host_str().is_some()).map(String::from)
 }
 
@@ -233,111 +240,13 @@ fn to_notes(raw: Vec<RawNews>) -> Vec<PatchNote> {
         .map(|n| PatchNote {
             url: https_url(&n.url),
             title: decode_entities(n.title.trim()),
-            lines: clean_body(&n.contents),
+            blocks: patch_blocks::parse(&n.contents),
             id: n.gid,
             published_at: n.date,
         })
         .collect();
     notes.sort_by_key(|n| std::cmp::Reverse(n.published_at));
     notes
-}
-
-// ── BBCode / HTML → plain text ───────────────────────────────────────────
-
-type Pattern = LazyLock<Option<Regex>>;
-
-/// Elements dropped together with their content.
-static EMBEDS: Pattern = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?is)<script\b.*?(?:</script>|$)|<style\b.*?(?:</style>|$)",
-        r"|\[img\b[^\]]*\][^\[]*(?:\[/img\])?|\[previewyoutube\b[^\]]*\][^\[]*(?:\[/previewyoutube\])?",
-        r"|\[video\b[^\]]*\][^\[]*(?:\[/video\])?|\{STEAM_CLAN[A-Z_]*IMAGE\}\S*",
-    ))
-    .ok()
-});
-static BULLETS: Pattern = LazyLock::new(|| Regex::new(r"(?i)\[\*\]|<li\b[^>]*>").ok());
-static BREAKS: Pattern = LazyLock::new(|| {
-    Regex::new(r"(?i)\[/?(?:p|h[1-6]|list|olist|tr|quote|code)\b[^\]]*\]|<(?:br|/p|/div|/li|/h[1-6]|/tr|/ul|/ol)\b[^>]*>")
-        .ok()
-});
-/// Remaining known tags; other bracketed text (`[PS5]`) stays.
-static TAGS: Pattern = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)\[/?(?:\*|b|i|u|s|strike|url|table|th|td|spoiler|noparse|hr|dynamiclink|carousel|expand|color|size|center)",
-        r"(?:[= ][^\]\n]*)?\]|<[!/]?[a-z][^<>]*>",
-    ))
-    .ok()
-});
-/// A tag cut in half by Steam's length limit.
-static CUT_TAG: Pattern = LazyLock::new(|| Regex::new(r"(?i)(?:\[/?[a-z*][^\]\n]*|<[!/]?[a-z][^<>\n]*)$").ok());
-
-fn replace(pattern: &Pattern, text: String, with: &str) -> String {
-    match pattern.as_ref() {
-        Some(re) => re.replace_all(&text, with).into_owned(),
-        None => text,
-    }
-}
-
-static NUMERIC_ENTITY: Pattern = LazyLock::new(|| Regex::new(r"&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});").ok());
-
-fn decode_entities(text: &str) -> String {
-    let text = match NUMERIC_ENTITY.as_ref() {
-        Some(re) => re.replace_all(text, |found: &regex::Captures<'_>| {
-            let code = &found[1];
-            let value = match code.strip_prefix('x') {
-                Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                None => code.parse().ok(),
-            };
-            value.and_then(char::from_u32).map_or_else(|| found[0].to_owned(), String::from)
-        }),
-        None => text.into(),
-    };
-    text.replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-}
-
-fn capped(line: String) -> String {
-    if line.chars().count() <= MAX_LINE_CHARS {
-        return line;
-    }
-    let mut short: String = line.chars().take(MAX_LINE_CHARS).collect();
-    short.push('…');
-    short
-}
-
-/// Steam news markup as readable lines. The result is text, never markup to
-/// be rendered.
-pub fn clean_body(raw: &str) -> Vec<String> {
-    // `\[` is Steam's literal bracket; park it where no tag pattern sees it.
-    let mut text = raw.replace("\\[", "\u{1}");
-    text = replace(&EMBEDS, text, " ");
-    text = replace(&BULLETS, text, "\n• ");
-    text = replace(&BREAKS, text, "\n");
-    text = replace(&TAGS, text, "");
-    text = replace(&CUT_TAG, text, "…");
-    let text = decode_entities(&text).replace('\u{1}', "[");
-
-    let mut lines = Vec::new();
-    let mut bullet = false;
-    for line in text.lines() {
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        if line == "•" {
-            bullet = true;
-        } else if !line.is_empty() {
-            let line = if std::mem::take(&mut bullet) && !line.starts_with('•') { format!("• {line}") } else { line };
-            if lines.len() == MAX_LINES {
-                lines.push("…".to_owned());
-                break;
-            }
-            lines.push(capped(line));
-        }
-    }
-    lines
 }
 
 // ── Steam's public endpoints ─────────────────────────────────────────────
@@ -425,45 +334,6 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-
-    #[test]
-    fn bbcode_and_html_become_plain_lines() {
-        let raw = "[h1]Patch 7[/h1][img]{STEAM_CLAN_IMAGE}/1/a.png[/img]\n[p]Hello [b]world[/b] &amp; friends[/p]\
-                   [list][*]Fixed [url=https://x.test/a]a crash[/url][*] Faster loads[/list]<br><p>Bye</p>";
-        assert_eq!(clean_body(raw), ["Patch 7", "Hello world & friends", "• Fixed a crash", "• Faster loads", "Bye"]);
-    }
-
-    #[test]
-    fn steams_current_markup_keeps_its_structure() {
-        let raw = r#"[p][img src="{STEAM_CLAN_IMAGE}/1/a.jpg"][/img]
-[/p][h2]🔧 [b]Fixes[/b][/h2][list][*][p]Fixed a crash.[/p][/*][/list][p][url="https://x.test/k" style="pill"]Known Issues[/url][/p]"#;
-        assert_eq!(clean_body(raw), ["🔧 Fixes", "• Fixed a crash.", "Known Issues"]);
-    }
-
-    #[test]
-    fn long_notes_are_cut_and_say_so() {
-        let lines = clean_body(&"line\n".repeat(MAX_LINES + 5));
-        assert_eq!((lines.len(), lines.last().map(String::as_str)), (MAX_LINES + 1, Some("…")));
-        assert!(clean_body(&"a".repeat(MAX_LINE_CHARS + 1))[0].ends_with('…'));
-    }
-
-    #[test]
-    fn scripts_are_dropped_and_cut_tags_trimmed() {
-        assert_eq!(clean_body("A<script>alert(1)</script> <img src=x onerror=alert(2)>B"), ["A B"]);
-        assert_eq!(clean_body("Read more [url=https://steamcommunity.com/games/1"), ["Read more …"]);
-        assert_eq!(clean_body("See <a href=\"https://x"), ["See …"]);
-    }
-
-    #[test]
-    fn literal_angle_brackets_and_numeric_entities_are_text() {
-        assert_eq!(clean_body("when HP <half it heals\nnext line"), ["when HP <half it heals", "next line"]);
-        assert_eq!(clean_body("Doc&#8217;s gadget &#x2014; new"), ["Doc’s gadget — new"]);
-    }
-
-    #[test]
-    fn bracketed_words_that_are_not_tags_survive() {
-        assert_eq!(clean_body(r"\[ GAMEPLAY ] [PS5] 2 < 3"), ["[ GAMEPLAY ] [PS5] 2 < 3"]);
-    }
 
     #[test]
     fn only_https_links_survive() {
@@ -572,8 +442,10 @@ mod tests {
 
         let offline = ask(&db, &FakeSteam::new(false), "Hades", false, 300 + TTL_SECS).await?;
         assert_eq!((offline.items.len(), offline.stale, offline.fetched_at), (1, true, Some(300)));
-        assert_eq!(link_of(&db, "g".into(), "1").await?, "https://store.steampowered.com/news/1");
-        assert!(link_of(&db, "g".into(), "2").await.is_err());
+        assert_eq!(link_of(&db, "g".into(), "1", None).await?, "https://store.steampowered.com/news/1");
+        assert!(link_of(&db, "g".into(), "2", None).await.is_err());
+        // Block 0 of the fake item is a paragraph: nothing to open.
+        assert!(link_of(&db, "g".into(), "1", Some(0)).await.is_err());
         Ok(())
     }
 
@@ -586,6 +458,24 @@ mod tests {
         ask(&db, &steam, "League of Legends", false, 200).await?;
         assert_eq!(steam.calls(), ["search"]);
         assert_eq!(ask(&db, &steam, "Hades", false, 200).await?.app_id, Some(42));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_cache_row_from_before_blocks_is_fetched_again() -> AppResult<()> {
+        let db = library()?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO game_news_cache (game_id, title_key, steam_app_id, items_json, fetched_at)
+                 VALUES ('g', 'hades', 42, '[{\"id\":\"1\",\"title\":\"t\",\"publishedAt\":1,\"lines\":[],\"url\":null}]', 100)",
+                [],
+            )?;
+            Ok(())
+        })?;
+        let steam = FakeSteam::new(true);
+        let notes = ask(&db, &steam, "Hades", false, 101).await?;
+        assert_eq!(notes.items[0].title, "Patch");
+        assert!(!steam.calls().is_empty());
         Ok(())
     }
 

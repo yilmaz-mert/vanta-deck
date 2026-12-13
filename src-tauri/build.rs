@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "fetch_missing_artwork",
     "get_game_patch_notes",
     "open_patch_note",
+    "open_patch_link",
     // cloud save
     "cloud_status",
     "cloud_connect",

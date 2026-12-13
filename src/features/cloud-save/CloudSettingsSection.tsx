@@ -28,7 +28,14 @@ export function CloudSettingsSection() {
   const [refreshing, setRefreshing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
-  if (!status) return null;
+  if (!status) {
+    return (
+      <Panel>
+        <PanelHeader icon={CloudUpload} title="Cloud Save" />
+        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Bulut yedekleme ayarları henüz okunamadı.</p>
+      </Panel>
+    );
+  }
   const { settings, manifest } = status;
 
   const update = async (patch: Partial<CloudSettings>) => {

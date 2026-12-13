@@ -1,14 +1,34 @@
-import { motion } from "framer-motion";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
 import { cn } from "@/lib/utils";
 
+/** Longer than the width transition below. */
+const SETTLE_MS = 260;
+
+/** `true` once the sidebar has finished collapsing: only then may tooltips exist. */
+function useCollapseSettled(collapsed: boolean): boolean {
+  const [settled, setSettled] = useState(collapsed);
+
+  useEffect(() => {
+    if (!collapsed) {
+      setSettled(false);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [collapsed]);
+
+  return collapsed && settled;
+}
+
 export function Sidebar() {
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const page = useUiStore((s) => s.page);
+  const tooltips = useCollapseSettled(collapsed);
 
   return (
     <aside
@@ -21,18 +41,27 @@ export function Sidebar() {
       <nav aria-label="Ana gezinme" className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
         {NAV_GROUPS.map((group) => (
           <div key={group.phase} role="group" aria-label={`Faz ${group.phase}, ${group.status.toLowerCase()}`}>
-            {collapsed ? (
-              <div aria-hidden className="mx-2.5 mb-2 h-px bg-hairline" />
-            ) : (
-              <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between px-2.5 text-[12px]">
-                <span className="text-faint">Faz {group.phase}</span>
-                {group.status === "Planlı" ? <span className="text-faint/80">Planlı</span> : null}
-              </div>
-            )}
+            {/* One height in both states, so the icons below do not jump. */}
+            <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
+              {collapsed ? (
+                <span className="h-px w-full bg-hairline" />
+              ) : (
+                <>
+                  <span className="text-faint">Faz {group.phase}</span>
+                  {group.status === "Planlı" ? <span className="text-faint/80">Planlı</span> : null}
+                </>
+              )}
+            </div>
             <ul className="flex flex-col gap-0.5">
               {group.items.map((item) => (
                 <li key={item.id}>
-                  <NavButton item={item} active={page === item.id} collapsed={collapsed} planned={group.status === "Planlı"} />
+                  <NavButton
+                    item={item}
+                    active={page === item.id}
+                    collapsed={collapsed}
+                    tooltip={tooltips}
+                    planned={group.status === "Planlı"}
+                  />
                 </li>
               ))}
             </ul>
@@ -41,7 +70,7 @@ export function Sidebar() {
       </nav>
 
       <div className="flex flex-col gap-0.5 border-t border-hairline px-2.5 py-3">
-        <NavButton item={SETTINGS_ITEM} active={page === "settings"} collapsed={collapsed} planned={false} />
+        <NavButton item={SETTINGS_ITEM} active={page === "settings"} collapsed={collapsed} tooltip={tooltips} planned={false} />
         <div className={cn("mt-1 flex h-8 items-center", collapsed ? "justify-center" : "justify-between pl-2.5")}>
           {collapsed ? null : <VersionLabel />}
           <button
@@ -64,58 +93,63 @@ function NavButton({
   item,
   active,
   collapsed,
+  tooltip,
   planned,
 }: {
   item: NavItem;
   active: boolean;
   collapsed: boolean;
+  tooltip: boolean;
   planned: boolean;
 }) {
   const navigate = useUiStore((s) => s.navigate);
   const Icon = item.icon;
 
+  // The highlight is static per item: a shared one sliding between buttons is
+  // painted over the labels it passes.
   return (
-    <button
-      type="button"
-      onClick={() => navigate(item.id)}
-      aria-current={active ? "page" : undefined}
-      aria-label={collapsed ? item.label : undefined}
-      className={cn(
-        "group relative flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13px] outline-none",
-        "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-        active
-          ? "text-foreground"
-          : planned
-            ? "text-faint hover:bg-elevated/60 hover:text-muted-foreground"
-            : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
-      )}
-    >
-      {active ? (
-        <motion.span
-          layoutId="sidebar-active"
-          aria-hidden
-          className="absolute inset-0 rounded-lg bg-elevated"
-          transition={{ type: "spring", stiffness: 520, damping: 42, mass: 0.9 }}
-        >
-          <span className="absolute -left-2.5 top-2 bottom-2 w-[2px] rounded-r-full bg-brand" />
-        </motion.span>
-      ) : null}
-      <Icon className="relative size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
-      {collapsed ? (
+    <div className="group relative">
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-2 bottom-2 -left-2.5 w-[2px] rounded-r-full transition-colors duration-150",
+          active ? "bg-brand" : "bg-transparent",
+        )}
+      />
+      <button
+        type="button"
+        onClick={() => navigate(item.id)}
+        aria-current={active ? "page" : undefined}
+        aria-label={collapsed ? item.label : undefined}
+        className={cn(
+          "flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
+          "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+          active
+            ? "bg-elevated text-foreground"
+            : planned
+              ? "text-faint hover:bg-elevated/60 hover:text-muted-foreground"
+              : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
+        )}
+      >
+        <Icon className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
+        {/* Gone as soon as the collapse starts; back once there is room. */}
+        <span className={cn("min-w-0 overflow-hidden", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
+          {item.label}
+        </span>
+      </button>
+      {tooltip ? (
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute left-full z-50 ml-3 whitespace-nowrap rounded-md border border-hairline bg-elevated px-2 py-1",
-            "text-[12px] text-foreground opacity-0 shadow-lg shadow-black/40 transition-opacity duration-100",
-            "group-hover:opacity-100 group-focus-visible:opacity-100",
+            "pointer-events-none absolute top-1/2 left-full z-50 ml-3 -translate-y-1/2 rounded-md border border-hairline bg-elevated px-2 py-1",
+            "text-[12px] whitespace-nowrap text-foreground opacity-0 shadow-lg shadow-black/40 transition-opacity duration-100",
+            "group-hover:opacity-100 group-hover:delay-150 group-has-[:focus-visible]:opacity-100",
           )}
         >
           {item.label}
         </span>
-      ) : (
-        <span className="relative truncate">{item.label}</span>
-      )}
-    </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -123,7 +157,7 @@ function VersionLabel() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const label = snapshot.state === "ready" ? `v${snapshot.info.version}` : snapshot.state === "loading" ? "…" : "önizleme";
   return (
-    <span className="numeric text-[12px] text-faint" title="Uygulama sürümü">
+    <span className="numeric min-w-0 truncate text-[12px] text-faint" title="Uygulama sürümü">
       {label}
     </span>
   );

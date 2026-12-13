@@ -1,7 +1,7 @@
-import { AppWindow, EyeOff, HardDrive, Keyboard, PanelLeft } from "lucide-react";
-import type { ReactNode } from "react";
+import { AppWindow, CloudUpload, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Palette, PanelLeft } from "lucide-react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
-import { useUiStore } from "@/app/ui-store";
+import { type SettingsTab, useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { PathActions } from "@/components/ui/path-actions";
 import { KeyCombo } from "@/components/ui/kbd";
@@ -11,25 +11,100 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
 import { ipc } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
 
+const TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: LucideIcon }> = [
+  { id: "appearance", label: "Görünüm", icon: Palette },
+  { id: "library", label: "Kütüphane", icon: Gamepad2 },
+  { id: "cloud", label: "Cloud Save", icon: CloudUpload },
+  { id: "system", label: "Kısayollar & Sistem", icon: Keyboard },
+];
+
+const STEPS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
+
 export function SettingsPage() {
+  const tab = useUiStore((s) => s.settingsTab);
+  const setTab = useUiStore((s) => s.setSettingsTab);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = STEPS[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const at = TABS.findIndex((t) => t.id === tab);
+    const next = TABS[(at + step + TABS.length) % TABS.length];
+    if (!next) return;
+    setTab(next.id);
+    document.getElementById(`settings-tab-${next.id}`)?.focus();
+  };
+
   return (
-    <>
+    <div className="mx-auto max-w-[1040px]">
       <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, kısayollar ve uygulama verisi." />
-      <div className="mt-7 flex max-w-[780px] flex-col gap-3">
-        <AppearanceSection />
-        <InterfaceSection />
-        <SteamGridDbSection />
-        <ScanRootsSection />
-        <CloudSettingsSection />
-        <ShortcutsSection />
-        <WindowSection />
-        <DataSection />
+      <div className="mt-7 grid items-start gap-x-6 gap-y-4 @3xl:grid-cols-[200px_minmax(0,1fr)]">
+        <div
+          role="tablist"
+          aria-label="Ayar kategorileri"
+          onKeyDown={onKeyDown}
+          className="flex flex-wrap gap-1 @3xl:sticky @3xl:top-0 @3xl:flex-col"
+        >
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              id={`settings-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              aria-controls="settings-panel"
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => setTab(id)}
+              className={cn(
+                "flex h-9 items-center gap-2.5 rounded-lg px-3 text-left text-[13px] whitespace-nowrap outline-none",
+                "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                tab === id ? "bg-elevated text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
+              )}
+            >
+              <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+              {label}
+            </button>
+          ))}
+        </div>
+        <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className="flex min-w-0 flex-col gap-3">
+          <TabContent tab={tab} />
+        </div>
       </div>
-    </>
+    </div>
   );
+}
+
+function TabContent({ tab }: { tab: SettingsTab }) {
+  switch (tab) {
+    case "appearance":
+      return (
+        <>
+          <AppearanceSection />
+          <InterfaceSection />
+        </>
+      );
+    case "library":
+      return (
+        <>
+          <SteamGridDbSection />
+          <ScanRootsSection />
+        </>
+      );
+    case "cloud":
+      return <CloudSettingsSection />;
+    case "system":
+      return (
+        <>
+          <ShortcutsSection />
+          <WindowSection />
+          <DataSection />
+        </>
+      );
+  }
 }
 
 function InterfaceSection() {

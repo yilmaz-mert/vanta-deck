@@ -43,7 +43,7 @@
     "allow-delete-steamgriddb-key",
     "allow-fetch-missing-artwork",
     "allow-get-game-patch-notes",
-    "allow-open-patch-note",
+    "allow-open-patch-note", "allow-open-patch-link",
     "allow-cloud-status",
     "allow-cloud-connect",
     "allow-cloud-cancel-connect",

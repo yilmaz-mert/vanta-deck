@@ -21,9 +21,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
-import { ProgressBar, SaveStateLabel, SnapshotSlots } from "./parts";
+import { CELL, ProgressBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 export function CloudSavePage() {
@@ -102,7 +103,7 @@ function HeaderActions() {
 
 function AccountStrip() {
   const status = useCloud((s) => s.status);
-  const navigate = useUiStore((s) => s.navigate);
+  const openSettings = useUiStore((s) => s.openSettings);
   if (!status) return null;
   const { settings } = status;
   return (
@@ -128,7 +129,7 @@ function AccountStrip() {
       <Fact term="Saklanan sürüm">
         <span className="numeric">{settings.keepCount}</span> oyun başına
       </Fact>
-      <Button variant="ghost" size="sm" className="ml-auto" onClick={() => navigate("settings")}>
+      <Button variant="ghost" size="sm" className="ml-auto" onClick={() => openSettings("cloud")}>
         <Settings2 />
         Ayarlar
       </Button>
@@ -201,6 +202,8 @@ function GamesPanel() {
   );
 }
 
+const MAX_SLOTS = 12;
+
 function GameRow({ game }: { game: CloudGame }) {
   const cover = useLibrary((s) => s.games.find((g) => g.id === game.gameId));
   const job = useCloud((s) => s.jobs[game.gameId]);
@@ -210,11 +213,11 @@ function GameRow({ game }: { game: CloudGame }) {
   const canBackup = !active && game.state !== "noFiles";
 
   return (
-    <li className="group flex items-center gap-4 rounded-xl px-2 py-2.5 hover:bg-elevated">
+    <li className={cn(ROW_GRID, "rounded-xl px-2 py-2.5 hover:bg-elevated")}>
       <button
         type="button"
         onClick={() => openGame(game.gameId)}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(CELL.name, "flex items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring")}
       >
         {cover ? <GameCover game={cover} className="w-9 shrink-0 rounded-md border border-hairline" /> : null}
         <span className="min-w-0">
@@ -230,7 +233,7 @@ function GameRow({ game }: { game: CloudGame }) {
           </span>
         </span>
       </button>
-      <div className="hidden w-[168px] shrink-0 flex-col gap-1.5 @3xl:flex">
+      <div className={CELL.status}>
         <SaveStateLabel state={game.state} job={job} />
         {active ? <ProgressBar value={job?.progress ?? null} /> : null}
         {!active && game.lastError ? (
@@ -239,12 +242,20 @@ function GameRow({ game }: { game: CloudGame }) {
           </span>
         ) : null}
       </div>
-      <div className="hidden w-[132px] shrink-0 flex-col gap-1.5 @4xl:flex">
-        <SnapshotSlots count={game.snapshotCount} keep={keep} />
+      <div className={CELL.versions}>
+        {/* Past a dozen the slots no longer fit the column. */}
+        {keep <= MAX_SLOTS ? (
+          <SnapshotSlots count={game.snapshotCount} keep={keep} />
+        ) : (
+          <span className="numeric text-[12px] text-muted-foreground">
+            {Math.min(game.snapshotCount, keep)} / {keep} sürüm
+          </span>
+        )}
         <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : "Yedek yok"}</span>
       </div>
       <Button
         size="sm"
+        className={CELL.action}
         disabled={!canBackup}
         aria-label={`${game.title} yedekle`}
         onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}

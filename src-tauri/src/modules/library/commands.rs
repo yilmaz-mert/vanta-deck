@@ -142,5 +142,15 @@ pub async fn get_game_patch_notes(
 
 #[tauri::command]
 pub async fn open_patch_note(library: State<'_, Library>, game_id: String, item_id: String) -> AppResult<()> {
-    library.open_patch_note(game_id, item_id).await
+    library.open_patch_note(game_id, item_id, None).await
+}
+
+#[tauri::command]
+pub async fn open_patch_link(
+    library: State<'_, Library>,
+    game_id: String,
+    item_id: String,
+    block_index: usize,
+) -> AppResult<()> {
+    library.open_patch_note(game_id, item_id, Some(block_index)).await
 }

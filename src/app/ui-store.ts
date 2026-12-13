@@ -9,6 +9,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { PageId } from "./navigation";
 
+export type SettingsTab = "appearance" | "library" | "cloud" | "system";
+
 interface Prefs {
   sidebarStartsCollapsed: boolean;
 }
@@ -19,11 +21,16 @@ interface UiState {
   detailGameId: string | null;
   sidebarCollapsed: boolean;
   paletteOpen: boolean;
+  /** Not persisted: Settings reopens on the tab last used this session. */
+  settingsTab: SettingsTab;
   prefs: Prefs;
   navigate: (page: PageId) => void;
   /** Opens a game's detail view in the library. */
   openGame: (id: string) => void;
   closeGame: () => void;
+  /** Goes to Settings on the given tab. */
+  openSettings: (tab: SettingsTab) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
   toggleSidebar: () => void;
   setPaletteOpen: (open: boolean) => void;
   togglePalette: () => void;
@@ -51,10 +58,13 @@ export const useUiStore = create<UiState>()(
       detailGameId: null,
       sidebarCollapsed: DEFAULT_PREFS.sidebarStartsCollapsed,
       paletteOpen: false,
+      settingsTab: "appearance",
       prefs: DEFAULT_PREFS,
       navigate: (page) => set({ page, detailGameId: null }),
       openGame: (id) => set({ page: "library", detailGameId: id }),
       closeGame: () => set({ detailGameId: null }),
+      openSettings: (settingsTab) => set({ page: "settings", detailGameId: null, settingsTab }),
+      setSettingsTab: (settingsTab) => set({ settingsTab }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),

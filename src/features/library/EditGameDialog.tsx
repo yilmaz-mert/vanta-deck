@@ -143,7 +143,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
 
 function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (kind: ArtworkKind) => void }) {
   const sgdbConfigured = useLibrary((s) => s.sgdbConfigured);
-  const navigate = useUiStore((s) => s.navigate);
+  const openSettings = useUiStore((s) => s.openSettings);
 
   const run = async (title: string, action: () => Promise<Game>) => {
     setBusy(true);
@@ -162,7 +162,7 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
         {sgdbConfigured === false ? (
           <p className="mb-4 rounded-lg border border-hairline bg-canvas px-3.5 py-2.5 text-[12px] leading-relaxed text-muted-foreground">
             SteamGridDB'den seçmek için{" "}
-            <button type="button" className="text-foreground underline underline-offset-2 hover:text-brand" onClick={() => navigate("settings")}>
+            <button type="button" className="text-foreground underline underline-offset-2 hover:text-brand" onClick={() => openSettings("library")}>
               Ayarlar
             </button>
             'dan API anahtarı ekle. Yerel görseller anahtarsız da kullanılabilir.

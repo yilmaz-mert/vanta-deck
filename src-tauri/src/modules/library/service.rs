@@ -642,9 +642,10 @@ impl Library {
         news::patch_notes(&self.db, &self.steam, &self.manifest_index, subject, force_refresh, unix_now()).await
     }
 
-    /// Opens a cached item's `https` page in the default browser.
-    pub async fn open_patch_note(&self, game_id: String, item_id: String) -> AppResult<()> {
-        let url = news::link_of(&self.db, game_id, &item_id).await?;
+    /// Opens a cached item's `https` page — or the video or link in its
+    /// `block` — in the default browser.
+    pub async fn open_patch_note(&self, game_id: String, item_id: String, block: Option<usize>) -> AppResult<()> {
+        let url = news::link_of(&self.db, game_id, &item_id, block).await?;
         blocking(move || {
             tauri_plugin_opener::open_url(url, None::<&str>)
                 .map_err(|e| AppError::Remote(format!("Tarayıcı açılamadı: {e}")))

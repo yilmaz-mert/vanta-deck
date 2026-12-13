@@ -1,5 +1,6 @@
 import {
   CloudUpload,
+  EyeOff,
   FilePlus2,
   FolderPlus,
   FolderSearch,
@@ -61,7 +62,7 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
 
   // An excluded (online) game shows one quiet line, connected or not.
   if (detail?.game.ignored) return <IgnoredRow gameId={gameId} onChange={apply} />;
-  if (status && !status.connected && (detail || failed)) return <NotConnectedPanel />;
+  if (status && !status.connected && (detail || failed)) return <NotConnectedPanel game={detail?.game} onChange={apply} />;
   if (!detail || !status) {
     return (
       <Panel className="col-span-12 @3xl:col-span-5">
@@ -100,7 +101,31 @@ function IgnoredRow({ gameId, onChange }: { gameId: string; onChange: (g: CloudG
   );
 }
 
-function NotConnectedPanel() {
+/** For online games: no save to back up, so leave the lists in one click. */
+function IgnoreButton({ gameId, onChange }: { gameId: string; onChange: (g: CloudGame) => void }) {
+  const [busy, setBusy] = useState(false);
+  const ignore = async () => {
+    setBusy(true);
+    const updated = await mutateCloudGame("Yoksayılamadı", () => ipc.cloud.setGameIgnored(gameId, true));
+    setBusy(false);
+    if (updated) onChange(updated);
+  };
+
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      disabled={busy}
+      title="Yedekleme listelerinden çıkarır; istediğin zaman geri alabilirsin"
+      onClick={() => void ignore()}
+    >
+      <EyeOff />
+      Yoksay (Çevrimiçi / Kayıt Yok)
+    </Button>
+  );
+}
+
+function NotConnectedPanel({ game, onChange }: { game: CloudGame | undefined; onChange: (g: CloudGame) => void }) {
   const navigate = useUiStore((s) => s.navigate);
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
@@ -118,10 +143,13 @@ function NotConnectedPanel() {
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           Google Drive'ı bağladığında bu oyunun kayıtları oyun kapanınca sıkıştırılıp yedeklenir; son sürümler saklanır.
         </p>
-        <Button size="sm" className="mt-auto self-start" onClick={() => navigate("cloud-save")}>
-          <CloudUpload />
-          Google Drive'ı bağla
-        </Button>
+        <div className="mt-auto flex flex-wrap gap-2 pt-4">
+          <Button size="sm" onClick={() => navigate("cloud-save")}>
+            <CloudUpload />
+            Google Drive'ı bağla
+          </Button>
+          {game && game.paths.length === 0 ? <IgnoreButton gameId={game.gameId} onChange={onChange} /> : null}
+        </div>
       </div>
     </Panel>
   );
@@ -191,6 +219,7 @@ function SummaryPanel({
             <Switch checked={game.autoBackup} onCheckedChange={(v) => void toggleAuto(v)} aria-label="Oyun kapanınca otomatik yedekle" />
             Oyun kapanınca yedekle
           </label>
+          {game.paths.length === 0 ? <IgnoreButton gameId={game.gameId} onChange={onChange} /> : null}
         </div>
       </div>
     </Panel>
