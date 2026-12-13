@@ -19,13 +19,13 @@
 | **Local Oyun Kütüphanesi** (`modules/library`) — ✅ Adım 2 | Klasör tarama + exe puanlama, SQLite kayıtları, SteamGridDB kapak/hero/logo (yerel önbellek), yükseltmesiz başlatma, oynama süresi takibi (§3.4) |
 | **Cloud Save** (`modules/cloud_save`) — ✅ Adım 3 | Kullanıcının kendi Google istemcisiyle Drive yedekleme (PKCE loopback OAuth, `drive.file`); kayıt konumları Ludusavi/PCGamingWiki manifest'inden + elle; SHA-256 ile değişiklik tespiti, tar + zstd, doğrulanmış yüklemeden sonra oyun başına N (varsayılan 5) snapshot rotasyonu; güvenli geri yükleme; OAuth bilgileri yalnızca Windows Credential Manager'da (§3.5) |
 | **Haber Akışı** (`modules/feeds`) — ✅ Adım 3.5 | Kullanıcının eklediği RSS / Atom / JSON Feed kaynakları, kütüphane adları ve anahtar kelimelerle eşleştirme, okunmamış rozeti (§3.5.2) |
+| **İndirmeler** (`modules/torrent`) — ✅ Adım 3.6 | Gömülü `librqbit` torrent istemcisi; magnet / `.torrent` / Haberler kartından gönderme, her indirme önizleme + onayla başlar, seed varsayılan kapalı (§3.5.3) |
 | **Sistem Tepsisi Mini Widget** (`modules/tray`) | Tepsi ikonu + hızlı erişim paneli |
 | **Komut Paleti** (`features/palette`) | `Ctrl+K`, `cmdk` tabanlı; modüller komutlarını kayıt ederek palete katılır |
 
 ### Faz 2 — Planlı
 - Bağımlılık & Bakım Merkezi (runtime'lar, sürücüler, temizlik)
 - Otomasyon Motoru (olay → eylem kuralları; Event Bus'ın doğal tüketicisi)
-- Gömülü Torrent istemcisi (`librqbit`; "İndirmeler" sayfası, migration 8 ayrılmış) — Adım 3.6
 - Torznab/Newznab arama köprüsü (`modules/indexer`; kullanıcının kendi indeksleyicisi, migration 9 ayrılmış) — Adım 3.7
 
 ### Faz 3 — Planlı
@@ -50,6 +50,7 @@ src-tauri/src/
 │   ├── appearance.rs     # görünüm tercihleri (appearance.json) + pencereleri boyalı kurma
 │   ├── title.rs          # başlık normalizasyonu + arama sonucu puanlama
 │   ├── markup.rs         # uzak BBCode/HTML → düz metin satırları
+│   ├── magnet.rs         # magnet bulma/doğrulama/normalleştirme (feeds ve torrent ortak kullanır)
 │   ├── net.rs            # SSRF korumalı https getirici (yalnızca https, yalnızca genel IP, ≤5 doğrulanmış yönlendirme, boyut/süre sınırı, ETag)
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
@@ -66,7 +67,9 @@ src-tauri/src/
                           # discovery (kütüphanede olmayan oyunların kayıtları, saf) · online (çevrimiçi oyun tespiti)
                           # oauth (PKCE loopback, token'lar) · drive (Drive v3 REST) · sync (yükle→doğrula→buda, saf)
     └── feeds/            # mod.rs (init) · commands.rs (ince) · service.rs (zamanlayıcı, yenileme, görseller)
-                          # model · repo (SQL) · parse (feed-rs → öğe, saf) · details (Etiket: değer + magnet, saf) · filter (eşleştirme, arama, gizleme, sayfalama, saf) · images (küçültme, saf)
+                          # model · repo (SQL) · parse (feed-rs → öğe, saf) · details (Etiket: değer, saf) · filter (eşleştirme, arama, gizleme, sayfalama, saf) · images (küçültme, saf)
+    └── torrent/          # mod.rs (init, shutdown) · commands.rs (ince) · service.rs (librqbit oturumu, önizleme, ilerleme, olay aboneliği)
+                          # model · repo (SQL) · paths (hedef klasör + dosya yolu kuralları, saf) · inspect (onay bekleyen önizlemeler, saf)
 ```
 - **Bağımlılık yönü:** `modules/* → core`. `core` hiçbir modülü bilmez; bir modül **asla** kardeş modülü import etmez.
 - **Modüller arası iletişim yalnızca `DomainEvent` ile** (ör. `GameLaunched`, `GameExited`, `SaveSynced`). Örnek: `library` oyun kapanınca `GameExited` yayınlar; `cloud_save` buna abone olup yedeği tetikler — iki modül birbirinden habersizdir.
@@ -119,7 +122,7 @@ src-tauri/src/
 - **Medya görüntüleyici (Adım 3.4):** görseller uygulama içi lightbox'ta, YouTube videoları `youtube-nocookie.com/embed/<id>` iframe'inde açılır. Video id frontend'de de `^[A-Za-z0-9_-]{11}$` ile doğrulanır; iframe `sandbox`'lıdır; pencerede yalnızca başlık ve kapatma düğmesi vardır (YouTube'un kendi başlığı kaynağa götürür).
 
 ### 3.5.2 Haber Akışı (`modules/feeds`, Adım 3.5)
-- **Kapsam:** genel amaçlı okuyucu; kullanıcı kendi RSS/Atom/JSON Feed adresini ekler. Hazır kaynak listesi yok; indirme bağlantısı çıkarılmaz (torrent/indirme Adım 3.6'dadır ve yalnızca koda gömülü, doğrulanmış serbest yayıncı akışlarında tek tık sunacaktır).
+- **Kapsam:** genel amaçlı okuyucu; kullanıcı kendi RSS/Atom/JSON Feed adresini ekler. Hazır kaynak listesi yok. Öğenin kendi magnet / `.torrent` enclosure'ı yalnızca kullanıcı "Torrent'e gönder"e basınca torrent modülünün onay diyaloğuna gider (§3.5.3).
 - **Veri:** migration 6 — `feeds` (url UNIQUE, başlık, etag, last_modified, last_error, last_fetched_at), `feed_items` (`feed_id` FK `ON DELETE CASCADE`, guid UNIQUE feed başına, başlık, düz metin özet, `https` bağlantı, görsel adresi/yerel yolu, yayın tarihi, `read_at`), `feed_settings` (tek satır: aralık, anahtar kelimeler JSON). Kaynak başına en yeni 200 öğe tutulur; yeniden çekmede okundu bilgisi ve değişmeyen görsel korunur.
 - **Ağ güvenliği (`core::net`):** yalnızca `https`; kullanıcı bilgisi, `localhost`, özel/loopback/link-local/CGNAT/benchmark/NAT64/belge aralığı IP'leri ve IPv4-mapped IPv6 reddedilir. DNS çözümü özel bir resolver'dan geçer ve yalnızca genel adresler tutulur (bağlantı doğrulanmış adrese gider; DNS-rebinding kapalı); sistem proxy'si yok; yönlendirme ≤5 ve her adım yeniden doğrulanır; bağlantı 8 sn, toplam 20 sn; gövde parça parça okunur ve sınırı aşınca kesilir (akış 5 MB, görsel 2 MB). Feed ve ileride torrent aynı getiriciyi kullanır; birbirini import etmez.
 - **Ayrıştırma:** `feed-rs` (RSS, Atom, JSON Feed). Öğe başına yalnızca başlık, `core::markup::clean_body` ile düz metin özet, `https` sayfa bağlantısı, görsel adresi (media thumbnail → görsel media content → ilk `<img>`) ve tarih saklanır; başlığı ve metni olmayan öğe atılır. Akış olmayan adres `InvalidInput` ile reddedilir; `add_feed` adresi önce çekip doğrular.
@@ -129,11 +132,23 @@ src-tauri/src/
 - **Zenginleştirme (Adım 3.5.1, migration 7):** `feed_items` + `meta_json`, `magnet`, `enclosure_url`, `enclosure_bytes`; `feed_settings` + `blocked_json`. Migration kaynakların `etag`/`last_modified` değerlerini siler (304 eski öğeleri zenginleştirmesiz bırakırdı); `upsert_items` çakışmada okundu bilgisini ve değişmeyen yerel görseli korur, özet/meta/magnet/enclosure alanlarını günceller.
   - **Meta veri (`details::meta_of`):** siteye özel kural yok. `clean_body` satırlarında (`<br>`, `<li>`, tablo satırı hepsi satıra iner) kısa `Etiket: değer` biçimi aranır (etiket ≤24, değer ≤120 karakter, ≤10 çift). Bilinen etiketler (Genre/Tags/Tür, Size/Boyut, Version/Sürüm, Language/Dil, Developer/Yapımcı, Release Date/Tarih) Türkçe kanonik adla gösterilir; bilinmeyen etiket yalnızca öğede en az 2 bilinen etiket varsa (gerçek bir ayrıntı bloğu) kabul edilir — haber metnindeki "Önemli: …" çip olmaz. Kullanılan satırlar özetten çıkar. Kaynak kategorileri / JSON Feed `tags` "Etiketler" olur.
   - **Kapak:** media thumbnail → görsel media/enclosure/JSON Feed `image` → metindeki ilk uygun `<img>`; göreli adresler öğe bağlantısına göre çözülür, `http://` `https://`'e yükseltilir, ≤32 px, emoji/avatar/takip pikseli elenir. Öğenin web sayfası çekilmez (`og:image` yok).
-  - **İndirme bağlantısı:** yalnızca öğenin kendi verisinden — içerik HTML'indeki `magnet:?xt=urn:btih:…` (40 hex / 32 base32; ≤2 KB; yalnızca `xt`, `dn` ve ≤10 `http(s)/udp` `tr` saklanır) ya da `https` `.torrent` enclosure'ı (MIME `application/x-bittorrent` veya dosya adı; ses/video enclosure'ları sayılmaz). Webview adresi görmez: yalnızca `download` (`magnet` | `torrentFile`) ve duyurulan boyutu alır. Gönderme düğmesi ve `DownloadRequested` olayı Adım 3.6'dadır; her gönderim kullanıcı tıklaması + `torrent_inspect` + onay diyaloğu gerektirir. Kazıma, siteye özel hazır kaynak/ayrıştırıcı/test verisi yok.
+  - **İndirme bağlantısı:** yalnızca öğenin kendi verisinden — içerik HTML'indeki `magnet:?xt=urn:btih:…` (40 hex / 32 base32; ≤2 KB; yalnızca `xt`, `dn` ve ≤10 `http(s)/udp` `tr` saklanır) ya da `https` `.torrent` enclosure'ı (MIME `application/x-bittorrent` veya dosya adı; ses/video enclosure'ları sayılmaz). Webview adresi görmez: yalnızca `download` (`magnet` | `torrentFile`) ve duyurulan boyutu alır. "Torrent'e gönder" yalnızca öğe kimliğini yollar (`download_feed_item`); Rust saklı adresi yeniden doğrular (`core::magnet::parse` / `https`) ve `DomainEvent::DownloadRequested` yayınlar — her gönderim kullanıcı tıklaması + önizleme + onay diyaloğu gerektirir. Kazıma, siteye özel hazır kaynak/ayrıştırıcı/test verisi yok.
   - **Arama:** `ItemFilter.query` — başlık, özet, ayrıntı değerleri ve kaynak adında `normalize_title` ile aksan/büyük-küçük harf duyarsız, her sözcük bir sözcüğün öneki (AND). Kaynak başına 200 öğe sınırı nedeniyle Rust içinde süzülür (FTS5 gerekmez; 50 bin öğeyi aşarsa yeniden değerlendirilir).
   - **Gizleme:** `FeedSettings.blocked` (≤30 ifade, ≤60 karakter) yalnızca **başlıkta**, tam sözcük/ifade (`has_words`) eşleşir; sorgu anında uygulanır, bu yüzden kural eklemek/silmek geçmişi de etkiler ve veri silinmez. Okunmamış sayısı ve kenar çubuğu rozeti gizlenenleri saymaz (`visible_feeds`). `ItemPage.hidden` süzgece uyup gizlenen sayıyı verir; sayfa "N haber gizleme kuralına uyuyor · Göster" ile bunları açabilir.
-- **IPC (yalnızca `main`):** `list_feeds`, `add_feed`, `remove_feed`, `list_feed_items`, `refresh_feeds`, `mark_feed_items_read`, `mark_all_feed_items_read`, `get_feed_settings`, `set_feed_settings`, `open_feed_item`. Webview öğe bağlantısını hiç görmez (`hasLink` bayrağı); `open_feed_item` kimlik alır, Rust `https` bağlantıyı `tauri_plugin_opener` ile açar ve öğeyi okundu sayar.
+- **IPC (yalnızca `main`):** `list_feeds`, `add_feed`, `remove_feed`, `list_feed_items`, `refresh_feeds`, `mark_feed_items_read`, `mark_all_feed_items_read`, `get_feed_settings`, `set_feed_settings`, `open_feed_item`, `download_feed_item`. Webview öğe bağlantısını hiç görmez (`hasLink` bayrağı); `open_feed_item` kimlik alır, Rust `https` bağlantıyı `tauri_plugin_opener` ile açar ve öğeyi okundu sayar.
 - **Arayüz:** Haberler sayfası (`features/feeds`), Ayarlar'ın 5. sekmesi "Haber Akışı", kenar çubuğunda okunmamış rozeti (daraltılmışta nokta), palette "Akışları yenile". Planlı "Torrent & Feed" öğesi "İndirmeler" oldu.
+
+### 3.5.3 Torrent İndirmeleri (`modules/torrent`, Adım 3.6)
+- **Motor:** `librqbit` 9.1 (`default-features = false`, `rust-tls`; OpenSSL/native-tls yok), aynı süreçte. Oturum **tembel**: ilk önizlemede ya da açılışta `$APPDATA/torrent-session/session.json` sürdürülecek indirme listelerse başlar; torrent kullanmayan kullanıcıda soket/DHT açılmaz. Seçenekler: kalıcılık (`session.json`, fastresume) ve DHT yönlendirme tablosu (`dht.json`) aynı klasörde; **gelen bağlantı dinleyicisi yok** (`listen: None` → UPnP yok), yerel ağ yayını (LSD) kapalı, istemci adı `VantaDeck/x`. DHT için tek UDP soketi açılır (Güvenlik Duvarı ilk indirmede sorabilir; reddetmek indirmeyi durdurmaz — sayfada not).
+- **Onaysız indirme yok:** her kaynak önce `list_only` ile önizlenir (yalnızca meta veri; dosya oluşmaz). Magnet DHT/tracker'dan en çok 25 sn; `.torrent` adresi `core::net` ile (https, genel IP, ≤10 MB); yerel `.torrent` yalnızca mutlak yollu, `.torrent` uzantılı, ≤10 MB dosya. Önizleme `vanta://torrent-confirm` ile (`InspectUpdate { id, title, state: resolving | ready{preview} | failed{message} }`) global onay diyaloğuna gider; iptal görevi de durdurur. `inspect::Inspections`: yalnızca tamamlanmış, iptal edilmemiş, 10 dk'dan genç önizleme bir kez eklenebilir; en çok 8 açık önizleme. Eklenen bayt = önizlenen bayt (`torrent_bytes`; magnet'in `tr=` tracker'ları bu baytta korunur — doğrulandı).
+- **Yollar (`paths`):** hedef mutlak, var olan klasör olmalı; `%SystemRoot%`/`%windir%`, Program Files (x86/W6432 dahil), `ProgramData` ağaçları ve sistem sürücüsünün kökü reddedilir (bileşen bazlı, büyük/küçük harf duyarsız; `..` yok). Denetim iki kez yapılır: yazıldığı gibi ve `canonicalize` sonrası (`\\?\`, sondaki nokta, 8.3 kısa ad, junction çözülür) — başka yazımla sistem klasörüne geçilemez; çözülmüş yol kullanılır. `torrent_add` önce önizleme onayını tüketir, sonra hedefi denetler (geçersiz kimlik klasör oluşturmaz). Varsayılan (`download_dir` NULL) `İndirilenler\Vanta Deck`'tir: önce üst `İndirilenler` denetlenir, sonra klasör oluşturulur. Torrentteki her yol parçası denetlenir (boş, `.`/`..`, `/ \ : * ? " < > |`, kontrol karakteri, sonda nokta/boşluk, `CON`/`NUL`/`COM1`… uzantılı da) — biri bile kötüyse torrent tümüyle reddedilir; sembolik bağlantı içeren torrent de. Her indirme hedefte torrent adıyla (Windows'a uygun, ≤120 karakter, çakışırsa " (2)"…) **yeni** bir klasöre iner (`overwrite` yalnızca bu taze klasörde). Kaldırma + "dosyaları da sil": librqbit dosyaları siler, sonra kalan boş klasörler aşağıdan yukarı ve yalnızca boşsa silinir (`remove_dir_all` yok, bağlantılar izlenmez). İndirilen dosya asla açılmaz/çalıştırılmaz; `torrent_open_folder` klasörü oturumdaki kimlikten bulur.
+- **İlerleme ve seed:** oturum açıkken ~1 sn'de `vanta://torrent-progress` (`TorrentRow[]`: durum, bayt, ↓/↑ hız, kalan süre, hata; liste boşken bir kez). `torrent_settings.seed_on_complete` kapalıysa (varsayılan) tamamlanan torrent bu çalıştırmada **bir kez** duraklatılır; kullanıcı elle sürdürürse dokunulmaz. `pause_all`/`resume_all` IPC'ye açık değildir (Faz 2.1 otomasyonu için).
+- **Kapanış:** `lib.rs` `RunEvent::Exit`'te `torrent::shutdown` (en çok 5 sn; ölçülen ~1 sn) — torrentleri duraklatır, devam verisini yazar; sonraki açılışta indirme kaldığı yerden sürer.
+- **Olay sözleşmesi:** `DomainEvent::DownloadRequested { source: DownloadSource::{Magnet, TorrentUrl}, title }` (3.7 `TorrentFile` ekler). `DownloadSource`'un `Debug`/`Serialize`'ı yalnızca türü yazar (adreste özel tracker passkey'i olabilir). `feeds` yayınlar, `torrent` abone olup önizlemeyi başlatır; iki modül birbirini import etmez. Ortak magnet kuralları `core::magnet`'te.
+- **Veri:** migration 8 — `torrent_settings` tek satır (`download_dir` NULL = varsayılan, `seed_on_complete` 0). İndirme listesi librqbit'in kendi `session.json`'ında.
+- **Log:** varsayılan filtre `librqbit_core` ve `librqbit_tracker_comms`'u kapatır, `librqbit`/`librqbit_dht`'yi `warn`'a indirir (görev logları eş IP'lerini ve tracker adreslerini yazar). Motor hata metinleri kullanıcıya/loga gitmez; sabit Türkçe `Remote` mesajları kullanılır.
+- **IPC (yalnızca `main`):** `torrent_inspect` (`{kind:"magnet", value}` | `{kind:"file", path}`), `torrent_cancel_inspect`, `torrent_add` (önizleme kimliği + isteğe bağlı hedef), `torrent_list`, `torrent_pause`, `torrent_resume`, `torrent_remove` (`deleteFiles`, ayrı onay kutusuyla), `torrent_open_folder`, `torrent_settings`, `set_torrent_settings`. Yeni JS plugin izni yok: `.torrent` ve klasör seçimi mevcut `dialog:allow-open`.
+- **Arayüz:** "İndirmeler" sayfası (Faz 1 grubunda; magnet alanı, `.torrent` seçimi, ilerleme çubuğu `scaleX`, `numeric` hız/kalan süre, duraklat/sürdür, klasörü aç, kaldır), MainShell'de lazy ve global onay diyaloğu (dosya listesi ≤500 + "ve N dosya daha", toplam boyut, hedef + "Değiştir"), Haberler kartında "Torrent'e gönder", Ayarlar'ın 6. sekmesi "İndirmeler" (klasör, varsayılana dön, seed anahtarı). Durum `app/torrents.ts` (zustand, `ensureTorrents`).
 
 ### 3.6 Frontend Modülerliği
 ```
@@ -146,6 +161,7 @@ src/
 │   ├── core-status.ts    # app_info + core_status anlık görüntüsü, pencere başına bir kez yüklenir
 │   ├── library.ts        # oyunlar + çalışan oyunlar + SteamGridDB anahtar durumu; Rust olaylarıyla canlı
 │   ├── appearance.ts     # tema/palet/vurgu/yazı tipi/ölçek; Rust ile eşitlenir
+│   ├── torrents.ts       # indirme listesi (vanta://torrent-progress) + ekrandaki önizleme (vanta://torrent-confirm)
 │   ├── cloud.ts          # Cloud Save durumu, canlı işler (vanta://cloud-sync), oyun listesi; eylemler sonucu kendileri bildirir
 │   └── notices.ts        # pencere başına bildirimler (NoticeHost render eder)
 ├── lib/
@@ -162,6 +178,8 @@ src/
     ├── library/          # LibraryPage (sanallaştırılmış ızgara), GameDetailView, tarama/ekleme/düzenleme diyalogları,
     │                     # ArtworkPicker, PatchNotesSection, libraryCommands (palet sağlayıcısı), library-view (arama/sıralama)
     ├── cloud-save/       # CloudSavePage, GameCloudSection, CloudSettingsSection, RestoreDialog, cloudCommands; index.ts = dış giriş
+    ├── feeds/            # FeedsPage, FeedsSettingsSection, feedsCommands
+    ├── torrent/          # DownloadsPage, ConfirmDialog (global, lazy), DownloadsSettingsSection; index.ts = dış giriş
     ├── overview/ settings/
     └── planned/          # Faz 2/3 modülleri için ortak önizleme sayfası
 ```
@@ -212,7 +230,8 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 - Kullanıcıya ait kimlik bilgileri **Windows Credential Manager** (DPAPI korumalı) içinde tutulur; yalnızca Rust tarafı okur, frontend'e token gönderilmez.
 - Dış URL açma yalnızca Rust'ta (`tauri-plugin-opener::open_url`) ve yalnızca Google onay sayfası (sabit `https://accounts.google.com`), önbellekteki `https` yama notu bağlantıları (webview URL değil kimlik yollar) ve sayısal App ID'den üretilen `steam://rungameid/<id>` için; webview'a opener/shell izni verilmez, webview'dan gelen metinle süreç başlatılmaz.
 - **Google OAuth** client id/secret ve access/refresh token Credential Manager'da (`google-oauth-*`); log'a yazılmaz, IPC'den geçmez. Ağ istekleri Rust'tan çıktığı için CSP `connect-src` değişmedi.
-- `open_data_dir` opener'ın `open_path`'ini yalnızca uygulama veri klasörü için kullanır; webview'dan yol almaz.
+- `open_data_dir` opener'ın `open_path`'ini yalnızca uygulama veri klasörü için kullanır; webview'dan yol almaz. `torrent_open_folder` da yalnızca oturumdaki torrent kimliğinden bulunan indirme klasörünü açar.
+- Torrent: hiçbir indirme önizleme + onay olmadan başlamaz; indirilen dosyalar açılmaz/çalıştırılmaz; sistem klasörlerine ve torrent içinden kaçan yollara yazılmaz (§3.5.3). Magnet/`.torrent` adresleri webview'a gönderilmez ve loglanmaz.
 - CSP `tauri.conf.json` içindedir; yeni bir dış kaynak (ör. görsel CDN) eklemek bilinçli bir CSP değişikliğidir. Uzak görseller tercihen Rust tarafında indirilip yerel önbellekten (`asset:`) sunulur.
 - CSP `img-src`'teki Steam/YouTube görsel host'ları yalnızca yama notu görselleri içindir; `script-src` / `connect-src` değişmedi. `frame-src` yalnızca `https://www.youtube-nocookie.com` (video penceresi); uzak sayfaya IPC izni verilmez.
 - **Asset protokolü** yalnızca `$APPDATA/covers/**` kapsamındadır; webview başka hiçbir yerel dosyayı okuyamaz.
@@ -261,3 +280,8 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-13 | Özel "JSON katalog" şeması yazılmadı | Üreticisi olmayan adaptör (spekülatif); standart JSON Feed (`image`, `tags`, `attachments`) zaten ayrıştırılıyor |
 | 2026-12-13 | Torznab köprüsü Adım 3.7'de, ayrı `modules/indexer` | Kullanıcının kendi (genelde yerel/http) indeksleyicisi `core::net`'in genel-IP/https kuralıyla çakışır: tek origin'lik, yönlendirmesiz ayrı bir istisna ve Credential Manager'da API anahtarı ister; 3.6'ya katılırsa inceleme/geri alma zorlaşır |
 | 2026-12-13 | `feeds` `games` tablosunu salt okur (§3.5.2) | Kütüphane adı eşleştirmesi için; olay payload'ı şişirmek ya da kopya tablo tutmak yerine, cloud_save ile aynı istisna |
+| 2026-12-14 | Gömülü torrent için `librqbit` 9.1 (`rust-tls`, varsayılan özellikler kapalı) | Saf Rust, aynı süreçte, ek servis/yönetici yetkisi yok; mevcut `reqwest`/rustls ile uyumlu, OpenSSL yok. MSVC'de fail-fast derleme + gerçek magnet önizlemesiyle doğrulandı |
+| 2026-12-14 | Torrent oturumu tembel; gelen dinleyici ve LSD kapalı | Kullanmayan kullanıcıda soket açılmaz; yalnızca giden bağlantılar + DHT ile maruziyet ve Güvenlik Duvarı soruları azalır. Bedeli: gelen eş yok, bazı sürülerde daha yavaş |
+| 2026-12-14 | Her torrent kendi yeni klasörüne; ekleme önizlenen `torrent_bytes` ile | Var olan dosyaların üzerine yazılmaz, kaldırırken temizlik o klasörle sınırlı; onaylanan ile indirilen aynı torrent |
+| 2026-12-14 | Seed varsayılan kapalı, tamamlanınca bir kez duraklatma | Kullanıcının bilmeden yükleme yapmaması; elle sürdürme kullanıcının açık kararı sayılır |
+| 2026-12-14 | Magnet kuralları `core::magnet`'e taşındı | `feeds` ve `torrent` aynı doğrulamayı kardeş import'u olmadan paylaşır |

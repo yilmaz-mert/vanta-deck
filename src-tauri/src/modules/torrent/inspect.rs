@@ -1,0 +1,150 @@
+//! Previews waiting for the user's answer. Pure (time is a parameter).
+//!
+//! A download can only be added from a preview that finished here: that is
+//! what makes "nothing starts without confirmation" hold. Ids are never
+//! reused; a preview is forgotten once added, cancelled, failed or stale.
+
+use std::collections::HashMap;
+
+use super::model::Preview;
+use crate::core::error::{AppError, AppResult};
+
+/// Previews open at the same time.
+pub const MAX_OPEN: usize = 8;
+/// A preview older than this must be made again.
+pub const TTL_SECS: i64 = 10 * 60;
+
+/// A finished preview and the exact torrent it describes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready {
+    pub preview: Preview,
+    /// The `.torrent` (metadata) the preview was built from; adding uses these
+    /// bytes, so what is downloaded is what was shown.
+    pub torrent: Vec<u8>,
+    /// Hex info hash, used to name the folder when the torrent has no name.
+    pub info_hash: String,
+}
+
+#[derive(Debug)]
+enum Entry {
+    Resolving,
+    Ready(Box<Ready>),
+    Failed,
+}
+
+#[derive(Debug, Default)]
+pub struct Inspections {
+    next: u64,
+    entries: HashMap<u64, (i64, Entry)>,
+}
+
+impl Inspections {
+    fn forget_stale(&mut self, now: i64) {
+        self.entries.retain(|_, (started, _)| now - *started < TTL_SECS);
+    }
+
+    /// Opens a preview; its id goes with every update.
+    pub fn begin(&mut self, now: i64) -> AppResult<u64> {
+        self.forget_stale(now);
+        self.entries.retain(|_, (_, entry)| !matches!(entry, Entry::Failed));
+        if self.entries.len() >= MAX_OPEN {
+            return Err(AppError::Conflict("Çok fazla açık önizleme var; birini tamamlayın ya da iptal edin".into()));
+        }
+        self.next += 1;
+        self.entries.insert(self.next, (now, Entry::Resolving));
+        Ok(self.next)
+    }
+
+    /// Records a finished preview. `false` when it was cancelled meanwhile.
+    pub fn ready(&mut self, id: u64, ready: Ready) -> bool {
+        match self.entries.get_mut(&id) {
+            Some((_, entry @ Entry::Resolving)) => {
+                *entry = Entry::Ready(Box::new(ready));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Records a failed preview. `false` when it was cancelled meanwhile.
+    pub fn fail(&mut self, id: u64) -> bool {
+        match self.entries.get_mut(&id) {
+            Some((_, entry @ Entry::Resolving)) => {
+                *entry = Entry::Failed;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn cancel(&mut self, id: u64) {
+        self.entries.remove(&id);
+    }
+
+    /// The confirmed preview, taken out (an id adds at most one download).
+    pub fn take_ready(&mut self, id: u64, now: i64) -> AppResult<Ready> {
+        self.forget_stale(now);
+        match self.entries.remove(&id) {
+            Some((_, Entry::Ready(ready))) => Ok(*ready),
+            Some((started, Entry::Resolving)) => {
+                self.entries.insert(id, (started, Entry::Resolving));
+                Err(AppError::InvalidInput("Önizleme henüz hazır değil".into()))
+            }
+            _ => Err(AppError::InvalidInput("Önce torrent önizlenip onaylanmalı; bu önizleme yok ya da süresi doldu".into())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready(name: &str) -> Ready {
+        Ready {
+            preview: Preview { name: name.into(), total_bytes: 1, file_count: 1, files: vec![], destination: "D:\\x".into() },
+            torrent: vec![1, 2, 3],
+            info_hash: "00".into(),
+        }
+    }
+
+    #[test]
+    fn nothing_is_added_without_a_finished_preview() -> AppResult<()> {
+        let mut open = Inspections::default();
+        assert!(open.take_ready(42, 0).is_err(), "an id that was never previewed");
+        let id = open.begin(0)?;
+        assert!(matches!(open.take_ready(id, 1), Err(AppError::InvalidInput(m)) if m.contains("hazır değil")));
+        assert!(open.ready(id, ready("A")));
+        assert_eq!(open.take_ready(id, 2)?.preview.name, "A");
+        assert!(open.take_ready(id, 3).is_err(), "one preview adds one download");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_cancelled_and_stale_previews_cannot_be_added() -> AppResult<()> {
+        let mut open = Inspections::default();
+        let failed = open.begin(0)?;
+        assert!(open.fail(failed));
+        assert!(open.take_ready(failed, 1).is_err());
+
+        let cancelled = open.begin(0)?;
+        open.cancel(cancelled);
+        assert!(!open.ready(cancelled, ready("late")), "a result after cancel is dropped");
+        assert!(open.take_ready(cancelled, 1).is_err());
+
+        let stale = open.begin(0)?;
+        assert!(open.ready(stale, ready("old")));
+        assert!(open.take_ready(stale, TTL_SECS).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn open_previews_are_bounded_and_ids_are_not_reused() -> AppResult<()> {
+        let mut open = Inspections::default();
+        let ids: Vec<u64> = (0..MAX_OPEN).map(|_| open.begin(0)).collect::<AppResult<_>>()?;
+        assert!(open.begin(0).is_err());
+        open.cancel(ids[0]);
+        let next = open.begin(0)?;
+        assert!(!ids.contains(&next));
+        Ok(())
+    }
+}

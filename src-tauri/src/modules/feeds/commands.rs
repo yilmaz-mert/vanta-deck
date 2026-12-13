@@ -56,3 +56,10 @@ pub async fn set_feed_settings(feeds: State<'_, Feeds>, settings: FeedSettings) 
 pub async fn open_feed_item(feeds: State<'_, Feeds>, id: i64) -> AppResult<()> {
     feeds.open_item(id).await
 }
+
+/// Sends the item's magnet / `.torrent` to the torrent client's confirmation
+/// dialog. Only the id crosses IPC.
+#[tauri::command]
+pub async fn download_feed_item(feeds: State<'_, Feeds>, id: i64) -> AppResult<()> {
+    feeds.download(id).await
+}

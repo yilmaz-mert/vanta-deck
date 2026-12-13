@@ -1,0 +1,683 @@
+//! Orchestration of the torrent module: the `librqbit` session, previews,
+//! downloads and their progress. Pure rules live in `paths` and `inspect`.
+//!
+//! Nothing starts on its own: a source is first previewed (metadata only),
+//! and only a preview the user confirmed is added. Downloaded files are never
+//! opened or run; only their folder can be shown.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use librqbit::api::TorrentIdOrHash;
+use librqbit::dht::DhtPersistenceConfig;
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse, ManagedTorrent, Session,
+    SessionOptions, SessionPersistenceConfig, TorrentStatsState,
+};
+use tauri::async_runtime::JoinHandle;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::OnceCell;
+use tokio::sync::broadcast::error::RecvError;
+
+use super::inspect::{Inspections, Ready};
+use super::model::{
+    InspectSource, InspectState, InspectUpdate, PREVIEW_FILES, Preview, PreviewFile, TorrentRow, TorrentSettings,
+    TorrentSettingsInput, TorrentStatus,
+};
+use super::paths::{self, Forbidden};
+use super::repo;
+use crate::core::clock::unix_now;
+use crate::core::db::Db;
+use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus};
+use crate::core::magnet;
+use crate::core::net::{self, Validators};
+
+/// A preview step (`InspectUpdate`), to every window.
+pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
+/// The downloads list (`Vec<TorrentRow>`), about every second while any exist.
+pub const PROGRESS_EVENT: &str = "vanta://torrent-progress";
+
+/// `$APPDATA/torrent-session/`: the session's own state (list, resume data, DHT).
+pub const SESSION_DIR: &str = "torrent-session";
+/// The session writes this once it has something to remember.
+const SESSION_FILE: &str = "session.json";
+/// Created inside the user's Downloads folder while no folder was chosen.
+const DEFAULT_SUBFOLDER: &str = "Vanta Deck";
+
+const MAGNET_TIMEOUT: Duration = Duration::from_secs(25);
+const MAX_TORRENT_BYTES: usize = 10 * 1024 * 1024;
+const TICK: Duration = Duration::from_secs(1);
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Shown instead of the engine's own text, which may name a tracker (and its passkey).
+const DOWNLOAD_FAILED: &str = "İndirme hata verdi; duraklatıp yeniden sürdürmeyi deneyin";
+const ALREADY_ADDED: &str = "Bu torrent zaten indirmeler listesinde";
+const BYTES_PER_MIB: f64 = 1_048_576.0;
+
+/// A source checked on the Rust side, ready to be read.
+enum Source {
+    Magnet(String),
+    TorrentUrl(String),
+    File(PathBuf),
+}
+
+/// Cheap `Clone` handle; all clones share state.
+#[derive(Clone)]
+pub struct Torrents {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    app: AppHandle,
+    db: Db,
+    http: reqwest::Client,
+    session_dir: PathBuf,
+    forbidden: Forbidden,
+    /// Started on first use (or at launch when there are downloads to resume).
+    session: OnceCell<Arc<Session>>,
+    inspections: Mutex<Inspections>,
+    /// Running previews, so a cancel stops the work too.
+    resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
+    seed_on_complete: AtomicBool,
+    /// Finished torrents already paused (or left seeding) this run: a torrent
+    /// the user resumes afterwards is not paused again.
+    settled: Mutex<HashSet<usize>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The engine's own message may hold a tracker address (and its passkey), so
+/// only a fixed text reaches the user and the log.
+fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
+    move |_| AppError::Remote(message.into())
+}
+
+impl Torrents {
+    pub fn new(app: AppHandle, db: Db, session_dir: PathBuf) -> AppResult<Self> {
+        let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
+        let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                app,
+                db,
+                http,
+                session_dir,
+                forbidden: Forbidden::of_this_system(),
+                session: OnceCell::new(),
+                inspections: Mutex::new(Inspections::default()),
+                resolving: Mutex::new(HashMap::new()),
+                seed_on_complete: AtomicBool::new(seed),
+                settled: Mutex::new(HashSet::new()),
+            }),
+        })
+    }
+
+    // ── Session ──────────────────────────────────────────────────────────
+
+    /// Downloads left from the last run resume at launch; without any, no
+    /// socket is opened until the user previews something.
+    pub fn resume_saved_session(&self) {
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let saved = tokio::fs::read(torrents.inner.session_dir.join(SESSION_FILE)).await;
+            if !saved.is_ok_and(|bytes| has_saved_downloads(&bytes)) {
+                return;
+            }
+            if let Err(err) = torrents.session().await {
+                tracing::warn!(error = %err, "could not resume the torrent session");
+            }
+        });
+    }
+
+    async fn session(&self) -> AppResult<Arc<Session>> {
+        let session = self
+            .inner
+            .session
+            .get_or_try_init(|| async {
+                let dir = self.inner.session_dir.clone();
+                tokio::fs::create_dir_all(&dir).await?;
+                let options = SessionOptions {
+                    dht: Some(DhtSessionConfig {
+                        bootstrap_addrs: None,
+                        port: None,
+                        persistence: Some(DhtPersistenceConfig {
+                            dump_interval: None,
+                            config_filename: Some(dir.join("dht.json")),
+                        }),
+                    }),
+                    persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.clone()) }),
+                    fastresume: true,
+                    // Outgoing connections only: no listening port, no UPnP, no LAN broadcast.
+                    listen: None,
+                    disable_local_service_discovery: true,
+                    client_name_and_version: Some(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")).into()),
+                    ..SessionOptions::default()
+                };
+                // Every torrent gets its own folder, so the default is never used.
+                let session = Session::new_with_opts(dir, options).await.map_err(|_| {
+                    tracing::warn!("torrent session did not start");
+                    AppError::Remote("Torrent istemcisi başlatılamadı".into())
+                })?;
+                self.spawn_progress_loop();
+                Ok::<_, AppError>(session)
+            })
+            .await?;
+        Ok(session.clone())
+    }
+
+    /// Stops the session (pauses everything, writes resume data). Bounded, so
+    /// closing the app never hangs on the network.
+    pub async fn shutdown(&self) {
+        let Some(session) = self.inner.session.get() else { return };
+        match tokio::time::timeout(STOP_TIMEOUT, session.stop()).await {
+            Ok(()) => tracing::info!("torrent session stopped"),
+            Err(_) => tracing::warn!("torrent session did not stop in time"),
+        }
+    }
+
+    // ── Previews ─────────────────────────────────────────────────────────
+
+    /// Starts a preview; the result arrives as [`CONFIRM_EVENT`] updates.
+    pub async fn inspect(&self, source: InspectSource) -> AppResult<u64> {
+        let (source, title) = match source {
+            InspectSource::Magnet { value } => (Source::Magnet(magnet::parse(&value)?), "Magnet bağlantısı".to_owned()),
+            InspectSource::File { path } => {
+                let path = torrent_file_path(&path)?;
+                let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                (Source::File(path), title)
+            }
+        };
+        self.begin(source, title)
+    }
+
+    fn begin(&self, source: Source, title: String) -> AppResult<u64> {
+        let id = lock(&self.inner.inspections).begin(unix_now())?;
+        self.confirm(InspectUpdate { id, title: title.clone(), state: InspectState::Resolving });
+        // Held while spawning, so the task's own removal happens after the insert.
+        let mut resolving = lock(&self.inner.resolving);
+        let torrents = self.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            let state = match torrents.resolve(source).await {
+                Ok(ready) => {
+                    let preview = ready.preview.clone();
+                    lock(&torrents.inner.inspections).ready(id, ready).then_some(InspectState::Ready { preview })
+                }
+                Err(err) => {
+                    lock(&torrents.inner.inspections).fail(id).then(|| InspectState::Failed { message: err.to_string() })
+                }
+            };
+            lock(&torrents.inner.resolving).remove(&id);
+            if let Some(state) = state {
+                torrents.confirm(InspectUpdate { id, title, state });
+            }
+        });
+        resolving.insert(id, task);
+        Ok(id)
+    }
+
+    pub fn cancel_inspect(&self, id: u64) {
+        lock(&self.inner.inspections).cancel(id);
+        if let Some(task) = lock(&self.inner.resolving).remove(&id) {
+            task.abort();
+        }
+    }
+
+    fn confirm(&self, update: InspectUpdate) {
+        if let Err(err) = self.inner.app.emit(CONFIRM_EVENT, &update) {
+            tracing::warn!(error = %err, "could not emit torrent-confirm");
+        }
+    }
+
+    /// Reads the metadata only: no file is created and no piece downloaded.
+    async fn resolve(&self, source: Source) -> AppResult<Ready> {
+        let add = match source {
+            Source::Magnet(link) => AddTorrent::from_url(link),
+            Source::TorrentUrl(url) => {
+                let fetched = net::fetch(&self.inner.http, &url, MAX_TORRENT_BYTES, &Validators::default()).await?;
+                AddTorrent::from_bytes(fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?)
+            }
+            Source::File(path) => AddTorrent::from_bytes(read_torrent_file(path).await?),
+        };
+        let session = self.session().await?;
+        let options = AddTorrentOptions { list_only: true, ..AddTorrentOptions::default() };
+        let response = tokio::time::timeout(MAGNET_TIMEOUT, session.add_torrent(add, Some(options)))
+            .await
+            .map_err(|_| AppError::Remote("Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir".into()))?
+            .map_err(fixed_error("Torrent okunamadı (geçersiz ya da bozuk)"))?;
+        let AddTorrentResponse::ListOnly(listed) = response else {
+            return Err(AppError::Conflict(ALREADY_ADDED.into()));
+        };
+        let destination = self.preview_destination().await?;
+        ready_from(&listed, destination)
+    }
+
+    // ── Downloads ────────────────────────────────────────────────────────
+
+    /// Adds a confirmed preview into a new folder of its own inside
+    /// `destination` (or the download folder of the settings).
+    pub async fn add(&self, id: u64, destination: Option<String>) -> AppResult<()> {
+        // Confirmation first: an unknown or stale id creates nothing. The
+        // preview is used up even if the folder is refused below.
+        let ready = lock(&self.inner.inspections).take_ready(id, unix_now())?;
+        let destination = match destination {
+            Some(raw) => {
+                let forbidden = self.inner.forbidden.clone();
+                blocking(move || paths::check_destination(&raw, &forbidden)).await?
+            }
+            None => self.download_dir(true).await?,
+        };
+        let name = paths::folder_name(&ready.preview.name, &ready.info_hash);
+        let folder = blocking(move || {
+            let folder = paths::unique_folder(&destination, &name)?;
+            std::fs::create_dir(&folder)?;
+            Ok(folder)
+        })
+        .await?;
+        let output = folder.to_str().map(str::to_owned).ok_or_else(|| {
+            AppError::InvalidInput("İndirme klasörünün yolu desteklenmiyor; başka bir klasör seçin".into())
+        })?;
+        let options = AddTorrentOptions {
+            output_folder: Some(output),
+            // The folder was just made empty for this torrent alone.
+            overwrite: true,
+            ..AddTorrentOptions::default()
+        };
+        let session = self.session().await?;
+        let added = session.add_torrent(AddTorrent::from_bytes(ready.torrent), Some(options)).await;
+        let result = match added {
+            Ok(AddTorrentResponse::Added(..)) => Ok(()),
+            Ok(_) => Err(AppError::Conflict(ALREADY_ADDED.into())),
+            Err(err) => Err(fixed_error("Torrent eklenemedi")(err)),
+        };
+        if result.is_err()
+            && let Err(err) = blocking(move || Ok(std::fs::remove_dir(&folder)?)).await
+        {
+            tracing::warn!(error = %err, "could not remove an unused download folder");
+        }
+        result?;
+        self.publish_progress(&session);
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<TorrentRow> {
+        self.inner.session.get().map(|s| rows(s)).unwrap_or_default()
+    }
+
+    fn handle(&self, id: usize) -> AppResult<(Arc<Session>, Arc<ManagedTorrent>)> {
+        let session = self.inner.session.get().ok_or_else(|| AppError::NotFound("İndirme".into()))?;
+        let handle = session.get(TorrentIdOrHash::Id(id)).ok_or_else(|| AppError::NotFound("İndirme".into()))?;
+        Ok((session.clone(), handle))
+    }
+
+    pub async fn pause(&self, id: usize) -> AppResult<()> {
+        let (session, handle) = self.handle(id)?;
+        session.pause(&handle).await.map_err(fixed_error("İndirme duraklatılamadı"))?;
+        self.publish_progress(&session);
+        Ok(())
+    }
+
+    pub async fn resume(&self, id: usize) -> AppResult<()> {
+        let (session, handle) = self.handle(id)?;
+        session.unpause(&handle).await.map_err(fixed_error("İndirme sürdürülemedi"))?;
+        self.publish_progress(&session);
+        Ok(())
+    }
+
+    /// Removes a download; with `delete_files` its files go too, then every
+    /// folder of it left empty (a folder that still holds anything stays).
+    pub async fn remove(&self, id: usize, delete_files: bool) -> AppResult<()> {
+        let (session, handle) = self.handle(id)?;
+        let folder = handle.output_folder().to_path_buf();
+        drop(handle);
+        session.delete(TorrentIdOrHash::Id(id), delete_files).await.map_err(fixed_error("İndirme kaldırılamadı"))?;
+        lock(&self.inner.settled).remove(&id);
+        if delete_files {
+            let cleaned = blocking(move || match paths::remove_empty_dirs(&folder) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+                _ => Ok(()),
+            })
+            .await;
+            if let Err(err) = cleaned {
+                tracing::warn!(error = %err, "could not remove the empty folders of a download");
+            }
+        }
+        self.publish_progress(&session);
+        Ok(())
+    }
+
+    /// Shows the download's folder in Explorer. The path comes from the
+    /// session, never from the webview.
+    pub async fn open_folder(&self, id: usize) -> AppResult<()> {
+        let (_, handle) = self.handle(id)?;
+        let folder = handle.output_folder().to_path_buf();
+        blocking(move || {
+            tauri_plugin_opener::open_path(folder, None::<&str>)
+                .map_err(|_| AppError::Remote("İndirme klasörü açılamadı".into()))
+        })
+        .await
+    }
+
+    /// Pauses every download (for automations; not an IPC command).
+    #[expect(dead_code, reason = "Faz 2.1 otomasyonu (oyun açılınca indirmeleri duraklat) için arayüz")]
+    pub async fn pause_all(&self) {
+        let Some(session) = self.inner.session.get() else { return };
+        for handle in handles(session) {
+            if let Err(err) = session.pause(&handle).await {
+                tracing::debug!(error = %err, "could not pause a download");
+            }
+        }
+    }
+
+    /// Resumes every paused download that is not complete.
+    #[expect(dead_code, reason = "Faz 2.1 otomasyonu (oyun kapanınca indirmeleri sürdür) için arayüz")]
+    pub async fn resume_all(&self) {
+        let Some(session) = self.inner.session.get() else { return };
+        for handle in handles(session) {
+            if handle.is_paused()
+                && !handle.stats().finished
+                && let Err(err) = session.unpause(&handle).await
+            {
+                tracing::debug!(error = %err, "could not resume a download");
+            }
+        }
+    }
+
+    // ── Progress ─────────────────────────────────────────────────────────
+
+    fn publish_progress(&self, session: &Session) {
+        if let Err(err) = self.inner.app.emit(PROGRESS_EVENT, rows(session)) {
+            tracing::warn!(error = %err, "could not emit torrent-progress");
+        }
+    }
+
+    fn spawn_progress_loop(&self) {
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut was_empty = true;
+            loop {
+                tokio::time::sleep(TICK).await;
+                let Some(session) = torrents.inner.session.get() else { continue };
+                if session.cancellation_token().is_cancelled() {
+                    break;
+                }
+                torrents.settle_finished(session).await;
+                let rows = rows(session);
+                // An empty list is sent once, not every second.
+                if rows.is_empty() && was_empty {
+                    continue;
+                }
+                was_empty = rows.is_empty();
+                if let Err(err) = torrents.inner.app.emit(PROGRESS_EVENT, rows) {
+                    tracing::warn!(error = %err, "could not emit torrent-progress");
+                }
+            }
+        });
+    }
+
+    /// Without "keep seeding", a completed torrent is paused once. One found
+    /// already paused counts as settled too: resuming it is the user's choice.
+    /// While seeding is on nothing is recorded, so turning it off later still
+    /// pauses what is seeding.
+    async fn settle_finished(&self, session: &Arc<Session>) {
+        if self.inner.seed_on_complete.load(Ordering::Relaxed) {
+            return;
+        }
+        for handle in handles(session) {
+            let stats = handle.stats();
+            if !stats.finished || lock(&self.inner.settled).contains(&handle.id()) {
+                continue;
+            }
+            match stats.state {
+                TorrentStatsState::Live => match session.pause(&handle).await {
+                    Ok(()) => {
+                        lock(&self.inner.settled).insert(handle.id());
+                    }
+                    Err(err) => tracing::debug!(error = %err, "could not pause a completed download"),
+                },
+                TorrentStatsState::Paused => {
+                    lock(&self.inner.settled).insert(handle.id());
+                }
+                TorrentStatsState::Initializing { .. } | TorrentStatsState::Error => {}
+            }
+        }
+    }
+
+    // ── Settings ─────────────────────────────────────────────────────────
+
+    pub async fn settings(&self) -> AppResult<TorrentSettings> {
+        let (stored, seed_on_complete) = self.inner.db.run(|c| repo::settings(c)).await?;
+        let (download_dir, is_default) = match stored {
+            Some(dir) => (dir, false),
+            None => (self.default_dir()?.to_string_lossy().into_owned(), true),
+        };
+        Ok(TorrentSettings { download_dir, is_default, seed_on_complete })
+    }
+
+    pub async fn set_settings(&self, input: TorrentSettingsInput) -> AppResult<TorrentSettings> {
+        let dir = match input.download_dir {
+            Some(raw) => {
+                let forbidden = self.inner.forbidden.clone();
+                let checked = blocking(move || paths::check_destination(&raw, &forbidden)).await?;
+                Some(checked.to_string_lossy().into_owned())
+            }
+            None => None,
+        };
+        let seed = input.seed_on_complete;
+        self.inner.db.run(move |c| repo::set_settings(c, dir.as_deref(), seed)).await?;
+        self.inner.seed_on_complete.store(seed, Ordering::Relaxed);
+        self.settings().await
+    }
+
+    fn default_dir(&self) -> AppResult<PathBuf> {
+        Ok(self.inner.app.path().download_dir()?.join(DEFAULT_SUBFOLDER))
+    }
+
+    /// Where a preview says the files will go (nothing is created yet).
+    async fn preview_destination(&self) -> AppResult<PathBuf> {
+        let (stored, _) = self.inner.db.run(|c| repo::settings(c)).await?;
+        stored.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)))
+    }
+
+    /// The folder of the settings, checked; the default one is created inside
+    /// the user's Downloads folder (itself checked first) when missing.
+    async fn download_dir(&self, create_default: bool) -> AppResult<PathBuf> {
+        let (stored, _) = self.inner.db.run(|c| repo::settings(c)).await?;
+        let forbidden = self.inner.forbidden.clone();
+        match stored {
+            Some(dir) => blocking(move || paths::check_destination(&dir, &forbidden)).await,
+            None => {
+                let downloads = self.inner.app.path().download_dir()?;
+                blocking(move || {
+                    let parent = paths::check_destination(&downloads.to_string_lossy(), &forbidden)?;
+                    let dir = parent.join(DEFAULT_SUBFOLDER);
+                    if create_default {
+                        std::fs::create_dir_all(&dir)?;
+                    }
+                    Ok(dir)
+                })
+                .await
+            }
+        }
+    }
+
+    // ── Requests from other modules ──────────────────────────────────────
+
+    /// Previews what another module asks to download (`DownloadRequested`).
+    pub fn spawn_request_listener(&self, bus: &EventBus) {
+        let torrents = self.clone();
+        let mut rx = bus.subscribe();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(DomainEvent::DownloadRequested { source, title }) => torrents.requested(source, title),
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "torrent request listener lagged"),
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    fn requested(&self, source: DownloadSource, title: String) {
+        let source = match source {
+            DownloadSource::Magnet(link) => magnet::parse(&link).map(Source::Magnet),
+            DownloadSource::TorrentUrl(url) => net::parse_https_url(&url).map(|u| Source::TorrentUrl(u.to_string())),
+        };
+        if let Err(err) = source.and_then(|source| self.begin(source, title.clone())) {
+            // No preview id exists yet; `0` is never issued and only shows the error.
+            self.confirm(InspectUpdate { id: 0, title, state: InspectState::Failed { message: err.to_string() } });
+        }
+    }
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(f).await?
+}
+
+fn handles(session: &Session) -> Vec<Arc<ManagedTorrent>> {
+    session.with_torrents(|all| all.map(|(_, handle)| handle.clone()).collect())
+}
+
+/// Whether the session file lists any download (`{"torrents":{…}}`).
+fn has_saved_downloads(session_json: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(session_json)
+        .ok()
+        .and_then(|v| v.get("torrents")?.as_object().map(|t| !t.is_empty()))
+        .unwrap_or(false)
+}
+
+/// A picked `.torrent`: an absolute path to a file with that extension.
+fn torrent_file_path(raw: &str) -> AppResult<PathBuf> {
+    let path = PathBuf::from(raw.trim());
+    let is_torrent = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"));
+    if !path.is_absolute() || !is_torrent {
+        return Err(AppError::InvalidInput("Bir .torrent dosyası seçin".into()));
+    }
+    Ok(path)
+}
+
+async fn read_torrent_file(path: PathBuf) -> AppResult<Vec<u8>> {
+    let meta = tokio::fs::metadata(&path).await.map_err(|_| AppError::NotFound(".torrent dosyası".into()))?;
+    if !meta.is_file() {
+        return Err(AppError::InvalidInput("Bir .torrent dosyası seçin".into()));
+    }
+    if meta.len() > MAX_TORRENT_BYTES as u64 {
+        return Err(AppError::InvalidInput(".torrent dosyası 10 MB sınırını aşıyor".into()));
+    }
+    Ok(tokio::fs::read(&path).await?)
+}
+
+/// Checks every file path of a listed torrent and builds its preview.
+fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Ready> {
+    let mut files = Vec::new();
+    for details in listed.info.iter_file_details() {
+        let attrs = details.attrs();
+        if attrs.symlink {
+            return Err(AppError::InvalidInput("Torrent sembolik bağlantı içeriyor, eklenmedi".into()));
+        }
+        if !attrs.padding {
+            files.push((details.filename.to_vec(), details.len));
+        }
+    }
+    let parts: Vec<&Vec<String>> = files.iter().map(|(parts, _)| parts).collect();
+    paths::check_file_paths(&parts)?;
+    let info_hash = listed.info_hash.as_string();
+    let name = listed.info.name().map(|n| n.into_owned()).unwrap_or_else(|| info_hash.clone());
+    let preview = Preview {
+        name,
+        total_bytes: files.iter().map(|(_, len)| len).sum(),
+        file_count: files.len(),
+        files: files
+            .iter()
+            .take(PREVIEW_FILES)
+            .map(|(parts, len)| PreviewFile { path: parts.join("/"), bytes: *len })
+            .collect(),
+        destination: destination.to_string_lossy().into_owned(),
+    };
+    Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash })
+}
+
+fn rows(session: &Session) -> Vec<TorrentRow> {
+    let mut rows: Vec<TorrentRow> = handles(session).iter().map(|h| row_of(h)).collect();
+    rows.sort_by_key(|r| r.id);
+    rows
+}
+
+fn row_of(handle: &ManagedTorrent) -> TorrentRow {
+    let stats = handle.stats();
+    let speed = |mib: f64| (mib * BYTES_PER_MIB).max(0.0).round() as u64;
+    let (download_speed, upload_speed) =
+        stats.live.as_ref().map_or((0, 0), |l| (speed(l.download_speed.mbps), speed(l.upload_speed.mbps)));
+    let status = status_of(&stats.state, stats.finished);
+    TorrentRow {
+        id: handle.id(),
+        name: handle.name().unwrap_or_else(|| handle.info_hash().as_string()),
+        status,
+        progress_bytes: stats.progress_bytes,
+        total_bytes: stats.total_bytes,
+        download_speed,
+        upload_speed,
+        uploaded_bytes: stats.uploaded_bytes,
+        eta_secs: eta(status, stats.total_bytes.saturating_sub(stats.progress_bytes), download_speed),
+        error: stats.error.map(|_| DOWNLOAD_FAILED.to_owned()),
+    }
+}
+
+fn status_of(state: &TorrentStatsState, finished: bool) -> TorrentStatus {
+    match (state, finished) {
+        (TorrentStatsState::Initializing { .. }, _) => TorrentStatus::Checking,
+        (TorrentStatsState::Live, false) => TorrentStatus::Downloading,
+        (TorrentStatsState::Live, true) => TorrentStatus::Seeding,
+        (TorrentStatsState::Paused, false) => TorrentStatus::Paused,
+        (TorrentStatsState::Paused, true) => TorrentStatus::Completed,
+        (TorrentStatsState::Error, _) => TorrentStatus::Error,
+    }
+}
+
+fn eta(status: TorrentStatus, left: u64, bytes_per_sec: u64) -> Option<u64> {
+    (status == TorrentStatus::Downloading && bytes_per_sec > 0 && left > 0).then(|| left.div_ceil(bytes_per_sec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finished_torrent_is_complete_or_seeding_and_errors_win() {
+        assert_eq!(status_of(&TorrentStatsState::Live, false), TorrentStatus::Downloading);
+        assert_eq!(status_of(&TorrentStatsState::Live, true), TorrentStatus::Seeding);
+        assert_eq!(status_of(&TorrentStatsState::Paused, false), TorrentStatus::Paused);
+        assert_eq!(status_of(&TorrentStatsState::Paused, true), TorrentStatus::Completed);
+        assert_eq!(status_of(&TorrentStatsState::Initializing { paused: false }, true), TorrentStatus::Checking);
+        assert_eq!(status_of(&TorrentStatsState::Error, true), TorrentStatus::Error);
+    }
+
+    #[test]
+    fn time_left_is_only_given_while_downloading() {
+        assert_eq!(eta(TorrentStatus::Downloading, 10, 3), Some(4));
+        assert_eq!(eta(TorrentStatus::Downloading, 10, 0), None);
+        assert_eq!(eta(TorrentStatus::Paused, 10, 3), None);
+        assert_eq!(eta(TorrentStatus::Downloading, 0, 3), None);
+    }
+
+    #[test]
+    fn the_session_starts_at_launch_only_with_downloads_to_resume() {
+        assert!(has_saved_downloads(br#"{"torrents":{"0":{"info_hash":"00"}}}"#));
+        assert!(!has_saved_downloads(br#"{"torrents":{}}"#));
+        assert!(!has_saved_downloads(b"not json"));
+        assert!(!has_saved_downloads(b""));
+    }
+
+    #[test]
+    fn only_an_absolute_torrent_file_can_be_picked() {
+        assert!(torrent_file_path(r"C:\Users\me\Downloads\game.TORRENT").is_ok());
+        assert!(torrent_file_path(r"game.torrent").is_err());
+        assert!(torrent_file_path(r"C:\Users\me\setup.exe").is_err());
+        assert!(torrent_file_path(r"C:\Users\me\torrent").is_err());
+    }
+}

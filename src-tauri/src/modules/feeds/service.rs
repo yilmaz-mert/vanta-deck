@@ -19,6 +19,8 @@ use super::repo::{self, FeedRow, KEEP_ITEMS};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus};
+use crate::core::magnet;
 use crate::core::title::normalize_title;
 use crate::core::net::{self, Validators};
 
@@ -44,6 +46,7 @@ pub struct Feeds {
 struct Inner {
     app: AppHandle,
     db: Db,
+    bus: EventBus,
     http: reqwest::Client,
     images_dir: PathBuf,
     /// One refresh at a time; a second caller waits for the first.
@@ -53,9 +56,9 @@ struct Inner {
 }
 
 impl Feeds {
-    pub fn new(app: AppHandle, db: Db, images_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
-        Ok(Self { inner: Arc::new(Inner { app, db, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new() }) })
+        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new() }) })
     }
 
     fn db(&self) -> &Db {
@@ -163,6 +166,14 @@ impl Feeds {
         })
         .await??;
         self.mark_read(vec![id]).await
+    }
+
+    /// Asks the torrent client (through the event bus) to preview the item's
+    /// download. The webview sends only the id; the address stays here.
+    pub async fn download(&self, id: i64) -> AppResult<()> {
+        let (title, magnet, url) = self.db().run(move |c| repo::download_source(c, id)).await?;
+        self.inner.bus.publish(download_request(title, magnet.as_deref(), url.as_deref())?);
+        Ok(())
     }
 
     // ── Refreshing ───────────────────────────────────────────────────────
@@ -378,9 +389,40 @@ fn clean_terms(raw: Vec<String>, max_count: usize, singular: &str, plural: &str)
     Ok(terms)
 }
 
+/// The event asking for an item's download: its magnet when it has one,
+/// otherwise its `.torrent` address. Both are checked again on the way out.
+fn download_request(title: String, magnet: Option<&str>, url: Option<&str>) -> AppResult<DomainEvent> {
+    let source = match (magnet, url) {
+        (Some(link), _) => DownloadSource::Magnet(magnet::parse(link)?),
+        (None, Some(url)) => DownloadSource::TorrentUrl(net::parse_https_url(url)?.to_string()),
+        (None, None) => return Err(AppError::InvalidInput("Bu haberde indirilebilir bir bağlantı yok".into())),
+    };
+    Ok(DomainEvent::DownloadRequested { source, title })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_download_request_reaches_the_bus_with_the_magnet_first() -> AppResult<()> {
+        let bus = EventBus::new(4);
+        let mut rx = bus.subscribe();
+        let link = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        bus.publish(download_request("Game".into(), Some(link), Some("https://a.test/g.torrent"))?);
+        let got = rx.recv().await.map_err(|e| AppError::Remote(e.to_string()))?;
+        assert_eq!(got, DomainEvent::DownloadRequested { source: DownloadSource::Magnet(link.into()), title: "Game".into() });
+
+        let file = download_request("Game".into(), None, Some("https://a.test/g.torrent"))?;
+        assert_eq!(
+            file,
+            DomainEvent::DownloadRequested { source: DownloadSource::TorrentUrl("https://a.test/g.torrent".into()), title: "Game".into() }
+        );
+        assert!(download_request("Game".into(), None, None).is_err(), "nothing to download");
+        assert!(download_request("Game".into(), None, Some("http://a.test/g.torrent")).is_err(), "https only");
+        assert!(download_request("Game".into(), Some("magnet:?dn=x"), None).is_err(), "no info hash");
+        Ok(())
+    }
 
     fn settings(interval: u32, words: &[&str]) -> FeedSettings {
         FeedSettings { interval_mins: interval, keywords: words.iter().map(|w| (*w).to_owned()).collect(), blocked: vec![] }

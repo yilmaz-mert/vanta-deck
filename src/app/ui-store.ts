@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { PageId } from "./navigation";
 
-export type SettingsTab = "appearance" | "library" | "cloud" | "feeds" | "system";
+export type SettingsTab = "appearance" | "library" | "cloud" | "feeds" | "downloads" | "system";
 
 interface Prefs {
   sidebarStartsCollapsed: boolean;

@@ -11,7 +11,7 @@ use reqwest::Url;
 use super::details;
 use super::model::MetaPair;
 use crate::core::error::{AppError, AppResult};
-use crate::core::markup;
+use crate::core::{magnet, markup};
 
 /// Longest summary kept (characters).
 pub const SUMMARY_CHARS: usize = 400;
@@ -70,7 +70,7 @@ fn item(entry: &feed_rs::model::Entry) -> Option<ParsedItem> {
     let url = entry.links.iter().map(|l| l.href.trim()).find(|href| https(href)).map(str::to_owned);
     // The richer of the two bodies carries the details block and the cover.
     let body = [summary_html, content_html].into_iter().flatten().max_by_key(|h| h.len()).unwrap_or_default();
-    let lines: Vec<String> = markup::clean_body(body).iter().map(|l| details::without_magnets(l)).collect();
+    let lines: Vec<String> = markup::clean_body(body).iter().map(|l| magnet::strip(l)).collect();
     let (mut meta, prose) = details::meta_of(&lines);
     add_tags(&mut meta, entry);
     let summary = cap(&prose.join(" "), SUMMARY_CHARS);
@@ -86,7 +86,7 @@ fn item(entry: &feed_rs::model::Entry) -> Option<ParsedItem> {
     let (enclosure_url, enclosure_bytes) = torrent_enclosure(entry).unzip();
     let link_texts = entry.links.iter().map(|l| l.href.as_str());
     let media_texts = entry.media.iter().flat_map(|m| &m.content).filter_map(|c| c.url.as_ref().map(|u| u.as_str()));
-    let magnet = details::find_magnet(link_texts.chain(media_texts).chain([summary_html, content_html].into_iter().flatten()));
+    let magnet = magnet::find(link_texts.chain(media_texts).chain([summary_html, content_html].into_iter().flatten()));
     Some(ParsedItem {
         guid,
         title,

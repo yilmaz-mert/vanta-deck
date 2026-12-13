@@ -71,6 +71,17 @@ const COMMANDS: &[&str] = &[
     "get_feed_settings",
     "set_feed_settings",
     "open_feed_item",
+    "download_feed_item",
+    "torrent_inspect",
+    "torrent_cancel_inspect",
+    "torrent_add",
+    "torrent_list",
+    "torrent_pause",
+    "torrent_resume",
+    "torrent_remove",
+    "torrent_open_folder",
+    "torrent_settings",
+    "set_torrent_settings",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

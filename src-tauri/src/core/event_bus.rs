@@ -38,6 +38,41 @@ pub enum DomainEvent {
     SaveSynced { game_id: String, snapshot_id: String },
     /// A save backup failed. `reason` is user-facing text and never carries a secret.
     SaveSyncFailed { game_id: String, reason: String },
+    /// The user asked (by clicking, never automatically) to download something
+    /// with the torrent client. The torrent module previews it and asks for
+    /// confirmation; nothing starts without it.
+    DownloadRequested { source: DownloadSource, title: String },
+}
+
+/// What to download. The address may carry a private tracker passkey, so
+/// neither `Debug` (the event logger) nor `Serialize` ever shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum DownloadSource {
+    /// A normalized magnet link (`core::magnet`).
+    Magnet(String),
+    /// An `https` `.torrent` address, fetched through `core::net`.
+    TorrentUrl(String),
+}
+
+impl DownloadSource {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Magnet(_) => "magnet",
+            Self::TorrentUrl(_) => "torrentUrl",
+        }
+    }
+}
+
+impl std::fmt::Debug for DownloadSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "DownloadSource::{}(…)", self.kind())
+    }
+}
+
+impl Serialize for DownloadSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.kind())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +157,17 @@ mod tests {
         assert_eq!(bus.stats().subscribers, 1);
         drop(rx);
         assert_eq!(bus.stats().subscribers, 0);
+    }
+
+    #[test]
+    fn a_download_source_never_shows_its_address() -> Result<(), serde_json::Error> {
+        let secret = "https://tracker.test/dl/1.torrent?passkey=abc123";
+        let event = DomainEvent::DownloadRequested { source: DownloadSource::TorrentUrl(secret.into()), title: "T".into() };
+        let debug = format!("{event:?}");
+        let json = serde_json::to_string(&event)?;
+        assert!(!debug.contains("passkey") && !json.contains("passkey"), "{debug} {json}");
+        assert!(debug.contains("torrentUrl"));
+        Ok(())
     }
 
     #[test]

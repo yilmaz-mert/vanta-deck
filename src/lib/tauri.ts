@@ -424,6 +424,66 @@ export interface FeedRefreshReport {
   failed: number;
 }
 
+// ── Torrent (Step 3.6) ────────────────────────────────────────────────────
+
+/** `model::InspectSource` — what to preview: a pasted magnet or a picked `.torrent`. */
+export type TorrentInspectSource = { kind: "magnet"; value: string } | { kind: "file"; path: string };
+
+export interface TorrentPreviewFile {
+  /** Path inside the torrent, parts joined with `/`. */
+  path: string;
+  bytes: number;
+}
+
+/** `model::Preview` — what a torrent holds, before anything is downloaded. */
+export interface TorrentPreview {
+  name: string;
+  totalBytes: number;
+  fileCount: number;
+  /** The first 500 files. */
+  files: TorrentPreviewFile[];
+  /** Where it goes unless another folder is picked. */
+  destination: string;
+}
+
+/** `model::InspectUpdate` — payload of `vanta://torrent-confirm`. Id `0` only reports a failure. */
+export type TorrentInspectUpdate = { id: number; title: string } & (
+  | { state: "resolving" }
+  | { state: "ready"; preview: TorrentPreview }
+  | { state: "failed"; message: string }
+);
+
+export type TorrentStatus = "checking" | "downloading" | "seeding" | "paused" | "completed" | "error";
+
+/** `model::TorrentRow` — payload (as a list) of `vanta://torrent-progress`. */
+export interface TorrentRow {
+  id: number;
+  name: string;
+  status: TorrentStatus;
+  progressBytes: number;
+  totalBytes: number;
+  /** Bytes per second. */
+  downloadSpeed: number;
+  uploadSpeed: number;
+  uploadedBytes: number;
+  etaSecs: number | null;
+  error: string | null;
+}
+
+export interface TorrentSettings {
+  /** The folder new downloads go into (resolved, also when default). */
+  downloadDir: string;
+  /** No folder chosen: `Downloads\Vanta Deck`. */
+  isDefault: boolean;
+  seedOnComplete: boolean;
+}
+
+export interface TorrentSettingsInput {
+  /** `null` = back to the default folder. */
+  downloadDir: string | null;
+  seedOnComplete: boolean;
+}
+
 export type IpcErrorKind =
   | "io"
   | "tauri"
@@ -516,6 +576,17 @@ interface Commands {
   get_feed_settings: { args: NoArgs; result: FeedSettings };
   set_feed_settings: { args: { settings: FeedSettings }; result: FeedSettings };
   open_feed_item: { args: { id: number }; result: null };
+  download_feed_item: { args: { id: number }; result: null };
+  torrent_inspect: { args: { source: TorrentInspectSource }; result: number };
+  torrent_cancel_inspect: { args: { id: number }; result: null };
+  torrent_add: { args: { id: number; destination: string | null }; result: null };
+  torrent_list: { args: NoArgs; result: TorrentRow[] };
+  torrent_pause: { args: { id: number }; result: null };
+  torrent_resume: { args: { id: number }; result: null };
+  torrent_remove: { args: { id: number; deleteFiles: boolean }; result: null };
+  torrent_open_folder: { args: { id: number }; result: null };
+  torrent_settings: { args: NoArgs; result: TorrentSettings };
+  set_torrent_settings: { args: { settings: TorrentSettingsInput }; result: TorrentSettings };
 }
 
 export class IpcCallError extends Error {
@@ -666,6 +737,23 @@ export const ipc = {
     setSettings: (settings: FeedSettings) => call("set_feed_settings", { settings }),
     /** Opens the item's page in the browser (Rust picks the address) and marks it read. */
     openItem: (id: number) => call("open_feed_item", { id }),
+    /** Sends the item's magnet / .torrent to the torrent confirmation dialog (Rust reads the address). */
+    download: (id: number) => call("download_feed_item", { id }),
+  },
+  /** Embedded torrent client. Nothing downloads without a confirmed preview. */
+  torrents: {
+    /** Starts a preview; its steps arrive through `events.onTorrentConfirm`. */
+    inspect: (source: TorrentInspectSource) => call("torrent_inspect", { source }),
+    cancelInspect: (id: number) => call("torrent_cancel_inspect", { id }),
+    /** Adds a confirmed preview; `destination` null = the settings' folder. */
+    add: (id: number, destination: string | null) => call("torrent_add", { id, destination }),
+    list: () => call("torrent_list", {}),
+    pause: (id: number) => call("torrent_pause", { id }),
+    resume: (id: number) => call("torrent_resume", { id }),
+    remove: (id: number, deleteFiles: boolean) => call("torrent_remove", { id, deleteFiles }),
+    openFolder: (id: number) => call("torrent_open_folder", { id }),
+    settings: () => call("torrent_settings", {}),
+    setSettings: (settings: TorrentSettingsInput) => call("set_torrent_settings", { settings }),
   },
 } as const;
 
@@ -682,6 +770,11 @@ const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
 
 /** Mirrors `feeds::service::FEEDS_CHANGED_EVENT`; broadcast to every window. */
 const FEEDS_CHANGED_EVENT = "vanta://feeds-changed";
+
+/** Mirrors `torrent::service::CONFIRM_EVENT`. */
+const TORRENT_CONFIRM_EVENT = "vanta://torrent-confirm";
+/** Mirrors `torrent::service::PROGRESS_EVENT`. */
+const TORRENT_PROGRESS_EVENT = "vanta://torrent-progress";
 
 /** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
 const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
@@ -734,6 +827,55 @@ function isSyncProgress(p: unknown): p is SyncProgress {
   );
 }
 
+function isRecord(p: unknown): p is Record<string, unknown> {
+  return typeof p === "object" && p !== null;
+}
+
+function isPreview(p: unknown): p is TorrentPreview {
+  return (
+    isRecord(p) &&
+    typeof p.name === "string" &&
+    typeof p.totalBytes === "number" &&
+    typeof p.fileCount === "number" &&
+    typeof p.destination === "string" &&
+    Array.isArray(p.files) &&
+    p.files.every((f: unknown) => isRecord(f) && typeof f.path === "string" && typeof f.bytes === "number")
+  );
+}
+
+function isInspectUpdate(p: unknown): p is TorrentInspectUpdate {
+  if (!isRecord(p) || typeof p.id !== "number" || typeof p.title !== "string") return false;
+  switch (p.state) {
+    case "resolving":
+      return true;
+    case "ready":
+      return isPreview(p.preview);
+    case "failed":
+      return typeof p.message === "string";
+    default:
+      return false;
+  }
+}
+
+const TORRENT_STATUSES: readonly string[] = ["checking", "downloading", "seeding", "paused", "completed", "error"];
+
+function isTorrentRow(p: unknown): p is TorrentRow {
+  return (
+    isRecord(p) &&
+    typeof p.id === "number" &&
+    typeof p.name === "string" &&
+    typeof p.status === "string" &&
+    TORRENT_STATUSES.includes(p.status) &&
+    typeof p.progressBytes === "number" &&
+    typeof p.totalBytes === "number" &&
+    typeof p.downloadSpeed === "number" &&
+    typeof p.uploadSpeed === "number" &&
+    typeof p.uploadedBytes === "number" &&
+    (p.etaSecs === null || typeof p.etaSecs === "number") &&
+    (p.error === null || typeof p.error === "string")
+  );
+}
+
 const noopUnlisten: UnlistenFn = () => {};
 
 function isGameStatus(p: unknown): p is GameStatus {
@@ -777,6 +919,19 @@ export const events = {
     isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onFeedsChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(FEEDS_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onTorrentConfirm: (handler: (update: TorrentInspectUpdate) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(TORRENT_CONFIRM_EVENT, (e) => {
+          if (isInspectUpdate(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onTorrentProgress: (handler: (rows: TorrentRow[]) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(TORRENT_PROGRESS_EVENT, (e) => {
+          const rows: unknown = e.payload;
+          if (Array.isArray(rows) && rows.every(isTorrentRow)) handler(rows);
+        })
+      : Promise.resolve(noopUnlisten),
 } as const;
 
 /** Native pickers (main window only — `dialog:allow-open`). `null` = cancelled. */
@@ -795,6 +950,12 @@ export const dialogs = {
   pickFile: async (title: string): Promise<string | null> => {
     if (!isTauri()) return null;
     const picked = await open({ multiple: false, directory: false, title });
+    return typeof picked === "string" ? picked : null;
+  },
+  /** A `.torrent` file; Rust reads and checks it. */
+  pickTorrent: async (title: string): Promise<string | null> => {
+    if (!isTauri()) return null;
+    const picked = await open({ multiple: false, title, filters: [{ name: "Torrent", extensions: ["torrent"] }] });
     return typeof picked === "string" ? picked : null;
   },
   pickImage: async (title: string): Promise<string | null> => {

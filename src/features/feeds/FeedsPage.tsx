@@ -1,4 +1,4 @@
-import { CheckCheck, ExternalLink, FileDown, Magnet, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
+import { CheckCheck, Download, ExternalLink, FileDown, Magnet, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
@@ -206,6 +206,10 @@ function ItemCard({ item }: { item: FeedItem }) {
   const open = () => {
     ipc.feeds.openItem(item.id).catch((e: unknown) => notify({ tone: "error", title: "Sayfa açılamadı", message: errorMessage(e) }));
   };
+  // Only the id leaves the webview; the confirmation dialog opens from the Rust event.
+  const sendToTorrent = () => {
+    ipc.feeds.download(item.id).catch((e: unknown) => notify({ tone: "error", title: "Torrent'e gönderilemedi", message: errorMessage(e) }));
+  };
 
   return (
     <li className="flex gap-4 rounded-[14px] border border-hairline bg-surface p-4">
@@ -245,6 +249,12 @@ function ItemCard({ item }: { item: FeedItem }) {
               {item.download === "magnet" ? "Magnet" : ".torrent"}
               {item.downloadBytes ? <span className="numeric text-muted-foreground">{formatBytes(item.downloadBytes)}</span> : null}
             </span>
+          ) : null}
+          {item.download ? (
+            <Button size="sm" variant="ghost" onClick={sendToTorrent}>
+              <Download aria-hidden />
+              Torrent'e gönder
+            </Button>
           ) : null}
           {item.matches.map((m) => (
             <span key={m} className="rounded-md border border-brand/30 bg-brand/10 px-2 py-0.5 text-[12px] text-foreground">

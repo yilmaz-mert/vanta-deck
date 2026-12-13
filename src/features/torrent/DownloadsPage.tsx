@@ -1,0 +1,247 @@
+import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { notify } from "@/app/notices";
+import { formatEta, formatSize, previewTorrent, useTorrents } from "@/app/torrents";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field, Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { dialogs, errorMessage, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+
+const STATUS_LABELS: Record<TorrentStatus, string> = {
+  checking: "Denetleniyor",
+  downloading: "İniyor",
+  seeding: "Paylaşılıyor",
+  paused: "Duraklatıldı",
+  completed: "Tamamlandı",
+  error: "Hata",
+};
+
+export function DownloadsPage() {
+  const rows = useTorrents((s) => s.rows);
+  const [removing, setRemoving] = useState<TorrentRow | null>(null);
+
+  return (
+    <div className="mx-auto max-w-[920px]">
+      <PageHeader
+        title="İndirmeler"
+        description="Magnet bağlantıları ve .torrent dosyaları. Dosya listesini ve hedef klasörü onaylamadan hiçbir indirme başlamaz."
+      />
+
+      <AddPanel />
+
+      {rows !== null && rows.length === 0 ? (
+        <EmptyState
+          className="mt-5"
+          icon={Download}
+          title="Henüz indirme yok"
+          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Haberler'de indirilebilir bir haberin Torrent'e gönder düğmesine bas."
+        />
+      ) : (
+        <ul className="mt-5 flex flex-col gap-3" aria-label="İndirmeler">
+          {rows?.map((row) => (
+            <DownloadRow key={row.id} row={row} onRemove={() => setRemoving(row)} />
+          ))}
+        </ul>
+      )}
+
+      <p className="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-faint">
+        <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
+        İlk indirmede Windows Güvenlik Duvarı izin sorabilir; gelen bağlantı açılmaz, reddetmek indirmeyi durdurmaz.
+      </p>
+
+      <RemoveDialog row={removing} onClose={() => setRemoving(null)} />
+    </div>
+  );
+}
+
+function AddPanel() {
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || link.trim() === "") return;
+    setBusy(true);
+    if (await previewTorrent({ kind: "magnet", value: link.trim() })) setLink("");
+    setBusy(false);
+  };
+
+  const pickFile = async () => {
+    const path = await dialogs.pickTorrent(".torrent dosyası seç");
+    if (path) await previewTorrent({ kind: "file", path });
+  };
+
+  return (
+    <Panel className="mt-6 px-5 py-4">
+      <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
+        <Field id="torrent-magnet" label="Magnet bağlantısı" className="min-w-[260px] flex-1">
+          <Input
+            id="torrent-magnet"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="magnet:?xt=urn:btih:…"
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </Field>
+        <Button type="submit" variant="primary" disabled={busy || link.trim() === ""}>
+          <Magnet />
+          Önizle
+        </Button>
+        <Button onClick={() => void pickFile()}>
+          <FileDown />
+          .torrent dosyası seç
+        </Button>
+      </form>
+    </Panel>
+  );
+}
+
+function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
+  const ratio = row.totalBytes > 0 ? Math.min(1, row.progressBytes / row.totalBytes) : 0;
+  const percent = Math.floor(ratio * 1000) / 10;
+  const paused = row.status === "paused" || row.status === "completed";
+  const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
+
+  const toggle = () => {
+    if (paused) ipc.torrents.resume(row.id).catch(fail("İndirme sürdürülemedi"));
+    else ipc.torrents.pause(row.id).catch(fail("İndirme duraklatılamadı"));
+  };
+
+  return (
+    <li className="rounded-[14px] border border-hairline bg-surface px-5 py-4">
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[14px] font-medium text-foreground select-text" title={row.name}>
+            {row.name}
+          </h2>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+            <span className={cn(row.status === "error" ? "text-destructive" : row.status === "downloading" ? "text-foreground" : undefined)}>
+              {STATUS_LABELS[row.status]}
+            </span>
+            <span className="numeric">
+              {formatSize(row.progressBytes)} / {formatSize(row.totalBytes)}
+            </span>
+            {row.status === "downloading" || row.status === "seeding" ? (
+              <>
+                <span className="numeric inline-flex items-center gap-1" title="İndirme hızı">
+                  <ArrowDown className="size-3.5" aria-label="İndirme" />
+                  {formatSize(row.downloadSpeed)}/sn
+                </span>
+                <span className="numeric inline-flex items-center gap-1" title="Gönderme hızı">
+                  <ArrowUp className="size-3.5" aria-label="Gönderme" />
+                  {formatSize(row.uploadSpeed)}/sn
+                </span>
+              </>
+            ) : null}
+            {row.etaSecs !== null ? <span className="numeric">{formatEta(row.etaSecs)} kaldı</span> : null}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {row.status !== "checking" ? (
+            <Button size="icon" variant="ghost" aria-label={paused ? "Sürdür" : "Duraklat"} title={paused ? "Sürdür" : "Duraklat"} onClick={toggle}>
+              {paused ? <Play /> : <Pause />}
+            </Button>
+          ) : null}
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label="Klasörü aç"
+            title="Klasörü aç"
+            onClick={() => void ipc.torrents.openFolder(row.id).catch(fail("Klasör açılamadı"))}
+          >
+            <FolderOpen />
+          </Button>
+          <Button size="icon" variant="ghost" aria-label="Kaldır" title="Kaldır" onClick={onRemove}>
+            <Trash2 />
+          </Button>
+        </div>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={`${row.name} ilerlemesi`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        className="mt-3 h-1.5 overflow-hidden rounded-full bg-elevated"
+      >
+        <div
+          className={cn(
+            "h-full origin-left rounded-full transition-transform duration-700 ease-out",
+            row.status === "error"
+              ? "bg-destructive"
+              : row.status === "completed" || row.status === "seeding"
+                ? "bg-brand-alt"
+                : paused
+                  ? "bg-faint"
+                  : "bg-brand",
+          )}
+          style={{ transform: `scaleX(${ratio})` }}
+        />
+      </div>
+      {row.error ? <p className="mt-2 text-[12px] text-destructive select-text">{row.error}</p> : null}
+    </li>
+  );
+}
+
+function RemoveDialog({ row, onClose }: { row: TorrentRow | null; onClose: () => void }) {
+  const [deleteFiles, setDeleteFiles] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const close = () => {
+    setDeleteFiles(false);
+    onClose();
+  };
+
+  const remove = async () => {
+    if (!row || busy) return;
+    setBusy(true);
+    try {
+      await ipc.torrents.remove(row.id, deleteFiles);
+      notify({ tone: "success", title: deleteFiles ? "İndirme ve dosyaları silindi" : "İndirme listeden kaldırıldı", message: row.name });
+      close();
+    } catch (e) {
+      notify({ tone: "error", title: "İndirme kaldırılamadı", message: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={row !== null} onOpenChange={(open) => (open ? undefined : close())}>
+      {row ? (
+        <DialogContent title="İndirme kaldırılsın mı?" description={row.name} size="sm">
+          <DialogBody>
+            <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
+              <input
+                type="checkbox"
+                checked={deleteFiles}
+                onChange={(e) => setDeleteFiles(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-destructive"
+              />
+              <span>
+                İndirilen dosyaları da sil
+                <span className="block text-[12px] text-muted-foreground">
+                  Kapalıysa dosyalar diskte kalır, yalnızca listeden çıkar.
+                </span>
+              </span>
+            </label>
+          </DialogBody>
+          <DialogFooter className="justify-end">
+            <Button variant="ghost" onClick={close} disabled={busy}>
+              Vazgeç
+            </Button>
+            <Button variant={deleteFiles ? "primary" : "secondary"} onClick={() => void remove()} disabled={busy}>
+              <Trash2 />
+              {deleteFiles ? "Kaldır ve dosyaları sil" : "Listeden kaldır"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}

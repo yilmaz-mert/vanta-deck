@@ -174,6 +174,14 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE feed_items ADD COLUMN enclosure_bytes INTEGER;
     ALTER TABLE feed_settings ADD COLUMN blocked_json TEXT NOT NULL DEFAULT '[]';
     UPDATE feeds SET etag = NULL, last_modified = NULL;",
+    // 8: torrent client settings. NULL download_dir = `Downloads\Vanta Deck`,
+    // resolved at run time so it follows the user's Downloads folder.
+    "CREATE TABLE torrent_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        download_dir TEXT,
+        seed_on_complete INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO torrent_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]
@@ -311,6 +319,28 @@ mod tests {
             let interval: i64 = c.query_row("SELECT interval_mins FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
             let feeds: i64 = c.query_row("SELECT count(*) FROM feeds", [], |r| r.get(0))?;
             assert_eq!((games, interval, feeds), (1, 30, 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_8_adds_torrent_settings_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..7] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 7)?;
+        conn.execute_batch(
+            "INSERT INTO feeds (id, url, title, added_at) VALUES (1, 'https://a.test/f', 'A', 0);
+             INSERT INTO feed_items (feed_id, guid, title, fetched_at, magnet) VALUES (1, 'g', 'T', 0, 'magnet:?xt=urn:btih:x');",
+        )?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let magnet: Option<String> = c.query_row("SELECT magnet FROM feed_items", [], |r| r.get(0))?;
+            assert_eq!(magnet.as_deref(), Some("magnet:?xt=urn:btih:x"));
+            let (dir, seed): (Option<String>, i64) =
+                c.query_row("SELECT download_dir, seed_on_complete FROM torrent_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!((dir, seed), (None, 0), "default folder, seeding off");
             Ok(())
         })
     }

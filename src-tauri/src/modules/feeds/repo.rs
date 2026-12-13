@@ -214,6 +214,15 @@ pub fn item_url(c: &Connection, id: i64) -> AppResult<String> {
     url.flatten().ok_or_else(|| AppError::NotFound("Haber bağlantısı".into()))
 }
 
+/// The title and stored download addresses (magnet, `.torrent`) of an item.
+pub fn download_source(c: &Connection, id: i64) -> AppResult<(String, Option<String>, Option<String>)> {
+    c.query_row("SELECT title, magnet, enclosure_url FROM feed_items WHERE id = ?1", [id], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    })
+    .optional()?
+    .ok_or_else(|| AppError::NotFound("Haber".into()))
+}
+
 pub fn mark_read(c: &mut Connection, ids: &[i64], now: i64) -> AppResult<()> {
     let tx = c.transaction()?;
     for id in ids {
@@ -368,6 +377,8 @@ mod tests {
             file_only.enclosure_url = Some("https://a.test/g.torrent".into());
             upsert_items(c, id, &[file_only], 8)?;
             assert_eq!(items(c, None, false)?[0].download, Some(DownloadKind::TorrentFile));
+            assert_eq!(download_source(c, item_id)?, ("Game".into(), None, Some("https://a.test/g.torrent".into())));
+            assert!(download_source(c, item_id + 1000).is_err());
             Ok(())
         })
     }

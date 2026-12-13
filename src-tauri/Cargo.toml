@@ -48,6 +48,7 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 glob = "0.3"                                                   # manifest save-path wildcards
 dirs = "7"                                                     # Windows known folders
 feed-rs = "3.1.0"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
 [lints.rust]
 unsafe_code = "forbid"

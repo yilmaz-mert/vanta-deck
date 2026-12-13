@@ -4,6 +4,7 @@ import { ensureCoreStatus } from "@/app/core-status";
 import { ensureFeeds } from "@/app/feeds";
 import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
+import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
@@ -22,6 +23,8 @@ import { TitleBar } from "./TitleBar";
 const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const FeedsPage = lazy(() => import("@/features/feeds/FeedsPage").then((m) => ({ default: m.FeedsPage })));
+const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
+const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 /** The cover grid fills the window; dashboards widen; forms and prose stay narrow. */
@@ -46,6 +49,7 @@ export function MainShell() {
     ensureCoreStatus();
     ensureLibrary();
     ensureFeeds();
+    ensureTorrents();
     ensureCloudStatus(true);
     loadCloudGames();
     // Warm the palette chunk once the shell is idle so the first Ctrl+K is instant.
@@ -70,6 +74,7 @@ export function MainShell() {
         </main>
       </div>
       <PaletteHost />
+      <ConfirmHost />
       <Notices />
     </div>
   );
@@ -86,6 +91,8 @@ function PageView({ page }: { page: PageId }) {
       return <CloudSavePage />;
     case "feeds":
       return <FeedsPage />;
+    case "downloads":
+      return <DownloadsPage />;
     case "settings":
       return <SettingsPage />;
   }
@@ -95,6 +102,19 @@ function Notices() {
   const notices = useNotices((s) => s.notices);
   const dismiss = useNotices((s) => s.dismiss);
   return <NoticeStack notices={notices} onDismiss={dismiss} />;
+}
+
+/** Mounts the (lazy) torrent confirmation dialog on the first preview and keeps it afterwards. */
+function ConfirmHost() {
+  const open = useTorrents((s) => s.confirm !== null);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  return mounted ? (
+    <Suspense fallback={null}>
+      <ConfirmDialog />
+    </Suspense>
+  ) : null;
 }
 
 /** Mounts the (lazy) palette on first open and keeps it mounted afterwards. */

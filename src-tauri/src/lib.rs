@@ -7,7 +7,7 @@
 mod core;
 mod modules;
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 use tracing_subscriber::EnvFilter;
 
 use crate::core::db::{self, Db};
@@ -16,6 +16,7 @@ use crate::core::{app_info, appearance, shell, tray};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::feeds::{self, commands as feeds_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
+use crate::modules::torrent::{self, commands as torrent_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
@@ -37,7 +38,8 @@ pub fn run() {
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
-                feeds::init(app.handle(), db.clone(), &data_dir)?;
+                feeds::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
@@ -118,18 +120,42 @@ pub fn run() {
             feeds_cmd::get_feed_settings,
             feeds_cmd::set_feed_settings,
             feeds_cmd::open_feed_item,
+            feeds_cmd::download_feed_item,
+            torrent_cmd::torrent_inspect,
+            torrent_cmd::torrent_cancel_inspect,
+            torrent_cmd::torrent_add,
+            torrent_cmd::torrent_list,
+            torrent_cmd::torrent_pause,
+            torrent_cmd::torrent_resume,
+            torrent_cmd::torrent_remove,
+            torrent_cmd::torrent_open_folder,
+            torrent_cmd::torrent_settings,
+            torrent_cmd::set_torrent_settings,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(err) = result {
-        tracing::error!(error = %err, "Tauri runtime exited with an error");
-        std::process::exit(1);
+    match result {
+        Ok(app) => app.run(|app, event| {
+            if let RunEvent::Exit = event {
+                // Writes the downloads' resume data; bounded to 5 s.
+                tauri::async_runtime::block_on(torrent::shutdown(app));
+            }
+        }),
+        Err(err) => {
+            tracing::error!(error = %err, "Tauri runtime exited with an error");
+            std::process::exit(1);
+        }
     }
 }
 
+/// The torrent engine's task and tracker logs name peers' addresses and
+/// tracker URLs (which may hold a passkey): only its warnings are kept.
+const LOG_FILTER: &str =
+    "info,vanta_deck_lib=debug,librqbit=warn,librqbit_dht=warn,librqbit_core=off,librqbit_tracker_comms=off";
+
 fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,vanta_deck_lib=debug"));
+        .unwrap_or_else(|_| EnvFilter::new(LOG_FILTER));
     // `try_init` so a second call (e.g. from tests) is a no-op, not a panic.
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }

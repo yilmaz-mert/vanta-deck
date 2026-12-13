@@ -20,8 +20,8 @@ export type PageId =
   | "library"
   | "cloud-save"
   | "feeds"
+  | "downloads"
   | "maintenance"
-  | "torrent-feed"
   | "network-fan"
   | "settings";
 
@@ -50,6 +50,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { id: "library", label: "Oyun Kütüphanesi", icon: Gamepad2, keywords: ["oyunlar", "games", "library"] },
       { id: "cloud-save", label: "Cloud Save", icon: CloudUpload, keywords: ["yedek", "google drive", "kayıt"] },
       { id: "feeds", label: "Haberler", icon: Newspaper, keywords: ["rss", "atom", "feed", "haber", "yama", "sürüm"] },
+      { id: "downloads", label: "İndirmeler", icon: Download, keywords: ["torrent", "magnet", "indir", "download"] },
     ],
   },
   {
@@ -57,7 +58,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     status: "Planlı",
     items: [
       { id: "maintenance", label: "Bakım & Otomasyon", icon: Wrench, keywords: ["bağımlılık", "otomasyon", "temizlik"] },
-      { id: "torrent-feed", label: "İndirmeler", icon: Download, keywords: ["torrent", "rqbit", "indir", "magnet"] },
     ],
   },
   {
@@ -76,10 +76,10 @@ export const SETTINGS_ITEM: NavItem = {
 
 export const ALL_NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((g) => g.items), SETTINGS_ITEM];
 
-export type PlannedPageId = "maintenance" | "torrent-feed" | "network-fan";
+export type PlannedPageId = "maintenance" | "network-fan";
 
 export function isPlannedPage(id: PageId): id is PlannedPageId {
-  return id === "maintenance" || id === "torrent-feed" || id === "network-fan";
+  return id === "maintenance" || id === "network-fan";
 }
 
 export interface PlannedModule {
@@ -103,20 +103,6 @@ export const PLANNED_MODULES: Record<PlannedPageId, PlannedModule> = {
     architecture: [
       "Otomasyon motoru EventBus'taki olaylara abone olur, diğer modüllere doğrudan bağlanmaz.",
       "Yönetici yetkisi gereken adımlar Faz 3'teki Windows servisine devredilir.",
-    ],
-  },
-  "torrent-feed": {
-    title: "İndirmeler",
-    phase: 2,
-    summary: "Magnet bağlantılarını ve .torrent dosyalarını uygulamadan çıkmadan indirir.",
-    capabilities: [
-      "Uygulama içinde çalışan torrent istemcisi; indirmeden önce dosya listesi ve hedef klasör onaylanır.",
-      "Haberler'deki doğrulanmış serbest dağıtım kaynaklarında tek tıkla indirme.",
-      "Gönderim (seed) varsayılan olarak kapalıdır, ayardan açılır.",
-    ],
-    architecture: [
-      "Torrent kütüphanesi aynı süreçte çalışır, ayrı servis ve yönetici yetkisi gerekmez.",
-      "Haberler modülü indirme isteğini olayla iletir; iki modül birbirini içe aktarmaz.",
     ],
   },
   "network-fan": {
