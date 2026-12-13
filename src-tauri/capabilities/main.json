@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust.",
+  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust. Patch notes (Step 3.2): open_patch_note takes ids, never a URL; Rust opens the cached https link.",
   "windows": [
     "main"
   ],
@@ -42,6 +42,8 @@
     "allow-set-steamgriddb-key",
     "allow-delete-steamgriddb-key",
     "allow-fetch-missing-artwork",
+    "allow-get-game-patch-notes",
+    "allow-open-patch-note",
     "allow-cloud-status",
     "allow-cloud-connect",
     "allow-cloud-cancel-connect",

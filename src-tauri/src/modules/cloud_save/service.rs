@@ -1308,7 +1308,7 @@ mod tests {
             SavePath { template: "D:/Mine".into(), source: PathSource::Manual },
         ];
         cfg.last_local_hash = Some("h".into());
-        let entry = manifest::IndexedGame { name: "Game".into(), paths: vec!["%APPDATA%/New".into(), "D:/mine".into()] };
+        let entry = manifest::IndexedGame { steam_id: None, name: "Game".into(), paths: vec!["%APPDATA%/New".into(), "D:/mine".into()] };
         apply_manifest_entry(&mut cfg, &entry);
         let templates: Vec<&str> = cfg.paths.iter().map(|p| p.template.as_str()).collect();
         assert_eq!(templates, vec!["D:/Mine", "%APPDATA%/New"]);

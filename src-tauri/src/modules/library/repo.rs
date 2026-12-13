@@ -5,6 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::model::{ArtworkKind, Game, GameDetails, ImportReport, NewGame, ScanRoot};
+use super::news::PatchNote;
 use crate::core::error::{AppError, AppResult};
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
@@ -255,6 +256,43 @@ pub fn add_scan_root(conn: &Connection, path: &str, now: i64) -> AppResult<()> {
 
 pub fn remove_scan_root(conn: &Connection, id: i64) -> AppResult<()> {
     conn.execute("DELETE FROM scan_roots WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+// ── Patch notes cache ────────────────────────────────────────────────────
+
+/// One game's row of `game_news_cache`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewsCache {
+    pub title_key: String,
+    pub app_id: Option<u32>,
+    pub items: Vec<PatchNote>,
+    pub fetched_at: i64,
+}
+
+pub fn news_cache(c: &Connection, game_id: &str) -> AppResult<Option<NewsCache>> {
+    let row = c
+        .query_row(
+            "SELECT title_key, steam_app_id, items_json, fetched_at FROM game_news_cache WHERE game_id = ?1",
+            [game_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    // An unreadable row is only a cache miss.
+    Ok(row.and_then(|(title_key, app_id, json, fetched_at)| {
+        let items = serde_json::from_str(&json).ok()?;
+        Some(NewsCache { title_key, app_id, items, fetched_at })
+    }))
+}
+
+/// Does nothing if the game was removed meanwhile.
+pub fn save_news_cache(c: &Connection, game_id: &str, cache: &NewsCache) -> AppResult<()> {
+    let json = serde_json::to_string(&cache.items).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    c.execute(
+        "INSERT OR REPLACE INTO game_news_cache (game_id, title_key, steam_app_id, items_json, fetched_at)
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM games WHERE id = ?1)",
+        rusqlite::params![game_id, cache.title_key, cache.app_id, json, cache.fetched_at],
+    )?;
     Ok(())
 }
 

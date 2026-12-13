@@ -29,8 +29,6 @@ export function SteamGridDbSection() {
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [offerFetch, setOfferFetch] = useState(false);
-  const missing = useLibrary((s) => s.games.filter(hasMissingArtwork).length);
   const showForm = configured === false || editing;
 
   const save = async (e: FormEvent) => {
@@ -40,11 +38,12 @@ export function SteamGridDbSection() {
     try {
       const firstKey = configured === false;
       await ipc.steamGridDb.setKey(key);
-      setOfferFetch(firstKey);
       setKey("");
       setEditing(false);
       await refreshKeyStatus();
-      notify({ tone: "success", title: "SteamGridDB anahtarı kaydedildi", message: "Yeni eklenen oyunların görselleri otomatik indirilecek." });
+      notify({ tone: "success", title: "SteamGridDB anahtarı kaydedildi", message: "Eksik ve yeni eklenen oyun görselleri otomatik indirilir." });
+      // The first key: fill what is empty right away. Chosen images stay.
+      if (firstKey && useLibrary.getState().games.some(hasMissingArtwork)) void fetchMissingArtwork();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -123,27 +122,6 @@ export function SteamGridDbSection() {
               Sil
             </Button>
             <FetchArtworkButton />
-          </div>
-        ) : null}
-        {offerFetch && configured && missing > 0 ? (
-          <div role="status" className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand/40 bg-ambient px-4 py-3">
-            <p className="min-w-0 flex-1 text-[13px] text-foreground">
-              <span className="numeric">{missing}</span> oyunun görseli eksik. Şimdi arka planda indirilsin mi? Seçtiğin görseller
-              değiştirilmez.
-            </p>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => {
-                setOfferFetch(false);
-                void fetchMissingArtwork();
-              }}
-            >
-              İndir
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setOfferFetch(false)}>
-              Sonra
-            </Button>
           </div>
         ) : null}
       </div>

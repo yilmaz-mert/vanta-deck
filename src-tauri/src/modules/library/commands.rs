@@ -4,6 +4,7 @@
 use tauri::State;
 
 use super::artwork::{ArtworkOption, SgdbGame};
+use super::news::PatchNotes;
 use super::model::{ArtworkBatchReport, ArtworkKind, Game, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
 use super::scanner::ScanReport;
 use super::service::Library;
@@ -128,4 +129,18 @@ pub async fn delete_steamgriddb_key(library: State<'_, Library>) -> AppResult<()
 #[tauri::command]
 pub async fn fetch_missing_artwork(library: State<'_, Library>) -> AppResult<ArtworkBatchReport> {
     library.fetch_missing_artwork().await
+}
+
+#[tauri::command]
+pub async fn get_game_patch_notes(
+    library: State<'_, Library>,
+    game_id: String,
+    force_refresh: bool,
+) -> AppResult<PatchNotes> {
+    library.patch_notes(game_id, force_refresh).await
+}
+
+#[tauri::command]
+pub async fn open_patch_note(library: State<'_, Library>, game_id: String, item_id: String) -> AppResult<()> {
+    library.open_patch_note(game_id, item_id).await
 }

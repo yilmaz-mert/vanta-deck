@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { cn } from "@/lib/utils";
-import { FetchArtworkButton } from "./FetchArtwork";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
 
@@ -65,7 +64,6 @@ function LibraryGridView() {
         }
         actions={
           <>
-            <FetchArtworkButton />
             <Button disabled={!desktop} onClick={() => setAddOpen(true)}>
               <FilePlus2 />
               Oyun ekle

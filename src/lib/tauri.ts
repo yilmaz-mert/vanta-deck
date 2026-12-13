@@ -46,6 +46,23 @@ export interface CoreStatus {
   globalShortcut: GlobalShortcutStatus;
 }
 
+/** `modules::library::news::PatchNote`. Plain text only, never markup. */
+export interface PatchNote {
+  id: string;
+  title: string;
+  publishedAt: number;
+  lines: string[];
+  url: string | null;
+}
+
+/** `modules::library::news::PatchNotes`. `appId: null` = no Steam feed. */
+export interface PatchNotes {
+  appId: number | null;
+  items: PatchNote[];
+  fetchedAt: number | null;
+  stale: boolean;
+}
+
 /** `modules::library::model::Game` — timestamps are unix seconds. */
 export interface Game {
   id: string;
@@ -375,6 +392,8 @@ interface Commands {
   set_steamgriddb_key: { args: { key: string }; result: void };
   delete_steamgriddb_key: { args: NoArgs; result: void };
   fetch_missing_artwork: { args: NoArgs; result: ArtworkBatchReport };
+  get_game_patch_notes: { args: { gameId: string; forceRefresh: boolean }; result: PatchNotes };
+  open_patch_note: { args: { gameId: string; itemId: string }; result: null };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
@@ -478,6 +497,9 @@ export const ipc = {
     openFolder: (id: string) => call("open_game_folder", { id }),
     scanRoots: () => call("list_scan_roots", {}),
     removeScanRoot: (id: number) => call("remove_scan_root", { id }),
+    patchNotes: (gameId: string, forceRefresh: boolean) => call("get_game_patch_notes", { gameId, forceRefresh }),
+    /** Opens a cached item's page; Rust picks the URL. */
+    openPatchNote: (gameId: string, itemId: string) => call("open_patch_note", { gameId, itemId }),
   },
 
   artwork: {

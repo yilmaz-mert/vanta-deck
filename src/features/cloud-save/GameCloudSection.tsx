@@ -59,8 +59,10 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
   const status = useCloud((s) => s.status);
   const { detail, failed, apply } = useCloudDetail(gameId);
 
-  if (!status?.connected) return <NotConnectedPanel />;
-  if (!detail) {
+  // An excluded (online) game shows one quiet line, connected or not.
+  if (detail?.game.ignored) return <IgnoredRow gameId={gameId} onChange={apply} />;
+  if (status && !status.connected && (detail || failed)) return <NotConnectedPanel />;
+  if (!detail || !status) {
     return (
       <Panel className="col-span-12 @3xl:col-span-5">
         <PanelHeader icon={CloudUpload} title="Cloud Save" />
@@ -73,6 +75,28 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
       <SummaryPanel game={detail.game} snapshots={detail.snapshots} keep={status.settings.keepCount} onChange={apply} />
       <LocationsPanel game={detail.game} snapshots={detail.snapshots} running={running} onChange={apply} />
     </>
+  );
+}
+
+function IgnoredRow({ gameId, onChange }: { gameId: string; onChange: (g: CloudGame) => void }) {
+  const [busy, setBusy] = useState(false);
+  const enable = async () => {
+    setBusy(true);
+    const updated = await mutateCloudGame("Yeniden etkinleştirilemedi", () => ipc.cloud.setGameIgnored(gameId, false));
+    setBusy(false);
+    if (updated) onChange(updated);
+  };
+
+  return (
+    <Panel className="col-span-12 self-start @3xl:col-span-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
+        <StatusDot tone="idle" />
+        <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">Çevrimiçi / Bulut yedekleme dışı</p>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void enable()}>
+          Yeniden etkinleştir
+        </Button>
+      </div>
+    </Panel>
   );
 }
 

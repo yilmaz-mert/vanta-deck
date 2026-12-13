@@ -13,6 +13,7 @@ import { PlannedModulePage } from "@/features/planned/PlannedModulePage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
+import { cn } from "@/lib/utils";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
 
@@ -20,9 +21,23 @@ const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
+/** The cover grid fills the window; dashboards widen; forms and prose stay narrow. */
+function pageWidth(page: PageId, inDetail: boolean): string {
+  switch (page) {
+    case "library":
+      return inDetail ? "max-w-[1760px]" : "max-w-[2400px]";
+    case "overview":
+    case "cloud-save":
+      return "max-w-[1760px]";
+    default:
+      return "max-w-[1200px]";
+  }
+}
+
 export function MainShell() {
   usePaletteHotkeys();
   const page = useUiStore((s) => s.page);
+  const inDetail = useUiStore((s) => s.detailGameId !== null);
 
   useEffect(() => {
     ensureCoreStatus();
@@ -41,7 +56,9 @@ export function MainShell() {
         <Sidebar />
         <main data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto">
           <div aria-hidden className="ambient-top pointer-events-none absolute inset-x-0 top-0 h-80" />
-          <div className="@container relative mx-auto w-full max-w-[1200px] px-8 pt-8 pb-12">
+          <div
+            className={cn("@container relative mx-auto w-full px-8 pt-8 pb-12", pageWidth(page, inDetail))}
+          >
             <Suspense fallback={null}>
               <PageView page={page} />
             </Suspense>

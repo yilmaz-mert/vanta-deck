@@ -20,13 +20,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::core::error::{AppError, AppResult};
+pub use crate::core::title::normalize_title;
 
 const MANIFEST_URL: &str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml";
 const INDEX_FILE: &str = "ludusavi-index.json";
 const MAX_MANIFEST_BYTES: usize = 96 * 1024 * 1024;
 /// Older than this, the next `ensure_fresh` refreshes in the background.
 pub const STALE_AFTER_SECS: i64 = 7 * 24 * 3600;
-const INDEX_FORMAT: u32 = 1;
+/// 2 added Steam app ids. A format-1 cache stays usable until the refresh.
+const INDEX_FORMAT: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +36,9 @@ pub struct IndexedGame {
     pub name: String,
     /// Portable templates (see `paths`), Windows only, saves only.
     pub paths: Vec<String>,
+    /// Steam app id; the library reads it from the cache file for patch notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -61,34 +66,6 @@ const EDITION_WORDS: &[&str] = &[
     "complete edition", "enhanced edition", "gold edition", "ultimate edition", "special edition",
     "directors cut", "anniversary edition", "edition",
 ];
-
-/// Lowercase alphanumeric words; `&` → `and`; roman numerals II–X → digits.
-pub fn normalize_title(title: &str) -> String {
-    let mut text = String::with_capacity(title.len());
-    for ch in title.chars() {
-        match ch {
-            '&' => text.push_str(" and "),
-            '\'' | '’' | '™' | '®' | '©' => {}
-            c if c.is_alphanumeric() => text.extend(c.to_lowercase()),
-            _ => text.push(' '),
-        }
-    }
-    text.split_whitespace()
-        .map(|w| match w {
-            "ii" => "2",
-            "iii" => "3",
-            "iv" => "4",
-            "v" => "5",
-            "vi" => "6",
-            "vii" => "7",
-            "viii" => "8",
-            "ix" => "9",
-            "x" => "10",
-            other => other,
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 fn strip_edition(key: &str) -> Option<String> {
     EDITION_WORDS.iter().find_map(|w| key.strip_suffix(w).map(|rest| rest.trim_end().to_owned())).filter(|s| !s.is_empty())
@@ -144,6 +121,14 @@ struct RawGame {
     install_dir: Option<HashMap<String, serde::de::IgnoredAny>>,
     #[serde(default)]
     alias: Option<String>,
+    #[serde(default)]
+    steam: Option<RawSteam>,
+}
+
+#[derive(Deserialize)]
+struct RawSteam {
+    #[serde(default)]
+    id: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -206,7 +191,7 @@ pub fn build_index(yaml: &[u8], fetched_at: i64, etag: Option<String>) -> AppRes
         for dir in game.install_dir.unwrap_or_default().into_keys() {
             install_dirs.push((normalize_title(&dir), name.clone()));
         }
-        games.push(IndexedGame { name, paths });
+        games.push(IndexedGame { name, paths, steam_id: game.steam.and_then(|s| s.id) });
     }
     games.sort_by(|a, b| a.name.cmp(&b.name));
     aliases.sort();
@@ -310,7 +295,12 @@ impl ManifestStore {
     pub fn load_cached(&self) -> AppResult<Option<Arc<ManifestIndex>>> {
         let Ok(bytes) = std::fs::read(&self.path) else { return Ok(None) };
         match serde_json::from_slice::<ManifestIndex>(&bytes) {
-            Ok(mut index) if index.format == INDEX_FORMAT => {
+            Ok(mut index) if (1..=INDEX_FORMAT).contains(&index.format) => {
+                if index.format < INDEX_FORMAT {
+                    // Stale without an ETag: the next refresh downloads it whole.
+                    index.fetched_at = 0;
+                    index.etag = None;
+                }
                 index.rebuild_lookups();
                 Ok(Some(self.set(index)))
             }

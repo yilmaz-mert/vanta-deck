@@ -32,6 +32,8 @@ import { GameCloudSection } from "@/features/cloud-save";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
+import { PatchNotesSection } from "./PatchNotesSection";
+
 const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ default: m.EditGameDialog })));
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -139,6 +141,8 @@ export function GameDetailView({ id }: { id: string }) {
             <PathStat term="Başlatma parametreleri" value={game.launchArgs || "Yok"} muted={!game.launchArgs} />
           </dl>
         </Panel>
+
+        <PatchNotesSection key={game.id} gameId={game.id} title={game.title} />
       </div>
 
       <Suspense fallback={null}>{editing ? <EditGameDialog game={game} onClose={() => setEditing(false)} /> : null}</Suspense>
@@ -150,7 +154,7 @@ export function GameDetailView({ id }: { id: string }) {
 function Hero({ game }: { game: Game }) {
   const hero = assetUrl(game.heroPath);
   return (
-    <div className="relative h-[260px] overflow-hidden rounded-[18px] border border-hairline bg-surface">
+    <div className="relative h-[260px] overflow-hidden rounded-[18px] @5xl:h-[320px] @7xl:h-[380px] border border-hairline bg-surface">
       {hero ? (
         <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
       ) : (

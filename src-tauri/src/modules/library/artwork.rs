@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::model::ArtworkKind;
 use crate::core::error::{AppError, AppResult};
+use crate::core::title::match_score;
 
 const API_BASE: &str = "https://www.steamgriddb.com/api/v2";
 /// Hosts images may be downloaded from. Must match the CSP `img-src` in
@@ -35,6 +36,36 @@ const STATIC_MIMES: &str = "image/png,image/jpeg,image/webp";
 /// Retries of a request SteamGridDB answered with 429.
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
+/// Images tried for one empty slot: the best one plus three stand-ins for
+/// files over the size limits.
+pub const MAX_CANDIDATES: usize = 4;
+const TOO_BIG: &str = "Görsel çok büyük";
+
+/// Best match first. Companion products (toolkits, soundtracks…) go last: the
+/// picker can still offer them, the automatic lookup skips them.
+pub fn rank_games(wanted: &str, games: Vec<SgdbGame>) -> Vec<SgdbGame> {
+    let mut scored: Vec<(Option<u32>, SgdbGame)> = games.into_iter().map(|g| (match_score(wanted, &g.name), g)).collect();
+    // Stable: equal scores keep SteamGridDB's order, verified entries first.
+    scored.sort_by_key(|(score, g)| std::cmp::Reverse((*score, g.verified)));
+    scored.into_iter().map(|(_, g)| g).collect()
+}
+
+/// `true` for the errors another candidate image may not have.
+pub fn is_over_size_limit(err: &AppError) -> bool {
+    match err {
+        AppError::Image(image::ImageError::Limits(_)) => true,
+        AppError::InvalidInput(message) => message == TOO_BIG,
+        _ => false,
+    }
+}
+
+/// Official or plain artwork before stylised variants, English or unmarked
+/// before other languages, then the community's votes.
+fn image_rank(image: &RawImage) -> (bool, bool, bool, i64) {
+    let plain = !matches!(image.style.as_str(), "blurred" | "no_logo" | "material");
+    let english = matches!(image.language.as_str(), "" | "en");
+    (image.style == "official", plain, english, image.score + image.upvotes - image.downvotes)
+}
 
 /// How long to wait before retry number `attempt` (1-based) of a
 /// rate-limited request; `None` = give up.
@@ -95,6 +126,16 @@ struct RawImage {
     height: u32,
     #[serde(default)]
     nsfw: bool,
+    #[serde(default)]
+    style: String,
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    score: i64,
+    #[serde(default)]
+    upvotes: i64,
+    #[serde(default)]
+    downvotes: i64,
 }
 
 #[derive(Clone)]
@@ -182,10 +223,11 @@ impl SteamGridDb {
             return Ok(Vec::new());
         }
         let raw: Vec<RawGame> = self.get(key, Self::url(&["search", "autocomplete", term], &[])?).await?;
-        Ok(raw
+        let games = raw
             .into_iter()
             .map(|g| SgdbGame { id: g.id, name: g.name, release_date: g.release_date, verified: g.verified })
-            .collect())
+            .collect();
+        Ok(rank_games(term, games))
     }
 
     pub async fn images(&self, key: &str, kind: ArtworkKind, sgdb_game_id: i64) -> AppResult<Vec<ArtworkOption>> {
@@ -203,7 +245,8 @@ impl SteamGridDb {
                 &[("types", "static"), ("mimes", "image/png,image/webp"), ("nsfw", "false")],
             )?,
         };
-        let raw: Vec<RawImage> = self.get(key, url).await?;
+        let mut raw: Vec<RawImage> = self.get(key, url).await?;
+        raw.sort_by_key(|i| std::cmp::Reverse(image_rank(i)));
         Ok(raw
             .into_iter()
             .filter(|i| !i.nsfw && is_cdn_url(&i.url) && is_cdn_url(&i.thumb))
@@ -221,7 +264,7 @@ impl SteamGridDb {
         if !response.status().is_success() {
             return Err(AppError::Remote(format!("Görsel indirilemedi (HTTP {})", response.status().as_u16())));
         }
-        let too_big = || AppError::InvalidInput("Görsel çok büyük".into());
+        let too_big = || AppError::InvalidInput(TOO_BIG.into());
         if response.content_length().is_some_and(|len| len > MAX_DOWNLOAD_BYTES) {
             return Err(too_big());
         }
@@ -302,7 +345,7 @@ impl ArtworkStore {
     pub fn import_local(&self, game_id: &str, kind: ArtworkKind, source: &Path) -> AppResult<StoredImage> {
         let len = std::fs::metadata(source)?.len();
         if len > MAX_LOCAL_BYTES {
-            return Err(AppError::InvalidInput("Görsel çok büyük".into()));
+            return Err(AppError::InvalidInput(TOO_BIG.into()));
         }
         self.save(game_id, kind, &std::fs::read(source)?)
     }
@@ -458,6 +501,50 @@ mod tests {
             Some(rgb_to_hsl(r / 255.0, g / 255.0, b / 255.0).2)
         });
         assert!(lightness.is_some_and(|l| (0.5..0.65).contains(&l)), "{accent:?}");
+    }
+
+    #[test]
+    fn the_game_outranks_its_toolkit() {
+        let game = |id, name: &str| SgdbGame { id, name: name.into(), release_date: None, verified: false };
+        let found = vec![game(1, "Baldur's Gate 3 Toolkit"), game(2, "Baldur's Gate"), game(3, "Baldur's Gate 3")];
+        let ids: Vec<i64> = rank_games("Baldurs Gate 3", found).iter().map(|g| g.id).collect();
+        assert_eq!(ids, [3, 2, 1]);
+    }
+
+    #[test]
+    fn plain_well_voted_images_come_first() {
+        let image = |style: &str, language: &str, upvotes| RawImage {
+            id: 0,
+            url: String::new(),
+            thumb: String::new(),
+            width: 600,
+            height: 900,
+            nsfw: false,
+            style: style.into(),
+            language: language.into(),
+            score: 0,
+            upvotes,
+            downvotes: 0,
+        };
+        assert!(image_rank(&image("alternate", "en", 1)) > image_rank(&image("blurred", "en", 50)));
+        assert!(image_rank(&image("alternate", "en", 0)) > image_rank(&image("alternate", "ja", 9)));
+        assert!(image_rank(&image("alternate", "en", 9)) > image_rank(&image("alternate", "en", 2)));
+        assert!(image_rank(&image("official", "en", 0)) > image_rank(&image("custom", "en", 9)));
+    }
+
+    #[test]
+    fn only_size_errors_call_for_another_candidate() -> AppResult<()> {
+        let store = ArtworkStore::new(std::env::temp_dir().join("vanta-art-limit"));
+        let wide = image::RgbImage::from_pixel(MAX_DIMENSION + 1, 1, image::Rgb([1, 2, 3]));
+        let mut png = Cursor::new(Vec::new());
+        wide.write_to(&mut png, image::ImageFormat::Png)?;
+        let game = uuid::Uuid::new_v4().to_string();
+        let too_wide = store.save(&game, ArtworkKind::Logo, png.get_ref()).err();
+        assert!(too_wide.as_ref().is_some_and(is_over_size_limit), "{too_wide:?}");
+        assert!(!is_over_size_limit(&AppError::Remote("HTTP 500".into())));
+        let garbage = store.save(&game, ArtworkKind::Logo, b"not an image").err();
+        assert!(!garbage.as_ref().is_some_and(is_over_size_limit));
+        Ok(())
     }
 
     fn png_bytes() -> AppResult<Vec<u8>> {

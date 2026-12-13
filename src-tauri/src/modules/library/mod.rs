@@ -4,6 +4,7 @@
 //! - [`init`] wires the module into the app: manages the [`Library`] state
 //!   the `commands` use and starts the playtime tracker.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`).
+//! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
 //!   to every window.
@@ -14,6 +15,7 @@ mod artwork;
 pub mod commands;
 mod launcher;
 mod model;
+mod news;
 mod repo;
 mod scanner;
 mod service;
@@ -35,7 +37,8 @@ const COVERS_DIR: &str = "covers";
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
     let covers_dir = data_dir.join(COVERS_DIR);
     std::fs::create_dir_all(&covers_dir)?;
-    let library = Library::new(app.clone(), db, bus, covers_dir)?;
+    let manifest_index = news::manifest_index_path(data_dir);
+    let library = Library::new(app.clone(), db, bus, covers_dir, manifest_index)?;
     library.recover_open_sessions()?;
     library.spawn_tracker();
     app.manage(library);

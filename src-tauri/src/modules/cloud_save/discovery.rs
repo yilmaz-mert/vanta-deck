@@ -200,7 +200,7 @@ mod tests {
     }
 
     fn entry(name: &str, path: &str) -> IndexedGame {
-        IndexedGame { name: name.into(), paths: vec![path.into()] }
+        IndexedGame { steam_id: None, name: name.into(), paths: vec![path.into()] }
     }
 
     fn manifest() -> Vec<IndexedGame> {

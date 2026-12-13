@@ -82,6 +82,8 @@ pub fn run() {
             lib_cmd::set_steamgriddb_key,
             lib_cmd::delete_steamgriddb_key,
             lib_cmd::fetch_missing_artwork,
+            lib_cmd::get_game_patch_notes,
+            lib_cmd::open_patch_note,
             cloud_cmd::cloud_status,
             cloud_cmd::cloud_connect,
             cloud_cmd::cloud_cancel_connect,

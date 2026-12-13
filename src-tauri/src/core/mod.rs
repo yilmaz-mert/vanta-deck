@@ -9,4 +9,5 @@ pub mod error;
 pub mod event_bus;
 pub mod secrets;
 pub mod shell;
+pub mod title;
 pub mod tray;

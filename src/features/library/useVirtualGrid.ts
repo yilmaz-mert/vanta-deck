@@ -11,7 +11,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 interface Options {
   count: number;
-  minColumnWidth: number;
+  /** From the grid's width; must be a stable function. */
+  minColumnWidth: (gridWidth: number) => number;
   gap: number;
   /** Card height ÷ width of the media part (2:3 cover → 1.5). */
   ratio: number;
@@ -40,7 +41,7 @@ export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, 
     const measure = () => {
       frame = 0;
       const width = grid.clientWidth;
-      const columns = Math.max(1, Math.floor((width + gap) / (minColumnWidth + gap)));
+      const columns = Math.max(1, Math.floor((width + gap) / (minColumnWidth(width) + gap)));
       const columnWidth = (width - gap * (columns - 1)) / columns;
       const rowHeight = Math.round(columnWidth * ratio + bodyHeight);
       const stride = rowHeight + gap;

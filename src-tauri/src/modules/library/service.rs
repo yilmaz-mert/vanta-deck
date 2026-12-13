@@ -12,8 +12,11 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
-use super::artwork::{ArtworkOption, ArtworkStore, SgdbGame, SteamGridDb, StoredImage};
+use super::artwork::{
+    ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, is_over_size_limit,
+};
 use super::launcher;
+use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
     ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GamePatch, GameStatus, ImportReport, NewGame,
     ScanRoot, missing_artwork,
@@ -26,6 +29,7 @@ use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, EventBus};
 use crate::core::secrets::{self, SecretKey};
+use crate::core::title::match_score;
 
 /// Pushed to every window when a game starts or stops. Payload: [`GameStatus`].
 pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
@@ -50,6 +54,8 @@ pub struct Library {
     wake: Arc<Notify>,
     sgdb: SteamGridDb,
     store: ArtworkStore,
+    steam: SteamWeb,
+    manifest_index: Arc<PathBuf>,
     /// One automatic lookup talks to SteamGridDB at a time.
     artwork_queue: Arc<tokio::sync::Mutex<()>>,
     batch_running: Arc<AtomicBool>,
@@ -87,7 +93,13 @@ fn clean_title(title: &str, exe: &Path) -> String {
 }
 
 impl Library {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, covers_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(
+        app: AppHandle,
+        db: Db,
+        bus: EventBus,
+        covers_dir: PathBuf,
+        manifest_index: PathBuf,
+    ) -> AppResult<Self> {
         Ok(Self {
             db,
             bus,
@@ -96,6 +108,8 @@ impl Library {
             wake: Arc::new(Notify::new()),
             sgdb: SteamGridDb::new()?,
             store: ArtworkStore::new(covers_dir),
+            steam: SteamWeb::new()?,
+            manifest_index: Arc::new(manifest_index),
             artwork_queue: Arc::new(tokio::sync::Mutex::new(())),
             batch_running: Arc::new(AtomicBool::new(false)),
         })
@@ -525,11 +539,14 @@ impl Library {
         if missing.is_empty() {
             return Ok(false);
         }
-        // A SteamGridDB entry the user picked before wins over a title search.
-        let sgdb_id = match game.steamgriddb_id {
+        // A SteamGridDB entry matched before wins over a title search, unless
+        // the game has no image at all (a wrong match the user cleared).
+        let has_an_image = game.cover_path.is_some() || game.hero_path.is_some() || game.logo_path.is_some();
+        let sgdb_id = match game.steamgriddb_id.filter(|_| has_an_image) {
             Some(id) => id,
             None => {
-                let Some(found) = self.sgdb.search(key, &game.title).await?.into_iter().next() else {
+                let found = self.sgdb.search(key, &game.title).await?;
+                let Some(found) = found.into_iter().find(|g| match_score(&game.title, &g.name).is_some()) else {
                     return Ok(false);
                 };
                 let id = game.id.clone();
@@ -601,12 +618,38 @@ impl Library {
 
     /// `true` if the slot was empty and is now filled.
     async fn auto_fill_slot(&self, key: &str, game_id: &str, kind: ArtworkKind, sgdb_id: i64) -> AppResult<bool> {
-        let Some(option) = self.sgdb.images(key, kind, sgdb_id).await?.into_iter().next() else {
-            return Ok(false);
-        };
-        let stored = self.download_into_cache(game_id, kind, &option.url).await?;
-        let (_, outcome) = self.assign(game_id, kind, Some(stored), SlotWrite::FillEmpty).await?;
-        Ok(matches!(outcome, SlotOutcome::Written { .. }))
+        for option in self.sgdb.images(key, kind, sgdb_id).await?.into_iter().take(MAX_CANDIDATES) {
+            let stored = match self.download_into_cache(game_id, kind, &option.url).await {
+                Ok(stored) => stored,
+                Err(err) if is_over_size_limit(&err) => {
+                    tracing::debug!(error = %err, game_id, ?kind, "artwork over the size limit, trying the next");
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            let (_, outcome) = self.assign(game_id, kind, Some(stored), SlotWrite::FillEmpty).await?;
+            return Ok(matches!(outcome, SlotOutcome::Written { .. }));
+        }
+        // Every candidate was too big: leave the slot empty without failing.
+        Ok(false)
+    }
+
+    // ── Patch notes ──────────────────────────────────────────────────────
+
+    pub async fn patch_notes(&self, game_id: String, force_refresh: bool) -> AppResult<PatchNotes> {
+        let game = self.game(&game_id).await?;
+        let subject = NewsSubject { game_id, title: game.title, install_dir: game.install_dir };
+        news::patch_notes(&self.db, &self.steam, &self.manifest_index, subject, force_refresh, unix_now()).await
+    }
+
+    /// Opens a cached item's `https` page in the default browser.
+    pub async fn open_patch_note(&self, game_id: String, item_id: String) -> AppResult<()> {
+        let url = news::link_of(&self.db, game_id, &item_id).await?;
+        blocking(move || {
+            tauri_plugin_opener::open_url(url, None::<&str>)
+                .map_err(|e| AppError::Remote(format!("Tarayıcı açılamadı: {e}")))
+        })
+        .await
     }
 
     // ── SteamGridDB key ──────────────────────────────────────────────────

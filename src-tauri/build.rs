@@ -36,6 +36,8 @@ const COMMANDS: &[&str] = &[
     "set_steamgriddb_key",
     "delete_steamgriddb_key",
     "fetch_missing_artwork",
+    "get_game_patch_notes",
+    "open_patch_note",
     // cloud save
     "cloud_status",
     "cloud_connect",
@@ -61,6 +63,8 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The icons are embedded into the exe; without this a changed icon keeps the old one.
+    println!("cargo:rerun-if-changed=icons");
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )?;

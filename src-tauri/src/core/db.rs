@@ -113,6 +113,16 @@ const MIGRATIONS: &[&str] = &[
         last_error       TEXT,
         updated_at       INTEGER NOT NULL
     );",
+    // 4 — Step 3.2: Steam patch notes. One row per game: the resolved app id
+    // (NULL = the game has no Steam feed) and the cached, plain-text items.
+    "CREATE TABLE game_news_cache (
+        game_id      TEXT PRIMARY KEY NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        -- normalized title the app id was resolved for: a rename resolves again
+        title_key    TEXT NOT NULL,
+        steam_app_id INTEGER,
+        items_json   TEXT NOT NULL DEFAULT '[]',
+        fetched_at   INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]

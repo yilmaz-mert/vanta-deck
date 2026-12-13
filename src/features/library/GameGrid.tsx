@@ -11,9 +11,12 @@ const GAP = 20;
 /** Title + playtime block under each cover; must match `CardBody`. */
 const BODY_HEIGHT = 50;
 
+/** Covers grow with the window: at least 156 px, up to about 210 px wide. */
+const coverMinWidth = (gridWidth: number) => Math.min(Math.max(gridWidth / 9, 156), 210);
+
 /** Virtualized 2:3 cover grid. */
 export function GameGrid({ games }: { games: readonly Game[] }) {
-  const grid = useVirtualGrid({ count: games.length, minColumnWidth: 156, gap: GAP, ratio: 1.5, bodyHeight: BODY_HEIGHT });
+  const grid = useVirtualGrid({ count: games.length, minColumnWidth: coverMinWidth, gap: GAP, ratio: 1.5, bodyHeight: BODY_HEIGHT });
 
   const rows: number[] = [];
   for (let r = grid.firstRow; r <= grid.lastRow; r++) rows.push(r);

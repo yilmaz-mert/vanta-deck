@@ -47,6 +47,7 @@ src-tauri/src/
 ├── lib.rs                # Sadece kablolama: plugin'ler, state, pencere olayı yönlendirme, generate_handler!
 ├── core/                 # Modüllerden bağımsız ortak yapı taşları
 │   ├── appearance.rs     # görünüm tercihleri (appearance.json) + pencereleri boyalı kurma
+│   ├── title.rs          # başlık normalizasyonu + arama sonucu puanlama
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
 │   ├── secrets.rs        # Windows Credential Manager (keyring) — SecretKey enum'u, değer Rust'tan çıkmaz
@@ -56,7 +57,7 @@ src-tauri/src/
 │   └── app_info.rs       # app_info + core_status (tanılama)
 └── modules/              # Her domain izole bir klasör
     ├── library/          # mod.rs (init) · commands.rs (ince) · service.rs (davranış)
-    │                     # model · repo (SQL) · scanner · artwork · launcher · tracker
+    │                     # model · repo (SQL) · scanner · artwork · launcher · tracker · news (Steam yama notları)
     └── cloud_save/       # mod.rs (init) · commands.rs (ince) · service.rs (orkestrasyon, kilitler, olaylar)
                           # model · repo (SQL) · paths (yol şablonları) · manifest (Ludusavi) · archive (tar+zstd, saf)
                           # discovery (kütüphanede olmayan oyunların kayıtları, saf)
@@ -84,7 +85,9 @@ src-tauri/src/
 - **Oynama süresi:** tek bir tokio döngüsü yalnızca takip edilen oyun varken 2 sn'de bir `sysinfo` süreç tablosunu okur (boştayken `Notify` üzerinde bekler, tabloyu bırakır). Oyun "yaşıyor" sayılır: başlatılan PID, onun torunları ya da exe'si `install_dir` altında olan herhangi bir süreç (launcher → oyun devri). Sürücü kökü ve paylaşılan klasörler (`Program Files`, `steamapps\common`…) klasör eşleşmesine katılmaz. Yokluk toleransı: ilk 60 sn içinde 45 sn, sonra 8 sn; oturum son görülme anında biter. Çalışan oturumlar 30 sn'de bir `last_seen_at` kalp atışı yazar; uygulama oyun sürerken kapanır/çökerse açılışta oturum son kalp atışında kapatılır ve süreye eklenir (en fazla ~30 sn kayıp). Oturum satırı süreç başlatılmadan önce açılır, başlatma başarısızsa silinir. Çalışan oyun kütüphaneden kaldırılamaz (kapanışı kaydedilip `GameExited` yayınlanmalı).
 - **Olaylar:** başlatınca `DomainEvent::GameLaunched { game_id, title, started_at }`, kapanınca süre/`last_played_at` tek transaction'da yazılır ve `DomainEvent::GameExited { game_id, title, duration_secs }` yayınlanır (Adım 3 `cloud_save` buna abone olur). Tüm pencerelere `vanta://game-status` (`GameStatus`) ve her mutasyonda `vanta://library-changed`.
 - **Görseller:** `$APPDATA/covers/{game_id}/{kind}-{rastgele}.{ext}` (benzersiz ad → webview önbelleği bayatlamaz). Yazmadan önce `image` ile çözülür (PNG/JPEG/WebP, ≤8192 px); indirmeler yalnızca `https://cdn2.steamgriddb.com` (CSP ile aynı liste), yönlendirmeler SteamGridDB dışına çıkamaz, gövde akış halinde ≤25 MB ile sınırlı okunur. Değiştirilen/kaldırılan dosya yalnızca önbellek klasörünün içindeyse silinir. `accent_color` kapaktan (yoksa hero'dan) doygunluk ağırlıklı ortalama ile hesaplanır. API anahtarı yoksa SteamGridDB hiç çağrılmaz; eklemeden sonra anahtar varsa arka planda otomatik kapak/hero/logo aranır — yalnızca **boş** slotlar doldurulur (kullanıcının seçimi asla ezilmez), başarısız slot diğerlerini durdurmaz, oyun başına tek `library-changed` olayı gider; hata yalnızca loglanır. Frontend olay patlamalarını 150 ms'de tek yeniden yüklemeye indirger.
-- **Toplu görsel (Adım 3.1):** `fetch_missing_artwork` en az bir boş slotu olan oyunları sırayla işler; dolu slot için indirme yapılmaz. Kullanıcının seçtiği `steamgriddb_id` başlık aramasının önüne geçer. İstekler sıralı ve aralıklı; HTTP 429'da `Retry-After`/artan bekleme ile en fazla 3 deneme; art arda 3 başarısız oyunda iş durur. İlerleme `vanta://artwork-progress`.
+- **Toplu görsel (Adım 3.1):** `fetch_missing_artwork` en az bir boş slotu olan oyunları sırayla işler; dolu slot için indirme yapılmaz. Kullanıcının seçtiği `steamgriddb_id` başlık aramasının önüne geçer. Hiçbir slotu dolu olmayan oyunda kayıtlı kimlik yerine başlık yeniden aranır (yanlış eşleşmeyi temizleyip yeniden çekmek için). İstekler sıralı ve aralıklı; HTTP 429'da `Retry-After`/artan bekleme ile en fazla 3 deneme; art arda 3 başarısız oyunda iş durur. İlerleme `vanta://artwork-progress`.
+- **Eşleştirme (Adım 3.2, `core::title`):** başlıklar noktalama/kesme/™ ve Roma rakamı farkı silinerek karşılaştırılır. SteamGridDB sonuçları puanlanır; başlığın istemediği eşlik ürünleri (Toolkit, SDK, Mod, Soundtrack/OST, Artbook, Dedicated Server, Demo, Beta, Test Server, Playtest, DLC) otomatik seçimde elenir, elle aramada sona düşer. Görseller sade stil → İngilizce/dilsiz → oy sırasıyla denenir; boyut sınırını aşan aday atlanıp sıradaki (en fazla 4) denenir. "Eksik görselleri çek" yalnızca Ayarlar'dadır; ekleme sonrası ve ilk API anahtarında otomatik çalışır.
+- **Başlatıcı dışlama (Adım 3.2):** mağaza istemcilerinin klasör ve exe'leri (Riot Client, Epic Launcher, EA, Ubisoft, Battle.net, GOG, Rockstar, Bethesda, Paradox, Wargaming) oyun sayılmaz; klasörlerindeki yalnızca `games` alt klasörü taranır.
 - **Kaldırma** kaydı, oturumları ve önbellekteki görselleri siler; oyunun dosyalarına asla dokunmaz.
 
 ### 3.5 Cloud Save (`modules/cloud_save`, Adım 3)
@@ -97,9 +100,14 @@ src-tauri/src/
 - **Arşiv (`archive`, saf + testli):** tar (`vanta-manifest.json` ilk girdi + `files/<kök>/<yol>`) + zstd. İçerik hash'i deterministik (kök şablonu, göreli yol, boyut, dosya SHA-256'sı, sıralı) — değişmemişse yükleme yapılmaz. Paketlenirken değişen dosya `Integrity` hatası verir. Sınırlar: 50 000 dosya, 4 GiB.
 - **Yükleme/budama (`sync`):** resumable yükleme (8 MiB parça, ilerleme olayı) → boyut ve Drive'ın `sha256Checksum`'ı doğrulanır → ancak sonra en eski snapshot'lar silinir. Herhangi bir adım başarısızsa eski yedeklere dokunulmaz. Seam: `SnapshotRemote` trait'i (gerçek adapter `DriveRemote`, testlerde `FakeRemote`).
 - **Geri yükleme:** indirme boyut sınırlı → SHA-256 karşılaştırması → yalnızca staging klasörüne açma (manifest ilk girdi; yalnızca düzenli dosya, bildirilen yollar, boyut/hash eşleşmesi; link, `..`, mutlak yol, Zip-Slip reddedilir) → hedef kökler yalnızca oyunun yapılandırılmış konumları ya da makul bir bilinen-klasör alt klasörü (`%APPDATA%/Oyun`; çıplak `%APPDATA%` veya `Microsoft/`, `Windows/` ağaçları değil) → üzerine yazılacak her dosyanın kopyası `$APPDATA/restore-backups/<Oyun Adı> [<kısa_id>]/<UTC zaman>.tar.zst` (tek arşiv) → dosya başına geçici dosya + rename. Hiçbir dosya silinmez. Oyun çalışırken ve bir yedek başka bir (kütüphanedeki) oyuna aitse geri yükleme reddedilir; sahibi silinmiş "yetim" yedek ise bu oyuna sahiplenilir.
-- **Yoksayma (Adım 3.1):** `game_save_configs.ignored` — online ya da kayıt tutmayan oyun otomatik ve toplu yedekten çıkar, sayfanın altındaki daraltılabilir bölümde geri alınabilir.
+- **Yoksayma (Adım 3.1):** `game_save_configs.ignored` — online ya da kayıt tutmayan oyun otomatik ve toplu yedekten çıkar, sayfanın altındaki daraltılabilir bölümde geri alınabilir. Oyun detayında Cloud Save yerine tek satırlık durum + "Yeniden etkinleştir" gösterilir (Adım 3.2).
 - **Kütüphanede olmayan oyunların kayıtları (Adım 3.1, `discovery` + migration 3 `standalone_saves`):** manifest girdileri yalnızca Saved Games, AppData (Roaming/Local/LocalLow) ve Documents altında aranır; kökün ilk alt klasörü yoksa girdi hiç gezilmez. `<install_dir>` ve `Packages`, `My Games` gibi paylaşılan klasörün tamamını gösteren yollar elenir; aynı dosya kümesi bir kez listelenir. Kimlik manifest adından türetilir (`sa-<32 hex>`), format sonrası aynı kalır. `repo` bu kimliği `standalone_saves`'e yönlendirir, böylece arşiv, yükleme, rotasyon ve geri yükleme hattı değişmeden kullanılır; `cloud_snapshots.game_id` üzerinde FK olmadığı için snapshot kayıtları paylaşılır. "Buluttan tara" `sa-` klasörlerinden satırları yeniden oluşturur (`.exe` gerekmez); konum tahmin edilmez, geri yükleme onları snapshot'ın doğrulanan köklerinden alır. `sa-` kayıtları için otomatik manifest tespiti yapılmaz ve yalnızca kendi snapshot'ını geri yükleyebilir. Oyun kütüphaneye dönerse arşiv gizlenir, yedekleri "eşleşmeyen" olarak o oyuna önerilir ve sahiplenilince satır silinir.
 - **Olaylar ve eşzamanlılık:** `GameExited` → ayarlı gecikme (varsayılan 15 sn) → oyun yeniden başlamadıysa arka planda yedek. Oyun başına iş kilidi (yedek/geri yükleme aynı anda olmaz; çakışan otomatik yedek "değişiklik yok" ile kapanır). Sonuç `DomainEvent::SaveSynced` / `SaveSyncFailed`; UI'a `vanta://cloud-sync` (`SyncProgress`) ve `vanta://cloud-changed`.
+
+### 3.5.1 Steam Yama Notları (`library::news`, Adım 3.2)
+- **Veri:** migration 4 — `game_news_cache` (`game_id` FK `ON DELETE CASCADE`, çözüldüğü normalize başlık, `steam_app_id` — NULL = akış yok, düz metin öğeler JSON, `fetched_at`). TTL 6 saat; yeniden adlandırma yeniden çözer; "Yenile" zorlar; ağ yoksa önbellek `stale` olarak döner.
+- **App ID:** önbellek → `cache/ludusavi-index.json` içindeki `steamId` → Steam mağaza araması (aynı ad ya da ad + sürüm sözcükleri; devam oyunu, yan oyun, soundtrack, demo değil). API anahtarı gerekmez. `library` o dosyayı yalnızca **okur**; `cloud_save` yazar — `games` tablosundaki istisna gibi, ortak olan biçimdir, kod değil (index biçimi 2).
+- **Güvenlik:** gövdeler Rust'ta BBCode/HTML'den düz satırlara çevrilir; frontend işaretleme almaz. `open_patch_note` URL değil kimlik alır, Rust önbellekteki `https` bağlantısını açar. Haberler `maxlength` olmadan istenir (Steam kısaltırken satır yapısını da siliyor); uzunluk Rust'ta sınırlanır (60 satır, satır başına 1000 karakter, yanıt ≤2 MB). Ağ seam'i `NewsSource` (`SteamWeb` / test fake'i).
 
 ### 3.6 Frontend Modülerliği
 ```
@@ -126,7 +134,7 @@ src/
     ├── command-palette/  # cmdk paleti + commandRegistry (modüllerin komut eklediği seam)
     ├── tray/             # TrayWidget (tray-widget penceresi)
     ├── library/          # LibraryPage (sanallaştırılmış ızgara), GameDetailView, tarama/ekleme/düzenleme diyalogları,
-    │                     # ArtworkPicker, libraryCommands (palet sağlayıcısı), library-view (arama/sıralama)
+    │                     # ArtworkPicker, PatchNotesSection, libraryCommands (palet sağlayıcısı), library-view (arama/sıralama)
     ├── cloud-save/       # CloudSavePage, GameCloudSection, CloudSettingsSection, RestoreDialog, cloudCommands; index.ts = dış giriş
     ├── overview/ settings/
     └── planned/          # Faz 2/3 modülleri için ortak önizleme sayfası
@@ -166,6 +174,8 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 
 **Hareket**
 - `framer-motion`; süreler 150–500 ms, `ease-out` eğrileri. `MotionConfig reducedMotion="user"` köke bağlıdır — sistemde "animasyonları azalt" açıksa saygı gösterilir.
+
+**Genişlik (Adım 3.2):** kütüphane ≤2400 px (ızgarada kapak ~156–210 px, pencereyle büyür), Genel Bakış/Cloud Save ≤1760 px, ayarlar ve planlı sayfalar ≤1200 px.
 
 **Pencere**
 - `decorations: false` + özel `TitleBar` (`data-tauri-drag-region`), 1280×800 başlangıç, 1024×680 minimum.
@@ -210,4 +220,5 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-13 | Görünüm tercihleri Rust'ta (`appearance.json`), pencereler `setup`'ta kurulur | localStorage pencere oluşmadan okunamaz; açık temada koyu flaş olurdu. Tek kaynak iki pencereyi de eşitler |
 | 2026-12-13 | Widget'a `cloud_backup_all` izni | Günlük kullanımda tek tık yedek; komut argümansızdır ve yalnızca yapılandırılmış kayıtları yükler |
 | 2026-12-13 | Yüklü olmayan oyun kayıtları aynı snapshot hattını `sa-` kimliğiyle kullanır | İkinci bir yedek/geri yükleme yolu yazmamak; güvenlik kontrolleri tek yerde kalır |
+| 2026-12-13 | Yama notları `library` içinde, yalnızca Steam'in anahtarsız uçları | Genel RSS okuyucu Faz 2'de; oyun detayı için ayrı bir modül ve olay trafiği gereksiz |
 | 2026-12-13 | Feature'lar arası bölüm paylaşımı yalnızca `features/<x>/index.ts` üzerinden | Oyun detayı/Ayarlar/Genel bakış Cloud Save bölümlerini gösterir; iç dosyalar özel kalır |

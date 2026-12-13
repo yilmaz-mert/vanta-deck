@@ -85,6 +85,57 @@ const SKIPPED_DIRS: &[&str] = &[
     "system volume information",
 ];
 
+/// Store clients and launchers: never games themselves. Some of them keep the
+/// games they install in a `games` sub-folder, which is still searched.
+const LAUNCHER_DIRS: &[&str] = &[
+    "riot client",
+    "epic games launcher",
+    "ea desktop",
+    "ea app",
+    "origin",
+    "ubisoft connect",
+    "ubisoft game launcher",
+    "battle.net",
+    "gog galaxy",
+    "rockstar games launcher",
+    "bethesda.net launcher",
+    "paradox launcher",
+    "wargaming.net game center",
+];
+
+/// Launchers whose folder name only means something under its publisher.
+const NESTED_LAUNCHER_DIRS: &[(&str, &str)] = &[
+    ("epic games", "launcher"),
+    ("rockstar games", "launcher"),
+    ("paradox interactive", "launcher"),
+    ("paradox interactive", "launcher-v2"),
+    ("wargaming.net", "gamecenter"),
+    ("electronic arts", "ea desktop"),
+];
+
+/// Executables of launchers, wherever they sit. Exact file stems, lower-case.
+const LAUNCHER_EXES: &[&str] = &[
+    "riot client",
+    "riotclientservices",
+    "riotclientux",
+    "epicgameslauncher",
+    "eadesktop",
+    "ealauncher",
+    "origin",
+    "upc",
+    "ubisoftconnect",
+    "ubisoftgamelauncher",
+    "uplay",
+    "battle.net",
+    "battle.net launcher",
+    "galaxyclient",
+    "rockstarservice",
+    "bethesdanetlauncher",
+    "bethesda.net launcher",
+    "paradox launcher",
+    "wgc",
+];
+
 /// Windows system folders, skipped only directly under a drive root (a game
 /// may ship its build in `MyGame\Windows\`).
 const SYSTEM_DIRS: &[&str] =
@@ -223,12 +274,19 @@ pub struct ExeFile {
 /// updater or server — never offered as the game.
 pub fn is_noise(file_stem: &str) -> bool {
     let stem = file_stem.to_lowercase();
-    NOISE_PREFIXES.iter().any(|p| stem.starts_with(p)) || NOISE_PARTS.iter().any(|p| stem.contains(p))
+    LAUNCHER_EXES.contains(&stem.as_str())
+        || NOISE_PREFIXES.iter().any(|p| stem.starts_with(p)) || NOISE_PARTS.iter().any(|p| stem.contains(p))
 }
 
 fn is_skipped_dir(name: &str) -> bool {
     let name = name.to_lowercase();
     SKIPPED_DIRS.contains(&name.as_str()) || SKIPPED_DIR_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+fn is_launcher_dir(dir: &Path) -> bool {
+    let name = name_of(dir).to_lowercase();
+    let parent = dir.parent().map(|p| name_of(p).to_lowercase()).unwrap_or_default();
+    LAUNCHER_DIRS.contains(&name.as_str()) || NESTED_LAUNCHER_DIRS.iter().any(|(p, n)| *p == parent && *n == name)
 }
 
 fn is_engine_dir(name: &str) -> bool {
@@ -610,6 +668,12 @@ impl Walk<'_> {
             None => {}
         }
         let Some(listing) = list(dir) else { return };
+        if is_launcher_dir(dir) {
+            for games in listing.dirs.iter().filter(|d| name_of(d).eq_ignore_ascii_case("games")) {
+                self.discover(games, depth + 1, true);
+            }
+            return;
+        }
         if !container && self.has_game_exe(&listing) && !self.holds_several_games(dir, &listing) {
             if let Some(candidate) = self.candidate_for(dir) {
                 self.found.push(candidate);
@@ -962,7 +1026,6 @@ mod tests {
             summary(&tree, &tree.scan(&HashSet::new())),
             [
                 row("League of Legends", "Riot Games/League of Legends", "Game/League of Legends.exe"),
-                row("Riot Client", "Riot Games/Riot Client", "RiotClientServices.exe"),
                 row("Teamfight Tactics", "Riot Games/Teamfight Tactics", "Live/TFTClient.exe"),
             ]
         );
@@ -1015,6 +1078,37 @@ mod tests {
         ])?;
         let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
         assert_eq!(titles, ["Hades"]);
+        Ok(())
+    }
+
+    #[test]
+    fn launchers_are_not_games() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Riot Games/Riot Client/RiotClientElectron/Riot Client.exe", 500),
+            ("Riot Games/Riot Client/RiotClientServices.exe", 500),
+            ("Riot Games/League of Legends/Game/League of Legends.exe", 64),
+            ("Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe", 500),
+            ("Epic Games/Hades/Hades.exe", 64),
+            ("Battle.net/Battle.net Launcher.exe", 500),
+            ("EA Desktop/EA Desktop/EADesktop.exe", 500),
+            ("Rockstar Games/Launcher/Launcher.exe", 500),
+            ("Wargaming.net/GameCenter/wgc.exe", 500),
+            ("Stray/upc.exe", 500),
+        ])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Hades", "League of Legends"]);
+        Ok(())
+    }
+
+    #[test]
+    fn games_installed_inside_a_launcher_folder_are_still_found() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Ubisoft Game Launcher/upc.exe", 500),
+            ("Ubisoft Game Launcher/cache/tool.exe", 5),
+            ("Ubisoft Game Launcher/games/Anno 1800/Bin/Win64/Anno1800.exe", 64),
+        ])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Anno 1800"]);
         Ok(())
     }
 
