@@ -98,6 +98,21 @@ const MIGRATIONS: &[&str] = &[
         key   TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
     );",
+    // 3 — Step 3.1: games the user excludes from cloud save, and save folders
+    // of games that are not in the library (`sa-…` ids, no `.exe`). Their
+    // snapshots share `cloud_snapshots`, which has no FK on `game_id`.
+    "ALTER TABLE game_save_configs ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE standalone_saves (
+        id               TEXT PRIMARY KEY NOT NULL,
+        title            TEXT NOT NULL,
+        paths_json       TEXT NOT NULL DEFAULT '[]',
+        drive_folder_id  TEXT,
+        last_local_hash  TEXT,
+        last_fingerprint TEXT,
+        last_backup_at   INTEGER,
+        last_error       TEXT,
+        updated_at       INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -202,6 +217,20 @@ mod tests {
         assert_eq!(user_version(&db)?, latest());
         let count: i64 = db.run_blocking(|c| Ok(c.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?))?;
         assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_existing_step_3_database_gains_the_ignored_flag() -> AppResult<()> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(MIGRATIONS[0])?;
+        conn.execute_batch(MIGRATIONS[1])?;
+        conn.pragma_update(None, "user_version", 2)?;
+        insert_game(&conn, "a", "C:\\G\\a.exe")?;
+        conn.execute("INSERT INTO game_save_configs (game_id, updated_at) VALUES ('a', 0)", [])?;
+        migrate(&mut conn)?;
+        let ignored: i64 = conn.query_row("SELECT ignored FROM game_save_configs WHERE game_id = 'a'", [], |r| r.get(0))?;
+        assert_eq!(ignored, 0);
         Ok(())
     }
 

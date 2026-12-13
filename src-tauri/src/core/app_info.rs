@@ -4,7 +4,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use super::error::AppResult;
+use super::error::{AppError, AppResult};
 use super::event_bus::{EventBus, EventBusStats};
 use super::shell::{PALETTE_SHORTCUT_LABEL, ShellState};
 
@@ -25,6 +25,14 @@ pub fn app_info(app: AppHandle) -> AppResult<AppInfo> {
         version: pkg.version.to_string(),
         data_dir: app.path().app_data_dir()?.display().to_string(),
     })
+}
+
+/// Opens the app data folder in Explorer. Takes no path from the webview.
+#[tauri::command]
+pub async fn open_data_dir(app: AppHandle) -> AppResult<()> {
+    let dir = app.path().app_data_dir()?;
+    tauri_plugin_opener::open_path(dir, None::<&str>)
+        .map_err(|e| AppError::InvalidInput(format!("Klasör açılamadı: {e}")))
 }
 
 /// Mirrored by `CoreStatus` in `src/lib/tauri.ts`.

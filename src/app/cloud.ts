@@ -31,6 +31,8 @@ interface CloudState {
   /** Main window only; `null` until `loadCloudGames()`. */
   games: CloudGame[] | null;
   unmatched: UnmatchedBackup[];
+  /** Main window only: saves of games that are not in the library. */
+  archives: CloudGame[];
   /** Bumps on every `vanta://cloud-changed`: views that fetch on their own refetch on it. */
   revision: number;
   refreshStatus: () => Promise<void>;
@@ -48,6 +50,7 @@ export const useCloud = create<CloudState>()((set) => ({
   jobs: {},
   games: null,
   unmatched: [],
+  archives: [],
   revision: 0,
   refreshStatus: async () => {
     const request = ++latestStatus;
@@ -61,8 +64,8 @@ export const useCloud = create<CloudState>()((set) => ({
   refreshGames: async () => {
     const request = ++latestGames;
     try {
-      const [games, unmatched] = await Promise.all([ipc.cloud.games(), ipc.cloud.unmatched()]);
-      if (request === latestGames) set({ games, unmatched });
+      const [games, unmatched, archives] = await Promise.all([ipc.cloud.games(), ipc.cloud.unmatched(), ipc.cloud.archives()]);
+      if (request === latestGames) set({ games, unmatched, archives });
     } catch {
       if (request === latestGames) set((s) => ({ games: s.games ?? [] }));
     }
@@ -177,6 +180,20 @@ export async function backupAll(): Promise<void> {
     });
   } catch (e) {
     notify({ tone: "error", title: "Toplu yedekleme başlatılamadı", message: errorMessage(e) });
+  }
+}
+
+export async function scanDisk(): Promise<void> {
+  try {
+    const archives = await ipc.cloud.scanDisk();
+    useCloud.setState({ archives });
+    notify({
+      tone: "success",
+      title: "Disk tarandı",
+      message: archives.length > 0 ? `${archives.length} yüklü olmayan oyunun kaydı bulundu.` : "Başka kayıt bulunamadı.",
+    });
+  } catch (e) {
+    notify({ tone: "error", title: "Disk taranamadı", message: errorMessage(e) });
   }
 }
 

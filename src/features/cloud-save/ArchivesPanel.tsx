@@ -1,0 +1,173 @@
+import { Archive, ChevronDown, CloudUpload, HardDriveDownload, History, LoaderCircle, ScanSearch } from "lucide-react";
+import { useEffect, useState } from "react";
+import { backupGame, formatAgo, formatDateTime, isActivePhase, scanDisk, useCloud } from "@/app/cloud";
+import { formatBytes } from "@/app/library";
+import { Button } from "@/components/ui/button";
+import { Panel, PanelHeader } from "@/components/ui/panel";
+import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+import { ProgressBar, SaveStateLabel } from "./parts";
+import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
+
+/** Save folders of games that are not in the library: find, back up, restore. */
+export function ArchivesPanel() {
+  const archives = useCloud((s) => s.archives);
+  const connected = useCloud((s) => s.status?.connected ?? false);
+  const [scanning, setScanning] = useState(false);
+  const [restore, setRestore] = useState<RestoreRequest | null>(null);
+
+  const scan = async () => {
+    setScanning(true);
+    await scanDisk();
+    setScanning(false);
+  };
+
+  return (
+    <Panel className="mt-3">
+      <PanelHeader
+        icon={Archive}
+        title="Yüklü olmayan oyun kayıtları"
+        aside={
+          <Button size="sm" onClick={() => void scan()} disabled={scanning}>
+            {scanning ? <LoaderCircle className="animate-spin" aria-hidden /> : <ScanSearch />}
+            {scanning ? "Disk taranıyor…" : "Diskteki diğer kayıtları tara"}
+          </Button>
+        }
+      />
+      {archives.length === 0 ? (
+        <p className="max-w-[72ch] px-5 pt-1 pb-5 text-[13px] leading-relaxed text-muted-foreground">
+          Kaldırdığın oyunların geride kalan kayıtlarını Saved Games, AppData ve Belgeler klasörlerinde arar. Bulunanları
+          oyunu yeniden kurmadan yedekleyip geri yükleyebilirsin.
+        </p>
+      ) : (
+        <ul className="px-3 pb-3">
+          {archives.map((a) => (
+            <ArchiveRow key={a.gameId} archive={a} connected={connected} onRestore={setRestore} />
+          ))}
+        </ul>
+      )}
+      <RestoreDialog request={restore} onClose={() => setRestore(null)} />
+    </Panel>
+  );
+}
+
+function ArchiveRow({
+  archive,
+  connected,
+  onRestore,
+}: {
+  archive: CloudGame;
+  connected: boolean;
+  onRestore: (request: RestoreRequest) => void;
+}) {
+  const job = useCloud((s) => s.jobs[archive.gameId]);
+  const [open, setOpen] = useState(false);
+  const active = job ? isActivePhase(job.phase) : archive.busy;
+  const folder = archive.paths[0]?.resolved ?? archive.paths[0]?.template;
+
+  return (
+    <li className="rounded-xl px-2 py-2.5 hover:bg-elevated">
+      <div className="flex items-center gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-medium text-foreground">{archive.title}</p>
+          <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={folder}>
+            {archive.localFiles > 0 ? (
+              <>
+                <span className="numeric">{archive.localFiles}</span> dosya,{" "}
+                <span className="numeric">{formatBytes(archive.localBytes)}</span>
+              </>
+            ) : (
+              "Bu bilgisayarda dosya yok"
+            )}
+            {folder ? <span className="numeric text-faint">, {folder}</span> : null}
+          </p>
+        </div>
+        <div className="hidden w-[168px] shrink-0 flex-col gap-1.5 @3xl:flex">
+          <SaveStateLabel state={archive.state} job={job} />
+          {active ? <ProgressBar value={job?.progress ?? null} /> : null}
+          {!active && archive.lastError ? (
+            <span className="truncate text-[12px] text-destructive" title={archive.lastError}>
+              {archive.lastError}
+            </span>
+          ) : null}
+        </div>
+        {archive.snapshotCount > 0 ? (
+          <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            <History />
+            <span className="numeric">{archive.snapshotCount}</span> sürüm
+            <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          disabled={!connected || active || archive.localFiles === 0}
+          title={connected ? undefined : "Yedeklemek için Google Drive'ı bağla"}
+          aria-label={`${archive.title} yedekle`}
+          onClick={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
+        >
+          {active ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+          Yedekle
+        </Button>
+      </div>
+      {open ? <Versions archive={archive} disabled={!connected || active} onRestore={onRestore} /> : null}
+    </li>
+  );
+}
+
+function Versions({
+  archive,
+  disabled,
+  onRestore,
+}: {
+  archive: CloudGame;
+  disabled: boolean;
+  onRestore: (request: RestoreRequest) => void;
+}) {
+  const revision = useCloud((s) => s.revision);
+  const [snapshots, setSnapshots] = useState<Snapshot[] | string>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    ipc.cloud
+      .gameDetail(archive.gameId)
+      .then((d) => !cancelled && setSnapshots(d.snapshots))
+      .catch((e: unknown) => !cancelled && setSnapshots(errorMessage(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [archive.gameId, revision]);
+
+  if (typeof snapshots === "string") {
+    return <p className="mt-2 text-[12px] text-destructive">{snapshots}</p>;
+  }
+  return (
+    <ul className="mt-2 flex flex-col gap-1 border-t border-hairline pt-2">
+      {snapshots.map((s) => (
+        <li key={s.id} className="flex items-center gap-3 text-[12px] text-muted-foreground">
+          <span className="numeric text-foreground">{formatDateTime(s.createdAt)}</span>
+          <span className="numeric">{formatBytes(s.sizeBytes)}</span>
+          <span className="numeric flex-1 text-faint">{formatAgo(s.createdAt)}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() =>
+              onRestore({
+                gameId: archive.gameId,
+                title: archive.title,
+                snapshotId: s.id,
+                createdAt: s.createdAt,
+                sizeBytes: s.sizeBytes,
+                fileCount: s.fileCount,
+                targets: archive.paths.flatMap((p) => p.resolved ?? []),
+              })
+            }
+          >
+            <HardDriveDownload />
+            Geri yükle
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}

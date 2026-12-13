@@ -1,8 +1,9 @@
 import { AppWindow, EyeOff, HardDrive, Keyboard, PanelLeft } from "lucide-react";
 import type { ReactNode } from "react";
-import { describeGlobalShortcut, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
+import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
+import { PathActions } from "@/components/ui/path-actions";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -10,6 +11,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
 import { ipc } from "@/lib/tauri";
+import { AppearanceSection } from "./AppearanceSection";
 import { ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
 
 export function SettingsPage() {
@@ -17,6 +19,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, kısayollar ve uygulama verisi." />
       <div className="mt-7 flex max-w-[780px] flex-col gap-3">
+        <AppearanceSection />
         <InterfaceSection />
         <SteamGridDbSection />
         <ScanRootsSection />
@@ -140,8 +143,8 @@ function DataSection() {
       <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-8 px-5 pt-2 pb-5">
         <div className="min-w-0">
           <dt className="text-[12px] text-faint">Veri klasörü</dt>
-          <dd className="numeric mt-1 truncate text-[13px] text-foreground select-text" title={ready?.info.dataDir}>
-            {ready ? ready.info.dataDir : fallback}
+          <dd className="numeric mt-1 min-w-0 text-[13px] text-foreground">
+            {ready ? <PathActions path={ready.info.dataDir} onOpen={openDataDir} /> : fallback}
           </dd>
         </div>
         <div>

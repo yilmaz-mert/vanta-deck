@@ -1,0 +1,324 @@
+//! Appearance preferences (theme, palette, accent, font, UI scale): the one
+//! source of truth, stored as `$APPDATA/appearance.json`.
+//!
+//! # Interface
+//! - [`create_windows`] — call once from `setup` (windows are `create: false`
+//!   in `tauri.conf.json`): builds them already themed, so no wrong-colour
+//!   frame is ever painted.
+//! - Commands `get_appearance` / `set_appearance`. A change is applied to the
+//!   native windows and broadcast as `vanta://appearance-changed`.
+//! - A missing or unreadable file means the defaults; an invalid value is
+//!   rejected on save.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use tauri::webview::PageLoadEvent;
+use tauri::window::Color;
+use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
+
+use super::error::{AppError, AppResult};
+use super::shell::MAIN_WINDOW;
+
+/// Payload: [`Appearance`]. Mirrored in `src/lib/tauri.ts`.
+pub const APPEARANCE_CHANGED_EVENT: &str = "vanta://appearance-changed";
+const FILE: &str = "appearance.json";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DarkPalette {
+    #[default]
+    Obsidian,
+    TokyoNight,
+    CatppuccinMocha,
+    Nord,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LightPalette {
+    #[default]
+    SlateLight,
+    CatppuccinLatte,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiFont {
+    #[default]
+    Geist,
+    Inter,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiScale {
+    Compact,
+    #[default]
+    Default,
+    Comfortable,
+}
+
+/// Mirrored by `Appearance` in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Appearance {
+    pub mode: ThemeMode,
+    pub dark_palette: DarkPalette,
+    pub light_palette: LightPalette,
+    /// `#rrggbb`; `None` = the palette's own accent.
+    pub accent: Option<String>,
+    pub font: UiFont,
+    pub scale: UiScale,
+}
+
+impl Appearance {
+    fn validated(mut self) -> AppResult<Self> {
+        if let Some(accent) = self.accent.take() {
+            let accent = accent.trim().to_ascii_lowercase();
+            let is_hex = accent.len() == 7 && accent.strip_prefix('#').is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()));
+            if !is_hex {
+                return Err(AppError::InvalidInput("Vurgu rengi #rrggbb biçiminde olmalı".into()));
+            }
+            self.accent = Some(accent);
+        }
+        Ok(self)
+    }
+
+    /// Webview zoom of the main window. The tray widget has a fixed size and
+    /// stays at 100 %.
+    pub fn zoom(&self) -> f64 {
+        match self.scale {
+            UiScale::Compact => 0.9,
+            UiScale::Default => 1.0,
+            UiScale::Comfortable => 1.1,
+        }
+    }
+
+    /// `None` follows Windows.
+    fn window_theme(&self) -> Option<Theme> {
+        match self.mode {
+            ThemeMode::System => None,
+            ThemeMode::Dark => Some(Theme::Dark),
+            ThemeMode::Light => Some(Theme::Light),
+        }
+    }
+
+    /// The palette's `--canvas` (keep in step with `src/index.css`).
+    fn canvas(&self, system_is_dark: bool) -> (u8, u8, u8) {
+        let dark = match self.mode {
+            ThemeMode::System => system_is_dark,
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+        };
+        if dark {
+            match self.dark_palette {
+                DarkPalette::Obsidian => (0x09, 0x09, 0x0b),
+                DarkPalette::TokyoNight => (0x16, 0x16, 0x1e),
+                DarkPalette::CatppuccinMocha => (0x11, 0x11, 0x1b),
+                DarkPalette::Nord => (0x24, 0x29, 0x33),
+            }
+        } else {
+            match self.light_palette {
+                LightPalette::SlateLight => (0xf1, 0xf5, 0xf9),
+                LightPalette::CatppuccinLatte => (0xe6, 0xe9, 0xef),
+            }
+        }
+    }
+
+    /// Hands the preferences to the webview before any of its scripts run.
+    fn init_script(&self) -> AppResult<String> {
+        let json = serde_json::to_string(self).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        // The attributes `src/index.css` themes by must be on <html> before the
+        // first paint, i.e. before the app's own module scripts run.
+        Ok(format!(
+            r#"(() => {{
+  const a = (window.__VANTA_APPEARANCE__ = {json});
+  const apply = () => {{
+    const dark = a.mode === "dark" || (a.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const root = document.documentElement;
+    root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
+    root.dataset.font = a.font;
+  }};
+  if (document.documentElement) return apply();
+  new MutationObserver((_, o) => {{
+    if (document.documentElement) {{ o.disconnect(); apply(); }}
+  }}).observe(document, {{ childList: true }});
+}})();"#
+        ))
+    }
+}
+
+pub struct AppearanceStore {
+    path: PathBuf,
+    current: Mutex<Appearance>,
+}
+
+impl AppearanceStore {
+    pub fn open(data_dir: &Path) -> Self {
+        let path = data_dir.join(FILE);
+        let current = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Appearance>(&bytes).ok())
+            .and_then(|a| a.validated().ok())
+            .unwrap_or_default();
+        Self { path, current: Mutex::new(current) }
+    }
+
+    pub fn get(&self) -> Appearance {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Validates, writes atomically and returns what was stored.
+    pub fn save(&self, next: Appearance) -> AppResult<Appearance> {
+        let next = next.validated()?;
+        let json = serde_json::to_vec_pretty(&next).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        let tmp = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, &self.path)?;
+        *current = next.clone();
+        Ok(next)
+    }
+}
+
+/// In "system" mode, keeps the native background in step with Windows.
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if let WindowEvent::ThemeChanged(theme) = event {
+        let appearance = window.state::<AppearanceStore>().get();
+        let (r, g, b) = appearance.canvas(*theme != Theme::Light);
+        if let Err(err) = window.set_background_color(Some(Color(r, g, b, 255))) {
+            tracing::warn!(error = %err, "could not repaint after a Windows theme change");
+        }
+    }
+}
+
+fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
+    window.set_theme(appearance.window_theme())?;
+    let system_is_dark = window.theme().map_or(true, |t| t != Theme::Light);
+    let (r, g, b) = appearance.canvas(system_is_dark);
+    window.set_background_color(Some(Color(r, g, b, 255)))?;
+    if window.label() == MAIN_WINDOW {
+        window.set_zoom(appearance.zoom())?;
+    }
+    Ok(())
+}
+
+pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
+    let store = AppearanceStore::open(data_dir);
+    let appearance = store.get();
+    let script = appearance.init_script()?;
+    app.manage(store);
+    for config in &app.config().app.windows {
+        let window = WebviewWindowBuilder::from_config(app.handle(), config)?
+            .initialization_script(&script)
+            .theme(appearance.window_theme())
+            // Zoom set before the first navigation is dropped by WebView2:
+            // apply it again whenever a page finishes loading.
+            .on_page_load(|window, payload| {
+                if payload.event() == PageLoadEvent::Finished
+                    && window.label() == MAIN_WINDOW
+                    && let Err(err) = window.set_zoom(window.state::<AppearanceStore>().get().zoom())
+                {
+                    tracing::warn!(error = %err, "could not apply the interface scale");
+                }
+            })
+            .build()?;
+        paint(&window, &appearance)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_appearance(store: State<'_, AppearanceStore>) -> AppResult<Appearance> {
+    Ok(store.get())
+}
+
+#[tauri::command]
+pub async fn set_appearance(app: AppHandle, appearance: Appearance) -> AppResult<Appearance> {
+    let handle = app.clone();
+    let saved =
+        tauri::async_runtime::spawn_blocking(move || handle.state::<AppearanceStore>().save(appearance)).await??;
+    for window in app.webview_windows().values() {
+        if let Err(err) = paint(window, &saved) {
+            tracing::warn!(error = %err, "could not repaint a window");
+        }
+    }
+    app.emit(APPEARANCE_CHANGED_EVENT, saved.clone())?;
+    Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir() -> AppResult<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("vanta-look-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    #[test]
+    fn a_saved_choice_survives_a_restart() -> AppResult<()> {
+        let dir = temp_dir()?;
+        let chosen = Appearance {
+            mode: ThemeMode::Light,
+            light_palette: LightPalette::CatppuccinLatte,
+            accent: Some("#FF8800".into()),
+            scale: UiScale::Compact,
+            ..Appearance::default()
+        };
+        AppearanceStore::open(&dir).save(chosen)?;
+        let reopened = AppearanceStore::open(&dir).get();
+        assert_eq!(reopened.mode, ThemeMode::Light);
+        assert_eq!(reopened.light_palette, LightPalette::CatppuccinLatte);
+        assert_eq!(reopened.accent.as_deref(), Some("#ff8800"));
+        assert_eq!(reopened.scale, UiScale::Compact);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_or_broken_file_means_dark_obsidian() -> AppResult<()> {
+        let dir = temp_dir()?;
+        assert_eq!(AppearanceStore::open(&dir).get(), Appearance::default());
+        std::fs::write(dir.join(FILE), b"{ not json")?;
+        let got = AppearanceStore::open(&dir).get();
+        assert_eq!((got.mode, got.dark_palette), (ThemeMode::Dark, DarkPalette::Obsidian));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_accent_is_rejected_and_nothing_changes() -> AppResult<()> {
+        let dir = temp_dir()?;
+        let store = AppearanceStore::open(&dir);
+        for bad in ["red", "#12345", "#12345g", "#1234567", "url(x)"] {
+            let next = Appearance { accent: Some(bad.into()), ..Appearance::default() };
+            assert!(matches!(store.save(next), Err(AppError::InvalidInput(_))), "{bad}");
+        }
+        assert_eq!(store.get(), Appearance::default());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_window_colour_follows_the_mode_and_palette() {
+        let system = Appearance { mode: ThemeMode::System, ..Appearance::default() };
+        assert_eq!(system.canvas(true), (0x09, 0x09, 0x0b));
+        assert_eq!(system.canvas(false), (0xf1, 0xf5, 0xf9));
+        let light = Appearance { mode: ThemeMode::Light, ..Appearance::default() };
+        assert_eq!(light.canvas(true), (0xf1, 0xf5, 0xf9));
+    }
+}

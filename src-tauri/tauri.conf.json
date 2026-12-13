@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Vanta Deck",
         "width": 1280,
         "height": 800,
@@ -21,12 +22,11 @@
         "center": true,
         "resizable": true,
         "decorations": false,
-        "shadow": true,
-        "theme": "Dark",
-        "backgroundColor": "#09090B"
+        "shadow": true
       },
       {
         "label": "tray-widget",
+        "create": false,
         "title": "Vanta Deck Mini",
         "width": 360,
         "height": 440,
@@ -37,9 +37,7 @@
         "decorations": false,
         "skipTaskbar": true,
         "alwaysOnTop": true,
-        "shadow": true,
-        "theme": "Dark",
-        "backgroundColor": "#09090B"
+        "shadow": true
       }
     ],
     "security": {

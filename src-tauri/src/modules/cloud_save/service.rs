@@ -15,6 +15,7 @@ use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::archive::{self, ArchiveManifest};
+use super::discovery::{self, is_standalone};
 use super::drive::{self, Drive, DriveRemote};
 use super::manifest::{self, ManifestStore};
 use super::model::{
@@ -226,7 +227,8 @@ impl CloudSave {
             return Ok(());
         }
         let game = self.game(game_id).await?;
-        if !self.config(game_id).await?.auto_backup {
+        let cfg = self.config(game_id).await?;
+        if !cfg.auto_backup || cfg.ignored {
             return Ok(());
         }
         self.progress(&game, SyncPhase::Queued, None, None);
@@ -462,7 +464,7 @@ impl CloudSave {
     /// Config with paths, auto-detecting from the manifest when it has none.
     async fn config_or_detect(&self, game: &GameRef) -> AppResult<SaveConfig> {
         let mut cfg = self.config(&game.id).await?;
-        if !cfg.paths.is_empty() {
+        if !cfg.paths.is_empty() || is_standalone(&game.id) {
             return Ok(cfg);
         }
         let index = match self.manifest.ensure(unix_now()).await {
@@ -526,6 +528,83 @@ impl CloudSave {
         self.game_view(&game_id).await
     }
 
+    pub async fn set_ignored(&self, game_id: String, ignored: bool) -> AppResult<CloudGame> {
+        let id = game_id.clone();
+        self.db
+            .run(move |c| {
+                repo::library_game(c, &id)?;
+                repo::set_ignored(c, &id, ignored, unix_now())
+            })
+            .await?;
+        self.changed();
+        self.game_view(&game_id).await
+    }
+
+    // ── Saves of games that are not installed ────────────────────────────
+
+    /// Looks for save folders of games that are not in the library and
+    /// remembers them.
+    pub async fn scan_disk(&self) -> AppResult<Vec<CloudGame>> {
+        let index = self.manifest.ensure(unix_now()).await?;
+        let (games, configs) = self.db.run(|c| Ok((repo::games(c)?, repo::configs(c)?))).await?;
+        let found = blocking(move || {
+            let base = KnownFolders::current();
+            let mut names = HashSet::new();
+            let mut dirs = Vec::new();
+            for game in &games {
+                let folders = folders_for(game);
+                names.insert(manifest::normalize_title(&game.title));
+                if let Some(entry) = index.find(&game.title, folders.install_dir.as_deref()) {
+                    names.insert(manifest::normalize_title(&entry.name));
+                }
+                if let Some(cfg) = configs.get(&game.id) {
+                    names.extend(cfg.manifest_name.iter().map(|n| manifest::normalize_title(n)));
+                    dirs.extend(cfg.paths.iter().filter_map(|p| folders.resolve(&p.template).ok()));
+                }
+            }
+            Ok(discovery::scan(&index.games, &base, &names, &dirs))
+        })
+        .await?;
+        tracing::info!(found = found.len(), "disk scan for uninstalled saves finished");
+        self.db
+            .run(move |c| {
+                let ids: Vec<String> = found.iter().map(|f| f.id.clone()).collect();
+                for f in &found {
+                    repo::upsert_standalone(c, &f.id, &f.name, &manifest_paths(&f.templates), unix_now())?;
+                }
+                repo::prune_standalones(c, &ids)
+            })
+            .await?;
+        self.changed();
+        self.archives().await
+    }
+
+    /// The remembered saves of games that are not installed.
+    pub async fn archives(&self) -> AppResult<Vec<CloudGame>> {
+        let (archives, configs, counts) = self
+            .db
+            .run(|c| {
+                let archives = visible_archives(c)?;
+                let mut configs = HashMap::new();
+                for a in &archives {
+                    if let Some(cfg) = repo::config(c, &a.id)? {
+                        configs.insert(a.id.clone(), cfg);
+                    }
+                }
+                Ok((archives, configs, repo::snapshot_counts(c)?))
+            })
+            .await?;
+        let jobs: HashSet<String> = lock(&self.jobs).clone();
+        blocking(move || {
+            let folders = KnownFolders::current();
+            Ok(archives
+                .iter()
+                .map(|a| view(a, configs.get(&a.id), &folders, counts.get(&a.id).copied().unwrap_or(0), jobs.contains(&a.id)))
+                .collect())
+        })
+        .await
+    }
+
     // ── Backup ───────────────────────────────────────────────────────────
 
     /// Manual "back up now". `force` uploads even if nothing changed.
@@ -539,9 +618,9 @@ impl CloudSave {
 
     pub async fn backup_all(&self) -> AppResult<BackupAllReport> {
         self.require_connected().await?;
-        let games = self.db.run(|c| repo::games(c)).await?;
+        let subjects = self.db.run(|c| backup_all_subjects(c)).await?;
         let mut report = BackupAllReport::default();
-        for game in games {
+        for game in subjects {
             match self.run_backup(&game, false).await {
                 Ok(Some(r)) if r.uploaded => report.uploaded += 1,
                 Ok(Some(_)) => report.unchanged += 1,
@@ -739,6 +818,12 @@ impl CloudSave {
             let Some(game_id) = folder.app_properties.get("vanta_game_id").cloned() else { continue };
             let title = folder.app_properties.get("vanta_title").cloned().unwrap_or_else(|| folder.name.clone());
             folder_of.push((game_id.clone(), folder.id.clone()));
+            // After a reinstall the folder is all that remembers these saves.
+            // No locations are guessed: a restore takes them from the snapshot.
+            if is_standalone(&game_id) {
+                let (id, name) = (game_id.clone(), title.clone());
+                self.db.run(move |c| repo::upsert_standalone(c, &id, &name, &[], unix_now())).await?;
+            }
             for remote in self.drive.snapshots(&folder.id).await? {
                 let snapshot = Snapshot {
                     id: remote.id,
@@ -768,7 +853,12 @@ impl CloudSave {
 
     /// Cached snapshots whose game is not in the library, one entry per game.
     pub async fn unmatched(&self) -> AppResult<Vec<UnmatchedBackup>> {
-        let (orphans, games) = self.db.run(|c| Ok((repo::orphan_snapshots(c)?, repo::games(c)?))).await?;
+        let (mut orphans, games, archives) = self
+            .db
+            .run(|c| Ok((repo::orphan_snapshots(c)?, repo::games(c)?, visible_archives(c)?)))
+            .await?;
+        // Those already have their own section.
+        orphans.retain(|s| !archives.iter().any(|a| a.id == s.game_id));
         Ok(group_unmatched(&orphans, &games))
     }
 
@@ -818,18 +908,8 @@ impl CloudSave {
                 (sha, remote.game_id)
             }
         };
-        // A snapshot restores into its own game, or adopts an orphan (its game
-        // no longer exists, e.g. after a reinstall) — never into another game.
-        if owner != game.id {
-            let other = owner.clone();
-            match self.db.run(move |c| repo::game(c, &other)).await {
-                Ok(g) => {
-                    return Err(AppError::Conflict(format!("Bu yedek kütüphanedeki başka bir oyuna ait: {}", g.title)));
-                }
-                Err(AppError::NotFound(_)) => {}
-                Err(err) => return Err(err),
-            }
-        }
+        let (from, to) = (owner.clone(), game.id.clone());
+        self.db.run(move |c| check_restore_owner(c, &from, &to)).await?;
 
         self.progress(game, SyncPhase::Downloading, None, None);
         let work = self.tmp_dir.join(format!("restore-{}", uuid::Uuid::new_v4()));
@@ -951,6 +1031,10 @@ impl CloudSave {
                 if let Err(err) = moved {
                     tracing::warn!(error = %err, "could not move adopted snapshots");
                 }
+                let from = orphan_id.to_owned();
+                if let Err(err) = self.db.run(move |c| repo::delete_standalone(c, &from)).await {
+                    tracing::warn!(error = %err, "could not drop the adopted archive entry");
+                }
             }
             Err(err) => tracing::warn!(error = %err, "could not adopt the backup folder"),
         }
@@ -964,6 +1048,57 @@ fn open_consent_page(url: &str) -> AppResult<()> {
         return Err(AppError::InvalidInput("Beklenmeyen yetkilendirme adresi".into()));
     }
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| AppError::Remote(format!("Tarayıcı açılamadı: {e}")))
+}
+
+/// A snapshot restores into its own game, or a library game adopts an orphan
+/// (its game no longer exists, e.g. after a reinstall). It never goes into
+/// another game, and uninstalled-save entries only take their own.
+fn check_restore_owner(c: &rusqlite::Connection, owner: &str, target: &str) -> AppResult<()> {
+    if owner == target {
+        return Ok(());
+    }
+    if is_standalone(target) {
+        return Err(AppError::Conflict("Bu yedek başka bir oyunun kayıtlarına ait".into()));
+    }
+    match repo::library_game(c, owner) {
+        Ok(other) => Err(AppError::Conflict(format!("Bu yedek kütüphanedeki başka bir oyuna ait: {}", other.title))),
+        Err(AppError::NotFound(_)) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn manifest_paths(templates: &[String]) -> Vec<SavePath> {
+    templates.iter().map(|t| SavePath { template: t.clone(), source: PathSource::Manifest }).collect()
+}
+
+/// Standalone entries to show: one whose game is in the library again is that
+/// game's business (its backups then show as unmatched, with a suggestion).
+fn visible_archives(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
+    let games = repo::games(c)?;
+    let configs = repo::configs(c)?;
+    let owned: HashSet<String> = games
+        .iter()
+        .map(|g| manifest::normalize_title(&g.title))
+        .chain(games.iter().filter_map(|g| Path::new(&g.install_dir).file_name()).map(|n| manifest::normalize_title(&n.to_string_lossy())))
+        .chain(configs.values().filter_map(|cfg| cfg.manifest_name.as_deref().map(manifest::normalize_title)))
+        .collect();
+    Ok(repo::standalones(c)?.into_iter().filter(|a| !owned.contains(&manifest::normalize_title(&a.title))).collect())
+}
+
+/// What "back up all" covers: every library game the user has not ignored,
+/// and the uninstalled saves backed up before.
+fn backup_all_subjects(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
+    let configs = repo::configs(c)?;
+    let mut subjects = repo::games(c)?;
+    subjects.retain(|g| !configs.get(&g.id).is_some_and(|cfg| cfg.ignored));
+    let counts = repo::snapshot_counts(c)?;
+    for archive in visible_archives(c)? {
+        // A snapshot on Drive counts: after a reinstall there is no local backup date.
+        if counts.contains_key(&archive.id) || repo::config(c, &archive.id)?.is_some_and(|cfg| cfg.last_backup_at.is_some()) {
+            subjects.push(archive);
+        }
+    }
+    Ok(subjects)
 }
 
 /// Replaces manifest-sourced paths with `entry`'s; manual ones stay.
@@ -1015,6 +1150,7 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
         last_error: cfg.last_error.clone(),
         snapshot_count,
         busy,
+        ignored: cfg.ignored,
     }
 }
 
@@ -1072,6 +1208,96 @@ mod tests {
         assert_eq!((grouped[0].game_id.as_str(), grouped[0].snapshot_count, grouped[0].latest_snapshot_id.as_str()), ("old1", 2, "s3"));
         assert_eq!(grouped[0].suggested_game_id.as_deref(), Some("new1"));
         assert_eq!(grouped[1].suggested_game_id, None);
+    }
+
+    fn database_with_game(id: &str, title: &str) -> AppResult<Db> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at)
+                 VALUES (?1, ?2, 'C:\\G\\g.exe', 'C:\\G', 0, 0)",
+                [id, title],
+            )?;
+            Ok(())
+        })?;
+        Ok(db)
+    }
+
+    fn ids(games: &[GameRef]) -> Vec<&str> {
+        games.iter().map(|g| g.id.as_str()).collect()
+    }
+
+    #[test]
+    fn back_up_all_skips_ignored_games() -> AppResult<()> {
+        let db = database_with_game("g", "Teamfight Tactics")?;
+        db.run_blocking(|c| {
+            assert_eq!(ids(&backup_all_subjects(c)?), ["g"]);
+            let stale = SaveConfig::new("g");
+            repo::save_config(c, &stale, 1)?;
+            repo::set_ignored(c, "g", true, 2)?;
+            // A backup that loaded the config before the user ignored the game.
+            repo::save_config(c, &stale, 3)?;
+            assert!(backup_all_subjects(c)?.is_empty());
+            assert!(repo::config(c, "g")?.is_some_and(|cfg| cfg.ignored));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn uninstalled_saves_use_the_same_config_and_snapshot_records() -> AppResult<()> {
+        let db = database_with_game("g", "Hades")?;
+        let id = discovery::standalone_id("Kingdom Come: Deliverance II");
+        db.run_blocking(|c| {
+            let paths = manifest_paths(&["%USERPROFILE%/Saved Games/kingdomcome2/saves".to_owned()]);
+            repo::upsert_standalone(c, &id, "Kingdom Come: Deliverance II", &paths, 1)?;
+            assert_eq!(repo::game(c, &id)?.install_dir, "");
+            assert!(matches!(repo::library_game(c, &id), Err(AppError::NotFound(_))));
+
+            let mut cfg = repo::config(c, &id)?.ok_or_else(|| AppError::NotFound("cfg".into()))?;
+            assert_eq!(cfg.paths, paths);
+            assert!(backup_all_subjects(c)?.iter().all(|s| s.id != id), "never backed up yet");
+
+            // A verified upload is recorded without any row in `games`.
+            cfg.last_backup_at = Some(9);
+            let snapshot = snap("drive1", &id, "Kingdom Come: Deliverance II", 9);
+            repo::record_backup(c, &cfg, &SnapshotRow { snapshot: &snapshot, folder_id: "f" }, &[], 9)?;
+            assert_eq!(repo::snapshot_counts(c)?.get(&id), Some(&1));
+            assert_eq!(ids(&backup_all_subjects(c)?), ["g", id.as_str()]);
+
+            // A rescan that no longer sees the files keeps what has a backup.
+            repo::prune_standalones(c, &[])?;
+            assert_eq!(ids(&repo::standalones(c)?), [id.as_str()]);
+            // A rescan with no locations (from a Drive folder) keeps the known ones.
+            repo::upsert_standalone(c, &id, "Kingdom Come: Deliverance II", &[], 10)?;
+            assert_eq!(repo::config(c, &id)?.map(|cfg| cfg.paths), Some(paths.clone()));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn an_archive_steps_aside_once_its_game_is_in_the_library() -> AppResult<()> {
+        let db = database_with_game("g", "Hades")?;
+        db.run_blocking(|c| {
+            repo::upsert_standalone(c, &discovery::standalone_id("Hades"), "Hades", &[], 1)?;
+            repo::upsert_standalone(c, &discovery::standalone_id("Celeste"), "Celeste", &[], 1)?;
+            let shown: Vec<String> = visible_archives(c)?.into_iter().map(|a| a.title).collect();
+            assert_eq!(shown, ["Celeste"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_snapshot_only_restores_into_its_own_game_or_adopts_an_orphan() -> AppResult<()> {
+        let db = database_with_game("g", "Hades")?;
+        let (a, b) = (discovery::standalone_id("A"), discovery::standalone_id("B"));
+        db.run_blocking(|c| {
+            assert!(check_restore_owner(c, &a, &a).is_ok());
+            assert!(check_restore_owner(c, &a, "g").is_ok(), "a reinstalled game adopts its archive");
+            assert!(check_restore_owner(c, "gone", "g").is_ok());
+            assert!(matches!(check_restore_owner(c, &b, &a), Err(AppError::Conflict(_))));
+            assert!(matches!(check_restore_owner(c, "g", &a), Err(AppError::Conflict(_))));
+            Ok(())
+        })
     }
 
     #[test]

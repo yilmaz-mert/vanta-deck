@@ -12,7 +12,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
-use crate::core::{app_info, shell, tray};
+use crate::core::{app_info, appearance, shell, tray};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 
@@ -37,6 +37,8 @@ pub fn run() {
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
+                // After every state a page may ask for, before anything that looks up a window.
+                appearance::create_windows(app, &data_dir)?;
                 tray::init(app.handle())?;
                 shell::init(app.handle());
                 tracing::info!("Vanta Deck ready");
@@ -47,10 +49,14 @@ pub fn run() {
         .on_window_event(|window, event| {
             shell::on_window_event(window, event);
             tray::on_window_event(window, event);
+            appearance::on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             app_info::app_info,
             app_info::core_status,
+            app_info::open_data_dir,
+            appearance::get_appearance,
+            appearance::set_appearance,
             shell::show_main_window,
             shell::hide_main_window,
             shell::quit_app,
@@ -75,6 +81,7 @@ pub fn run() {
             lib_cmd::steamgriddb_key_status,
             lib_cmd::set_steamgriddb_key,
             lib_cmd::delete_steamgriddb_key,
+            lib_cmd::fetch_missing_artwork,
             cloud_cmd::cloud_status,
             cloud_cmd::cloud_connect,
             cloud_cmd::cloud_cancel_connect,
@@ -93,6 +100,9 @@ pub fn run() {
             cloud_cmd::cloud_scan_remote,
             cloud_cmd::cloud_unmatched,
             cloud_cmd::cloud_restore,
+            cloud_cmd::cloud_set_game_ignored,
+            cloud_cmd::cloud_scan_disk,
+            cloud_cmd::cloud_archives,
         ])
         .run(tauri::generate_context!());
 

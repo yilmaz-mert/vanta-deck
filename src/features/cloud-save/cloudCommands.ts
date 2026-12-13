@@ -27,7 +27,7 @@ registerCommandProvider("cloud-save", () => {
   }
 
   const perGame = (games ?? [])
-    .filter((g) => g.paths.length > 0 && !(g.gameId in jobs))
+    .filter((g) => !g.ignored && g.paths.length > 0 && !(g.gameId in jobs))
     .map((g) => ({
       id: `cloud:backup:${g.gameId}`,
       title: `Yedekle: ${g.title}`,

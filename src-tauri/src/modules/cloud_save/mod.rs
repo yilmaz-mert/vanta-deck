@@ -12,7 +12,8 @@
 //!   every window.
 //!
 //! Inside: `paths` (portable templates) · `manifest` (Ludusavi index) ·
-//! `archive` (collect, hash, tar+zstd, safe unpack) · `sync` (rotation seam)
+//! `archive` (collect, hash, tar+zstd, safe unpack) · `discovery` (saves of games
+//! that are not in the library) · `sync` (rotation seam)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
 //!
@@ -21,6 +22,7 @@
 
 mod archive;
 pub mod commands;
+mod discovery;
 mod drive;
 mod manifest;
 mod model;

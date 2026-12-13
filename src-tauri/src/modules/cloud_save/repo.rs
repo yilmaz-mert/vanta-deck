@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use super::discovery::{self, is_standalone};
 use super::model::{CloudSettings, GameRef, SaveConfig, SavePath, Snapshot};
 use crate::core::error::{AppError, AppResult};
 
@@ -64,7 +65,20 @@ fn game_from_row(r: &Row<'_>) -> rusqlite::Result<GameRef> {
     Ok(GameRef { id: r.get(0)?, title: r.get(1)?, install_dir: r.get(2)? })
 }
 
+/// The subject of a backup: a library game, or the saves of a game that is
+/// not installed (`sa-…` id, no install dir).
 pub fn game(c: &Connection, id: &str) -> AppResult<GameRef> {
+    if is_standalone(id) {
+        return c
+            .query_row("SELECT id, title, '' FROM standalone_saves WHERE id = ?1", [id], game_from_row)
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("Kayıt arşivi".into()));
+    }
+    library_game(c, id)
+}
+
+/// A game of the library only.
+pub fn library_game(c: &Connection, id: &str) -> AppResult<GameRef> {
     c.query_row("SELECT id, title, install_dir FROM games WHERE id = ?1", [id], game_from_row)
         .optional()?
         .ok_or_else(|| AppError::NotFound("Oyun".into()))
@@ -90,6 +104,7 @@ fn config_from_row(r: &Row<'_>) -> rusqlite::Result<(SaveConfig, String)> {
             last_fingerprint: r.get(6)?,
             last_backup_at: r.get(7)?,
             last_error: r.get(8)?,
+            ignored: r.get::<_, i64>(9)? != 0,
         },
         r.get(2)?,
     ))
@@ -100,10 +115,17 @@ fn with_paths((mut config, json): (SaveConfig, String)) -> SaveConfig {
     config
 }
 
-const CONFIG_COLUMNS: &str = "game_id, manifest_name, paths_json, auto_backup, drive_folder_id, last_local_hash, last_fingerprint, last_backup_at, last_error";
+const CONFIG_COLUMNS: &str = "game_id, manifest_name, paths_json, auto_backup, drive_folder_id, last_local_hash, last_fingerprint, last_backup_at, last_error, ignored";
+/// The same columns read from `standalone_saves`: no manifest choice, no
+/// automatic backup (no game ever exits), never ignored.
+const STANDALONE_COLUMNS: &str = "id, NULL, paths_json, 0, drive_folder_id, last_local_hash, last_fingerprint, last_backup_at, last_error, 0";
 
 pub fn config(c: &Connection, game_id: &str) -> AppResult<Option<SaveConfig>> {
-    let sql = format!("SELECT {CONFIG_COLUMNS} FROM game_save_configs WHERE game_id = ?1");
+    let sql = if is_standalone(game_id) {
+        format!("SELECT {STANDALONE_COLUMNS} FROM standalone_saves WHERE id = ?1")
+    } else {
+        format!("SELECT {CONFIG_COLUMNS} FROM game_save_configs WHERE game_id = ?1")
+    };
     Ok(c.query_row(&sql, [game_id], config_from_row).optional()?.map(with_paths))
 }
 
@@ -116,10 +138,28 @@ pub fn configs(c: &Connection) -> AppResult<HashMap<String, SaveConfig>> {
 
 pub fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> {
     let paths = serde_json::to_string(&cfg.paths).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    if is_standalone(&cfg.game_id) {
+        // The row (with its title) is created by `upsert_standalone`.
+        c.execute(
+            "UPDATE standalone_saves SET paths_json = ?2, drive_folder_id = ?3, last_local_hash = ?4,
+                last_fingerprint = ?5, last_backup_at = ?6, last_error = ?7, updated_at = ?8 WHERE id = ?1",
+            params![
+                cfg.game_id,
+                paths,
+                cfg.drive_folder_id,
+                cfg.last_local_hash,
+                cfg.last_fingerprint,
+                cfg.last_backup_at,
+                cfg.last_error,
+                now
+            ],
+        )?;
+        return Ok(());
+    }
     c.execute(
         "INSERT INTO game_save_configs (game_id, manifest_name, paths_json, auto_backup, drive_folder_id,
-            last_local_hash, last_fingerprint, last_backup_at, last_error, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            last_local_hash, last_fingerprint, last_backup_at, last_error, updated_at, ignored)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT(game_id) DO UPDATE SET manifest_name = excluded.manifest_name, paths_json = excluded.paths_json,
             auto_backup = excluded.auto_backup, drive_folder_id = excluded.drive_folder_id,
             last_local_hash = excluded.last_local_hash, last_fingerprint = excluded.last_fingerprint,
@@ -134,17 +174,75 @@ pub fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> 
             cfg.last_fingerprint,
             cfg.last_backup_at,
             cfg.last_error,
-            now
+            now,
+            i64::from(cfg.ignored)
         ],
     )?;
     Ok(())
 }
 
-pub fn set_error(c: &Connection, game_id: &str, error: Option<&str>, now: i64) -> AppResult<()> {
+/// The only writer of `ignored` on an existing row, so a backup in flight
+/// (which saves the config it loaded earlier) cannot undo it.
+pub fn set_ignored(c: &Connection, game_id: &str, ignored: bool, now: i64) -> AppResult<()> {
     c.execute(
-        "UPDATE game_save_configs SET last_error = ?2, updated_at = ?3 WHERE game_id = ?1",
-        params![game_id, error, now],
+        "INSERT INTO game_save_configs (game_id, ignored, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(game_id) DO UPDATE SET ignored = excluded.ignored, updated_at = excluded.updated_at",
+        params![game_id, i64::from(ignored), now],
     )?;
+    Ok(())
+}
+
+pub fn set_error(c: &Connection, game_id: &str, error: Option<&str>, now: i64) -> AppResult<()> {
+    let sql = if is_standalone(game_id) {
+        "UPDATE standalone_saves SET last_error = ?2, updated_at = ?3 WHERE id = ?1"
+    } else {
+        "UPDATE game_save_configs SET last_error = ?2, updated_at = ?3 WHERE game_id = ?1"
+    };
+    c.execute(sql, params![game_id, error, now])?;
+    Ok(())
+}
+
+// ── Saves of games that are not installed ─────────────────────────────────
+
+/// Every standalone entry, by title.
+pub fn standalones(c: &Connection) -> AppResult<Vec<GameRef>> {
+    let mut stmt = c.prepare("SELECT id, title, '' FROM standalone_saves ORDER BY title COLLATE NOCASE")?;
+    let rows = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Adds a standalone entry, or refreshes its title and locations. An entry
+/// with no `paths` keeps the ones it has.
+pub fn upsert_standalone(c: &Connection, id: &str, title: &str, paths: &[SavePath], now: i64) -> AppResult<()> {
+    if !discovery::is_standalone(id) {
+        return Err(AppError::InvalidInput("Geçersiz arşiv kimliği".into()));
+    }
+    let json = serde_json::to_string(paths).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    c.execute(
+        "INSERT INTO standalone_saves (id, title, paths_json, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at,
+            paths_json = CASE WHEN excluded.paths_json = '[]' THEN paths_json ELSE excluded.paths_json END",
+        params![id, title, json, now],
+    )?;
+    Ok(())
+}
+
+pub fn delete_standalone(c: &Connection, id: &str) -> AppResult<()> {
+    c.execute("DELETE FROM standalone_saves WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Drops entries a new scan no longer finds, unless they have a backup.
+pub fn prune_standalones(c: &Connection, found: &[String]) -> AppResult<()> {
+    for entry in standalones(c)? {
+        if !found.contains(&entry.id) {
+            c.execute(
+                "DELETE FROM standalone_saves WHERE id = ?1 AND last_backup_at IS NULL AND drive_folder_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM cloud_snapshots WHERE game_id = ?1)",
+                [&entry.id],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -253,10 +351,12 @@ pub fn replace_snapshots(c: &mut Connection, rows: &[SnapshotRow<'_>], folders: 
     }
     // Remember each library game's folder (game_id, folder_id).
     for (game_id, folder_id) in folders {
-        tx.execute(
-            "UPDATE game_save_configs SET drive_folder_id = ?2, updated_at = ?3 WHERE game_id = ?1",
-            params![game_id, folder_id, now],
-        )?;
+        let sql = if is_standalone(game_id) {
+            "UPDATE standalone_saves SET drive_folder_id = ?2, updated_at = ?3 WHERE id = ?1"
+        } else {
+            "UPDATE game_save_configs SET drive_folder_id = ?2, updated_at = ?3 WHERE game_id = ?1"
+        };
+        tx.execute(sql, params![game_id, folder_id, now])?;
     }
     tx.commit()?;
     Ok(())
@@ -267,6 +367,7 @@ pub fn clear_remote_state(c: &mut Connection) -> AppResult<()> {
     let tx = c.transaction()?;
     tx.execute("DELETE FROM cloud_snapshots", [])?;
     tx.execute("UPDATE game_save_configs SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
+    tx.execute("UPDATE standalone_saves SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
     for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC] {
         delete_setting(&tx, key)?;
     }

@@ -8,7 +8,7 @@
  * window and the tray widget agree without talking to each other.
  */
 import { create } from "zustand";
-import { dialogs, errorMessage, events, type Game, type GameStatus, ipc } from "@/lib/tauri";
+import { type ArtworkProgress, dialogs, errorMessage, events, type Game, type GameStatus, ipc } from "@/lib/tauri";
 import { notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -21,6 +21,8 @@ interface LibraryState {
   running: Record<string, number>;
   /** `null` until known. */
   sgdbConfigured: boolean | null;
+  /** The "fetch missing artwork" run in flight, if any. */
+  artwork: ArtworkProgress | null;
   /** Folder whose scan preview is open in the library; `null` = closed. */
   scanPath: string | null;
   closeScan: () => void;
@@ -38,6 +40,7 @@ export const useLibrary = create<LibraryState>()((set) => ({
   games: [],
   running: {},
   sgdbConfigured: null,
+  artwork: null,
   scanPath: null,
   closeScan: () => set({ scanPath: null }),
   refresh: async () => {
@@ -91,6 +94,7 @@ export function ensureLibrary(): void {
     .catch(() => {});
   // Window-lifetime subscriptions: these webviews never unmount their root.
   void events.onLibraryChanged(scheduleRefresh);
+  void events.onArtworkProgress((p) => useLibrary.setState({ artwork: p.finished ? null : p }));
   void events.onGameStatus((status) => useLibrary.getState().applyStatus(status));
 }
 
@@ -131,6 +135,23 @@ export function requestScan(path: string): void {
 export async function pickAndScan(): Promise<void> {
   const path = await dialogs.pickFolder("Taranacak oyun klasörünü seç");
   if (path) requestScan(path);
+}
+
+export const hasMissingArtwork = (g: Game) => g.coverPath === null || g.heroPath === null || g.logoPath === null;
+
+/** Fills empty image slots of every game; images already set are never replaced. */
+export async function fetchMissingArtwork(): Promise<void> {
+  if (useLibrary.getState().artwork) return;
+  // Claim the slot at once so a second click cannot start another run.
+  useLibrary.setState({ artwork: { done: 0, total: useLibrary.getState().games.filter(hasMissingArtwork).length, title: "", finished: false } });
+  const report = await attempt("Görseller indirilemedi", () => ipc.artwork.fetchMissing());
+  useLibrary.setState({ artwork: null });
+  if (!report) return;
+  notify({
+    tone: report.failed > 0 ? "error" : "success",
+    title: report.updated > 0 ? `${report.updated} oyunun görseli güncellendi` : "Yeni görsel bulunamadı",
+    message: report.failed > 0 ? `${report.failed} oyun için indirme başarısız oldu.` : undefined,
+  });
 }
 
 // ── Derived views ─────────────────────────────────────────────────────────

@@ -94,7 +94,7 @@ function GameCard({ game }: { game: Game }) {
             onClick={() => void launchGame(game)}
             aria-label={`${game.title} oyna`}
             className={cn(
-              "absolute bottom-2.5 left-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-strong px-3 text-[12px] font-medium text-white outline-none",
+              "absolute bottom-2.5 left-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-strong px-3 text-[12px] font-medium text-primary-foreground outline-none",
               "opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
               "hover:bg-brand-strong-hover",
             )}

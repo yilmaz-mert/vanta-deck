@@ -5,7 +5,8 @@
  */
 import { create } from "zustand";
 import type { StatusTone } from "@/components/ui/status-dot";
-import { type AppInfo, type CoreStatus, ipc } from "@/lib/tauri";
+import { type AppInfo, type CoreStatus, errorMessage, ipc } from "@/lib/tauri";
+import { notify } from "./notices";
 
 export type CoreSnapshot =
   | { state: "loading" }
@@ -70,4 +71,9 @@ export function ensureCoreStatus(): void {
   if (started) return;
   started = true;
   void useCoreStatus.getState().refresh();
+}
+
+/** Opens the app data folder in Explorer. */
+export function openDataDir(): void {
+  ipc.openDataDir().catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: errorMessage(e) }));
 }

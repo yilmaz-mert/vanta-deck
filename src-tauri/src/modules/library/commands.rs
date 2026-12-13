@@ -4,7 +4,7 @@
 use tauri::State;
 
 use super::artwork::{ArtworkOption, SgdbGame};
-use super::model::{ArtworkKind, Game, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
+use super::model::{ArtworkBatchReport, ArtworkKind, Game, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
 use super::scanner::ScanReport;
 use super::service::Library;
 use crate::core::error::AppResult;
@@ -123,4 +123,9 @@ pub async fn set_steamgriddb_key(library: State<'_, Library>, key: String) -> Ap
 #[tauri::command]
 pub async fn delete_steamgriddb_key(library: State<'_, Library>) -> AppResult<()> {
     library.delete_api_key().await
+}
+
+#[tauri::command]
+pub async fn fetch_missing_artwork(library: State<'_, Library>) -> AppResult<ArtworkBatchReport> {
+    library.fetch_missing_artwork().await
 }

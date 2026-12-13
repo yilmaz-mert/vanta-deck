@@ -2,7 +2,7 @@ import { motion, type Variants } from "framer-motion";
 import { ArrowRight, Check, CloudUpload, Command, Cpu, Gamepad2, LoaderCircle, Play } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
-import { describeGlobalShortcut, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
+import { describeGlobalShortcut, openDataDir, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
 import { featuredGames, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
+import { PathActions } from "@/components/ui/path-actions";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
@@ -212,7 +213,7 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
   const navigate = useUiStore((s) => s.navigate);
   const [backingUp, setBackingUp] = useState(false);
 
-  const tracked = (games ?? []).filter((g) => g.paths.length > 0);
+  const tracked = (games ?? []).filter((g) => !g.ignored && g.paths.length > 0);
   const pending = tracked.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length;
   const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
   const latest = tracked.reduce<CloudGame | null>(
@@ -408,8 +409,14 @@ function CoreCard() {
             placeholder
           )}
         </Stat>
-        <Stat term="Veri klasörü" title={ready?.info.dataDir}>
-          {ready ? ready.info.dataDir : snapshot.state === "offline" ? "Masaüstü uygulamasında görünür" : placeholder}
+        <Stat term="Veri klasörü">
+          {ready ? (
+            <PathActions path={ready.info.dataDir} onOpen={openDataDir} />
+          ) : snapshot.state === "offline" ? (
+            "Masaüstü uygulamasında görünür"
+          ) : (
+            placeholder
+          )}
         </Stat>
       </dl>
       <div className="mt-auto flex flex-col gap-3 border-t border-hairline px-5 py-4">
@@ -434,11 +441,11 @@ function CoreCard() {
   );
 }
 
-function Stat({ term, title, children }: { term: string; title?: string | undefined; children: ReactNode }) {
+function Stat({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 truncate text-[13px] text-foreground" title={title}>
+      <dd className="numeric mt-1 truncate text-[13px] text-foreground">
         {children}
       </dd>
     </div>

@@ -90,25 +90,26 @@ function Motif({ variant, seed }: { variant: number; seed: number }) {
 function CoverPlate({ id, title }: { id: string; title: string }) {
   const seed = seedOf(id);
   return (
-    <div className="absolute inset-0 flex flex-col justify-end bg-elevated p-[9%]">
+    // Small thumbnails (< 5rem wide) show only the centred initials.
+    <div className="absolute inset-0 flex flex-col justify-end bg-elevated p-[9%] @max-[5rem]:items-center @max-[5rem]:justify-center @max-[5rem]:p-0">
       <svg
         aria-hidden
         viewBox="0 0 200 300"
         preserveAspectRatio="xMidYMid slice"
-        className="absolute inset-0 size-full text-hairline-strong"
+        className="absolute inset-0 size-full text-hairline-strong @max-[5rem]:hidden"
         stroke="currentColor"
         strokeWidth={1}
       >
         <Motif variant={seed % 4} seed={seed} />
       </svg>
-      <div aria-hidden className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-elevated to-transparent" />
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-elevated to-transparent @max-[5rem]:hidden" />
       <span
         aria-hidden
-        className="relative text-[clamp(20px,22cqw,44px)] leading-none font-semibold tracking-[-0.04em] text-muted-foreground"
+        className="relative text-[clamp(20px,22cqw,44px)] leading-none font-semibold tracking-[-0.04em] text-muted-foreground @max-[5rem]:text-[13px] @max-[5rem]:tracking-normal"
       >
         {initialsOf(title)}
       </span>
-      <span className="relative mt-2 line-clamp-2 text-[11px] leading-snug text-faint">{title}</span>
+      <span className="relative mt-2 line-clamp-2 text-[11px] leading-snug text-faint @max-[5rem]:hidden">{title}</span>
     </div>
   );
 }

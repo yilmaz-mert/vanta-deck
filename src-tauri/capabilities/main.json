@@ -14,6 +14,9 @@
     "dialog:allow-open",
     "allow-app-info",
     "allow-core-status",
+    "allow-open-data-dir",
+    "allow-get-appearance",
+    "allow-set-appearance",
     "allow-show-main-window",
     "allow-hide-main-window",
     "allow-quit-app",
@@ -38,6 +41,7 @@
     "allow-steamgriddb-key-status",
     "allow-set-steamgriddb-key",
     "allow-delete-steamgriddb-key",
+    "allow-fetch-missing-artwork",
     "allow-cloud-status",
     "allow-cloud-connect",
     "allow-cloud-cancel-connect",
@@ -55,6 +59,9 @@
     "allow-cloud-backup-all",
     "allow-cloud-scan-remote",
     "allow-cloud-unmatched",
-    "allow-cloud-restore"
+    "allow-cloud-restore",
+    "allow-cloud-set-game-ignored",
+    "allow-cloud-scan-disk",
+    "allow-cloud-archives"
   ]
 }

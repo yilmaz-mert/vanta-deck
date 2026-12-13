@@ -107,3 +107,18 @@ pub async fn cloud_unmatched(cloud: State<'_, CloudSave>) -> AppResult<Vec<Unmat
 pub async fn cloud_restore(cloud: State<'_, CloudSave>, game_id: String, snapshot_id: String) -> AppResult<RestoreReport> {
     cloud.restore(game_id, snapshot_id).await
 }
+
+#[tauri::command]
+pub async fn cloud_set_game_ignored(cloud: State<'_, CloudSave>, game_id: String, ignored: bool) -> AppResult<CloudGame> {
+    cloud.set_ignored(game_id, ignored).await
+}
+
+#[tauri::command]
+pub async fn cloud_scan_disk(cloud: State<'_, CloudSave>) -> AppResult<Vec<CloudGame>> {
+    cloud.scan_disk().await
+}
+
+#[tauri::command]
+pub async fn cloud_archives(cloud: State<'_, CloudSave>) -> AppResult<Vec<CloudGame>> {
+    cloud.archives().await
+}

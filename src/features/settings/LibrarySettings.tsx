@@ -1,11 +1,20 @@
 import { FolderPlus, FolderSearch, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { attempt, formatDate, pickAndScan, requestScan, useLibrary } from "@/app/library";
+import {
+  attempt,
+  fetchMissingArtwork,
+  formatDate,
+  hasMissingArtwork,
+  pickAndScan,
+  requestScan,
+  useLibrary,
+} from "@/app/library";
 import { notify } from "@/app/notices";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
+import { FetchArtworkButton } from "@/features/library";
 import { errorMessage, ipc, type ScanRoot } from "@/lib/tauri";
 
 /**
@@ -20,6 +29,8 @@ export function SteamGridDbSection() {
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [offerFetch, setOfferFetch] = useState(false);
+  const missing = useLibrary((s) => s.games.filter(hasMissingArtwork).length);
   const showForm = configured === false || editing;
 
   const save = async (e: FormEvent) => {
@@ -27,7 +38,9 @@ export function SteamGridDbSection() {
     setBusy(true);
     setError(null);
     try {
+      const firstKey = configured === false;
       await ipc.steamGridDb.setKey(key);
+      setOfferFetch(firstKey);
       setKey("");
       setEditing(false);
       await refreshKeyStatus();
@@ -108,6 +121,28 @@ export function SteamGridDbSection() {
             <Button variant="ghost" onClick={() => void remove()} disabled={busy} className="hover:text-destructive">
               <Trash2 />
               Sil
+            </Button>
+            <FetchArtworkButton />
+          </div>
+        ) : null}
+        {offerFetch && configured && missing > 0 ? (
+          <div role="status" className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand/40 bg-ambient px-4 py-3">
+            <p className="min-w-0 flex-1 text-[13px] text-foreground">
+              <span className="numeric">{missing}</span> oyunun görseli eksik. Şimdi arka planda indirilsin mi? Seçtiğin görseller
+              değiştirilmez.
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setOfferFetch(false);
+                void fetchMissingArtwork();
+              }}
+            >
+              İndir
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOfferFetch(false)}>
+              Sonra
             </Button>
           </div>
         ) : null}

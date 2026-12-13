@@ -1,4 +1,4 @@
-import { CloudDownload, CloudUpload, FolderSearch, HardDriveDownload, History, LoaderCircle, Settings2, Unlink } from "lucide-react";
+import { ChevronDown, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, LoaderCircle, Settings2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   backupAll,
@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
 import { ProgressBar, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
@@ -52,6 +53,7 @@ export function CloudSavePage() {
       <>
         <Header />
         <ConnectGuide />
+        <ArchivesPanel />
       </>
     );
   }
@@ -60,7 +62,9 @@ export function CloudSavePage() {
       <Header actions={<HeaderActions />} />
       <AccountStrip />
       <GamesPanel />
+      <ArchivesPanel />
       <UnmatchedPanel />
+      <IgnoredPanel />
     </>
   );
 }
@@ -164,8 +168,9 @@ function GamesPanel() {
     );
   }
 
-  const located = games.filter((g) => g.paths.length > 0);
-  const unlocated = games.filter((g) => g.paths.length === 0);
+  const followed = games.filter((g) => !g.ignored);
+  const located = followed.filter((g) => g.paths.length > 0);
+  const unlocated = followed.filter((g) => g.paths.length === 0);
   return (
     <>
       <Panel className="mt-3">
@@ -274,6 +279,15 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
         {games.map((g) => (
           <li key={g.gameId} className="flex items-center gap-3 border-b border-hairline py-2.5 last:border-b-0">
             <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{g.title}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              title="Online ya da kayıt tutmayan oyunlar için: listeden çıkarır, yedeklemez"
+              onClick={() => void setIgnored(g, true)}
+            >
+              <EyeOff />
+              Yoksay
+            </Button>
             <Button size="sm" variant="ghost" onClick={() => openGame(g.gameId)}>
               Elle ekle
             </Button>
@@ -284,6 +298,38 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
           </li>
         ))}
       </ul>
+    </Panel>
+  );
+}
+
+function setIgnored(game: CloudGame, ignored: boolean) {
+  return mutateCloudGame(`${game.title} güncellenemedi`, () => ipc.cloud.setGameIgnored(game.gameId, ignored));
+}
+
+/** Ignored games, collapsed at the bottom of the page. */
+function IgnoredPanel() {
+  const games = useCloud((s) => s.games);
+  const ignored = games?.filter((g) => g.ignored) ?? [];
+  if (ignored.length === 0) return null;
+  return (
+    <Panel className="mt-3">
+      <details className="group">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-5 py-4 text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronDown className="size-4 text-faint transition-transform group-open:rotate-180" aria-hidden />
+          Yoksayılan oyunlar (<span className="numeric">{ignored.length}</span>)
+        </summary>
+        <ul className="px-5 pb-3">
+          {ignored.map((g) => (
+            <li key={g.gameId} className="flex items-center gap-3 border-b border-hairline py-2.5 last:border-b-0">
+              <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{g.title}</span>
+              <Button size="sm" variant="ghost" onClick={() => void setIgnored(g, false)}>
+                <Undo2 />
+                Geri al
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </details>
     </Panel>
   );
 }

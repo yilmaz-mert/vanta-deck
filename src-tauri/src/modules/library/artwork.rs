@@ -32,6 +32,19 @@ const MAX_DOWNLOAD_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_LOCAL_BYTES: u64 = 40 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 8_192;
 const STATIC_MIMES: &str = "image/png,image/jpeg,image/webp";
+/// Retries of a request SteamGridDB answered with 429.
+const MAX_RATE_LIMIT_RETRIES: u32 = 3;
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
+
+/// How long to wait before retry number `attempt` (1-based) of a
+/// rate-limited request; `None` = give up.
+fn retry_delay(attempt: u32, retry_after_secs: Option<u64>) -> Option<Duration> {
+    if attempt == 0 || attempt > MAX_RATE_LIMIT_RETRIES {
+        return None;
+    }
+    let wait = retry_after_secs.map_or_else(|| Duration::from_secs(2 << (attempt - 1)), Duration::from_secs);
+    Some(wait.min(MAX_RETRY_WAIT))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,7 +133,24 @@ impl SteamGridDb {
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, key: &str, url: Url) -> AppResult<Vec<T>> {
-        let response = self.http.get(url).bearer_auth(key).send().await?;
+        let mut attempt = 0;
+        let response = loop {
+            let response = self.http.get(url.clone()).bearer_auth(key).send().await?;
+            if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+                break response;
+            }
+            attempt += 1;
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse().ok());
+            let Some(wait) = retry_delay(attempt, retry_after) else {
+                return Err(AppError::Remote("SteamGridDB istek sınırı aşıldı; biraz sonra yeniden dene".into()));
+            };
+            tracing::warn!(wait_secs = wait.as_secs(), "SteamGridDB rate limit");
+            tokio::time::sleep(wait).await;
+        };
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(AppError::Remote("SteamGridDB API anahtarı geçersiz".into()));
@@ -373,6 +403,14 @@ mod tests {
         let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()?;
         let (r, g, b) = (f64::from((v >> 16) as u8), f64::from((v >> 8) as u8), f64::from(v as u8));
         Some(rgb_to_hsl(r / 255.0, g / 255.0, b / 255.0).0)
+    }
+
+    #[test]
+    fn rate_limited_requests_back_off_then_give_up() {
+        let secs = |a, h| retry_delay(a, h).map(|d| d.as_secs());
+        assert_eq!([secs(1, None), secs(2, None), secs(3, None), secs(4, None)], [Some(2), Some(4), Some(8), None]);
+        assert_eq!(secs(1, Some(5)), Some(5));
+        assert_eq!(secs(1, Some(3600)), Some(30));
     }
 
     #[test]

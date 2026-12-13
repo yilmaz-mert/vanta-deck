@@ -1,19 +1,17 @@
-import { useId } from "react";
 import { cn } from "@/lib/utils";
 
-/** Vanta Deck emblem: a "V" cut from a deck of two offset chevrons. */
+/** Vanta Deck emblem: Command Orbit — kinetic open ring with floating orb in current font color. */
 export function LogoMark({ className }: { className?: string }) {
-  const gradientId = useId();
   return (
     <svg viewBox="0 0 24 24" aria-hidden className={cn("size-4 shrink-0", className)}>
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--brand)" />
-          <stop offset="1" stopColor="var(--brand-alt)" />
-        </linearGradient>
-      </defs>
-      <path d="M4 5.5 12 19.5 20 5.5" fill="none" stroke={`url(#${gradientId})`} strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M8.5 5.5 12 11.6 15.5 5.5" fill="none" stroke="currentColor" strokeOpacity={0.35} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M11.4 3.4A8.6 8.6 0 1 0 20.6 12.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.8}
+        strokeLinecap="round"
+      />
+      <circle cx="17.6" cy="6.4" r="2.5" fill="currentColor" />
     </svg>
   );
 }

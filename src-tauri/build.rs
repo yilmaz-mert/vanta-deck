@@ -7,6 +7,9 @@ const COMMANDS: &[&str] = &[
     // core
     "app_info",
     "core_status",
+    "open_data_dir",
+    "get_appearance",
+    "set_appearance",
     "show_main_window",
     "hide_main_window",
     "quit_app",
@@ -32,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "steamgriddb_key_status",
     "set_steamgriddb_key",
     "delete_steamgriddb_key",
+    "fetch_missing_artwork",
     // cloud save
     "cloud_status",
     "cloud_connect",
@@ -51,6 +55,9 @@ const COMMANDS: &[&str] = &[
     "cloud_scan_remote",
     "cloud_unmatched",
     "cloud_restore",
+    "cloud_set_game_ignored",
+    "cloud_scan_disk",
+    "cloud_archives",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

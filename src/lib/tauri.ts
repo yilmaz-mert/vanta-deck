@@ -145,6 +145,39 @@ export interface ArtworkOption {
   height: number;
 }
 
+/** `model::ArtworkProgress` — payload of `vanta://artwork-progress`. */
+export interface ArtworkProgress {
+  done: number;
+  total: number;
+  title: string;
+  finished: boolean;
+}
+
+/** `model::ArtworkBatchReport` */
+export interface ArtworkBatchReport {
+  games: number;
+  updated: number;
+  failed: number;
+}
+
+// ── Appearance (mirror `core::appearance`) ─────────────────────────────────
+
+export type ThemeMode = "system" | "dark" | "light";
+export type DarkPalette = "obsidian" | "tokyo-night" | "catppuccin-mocha" | "nord";
+export type LightPalette = "slate-light" | "catppuccin-latte";
+export type UiFont = "geist" | "inter" | "system";
+export type UiScale = "compact" | "default" | "comfortable";
+
+export interface Appearance {
+  mode: ThemeMode;
+  darkPalette: DarkPalette;
+  lightPalette: LightPalette;
+  /** `#rrggbb`; `null` = the palette's own accent. */
+  accent: string | null;
+  font: UiFont;
+  scale: UiScale;
+}
+
 // ── Cloud save (mirror `modules::cloud_save::model`) ───────────────────────
 
 /** `model::PathSource` */
@@ -175,6 +208,7 @@ export interface CloudGame {
   lastError: string | null;
   snapshotCount: number;
   busy: boolean;
+  ignored: boolean;
 }
 
 /** `model::Snapshot` — `id` is the Drive file id. */
@@ -309,6 +343,9 @@ type NoArgs = Record<string, never>;
 interface Commands {
   app_info: { args: NoArgs; result: AppInfo };
   core_status: { args: NoArgs; result: CoreStatus };
+  open_data_dir: { args: NoArgs; result: void };
+  get_appearance: { args: NoArgs; result: Appearance };
+  set_appearance: { args: { appearance: Appearance }; result: Appearance };
   show_main_window: { args: NoArgs; result: void };
   hide_main_window: { args: NoArgs; result: void };
   toggle_tray_widget: { args: NoArgs; result: void };
@@ -337,6 +374,7 @@ interface Commands {
   steamgriddb_key_status: { args: NoArgs; result: boolean };
   set_steamgriddb_key: { args: { key: string }; result: void };
   delete_steamgriddb_key: { args: NoArgs; result: void };
+  fetch_missing_artwork: { args: NoArgs; result: ArtworkBatchReport };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
@@ -356,6 +394,9 @@ interface Commands {
   cloud_scan_remote: { args: NoArgs; result: RemoteScanReport };
   cloud_unmatched: { args: NoArgs; result: UnmatchedBackup[] };
   cloud_restore: { args: { gameId: string; snapshotId: string }; result: RestoreReport };
+  cloud_set_game_ignored: { args: { gameId: string; ignored: boolean }; result: CloudGame };
+  cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
+  cloud_archives: { args: NoArgs; result: CloudGame[] };
 }
 
 export class IpcCallError extends Error {
@@ -415,6 +456,12 @@ export const ipc = {
   /** Hides the widget if open, otherwise opens it bottom-right on the primary monitor. */
   toggleTrayWidget: () => call("toggle_tray_widget", {}),
   quitApp: () => call("quit_app", {}),
+  openDataDir: () => call("open_data_dir", {}),
+
+  appearance: {
+    get: () => call("get_appearance", {}),
+    set: (appearance: Appearance) => call("set_appearance", { appearance }),
+  },
 
   library: {
     list: () => call("list_games", {}),
@@ -441,6 +488,8 @@ export const ipc = {
     setLocal: (gameId: string, kind: ArtworkKind, path: string) =>
       call("set_local_artwork", { gameId, kind, path }),
     clear: (gameId: string, kind: ArtworkKind) => call("clear_artwork", { gameId, kind }),
+    /** Fills empty slots only; progress on `events.onArtworkProgress`. */
+    fetchMissing: () => call("fetch_missing_artwork", {}),
   },
 
   /** The key itself never reaches the frontend — only whether one is stored. */
@@ -473,6 +522,10 @@ export const ipc = {
     unmatched: () => call("cloud_unmatched", {}),
     /** Overwrites (never deletes) after a local safety backup of every overwritten file. */
     restore: (gameId: string, snapshotId: string) => call("cloud_restore", { gameId, snapshotId }),
+    setGameIgnored: (gameId: string, ignored: boolean) => call("cloud_set_game_ignored", { gameId, ignored }),
+    /** Looks for save folders of games that are not in the library. */
+    scanDisk: () => call("cloud_scan_disk", {}),
+    archives: () => call("cloud_archives", {}),
   },
 } as const;
 
@@ -486,6 +539,26 @@ const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
 const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
+
+/** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
+const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
+/** Mirrors `core::appearance::APPEARANCE_CHANGED_EVENT`. */
+const APPEARANCE_CHANGED_EVENT = "vanta://appearance-changed";
+
+function isArtworkProgress(p: unknown): p is ArtworkProgress {
+  return (
+    typeof p === "object" &&
+    p !== null &&
+    "done" in p &&
+    typeof p.done === "number" &&
+    "total" in p &&
+    typeof p.total === "number" &&
+    "title" in p &&
+    typeof p.title === "string" &&
+    "finished" in p &&
+    typeof p.finished === "boolean"
+  );
+}
 
 const SYNC_PHASES: readonly string[] = [
   "queued",
@@ -532,6 +605,15 @@ function isGameStatus(p: unknown): p is GameStatus {
 }
 
 export const events = {
+  onArtworkProgress: (handler: (progress: ArtworkProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(ARTWORK_PROGRESS_EVENT, (e) => {
+          if (isArtworkProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  /** The payload is unchecked: narrow it with `parseAppearance`. */
+  onAppearanceChanged: (handler: (payload: unknown) => void): Promise<UnlistenFn> =>
+    isTauri() ? listen<unknown>(APPEARANCE_CHANGED_EVENT, (e) => handler(e.payload)) : Promise.resolve(noopUnlisten),
   onOpenCommandPalette: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? getCurrentWindow().listen(OPEN_PALETTE_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onGameStatus: (handler: (status: GameStatus) => void): Promise<UnlistenFn> =>

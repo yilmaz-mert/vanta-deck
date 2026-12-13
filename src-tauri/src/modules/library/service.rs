@@ -6,13 +6,18 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
 use super::artwork::{ArtworkOption, ArtworkStore, SgdbGame, SteamGridDb, StoredImage};
 use super::launcher;
-use super::model::{ArtworkKind, Game, GameDetails, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
+use super::model::{
+    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GamePatch, GameStatus, ImportReport, NewGame,
+    ScanRoot, missing_artwork,
+};
 use super::repo::{self, SlotOutcome, SlotWrite};
 use super::scanner::{self, ScanReport};
 use super::tracker::{self, FinishedSession, Launch, Tracker};
@@ -26,6 +31,12 @@ use crate::core::secrets::{self, SecretKey};
 pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
 /// Pushed to every window after any library mutation. Payload: none.
 pub const LIBRARY_CHANGED_EVENT: &str = "vanta://library-changed";
+/// Progress of a "fetch missing artwork" run. Payload: [`ArtworkProgress`].
+pub const ARTWORK_PROGRESS_EVENT: &str = "vanta://artwork-progress";
+/// Pause between games and images so a batch stays well under SteamGridDB's limits.
+const ARTWORK_PACE: Duration = Duration::from_millis(300);
+/// A batch stops after this many failures in a row (bad key, no network).
+const ARTWORK_GIVE_UP_AFTER: u32 = 3;
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
 
@@ -39,6 +50,9 @@ pub struct Library {
     wake: Arc<Notify>,
     sgdb: SteamGridDb,
     store: ArtworkStore,
+    /// One automatic lookup talks to SteamGridDB at a time.
+    artwork_queue: Arc<tokio::sync::Mutex<()>>,
+    batch_running: Arc<AtomicBool>,
 }
 
 /// Runs blocking work on the blocking pool.
@@ -82,6 +96,8 @@ impl Library {
             wake: Arc::new(Notify::new()),
             sgdb: SteamGridDb::new()?,
             store: ArtworkStore::new(covers_dir),
+            artwork_queue: Arc::new(tokio::sync::Mutex::new(())),
+            batch_running: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -500,25 +516,87 @@ impl Library {
     }
 
     /// Fills the empty slots of one game; a failing slot does not stop the
-    /// others. Announces one change per game, not per image.
-    async fn auto_artwork(&self, key: &str, game_id: &str) -> AppResult<()> {
+    /// others. Announces one change per game, not per image. `true` if any
+    /// slot was filled.
+    async fn auto_artwork(&self, key: &str, game_id: &str) -> AppResult<bool> {
+        let _turn = self.artwork_queue.lock().await;
         let game = self.game(game_id).await?;
-        let Some(sgdb) = self.sgdb.search(key, &game.title).await?.into_iter().next() else {
-            return Ok(());
+        let missing = missing_artwork(&game);
+        if missing.is_empty() {
+            return Ok(false);
+        }
+        // A SteamGridDB entry the user picked before wins over a title search.
+        let sgdb_id = match game.steamgriddb_id {
+            Some(id) => id,
+            None => {
+                let Some(found) = self.sgdb.search(key, &game.title).await?.into_iter().next() else {
+                    return Ok(false);
+                };
+                let id = game.id.clone();
+                self.db.run(move |c| repo::set_steamgriddb_id(c, &id, found.id)).await?;
+                found.id
+            }
         };
-        let id = game.id.clone();
-        self.db.run(move |c| repo::set_steamgriddb_id(c, &id, sgdb.id)).await?;
         let mut changed = false;
-        for kind in [ArtworkKind::Cover, ArtworkKind::Hero, ArtworkKind::Logo] {
-            match self.auto_fill_slot(key, &game.id, kind, sgdb.id).await {
+        let mut failure = None;
+        for kind in missing {
+            tokio::time::sleep(ARTWORK_PACE).await;
+            match self.auto_fill_slot(key, &game.id, kind, sgdb_id).await {
                 Ok(filled) => changed |= filled,
-                Err(err) => tracing::warn!(error = %err, game_id = %game.id, ?kind, "automatic artwork slot failed"),
+                Err(err) => {
+                    tracing::warn!(error = %err, game_id = %game.id, ?kind, "automatic artwork slot failed");
+                    failure = Some(err);
+                }
             }
         }
         if changed {
             self.changed();
         }
-        Ok(())
+        match failure {
+            Some(err) if !changed => Err(err),
+            _ => Ok(changed),
+        }
+    }
+
+    /// Looks up artwork for every game with an empty slot, one at a time.
+    /// Never replaces an image that is already set.
+    pub async fn fetch_missing_artwork(&self) -> AppResult<ArtworkBatchReport> {
+        let key = self.require_api_key().await?;
+        if self.batch_running.swap(true, Ordering::SeqCst) {
+            return Err(AppError::Conflict("Görseller zaten indiriliyor".into()));
+        }
+        let result = self.run_artwork_batch(&key).await;
+        self.batch_running.store(false, Ordering::SeqCst);
+        // Always settle the progress bar, also when the run failed.
+        self.emit(ARTWORK_PROGRESS_EVENT, ArtworkProgress { done: 0, total: 0, title: String::new(), finished: true });
+        result
+    }
+
+    async fn run_artwork_batch(&self, key: &str) -> AppResult<ArtworkBatchReport> {
+        let games: Vec<Game> = self.list().await?.into_iter().filter(|g| !missing_artwork(g).is_empty()).collect();
+        let total = u32::try_from(games.len()).unwrap_or(u32::MAX);
+        let mut report = ArtworkBatchReport { games: total, ..ArtworkBatchReport::default() };
+        let mut failures_in_a_row = 0;
+        for (done, game) in (0..).zip(games) {
+            let progress = ArtworkProgress { done, total, title: game.title.clone(), finished: false };
+            self.emit(ARTWORK_PROGRESS_EVENT, progress);
+            match self.auto_artwork(key, &game.id).await {
+                Ok(updated) => {
+                    report.updated += u32::from(updated);
+                    failures_in_a_row = 0;
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, game_id = %game.id, "artwork lookup failed");
+                    report.failed += 1;
+                    failures_in_a_row += 1;
+                    if failures_in_a_row >= ARTWORK_GIVE_UP_AFTER {
+                        return Err(err);
+                    }
+                }
+            }
+            tokio::time::sleep(ARTWORK_PACE).await;
+        }
+        Ok(report)
     }
 
     /// `true` if the slot was empty and is now filled.

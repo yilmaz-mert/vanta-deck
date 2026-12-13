@@ -33,6 +33,8 @@ pub struct SaveConfig {
     pub last_fingerprint: Option<String>,
     pub last_backup_at: Option<i64>,
     pub last_error: Option<String>,
+    /// The user excluded this game (online, keeps no local saves).
+    pub ignored: bool,
 }
 
 impl SaveConfig {
@@ -47,6 +49,7 @@ impl SaveConfig {
             last_fingerprint: None,
             last_backup_at: None,
             last_error: None,
+            ignored: false,
         }
     }
 
@@ -101,6 +104,7 @@ pub struct CloudGame {
     pub last_error: Option<String>,
     pub snapshot_count: u32,
     pub busy: bool,
+    pub ignored: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

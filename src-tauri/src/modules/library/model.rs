@@ -101,3 +101,64 @@ pub struct GameStatus {
     pub running: bool,
     pub started_at: Option<i64>,
 }
+
+/// The artwork slots of `game` that have no image.
+pub fn missing_artwork(game: &Game) -> Vec<ArtworkKind> {
+    [
+        (ArtworkKind::Cover, &game.cover_path),
+        (ArtworkKind::Hero, &game.hero_path),
+        (ArtworkKind::Logo, &game.logo_path),
+    ]
+    .into_iter()
+    .filter_map(|(kind, path)| path.is_none().then_some(kind))
+    .collect()
+}
+
+/// Payload of `vanta://artwork-progress`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtworkProgress {
+    pub done: u32,
+    pub total: u32,
+    /// The game being looked up (empty once finished).
+    pub title: String,
+    pub finished: bool,
+}
+
+/// Outcome of "fetch missing artwork".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtworkBatchReport {
+    /// Games that had at least one empty slot.
+    pub games: u32,
+    /// Games that got at least one new image.
+    pub updated: u32,
+    pub failed: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_empty_slots_are_looked_up() {
+        let game = Game {
+            id: "g".into(),
+            title: "Hades".into(),
+            exe_path: "C:\\H.exe".into(),
+            install_dir: "C:\\".into(),
+            launch_args: String::new(),
+            cover_path: Some("chosen-by-the-user.png".into()),
+            hero_path: None,
+            logo_path: None,
+            accent_color: None,
+            steamgriddb_id: None,
+            total_playtime_secs: 0,
+            last_played_at: None,
+            is_favorite: false,
+            added_at: 0,
+            updated_at: 0,
+        };
+        assert_eq!(missing_artwork(&game), [ArtworkKind::Hero, ArtworkKind::Logo]);
+    }
+}
