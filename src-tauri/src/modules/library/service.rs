@@ -23,7 +23,8 @@ use super::model::{
 };
 use super::repo::{self, SlotOutcome, SlotWrite};
 use super::scanner::{self, ScanReport};
-use super::tracker::{self, FinishedSession, Launch, Tracker};
+use super::steam;
+use super::tracker::{self, Appeared, FinishedSession, Launch, Tracker};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -43,6 +44,14 @@ const ARTWORK_PACE: Duration = Duration::from_millis(300);
 const ARTWORK_GIVE_UP_AFTER: u32 = 3;
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
+
+/// Why a session is being closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// The tracker saw the game go (or never come).
+    Observed,
+    StoppedByUser,
+}
 
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
@@ -64,6 +73,14 @@ pub struct Library {
 /// Runs blocking work on the blocking pool.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
+}
+
+/// Opens `url` with its registered handler, off the runtime.
+async fn open_link(url: String) -> AppResult<()> {
+    blocking(move || {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| AppError::Remote(format!("Bağlantı açılamadı: {e}")))
+    })
+    .await
 }
 
 /// An absolute path to an existing `.exe`.
@@ -173,6 +190,7 @@ impl Library {
         let (mut report, ids) = self.db.run(move |c| repo::insert_games(c, &valid, unix_now())).await?;
         // Entries dropped by validation (exe gone, not an .exe) count as skipped too.
         report.skipped = requested.saturating_sub(report.added);
+        self.discover_steam_ids().await;
         self.changed();
         self.fetch_artwork_in_background(ids);
         Ok(report)
@@ -189,6 +207,7 @@ impl Library {
         let Some(id) = ids.into_iter().next() else {
             return Err(AppError::Conflict("Bu oyun zaten kütüphanede".into()));
         };
+        self.discover_steam_ids().await;
         self.changed();
         self.fetch_artwork_in_background(vec![id.clone()]);
         self.game(&id).await
@@ -206,10 +225,39 @@ impl Library {
             exe_path: exe.to_string_lossy().into_owned(),
             install_dir,
             launch_args: patch.launch_args.trim().chars().take(2_000).collect(),
+            launch_via_steam: patch.launch_via_steam,
         };
         let game = self.db.run(move |c| repo::update_details(c, &id, &details, unix_now())).await?;
+        self.discover_steam_ids().await;
         self.changed();
-        Ok(game)
+        self.game(&game.id).await
+    }
+
+    /// Fills the missing app ids of Steam games from the local manifests.
+    /// Best effort: a failure only means the game starts from its `.exe`.
+    pub async fn discover_steam_ids(&self) {
+        if let Err(err) = self.try_discover_steam_ids().await {
+            tracing::warn!(error = %err, "could not read Steam app ids");
+        }
+    }
+
+    async fn try_discover_steam_ids(&self) -> AppResult<()> {
+        let missing: Vec<Game> = self.list().await?.into_iter().filter(|g| g.steam_app_id.is_none()).collect();
+        let found = blocking(move || {
+            Ok(missing
+                .into_iter()
+                .filter_map(|g| steam::app_id_for(Path::new(&g.install_dir)).map(|app_id| (g.id, app_id)))
+                .collect::<Vec<_>>())
+        })
+        .await?;
+        if found.is_empty() {
+            return Ok(());
+        }
+        self.db
+            .run(move |c| found.iter().try_for_each(|(id, app_id)| repo::set_steam_app_id(c, id, *app_id)))
+            .await?;
+        self.changed();
+        Ok(())
     }
 
     pub async fn set_favorite(&self, id: String, favorite: bool) -> AppResult<Game> {
@@ -276,18 +324,10 @@ impl Library {
         let game_id = game.id.clone();
         let session_id = self.db.run(move |c| repo::start_session(c, &game_id, started_at)).await?;
 
-        let exe = PathBuf::from(&game.exe_path);
-        let install_dir = PathBuf::from(&game.install_dir);
-        let args = launcher::split_args(&game.launch_args);
-        let launched = blocking(move || {
-            // The exe's own folder first: most games resolve data relative to it.
-            let cwd = match exe.parent() {
-                Some(dir) if dir.is_dir() => dir.to_path_buf(),
-                _ => install_dir,
-            };
-            launcher::launch(&exe, &cwd, &args)
-        })
-        .await;
+        let launched = match self.steam_app_id_to_run(game).await {
+            Some(app_id) => open_link(steam::run_url(app_id)).await.map(|()| None),
+            None => self.spawn_exe(game).await.map(Some),
+        };
         let pid = match launched {
             Ok(pid) => pid,
             Err(err) => {
@@ -297,6 +337,11 @@ impl Library {
                 return Err(err);
             }
         };
+        if pid.is_none()
+            && let Err(err) = self.db.run(move |c| repo::await_session(c, session_id)).await
+        {
+            tracing::warn!(error = %err, "could not mark the session as awaiting Steam");
+        }
         self.tracker.begin(&Launch {
             game_id: &game.id,
             title: &game.title,
@@ -307,7 +352,7 @@ impl Library {
             started_at,
         });
         self.wake.notify_one();
-        tracing::info!(game_id = %game.id, pid, "game launched");
+        tracing::info!(game_id = %game.id, ?pid, "game launched");
 
         self.bus.publish(DomainEvent::GameLaunched {
             game_id: game.id.clone(),
@@ -317,6 +362,41 @@ impl Library {
         let status = GameStatus { game_id: game.id.clone(), running: true, started_at: Some(started_at) };
         self.emit(GAME_STATUS_EVENT, status.clone());
         Ok(status)
+    }
+
+    /// The app id to hand to Steam, when this game is to be started that way.
+    async fn steam_app_id_to_run(&self, game: &Game) -> Option<u32> {
+        if !game.launch_via_steam {
+            return None;
+        }
+        if game.steam_app_id.is_some() {
+            return game.steam_app_id;
+        }
+        let dir = PathBuf::from(&game.install_dir);
+        blocking(move || Ok(steam::app_id_for(&dir))).await.ok().flatten()
+    }
+
+    async fn spawn_exe(&self, game: &Game) -> AppResult<u32> {
+        let exe = PathBuf::from(&game.exe_path);
+        let install_dir = PathBuf::from(&game.install_dir);
+        let args = launcher::split_args(&game.launch_args);
+        blocking(move || {
+            // The exe's own folder first: most games resolve data relative to it.
+            let cwd = match exe.parent() {
+                Some(dir) if dir.is_dir() => dir.to_path_buf(),
+                _ => install_dir,
+            };
+            launcher::launch(&exe, &cwd, &args)
+        })
+        .await
+    }
+
+    /// Closes the session by hand. The game itself is not touched.
+    pub async fn stop_tracking(&self, game_id: String) -> AppResult<()> {
+        if let Some(session) = self.tracker.stop(&game_id) {
+            self.finish(session, Ending::StoppedByUser).await;
+        }
+        Ok(())
     }
 
     pub fn running(&self) -> Vec<GameStatus> {
@@ -359,8 +439,12 @@ impl Library {
                     continue;
                 };
                 system = Some(current);
-                for finished in library.tracker.poll(&procs, unix_now()) {
-                    library.finish(finished).await;
+                let finished = library.tracker.poll(&procs, unix_now());
+                for appeared in library.tracker.take_appeared() {
+                    library.begin_awaited(appeared).await;
+                }
+                for session in finished {
+                    library.finish(session, Ending::Observed).await;
                 }
                 polls = polls.wrapping_add(1);
                 if polls.is_multiple_of(HEARTBEAT_EVERY_POLLS) {
@@ -370,13 +454,39 @@ impl Library {
         });
     }
 
-    async fn finish(&self, session: FinishedSession) {
-        let FinishedSession { game_id, title, session_id, ended_at, duration_secs } = session;
-        if let Err(err) = self.db.run(move |c| repo::finish_session(c, session_id, ended_at, duration_secs)).await {
+    /// A Steam-started game showed up: its session and clock start here.
+    async fn begin_awaited(&self, Appeared { game_id, session_id, at }: Appeared) {
+        if let Err(err) = self.db.run(move |c| repo::session_appeared(c, session_id, at)).await {
+            tracing::warn!(error = %err, %game_id, "could not move the session start");
+        }
+        self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: true, started_at: Some(at) });
+    }
+
+    async fn finish(&self, session: FinishedSession, ending: Ending) {
+        let FinishedSession { game_id, title, session_id, ended_at, duration_secs, discard } = session;
+        let recorded = self
+            .db
+            .run(move |c| {
+                if discard {
+                    repo::delete_session(c, session_id)
+                } else {
+                    repo::finish_session(c, session_id, ended_at, duration_secs)
+                }
+            })
+            .await;
+        if let Err(err) = recorded {
             tracing::error!(error = %err, %game_id, "could not record play session");
         }
-        tracing::info!(%game_id, duration_secs, "game exited");
-        self.bus.publish(DomainEvent::GameExited { game_id: game_id.clone(), title, duration_secs });
+        // Only a game seen to have run and gone is "exited": that is what
+        // triggers a backup of its saves.
+        let event = if discard || ending == Ending::StoppedByUser {
+            tracing::info!(%game_id, discard, "tracking stopped");
+            DomainEvent::TrackingStopped { game_id: game_id.clone() }
+        } else {
+            tracing::info!(%game_id, duration_secs, "game exited");
+            DomainEvent::GameExited { game_id: game_id.clone(), title, duration_secs }
+        };
+        self.bus.publish(event);
         self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: false, started_at: None });
         self.changed();
     }
@@ -638,7 +748,8 @@ impl Library {
 
     pub async fn patch_notes(&self, game_id: String, force_refresh: bool) -> AppResult<PatchNotes> {
         let game = self.game(&game_id).await?;
-        let subject = NewsSubject { game_id, title: game.title, install_dir: game.install_dir };
+        let subject =
+            NewsSubject { game_id, title: game.title, install_dir: game.install_dir, steam_app_id: game.steam_app_id };
         news::patch_notes(&self.db, &self.steam, &self.manifest_index, subject, force_refresh, unix_now()).await
     }
 
@@ -646,11 +757,7 @@ impl Library {
     /// `block` — in the default browser.
     pub async fn open_patch_note(&self, game_id: String, item_id: String, block: Option<usize>) -> AppResult<()> {
         let url = news::link_of(&self.db, game_id, &item_id, block).await?;
-        blocking(move || {
-            tauri_plugin_opener::open_url(url, None::<&str>)
-                .map_err(|e| AppError::Remote(format!("Tarayıcı açılamadı: {e}")))
-        })
-        .await
+        open_link(url).await
     }
 
     // ── SteamGridDB key ──────────────────────────────────────────────────

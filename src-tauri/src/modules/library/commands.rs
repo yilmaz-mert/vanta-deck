@@ -51,6 +51,11 @@ pub async fn launch_game(library: State<'_, Library>, id: String) -> AppResult<G
 }
 
 #[tauri::command]
+pub async fn stop_game_tracking(library: State<'_, Library>, game_id: String) -> AppResult<()> {
+    library.stop_tracking(game_id).await
+}
+
+#[tauri::command]
 pub fn running_games(library: State<'_, Library>) -> AppResult<Vec<GameStatus>> {
     Ok(library.running())
 }

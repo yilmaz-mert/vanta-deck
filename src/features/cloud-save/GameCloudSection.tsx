@@ -89,7 +89,7 @@ function IgnoredRow({ gameId, onChange }: { gameId: string; onChange: (g: CloudG
   };
 
   return (
-    <Panel className="col-span-12 self-start @3xl:col-span-5">
+    <Panel data-cloud-ignored className="col-span-12">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
         <StatusDot tone="idle" />
         <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">Çevrimiçi / Bulut yedekleme dışı</p>
@@ -251,7 +251,8 @@ function LocationsPanel({
 
   const detect = async () => {
     const updated = await mutate("detect", "Kayıt konumu bulunamadı", () => ipc.cloud.detectPaths(game.gameId, null));
-    if (updated?.manifestName) notify({ tone: "success", title: `"${updated.manifestName}" kaydı kullanıldı` });
+    if (updated?.ignored) notify({ tone: "info", title: "Çevrimiçi oyun: bulut yedekleme dışı bırakıldı" });
+    else if (updated?.manifestName) notify({ tone: "success", title: `"${updated.manifestName}" kaydı kullanıldı` });
   };
 
   const add = async (kind: "folder" | "file") => {

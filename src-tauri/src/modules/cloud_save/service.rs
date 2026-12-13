@@ -24,6 +24,7 @@ use super::model::{
     SyncProgress, UnmatchedBackup,
 };
 use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
+use super::online::{self, SteamStore, StoreCategories};
 use super::paths::KnownFolders;
 use super::repo::{self, SnapshotRow};
 use super::sync::{self, PreparedUpload};
@@ -74,6 +75,7 @@ pub struct CloudSave {
     auth: GoogleAuth,
     drive: Drive,
     manifest: ManifestStore,
+    store: SteamStore,
     tmp_dir: PathBuf,
     backups_dir: PathBuf,
     /// Games with a backup or restore in flight (per-game lock).
@@ -103,6 +105,7 @@ impl CloudSave {
             bus,
             app,
             drive: Drive::new(http.clone(), auth.clone()),
+            store: SteamStore::new(http.clone()),
             manifest: ManifestStore::new(&dirs.cache, http),
             auth,
             tmp_dir: dirs.tmp,
@@ -200,6 +203,9 @@ impl CloudSave {
                     Ok(DomainEvent::GameLaunched { game_id, .. }) => {
                         lock(&service.running).insert(game_id);
                     }
+                    Ok(DomainEvent::TrackingStopped { game_id }) => {
+                        lock(&service.running).remove(&game_id);
+                    }
                     Ok(DomainEvent::GameExited { game_id, .. }) => {
                         lock(&service.running).remove(&game_id);
                         service.schedule_auto_backup(game_id);
@@ -227,6 +233,7 @@ impl CloudSave {
             return Ok(());
         }
         let game = self.game(game_id).await?;
+        self.db.run(|c| auto_ignore_known(c, unix_now())).await?;
         let cfg = self.config(game_id).await?;
         if !cfg.auto_backup || cfg.ignored {
             return Ok(());
@@ -407,8 +414,13 @@ impl CloudSave {
     // ── Games & save locations ───────────────────────────────────────────
 
     pub async fn games(&self) -> AppResult<Vec<CloudGame>> {
-        let (games, configs, counts) =
-            self.db.run(|c| Ok((repo::games(c)?, repo::configs(c)?, repo::snapshot_counts(c)?))).await?;
+        let (games, configs, counts) = self
+            .db
+            .run(|c| {
+                auto_ignore_known(c, unix_now())?;
+                Ok((repo::games(c)?, repo::configs(c)?, repo::snapshot_counts(c)?))
+            })
+            .await?;
         let jobs: HashSet<String> = lock(&self.jobs).clone();
         blocking(move || {
             let base = KnownFolders::current();
@@ -428,6 +440,7 @@ impl CloudSave {
         let (game, cfg, count) = self
             .db
             .run(move |c| {
+                auto_ignore_known(c, unix_now())?;
                 let count = repo::snapshot_counts(c)?.get(&id).copied().unwrap_or(0);
                 Ok((repo::game(c, &id)?, repo::config(c, &id)?, count))
             })
@@ -447,18 +460,27 @@ impl CloudSave {
     pub async fn detect(&self, game_id: String, manifest_name: Option<String>) -> AppResult<CloudGame> {
         let game = self.game(&game_id).await?;
         let index = self.manifest.ensure(unix_now()).await?;
-        let entry = match manifest_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            Some(name) => index.get(name).ok_or_else(|| AppError::NotFound("Manifest kaydı".into()))?,
-            None => index
-                .find(&game.title, folders_for(&game).install_dir.as_deref())
-                .ok_or_else(|| AppError::NotFound("PCGamingWiki manifestinde bu oyun".into()))?,
+        let picked = manifest_name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        let entry = match picked {
+            Some(name) => Some(index.get(name).ok_or_else(|| AppError::NotFound("Manifest kaydı".into()))?),
+            None => index.find(&game.title, folders_for(&game).install_dir.as_deref()),
+        };
+        // Nothing to back up: an online game is excluded instead of failing.
+        if picked.is_none() && entry.is_none_or(|e| e.paths.is_empty()) && self.exclude_if_online(&game).await? {
+            self.changed();
+            return self.game_view(&game_id).await;
         }
-        .clone();
+        let entry = entry.ok_or_else(|| AppError::NotFound("PCGamingWiki manifestinde bu oyun".into()))?.clone();
         let mut cfg = self.config(&game_id).await?;
         apply_manifest_entry(&mut cfg, &entry);
         self.save_config(cfg).await?;
         self.changed();
         self.game_view(&game_id).await
+    }
+
+    /// Asks Steam about a game the manifest knows no save for.
+    async fn exclude_if_online(&self, game: &GameRef) -> AppResult<bool> {
+        exclude_if_online(&self.db, &self.store, &game.id).await
     }
 
     /// Config with paths, auto-detecting from the manifest when it has none.
@@ -474,10 +496,18 @@ impl CloudSave {
                 return Ok(cfg);
             }
         };
-        if let Some(entry) = index.find(&game.title, folders_for(game).install_dir.as_deref()) {
-            apply_manifest_entry(&mut cfg, entry);
-            self.save_config(cfg.clone()).await?;
-            self.changed();
+        match index.find(&game.title, folders_for(game).install_dir.as_deref()) {
+            Some(entry) if !entry.paths.is_empty() => {
+                apply_manifest_entry(&mut cfg, entry);
+                self.save_config(cfg.clone()).await?;
+                self.changed();
+            }
+            _ => {
+                if self.exclude_if_online(game).await? {
+                    cfg.ignored = true;
+                    self.changed();
+                }
+            }
         }
         Ok(cfg)
     }
@@ -502,6 +532,8 @@ impl CloudSave {
             cfg.paths.push(SavePath { template, source: PathSource::Manual });
         }
         self.save_config(cfg).await?;
+        let id = game_id.clone();
+        self.db.run(move |c| repo::mark_ignore_decided(c, &id)).await?;
         self.changed();
         self.game_view(&game_id).await
     }
@@ -515,6 +547,8 @@ impl CloudSave {
         // Different locations, different content: the next backup must upload.
         cfg.last_local_hash = None;
         self.save_config(cfg).await?;
+        let id = game_id.clone();
+        self.db.run(move |c| repo::mark_ignore_decided(c, &id)).await?;
         self.changed();
         self.game_view(&game_id).await
     }
@@ -875,7 +909,11 @@ impl CloudSave {
         self.require_connected().await?;
         let job = self.begin_job(&game.id)?;
         // Checked under the job lock so a launch cannot slip in between.
-        if lock(&self.running).contains(&game.id) {
+        // Not every open game is tracked (tracking stopped by hand, a slow
+        // Steam start, started outside the app), so the processes are read too.
+        let tracked = lock(&self.running).contains(&game.id);
+        let install_dir = game.install_dir.clone();
+        if tracked || blocking(move || Ok(is_open(&install_dir))).await? {
             return Err(AppError::Conflict("Oyun çalışırken geri yükleme yapılamaz; önce oyunu kapat".into()));
         }
         self.changed();
@@ -1088,6 +1126,7 @@ fn visible_archives(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
 /// What "back up all" covers: every library game the user has not ignored,
 /// and the uninstalled saves backed up before.
 fn backup_all_subjects(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
+    auto_ignore_known(c, unix_now())?;
     let configs = repo::configs(c)?;
     let mut subjects = repo::games(c)?;
     subjects.retain(|g| !configs.get(&g.id).is_some_and(|cfg| cfg.ignored));
@@ -1099,6 +1138,60 @@ fn backup_all_subjects(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
         }
     }
     Ok(subjects)
+}
+
+/// Applies the built-in list of online games to the library.
+/// `true` when a running process lives in `install_dir`. Blocking.
+fn is_open(install_dir: &str) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    let Ok(mut system) = sysinfo::System::new() else {
+        return false;
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+    system.processes().values().filter_map(|p| p.exe()).any(|exe| is_inside(exe, install_dir))
+}
+
+/// Case-insensitive, by whole path components. A drive root or an empty
+/// folder contains nothing.
+fn is_inside(exe: &Path, dir: &str) -> bool {
+    let lower = |p: &str| PathBuf::from(p.replace('/', "\\").to_lowercase());
+    let exe = exe.to_string_lossy();
+    let dir = lower(dir.trim());
+    dir.parent().is_some() && lower(exe.strip_prefix(r"\\?\").unwrap_or(&exe)).starts_with(&dir)
+}
+
+fn auto_ignore_known(c: &rusqlite::Connection, now: i64) -> AppResult<()> {
+    for game in repo::games(c)? {
+        if online::is_known_online(&game.title) {
+            repo::auto_ignore(c, &game.id, now)?;
+        }
+    }
+    Ok(())
+}
+
+/// Excludes a Steam game its store page shows to be online only. A store that
+/// cannot be reached decides nothing.
+async fn exclude_if_online(db: &Db, store: &impl StoreCategories, game_id: &str) -> AppResult<bool> {
+    let id = game_id.to_owned();
+    let Some(app_id) = db.run(move |c| repo::steam_app_id(c, &id)).await? else {
+        return Ok(false);
+    };
+    let categories = match store.categories(app_id).await {
+        Ok(categories) => categories,
+        Err(err) => {
+            tracing::warn!(error = %err, "store categories unavailable");
+            return Ok(false);
+        }
+    };
+    if !categories.is_some_and(|c| online::is_online_only(&c)) {
+        return Ok(false);
+    }
+    let id = game_id.to_owned();
+    db.run(move |c| repo::auto_ignore(c, &id, unix_now())).await
 }
 
 /// Replaces manifest-sourced paths with `entry`'s; manual ones stay.
@@ -1181,6 +1274,13 @@ fn group_unmatched(orphans: &[Snapshot], games: &[GameRef]) -> Vec<UnmatchedBack
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_process_counts_only_when_it_runs_from_inside_the_game_folder() {
+        let exe = Path::new(r"D:\Games\Hades\x64\Hades.exe");
+        assert!(is_inside(exe, r"d:\games\hades") && is_inside(exe, "D:/Games/Hades/"));
+        assert!(!is_inside(exe, r"D:\Games\Had") && !is_inside(exe, r"D:\") && !is_inside(exe, ""));
+    }
+
     fn game(id: &str, title: &str) -> GameRef {
         GameRef { id: id.into(), title: title.into(), install_dir: String::new() }
     }
@@ -1227,9 +1327,58 @@ mod tests {
         games.iter().map(|g| g.id.as_str()).collect()
     }
 
+    struct FakeStore(Option<Vec<u64>>);
+
+    impl StoreCategories for FakeStore {
+        async fn categories(&self, _: u32) -> AppResult<Option<Vec<u64>>> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn ignored(db: &Db, id: &str) -> AppResult<bool> {
+        db.run_blocking(|c| Ok(repo::config(c, id)?.is_some_and(|cfg| cfg.ignored)))
+    }
+
+    #[test]
+    fn known_online_games_are_excluded_once_and_the_user_has_the_last_word() -> AppResult<()> {
+        let db = database_with_game("g", "League of Legends")?;
+        db.run_blocking(|c| auto_ignore_known(c, 1))?;
+        assert!(ignored(&db, "g")?);
+        db.run_blocking(|c| repo::set_ignored(c, "g", false, 2))?;
+        db.run_blocking(|c| auto_ignore_known(c, 3))?;
+        assert!(!ignored(&db, "g")?, "re-enabled by hand stays enabled");
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_with_save_paths_is_never_excluded() -> AppResult<()> {
+        let db = database_with_game("g", "Rocket League")?;
+        db.run_blocking(|c| {
+            let mut cfg = SaveConfig::new("g");
+            cfg.paths.push(SavePath { template: "%APPDATA%/RL".into(), source: PathSource::Manual });
+            repo::save_config(c, &cfg, 1)?;
+            auto_ignore_known(c, 2)
+        })?;
+        assert!(!ignored(&db, "g")?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn steam_categories_exclude_only_online_only_apps() -> AppResult<()> {
+        let db = database_with_game("g", "Some Arena")?;
+        let online = FakeStore(Some(vec![1, 36]));
+        assert!(!exclude_if_online(&db, &online, "g").await?, "no app id, nothing to ask");
+        db.run_blocking(|c| Ok(c.execute("UPDATE games SET steam_app_id = 42", [])?))?;
+        assert!(!exclude_if_online(&db, &FakeStore(Some(vec![2, 1])), "g").await?);
+        assert!(!exclude_if_online(&db, &FakeStore(None), "g").await?);
+        assert!(exclude_if_online(&db, &online, "g").await?);
+        assert!(ignored(&db, "g")?);
+        Ok(())
+    }
+
     #[test]
     fn back_up_all_skips_ignored_games() -> AppResult<()> {
-        let db = database_with_game("g", "Teamfight Tactics")?;
+        let db = database_with_game("g", "Hades")?;
         db.run_blocking(|c| {
             assert_eq!(ids(&backup_all_subjects(c)?), ["g"]);
             let stale = SaveConfig::new("g");

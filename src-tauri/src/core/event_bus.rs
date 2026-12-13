@@ -30,6 +30,10 @@ pub enum DomainEvent {
     /// The tracked game (and every process it handed off to) has exited.
     /// The cloud-save module subscribes to this to snapshot saves.
     GameExited { game_id: String, title: String, duration_secs: u64 },
+    /// A session ended without the game being seen to exit: the user stopped
+    /// tracking it, or it never started. It is no longer "running", and its
+    /// saves are not backed up automatically (it may still be writing them).
+    TrackingStopped { game_id: String },
     /// A save snapshot was uploaded and verified. `snapshot_id` is the Drive file id.
     SaveSynced { game_id: String, snapshot_id: String },
     /// A save backup failed. `reason` is user-facing text and never carries a secret.

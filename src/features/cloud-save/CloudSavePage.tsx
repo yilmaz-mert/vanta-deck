@@ -12,6 +12,7 @@ import {
   useCloud,
 } from "@/app/cloud";
 import { formatBytes, useLibrary } from "@/app/library";
+import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
@@ -271,7 +272,10 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
   const [finding, setFinding] = useState<string | null>(null);
   const find = async (game: CloudGame) => {
     setFinding(game.gameId);
-    await mutateCloudGame(`${game.title} için kayıt konumu bulunamadı`, () => ipc.cloud.detectPaths(game.gameId, null));
+    const updated = await mutateCloudGame(`${game.title} için kayıt konumu bulunamadı`, () =>
+      ipc.cloud.detectPaths(game.gameId, null),
+    );
+    if (updated?.ignored) notify({ tone: "info", title: `${game.title}: çevrimiçi oyun, yedekleme dışı bırakıldı` });
     setFinding(null);
   };
   const openGame = useUiStore((s) => s.openGame);

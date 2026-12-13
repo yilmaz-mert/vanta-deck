@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { errorMessage, ipc, type PatchBlock, type PatchNote, type PatchNotes } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { Lightbox, VideoModal } from "./MediaViewer";
 
 /** Lines shown before an entry is expanded. */
 const PREVIEW_LINES = 3;
@@ -80,7 +81,8 @@ export function PatchNotesSection({ gameId, title }: { gameId: string; title: st
         ) : items.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">Bu oyun için Steam yama akışı bulunamadı.</p>
         ) : (
-          <ul className="grid items-start gap-3 @6xl:grid-cols-2">
+          // One column: cards of different heights leave no holes.
+          <ul className="mx-auto flex max-w-[880px] flex-col gap-3">
             {items.map((note) => (
               <NoteCard key={note.id} gameId={gameId} note={note} />
             ))}
@@ -122,12 +124,15 @@ function preview(blocks: ReadonlyArray<{ block: TextBlock; index: number }>) {
 
 function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
   const [open, setOpen] = useState(false);
+  /** Index of the picture shown large, or `"video"`; `null` = no viewer. */
+  const [viewing, setViewing] = useState<number | "video" | null>(null);
   // The index is what Rust is asked to open, so it is kept through filtering.
   const indexed = note.blocks.map((block, index) => ({ block, index }));
   const text = indexed.filter((b): b is { block: TextBlock; index: number } => isText(b.block));
   const video = indexed.find((b) => b.block.type === "youtube");
+  const images = [...new Set(note.blocks.flatMap((b) => (b.type === "image" ? [b.url] : [])))];
   // Two pictures a card at most, the video's thumbnail being one of them.
-  const images = [...new Set(note.blocks.flatMap((b) => (b.type === "image" ? [b.url] : [])))].slice(0, video ? 1 : 2);
+  const shown = images.slice(0, video ? 1 : 2);
   const lineCount = text.reduce((n, { block }) => n + (block.type === "bulletList" ? block.items.length : 1), 0);
   const long = text.some(({ block }) => (block.type === "paragraph" ? block.text.length > 160 : false));
   const expandable = lineCount > PREVIEW_LINES || long;
@@ -144,15 +149,31 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
       </p>
       <h3 className="mt-1.5 text-[14px] leading-snug font-medium text-pretty text-foreground select-text">{note.title}</h3>
 
-      {images.length > 0 || video ? (
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          {images.map((url) => (
-            <PreviewImage key={url} url={url} />
-          ))}
+      {shown.length > 0 || video ? (
+        <div className="mt-2.5 grid grid-cols-2 gap-2 [&>:only-child]:col-span-2">
           {video?.block.type === "youtube" ? (
-            <VideoCard thumbnailUrl={video.block.thumbnailUrl} title={note.title} onOpen={() => openLink(video.index)} />
+            <VideoCard thumbnailUrl={video.block.thumbnailUrl} title={note.title} onOpen={() => setViewing("video")} />
           ) : null}
+          {shown.map((url, i) => (
+            <PreviewImage
+              key={url}
+              url={url}
+              more={i === shown.length - 1 ? images.length - shown.length : 0}
+              onOpen={() => setViewing(i)}
+            />
+          ))}
         </div>
+      ) : null}
+      {typeof viewing === "number" ? (
+        <Lightbox images={images} start={viewing} title={note.title} onClose={() => setViewing(null)} />
+      ) : null}
+      {viewing === "video" && video?.block.type === "youtube" ? (
+        <VideoModal
+          videoId={video.block.videoId}
+          title={note.title}
+          onOpenInBrowser={() => openLink(video.index)}
+          onClose={() => setViewing(null)}
+        />
       ) : null}
 
       {text.length > 0 ? (
@@ -219,18 +240,28 @@ function Block({ block, clamp, onOpen }: { block: TextBlock; clamp: boolean; onO
 }
 
 /** A picture that cannot be loaded disappears without a trace. */
-function PreviewImage({ url }: { url: string }) {
+function PreviewImage({ url, more, onOpen }: { url: string; more: number; onOpen: () => void }) {
   const [broken, setBroken] = useState(false);
   if (broken) return null;
   return (
-    <img
-      src={url}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setBroken(true)}
-      className="aspect-video w-52 rounded-lg border border-hairline bg-elevated object-cover"
-    />
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={more > 0 ? `Görseli büyüt, ${more} görsel daha var` : "Görseli büyüt"}
+      className="relative aspect-video cursor-zoom-in overflow-hidden rounded-lg border border-hairline bg-elevated outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className="size-full object-cover"
+      />
+      {more > 0 ? (
+        <span className="numeric absolute right-2 bottom-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[12px] text-white">+{more}</span>
+      ) : null}
+    </button>
   );
 }
 
@@ -239,9 +270,9 @@ function VideoCard({ thumbnailUrl, title, onOpen }: { thumbnailUrl: string; titl
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`${title}: videoyu tarayıcıda oynat`}
-      title="YouTube'da oynat"
-      className="group relative aspect-video w-52 overflow-hidden rounded-lg border border-hairline bg-elevated outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={`${title}: videoyu oynat`}
+      title="Videoyu oynat"
+      className="group relative aspect-video overflow-hidden rounded-lg border border-hairline bg-elevated outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <img
         src={thumbnailUrl}

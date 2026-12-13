@@ -20,6 +20,7 @@ mod patch_blocks;
 mod repo;
 mod scanner;
 mod service;
+mod steam;
 mod tracker;
 
 use std::path::Path;
@@ -42,6 +43,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     let library = Library::new(app.clone(), db, bus, covers_dir, manifest_index)?;
     library.recover_open_sessions()?;
     library.spawn_tracker();
+    let discovery = library.clone();
+    tauri::async_runtime::spawn(async move { discovery.discover_steam_ids().await });
     app.manage(library);
     Ok(())
 }

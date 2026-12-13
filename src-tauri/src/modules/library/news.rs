@@ -80,6 +80,8 @@ pub struct NewsSubject {
     pub game_id: String,
     pub title: String,
     pub install_dir: String,
+    /// Read from the local Steam manifest: certain, so it beats any lookup.
+    pub steam_app_id: Option<u32>,
 }
 
 fn is_fresh(fetched_at: i64, now: i64) -> bool {
@@ -108,7 +110,7 @@ pub async fn patch_notes(
     }
 
     let fetched = async {
-        let app_id = match cached.as_ref().and_then(|c| c.app_id) {
+        let app_id = match game.steam_app_id.or_else(|| cached.as_ref().and_then(|c| c.app_id)) {
             Some(id) => Some(id),
             None => resolve_app_id(source, manifest_index, &game).await?,
         };
@@ -421,7 +423,8 @@ mod tests {
     }
 
     async fn ask(db: &Db, steam: &FakeSteam, title: &str, force: bool, now: i64) -> AppResult<PatchNotes> {
-        let subject = NewsSubject { game_id: "g".into(), title: title.into(), install_dir: "C:\\G".into() };
+        let subject =
+            NewsSubject { game_id: "g".into(), title: title.into(), install_dir: "C:\\G".into(), steam_app_id: None };
         patch_notes(db, steam, Path::new("no-manifest.json"), subject, force, now).await
     }
 

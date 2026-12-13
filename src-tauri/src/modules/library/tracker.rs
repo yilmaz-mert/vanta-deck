@@ -1,6 +1,7 @@
 //! Decides when a launched game has really exited.
 //!
 //! # Interface
+//! - [`Tracker::stop`] ends a session by hand; the game is left alone.
 //! - [`Tracker::try_reserve`] → launch → [`Tracker::begin`] (or
 //!   [`Tracker::release`] on failure): at most one session per game, even
 //!   under double clicks.
@@ -11,6 +12,11 @@
 //!   any descendant of it, or any process whose exe lives under the game's
 //!   install folder (catches launcher → game handoffs). Too-broad folders
 //!   (drive roots, `Program Files`…) only use the first two.
+//! - Store clients, shells, crash reporters and browsers are never the game,
+//!   whoever started them.
+//! - A game started through Steam has no process of ours: it has
+//!   [`STEAM_WAIT_SECS`] to appear, its time counts from then, and a session
+//!   it never appeared in is discarded.
 //! - Absence is tolerated for a grace period — long right after launch
 //!   (launchers hand off slowly), short afterwards — and the session ends at
 //!   the last moment the game was seen alive.
@@ -28,6 +34,32 @@ const STARTUP_WINDOW_SECS: i64 = 60;
 const STARTUP_GRACE_SECS: i64 = 45;
 /// Absence tolerated once the game has settled (restarts, splash → game).
 const EXIT_GRACE_SECS: i64 = 8;
+
+/// How long Steam gets to start a game before the launch is given up.
+const STEAM_WAIT_SECS: i64 = 45;
+
+/// Processes that outlive or merely surround a game. One of them counting as
+/// the game keeps its session open forever.
+const NEVER_THE_GAME: &[&str] = &[
+    "steam.exe",
+    "steamwebhelper.exe",
+    "steamservice.exe",
+    "gameoverlayui.exe",
+    "epicgameslauncher.exe",
+    "riotclientservices.exe",
+    "riotclientux.exe",
+    "riotclientcrashhandler.exe",
+    "werfault.exe",
+    "conhost.exe",
+    "cmd.exe",
+    "explorer.exe",
+    "crashpad_handler.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+];
 
 /// Folder names too generic to claim every process inside them.
 const SHARED_FOLDERS: &[&str] = &[
@@ -78,6 +110,8 @@ fn claimable_dir(install_dir: &str) -> Option<String> {
 pub struct ProcessInfo {
     pub pid: u32,
     pub parent: Option<u32>,
+    /// Lower-case file name.
+    pub name: String,
     /// Normalized exe path when readable (protected processes hide it).
     pub exe: Option<String>,
 }
@@ -91,12 +125,21 @@ struct ProcessFamily {
 }
 
 impl ProcessFamily {
-    fn new(root_pid: u32, exe_path: &str, install_dir: &str) -> Self {
+    /// `root_pid`: the process we spawned, if we spawned one.
+    fn new(root_pid: Option<u32>, exe_path: &str, install_dir: &str) -> Self {
         Self {
-            members: HashSet::from([root_pid]),
+            members: root_pid.into_iter().collect(),
             exe_path: normalize_path(exe_path),
             install_dir: claimable_dir(install_dir),
         }
+    }
+
+    /// The game's own exe, or anything game-like inside its folder.
+    fn is_from_the_game(&self, p: &ProcessInfo) -> bool {
+        p.exe.as_deref().is_some_and(|exe| {
+            exe == self.exe_path
+                || (!is_never_the_game(&p.name) && self.install_dir.as_deref().is_some_and(|dir| is_under(exe, dir)))
+        })
     }
 
     /// Refreshes membership from `procs` and reports whether anything of the
@@ -105,11 +148,13 @@ impl ProcessFamily {
         let present: HashSet<u32> = procs.iter().map(|p| p.pid).collect();
         // Dead pids leave the family before Windows can reuse them.
         self.members.retain(|pid| present.contains(pid));
+        let own: Vec<u32> = procs.iter().filter(|p| self.is_from_the_game(p)).map(|p| p.pid).collect();
+        self.members.extend(own);
         // Adopt descendants until nothing new joins.
         loop {
             let joined: Vec<u32> = procs
                 .iter()
-                .filter(|p| !self.members.contains(&p.pid))
+                .filter(|p| !self.members.contains(&p.pid) && !is_never_the_game(&p.name))
                 .filter(|p| p.parent.is_some_and(|parent| self.members.contains(&parent)))
                 .map(|p| p.pid)
                 .collect();
@@ -118,19 +163,20 @@ impl ProcessFamily {
             }
             self.members.extend(joined);
         }
-        if !self.members.is_empty() {
-            return true;
-        }
-        procs.iter().filter_map(|p| p.exe.as_deref()).any(|exe| {
-            exe == self.exe_path || self.install_dir.as_deref().is_some_and(|dir| is_under(exe, dir))
-        })
+        !self.members.is_empty()
     }
+}
+
+fn is_never_the_game(name: &str) -> bool {
+    NEVER_THE_GAME.contains(&name)
 }
 
 /// When a session ends, from a stream of alive/not-alive observations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionClock {
     started_at: i64,
+    /// `None` until a Steam-started game has appeared.
+    first_alive_at: Option<i64>,
     last_alive_at: i64,
 }
 
@@ -141,22 +187,45 @@ pub enum Verdict {
 }
 
 impl SessionClock {
+    /// The game is running from `started_at`.
     pub fn new(started_at: i64) -> Self {
-        Self { started_at, last_alive_at: started_at }
+        Self { started_at, first_alive_at: Some(started_at), last_alive_at: started_at }
+    }
+
+    /// Someone else was asked at `started_at` to start the game.
+    pub fn awaiting(started_at: i64) -> Self {
+        Self { started_at, first_alive_at: None, last_alive_at: started_at }
+    }
+
+    /// `false` while the game has not appeared at all.
+    pub fn seen(&self) -> bool {
+        self.first_alive_at.is_some()
+    }
+
+    /// Time the game has been seen running.
+    fn played_secs(&self) -> u64 {
+        self.first_alive_at.map_or(0, |first| u64::try_from(self.last_alive_at - first).unwrap_or(0))
     }
 
     pub fn observe(&mut self, alive: bool, now: i64) -> Verdict {
         if alive {
+            if self.first_alive_at.is_none() {
+                // The wait for Steam is not part of the session.
+                self.first_alive_at = Some(now);
+                self.started_at = now;
+            }
             self.last_alive_at = self.last_alive_at.max(now);
             return Verdict::Running;
         }
-        let in_startup = self.last_alive_at - self.started_at < STARTUP_WINDOW_SECS;
-        let grace = if in_startup { STARTUP_GRACE_SECS } else { EXIT_GRACE_SECS };
-        if now - self.last_alive_at < grace {
+        let (since, grace) = match self.first_alive_at {
+            None => (self.started_at, STEAM_WAIT_SECS),
+            Some(first) if self.last_alive_at - first < STARTUP_WINDOW_SECS => (self.last_alive_at, STARTUP_GRACE_SECS),
+            Some(_) => (self.last_alive_at, EXIT_GRACE_SECS),
+        };
+        if now - since < grace {
             return Verdict::Running;
         }
-        let duration = u64::try_from(self.last_alive_at - self.started_at).unwrap_or(0);
-        Verdict::Ended { ended_at: self.last_alive_at, duration_secs: duration }
+        Verdict::Ended { ended_at: self.last_alive_at, duration_secs: self.played_secs() }
     }
 }
 
@@ -169,13 +238,27 @@ struct Session {
     family: ProcessFamily,
 }
 
+impl Session {
+    fn finished(&self, game_id: &str, ended_at: i64, duration_secs: u64) -> FinishedSession {
+        FinishedSession {
+            game_id: game_id.to_owned(),
+            title: self.title.clone(),
+            session_id: self.session_id,
+            ended_at,
+            duration_secs,
+            discard: !self.clock.seen(),
+        }
+    }
+}
+
 /// What [`Tracker::begin`] needs about the launch.
 pub struct Launch<'a> {
     pub game_id: &'a str,
     pub title: &'a str,
     pub exe_path: &'a str,
     pub install_dir: &'a str,
-    pub pid: u32,
+    /// `None`: started through Steam, not spawned by us.
+    pub pid: Option<u32>,
     pub session_id: i64,
     pub started_at: i64,
 }
@@ -188,11 +271,22 @@ pub struct FinishedSession {
     pub session_id: i64,
     pub ended_at: i64,
     pub duration_secs: u64,
+    /// The game never appeared: nothing was played.
+    pub discard: bool,
+}
+
+/// A Steam-started game seen running for the first time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Appeared {
+    pub game_id: String,
+    pub session_id: i64,
+    pub at: i64,
 }
 
 #[derive(Debug, Default)]
 struct State {
     launching: HashSet<String>,
+    appeared: Vec<Appeared>,
     sessions: HashMap<String, Session>,
 }
 
@@ -231,7 +325,10 @@ impl Tracker {
             Session {
                 title: launch.title.to_owned(),
                 session_id: launch.session_id,
-                clock: SessionClock::new(launch.started_at),
+                clock: match launch.pid {
+                    Some(_) => SessionClock::new(launch.started_at),
+                    None => SessionClock::awaiting(launch.started_at),
+                },
                 family: ProcessFamily::new(launch.pid, launch.exe_path, launch.install_dir),
             },
         );
@@ -247,10 +344,20 @@ impl Tracker {
         state.sessions.contains_key(game_id) || state.launching.contains(game_id)
     }
 
-    /// `(session_id, last seen alive)` of every running session, for the
-    /// heartbeat that lets a session survive an app quit or crash.
+    /// `(session_id, last seen alive)` of every session whose game has been
+    /// seen, for the heartbeat that lets it survive an app quit or crash.
     pub fn heartbeats(&self) -> Vec<(i64, i64)> {
-        self.lock().sessions.values().map(|s| (s.session_id, s.clock.last_alive_at)).collect()
+        self.lock()
+            .sessions
+            .values()
+            .filter(|s| s.clock.seen())
+            .map(|s| (s.session_id, s.clock.last_alive_at))
+            .collect()
+    }
+
+    /// Games [`Tracker::poll`] saw appear since the last call.
+    pub fn take_appeared(&self) -> Vec<Appeared> {
+        std::mem::take(&mut self.lock().appeared)
     }
 
     pub fn running(&self) -> Vec<GameStatus> {
@@ -261,22 +368,26 @@ impl Tracker {
             .collect()
     }
 
+    /// Stops watching `game_id`, counting what was seen of it.
+    pub fn stop(&self, game_id: &str) -> Option<FinishedSession> {
+        let session = self.lock().sessions.remove(game_id)?;
+        Some(session.finished(game_id, session.clock.last_alive_at, session.clock.played_secs()))
+    }
+
     /// Feeds one snapshot to every session; removes and returns those that ended.
     pub fn poll(&self, procs: &[ProcessInfo], now: i64) -> Vec<FinishedSession> {
         let mut state = self.lock();
         let mut finished = Vec::new();
-        state.sessions.retain(|game_id, session| {
+        let State { sessions, appeared, .. } = &mut *state;
+        sessions.retain(|game_id, session| {
             let alive = session.family.is_alive(procs);
+            if alive && !session.clock.seen() {
+                appeared.push(Appeared { game_id: game_id.clone(), session_id: session.session_id, at: now });
+            }
             match session.clock.observe(alive, now) {
                 Verdict::Running => true,
                 Verdict::Ended { ended_at, duration_secs } => {
-                    finished.push(FinishedSession {
-                        game_id: game_id.clone(),
-                        title: session.title.clone(),
-                        session_id: session.session_id,
-                        ended_at,
-                        duration_secs,
-                    });
+                    finished.push(session.finished(game_id, ended_at, duration_secs));
                     false
                 }
             }
@@ -299,6 +410,7 @@ pub fn snapshot(system: &mut sysinfo::System) -> Vec<ProcessInfo> {
         .map(|(pid, p)| ProcessInfo {
             pid: pid.as_u32(),
             parent: p.parent().map(sysinfo::Pid::as_u32),
+            name: p.name().to_string_lossy().to_lowercase(),
             exe: p.exe().map(|e| normalize_path(&e.to_string_lossy())),
         })
         .collect()
@@ -309,7 +421,78 @@ mod tests {
     use super::*;
 
     fn proc(pid: u32, parent: Option<u32>, exe: Option<&str>) -> ProcessInfo {
-        ProcessInfo { pid, parent, exe: exe.map(normalize_path) }
+        let exe = exe.map(normalize_path);
+        let name = exe.as_deref().and_then(|e| e.rsplit('\\').next()).unwrap_or_default().to_owned();
+        ProcessInfo { pid, parent, name, exe }
+    }
+
+    #[test]
+    fn store_clients_and_system_processes_are_never_the_game() {
+        let mut family = ProcessFamily::new(Some(10), r"D:\S\steamapps\common\StS2\sts2.exe", r"D:\S\steamapps\common\StS2");
+        // The DRM stub starts Steam, which stays running after the stub is gone.
+        let steam = proc(11, Some(10), Some(r"C:\Steam\steam.exe"));
+        let helper = proc(12, Some(11), Some(r"C:\Steam\steamwebhelper.exe"));
+        assert!(family.is_alive(&[proc(10, Some(1), None), steam.clone(), helper.clone()]));
+        assert!(!family.is_alive(&[steam, helper]));
+        for name in ["werfault.exe", "conhost.exe", "cmd.exe", "explorer.exe", "crashpad_handler.exe", "chrome.exe"] {
+            let mut family = ProcessFamily::new(Some(10), r"D:\G\Game\g.exe", r"D:\G\Game");
+            let child = proc(11, Some(10), Some(&format!(r"D:\G\Game\{name}")));
+            assert!(!family.is_alive(&[child]), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_steam_launch_waits_for_the_game_then_counts_from_its_appearance() {
+        let mut clock = SessionClock::awaiting(1_000);
+        assert_eq!(clock.observe(false, 1_044), Verdict::Running);
+        assert!(!clock.seen());
+        assert_eq!(clock.observe(true, 1_044), Verdict::Running);
+        clock.observe(true, 1_644);
+        assert_eq!(clock.observe(false, 1_652), Verdict::Ended { ended_at: 1_644, duration_secs: 600 });
+    }
+
+    #[test]
+    fn a_steam_session_begins_when_the_game_appears() {
+        let tracker = Tracker::default();
+        tracker.begin(&Launch { pid: None, ..launch_of("g") });
+        assert!(tracker.heartbeats().is_empty() && tracker.take_appeared().is_empty());
+        let game = [proc(20, Some(5), Some(r"D:\Games\Hades\Hades.exe"))];
+        tracker.poll(&game, 1_040);
+        tracker.poll(&game, 1_042);
+        assert_eq!(tracker.take_appeared(), [Appeared { game_id: "g".into(), session_id: 7, at: 1_040 }]);
+        assert_eq!(tracker.running()[0].started_at, Some(1_040));
+        assert_eq!(tracker.heartbeats(), [(7, 1_042)]);
+    }
+
+    #[test]
+    fn a_steam_launch_that_never_starts_is_discarded() {
+        let tracker = Tracker::default();
+        tracker.begin(&Launch { pid: None, ..launch_of("g") });
+        let steam = [proc(5, Some(1), Some(r"C:\Steam\steam.exe"))];
+        assert!(tracker.poll(&steam, 1_044).is_empty());
+        let done = tracker.poll(&steam, 1_045);
+        assert_eq!((done.len(), done[0].discard, done[0].duration_secs), (1, true, 0));
+        assert!(tracker.is_idle());
+    }
+
+    #[test]
+    fn a_direct_launch_that_dies_at_once_still_ends() {
+        let tracker = Tracker::default();
+        tracker.begin(&launch_of("g"));
+        assert!(tracker.poll(&[], 1_010).is_empty());
+        let done = tracker.poll(&[], 1_045);
+        assert_eq!((done[0].discard, done[0].duration_secs), (false, 0));
+    }
+
+    #[test]
+    fn tracking_can_be_stopped_by_hand() {
+        let tracker = Tracker::default();
+        tracker.begin(&launch_of("g"));
+        tracker.poll(&[proc(10, Some(1), None)], 1_300);
+        let stopped = tracker.stop("g");
+        assert_eq!(stopped.map(|s| (s.ended_at, s.duration_secs, s.discard)), Some((1_300, 300, false)));
+        assert!(tracker.stop("g").is_none());
+        assert!(tracker.try_reserve("g"));
     }
 
     #[test]
@@ -370,7 +553,7 @@ mod tests {
 
     #[test]
     fn family_follows_children_after_the_launcher_exits() {
-        let mut family = ProcessFamily::new(10, r"C:\Other\launcher.exe", r"C:\Other");
+        let mut family = ProcessFamily::new(Some(10), r"C:\Other\launcher.exe", r"C:\Other");
         // launcher (10) spawns the game (11) which spawns a helper (12)
         let procs = [proc(10, Some(1), None), proc(11, Some(10), None), proc(12, Some(11), None)];
         assert!(family.is_alive(&procs));
@@ -381,7 +564,7 @@ mod tests {
 
     #[test]
     fn family_claims_processes_started_elsewhere_from_the_install_dir() {
-        let mut family = ProcessFamily::new(10, r"D:\Games\Hades\Launcher.exe", r"D:\Games\Hades");
+        let mut family = ProcessFamily::new(Some(10), r"D:\Games\Hades\Launcher.exe", r"D:\Games\Hades");
         // the launcher hands off to a client (not ours) that starts the game
         let procs = [proc(50, Some(1), Some(r"C:\Steam\steam.exe")), proc(51, Some(50), Some(r"D:\Games\Hades\x64\Hades.exe"))];
         assert!(family.is_alive(&procs));
@@ -390,14 +573,14 @@ mod tests {
 
     #[test]
     fn broad_install_dir_only_matches_the_exact_exe() {
-        let mut family = ProcessFamily::new(10, r"C:\Program Files\Game.exe", r"C:\Program Files");
+        let mut family = ProcessFamily::new(Some(10), r"C:\Program Files\Game.exe", r"C:\Program Files");
         assert!(!family.is_alive(&[proc(20, Some(1), Some(r"C:\Program Files\Other\app.exe"))]));
         assert!(family.is_alive(&[proc(21, Some(1), Some(r"C:\Program Files\Game.exe"))]));
     }
 
     #[test]
     fn a_reused_dead_pid_is_not_mistaken_for_the_game() {
-        let mut family = ProcessFamily::new(10, r"C:\G\Game\g.exe", r"C:\G\Game");
+        let mut family = ProcessFamily::new(Some(10), r"C:\G\Game\g.exe", r"C:\G\Game");
         assert!(!family.is_alive(&[]));
         // pid 10 comes back as an unrelated process
         assert!(!family.is_alive(&[proc(10, Some(1), Some(r"C:\Windows\notepad.exe"))]));
@@ -409,7 +592,7 @@ mod tests {
             title: "Hades",
             exe_path: r"D:\Games\Hades\Hades.exe",
             install_dir: r"D:\Games\Hades",
-            pid: 10,
+            pid: Some(10),
             session_id: 7,
             started_at: 1_000,
         }
@@ -451,7 +634,8 @@ mod tests {
                 title: "Hades".into(),
                 session_id: 7,
                 ended_at: 1_100,
-                duration_secs: 100
+                duration_secs: 100,
+                discard: false
             }]
         );
         assert!(tracker.is_idle());

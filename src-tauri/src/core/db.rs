@@ -123,6 +123,15 @@ const MIGRATIONS: &[&str] = &[
         items_json   TEXT NOT NULL DEFAULT '[]',
         fetched_at   INTEGER NOT NULL
     );",
+    // 5 — Step 3.4: starting Steam games through Steam, and remembering that
+    // the exclusion from cloud save has been decided (by the user or by the
+    // online-game check), so it is never decided again.
+    "ALTER TABLE games ADD COLUMN steam_app_id INTEGER;
+    ALTER TABLE games ADD COLUMN launch_via_steam INTEGER NOT NULL DEFAULT 0;
+    UPDATE games SET launch_via_steam = 1 WHERE replace(install_dir, '/', '\\') LIKE '%\\steamapps\\common\\_%';
+    ALTER TABLE game_save_configs ADD COLUMN ignore_decided INTEGER NOT NULL DEFAULT 0;
+    -- Rows that exist were touched by the user or already hold save paths.
+    UPDATE game_save_configs SET ignore_decided = 1;",
 ];
 
 #[derive(Clone)]
@@ -242,6 +251,32 @@ mod tests {
         let ignored: i64 = conn.query_row("SELECT ignored FROM game_save_configs WHERE game_id = 'a'", [], |r| r.get(0))?;
         assert_eq!(ignored, 0);
         Ok(())
+    }
+
+    #[test]
+    fn migration_5_marks_steam_games_and_keeps_existing_cloud_choices() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..4] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 4)?;
+        conn.execute_batch(
+            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES
+                ('s', 'S', 'a.exe', 'D:\\L\\SteamApps\\common\\Hades', 0, 0),
+                ('o', 'O', 'b.exe', 'C:\\Games\\Hades', 0, 0);
+             INSERT INTO game_save_configs (game_id, updated_at) VALUES ('o', 0);",
+        )?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let via: String = c.query_row(
+                "SELECT group_concat(id) FROM games WHERE launch_via_steam = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            let decided: i64 = c.query_row("SELECT ignore_decided FROM game_save_configs", [], |r| r.get(0))?;
+            assert_eq!((via.as_str(), decided), ("s", 1));
+            Ok(())
+        })
     }
 
     #[test]

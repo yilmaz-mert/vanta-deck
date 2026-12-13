@@ -70,6 +70,7 @@ pub fn run() {
             lib_cmd::remove_game,
             lib_cmd::launch_game,
             lib_cmd::running_games,
+            lib_cmd::stop_game_tracking,
             lib_cmd::open_game_folder,
             lib_cmd::list_scan_roots,
             lib_cmd::remove_scan_root,

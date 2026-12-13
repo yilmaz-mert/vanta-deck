@@ -108,6 +108,11 @@ export async function launchGame(game: Pick<Game, "id" | "title">): Promise<void
   }
 }
 
+/** Ends the play-time session of a game; the game itself keeps running. */
+export async function stopTracking(gameId: string): Promise<void> {
+  await attempt("Takip durdurulamadı", () => ipc.library.stopTracking(gameId));
+}
+
 /** Runs a library mutation; on failure shows a notice and returns `null`. */
 export async function attempt<T>(failureTitle: string, action: () => Promise<T>): Promise<T | null> {
   try {

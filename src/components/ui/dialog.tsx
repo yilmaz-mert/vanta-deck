@@ -13,6 +13,7 @@ const SIZES = {
   sm: "w-[min(440px,calc(100vw-48px))]",
   md: "w-[min(600px,calc(100vw-48px))]",
   lg: "w-[min(860px,calc(100vw-48px))]",
+  xl: "w-[min(1100px,calc(100vw-48px))]",
 } as const;
 
 export function DialogContent({

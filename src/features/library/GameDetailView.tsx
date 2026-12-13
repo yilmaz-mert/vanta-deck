@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   Pencil,
   Play,
+  Square,
   Star,
   Trash2,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import {
   formatLastPlayed,
   formatPlaytime,
   launchGame,
+  stopTracking,
   useLibrary,
 } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -109,7 +111,8 @@ export function GameDetailView({ id }: { id: string }) {
       </div>
 
       <div className="mt-8 grid grid-cols-12 gap-3">
-        <Panel className="col-span-12 @3xl:col-span-7">
+        {/* An excluded game has only a status strip for Cloud Save: playtime takes the row. */}
+        <Panel className="col-span-12 @3xl:col-span-7 [:has(>[data-cloud-ignored])>&]:col-span-12">
           <PanelHeader icon={Clock} title="Oynama" />
           <dl className="grid grid-cols-2 gap-x-8 gap-y-5 px-5 pt-3 pb-5">
             <Stat term="Toplam süre" large>
@@ -193,11 +196,17 @@ function PlayControl({ game, startedAt }: { game: Game; startedAt: number | unde
   const [starting, setStarting] = useState(false);
   if (startedAt !== undefined) {
     return (
-      <PlayingBadge size="lg">
-        <span className="numeric text-muted-foreground">
-          <SessionClock startedAt={startedAt} />
-        </span>
-      </PlayingBadge>
+      <>
+        <PlayingBadge size="lg">
+          <span className="numeric text-muted-foreground">
+            <SessionClock startedAt={startedAt} />
+          </span>
+        </PlayingBadge>
+        <Button variant="ghost" size="sm" title="Süre sayacını kapatır; oyuna dokunmaz" onClick={() => void stopTracking(game.id)}>
+          <Square />
+          Takibi Durdur
+        </Button>
+      </>
     );
   }
   return (

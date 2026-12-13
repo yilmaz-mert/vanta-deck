@@ -22,6 +22,10 @@ pub struct Game {
     pub is_favorite: bool,
     pub added_at: i64,
     pub updated_at: i64,
+    /// From the Steam library's `appmanifest_*.acf`.
+    pub steam_app_id: Option<u32>,
+    /// Ask Steam to start the game (when the app id is known).
+    pub launch_via_steam: bool,
 }
 
 /// A game about to be inserted (from a scan confirmation or manual add).
@@ -40,6 +44,7 @@ pub struct GamePatch {
     pub title: String,
     pub exe_path: String,
     pub launch_args: String,
+    pub launch_via_steam: bool,
 }
 
 /// Validated values written by an edit (`GamePatch` after path checks).
@@ -49,6 +54,7 @@ pub struct GameDetails {
     pub exe_path: String,
     pub install_dir: String,
     pub launch_args: String,
+    pub launch_via_steam: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -158,6 +164,8 @@ mod tests {
             is_favorite: false,
             added_at: 0,
             updated_at: 0,
+            steam_app_id: None,
+            launch_via_steam: false,
         };
         assert_eq!(missing_artwork(&game), [ArtworkKind::Hero, ArtworkKind::Logo]);
     }

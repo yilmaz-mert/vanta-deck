@@ -7,6 +7,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { type ArtworkKind, assetUrl, dialogs, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -75,6 +76,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
   const [title, setTitle] = useState(game.title);
   const [exePath, setExePath] = useState(game.exePath);
   const [launchArgs, setLaunchArgs] = useState(game.launchArgs);
+  const [launchViaSteam, setLaunchViaSteam] = useState(game.launchViaSteam);
 
   const pickExe = async () => {
     const picked = await dialogs.pickExe("Başlatma dosyasını seç");
@@ -85,7 +87,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
     e.preventDefault();
     setBusy(true);
     const updated = await mutateGame("Değişiklikler kaydedilemedi", () =>
-      ipc.library.update(game.id, { title, exePath, launchArgs }),
+      ipc.library.update(game.id, { title, exePath, launchArgs, launchViaSteam }),
     );
     setBusy(false);
     if (!updated) return;
@@ -127,6 +129,25 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
             spellCheck={false}
           />
         </Field>
+        {game.steamAppId !== null ? (
+          <div className="flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <p id="edit-steam-title" className="text-[13px] font-medium text-foreground">
+                Steam üzerinden başlat
+              </p>
+              <p id="edit-steam-desc" className="mt-0.5 text-[12px] leading-relaxed text-faint">
+                Steam korumalı oyunlar böyle açılır (uygulama no <span className="numeric">{game.steamAppId}</span>). Açıkken
+                yukarıdaki parametreler uygulanmaz; Steam'deki başlatma seçeneklerini kullan.
+              </p>
+            </div>
+            <Switch
+              checked={launchViaSteam}
+              onCheckedChange={setLaunchViaSteam}
+              aria-labelledby="edit-steam-title"
+              aria-describedby="edit-steam-desc"
+            />
+          </div>
+        ) : null}
       </DialogBody>
       <DialogFooter className="justify-end">
         <Button onClick={onClose} disabled={busy}>

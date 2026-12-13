@@ -90,6 +90,9 @@ export interface Game {
   isFavorite: boolean;
   addedAt: number;
   updatedAt: number;
+  /** From the Steam library's manifest; `null` for other games. */
+  steamAppId: number | null;
+  launchViaSteam: boolean;
 }
 
 /** `model::NewGame` */
@@ -104,6 +107,7 @@ export interface GamePatch {
   title: string;
   exePath: string;
   launchArgs: string;
+  launchViaSteam: boolean;
 }
 
 /** `model::ImportReport` */
@@ -386,6 +390,7 @@ interface Commands {
   remove_game: { args: { id: string }; result: void };
   launch_game: { args: { id: string }; result: GameStatus };
   running_games: { args: NoArgs; result: GameStatus[] };
+  stop_game_tracking: { args: { gameId: string }; result: null };
   open_game_folder: { args: { id: string }; result: void };
   list_scan_roots: { args: NoArgs; result: ScanRoot[] };
   remove_scan_root: { args: { id: number }; result: void };
@@ -504,6 +509,8 @@ export const ipc = {
     remove: (id: string) => call("remove_game", { id }),
     launch: (id: string) => call("launch_game", { id }),
     running: () => call("running_games", {}),
+    /** Ends the play-time session; the game is not touched. */
+    stopTracking: (gameId: string) => call("stop_game_tracking", { gameId }),
     openFolder: (id: string) => call("open_game_folder", { id }),
     scanRoots: () => call("list_scan_roots", {}),
     removeScanRoot: (id: number) => call("remove_scan_root", { id }),

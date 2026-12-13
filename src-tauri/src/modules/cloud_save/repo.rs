@@ -181,15 +181,40 @@ pub fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> 
     Ok(())
 }
 
-/// The only writer of `ignored` on an existing row, so a backup in flight
-/// (which saves the config it loaded earlier) cannot undo it.
+/// The user's choice. With [`auto_ignore`], the only writers of `ignored` on
+/// an existing row, so a backup in flight (which saves the config it loaded
+/// earlier) cannot undo either.
 pub fn set_ignored(c: &Connection, game_id: &str, ignored: bool, now: i64) -> AppResult<()> {
     c.execute(
-        "INSERT INTO game_save_configs (game_id, ignored, updated_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT(game_id) DO UPDATE SET ignored = excluded.ignored, updated_at = excluded.updated_at",
+        "INSERT INTO game_save_configs (game_id, ignored, ignore_decided, updated_at) VALUES (?1, ?2, 1, ?3)
+         ON CONFLICT(game_id) DO UPDATE SET ignored = excluded.ignored, ignore_decided = 1, updated_at = excluded.updated_at",
         params![game_id, i64::from(ignored), now],
     )?;
     Ok(())
+}
+
+/// Excludes an online game, unless that was already decided or the game has
+/// save paths. `true` when it was excluded now.
+pub fn auto_ignore(c: &Connection, game_id: &str, now: i64) -> AppResult<bool> {
+    let changed = c.execute(
+        "INSERT INTO game_save_configs (game_id, ignored, ignore_decided, updated_at) VALUES (?1, 1, 1, ?2)
+         ON CONFLICT(game_id) DO UPDATE SET ignored = 1, ignore_decided = 1, updated_at = excluded.updated_at
+         WHERE ignore_decided = 0 AND paths_json = '[]'",
+        params![game_id, now],
+    )?;
+    Ok(changed > 0)
+}
+
+/// The user configured this game by hand: the online check leaves it alone.
+pub fn mark_ignore_decided(c: &Connection, game_id: &str) -> AppResult<()> {
+    c.execute("UPDATE game_save_configs SET ignore_decided = 1 WHERE game_id = ?1", [game_id])?;
+    Ok(())
+}
+
+/// The Steam app id the library read from the local manifest.
+pub fn steam_app_id(c: &Connection, game_id: &str) -> AppResult<Option<u32>> {
+    let id = c.query_row("SELECT steam_app_id FROM games WHERE id = ?1", [game_id], |r| r.get(0)).optional()?;
+    Ok(id.flatten())
 }
 
 pub fn set_error(c: &Connection, game_id: &str, error: Option<&str>, now: i64) -> AppResult<()> {

@@ -6,11 +6,12 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::model::{ArtworkKind, Game, GameDetails, ImportReport, NewGame, ScanRoot};
 use super::news::PatchNote;
+use super::steam;
 use crate::core::error::{AppError, AppResult};
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at";
+     added_at, updated_at, steam_app_id, launch_via_steam";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     Ok(Game {
@@ -29,6 +30,8 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         is_favorite: row.get(12)?,
         added_at: row.get(13)?,
         updated_at: row.get(14)?,
+        steam_app_id: row.get(15)?,
+        launch_via_steam: row.get(16)?,
     })
 }
 
@@ -62,13 +65,14 @@ pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppRe
     let mut ids = Vec::with_capacity(games.len());
     {
         let mut stmt = tx.prepare_cached(
-            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, launch_via_steam)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
              ON CONFLICT(exe_path) DO NOTHING",
         )?;
         for game in games {
             let id = uuid::Uuid::new_v4().to_string();
-            if stmt.execute(params![id, game.title, game.exe_path, game.install_dir, now])? == 1 {
+            let via_steam = steam::in_steam_library(&game.install_dir);
+            if stmt.execute(params![id, game.title, game.exe_path, game.install_dir, now, via_steam])? == 1 {
                 ids.push(id);
             }
         }
@@ -79,12 +83,14 @@ pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppRe
 }
 
 pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i64) -> AppResult<Game> {
-    let GameDetails { title, exe_path, install_dir, launch_args } = details;
+    let GameDetails { title, exe_path, install_dir, launch_args, launch_via_steam } = details;
     let changed = conn
         .execute(
-            "UPDATE games SET title = ?2, exe_path = ?3, install_dir = ?4, launch_args = ?5, updated_at = ?6
+            // A game that moved may be another Steam app (or none).
+            "UPDATE games SET title = ?2, exe_path = ?3, install_dir = ?4, launch_args = ?5, updated_at = ?6,
+                launch_via_steam = ?7, steam_app_id = CASE WHEN install_dir = ?4 THEN steam_app_id END
              WHERE id = ?1",
-            params![id, title, exe_path, install_dir, launch_args, now],
+            params![id, title, exe_path, install_dir, launch_args, now, launch_via_steam],
         )
         .map_err(|err| match err {
             rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
@@ -105,6 +111,11 @@ pub fn set_favorite(conn: &Connection, id: &str, favorite: bool, now: i64) -> Ap
         return Err(AppError::NotFound("Oyun".into()));
     }
     get_game(conn, id)
+}
+
+pub fn set_steam_app_id(conn: &Connection, id: &str, app_id: u32) -> AppResult<()> {
+    conn.execute("UPDATE games SET steam_app_id = ?2 WHERE id = ?1", params![id, app_id])?;
+    Ok(())
 }
 
 /// How [`set_artwork`] treats a slot that already holds an image.
@@ -181,6 +192,22 @@ pub fn delete_session(conn: &Connection, session_id: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// Marks an open session as waiting for its game to appear (Steam launches):
+/// if the app quits meanwhile, recovery drops it.
+pub fn await_session(conn: &Connection, session_id: i64) -> AppResult<()> {
+    conn.execute("UPDATE play_sessions SET last_seen_at = NULL WHERE id = ?1", [session_id])?;
+    Ok(())
+}
+
+/// The awaited game appeared: the session starts now.
+pub fn session_appeared(conn: &Connection, session_id: i64, at: i64) -> AppResult<()> {
+    conn.execute(
+        "UPDATE play_sessions SET started_at = ?2, last_seen_at = ?2 WHERE id = ?1 AND ended_at IS NULL",
+        params![session_id, at],
+    )?;
+    Ok(())
+}
+
 /// Records that running sessions were alive at the given times.
 pub fn touch_sessions(conn: &mut Connection, seen: &[(i64, i64)]) -> AppResult<()> {
     let tx = conn.transaction()?;
@@ -223,6 +250,8 @@ pub fn finish_session(conn: &mut Connection, session_id: i64, ended_at: i64, dur
 /// ran): each ends at its last heartbeat and counts up to there. Returns how
 /// many were recovered.
 pub fn recover_open_sessions(conn: &mut Connection) -> AppResult<usize> {
+    // Still waiting for Steam when the app quit: nothing was played.
+    conn.execute("DELETE FROM play_sessions WHERE ended_at IS NULL AND last_seen_at IS NULL", [])?;
     let open: Vec<(i64, i64, i64)> = {
         let mut stmt = conn.prepare(
             "SELECT id, started_at, coalesce(last_seen_at, started_at) FROM play_sessions WHERE ended_at IS NULL",
@@ -356,6 +385,26 @@ mod tests {
     }
 
     #[test]
+    fn steam_sessions_count_only_from_the_moment_the_game_appeared() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let waiting = start_session(c, &ids[0], 100)?;
+            await_session(c, waiting)?;
+            assert_eq!(recover_open_sessions(c)?, 0);
+            assert_eq!(get_game(c, &ids[0])?.last_played_at, None);
+
+            let seen = start_session(c, &ids[0], 100)?;
+            await_session(c, seen)?;
+            session_appeared(c, seen, 140)?;
+            touch_sessions(c, &[(seen, 200)])?;
+            assert_eq!(recover_open_sessions(c)?, 1);
+            assert_eq!(get_game(c, &ids[0])?.total_playtime_secs, 60);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn open_sessions_are_recovered_up_to_their_last_heartbeat() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
@@ -428,6 +477,31 @@ mod tests {
     }
 
     #[test]
+    fn steam_games_start_through_steam_and_forget_their_app_id_when_moved() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let mut hades = new_game("Hades", "D:\\S\\steamapps\\common\\Hades\\h.exe");
+            hades.install_dir = "D:\\S\\steamapps\\common\\Hades".into();
+            let (_, ids) = insert_games(c, &[hades.clone(), new_game("Other", "C:\\G\\o.exe")], 0)?;
+            assert!(get_game(c, &ids[0])?.launch_via_steam);
+            assert!(!get_game(c, &ids[1])?.launch_via_steam);
+            set_steam_app_id(c, &ids[0], 1_145_360)?;
+            let mut details = GameDetails {
+                title: "Hades".into(),
+                exe_path: hades.exe_path.clone(),
+                install_dir: hades.install_dir.clone(),
+                launch_args: String::new(),
+                launch_via_steam: false,
+            };
+            let kept = update_details(c, &ids[0], &details, 1)?;
+            assert_eq!((kept.steam_app_id, kept.launch_via_steam), (Some(1_145_360), false));
+            details.install_dir = "C:\\Elsewhere".into();
+            assert_eq!(update_details(c, &ids[0], &details, 2)?.steam_app_id, None);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn editing_to_another_games_exe_is_a_conflict() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
@@ -437,6 +511,7 @@ mod tests {
                 exe_path: "c:\\a.exe".into(),
                 install_dir: "C:\\".into(),
                 launch_args: String::new(),
+                launch_via_steam: false,
             };
             let result = update_details(c, &ids[1], &details, 1);
             assert!(matches!(result, Err(AppError::Conflict(_))));
