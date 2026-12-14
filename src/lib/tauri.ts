@@ -484,6 +484,43 @@ export interface TorrentSettingsInput {
   seedOnComplete: boolean;
 }
 
+// ── Torznab indexer (Step 3.7) ───────────────────────────────────────────
+
+/** `model::IndexerSettings` — the user's own Prowlarr / Jackett Torznab address. */
+export interface IndexerSettings {
+  /** Normalized to end in `/api`; `null` = not configured. */
+  baseUrl: string | null;
+  /** Categories searched when none is picked. */
+  categories: number[];
+}
+
+export interface IndexerCategory {
+  id: number;
+  name: string;
+}
+
+/** `model::IndexerCaps` — what `indexer_test` learned from the indexer. */
+export interface IndexerCaps {
+  server: string | null;
+  categories: IndexerCategory[];
+}
+
+/** `model::IndexerResult` — one search result. Its links stay in Rust: only the id comes here. */
+export interface IndexerResult {
+  id: number;
+  title: string;
+  size: number | null;
+  seeders: number | null;
+  peers: number | null;
+  /** Unix seconds. */
+  publishedAt: number | null;
+  category: number | null;
+  indexer: string | null;
+  kind: "magnet" | "torrentFile";
+  /** Matches one of the news page's hidden titles. */
+  hidden: boolean;
+}
+
 export type IpcErrorKind =
   | "io"
   | "tauri"
@@ -587,6 +624,14 @@ interface Commands {
   torrent_open_folder: { args: { id: number }; result: null };
   torrent_settings: { args: NoArgs; result: TorrentSettings };
   set_torrent_settings: { args: { settings: TorrentSettingsInput }; result: TorrentSettings };
+  indexer_settings: { args: NoArgs; result: IndexerSettings };
+  set_indexer_settings: { args: { settings: IndexerSettings }; result: IndexerSettings };
+  indexer_key_status: { args: NoArgs; result: boolean };
+  set_indexer_key: { args: { key: string }; result: null };
+  delete_indexer_key: { args: NoArgs; result: null };
+  indexer_test: { args: NoArgs; result: IndexerCaps };
+  indexer_search: { args: { query: string; category: number | null }; result: IndexerResult[] };
+  download_indexer_result: { args: { id: number }; result: null };
 }
 
 export class IpcCallError extends Error {
@@ -754,6 +799,20 @@ export const ipc = {
     openFolder: (id: number) => call("torrent_open_folder", { id }),
     settings: () => call("torrent_settings", {}),
     setSettings: (settings: TorrentSettingsInput) => call("set_torrent_settings", { settings }),
+  },
+  /** The user's own Torznab indexer. The API key goes in once and never comes back. */
+  indexer: {
+    settings: () => call("indexer_settings", {}),
+    setSettings: (settings: IndexerSettings) => call("set_indexer_settings", { settings }),
+    keyStatus: () => call("indexer_key_status", {}),
+    setKey: (key: string) => call("set_indexer_key", { key }),
+    deleteKey: () => call("delete_indexer_key", {}),
+    /** Asks the saved address for its name and categories. */
+    test: () => call("indexer_test", {}),
+    /** `category` null = the saved categories. Results are kept in Rust for 30 min. */
+    search: (query: string, category: number | null) => call("indexer_search", { query, category }),
+    /** Sends a result to the torrent confirmation dialog (Rust fetches its link). */
+    download: (id: number) => call("download_indexer_result", { id }),
   },
 } as const;
 

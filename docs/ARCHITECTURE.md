@@ -20,13 +20,13 @@
 | **Cloud Save** (`modules/cloud_save`) — ✅ Adım 3 | Kullanıcının kendi Google istemcisiyle Drive yedekleme (PKCE loopback OAuth, `drive.file`); kayıt konumları Ludusavi/PCGamingWiki manifest'inden + elle; SHA-256 ile değişiklik tespiti, tar + zstd, doğrulanmış yüklemeden sonra oyun başına N (varsayılan 5) snapshot rotasyonu; güvenli geri yükleme; OAuth bilgileri yalnızca Windows Credential Manager'da (§3.5) |
 | **Haber Akışı** (`modules/feeds`) — ✅ Adım 3.5 | Kullanıcının eklediği RSS / Atom / JSON Feed kaynakları, kütüphane adları ve anahtar kelimelerle eşleştirme, okunmamış rozeti (§3.5.2) |
 | **İndirmeler** (`modules/torrent`) — ✅ Adım 3.6 | Gömülü `librqbit` torrent istemcisi; magnet / `.torrent` / Haberler kartından gönderme, her indirme önizleme + onayla başlar, seed varsayılan kapalı (§3.5.3) |
+| **İndeksleyici araması** (`modules/indexer`) — ✅ Adım 3.7 | Kullanıcının kendi Prowlarr/Jackett'inde Torznab araması; sonuç yalnızca "Önizle" ile torrent onay diyaloğuna gider (§3.5.4) |
 | **Sistem Tepsisi Mini Widget** (`modules/tray`) | Tepsi ikonu + hızlı erişim paneli |
 | **Komut Paleti** (`features/palette`) | `Ctrl+K`, `cmdk` tabanlı; modüller komutlarını kayıt ederek palete katılır |
 
 ### Faz 2 — Planlı
 - Bağımlılık & Bakım Merkezi (runtime'lar, sürücüler, temizlik)
 - Otomasyon Motoru (olay → eylem kuralları; Event Bus'ın doğal tüketicisi)
-- Torznab/Newznab arama köprüsü (`modules/indexer`; kullanıcının kendi indeksleyicisi, migration 9 ayrılmış) — Adım 3.7
 
 ### Faz 3 — Planlı
 - Ayrıcalıklı **Windows Service** (yönetici işlemleri için tek giriş noktası)
@@ -52,6 +52,7 @@ src-tauri/src/
 │   ├── markup.rs         # uzak BBCode/HTML → düz metin satırları
 │   ├── magnet.rs         # magnet bulma/doğrulama/normalleştirme (feeds ve torrent ortak kullanır)
 │   ├── net.rs            # SSRF korumalı https getirici (yalnızca https, yalnızca genel IP, ≤5 doğrulanmış yönlendirme, boyut/süre sınırı, ETag)
+│   │                     # + tek-origin istemcisi (`Origin`, `fetch_origin`): kullanıcının kendi servisi, http yalnızca yerel, yönlendirme izlenmez
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
 │   ├── secrets.rs        # Windows Credential Manager (keyring) — SecretKey enum'u, değer Rust'tan çıkmaz
@@ -70,6 +71,8 @@ src-tauri/src/
                           # model · repo (SQL) · parse (feed-rs → öğe, saf) · details (Etiket: değer, saf) · filter (eşleştirme, arama, gizleme, sayfalama, saf) · images (küçültme, saf)
     └── torrent/          # mod.rs (init, shutdown) · commands.rs (ince) · service.rs (librqbit oturumu, önizleme, ilerleme, olay aboneliği)
                           # model · repo (SQL) · paths (hedef klasör + dosya yolu kuralları, saf) · inspect (onay bekleyen önizlemeler, saf)
+    └── indexer/          # mod.rs (init) · commands.rs (ince) · service.rs (anahtar, arama, indirme yönlendirmesi)
+                          # model · repo (SQL) · endpoint (adres + istek URL'leri, saf) · torznab (caps/arama XML'i, saf)
 ```
 - **Bağımlılık yönü:** `modules/* → core`. `core` hiçbir modülü bilmez; bir modül **asla** kardeş modülü import etmez.
 - **Modüller arası iletişim yalnızca `DomainEvent` ile** (ör. `GameLaunched`, `GameExited`, `SaveSynced`). Örnek: `library` oyun kapanınca `GameExited` yayınlar; `cloud_save` buna abone olup yedeği tetikler — iki modül birbirinden habersizdir.
@@ -144,11 +147,23 @@ src-tauri/src/
 - **Yollar (`paths`):** hedef mutlak, var olan klasör olmalı; `%SystemRoot%`/`%windir%`, Program Files (x86/W6432 dahil), `ProgramData` ağaçları ve sistem sürücüsünün kökü reddedilir (bileşen bazlı, büyük/küçük harf duyarsız; `..` yok). Denetim iki kez yapılır: yazıldığı gibi ve `canonicalize` sonrası (`\\?\`, sondaki nokta, 8.3 kısa ad, junction çözülür) — başka yazımla sistem klasörüne geçilemez; çözülmüş yol kullanılır. `torrent_add` önce önizleme onayını tüketir, sonra hedefi denetler (geçersiz kimlik klasör oluşturmaz). Varsayılan (`download_dir` NULL) `İndirilenler\Vanta Deck`'tir: önce üst `İndirilenler` denetlenir, sonra klasör oluşturulur. Torrentteki her yol parçası denetlenir (boş, `.`/`..`, `/ \ : * ? " < > |`, kontrol karakteri, sonda nokta/boşluk, `CON`/`NUL`/`COM1`… uzantılı da) — biri bile kötüyse torrent tümüyle reddedilir; sembolik bağlantı içeren torrent de. Her indirme hedefte torrent adıyla (Windows'a uygun, ≤120 karakter, çakışırsa " (2)"…) **yeni** bir klasöre iner (`overwrite` yalnızca bu taze klasörde). Kaldırma + "dosyaları da sil": librqbit dosyaları siler, sonra kalan boş klasörler aşağıdan yukarı ve yalnızca boşsa silinir (`remove_dir_all` yok, bağlantılar izlenmez). İndirilen dosya asla açılmaz/çalıştırılmaz; `torrent_open_folder` klasörü oturumdaki kimlikten bulur.
 - **İlerleme ve seed:** oturum açıkken ~1 sn'de `vanta://torrent-progress` (`TorrentRow[]`: durum, bayt, ↓/↑ hız, kalan süre, hata; liste boşken bir kez). `torrent_settings.seed_on_complete` kapalıysa (varsayılan) tamamlanan torrent bu çalıştırmada **bir kez** duraklatılır; kullanıcı elle sürdürürse dokunulmaz. `pause_all`/`resume_all` IPC'ye açık değildir (Faz 2.1 otomasyonu için).
 - **Kapanış:** `lib.rs` `RunEvent::Exit`'te `torrent::shutdown` (en çok 5 sn; ölçülen ~1 sn) — torrentleri duraklatır, devam verisini yazar; sonraki açılışta indirme kaldığı yerden sürer.
-- **Olay sözleşmesi:** `DomainEvent::DownloadRequested { source: DownloadSource::{Magnet, TorrentUrl}, title }` (3.7 `TorrentFile` ekler). `DownloadSource`'un `Debug`/`Serialize`'ı yalnızca türü yazar (adreste özel tracker passkey'i olabilir). `feeds` yayınlar, `torrent` abone olup önizlemeyi başlatır; iki modül birbirini import etmez. Ortak magnet kuralları `core::magnet`'te.
+- **Olay sözleşmesi:** `DomainEvent::DownloadRequested { source: DownloadSource::{Magnet, TorrentUrl, TorrentFile}, title }`. `TorrentFile(path)` (3.7) yalnızca `$APPDATA/torrent-inbox/` (`event_bus::TORRENT_INBOX_DIR`) içindeki `.torrent` dosyası olabilir: torrent modülü `canonicalize` sonrası üst klasörün tam olarak inbox olduğunu denetler, dosyayı okur ve (okusa da okuyamasa da) siler. `DownloadSource`'un `Debug`/`Serialize`'ı yalnızca türü yazar (adreste özel tracker passkey'i olabilir). `feeds` yayınlar, `torrent` abone olup önizlemeyi başlatır; iki modül birbirini import etmez. Ortak magnet kuralları `core::magnet`'te.
 - **Veri:** migration 8 — `torrent_settings` tek satır (`download_dir` NULL = varsayılan, `seed_on_complete` 0). İndirme listesi librqbit'in kendi `session.json`'ında.
 - **Log:** varsayılan filtre `librqbit_core` ve `librqbit_tracker_comms`'u kapatır, `librqbit`/`librqbit_dht`'yi `warn`'a indirir (görev logları eş IP'lerini ve tracker adreslerini yazar). Motor hata metinleri kullanıcıya/loga gitmez; sabit Türkçe `Remote` mesajları kullanılır.
 - **IPC (yalnızca `main`):** `torrent_inspect` (`{kind:"magnet", value}` | `{kind:"file", path}`), `torrent_cancel_inspect`, `torrent_add` (önizleme kimliği + isteğe bağlı hedef), `torrent_list`, `torrent_pause`, `torrent_resume`, `torrent_remove` (`deleteFiles`, ayrı onay kutusuyla), `torrent_open_folder`, `torrent_settings`, `set_torrent_settings`. Yeni JS plugin izni yok: `.torrent` ve klasör seçimi mevcut `dialog:allow-open`.
 - **Arayüz:** "İndirmeler" sayfası (Faz 1 grubunda; magnet alanı, `.torrent` seçimi, ilerleme çubuğu `scaleX`, `numeric` hız/kalan süre, duraklat/sürdür, klasörü aç, kaldır), MainShell'de lazy ve global onay diyaloğu (dosya listesi ≤500 + "ve N dosya daha", toplam boyut, hedef + "Değiştir"), Haberler kartında "Torrent'e gönder", Ayarlar'ın 6. sekmesi "İndirmeler" (klasör, varsayılana dön, seed anahtarı). Durum `app/torrents.ts` (zustand, `ensureTorrents`).
+
+### 3.5.4 İndeksleyici Araması (`modules/indexer`, Adım 3.7)
+- **Kapsam:** kullanıcının **kendi** Torznab uç noktası (Prowlarr'ın indeksleyici başına `http://host:9696/<id>/` adresi, Jackett'in `…/results/torznab/` adresi). Hazır indeksleyici listesi, varsayılan adres, siteye özel ayar/ayrıştırıcı yok; kazıma yok; testler sentetik XML ile. Bir sonuç yalnızca kullanıcı "Önizle"ye basınca `DownloadRequested` ile torrent onay diyaloğuna gider; hiçbir şey kendiliğinden başlamaz.
+- **Adres (`endpoint`):** `http(s)`, kullanıcı bilgisi yok; sorgu (yapıştırılan `apikey` dahil) ve fragment atılır, sonu `/api` değilse eklenir. İstekler `t=caps` ve `t=search&q=…&limit=100[&cat=…]&apikey=…`.
+- **Ağ — bilinçli `core::net` istisnası:** indeksleyiciler çoğunlukla yerel ağda ve `http`, genel getirici ise yalnızca https + genel IP kabul eder. `core::net::Origin` + `origin_client` + `fetch_origin` tek bir kullanıcı origin'ine (şema + host + port) sabitlenir: istek URL'si o origin dışına çıkamaz; `https` her hosta, düz `http` **yalnızca** loopback / RFC1918 / link-local / ULA adrese (IP yazımı ve DNS cevapları süzülür; genel bir adrese açık metin anahtar gitmez); yönlendirme **izlenmez** (3xx `Location` çağırana döner); proxy yok; bağlantı 8 sn, caps 15 sn, arama 45 sn, indirme 30 sn; yanıt ≤5 MB, `.torrent` ≤10 MB. Hata mesajları adres/anahtar içermez.
+- **Ayrıştırma (`torznab`, `quick-xml`):** caps → sunucu adı + üst kategoriler; arama RSS'i → başlık (≤300), boyut, seed/peer, tarih (RFC 2822), kategori, indeksleyici adı (`prowlarrindexer`/`jackettindexer`), magnet (`magneturl` → `magnet:` link/enclosure → `infohash`; `core::magnet::parse` ile doğrulanır) ve `http(s)` indirme bağlantısı. İkisi de yoksa sonuç atılır; en çok 100 sonuç. `<error code="100">` → "API anahtarını reddetti"; Torznab olmayan yanıt → anlaşılır `Remote`. Harici entity açılmaz.
+- **Sırlar ve gizlilik:** API anahtarı Credential Manager'da (`indexer-api-key`); frontend yalnızca "kayıtlı mı" bilgisini alır. Sonuçlar yalnızca Rust belleğinde (son arama, 30 dk); webview'a id + görünür alanlar (+ `kind`: `magnet` | `torrentFile`) gider, bağlantı/magnet asla. Log'a sorgu, adres ve anahtar yazılmaz (yalnızca sonuç sayıları).
+- **İndirme yönlendirmesi (`service::route`, saf + testli):** magnet varsa `Magnet`; bağlantı indeksleyicinin origin'indeyse `fetch_origin` ile Rust çeker — gövde (`d` ile başlayan bencode) `$APPDATA/torrent-inbox/<zaman>-<sıra>.torrent`'e yazılır → `TorrentFile`; `3xx Location: magnet:` (Prowlarr magnet-only indeksleyicilerde böyle yapar) → `Magnet`; `3xx` genel `https` → `TorrentUrl`. Başka origin'deki `https` bağlantı doğrudan `TorrentUrl` olur (torrent modülü `core::net` ile genel https olarak çeker; anahtar gönderilmez). Diğer her şey reddedilir. `init` önceki çalıştırmadan kalan inbox dosyalarını siler.
+- **Gizleme:** Haberler'in "Gizlenecek başlıklar" kuralları (`feed_settings.blocked_json`) **salt okunur** okunur ve aynı kelime sınırlı eşleşmeyle (`normalize_title` + `has_words`, ≥3 karakter) uygulanır; sonuç `hidden: true` ile döner, sayfa "N sonuç gizlendi · Göster" sunar (cloud_save/feeds'teki tablo okuma istisnası gibi; Rust import'u yok).
+- **Veri:** migration 9 — `indexer_settings` tek satır (`base_url` NULL = kurulmadı, `categories` virgüllü varsayılan kategori kimlikleri, ≤20).
+- **IPC (yalnızca `main`):** `indexer_settings`, `set_indexer_settings`, `indexer_key_status`, `set_indexer_key`, `delete_indexer_key`, `indexer_test` (caps), `indexer_search` (sorgu ≤200 karakter + isteğe bağlı tek kategori), `download_indexer_result` (id).
+- **Arayüz (`features/indexer`, kendi zustand store'u):** Ayarlar > İndirmeler'de ikinci panel "Torznab indeksleyici" (adres, şifre alanında anahtar — SteamGridDB kalıbı, "Bağlantıyı dene", testten gelen kategorilerden varsayılan seçim); İndirmeler sayfasında "İndeksleyicide ara" paneli (sorgu + kategori, sonuç satırı: tür simgesi, başlık, indeksleyici, kategori, `numeric` boyut/seed/peer/tarih, "Önizle"). Kurulmamışsa yalnızca ayarlara götüren tek satır.
 
 ### 3.6 Frontend Modülerliği
 ```
@@ -180,6 +195,7 @@ src/
     ├── cloud-save/       # CloudSavePage, GameCloudSection, CloudSettingsSection, RestoreDialog, cloudCommands; index.ts = dış giriş
     ├── feeds/            # FeedsPage, FeedsSettingsSection, feedsCommands
     ├── torrent/          # DownloadsPage, ConfirmDialog (global, lazy), DownloadsSettingsSection; index.ts = dış giriş
+    ├── indexer/          # IndexerSearchPanel (İndirmeler sayfası), IndexerSettingsSection, store; index.ts = dış giriş
     ├── overview/ settings/
     └── planned/          # Faz 2/3 modülleri için ortak önizleme sayfası
 ```
@@ -236,6 +252,7 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 - CSP `img-src`'teki Steam/YouTube görsel host'ları yalnızca yama notu görselleri içindir; `script-src` / `connect-src` değişmedi. `frame-src` yalnızca `https://www.youtube-nocookie.com` (video penceresi); uzak sayfaya IPC izni verilmez.
 - **Asset protokolü** yalnızca `$APPDATA/covers/**` kapsamındadır; webview başka hiçbir yerel dosyayı okuyamaz.
 - **SteamGridDB API anahtarı** Credential Manager'da (`dev.vantadeck.app` / `steamgriddb-api-key`); kaydetmeden önce SteamGridDB'ye karşı doğrulanır. Frontend yalnızca "kayıtlı mı" bilgisini alır.
+- **İndeksleyici API anahtarı** Credential Manager'da (`indexer-api-key`); yalnızca kullanıcının yapılandırdığı tek origin'e gider (`http` ise yalnızca yerel ağ adresine). Anahtarı taşıyan indirme bağlantıları Rust belleğinden çıkmaz; indirilen `.torrent` yalnızca `$APPDATA/torrent-inbox/` üzerinden el değiştirir ve okunur okunmaz silinir (§3.5.4).
 - Kullanıcının seçtiği yollar (klasör, exe, görsel) Rust'ta yeniden doğrulanır: mutlak yol, var olan dosya, `.exe` uzantısı; görseller çözülerek doğrulanır ve boyut sınırlıdır.
 
 ## 6. Karar Kaydı
@@ -285,3 +302,7 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-14 | Her torrent kendi yeni klasörüne; ekleme önizlenen `torrent_bytes` ile | Var olan dosyaların üzerine yazılmaz, kaldırırken temizlik o klasörle sınırlı; onaylanan ile indirilen aynı torrent |
 | 2026-12-14 | Seed varsayılan kapalı, tamamlanınca bir kez duraklatma | Kullanıcının bilmeden yükleme yapmaması; elle sürdürme kullanıcının açık kararı sayılır |
 | 2026-12-14 | Magnet kuralları `core::magnet`'e taşındı | `feeds` ve `torrent` aynı doğrulamayı kardeş import'u olmadan paylaşır |
+| 2026-12-14 | `core::net` tek-origin istemcisi (`origin_client`/`fetch_origin`) — genel getiricinin https + genel IP kuralına bilinçli istisna | Kullanıcının kendi indeksleyicisi çoğunlukla yerel ağda ve `http`; istisna tek bir kullanıcı origin'iyle sınırlı, `http` yalnızca yerel adreslere (DNS dahil), yönlendirme izlenmez — SSRF yüzeyi kullanıcının bilerek yazdığı tek adres |
+| 2026-12-14 | İndeksleyici `.torrent`'i torrent modülüne `DownloadSource::TorrentFile` + `$APPDATA/torrent-inbox/` ile verir | Bağlantı API anahtarı taşır: adresi olaya koymak yerine Rust indirir; torrent modülü yalnızca inbox'taki dosyayı okur ve siler, kardeş import'u yok |
+| 2026-12-14 | `indexer` `feed_settings.blocked_json`'ı salt okur | Kullanıcının "gizlenecek başlıklar"ı her yerde aynı çalışır; ikinci bir ayar yerine feeds/cloud_save'deki tablo okuma istisnasıyla aynı |
+| 2026-12-14 | Torznab ayrıştırması için doğrudan `quick-xml` 0.42 + `chrono` (alloc) | İkisi de `feed-rs` üzerinden zaten ağaçta; yeni kod derlenmez. Okuyucu metni kırpmaz (entity çevresindeki boşlukları yerdi) |

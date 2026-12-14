@@ -9,6 +9,11 @@
 //! - [`parse_https_url`] — the address check, usable before any request
 //!   (rejects IP literals that are not public).
 //!
+//! - [`Origin`] + [`origin_client`] + [`fetch_origin`] — the one exception:
+//!   a service the user runs themselves (a Torznab indexer, usually on this
+//!   computer or the LAN). Only that one origin is reached, redirects are
+//!   never followed, and plain `http` is allowed only to local addresses.
+//!
 //! The system proxy is ignored: a proxy resolves names itself, which would
 //! bypass the address check.
 
@@ -62,6 +67,21 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         || (first == 0x64 && ip.segments()[1] == 0xff9b) // NAT64 can reach IPv4 internals
         || first == 0x100 && ip.segments()[..4] == [0x100, 0, 0, 0] // discard-only 100::/64
         || first == 0x2001 && ip.segments()[1] == 0x0db8) // documentation
+}
+
+/// This computer or its local network: loopback, private (RFC 1918),
+/// link-local or unique-local.
+pub fn is_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_local_ip(IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+            }
+        },
+    }
 }
 
 /// The IPv4 address an IPv6 one carries (mapped `::ffff:a.b.c.d`, compatible
@@ -191,6 +211,12 @@ pub async fn fetch(client: &reqwest::Client, url: &str, max_bytes: usize, valida
     if !response.status().is_success() {
         return Err(AppError::Remote(format!("Sunucu {} yanıtı verdi", response.status().as_u16())));
     }
+    let body = read_body(&mut response, max_bytes).await?;
+    Ok(Fetched { body: Some(body), etag, last_modified })
+}
+
+/// The body in chunks, refused past `max_bytes`.
+async fn read_body(response: &mut reqwest::Response, max_bytes: usize) -> AppResult<Vec<u8>> {
     if response.content_length().is_some_and(|len| len > max_bytes as u64) {
         return Err(too_big(max_bytes));
     }
@@ -201,7 +227,116 @@ pub async fn fetch(client: &reqwest::Client, url: &str, max_bytes: usize, valida
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(Fetched { body: Some(body), etag, last_modified })
+    Ok(body)
+}
+
+// ── The user's own service ──────────────────────────────────────────────
+
+/// One `scheme://host:port` the user configured for a service of their own.
+/// `https` may point anywhere; plain `http` only to this computer or the
+/// local network, so a key never crosses the internet in clear text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    https: bool,
+    host: String,
+    port: u16,
+}
+
+impl Origin {
+    pub fn of(url: &Url) -> AppResult<Self> {
+        let https = match url.scheme() {
+            "https" => true,
+            "http" => false,
+            _ => return Err(AppError::InvalidInput("Adres http:// ya da https:// ile başlamalı".into())),
+        };
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(AppError::InvalidInput("Adres kullanıcı bilgisi içeremez".into()));
+        }
+        let Some(host) = url.host_str() else {
+            return Err(AppError::InvalidInput("Adreste sunucu adı yok".into()));
+        };
+        let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+        if !https && host.parse::<IpAddr>().is_ok_and(|ip| !is_local_ip(ip)) {
+            return Err(not_local());
+        }
+        let port = url.port_or_known_default().ok_or_else(|| AppError::InvalidInput("Adreste port yok".into()))?;
+        Ok(Self { https, host, port })
+    }
+
+    /// `url` points at this origin (same scheme, host and port).
+    pub fn contains(&self, url: &Url) -> bool {
+        Self::of(url).is_ok_and(|other| other == *self)
+    }
+}
+
+fn not_local() -> AppError {
+    AppError::InvalidInput(
+        "http:// yalnızca bu bilgisayardaki ya da yerel ağdaki bir adres için kullanılabilir; internetteki bir sunucu için https:// kullanın"
+            .into(),
+    )
+}
+
+/// DNS for a plain-`http` origin: only local addresses are kept.
+struct LocalOnly;
+
+impl Resolve for LocalOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let local: Vec<SocketAddr> = found.filter(|a| is_local_ip(a.ip())).collect();
+            if local.is_empty() {
+                return Err(Box::<dyn std::error::Error + Send + Sync>::from("no local address"));
+            }
+            Ok(Box::new(local.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// A client for one origin: never follows a redirect (the caller sees it).
+pub fn origin_client(origin: &Origin, user_agent: &str, timeout: Duration) -> AppResult<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(user_agent)
+        .https_only(origin.https)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(timeout);
+    if !origin.https {
+        builder = builder.dns_resolver(Arc::new(LocalOnly));
+    }
+    Ok(builder.build()?)
+}
+
+/// What the user's service answered.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OriginAnswer {
+    Body(Vec<u8>),
+    /// A redirect, not followed: the raw `Location` (it may be a `magnet:`).
+    Redirect(String),
+}
+
+/// GET `url`, which must be on `origin`. The address (it may carry a key)
+/// never appears in an error.
+pub async fn fetch_origin(client: &reqwest::Client, origin: &Origin, url: Url, max_bytes: usize) -> AppResult<OriginAnswer> {
+    if !origin.contains(&url) {
+        return Err(AppError::InvalidInput("Adres yapılandırılan sunucunun dışına çıkıyor".into()));
+    }
+    let mut response = client.get(url).send().await.map_err(network_error)?;
+    let status = response.status();
+    if status.is_redirection() {
+        let location = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok());
+        return location
+            .map(|l| OriginAnswer::Redirect(l.to_owned()))
+            .ok_or_else(|| AppError::Remote("Sunucu adressiz bir yönlendirme yaptı".into()));
+    }
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        return Err(AppError::Remote("Sunucu API anahtarını reddetti".into()));
+    }
+    if !status.is_success() {
+        return Err(AppError::Remote(format!("Sunucu {} yanıtı verdi", status.as_u16())));
+    }
+    Ok(OriginAnswer::Body(read_body(&mut response, max_bytes).await?))
 }
 
 /// A short message without the address: the underlying error would print the
@@ -229,6 +364,32 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+    }
+
+    #[test]
+    fn plain_http_reaches_only_this_computer_or_the_lan() -> AppResult<()> {
+        let url = |s: &str| Url::parse(s).map_err(|e| AppError::InvalidInput(e.to_string()));
+        for local in ["http://localhost:9696/1/api", "http://127.0.0.1:9117/x", "http://192.168.1.20/api", "http://[::1]:9696/", "http://nas.local:9696/"] {
+            assert!(Origin::of(&url(local)?).is_ok(), "{local}");
+        }
+        for remote in ["http://8.8.8.8/api", "http://[2606:4700::1]/", "ftp://127.0.0.1/", "http://user:pw@127.0.0.1/"] {
+            assert!(Origin::of(&url(remote)?).is_err(), "{remote}");
+        }
+        assert!(Origin::of(&url("https://indexer.example.com/api")?).is_ok(), "https may go anywhere");
+        Ok(())
+    }
+
+    #[test]
+    fn an_origin_contains_only_its_own_scheme_host_and_port() -> AppResult<()> {
+        let url = |s: &str| Url::parse(s).map_err(|e| AppError::InvalidInput(e.to_string()));
+        let origin = Origin::of(&url("http://LocalHost:9696/1/api")?)?;
+        assert!(origin.contains(&url("http://localhost:9696/1/download?id=5")?));
+        for other in ["http://localhost:9117/api", "https://localhost:9696/api", "http://127.0.0.1:9696/api", "http://evil.test:9696/"] {
+            assert!(!origin.contains(&url(other)?), "{other}");
+        }
+        let https = Origin::of(&url("https://idx.example.com/api")?)?;
+        assert!(https.contains(&url("https://idx.example.com:443/dl")?), "the default port is the same port");
+        Ok(())
     }
 
     #[test]

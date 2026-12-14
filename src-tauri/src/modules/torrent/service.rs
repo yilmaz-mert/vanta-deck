@@ -6,7 +6,7 @@
 //! opened or run; only their folder can be shown.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -62,6 +62,8 @@ enum Source {
     Magnet(String),
     TorrentUrl(String),
     File(PathBuf),
+    /// A file another module left in the inbox: deleted once read.
+    Inbox(PathBuf),
 }
 
 /// Cheap `Clone` handle; all clones share state.
@@ -75,6 +77,8 @@ struct Inner {
     db: Db,
     http: reqwest::Client,
     session_dir: PathBuf,
+    /// `$APPDATA/torrent-inbox`: the only place `DownloadSource::TorrentFile` may point.
+    inbox_dir: PathBuf,
     forbidden: Forbidden,
     /// Started on first use (or at launch when there are downloads to resume).
     session: OnceCell<Arc<Session>>,
@@ -98,7 +102,7 @@ fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
 }
 
 impl Torrents {
-    pub fn new(app: AppHandle, db: Db, session_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, session_dir: PathBuf, inbox_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
         Ok(Self {
@@ -107,6 +111,7 @@ impl Torrents {
                 db,
                 http,
                 session_dir,
+                inbox_dir,
                 forbidden: Forbidden::of_this_system(),
                 session: OnceCell::new(),
                 inspections: Mutex::new(Inspections::default()),
@@ -242,6 +247,13 @@ impl Torrents {
                 AddTorrent::from_bytes(fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?)
             }
             Source::File(path) => AddTorrent::from_bytes(read_torrent_file(path).await?),
+            Source::Inbox(path) => {
+                let read = read_torrent_file(path.clone()).await;
+                if let Err(err) = tokio::fs::remove_file(&path).await {
+                    tracing::warn!(error = %err, "could not delete a read inbox file");
+                }
+                AddTorrent::from_bytes(read?)
+            }
         };
         let session = self.session().await?;
         let options = AddTorrentOptions { list_only: true, ..AddTorrentOptions::default() };
@@ -527,6 +539,7 @@ impl Torrents {
         let source = match source {
             DownloadSource::Magnet(link) => magnet::parse(&link).map(Source::Magnet),
             DownloadSource::TorrentUrl(url) => net::parse_https_url(&url).map(|u| Source::TorrentUrl(u.to_string())),
+            DownloadSource::TorrentFile(path) => inbox_file(&self.inner.inbox_dir, &path).map(Source::Inbox),
         };
         if let Err(err) = source.and_then(|source| self.begin(source, title.clone())) {
             // No preview id exists yet; `0` is never issued and only shows the error.
@@ -559,6 +572,19 @@ fn torrent_file_path(raw: &str) -> AppResult<PathBuf> {
         return Err(AppError::InvalidInput("Bir .torrent dosyası seçin".into()));
     }
     Ok(path)
+}
+
+/// `path` names a `.torrent` directly inside `inbox` (after resolving links
+/// and `..`); anything else is refused and left alone.
+fn inbox_file(inbox: &Path, path: &Path) -> AppResult<PathBuf> {
+    let refused = || AppError::InvalidInput("İndirme dosyası beklenen klasörde değil".into());
+    let inbox = std::fs::canonicalize(inbox).map_err(|_| refused())?;
+    let file = std::fs::canonicalize(path).map_err(|_| refused())?;
+    let is_torrent = file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"));
+    if file.parent() != Some(inbox.as_path()) || !is_torrent || !file.is_file() {
+        return Err(refused());
+    }
+    Ok(file)
 }
 
 async fn read_torrent_file(path: PathBuf) -> AppResult<Vec<u8>> {
@@ -671,6 +697,31 @@ mod tests {
         assert!(!has_saved_downloads(br#"{"torrents":{}}"#));
         assert!(!has_saved_downloads(b"not json"));
         assert!(!has_saved_downloads(b""));
+    }
+
+    #[test]
+    fn only_torrent_files_directly_in_the_inbox_are_accepted() -> AppResult<()> {
+        let base = std::env::temp_dir().join(format!("vd-inbox-{}", std::process::id()));
+        let inbox = base.join("torrent-inbox");
+        std::fs::create_dir_all(inbox.join("nested"))?;
+        for (name, body) in [("ok.torrent", "d4:infod"), ("nested/deep.torrent", "d"), ("note.txt", "x")] {
+            std::fs::write(inbox.join(name), body)?;
+        }
+        std::fs::write(base.join("outside.torrent"), "d")?;
+
+        assert!(inbox_file(&inbox, &inbox.join("ok.torrent")).is_ok());
+        for refused in [
+            base.join("outside.torrent"),
+            inbox.join("..").join("outside.torrent"),
+            inbox.join("nested").join("deep.torrent"),
+            inbox.join("note.txt"),
+            inbox.join("missing.torrent"),
+        ] {
+            assert!(inbox_file(&inbox, &refused).is_err(), "{}", refused.display());
+        }
+        assert!(base.join("outside.torrent").exists(), "a refused file is not touched");
+        std::fs::remove_dir_all(base)?;
+        Ok(())
     }
 
     #[test]

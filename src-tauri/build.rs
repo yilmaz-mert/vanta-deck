@@ -82,6 +82,14 @@ const COMMANDS: &[&str] = &[
     "torrent_open_folder",
     "torrent_settings",
     "set_torrent_settings",
+    "indexer_settings",
+    "set_indexer_settings",
+    "indexer_key_status",
+    "set_indexer_key",
+    "delete_indexer_key",
+    "indexer_test",
+    "indexer_search",
+    "download_indexer_result",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -29,11 +29,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::core::db::Db;
 use crate::core::error::AppResult;
-use crate::core::event_bus::EventBus;
+use crate::core::event_bus::{EventBus, TORRENT_INBOX_DIR};
 use service::{SESSION_DIR, Torrents};
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
-    let torrents = Torrents::new(app.clone(), db, data_dir.join(SESSION_DIR))?;
+    let torrents = Torrents::new(app.clone(), db, data_dir.join(SESSION_DIR), data_dir.join(TORRENT_INBOX_DIR))?;
     torrents.spawn_request_listener(&bus);
     torrents.resume_saved_session();
     app.manage(torrents);

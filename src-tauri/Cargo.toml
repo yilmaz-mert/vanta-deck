@@ -50,6 +50,10 @@ dirs = "7"                                                     # Windows known f
 feed-rs = "3.1.0"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
+# Step 3.7 — Torznab search (both already in the tree through feed-rs: no new code to build)
+quick-xml = "0.42"                                             # Torznab caps / search answers
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }  # RFC 2822 result dates
+
 [lints.rust]
 unsafe_code = "forbid"
 

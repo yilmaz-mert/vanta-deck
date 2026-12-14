@@ -15,6 +15,7 @@ use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, appearance, shell, tray};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::feeds::{self, commands as feeds_cmd};
+use crate::modules::indexer::{self, commands as indexer_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
 
@@ -40,6 +41,7 @@ pub fn run() {
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 feeds::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                indexer::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
@@ -131,6 +133,14 @@ pub fn run() {
             torrent_cmd::torrent_open_folder,
             torrent_cmd::torrent_settings,
             torrent_cmd::set_torrent_settings,
+            indexer_cmd::indexer_settings,
+            indexer_cmd::set_indexer_settings,
+            indexer_cmd::indexer_key_status,
+            indexer_cmd::set_indexer_key,
+            indexer_cmd::delete_indexer_key,
+            indexer_cmd::indexer_test,
+            indexer_cmd::indexer_search,
+            indexer_cmd::download_indexer_result,
         ])
         .build(tauri::generate_context!());
 

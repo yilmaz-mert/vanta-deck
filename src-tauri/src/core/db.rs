@@ -182,6 +182,14 @@ const MIGRATIONS: &[&str] = &[
         seed_on_complete INTEGER NOT NULL DEFAULT 0
     );
     INSERT INTO torrent_settings (id) VALUES (1);",
+    // 9: the user's own Torznab indexer. NULL base_url = not set up; the API
+    // key lives in Credential Manager, never here. `categories` = "2000,5000".
+    "CREATE TABLE indexer_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        base_url TEXT,
+        categories TEXT NOT NULL DEFAULT ''
+    );
+    INSERT INTO indexer_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]
@@ -319,6 +327,25 @@ mod tests {
             let interval: i64 = c.query_row("SELECT interval_mins FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
             let feeds: i64 = c.query_row("SELECT count(*) FROM feeds", [], |r| r.get(0))?;
             assert_eq!((games, interval, feeds), (1, 30, 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_9_adds_indexer_settings_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..8] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 8)?;
+        conn.execute("UPDATE torrent_settings SET download_dir = 'D:\\T', seed_on_complete = 1", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let kept: (String, i64) = c.query_row("SELECT download_dir, seed_on_complete FROM torrent_settings", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(kept, ("D:\\T".to_owned(), 1));
+            let (url, cats): (Option<String>, String) =
+                c.query_row("SELECT base_url, categories FROM indexer_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!((url, cats.as_str()), (None, ""), "not set up yet");
             Ok(())
         })
     }

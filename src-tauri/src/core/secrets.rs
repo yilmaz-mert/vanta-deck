@@ -31,12 +31,15 @@ pub enum SecretKey {
     /// JSON `{ token, expiresAt }` — short-lived, cached so a restart does not
     /// need a refresh round-trip.
     GoogleAccessToken,
+    /// The user's own Torznab indexer (Prowlarr / Jackett) API key (Step 3.7).
+    IndexerApiKey,
 }
 
 impl SecretKey {
     fn account(self) -> &'static str {
         match self {
             Self::SteamGridDbApiKey => "steamgriddb-api-key",
+            Self::IndexerApiKey => "indexer-api-key",
             Self::GoogleClientId => "google-oauth-client-id",
             Self::GoogleClientSecret => "google-oauth-client-secret",
             Self::GoogleRefreshToken => "google-oauth-refresh-token",
