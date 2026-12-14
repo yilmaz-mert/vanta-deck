@@ -29,6 +29,13 @@ pub async fn search_remote_feeds(feeds: State<'_, Feeds>, query: String, feed_id
     feeds.search_remote(query, feed_id).await
 }
 
+/// Page `page` (2 to 50) of a source's own listing, fetched live and never
+/// stored; cards carry negative ids like search results.
+#[tauri::command]
+pub async fn fetch_feed_page(feeds: State<'_, Feeds>, feed_id: Option<i64>, page: u32) -> AppResult<Vec<FeedItem>> {
+    feeds.fetch_page(feed_id, page).await
+}
+
 #[tauri::command]
 pub async fn remove_feed(feeds: State<'_, Feeds>, id: i64) -> AppResult<()> {
     feeds.remove(id).await

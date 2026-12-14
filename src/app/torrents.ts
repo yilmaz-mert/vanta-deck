@@ -5,7 +5,16 @@
  * Read with selectors.
  */
 import { create } from "zustand";
-import { errorMessage, events, ipc, type TorrentInspectSource, type TorrentInspectUpdate, type TorrentRow } from "@/lib/tauri";
+import {
+  errorMessage,
+  events,
+  ipc,
+  type TorrentInspectSource,
+  type TorrentInspectUpdate,
+  type TorrentRow,
+  type TorrentSettings,
+  type TorrentSettingsInput,
+} from "@/lib/tauri";
 import { formatBytes } from "./library";
 import { notify } from "./notices";
 
@@ -15,9 +24,46 @@ interface TorrentsState {
   /** The preview on screen; `null` = no dialog. */
   confirm: TorrentInspectUpdate | null;
   adding: boolean;
+  /** Folder, seeding and speed limits; `null` until loaded. */
+  settings: TorrentSettings | null;
 }
 
-export const useTorrents = create<TorrentsState>()(() => ({ rows: null, confirm: null, adding: false }));
+export const useTorrents = create<TorrentsState>()(() => ({ rows: null, confirm: null, adding: false, settings: null }));
+
+/** Loads the settings once per call site that needs them; failures are reported. */
+export function loadTorrentSettings(): void {
+  if (useTorrents.getState().settings) return;
+  ipc.torrents
+    .settings()
+    .then((settings) => useTorrents.setState((s) => ({ settings: s.settings ?? settings })))
+    .catch((e: unknown) => notify({ tone: "error", title: "İndirme ayarları okunamadı", message: errorMessage(e) }));
+}
+
+/** Saves the given fields on top of the current settings; `false` (and a notice) on failure. */
+export async function updateTorrentSettings(patch: Partial<TorrentSettingsInput>): Promise<boolean> {
+  const current = useTorrents.getState().settings;
+  if (!current) return false;
+  try {
+    const settings = await ipc.torrents.setSettings({
+      downloadDir: current.isDefault ? null : current.downloadDir,
+      seedOnComplete: current.seedOnComplete,
+      downloadLimitKbps: current.downloadLimitKbps,
+      uploadLimitKbps: current.uploadLimitKbps,
+      ...patch,
+    });
+    useTorrents.setState({ settings });
+    return true;
+  } catch (e) {
+    notify({ tone: "error", title: "Ayar kaydedilemedi", message: errorMessage(e) });
+    return false;
+  }
+}
+
+/** `Sınırsız`, `512 KB/sn` or `5 MB/sn`. */
+export function formatLimit(kbps: number | null): string {
+  if (kbps === null || kbps === 0) return "Sınırsız";
+  return kbps % 1024 === 0 ? `${kbps / 1024} MB/sn` : `${kbps} KB/sn`;
+}
 
 /** Cancels a preview Rust still holds (id `0` only reports an error; a failed one is gone). */
 function cancelHeld(update: TorrentInspectUpdate | null): void {
@@ -33,6 +79,36 @@ function showUpdate(update: TorrentInspectUpdate): void {
   useTorrents.setState({ confirm: update, adding: false });
 }
 
+/** Still on its way: nothing left to fetch means it is done. */
+function isDownloading(row: TorrentRow): boolean {
+  return row.status === "downloading" || (row.status === "checking" && row.progressBytes < row.totalBytes);
+}
+
+/**
+ * Says so once when a download that was running is now complete. Rows already
+ * complete when the app started (`before` is `null` or lacks them) stay quiet.
+ */
+function announceFinished(before: TorrentRow[] | null, after: TorrentRow[]): void {
+  if (!before) return;
+  const running = new Map(before.filter(isDownloading).map((r) => [r.id, r]));
+  for (const row of after) {
+    if (!running.has(row.id) || row.status === "error" || row.totalBytes === 0) continue;
+    if (row.progressBytes >= row.totalBytes) notify({ tone: "success", title: `İndirme tamamlandı: ${row.name}` });
+  }
+}
+
+/** Number of downloads in progress and their combined speed (bytes/s). */
+export function summarize(rows: TorrentRow[] | null): { active: number; speed: number } {
+  let active = 0;
+  let speed = 0;
+  for (const row of rows ?? []) {
+    if (row.status !== "downloading") continue;
+    active += 1;
+    speed += row.downloadSpeed;
+  }
+  return { active, speed };
+}
+
 let initialized = false;
 
 /** Idempotent: loads the list and follows the Rust events. */
@@ -43,7 +119,10 @@ export function ensureTorrents(): void {
     .list()
     .then((rows) => useTorrents.setState((s) => ({ rows: s.rows ?? rows })))
     .catch(() => useTorrents.setState((s) => ({ rows: s.rows ?? [] })));
-  void events.onTorrentProgress((rows) => useTorrents.setState({ rows }));
+  void events.onTorrentProgress((rows) => {
+    announceFinished(useTorrents.getState().rows, rows);
+    useTorrents.setState({ rows });
+  });
   void events.onTorrentConfirm(showUpdate);
 }
 
@@ -64,13 +143,13 @@ export function closeConfirm(): void {
   useTorrents.setState({ confirm: null, adding: false });
 }
 
-/** Starts the confirmed download; `destination` null = the settings' folder. */
-export async function confirmDownload(destination: string | null): Promise<void> {
+/** Starts the confirmed download; `destination` null = the settings' folder, `selectedFiles` null = every file. */
+export async function confirmDownload(destination: string | null, selectedFiles: number[] | null = null): Promise<void> {
   const current = useTorrents.getState().confirm;
   if (!current || current.state !== "ready" || useTorrents.getState().adding) return;
   useTorrents.setState({ adding: true });
   try {
-    await ipc.torrents.add(current.id, destination);
+    await ipc.torrents.add(current.id, destination, selectedFiles);
     useTorrents.setState({ confirm: null, adding: false });
     notify({ tone: "success", title: "İndirme başladı", message: current.preview.name });
   } catch (e) {

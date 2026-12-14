@@ -23,6 +23,8 @@ const MIN_PICTURE_SIDE: u32 = 33;
 /// Address fragments of tracking pixels, emoji and avatars.
 const NOT_A_COVER: [&str; 10] =
     ["/pixel.", "pixel.gif", "/spacer.", "/emoji/", "gravatar.com", "feedburner", "/avatar.", "/avatars/", "blank.gif", "/1x1."];
+/// Cover addresses kept per item: the first that downloads wins.
+pub const MAX_IMAGE_CANDIDATES: usize = 3;
 const PICTURE_EXTENSIONS: [&str; 5] = [".jpg", ".jpeg", ".png", ".webp", ".gif"];
 const TORRENT_MIME: &str = "application/x-bittorrent";
 
@@ -32,7 +34,10 @@ pub struct ParsedItem {
     pub title: String,
     pub summary: String,
     pub url: Option<String>,
+    /// The first cover candidate (what a stored item keeps).
     pub image_url: Option<String>,
+    /// Up to [`MAX_IMAGE_CANDIDATES`] valid `https` covers, best first.
+    pub image_candidates: Vec<String>,
     pub published_at: Option<i64>,
     pub meta: Vec<MetaPair>,
     /// A validated, normalized `magnet:` link found in the item itself.
@@ -81,7 +86,8 @@ fn item(entry: &feed_rs::model::Entry) -> Option<ParsedItem> {
     }
     let guid = if entry.id.trim().is_empty() { url.clone()? } else { entry.id.clone() };
     let base = url.as_deref().and_then(|u| Url::parse(u).ok());
-    let image_url = image_of(entry, base.as_ref(), [summary_html, content_html]);
+    let image_candidates = image_candidates(entry, base.as_ref(), [summary_html, content_html]);
+    let image_url = image_candidates.first().cloned();
     let published_at = entry.published.as_ref().or(entry.updated.as_ref()).map(|t| t.timestamp().as_second());
     let (enclosure_url, enclosure_bytes) = torrent_enclosure(entry).unzip();
     let link_texts = entry.links.iter().map(|l| l.href.as_str());
@@ -93,6 +99,7 @@ fn item(entry: &feed_rs::model::Entry) -> Option<ParsedItem> {
         summary,
         url,
         image_url,
+        image_candidates,
         published_at,
         meta,
         magnet,
@@ -157,11 +164,11 @@ fn is_torrent(url: &str, mime: Option<&str>) -> bool {
         || url.split(['?', '#']).next().is_some_and(|path| path.to_ascii_lowercase().ends_with(".torrent"))
 }
 
-/// The cover: media thumbnail, then an image enclosure, then the first usable
-/// `<img>` of the item's own text. Relative addresses resolve against the
-/// item's link; `http` ones are upgraded; icons, emoji and tracking pixels are
-/// skipped.
-fn image_of(entry: &feed_rs::model::Entry, base: Option<&Url>, html: [Option<&str>; 2]) -> Option<String> {
+/// The covers, best first: media thumbnail, then an image enclosure, then the
+/// usable `<img>`s of the item's own text; at most [`MAX_IMAGE_CANDIDATES`]
+/// distinct ones. Relative addresses resolve against the item's link; `http`
+/// ones are upgraded; icons, emoji and tracking pixels are skipped.
+fn image_candidates(entry: &feed_rs::model::Entry, base: Option<&Url>, html: [Option<&str>; 2]) -> Vec<String> {
     let thumbnails = entry.media.iter().flat_map(|m| &m.thumbnails).map(|t| t.image.uri.trim());
     let media = entry
         .media
@@ -178,12 +185,19 @@ fn image_of(entry: &feed_rs::model::Entry, base: Option<&Url>, html: [Option<&st
         .filter(|l| l.media_type.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("image/")))
         .map(|l| l.href.as_str());
     let embedded = html.into_iter().flatten().flat_map(embedded_pictures);
-    thumbnails
-        .map(str::to_owned)
-        .chain(media.map(str::to_owned))
-        .chain(links.map(str::to_owned))
-        .chain(embedded)
-        .find_map(|address| usable_picture(&address, base))
+    let mut found: Vec<String> = Vec::new();
+    let all = thumbnails.map(str::to_owned).chain(media.map(str::to_owned)).chain(links.map(str::to_owned)).chain(embedded);
+    for address in all {
+        if found.len() == MAX_IMAGE_CANDIDATES {
+            break;
+        }
+        if let Some(url) = usable_picture(&address, base)
+            && !found.contains(&url)
+        {
+            found.push(url);
+        }
+    }
+    found
 }
 
 fn has_picture_extension(address: &str) -> bool {
@@ -245,6 +259,7 @@ mod tests {
             summary: String::new(),
             url: None,
             image_url: None,
+            image_candidates: Vec::new(),
             published_at: at,
             meta: Vec::new(),
             magnet: None,
@@ -409,6 +424,18 @@ mod tests {
         assert_eq!(relative.items[0].image_url.as_deref(), Some("https://n.test/img/cover.png"));
         let upgraded = parse(rss_with(r#"<img src="http://old.test/c.jpg">"#, "").as_bytes())?;
         assert_eq!(upgraded.items[0].image_url.as_deref(), Some("https://old.test/c.jpg"));
+        Ok(())
+    }
+
+    #[test]
+    fn up_to_three_distinct_https_covers_are_offered_best_first() -> AppResult<()> {
+        let html = r#"<img src="https://c.test/1.jpg"><img src="https://c.test/1.jpg"><img src="http://c.test/2.jpg"><img src="ftp://c.test/x.jpg"><img src="https://c.test/3.jpg"><img src="https://c.test/4.jpg">"#;
+        let feed = parse(rss_with(html, "").as_bytes())?;
+        let item = &feed.items[0];
+        assert_eq!(item.image_candidates, ["https://c.test/1.jpg", "https://c.test/2.jpg", "https://c.test/3.jpg"], "no duplicate, no ftp, at most three");
+        assert_eq!(item.image_url.as_deref(), Some("https://c.test/1.jpg"), "a stored item keeps the first");
+        let none = parse(rss_with("t", "").as_bytes())?;
+        assert!(none.items[0].image_candidates.is_empty());
         Ok(())
     }
 

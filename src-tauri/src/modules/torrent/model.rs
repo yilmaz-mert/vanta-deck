@@ -94,6 +94,10 @@ pub struct TorrentSettings {
     pub is_default: bool,
     /// Keep uploading once complete. Off by default.
     pub seed_on_complete: bool,
+    /// Download speed limit in KiB/s; `None` = unlimited.
+    pub download_limit_kbps: Option<u32>,
+    /// Upload speed limit in KiB/s; `None` = unlimited.
+    pub upload_limit_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -102,4 +106,13 @@ pub struct TorrentSettingsInput {
     /// `None` = back to the default folder.
     pub download_dir: Option<String>,
     pub seed_on_complete: bool,
+    /// KiB/s; `None` or `0` = unlimited; above [`MAX_LIMIT_KBPS`] is refused.
+    #[serde(default)]
+    pub download_limit_kbps: Option<u32>,
+    #[serde(default)]
+    pub upload_limit_kbps: Option<u32>,
 }
+
+/// Highest speed limit accepted (KiB/s, about 1 GB/s): beyond it a limit is
+/// meaningless and the byte rate would not fit the engine's 32-bit field.
+pub const MAX_LIMIT_KBPS: u32 = 1_000_000;

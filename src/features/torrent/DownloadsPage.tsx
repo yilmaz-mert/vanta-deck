@@ -1,11 +1,11 @@
-import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
-import { formatEta, formatSize, previewTorrent, useTorrents } from "@/app/torrents";
+import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, Select } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { dialogs, errorMessage, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
@@ -32,6 +32,7 @@ export function DownloadsPage() {
       />
 
       <AddPanel />
+      <Toolbar rows={rows} />
       {rows !== null && rows.length === 0 ? (
         <EmptyState
           className="mt-5"
@@ -55,6 +56,71 @@ export function DownloadsPage() {
       <RemoveDialog row={removing} onClose={() => setRemoving(null)} />
     </div>
   );
+}
+
+/** Quick download limit and the pause/resume-everything buttons. */
+function Toolbar({ rows }: { rows: TorrentRow[] | null }) {
+  const settings = useTorrents((s) => s.settings);
+  useEffect(() => loadTorrentSettings(), []);
+
+  const running = rows?.some((r) => r.status === "downloading" || r.status === "checking" || r.status === "seeding") ?? false;
+  const paused = rows?.some((r) => r.status === "paused") ?? false;
+  const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
+
+  const limit = settings?.downloadLimitKbps ?? null;
+  const presets = QUICK_LIMITS.includes(limit) ? QUICK_LIMITS : [...QUICK_LIMITS, limit].sort(byLimit);
+  const upload = settings?.uploadLimitKbps ?? null;
+
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex items-center gap-2">
+        <label htmlFor="torrent-quick-limit" className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <Gauge className="size-4" aria-hidden />
+          İndirme sınırı
+        </label>
+        <Select
+          id="torrent-quick-limit"
+          className="numeric h-8 w-[120px]"
+          value={String(limit ?? 0)}
+          disabled={!settings}
+          onChange={(e) => void updateTorrentSettings({ downloadLimitKbps: Number(e.target.value) || null })}
+        >
+          {presets.map((p) => (
+            <option key={p ?? 0} value={p ?? 0}>
+              {formatLimit(p)}
+            </option>
+          ))}
+        </Select>
+        {upload !== null ? (
+          <span className="numeric text-[12px] text-faint" title="Gönderme sınırı, Ayarlar > İndirmeler'den değişir">
+            Gönderme: {formatLimit(upload)}
+          </span>
+        ) : null}
+      </div>
+      <div className="ml-auto flex items-center gap-2">
+        {running ? (
+          <Button size="sm" onClick={() => void ipc.torrents.pauseAll().catch(fail("İndirmeler duraklatılamadı"))}>
+            <Pause />
+            Tümünü duraklat
+          </Button>
+        ) : null}
+        {paused ? (
+          <Button size="sm" onClick={() => void ipc.torrents.resumeAll().catch(fail("İndirmeler sürdürülemedi"))}>
+            <Play />
+            Tümünü sürdür
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Quick picks in KiB/s; `null` = unlimited. */
+const QUICK_LIMITS: (number | null)[] = [null, 2 * 1024, 5 * 1024, 10 * 1024];
+
+/** Unlimited first, then ascending. */
+function byLimit(a: number | null, b: number | null): number {
+  return (a ?? 0) === 0 ? -1 : (b ?? 0) === 0 ? 1 : (a ?? 0) - (b ?? 0);
 }
 
 function AddPanel() {

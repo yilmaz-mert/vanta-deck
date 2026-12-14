@@ -2,6 +2,7 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
+import { formatSize, summarize, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { cn } from "@/lib/utils";
 
@@ -136,6 +137,7 @@ function NavButton({
         <span className={cn("min-w-0 overflow-hidden", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
           {item.label}
         </span>
+        {item.id === "downloads" ? <DownloadsActivity collapsed={collapsed} /> : null}
       </button>
       {tooltip ? (
         <span
@@ -150,6 +152,30 @@ function NavButton({
         </span>
       ) : null}
     </div>
+  );
+}
+
+/** Live total download speed and active count next to "İndirmeler"; a dot only when collapsed. */
+function DownloadsActivity({ collapsed }: { collapsed: boolean }) {
+  const active = useTorrents((s) => summarize(s.rows).active);
+  const speed = useTorrents((s) => summarize(s.rows).speed);
+  if (active === 0) return null;
+  if (collapsed) {
+    return <span aria-hidden className="absolute top-2 left-[22px] size-2 rounded-full bg-brand ring-2 ring-canvas" />;
+  }
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-2">
+      <span className="numeric text-[12px] tabular-nums text-faint" title="Toplam indirme hızı">
+        {formatSize(speed)}/s
+      </span>
+      <span
+        className="numeric grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand/15 px-1 text-[11px] text-brand"
+        title={`${active} aktif indirme`}
+        aria-label={`${active} aktif indirme`}
+      >
+        {active}
+      </span>
+    </span>
   );
 }
 

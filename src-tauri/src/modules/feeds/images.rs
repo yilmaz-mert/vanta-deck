@@ -1,6 +1,7 @@
 //! Feed pictures: downloaded by Rust, checked by decoding, shrunk and stored
 //! as JPEG (pure Rust encoder; no C image libraries). Pure.
 
+use std::future::Future;
 use std::io::Cursor;
 
 use image::ImageReader;
@@ -8,6 +9,8 @@ use image::codecs::jpeg::JpegEncoder;
 
 use crate::core::error::{AppError, AppResult};
 
+/// What a picture request asks for, like a browser's.
+pub const ACCEPT: &str = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8";
 /// Longest side of the stored picture.
 pub const MAX_SIDE: u32 = 640;
 /// Larger sources are refused before they are decoded.
@@ -28,6 +31,22 @@ pub fn shrink(bytes: &[u8]) -> AppResult<Vec<u8>> {
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).encode_image(&rgb)?;
     Ok(out)
+}
+
+/// The first candidate for which `fetch` succeeds, with the address that
+/// worked; later ones are not asked for. `None` when every one fails.
+pub async fn first_working<T, F, Fut>(candidates: &[String], mut fetch: F) -> Option<(String, T)>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = AppResult<T>>,
+{
+    for url in candidates {
+        match fetch(url.clone()).await {
+            Ok(found) => return Some((url.clone(), found)),
+            Err(err) => tracing::debug!(error = %err, "cover candidate failed; trying the next"),
+        }
+    }
+    None
 }
 
 /// A stable file stem for a remote picture address.
@@ -65,6 +84,23 @@ mod tests {
         assert!(shrink(b"<html>not a picture</html>").is_err());
         assert!(shrink(&[]).is_err());
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_next_cover_is_tried_when_one_fails_and_the_rest_are_left_alone() {
+        let asked = std::sync::Mutex::new(Vec::new());
+        let candidates: Vec<String> = ["https://a.test/1.jpg", "https://a.test/2.jpg", "https://a.test/3.jpg"].map(String::from).into();
+        let found = first_working(&candidates, |url| {
+            asked.lock().map(|mut a| a.push(url.clone())).ok();
+            async move { if url.ends_with("2.jpg") { Ok(7_u8) } else { Err(AppError::Remote("404".into())) } }
+        })
+        .await;
+        assert_eq!(found, Some(("https://a.test/2.jpg".to_owned(), 7)));
+        assert_eq!(asked.lock().map(|a| a.len()).unwrap_or_default(), 2, "the third was never asked for");
+
+        let none = first_working(&candidates[..1], |_| async { Err::<u8, _>(AppError::Remote("x".into())) }).await;
+        assert_eq!(none, None);
+        assert_eq!(first_working::<u8, _, _>(&[], |_| async { Ok(1) }).await, None);
     }
 
     #[test]

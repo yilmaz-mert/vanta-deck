@@ -485,12 +485,18 @@ export interface TorrentSettings {
   /** No folder chosen: `Downloads\Vanta Deck`. */
   isDefault: boolean;
   seedOnComplete: boolean;
+  /** KiB/s; `null` = unlimited. */
+  downloadLimitKbps: number | null;
+  uploadLimitKbps: number | null;
 }
 
 export interface TorrentSettingsInput {
   /** `null` = back to the default folder. */
   downloadDir: string | null;
   seedOnComplete: boolean;
+  /** KiB/s; `null` or `0` = unlimited. */
+  downloadLimitKbps: number | null;
+  uploadLimitKbps: number | null;
 }
 
 export type IpcErrorKind =
@@ -579,6 +585,7 @@ interface Commands {
   add_feed: { args: { url: string; searchUrlTemplate: string | null }; result: Feed };
   set_feed_search_template: { args: { id: number; template: string }; result: Feed };
   search_remote_feeds: { args: { query: string; feedId: number | null }; result: FeedItem[] };
+  fetch_feed_page: { args: { feedId: number | null; page: number }; result: FeedItem[] };
   remove_feed: { args: { id: number }; result: null };
   list_feed_items: { args: { filter: FeedItemFilter }; result: FeedItemPage };
   refresh_feeds: { args: NoArgs; result: FeedRefreshReport };
@@ -590,8 +597,10 @@ interface Commands {
   download_feed_item: { args: { id: number }; result: null };
   torrent_inspect: { args: { source: TorrentInspectSource }; result: number };
   torrent_cancel_inspect: { args: { id: number }; result: null };
-  torrent_add: { args: { id: number; destination: string | null }; result: null };
+  torrent_add: { args: { id: number; destination: string | null; selectedFiles: number[] | null }; result: null };
   torrent_list: { args: NoArgs; result: TorrentRow[] };
+  torrent_pause_all: { args: NoArgs; result: null };
+  torrent_resume_all: { args: NoArgs; result: null };
   torrent_pause: { args: { id: number }; result: null };
   torrent_resume: { args: { id: number }; result: null };
   torrent_remove: { args: { id: number; deleteFiles: boolean }; result: null };
@@ -743,6 +752,8 @@ export const ipc = {
     setSearchTemplate: (id: number, template: string) => call("set_feed_search_template", { id, template }),
     /** Searches the source's own site (never stored). Cards carry negative ids; addresses stay in Rust. */
     searchRemote: (query: string, feedId: number | null) => call("search_remote_feeds", { query, feedId }),
+    /** Page `page` (2–50) of the source's own listing, fetched live and never stored. Same card kind as a search. */
+    fetchPage: (feedId: number | null, page: number) => call("fetch_feed_page", { feedId, page }),
     remove: (id: number) => call("remove_feed", { id }),
     items: (filter: FeedItemFilter) => call("list_feed_items", { filter }),
     refresh: () => call("refresh_feeds", {}),
@@ -760,8 +771,11 @@ export const ipc = {
     /** Starts a preview; its steps arrive through `events.onTorrentConfirm`. */
     inspect: (source: TorrentInspectSource) => call("torrent_inspect", { source }),
     cancelInspect: (id: number) => call("torrent_cancel_inspect", { id }),
-    /** Adds a confirmed preview; `destination` null = the settings' folder. */
-    add: (id: number, destination: string | null) => call("torrent_add", { id, destination }),
+    /** Adds a confirmed preview; `destination` null = the settings' folder, `selectedFiles` (preview positions) null = every file. */
+    add: (id: number, destination: string | null, selectedFiles: number[] | null = null) =>
+      call("torrent_add", { id, destination, selectedFiles }),
+    pauseAll: () => call("torrent_pause_all", {}),
+    resumeAll: () => call("torrent_resume_all", {}),
     list: () => call("torrent_list", {}),
     pause: (id: number) => call("torrent_pause", { id }),
     resume: (id: number) => call("torrent_resume", { id }),

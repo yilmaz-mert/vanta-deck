@@ -1,5 +1,5 @@
-import { Download, ExternalLink, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
 import { notify } from "@/app/notices";
@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 30;
 const SEARCH_DELAY_MS = 250;
+/** Deepest page the source can be asked for (mirrors `search::MAX_PAGE`). */
+const MAX_PAGE = 50;
 /** Details shown in digits: sizes and versions line up in `numeric`. */
 const NUMERIC_DETAILS = new Set(["Boyut", "Sürüm", "Tarih"]);
 
@@ -33,6 +35,12 @@ export function FeedsPage() {
   // Results of searching the source's own site; `null` = showing the stored list.
   const [remote, setRemote] = useState<{ query: string; items: FeedItem[] } | null>(null);
   const [remoteBusy, setRemoteBusy] = useState(false);
+  // Page 1 is the stored list; later pages are fetched live from the source and never stored.
+  const [pageNo, setPageNo] = useState(1);
+  const [pageItems, setPageItems] = useState<FeedItem[]>([]);
+  const [pageBusy, setPageBusy] = useState(false);
+  const listTop = useRef<HTMLDivElement>(null);
+  const pageRequest = useRef(0);
 
   // The chosen source may have been removed in Settings meanwhile.
   useEffect(() => {
@@ -47,6 +55,7 @@ export function FeedsPage() {
     const timer = window.setTimeout(() => {
       setQuery(searchText.trim());
       setCount(PAGE_SIZE);
+      backToFirstPage();
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [searchText]);
@@ -71,10 +80,48 @@ export function FeedsPage() {
     };
   }, [feedId, query, count, revision]);
 
+  const backToFirstPage = () => {
+    pageRequest.current += 1; // a page still on its way is dropped
+    setPageNo(1);
+    setPageItems([]);
+    setPageBusy(false);
+  };
+
   const changeFilter = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
     setCount(PAGE_SIZE);
     setRemote(null);
+    backToFirstPage();
+  };
+
+  const goToPage = (target: number) => {
+    if (pageBusy || target < 1 || target > MAX_PAGE || target === pageNo) return;
+    const scrollUp = () =>
+      listTop.current?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "start",
+      });
+    if (target === 1) {
+      backToFirstPage();
+      scrollUp();
+      return;
+    }
+    const request = ++pageRequest.current;
+    setPageBusy(true);
+    ipc.feeds
+      .fetchPage(feedId, target)
+      .then((found) => {
+        if (request !== pageRequest.current) return;
+        setPageItems(found);
+        setPageNo(target);
+        scrollUp();
+      })
+      .catch((err: unknown) => {
+        if (request === pageRequest.current) notify({ tone: "error", title: "Sayfa alınamadı", message: errorMessage(err) });
+      })
+      .finally(() => {
+        if (request === pageRequest.current) setPageBusy(false);
+      });
   };
 
   const canSearchSource = feeds?.some((f) => f.searchUrlTemplate !== null && (feedId === null || f.id === feedId)) ?? false;
@@ -85,7 +132,10 @@ export function FeedsPage() {
     setRemoteBusy(true);
     ipc.feeds
       .searchRemote(text, feedId)
-      .then((found) => setRemote({ query: text, items: found }))
+      .then((found) => {
+        backToFirstPage(); // the search replaced the cards a fetched page held
+        setRemote({ query: text, items: found });
+      })
       .catch((err: unknown) => notify({ tone: "error", title: "Kaynakta aranamadı", message: errorMessage(err) }))
       .finally(() => setRemoteBusy(false));
   };
@@ -154,6 +204,7 @@ export function FeedsPage() {
             </div>
           </div>
 
+          <div ref={listTop} className="scroll-mt-4" />
           {remote !== null ? (
             <p aria-live="polite" className="mt-4 flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
               <span>
@@ -161,7 +212,10 @@ export function FeedsPage() {
               </span>
               <button
                 type="button"
-                onClick={() => setRemote(null)}
+                onClick={() => {
+                  setRemote(null);
+                  backToFirstPage();
+                }}
                 className="rounded text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Listeye dön
@@ -175,6 +229,16 @@ export function FeedsPage() {
             ) : (
               <ul className={cn("mt-4 grid grid-cols-1 xl:grid-cols-2", compact ? "gap-2" : "gap-3")}>
                 {remote.items.map((item) => (
+                  <ItemCard key={item.id} item={item} compact={compact} />
+                ))}
+              </ul>
+            )
+          ) : pageNo >= 2 ? (
+            pageItems.length === 0 ? (
+              <EmptyState className="mt-6" icon={Newspaper} title="Bu sayfada sürüm yok" description="Kaynak bu sayfa için bir şey vermedi; önceki sayfaya dönebilirsin." />
+            ) : (
+              <ul className={cn("mt-5 grid grid-cols-1 transition-opacity xl:grid-cols-2", compact ? "gap-2" : "gap-3", pageBusy && "opacity-60")}>
+                {pageItems.map((item) => (
                   <ItemCard key={item.id} item={item} compact={compact} />
                 ))}
               </ul>
@@ -198,14 +262,48 @@ export function FeedsPage() {
             </ul>
           )}
 
-          {remote === null && items.length < total ? (
+          {remote === null && pageNo === 1 && items.length < total ? (
             <div className="mt-5 flex justify-center">
               <Button onClick={() => setCount((c) => c + PAGE_SIZE)}>Daha fazla ({total - items.length})</Button>
             </div>
           ) : null}
+          {remote === null && query === "" && !noSources ? (
+            <Pager page={pageNo} busy={pageBusy} lastPageEmpty={pageNo >= 2 && pageItems.length === 0} onGo={goToPage} />
+          ) : null}
         </>
       )}
     </div>
+  );
+}
+
+/** Previous · three page numbers around the current one · next. Page 1 is the stored list. */
+function Pager({ page, busy, lastPageEmpty, onGo }: { page: number; busy: boolean; lastPageEmpty: boolean; onGo: (page: number) => void }) {
+  const first = Math.max(1, Math.min(page - 1, MAX_PAGE - 2));
+  const numbers = [first, first + 1, first + 2];
+  return (
+    <nav aria-label="Sayfalar" className="mt-6 flex flex-wrap items-center justify-center gap-1.5 pb-2">
+      <Button size="sm" variant="ghost" disabled={busy || page <= 1} onClick={() => onGo(page - 1)}>
+        <ChevronLeft aria-hidden />
+        Önceki
+      </Button>
+      {numbers.map((n) => (
+        <Button
+          key={n}
+          size="sm"
+          variant={n === page ? "primary" : "ghost"}
+          aria-current={n === page ? "page" : undefined}
+          disabled={busy}
+          onClick={() => onGo(n)}
+          className="numeric min-w-9"
+        >
+          {n === page ? `Sayfa ${n}` : n}
+        </Button>
+      ))}
+      <Button size="sm" variant="ghost" disabled={busy || page >= MAX_PAGE || lastPageEmpty} onClick={() => onGo(page + 1)}>
+        Sonraki
+        <ChevronRight aria-hidden />
+      </Button>
+    </nav>
   );
 }
 

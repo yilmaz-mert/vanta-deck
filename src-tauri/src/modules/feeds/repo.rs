@@ -309,6 +309,7 @@ mod tests {
             summary: String::new(),
             url: Some(format!("https://n.test/{guid}")),
             image_url: image.map(Into::into),
+            image_candidates: image.map(Into::into).into_iter().collect(),
             published_at: Some(at),
             meta: Vec::new(),
             magnet: None,

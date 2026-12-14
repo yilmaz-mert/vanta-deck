@@ -23,6 +23,33 @@ pub struct Ready {
     pub torrent: Vec<u8>,
     /// Hex info hash, used to name the folder when the torrent has no name.
     pub info_hash: String,
+    /// Torrent file index of each previewed file (padding files are skipped
+    /// in the preview, so positions and indices differ).
+    pub file_indices: Vec<usize>,
+    /// Indices of padding files: always downloaded with any selection.
+    pub padding_indices: Vec<usize>,
+}
+
+impl Ready {
+    /// The torrent file indices to pass to the engine for the user's choice
+    /// of preview positions. `None` (everything) stays `None`; an empty choice
+    /// or a position outside the list is refused.
+    pub fn only_files(&self, selected: Option<Vec<usize>>) -> AppResult<Option<Vec<usize>>> {
+        let Some(selected) = selected else { return Ok(None) };
+        if selected.is_empty() {
+            return Err(AppError::InvalidInput("En az bir dosya seçin".into()));
+        }
+        let positions: std::collections::BTreeSet<usize> = selected.into_iter().collect();
+        if positions.iter().any(|p| *p >= self.file_indices.len()) {
+            return Err(AppError::InvalidInput("Seçilen dosya torrentte yok".into()));
+        }
+        if positions.len() == self.file_indices.len() {
+            return Ok(None);
+        }
+        let mut indices: Vec<usize> = positions.iter().map(|p| self.file_indices[*p]).chain(self.padding_indices.iter().copied()).collect();
+        indices.sort_unstable();
+        Ok(Some(indices))
+    }
 }
 
 #[derive(Debug)]
@@ -104,7 +131,27 @@ mod tests {
             preview: Preview { name: name.into(), total_bytes: 1, file_count: 1, files: vec![], destination: "D:\\x".into() },
             torrent: vec![1, 2, 3],
             info_hash: "00".into(),
+            file_indices: vec![0],
+            padding_indices: vec![],
         }
+    }
+
+    /// Files at torrent indices 0, 1, 3, 4 (index 2 is a padding file).
+    fn four_files() -> Ready {
+        Ready { file_indices: vec![0, 1, 3, 4], padding_indices: vec![2], ..ready("A") }
+    }
+
+    #[test]
+    fn a_selection_is_checked_and_mapped_to_torrent_file_indices() -> AppResult<()> {
+        let r = four_files();
+        assert_eq!(r.only_files(None)?, None, "no selection = everything");
+        assert_eq!(r.only_files(Some(vec![0, 1, 2, 3]))?, None, "all selected = everything");
+        assert_eq!(r.only_files(Some(vec![3, 1, 1]))?, Some(vec![1, 2, 4]), "positions map to indices; padding always rides along");
+        assert_eq!(r.only_files(Some(vec![0]))?, Some(vec![0, 2]));
+        assert!(matches!(r.only_files(Some(vec![])), Err(AppError::InvalidInput(_))), "an empty selection is refused");
+        assert!(matches!(r.only_files(Some(vec![0, 4])), Err(AppError::InvalidInput(_))), "outside the list");
+        assert!(r.only_files(Some(vec![usize::MAX])).is_err());
+        Ok(())
     }
 
     #[test]

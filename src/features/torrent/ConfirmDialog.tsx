@@ -58,6 +58,20 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
   const adding = useTorrents((s) => s.adding);
   const [destination, setDestination] = useState<string | null>(null);
   const more = preview.fileCount - preview.files.length;
+  // Only a fully listed torrent can be picked from; a longer one downloads whole.
+  const selectable = more <= 0;
+  const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set(preview.files.keys()));
+  const selectedBytes = preview.files.reduce((sum, f, i) => (selected.has(i) ? sum + f.bytes : sum), 0);
+  const selectedCount = selectable ? selected.size : preview.fileCount;
+  const allSelected = selected.size === preview.files.length;
+
+  const toggle = (index: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(index)) next.add(index);
+      return next;
+    });
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(preview.files.keys()));
 
   const pick = async () => {
     const picked = await dialogs.pickFolder("İndirme klasörünü seç");
@@ -75,14 +89,43 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
       size="md"
     >
       <DialogBody className="flex flex-col gap-4">
-        <ul aria-label="Torrentteki dosyalar" className="max-h-[260px] overflow-y-auto rounded-lg border border-hairline bg-canvas">
-          {preview.files.map((f) => (
-            <li key={f.path} className="flex items-center gap-3 border-b border-hairline px-3 py-2 text-[13px] last:border-b-0">
-              <File className="size-4 shrink-0 text-faint" aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-foreground select-text" title={f.path}>
-                {f.path}
-              </span>
-              <span className="numeric shrink-0 text-muted-foreground">{formatSize(f.bytes)}</span>
+        <div className="flex items-center justify-between gap-3">
+          <p className="numeric text-[12px] text-muted-foreground" role="status">
+            {selectable ? (
+              <>
+                {selectedCount}/{preview.fileCount} dosya seçili, {formatSize(selectedBytes)}
+              </>
+            ) : (
+              <>Tüm dosyalar indirilecek, {formatSize(preview.totalBytes)}</>
+            )}
+          </p>
+          {selectable ? (
+            <Button size="sm" variant="ghost" onClick={toggleAll} disabled={adding}>
+              {allSelected ? "Seçimi temizle" : "Tümünü seç"}
+            </Button>
+          ) : null}
+        </div>
+        <ul aria-label="Torrentteki dosyalar" className="-mt-2 max-h-[260px] overflow-y-auto rounded-lg border border-hairline bg-canvas">
+          {preview.files.map((f, i) => (
+            <li key={f.path} className="border-b border-hairline last:border-b-0">
+              <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-[13px]">
+                {selectable ? (
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0 accent-brand"
+                    checked={selected.has(i)}
+                    onChange={() => toggle(i)}
+                    disabled={adding}
+                    aria-label={f.path}
+                  />
+                ) : (
+                  <File className="size-4 shrink-0 text-faint" aria-hidden />
+                )}
+                <span className="min-w-0 flex-1 truncate text-foreground select-text" title={f.path}>
+                  {f.path}
+                </span>
+                <span className="numeric shrink-0 text-muted-foreground">{formatSize(f.bytes)}</span>
+              </label>
             </li>
           ))}
           {more > 0 ? (
@@ -91,6 +134,11 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
             </li>
           ) : null}
         </ul>
+        {!selectable ? (
+          <p className="-mt-2 text-[12px] leading-relaxed text-faint">
+            Çok dosyalı torrentte dosya seçimi yapılamaz; hepsi indirilir.
+          </p>
+        ) : null}
 
         <div>
           <p className="text-[12px] font-medium text-muted-foreground">Hedef klasör</p>
@@ -113,7 +161,11 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
         <Button variant="ghost" onClick={closeConfirm} disabled={adding}>
           Vazgeç
         </Button>
-        <Button variant="primary" onClick={() => void confirmDownload(destination)} disabled={adding}>
+        <Button
+          variant="primary"
+          onClick={() => void confirmDownload(destination, selectable ? [...selected].sort((a, b) => a - b) : null)}
+          disabled={adding || selectedCount === 0}
+        >
           {adding ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
           İndir
         </Button>

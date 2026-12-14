@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::DhtPersistenceConfig;
+use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse, ManagedTorrent, Session,
     SessionOptions, SessionPersistenceConfig, TorrentStatsState,
@@ -25,9 +26,10 @@ use tokio::sync::broadcast::error::RecvError;
 use super::inspect::{Inspections, Ready};
 use super::model::{
     InspectSource, InspectState, InspectUpdate, PREVIEW_FILES, Preview, PreviewFile, TorrentRow, TorrentSettings,
-    TorrentSettingsInput, TorrentStatus,
+    TorrentSettingsInput, TorrentStatus, MAX_LIMIT_KBPS,
 };
 use super::paths::{self, Forbidden};
+use std::num::NonZeroU32;
 use super::repo;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
@@ -141,6 +143,7 @@ impl Torrents {
             .get_or_try_init(|| async {
                 let dir = self.inner.session_dir.clone();
                 tokio::fs::create_dir_all(&dir).await?;
+                let (down, up) = self.inner.db.run(|c| repo::limits(c)).await?;
                 let options = SessionOptions {
                     dht: Some(DhtSessionConfig {
                         bootstrap_addrs: None,
@@ -155,6 +158,7 @@ impl Torrents {
                     // Outgoing connections only: no listening port, no UPnP, no LAN broadcast.
                     listen: None,
                     disable_local_service_discovery: true,
+                    ratelimits: LimitsConfig { download_bps: limit_bps(down), upload_bps: limit_bps(up) },
                     client_name_and_version: Some(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")).into()),
                     ..SessionOptions::default()
                 };
@@ -260,10 +264,11 @@ impl Torrents {
 
     /// Adds a confirmed preview into a new folder of its own inside
     /// `destination` (or the download folder of the settings).
-    pub async fn add(&self, id: u64, destination: Option<String>) -> AppResult<()> {
+    pub async fn add(&self, id: u64, destination: Option<String>, selected_files: Option<Vec<usize>>) -> AppResult<()> {
         // Confirmation first: an unknown or stale id creates nothing. The
         // preview is used up even if the folder is refused below.
         let ready = lock(&self.inner.inspections).take_ready(id, unix_now())?;
+        let only_files = ready.only_files(selected_files)?;
         let destination = match destination {
             Some(raw) => {
                 let forbidden = self.inner.forbidden.clone();
@@ -285,6 +290,7 @@ impl Torrents {
             output_folder: Some(output),
             // The folder was just made empty for this torrent alone.
             overwrite: true,
+            only_files,
             ..AddTorrentOptions::default()
         };
         let session = self.session().await?;
@@ -362,8 +368,7 @@ impl Torrents {
         .await
     }
 
-    /// Pauses every download (for automations; not an IPC command).
-    #[expect(dead_code, reason = "Faz 2.1 otomasyonu (oyun açılınca indirmeleri duraklat) için arayüz")]
+    /// Pauses every download.
     pub async fn pause_all(&self) {
         let Some(session) = self.inner.session.get() else { return };
         for handle in handles(session) {
@@ -371,10 +376,10 @@ impl Torrents {
                 tracing::debug!(error = %err, "could not pause a download");
             }
         }
+        self.publish_progress(session);
     }
 
     /// Resumes every paused download that is not complete.
-    #[expect(dead_code, reason = "Faz 2.1 otomasyonu (oyun kapanınca indirmeleri sürdür) için arayüz")]
     pub async fn resume_all(&self) {
         let Some(session) = self.inner.session.get() else { return };
         for handle in handles(session) {
@@ -385,6 +390,7 @@ impl Torrents {
                 tracing::debug!(error = %err, "could not resume a download");
             }
         }
+        self.publish_progress(session);
     }
 
     // ── Progress ─────────────────────────────────────────────────────────
@@ -451,11 +457,12 @@ impl Torrents {
 
     pub async fn settings(&self) -> AppResult<TorrentSettings> {
         let (stored, seed_on_complete) = self.inner.db.run(|c| repo::settings(c)).await?;
+        let (download_limit_kbps, upload_limit_kbps) = self.inner.db.run(|c| repo::limits(c)).await?;
         let (download_dir, is_default) = match stored {
             Some(dir) => (dir, false),
             None => (self.default_dir()?.to_string_lossy().into_owned(), true),
         };
-        Ok(TorrentSettings { download_dir, is_default, seed_on_complete })
+        Ok(TorrentSettings { download_dir, is_default, seed_on_complete, download_limit_kbps, upload_limit_kbps })
     }
 
     pub async fn set_settings(&self, input: TorrentSettingsInput) -> AppResult<TorrentSettings> {
@@ -468,8 +475,22 @@ impl Torrents {
             None => None,
         };
         let seed = input.seed_on_complete;
-        self.inner.db.run(move |c| repo::set_settings(c, dir.as_deref(), seed)).await?;
+        let down = checked_limit(input.download_limit_kbps)?;
+        let up = checked_limit(input.upload_limit_kbps)?;
+        self.inner
+            .db
+            .run(move |c| {
+                repo::set_settings(c, dir.as_deref(), seed)?;
+                repo::set_limits(c, down, up)
+            })
+            .await?;
         self.inner.seed_on_complete.store(seed, Ordering::Relaxed);
+        // A running session takes the new limits at once; a session started
+        // later reads them from the database.
+        if let Some(session) = self.inner.session.get() {
+            session.ratelimits.set_download_bps(limit_bps(down));
+            session.ratelimits.set_upload_bps(limit_bps(up));
+        }
         self.settings().await
     }
 
@@ -573,15 +594,36 @@ async fn read_torrent_file(path: PathBuf) -> AppResult<Vec<u8>> {
 }
 
 /// Checks every file path of a listed torrent and builds its preview.
+/// `None`/`0` = unlimited; a limit above [`MAX_LIMIT_KBPS`] is refused.
+fn checked_limit(kbps: Option<u32>) -> AppResult<Option<u32>> {
+    match kbps {
+        None | Some(0) => Ok(None),
+        Some(k) if k > MAX_LIMIT_KBPS => {
+            Err(AppError::InvalidInput(format!("Hız sınırı en fazla {} MB/sn olabilir", MAX_LIMIT_KBPS / 1024)))
+        }
+        Some(k) => Ok(Some(k)),
+    }
+}
+
+/// KiB/s → the engine's bytes per second.
+fn limit_bps(kbps: Option<u32>) -> Option<NonZeroU32> {
+    kbps.and_then(|k| NonZeroU32::new(k.saturating_mul(1024)))
+}
+
 fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Ready> {
     let mut files = Vec::new();
-    for details in listed.info.iter_file_details() {
+    let mut file_indices = Vec::new();
+    let mut padding_indices = Vec::new();
+    for (index, details) in listed.info.iter_file_details().enumerate() {
         let attrs = details.attrs();
         if attrs.symlink {
             return Err(AppError::InvalidInput("Torrent sembolik bağlantı içeriyor, eklenmedi".into()));
         }
-        if !attrs.padding {
+        if attrs.padding {
+            padding_indices.push(index);
+        } else {
             files.push((details.filename.to_vec(), details.len));
+            file_indices.push(index);
         }
     }
     let parts: Vec<&Vec<String>> = files.iter().map(|(parts, _)| parts).collect();
@@ -599,7 +641,7 @@ fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Read
             .collect(),
         destination: destination.to_string_lossy().into_owned(),
     };
-    Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash })
+    Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash, file_indices, padding_indices })
 }
 
 fn rows(session: &Session) -> Vec<TorrentRow> {
@@ -671,6 +713,20 @@ mod tests {
         assert!(!has_saved_downloads(br#"{"torrents":{}}"#));
         assert!(!has_saved_downloads(b"not json"));
         assert!(!has_saved_downloads(b""));
+    }
+
+    #[test]
+    fn speed_limits_are_unlimited_when_empty_or_zero_and_bounded_above() -> AppResult<()> {
+        assert_eq!(checked_limit(None)?, None);
+        assert_eq!(checked_limit(Some(0))?, None, "0 means unlimited");
+        assert_eq!(checked_limit(Some(2048))?, Some(2048));
+        assert_eq!(checked_limit(Some(MAX_LIMIT_KBPS))?, Some(MAX_LIMIT_KBPS));
+        assert!(matches!(checked_limit(Some(MAX_LIMIT_KBPS + 1)), Err(AppError::InvalidInput(_))));
+        assert!(checked_limit(Some(u32::MAX)).is_err());
+        assert_eq!(limit_bps(None), None);
+        assert_eq!(limit_bps(Some(2048)).map(NonZeroU32::get), Some(2_097_152), "KiB/s → bytes/s");
+        assert_eq!(limit_bps(checked_limit(Some(MAX_LIMIT_KBPS))?).map(NonZeroU32::get), Some(1_024_000_000), "the largest limit fits 32 bits");
+        Ok(())
     }
 
     #[test]

@@ -201,8 +201,22 @@ pub struct Validators {
 
 /// GET `url`; the body is read in chunks and refused past `max_bytes`.
 pub async fn fetch(client: &reqwest::Client, url: &str, max_bytes: usize, validators: &Validators) -> AppResult<Fetched> {
+    fetch_accepting(client, url, max_bytes, validators, None).await
+}
+
+/// [`fetch`] that also says what it wants back (`Accept`), as a browser would.
+pub async fn fetch_accepting(
+    client: &reqwest::Client,
+    url: &str,
+    max_bytes: usize,
+    validators: &Validators,
+    accept: Option<&str>,
+) -> AppResult<Fetched> {
     let url = parse_https_url(url)?;
     let mut request = client.get(url);
+    if let Some(accept) = accept {
+        request = request.header(header::ACCEPT, accept);
+    }
     if let Some(etag) = &validators.etag {
         request = request.header(header::IF_NONE_MATCH, etag);
     }

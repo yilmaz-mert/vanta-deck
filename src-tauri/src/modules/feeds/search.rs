@@ -19,9 +19,8 @@ pub const MAX_TEMPLATE_CHARS: usize = 300;
 pub const MAX_QUERY_CHARS: usize = 100;
 /// Cards one search returns, over all sources.
 pub const MAX_RESULTS: usize = 20;
-/// A phrase search that finds fewer downloadable items than this is topped up
-/// with the plain (unquoted) search.
-pub const MIN_PHRASE_HITS: usize = 3;
+/// Deepest page of a source's own listing that can be asked for.
+pub const MAX_PAGE: u32 = 50;
 
 /// The address a source may be searched at: `https`, containing `{query}`,
 /// on exactly the host (and port) of the source itself. `None` for blank.
@@ -84,6 +83,28 @@ pub fn clean_query(raw: &str) -> AppResult<String> {
     Ok(query)
 }
 
+/// A page the listing can be asked for: 2 to [`MAX_PAGE`] (page 1 is the stored list).
+pub fn check_page(page: u32) -> AppResult<()> {
+    if (2..=MAX_PAGE).contains(&page) {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(format!("Sayfa 2 ile {MAX_PAGE} arasında olmalı")))
+    }
+}
+
+/// The source's listing address for `page` (2 to [`MAX_PAGE`]): `?paged=N`, or
+/// `&paged=N` after an existing query. The host, path and query are the
+/// source's own; an earlier `paged` is replaced and a fragment dropped.
+pub fn paged_url(feed_url: &str, page: u32) -> AppResult<Url> {
+    check_page(page)?;
+    let mut url = net::parse_https_url(feed_url)?;
+    let kept: Vec<&str> = url.query().unwrap_or_default().split('&').filter(|p| !p.is_empty() && !p.starts_with("paged=")).collect();
+    let query = if kept.is_empty() { format!("paged={page}") } else { format!("{}&paged={page}", kept.join("&")) };
+    url.set_query(Some(&query));
+    url.set_fragment(None);
+    Ok(url)
+}
+
 /// What a result keeps in Rust so only its id crosses IPC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
@@ -91,8 +112,8 @@ pub struct Remote {
     pub magnet: Option<String>,
     pub torrent_url: Option<String>,
     pub page_url: Option<String>,
-    /// The cover address: fetched into the search cache, never sent to the webview.
-    pub image_url: Option<String>,
+    /// Cover addresses, best first: the first that downloads is cached; they are never sent to the webview.
+    pub image_candidates: Vec<String>,
 }
 
 /// The latest search's results. Ids are negative and never reused, so a card
@@ -134,9 +155,21 @@ pub fn cards(parsed: ParsedFeed, feed_id: i64, feed_title: &str, matcher: &Match
         .collect()
 }
 
+/// Cards for a page of a source's own listing: like the stored list, an item
+/// without a download stays (it can still open its page); hidden ones go.
+pub fn page_cards(parsed: ParsedFeed, feed_id: i64, feed_title: &str, matcher: &Matcher) -> Vec<(FeedItem, Remote)> {
+    parsed.items.into_iter().filter(|i| !matcher.is_blocked(&i.title)).map(|i| card(i, feed_id, feed_title, matcher)).collect()
+}
+
 fn card(i: ParsedItem, feed_id: i64, feed_title: &str, matcher: &Matcher) -> (FeedItem, Remote) {
     let m = matcher.mentions(&i.title, &i.summary);
-    let download = if i.magnet.is_some() { DownloadKind::Magnet } else { DownloadKind::TorrentFile };
+    let download = if i.magnet.is_some() {
+        Some(DownloadKind::Magnet)
+    } else if i.enclosure_url.is_some() {
+        Some(DownloadKind::TorrentFile)
+    } else {
+        None
+    };
     let item = FeedItem {
         id: 0,
         feed_id,
@@ -145,46 +178,30 @@ fn card(i: ParsedItem, feed_id: i64, feed_title: &str, matcher: &Matcher) -> (Fe
         summary: i.summary,
         has_link: i.url.is_some(),
         meta: i.meta,
-        download: Some(download),
+        download,
         download_bytes: i.enclosure_bytes,
         image_path: None,
         published_at: i.published_at,
         read: true,
         matches: m.games.into_iter().chain(m.keywords).collect(),
     };
-    (item, Remote { title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url, image_url: i.image_url })
+    (item, Remote { title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url, image_candidates: i.image_candidates })
 }
 
-/// The phrase form of a multi-word search (`"hollow knight"`), unless the
-/// user already quoted something or typed a single word. Plain CMS searches
-/// return the newest ten posts that mention the words anywhere in the body;
-/// the phrase form keeps the post that is actually about them in that ten.
-pub fn quoted(query: &str) -> Option<String> {
-    (query.split_whitespace().count() > 1 && !query.contains('"')).then(|| format!("\"{query}\""))
+/// A word too common to say what a title is about: three letters or fewer
+/// (`of`, `the`, `and`, `for`, `us`…) or a plain connective.
+fn is_weak(word: &str) -> bool {
+    word.chars().count() <= 3 || matches!(word, "with" | "from" | "into" | "than")
 }
 
-/// How many of `items` can be downloaded.
-pub fn downloadable(items: &[ParsedItem]) -> usize {
-    items.iter().filter(|i| i.magnet.is_some() || i.enclosure_url.is_some()).count()
-}
+/// Marks a title that matches the query only through weak words.
+pub const WEAK_ONLY: i8 = -1;
 
-/// `first` followed by those of `more` it does not already have (same page
-/// link, or same guid when there is no link).
-pub fn merge_unique(mut first: Vec<ParsedItem>, more: Vec<ParsedItem>) -> Vec<ParsedItem> {
-    let key = |i: &ParsedItem| i.url.clone().unwrap_or_else(|| i.guid.clone());
-    let mut seen: std::collections::HashSet<String> = first.iter().map(key).collect();
-    for item in more {
-        if seen.insert(key(&item)) {
-            first.push(item);
-        }
-    }
-    first
-}
-
-/// 4 the title has the whole phrase · 3 it has every word · 2 some word ·
-/// 1 only the summary or details do · 0 none (the site matched something we
-/// cannot see).
-pub fn relevance(item: &FeedItem, query: &str) -> u8 {
+/// 4 the title has the whole phrase · 3 it has every word · 2 some meaningful
+/// word · 1 only the summary or details have one · 0 none (the site matched
+/// something we cannot see) · [`WEAK_ONLY`] the title matches only through
+/// `of`/`the`-like words. A query made only of weak words counts them all.
+pub fn relevance(item: &FeedItem, query: &str) -> i8 {
     let phrase = normalize_title(query);
     let words: Vec<&str> = phrase.split_whitespace().collect();
     if words.is_empty() {
@@ -194,24 +211,35 @@ pub fn relevance(item: &FeedItem, query: &str) -> u8 {
     if title.contains(&format!(" {phrase} ")) {
         return 4;
     }
-    if words.iter().all(|w| title.contains(w)) {
+    // A weak word counts only as a whole word (`the` is not in `other`).
+    let in_title = |w: &str| if is_weak(w) { title.contains(&format!(" {w} ")) } else { title.contains(w) };
+    if words.iter().all(|w| in_title(w)) {
         return 3;
     }
-    if words.iter().any(|w| title.contains(w)) {
+    let meaningful: Vec<&str> = words.iter().copied().filter(|w| !is_weak(w)).collect();
+    let meaningful = if meaningful.is_empty() { words.clone() } else { meaningful };
+    if meaningful.iter().any(|w| in_title(w)) {
         return 2;
     }
     let details = item.meta.iter().map(|p| p.value.as_str()).collect::<Vec<_>>().join(" ");
     let rest = normalize_title(&format!("{} {details}", item.summary));
-    u8::from(words.iter().any(|w| rest.contains(w)))
+    if meaningful.iter().any(|w| rest.contains(w)) {
+        return 1;
+    }
+    if words.iter().any(|w| in_title(w)) { WEAK_ONLY } else { 0 }
 }
 
-/// Best match first, newest first among equals (undated last), at most
-/// [`MAX_RESULTS`]. The server's own order (newest posts that merely mention
-/// the words) is not a ranking.
-pub fn ranked(mut found: Vec<(FeedItem, Remote)>, query: &str) -> Vec<(FeedItem, Remote)> {
-    found.sort_by_key(|(item, _)| (std::cmp::Reverse(relevance(item, query)), std::cmp::Reverse(item.published_at.unwrap_or(i64::MIN))));
-    found.truncate(MAX_RESULTS);
-    found
+/// The results to show, at most [`MAX_RESULTS`]. When some title really is
+/// the searched thing (whole phrase, or every word) the better matches come
+/// first and titles that match only through `of`/`the`-like words go to the
+/// bottom, everything else keeping the server's order. When none does, the
+/// server's own order (often its relevance order) is left alone.
+pub fn ranked(found: Vec<(FeedItem, Remote)>, query: &str) -> Vec<(FeedItem, Remote)> {
+    let mut scored: Vec<(i8, (FeedItem, Remote))> = found.into_iter().map(|f| (relevance(&f.0, query), f)).collect();
+    if scored.iter().any(|(score, _)| *score >= 3) {
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score)); // stable
+    }
+    scored.into_iter().map(|(_, f)| f).take(MAX_RESULTS).collect()
 }
 
 #[cfg(test)]
@@ -305,31 +333,67 @@ mod tests {
     }
 
     #[test]
-    fn a_multi_word_search_is_sent_as_a_phrase_first_unless_quoted_already() {
-        assert_eq!(quoted("hollow knight").as_deref(), Some("\"hollow knight\""));
-        assert_eq!(quoted("hades"), None, "one word needs no phrase");
-        assert_eq!(quoted("\"hollow knight\""), None, "the user already quoted");
-        assert_eq!(quoted("hollow \"knight\" silksong"), None);
-        let url = expand("https://games.example.com/?s={query}", "\"hollow knight\"").map(|u| u.to_string());
-        assert_eq!(url.as_deref().ok(), Some("https://games.example.com/?s=%22hollow%20knight%22"));
+    fn a_multi_word_search_goes_out_as_typed_and_only_quotes_the_user_typed_stay() -> AppResult<()> {
+        let template = "https://games.example.com/?s={query}&orderby=relevance";
+        assert_eq!(expand(template, &clean_query("hollow   knight")?)?.as_str(), "https://games.example.com/?s=hollow%20knight&orderby=relevance");
+        assert_eq!(
+            expand(template, &clean_query("\"hollow knight\"")?)?.as_str(),
+            "https://games.example.com/?s=%22hollow%20knight%22&orderby=relevance",
+            "the user's own quotes are kept"
+        );
+        assert_eq!(expand(template, "Şahin Ö")?.as_str(), "https://games.example.com/?s=%C5%9Eahin%20%C3%96&orderby=relevance", "UTF-8 percent-encoded");
+        Ok(())
+    }
+
+    fn titles(found: &[(FeedItem, Remote)]) -> Vec<&str> {
+        found.iter().map(|(i, _)| i.title.as_str()).collect()
     }
 
     #[test]
-    fn the_plain_search_tops_up_a_thin_phrase_search_without_duplicates() -> AppResult<()> {
-        // The phrase answer: the one real post. The plain answer: ten newer posts that only
-        // mention the words in their text, plus the real post again.
-        let phrase = parse::parse(answer(&[post("real", "Hollow Knight Silksong", "x", 1)]).as_bytes())?.items;
-        assert!(downloadable(&phrase) < MIN_PHRASE_HITS, "a thin phrase answer asks for the plain search");
-        let mut noisy: Vec<String> = (2..=11).map(|d| post(&format!("n{d}"), &format!("Other Game {d}"), "mentions hollow knight once", d)).collect();
-        noisy.push(post("real", "Hollow Knight Silksong", "x", 1));
-        let plain = parse::parse(answer(&noisy).as_bytes())?.items;
-        let merged = merge_unique(phrase, plain);
-        assert_eq!(merged.len(), 11, "the repeated post is kept once");
-
+    fn without_a_strong_title_match_the_servers_own_order_is_kept() -> AppResult<()> {
+        // The server ranked these itself; no title holds the phrase or every word.
+        let items = [
+            post("a", "Zelda Fan Game", "x", 1),
+            post("b", "Tower of Fire", "legend of the north", 9),
+            post("c", "Legend Hunters", "x", 5),
+        ];
         let matcher = Matcher::new(&[], &[], &[]);
-        let found = ranked(cards(ParsedFeed { title: "S".into(), items: merged }, 1, "S", &matcher), "hollow knight");
-        assert_eq!(found[0].0.title, "Hollow Knight Silksong", "the real title outranks newer posts that only mention it");
-        assert_eq!(found.len(), MAX_RESULTS.min(11));
+        let parsed = parse::parse(answer(&items).as_bytes())?;
+        let found = ranked(cards(parsed, 1, "S", &matcher), "Legend of Zelda");
+        assert_eq!(titles(&found), ["Zelda Fan Game", "Tower of Fire", "Legend Hunters"], "no re-sort, no date order");
+        Ok(())
+    }
+
+    #[test]
+    fn with_a_strong_title_match_titles_matching_only_of_the_like_words_sink() -> AppResult<()> {
+        let items = [
+            post("a", "Tower of Fire", "x", 9),
+            post("b", "Zelda Fan Game", "x", 1),
+            post("c", "Legend of Zelda Remake", "x", 2),
+            post("d", "The Other Day", "x", 3),
+            post("e", "Legend of the North", "x", 4),
+        ];
+        let matcher = Matcher::new(&[], &[], &[]);
+        let parsed = parse::parse(answer(&items).as_bytes())?;
+        let found = ranked(cards(parsed, 1, "S", &matcher), "Legend of Zelda");
+        assert_eq!(
+            titles(&found),
+            ["Legend of Zelda Remake", "Zelda Fan Game", "Legend of the North", "The Other Day", "Tower of Fire"],
+            "phrase, then a real word (server order), then no match; the title that has only `of` is last"
+        );
+        assert_eq!(relevance(&found[3].0, "Legend of Zelda"), 0, "`of` is no part of `Other`");
+        assert_eq!(relevance(&found[4].0, "Legend of Zelda"), WEAK_ONLY);
+        Ok(())
+    }
+
+    #[test]
+    fn a_query_of_only_short_words_still_matches_on_them() -> AppResult<()> {
+        let items = [post("a", "Out of Time", "x", 1), post("b", "Nothing", "x", 2)];
+        let matcher = Matcher::new(&[], &[], &[]);
+        let parsed = parse::parse(answer(&items).as_bytes())?;
+        let found = ranked(cards(parsed, 1, "S", &matcher), "of");
+        assert_eq!(relevance(&found[0].0, "of"), 4, "the whole phrase");
+        assert_eq!(relevance(&found[1].0, "of"), 0);
         Ok(())
     }
 
@@ -346,20 +410,34 @@ mod tests {
         let matcher = Matcher::new(&[], &[], &[]);
         let parsed = parse::parse(answer(&items).as_bytes())?;
         let found = ranked(cards(parsed, 1, "S", &matcher), "Hollow Knight");
-        let order: Vec<&str> = found.iter().map(|(i, _)| i.title.as_str()).collect();
         assert_eq!(
-            order,
+            titles(&found),
             [
-                "Hollow Knight Complete Edition", // phrase, newer of the two phrase titles (day 5 > day 1)
-                "Hollow Knight: Silksong",
+                "Hollow Knight: Silksong", // phrase, server order among equals
+                "Hollow Knight Complete Edition",
                 "Knight of Hollow Lands", // every word, no phrase
                 "Hollow Caves",           // some word
                 "Another Game",           // only the summary
                 "Unrelated",              // nothing visible
             ]
         );
-        let scores: Vec<u8> = found.iter().map(|(i, _)| relevance(i, "Hollow Knight")).collect();
+        let scores: Vec<i8> = found.iter().map(|(i, _)| relevance(i, "Hollow Knight")).collect();
         assert_eq!(scores, [4, 4, 3, 2, 1, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn page_two_and_later_are_the_source_address_with_a_paged_query() -> AppResult<()> {
+        let at = |feed: &str, page| paged_url(feed, page).map(|u| u.to_string());
+        assert_eq!(at("https://games.example.com/feed/", 2)?, "https://games.example.com/feed/?paged=2");
+        assert_eq!(at("https://games.example.com/?feed=rss2", 3)?, "https://games.example.com/?feed=rss2&paged=3");
+        assert_eq!(at("https://games.example.com/feed/?paged=7&cat=rpg#top", 4)?, "https://games.example.com/feed/?cat=rpg&paged=4", "an old paged and the fragment go");
+        assert_eq!(at("https://games.example.com/feed/", MAX_PAGE)?, "https://games.example.com/feed/?paged=50");
+        for bad in [0, 1, MAX_PAGE + 1, u32::MAX] {
+            assert!(matches!(paged_url("https://games.example.com/feed/", bad), Err(AppError::InvalidInput(_))), "page {bad}");
+        }
+        assert!(paged_url("http://games.example.com/feed/", 2).is_err(), "https only");
+        assert_eq!(paged_url("https://games.example.com/feed/", 2)?.host_str(), Some("games.example.com"));
         Ok(())
     }
 

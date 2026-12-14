@@ -196,6 +196,9 @@ const MIGRATIONS: &[&str] = &[
     // 11: the Torznab indexer (migration 9) was removed; the source `{query}`
     // search replaced it. Migration 9 itself stays as published.
     "DROP TABLE indexer_settings;",
+    // 12: speed limits in KiB/s; NULL = unlimited. Validated in Rust (torrent module).
+    "ALTER TABLE torrent_settings ADD COLUMN download_limit_kbps INTEGER;
+     ALTER TABLE torrent_settings ADD COLUMN upload_limit_kbps INTEGER;",
 ];
 
 #[derive(Clone)]
@@ -350,6 +353,26 @@ mod tests {
             let existing: Option<String> = c.query_row("SELECT search_url_template FROM feeds WHERE id = 1", [], |r| r.get(0))?;
             assert_eq!(existing, None, "old sources have no search address");
             c.execute("UPDATE feeds SET search_url_template = 'https://a.test/?s={query}' WHERE id = 1", [])?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_12_adds_unlimited_speed_limits_next_to_existing_settings() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..11] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 11)?;
+        conn.execute("UPDATE torrent_settings SET download_dir = 'D:\\T', seed_on_complete = 1", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let row: (String, i64, Option<i64>, Option<i64>) = c.query_row(
+                "SELECT download_dir, seed_on_complete, download_limit_kbps, upload_limit_kbps FROM torrent_settings WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(row, ("D:\\T".to_owned(), 1, None, None), "settings kept, no limit");
             Ok(())
         })
     }

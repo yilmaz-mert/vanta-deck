@@ -18,10 +18,28 @@ pub fn torrent_cancel_inspect(torrents: State<'_, Torrents>, id: u64) {
     torrents.cancel_inspect(id);
 }
 
-/// Adds a confirmed preview. `destination` overrides the settings' folder.
+/// Adds a confirmed preview. `destination` overrides the settings' folder;
+/// `selected_files` (positions in the previewed list) limits what is downloaded.
 #[tauri::command]
-pub async fn torrent_add(torrents: State<'_, Torrents>, id: u64, destination: Option<String>) -> AppResult<()> {
-    torrents.add(id, destination).await
+pub async fn torrent_add(
+    torrents: State<'_, Torrents>,
+    id: u64,
+    destination: Option<String>,
+    selected_files: Option<Vec<usize>>,
+) -> AppResult<()> {
+    torrents.add(id, destination, selected_files).await
+}
+
+#[tauri::command]
+pub async fn torrent_pause_all(torrents: State<'_, Torrents>) -> AppResult<()> {
+    torrents.pause_all().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn torrent_resume_all(torrents: State<'_, Torrents>) -> AppResult<()> {
+    torrents.resume_all().await;
+    Ok(())
 }
 
 #[tauri::command]

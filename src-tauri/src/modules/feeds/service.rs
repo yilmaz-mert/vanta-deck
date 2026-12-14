@@ -39,6 +39,8 @@ const FIRST_REFRESH_DELAY: Duration = Duration::from_secs(20);
 const MAX_ERROR_CHARS: usize = 200;
 /// Source-search covers downloaded in parallel.
 const COVER_DOWNLOADS_AT_ONCE: usize = 5;
+/// Cards of one search or page that get a cover.
+const MAX_COVERS: usize = 60;
 
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
@@ -197,8 +199,8 @@ impl Feeds {
         Ok(store.replace(ranked))
     }
 
-    /// One source: the phrase search first (multi-word queries), topped up with
-    /// the plain search when it finds too little.
+    /// One source: the query exactly as typed, so a server that sorts by
+    /// relevance keeps its own order.
     async fn search_one(
         &self,
         query: &str,
@@ -208,23 +210,59 @@ impl Feeds {
         template: &str,
         matcher: &Matcher,
     ) -> AppResult<Vec<(FeedItem, search::Remote)>> {
-        let host = net::parse_https_url(feed_url)?.host_str().map(str::to_owned).unwrap_or_default();
-        let client = net::host_client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")), &host)?;
-        let mut items = Vec::new();
-        if let Some(phrase) = search::quoted(query) {
-            match self.fetch_answer(&client, template, &phrase).await {
-                Ok(parsed) => items = parsed.items,
-                Err(err) => tracing::debug!(feed_id = id, error = %err, "phrase search failed; trying the plain search"),
+        let client = source_client(feed_url)?;
+        let parsed = self.fetch_answer(&client, template, query).await?;
+        Ok(search::cards(parsed, id, title, matcher))
+    }
+
+    /// Page `page` (2 to 50) of the sources' own listing (all sources when
+    /// `feed_id` is `None`): fetched live, never stored. Same cards, covers and
+    /// negative ids as a search, so sending to the torrent client and opening
+    /// the source page work the same.
+    pub async fn fetch_page(&self, feed_id: Option<i64>, page: u32) -> AppResult<Vec<FeedItem>> {
+        search::check_page(page)?;
+        let _one_at_a_time = self.inner.searching.lock().await;
+        let (sources, matcher) = self
+            .db()
+            .run(move |c| {
+                let settings = repo::settings(c)?;
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords, &settings.blocked);
+                let sources: Vec<Feed> = repo::feeds(c)?.into_iter().filter(|f| feed_id.is_none_or(|id| id == f.id)).collect();
+                Ok((sources, matcher))
+            })
+            .await?;
+        if sources.is_empty() {
+            return Err(AppError::NotFound("Haber kaynağı".into()));
+        }
+        let mut found = Vec::new();
+        let mut last_error = None;
+        for source in sources {
+            match self.page_one(&source, page, &matcher).await {
+                Ok(mut cards) => found.append(&mut cards),
+                Err(err) => {
+                    tracing::info!(feed_id = source.id, page, error = %err, "source page failed");
+                    last_error = Some(err);
+                }
             }
         }
-        if items.is_empty() || search::downloadable(&items) < search::MIN_PHRASE_HITS {
-            match self.fetch_answer(&client, template, query).await {
-                Ok(parsed) => items = search::merge_unique(items, parsed.items),
-                Err(err) if items.is_empty() => return Err(err),
-                Err(err) => tracing::debug!(feed_id = id, error = %err, "plain top-up search failed"),
-            }
+        if found.is_empty()
+            && let Some(err) = last_error
+        {
+            return Err(err);
         }
-        Ok(search::cards(ParsedFeed { title: title.to_owned(), items }, id, title, matcher))
+        found.truncate(MAX_COVERS);
+        self.fetch_search_covers(&mut found).await;
+        let mut store = self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(store.replace(found))
+    }
+
+    async fn page_one(&self, source: &Feed, page: u32, matcher: &Matcher) -> AppResult<Vec<(FeedItem, search::Remote)>> {
+        let url = search::paged_url(&source.url, page)?;
+        let client = source_client(&source.url)?;
+        let fetched = net::fetch(&client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
+        let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
+        let parsed = blocking_parse(body).await?;
+        Ok(search::page_cards(parsed, source.id, &source.title, matcher))
     }
 
     async fn fetch_answer(&self, client: &reqwest::Client, template: &str, words: &str) -> AppResult<ParsedFeed> {
@@ -249,12 +287,15 @@ impl Feeds {
         }
         let permits = Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS_AT_ONCE));
         let mut tasks = tokio::task::JoinSet::new();
-        for (index, (_, remote)) in results.iter().enumerate().take(search::MAX_RESULTS) {
-            let Some(url) = remote.image_url.clone() else { continue };
+        for (index, (_, remote)) in results.iter().enumerate().take(MAX_COVERS) {
+            if remote.image_candidates.is_empty() {
+                continue;
+            }
+            let candidates = remote.image_candidates.clone();
             let (feeds, permits, dir) = (self.clone(), permits.clone(), dir.clone());
             tasks.spawn(async move {
                 let _slot = permits.acquire().await.ok()?;
-                let jpeg = feeds.cover_jpeg(&url).await.ok()?;
+                let (url, jpeg) = feeds.first_cover(&candidates).await?;
                 let path = dir.join(format!("{}.jpg", images::file_stem(&url)));
                 tokio::fs::write(&path, jpeg).await.ok()?;
                 Some((index, path.to_string_lossy().into_owned()))
@@ -267,8 +308,13 @@ impl Feeds {
         }
     }
 
+    /// The first candidate that downloads and decodes, with the address that worked.
+    async fn first_cover(&self, candidates: &[String]) -> Option<(String, Vec<u8>)> {
+        images::first_working(candidates, |url| async move { self.cover_jpeg(&url).await }).await
+    }
+
     async fn cover_jpeg(&self, url: &str) -> AppResult<Vec<u8>> {
-        let fetched = net::fetch(&self.inner.http, url, MAX_IMAGE_BYTES, &Validators::default()).await?;
+        let fetched = net::fetch_accepting(&self.inner.http, url, MAX_IMAGE_BYTES, &Validators::default(), Some(images::ACCEPT)).await?;
         let body = fetched.body.ok_or_else(|| AppError::Remote("Boş görsel yanıtı".into()))?;
         tauri::async_runtime::spawn_blocking(move || images::shrink(&body)).await?
     }
@@ -440,9 +486,7 @@ impl Feeds {
     }
 
     async fn store_image(&self, feed_id: i64, url: &str) -> AppResult<PathBuf> {
-        let fetched = net::fetch(&self.inner.http, url, MAX_IMAGE_BYTES, &Validators::default()).await?;
-        let body = fetched.body.ok_or_else(|| AppError::Remote("Boş görsel yanıtı".into()))?;
-        let jpeg = tauri::async_runtime::spawn_blocking(move || images::shrink(&body)).await??;
+        let jpeg = self.cover_jpeg(url).await?;
         let dir = self.inner.images_dir.join(feed_id.to_string());
         tokio::fs::create_dir_all(&dir).await?;
         let path = dir.join(format!("{}.jpg", images::file_stem(url)));
@@ -496,6 +540,12 @@ impl Feeds {
 }
 
 /// Deletes what is inside `dir` (the folder itself stays). Missing is fine.
+/// A client for one source's own host (redirects stay on it).
+fn source_client(feed_url: &str) -> AppResult<reqwest::Client> {
+    let host = net::parse_https_url(feed_url)?.host_str().map(str::to_owned).unwrap_or_default();
+    net::host_client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")), &host)
+}
+
 fn clear_dir(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
