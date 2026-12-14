@@ -363,7 +363,6 @@ export interface Feed {
   lastError: string | null;
   lastFetchedAt: number | null;
   itemCount: number;
-  unreadCount: number;
   /** `https://site/?s={query}&feed=rss2` — searches the source's own site. */
   searchUrlTemplate: string | null;
 }
@@ -392,16 +391,11 @@ export interface FeedItem {
   /** Local copy served by the asset protocol; never a remote address. */
   imagePath: string | null;
   publishedAt: number | null;
-  read: boolean;
-  /** Library games and keywords this item mentions. */
+  /** Library games this item mentions. */
   matches: string[];
 }
 
-export type FeedScope = "all" | "library" | "keywords";
-
 export interface FeedItemFilter {
-  scope: FeedScope;
-  unreadOnly: boolean;
   feedId: number | null;
   /** Words the item must all contain (title, summary, details, source name). */
   query: string;
@@ -422,7 +416,6 @@ export interface FeedItemPage {
 export interface FeedSettings {
   /** Minutes between refreshes: 0 (only on request), 15, 30, 60 or 360. */
   intervalMins: number;
-  keywords: string[];
   /** Titles that mention any of these are hidden. */
   blocked: string[];
 }
@@ -527,7 +520,7 @@ interface Commands {
   open_data_dir: { args: NoArgs; result: void };
   get_appearance: { args: NoArgs; result: Appearance };
   set_appearance: { args: { appearance: Appearance }; result: Appearance };
-  show_main_window: { args: NoArgs; result: void };
+  show_main_window: { args: { page: string | null }; result: void };
   hide_main_window: { args: NoArgs; result: void };
   toggle_tray_widget: { args: NoArgs; result: void };
   quit_app: { args: NoArgs; result: void };
@@ -589,8 +582,6 @@ interface Commands {
   remove_feed: { args: { id: number }; result: null };
   list_feed_items: { args: { filter: FeedItemFilter }; result: FeedItemPage };
   refresh_feeds: { args: NoArgs; result: FeedRefreshReport };
-  mark_feed_items_read: { args: { ids: number[] }; result: null };
-  mark_all_feed_items_read: { args: { feedId: number | null }; result: null };
   get_feed_settings: { args: NoArgs; result: FeedSettings };
   set_feed_settings: { args: { settings: FeedSettings }; result: FeedSettings };
   open_feed_item: { args: { id: number }; result: null };
@@ -660,7 +651,8 @@ async function call<K extends keyof Commands>(
 export const ipc = {
   appInfo: () => call("app_info", {}),
   coreStatus: () => call("core_status", {}),
-  showMainWindow: () => call("show_main_window", {}),
+  /** Shows `main`; `page` (only `"downloads"`) also opens that page in it. */
+  showMainWindow: (page: "downloads" | null = null) => call("show_main_window", { page }),
   /** Hides `main` to the tray; the app keeps running. */
   hideMainWindow: () => call("hide_main_window", {}),
   /** Hides the widget if open, otherwise opens it bottom-right on the primary monitor. */
@@ -752,16 +744,14 @@ export const ipc = {
     setSearchTemplate: (id: number, template: string) => call("set_feed_search_template", { id, template }),
     /** Searches the source's own site (never stored). Cards carry negative ids; addresses stay in Rust. */
     searchRemote: (query: string, feedId: number | null) => call("search_remote_feeds", { query, feedId }),
-    /** Page `page` (2–50) of the source's own listing, fetched live and never stored. Same card kind as a search. */
+    /** Page `page` (2–50) of the source's own listing, fetched live and never stored: at least 8 cards, an even count, covers follow as `onFeedCoverReady` events. */
     fetchPage: (feedId: number | null, page: number) => call("fetch_feed_page", { feedId, page }),
     remove: (id: number) => call("remove_feed", { id }),
     items: (filter: FeedItemFilter) => call("list_feed_items", { filter }),
     refresh: () => call("refresh_feeds", {}),
-    markRead: (ids: number[]) => call("mark_feed_items_read", { ids }),
-    markAllRead: (feedId: number | null) => call("mark_all_feed_items_read", { feedId }),
     settings: () => call("get_feed_settings", {}),
     setSettings: (settings: FeedSettings) => call("set_feed_settings", { settings }),
-    /** Opens the item's page in the browser (Rust picks the address) and marks it read. */
+    /** Opens the item's page in the browser (Rust picks the address). */
     openItem: (id: number) => call("open_feed_item", { id }),
     /** Sends the item's magnet / .torrent to the torrent confirmation dialog (Rust reads the address). */
     download: (id: number) => call("download_feed_item", { id }),
@@ -786,6 +776,8 @@ export const ipc = {
   },
 } as const;
 
+/** Mirrors `core::shell::NAVIGATE_EVENT`; emitted to `main` when the tray widget opens a page. */
+const NAVIGATE_EVENT = "vanta://navigate";
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
 const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 /** Mirrors `library::service::GAME_STATUS_EVENT`; broadcast to every window. */
@@ -799,6 +791,15 @@ const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
 
 /** Mirrors `feeds::service::FEEDS_CHANGED_EVENT`; broadcast to every window. */
 const FEEDS_CHANGED_EVENT = "vanta://feeds-changed";
+
+/** Mirrors `feeds::service::COVER_READY_EVENT`. */
+const FEED_COVER_READY_EVENT = "vanta://feed-cover-ready";
+
+/** Payload of `vanta://feed-cover-ready`: a search or page card's cover is now a local file. */
+export interface FeedCoverReady {
+  id: number;
+  imagePath: string;
+}
 
 /** Mirrors `torrent::service::CONFIRM_EVENT`. */
 const TORRENT_CONFIRM_EVENT = "vanta://torrent-confirm";
@@ -930,6 +931,12 @@ export const events = {
     isTauri() ? listen<unknown>(APPEARANCE_CHANGED_EVENT, (e) => handler(e.payload)) : Promise.resolve(noopUnlisten),
   onOpenCommandPalette: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? getCurrentWindow().listen(OPEN_PALETTE_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onNavigateToDownloads: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? getCurrentWindow().listen<unknown>(NAVIGATE_EVENT, (e) => {
+          if (e.payload === "downloads") handler();
+        })
+      : Promise.resolve(noopUnlisten),
   onGameStatus: (handler: (status: GameStatus) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(GAME_STATUS_EVENT, (e) => {
@@ -948,6 +955,15 @@ export const events = {
     isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onFeedsChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(FEEDS_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onFeedCoverReady: (handler: (cover: FeedCoverReady) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(FEED_COVER_READY_EVENT, (e) => {
+          const p = e.payload;
+          if (typeof p === "object" && p !== null && "id" in p && "imagePath" in p && typeof p.id === "number" && typeof p.imagePath === "string") {
+            handler({ id: p.id, imagePath: p.imagePath });
+          }
+        })
+      : Promise.resolve(noopUnlisten),
   onTorrentConfirm: (handler: (update: TorrentInspectUpdate) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(TORRENT_CONFIRM_EVENT, (e) => {

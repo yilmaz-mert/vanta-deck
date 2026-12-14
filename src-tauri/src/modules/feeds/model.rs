@@ -12,7 +12,6 @@ pub struct Feed {
     pub last_error: Option<String>,
     pub last_fetched_at: Option<i64>,
     pub item_count: u32,
-    pub unread_count: u32,
     /// `https://site/?s={query}&feed=rss2`: searches this source's own site.
     pub search_url_template: Option<String>,
 }
@@ -51,27 +50,13 @@ pub struct FeedItem {
     /// Absolute path of the local copy (asset protocol), never a remote address.
     pub image_path: Option<String>,
     pub published_at: Option<i64>,
-    pub read: bool,
-    /// Library games and keywords this item mentions.
+    /// Library games this item mentions.
     pub matches: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Scope {
-    #[default]
-    All,
-    /// Mentions a game of the library.
-    Library,
-    /// Mentions one of the user's keywords.
-    Keywords,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ItemFilter {
-    pub scope: Scope,
-    pub unread_only: bool,
     pub feed_id: Option<i64>,
     /// Words the item must all contain (title, summary, details, source name).
     pub query: String,
@@ -98,7 +83,6 @@ pub struct ItemPage {
 pub struct FeedSettings {
     /// Minutes between automatic refreshes; 0 = only when asked.
     pub interval_mins: u32,
-    pub keywords: Vec<String>,
     /// Titles that mention any of these are hidden.
     #[serde(default)]
     pub blocked: Vec<String>,
@@ -114,6 +98,6 @@ pub struct RefreshReport {
 
 /// Refresh intervals offered (minutes).
 pub const INTERVALS: [u32; 5] = [0, 15, 30, 60, 360];
-pub const MAX_KEYWORDS: usize = 30;
 pub const MAX_BLOCKED: usize = 30;
-pub const MAX_KEYWORD_CHARS: usize = 60;
+/// Longest hidden-title phrase.
+pub const MAX_TERM_CHARS: usize = 60;

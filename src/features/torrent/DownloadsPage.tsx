@@ -5,9 +5,10 @@ import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Field, Input, Select } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
+import { Select } from "@/components/ui/select";
 import { dialogs, errorMessage, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -80,17 +81,12 @@ function Toolbar({ rows }: { rows: TorrentRow[] | null }) {
         </label>
         <Select
           id="torrent-quick-limit"
-          className="numeric h-8 w-[120px]"
+          className="numeric h-8 w-[140px]"
           value={String(limit ?? 0)}
           disabled={!settings}
-          onChange={(e) => void updateTorrentSettings({ downloadLimitKbps: Number(e.target.value) || null })}
-        >
-          {presets.map((p) => (
-            <option key={p ?? 0} value={p ?? 0}>
-              {formatLimit(p)}
-            </option>
-          ))}
-        </Select>
+          onValueChange={(v) => void updateTorrentSettings({ downloadLimitKbps: Number(v) || null })}
+          options={presets.map((p) => ({ value: String(p ?? 0), label: formatLimit(p) }))}
+        />
         {upload !== null ? (
           <span className="numeric text-[12px] text-faint" title="Gönderme sınırı, Ayarlar > İndirmeler'den değişir">
             Gönderme: {formatLimit(upload)}

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tray-widget",
-  "description": "Tray mini widget. Read-only library view plus one-click launch and read-only cloud-save status; plus reading the appearance and \"back up all\" (cloud_backup_all: only uploads changed saves of already configured games); it cannot scan, edit, remove games, touch the SteamGridDB key, restore backups or change the Google connection.",
+  "description": "Tray mini widget. Read-only library view plus one-click launch and read-only cloud-save status; plus reading the appearance and \"back up all\" (cloud_backup_all: only uploads changed saves of already configured games); plus (3.8.1) the downloads status: torrent_list (read-only) and torrent_pause_all / torrent_resume_all, never adding, removing or inspecting a torrent or touching its settings; show_main_window may open only the downloads page; it cannot scan, edit, remove games, touch the SteamGridDB key, restore backups or change the Google connection.",
   "windows": [
     "tray-widget"
   ],
@@ -18,6 +18,9 @@
     "allow-steamgriddb-key-status",
     "allow-cloud-status",
     "allow-cloud-backup-all",
-    "allow-get-appearance"
+    "allow-get-appearance",
+    "allow-torrent-list",
+    "allow-torrent-pause-all",
+    "allow-torrent-resume-all"
   ]
 }

@@ -1,9 +1,10 @@
-import { AppWindow, CloudUpload, LoaderCircle, Maximize2, Play, Power } from "lucide-react";
+import { AppWindow, ArrowDown, CloudUpload, Download, LoaderCircle, Maximize2, Pause, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
 import { useNotices } from "@/app/notices";
+import { formatSize } from "@/app/torrents";
 import { GameCover } from "@/components/game/GameCover";
 import { SessionClock } from "@/components/game/SessionClock";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
@@ -11,11 +12,16 @@ import { NoticeStack } from "@/components/ui/notice-stack";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
-import { ipc } from "@/lib/tauri";
+import { errorMessage, ipc } from "@/lib/tauri";
+import { type TorrentStatus, useTorrentStatus } from "./useTorrentStatus";
 import { cn } from "@/lib/utils";
 
 function openMain() {
   ipc.showMainWindow().catch((err: unknown) => console.error("show main failed", err));
+}
+
+function openDownloads() {
+  ipc.showMainWindow("downloads").catch((err: unknown) => console.error("show downloads failed", err));
 }
 
 function quit() {
@@ -26,6 +32,8 @@ function quit() {
 export function TrayWidget() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const running = snapshot.state === "ready";
+  const downloads = useTorrentStatus();
+  const showDownloads = downloads.lead !== null;
 
   useEffect(() => {
     ensureCoreStatus();
@@ -69,7 +77,8 @@ export function TrayWidget() {
 
       <div className="relative flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3">
         <CloudCard />
-        <QuickLaunch />
+        {showDownloads ? <DownloadsCard status={downloads} /> : null}
+        <QuickLaunch rowCount={showDownloads ? 2 : 3} />
       </div>
 
       <footer className="relative grid shrink-0 grid-cols-[1fr_auto] gap-2 border-t border-hairline p-3">
@@ -143,16 +152,88 @@ function CloudCard() {
   );
 }
 
-/** Running games first (live timer), then the last played / newest: three rows. */
-function QuickLaunch() {
+/** Only while something is downloading or paused: count, the lead download, total speed, one-tap pause/resume. */
+function DownloadsCard({ status }: { status: TorrentStatus }) {
+  const { lead, active, paused, speed } = status;
+  const [busy, setBusy] = useState(false);
+  if (lead === null) return null;
+  const ratio = lead.totalBytes > 0 ? Math.min(1, lead.progressBytes / lead.totalBytes) : 0;
+  const pausing = active > 0;
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      await (pausing ? ipc.torrents.pauseAll() : ipc.torrents.resumeAll());
+    } catch (err) {
+      console.error("downloads toggle failed", errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <WidgetCard>
+      <IconTile>
+        <Download />
+      </IconTile>
+      <div className="min-w-0 flex-1" aria-live="polite">
+        <p className="flex items-baseline gap-2 text-[13px] font-medium text-foreground">
+          İndirmeler
+          <span className="numeric text-[12px] font-normal text-muted-foreground">
+            {active > 0 ? `${active} aktif` : `${paused} duraklatıldı`}
+          </span>
+          {active > 0 ? (
+            <span className="numeric ml-auto inline-flex items-center gap-0.5 text-[12px] font-normal text-muted-foreground tabular-nums" title="Toplam indirme hızı">
+              <ArrowDown className="size-3" aria-hidden />
+              {formatSize(speed)}/s
+            </span>
+          ) : null}
+        </p>
+        <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={lead.name}>
+          {lead.name}
+        </p>
+        <div
+          role="progressbar"
+          aria-label={`${lead.name} ilerlemesi`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.floor(ratio * 100)}
+          className="mt-1.5 h-1 overflow-hidden rounded-full bg-elevated"
+        >
+          <div className="h-full origin-left rounded-full bg-brand transition-transform duration-700 ease-out" style={{ transform: `scaleX(${ratio})` }} />
+        </div>
+        <button
+          type="button"
+          onClick={openDownloads}
+          className="mt-1.5 rounded text-[12px] text-faint underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          İndirmeler'i aç
+        </button>
+      </div>
+      <Button
+        size="icon"
+        variant="secondary"
+        disabled={busy}
+        aria-label={pausing ? "Tüm indirmeleri duraklat" : "Tüm indirmeleri sürdür"}
+        title={pausing ? "Duraklat" : "Sürdür"}
+        onClick={() => void toggle()}
+      >
+        {pausing ? <Pause /> : <Play />}
+      </Button>
+    </WidgetCard>
+  );
+}
+
+/** Running games first (live timer), then the last played / newest: three rows (two beside the downloads card). */
+function QuickLaunch({ rowCount }: { rowCount: number }) {
   const games = useLibrary((s) => s.games);
   const running = useLibrary((s) => s.running);
   const live = games.filter((g) => g.id in running);
   const { games: recent, played } = featuredGames(
     games.filter((g) => !(g.id in running)),
-    3,
+    rowCount,
   );
-  const rows = [...live, ...recent].slice(0, 3);
+  const rows = [...live, ...recent].slice(0, rowCount);
 
   return (
     <section aria-labelledby="quick-launch" className="flex min-h-0 flex-col rounded-xl border border-hairline bg-surface p-1.5">

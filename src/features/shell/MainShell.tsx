@@ -16,6 +16,7 @@ import { PlannedModulePage } from "@/features/planned/PlannedModulePage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
+import { events } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -45,9 +46,20 @@ export function MainShell() {
     ensureTorrents();
     ensureCloudStatus(true);
     loadCloudGames();
+    // The tray widget's "İndirmeler'i aç".
+    let off: (() => void) | undefined;
+    let gone = false;
+    void events.onNavigateToDownloads(() => useUiStore.getState().navigate("downloads")).then((unlisten) => {
+      if (gone) unlisten();
+      else off = unlisten;
+    });
     // Warm the palette chunk once the shell is idle so the first Ctrl+K is instant.
     const id = requestIdleCallback(() => void loadPalette());
-    return () => cancelIdleCallback(id);
+    return () => {
+      cancelIdleCallback(id);
+      gone = true;
+      off?.();
+    };
   }, []);
 
   return (

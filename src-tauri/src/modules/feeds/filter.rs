@@ -1,10 +1,10 @@
-//! Which items mention what the user cares about, and one page of them. Pure.
+//! Which items mention a library game or are hidden by the user's rules, and one page of them. Pure.
 
 use crate::core::title::{has_words, normalize_title};
 
-use super::model::{FeedItem, ItemFilter, ItemPage, Scope};
+use super::model::{FeedItem, ItemFilter, ItemPage};
 
-/// A game title or keyword shorter than this (normalized) is too common to match.
+/// A game title or hidden phrase shorter than this (normalized) is too common to match.
 pub const MIN_KEY_CHARS: usize = 3;
 pub const MAX_PAGE: u32 = 100;
 /// Longer searches are cut: nothing readable needs more.
@@ -23,22 +23,14 @@ fn keys(labels: &[String]) -> Vec<Key> {
         .collect()
 }
 
-/// What one item mentions.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Mentions {
-    pub games: Vec<String>,
-    pub keywords: Vec<String>,
-}
-
 pub struct Matcher {
     games: Vec<Key>,
-    keywords: Vec<Key>,
     blocked: Vec<Key>,
 }
 
 impl Matcher {
-    pub fn new(library_titles: &[String], keywords: &[String], blocked: &[String]) -> Self {
-        Self { games: keys(library_titles), keywords: keys(keywords), blocked: keys(blocked) }
+    pub fn new(library_titles: &[String], blocked: &[String]) -> Self {
+        Self { games: keys(library_titles), blocked: keys(blocked) }
     }
 
     /// The title mentions a term the user asked to hide.
@@ -47,12 +39,10 @@ impl Matcher {
         self.blocked.iter().any(|k| has_words(&text, &k.words))
     }
 
-    pub fn mentions(&self, title: &str, summary: &str) -> Mentions {
+    /// The library games the title or summary mentions.
+    pub fn mentions(&self, title: &str, summary: &str) -> Vec<String> {
         let text = normalize_title(&format!("{title} {summary}"));
-        let hits = |keys: &[Key]| -> Vec<String> {
-            keys.iter().filter(|k| has_words(&text, &k.words)).map(|k| k.label.clone()).collect()
-        };
-        Mentions { games: hits(&self.games), keywords: hits(&self.keywords) }
+        self.games.iter().filter(|k| has_words(&text, &k.words)).map(|k| k.label.clone()).collect()
     }
 }
 
@@ -67,7 +57,7 @@ fn answers(item: &FeedItem, words: &[String]) -> bool {
     words.iter().all(|w| text.contains(&format!(" {w}")))
 }
 
-/// Matches every row, drops hidden titles and those outside `filter.scope`,
+/// Matches every row, drops hidden titles and those outside
 /// `filter.query` or `filter.downloadable_only`, and cuts one page.
 pub fn select_page(rows: Vec<FeedItem>, matcher: &Matcher, filter: &ItemFilter) -> ItemPage {
     let query: String = filter.query.chars().take(MAX_QUERY_CHARS).collect();
@@ -76,14 +66,8 @@ pub fn select_page(rows: Vec<FeedItem>, matcher: &Matcher, filter: &ItemFilter) 
     let mut kept: Vec<FeedItem> = rows
         .into_iter()
         .filter_map(|mut item| {
-            let m = matcher.mentions(&item.title, &item.summary);
-            let wanted = match filter.scope {
-                Scope::All => true,
-                Scope::Library => !m.games.is_empty(),
-                Scope::Keywords => !m.keywords.is_empty(),
-            } && (!filter.downloadable_only || item.download.is_some())
-                && answers(&item, &words);
-            item.matches = m.games.into_iter().chain(m.keywords).collect();
+            let wanted = (!filter.downloadable_only || item.download.is_some()) && answers(&item, &words);
+            item.matches = matcher.mentions(&item.title, &item.summary);
             if !wanted {
                 return None;
             }
@@ -119,46 +103,39 @@ mod tests {
             download_bytes: None,
             image_path: None,
             published_at: None,
-            read: false,
             matches: vec![],
         }
     }
 
     fn matcher() -> Matcher {
-        Matcher::new(&["Hades".into(), "Hollow Knight: Silksong".into(), "Go".into()], &["gpu driver".into()], &[])
+        Matcher::new(&["Hades".into(), "Hollow Knight: Silksong".into(), "Go".into()], &[])
     }
 
     fn hiding() -> Matcher {
-        Matcher::new(&[], &[], &["weather".into(), "\"daily deal\"".into(), "Hades".into()])
+        Matcher::new(&[], &["weather".into(), "\"daily deal\"".into(), "Hades".into()])
     }
 
     #[test]
     fn games_match_as_whole_words_only() {
         let m = matcher().mentions("Hadesville opens", "A new town. Go go go.");
-        assert_eq!(m, Mentions::default());
+        assert!(m.is_empty());
         let m = matcher().mentions("Hades gets a patch", "");
-        assert_eq!(m.games, ["Hades"]);
+        assert_eq!(m, ["Hades"]);
     }
 
     #[test]
     fn punctuation_and_case_do_not_matter() {
         let m = matcher().mentions("HOLLOW KNIGHT - Silksong released!", "New GPU-driver is out");
-        assert_eq!(m.games, ["Hollow Knight: Silksong"]);
-        assert_eq!(m.keywords, ["gpu driver"]);
+        assert_eq!(m, ["Hollow Knight: Silksong"]);
     }
 
     #[test]
-    fn scope_and_paging() {
+    fn paging() {
         let rows = vec![item(1, "Hades patch", ""), item(2, "Weather", ""), item(3, "GPU driver news", ""), item(4, "Hades 2", "")];
         let all = ItemFilter { limit: 2, ..ItemFilter::default() };
         let page = select_page(rows.clone(), &matcher(), &all);
         assert_eq!((page.total, page.items.len()), (4, 2));
         assert_eq!(page.items[0].matches, ["Hades"]);
-
-        let lib = ItemFilter { scope: Scope::Library, limit: 10, ..ItemFilter::default() };
-        assert_eq!(select_page(rows.clone(), &matcher(), &lib).items.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 4]);
-        let kw = ItemFilter { scope: Scope::Keywords, limit: 10, ..ItemFilter::default() };
-        assert_eq!(select_page(rows.clone(), &matcher(), &kw).items.len(), 1);
 
         let second = ItemFilter { offset: 3, limit: 10, ..ItemFilter::default() };
         assert_eq!(select_page(rows.clone(), &matcher(), &second).items.len(), 1);

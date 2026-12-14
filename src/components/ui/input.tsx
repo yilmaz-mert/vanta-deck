@@ -1,17 +1,13 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-const fieldControl =
+export const fieldControl =
   "h-9 w-full min-w-0 rounded-lg border border-hairline bg-canvas px-3 text-[13px] text-foreground outline-none " +
   "transition-[border-color] duration-150 placeholder:text-faint hover:border-hairline-strong " +
   "focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cn(fieldControl, "select-text", className)} {...props} />;
-}
-
-export function Select({ className, ...props }: ComponentProps<"select">) {
-  return <select className={cn(fieldControl, "appearance-auto pr-2", className)} {...props} />;
 }
 
 /** Visible label + control + helper or error text, wired with ids. */

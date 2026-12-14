@@ -21,7 +21,7 @@ const TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: LucideIcon }> 
   { id: "appearance", label: "Görünüm", icon: Palette },
   { id: "library", label: "Kütüphane", icon: Gamepad2 },
   { id: "cloud", label: "Cloud Save", icon: CloudUpload },
-  { id: "feeds", label: "Haber Akışı", icon: Newspaper },
+  { id: "feeds", label: "Repack Oyunlar", icon: Newspaper },
   { id: "downloads", label: "İndirmeler", icon: Download },
   { id: "system", label: "Kısayollar & Sistem", icon: Keyboard },
 ];

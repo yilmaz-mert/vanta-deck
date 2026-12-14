@@ -17,11 +17,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-use super::error::AppResult;
+use super::error::{AppError, AppResult};
 
 pub const MAIN_WINDOW: &str = "main";
 /// Emitted to `main` when the global shortcut fires. Mirrored in `src/lib/tauri.ts`.
 pub const OPEN_PALETTE_EVENT: &str = "vanta://open-command-palette";
+/// Asks `main` to open a page (payload: its id); only [`NAVIGABLE_PAGES`].
+pub const NAVIGATE_EVENT: &str = "vanta://navigate";
+/// Pages another window may ask `main` to open.
+const NAVIGABLE_PAGES: [&str; 1] = ["downloads"];
 pub const PALETTE_SHORTCUT_LABEL: &str = "Alt+Shift+V";
 
 #[derive(Default)]
@@ -99,9 +103,22 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// The page id if another window may ask for it.
+fn navigable(page: &str) -> AppResult<&'static str> {
+    NAVIGABLE_PAGES.iter().copied().find(|p| *p == page).ok_or_else(|| AppError::InvalidInput("Bu sayfa açılamaz".into()))
+}
+
+/// Shows `main`, and (for the tray widget's shortcuts) opens `page` in it.
 #[tauri::command]
-pub fn show_main_window(app: AppHandle) -> AppResult<()> {
-    Ok(show_main(&app)?)
+pub fn show_main_window(app: AppHandle, page: Option<String>) -> AppResult<()> {
+    let page = page.as_deref().map(navigable).transpose()?;
+    show_main(&app)?;
+    if let Some(page) = page
+        && let Err(err) = app.emit_to(MAIN_WINDOW, NAVIGATE_EVENT, page)
+    {
+        tracing::warn!(error = %err, "could not ask main to change page");
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -113,4 +130,17 @@ pub fn hide_main_window(app: AppHandle) -> AppResult<()> {
 pub fn quit_app(app: AppHandle) -> AppResult<()> {
     quit(&app);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_window_may_only_ask_main_for_the_downloads_page() {
+        assert_eq!(navigable("downloads").ok(), Some("downloads"));
+        for refused in ["", "settings", "library", "Downloads", "downloads ", "../downloads"] {
+            assert!(navigable(refused).is_err(), "{refused:?}");
+        }
+    }
 }

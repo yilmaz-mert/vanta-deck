@@ -1,5 +1,5 @@
 /**
- * News feeds state shared by the shell: the sources (with unread counts) and
+ * News feeds state shared by the shell: the sources and
  * the live subscription to `vanta://feeds-changed`. The item list itself lives
  * in the Repack Oyunlar page. Read with selectors.
  */
@@ -57,9 +57,9 @@ export async function refreshFeeds(): Promise<void> {
   try {
     const r = await ipc.feeds.refresh();
     if (r.feeds === 0) {
-      notify({ tone: "info", title: "Henüz haber kaynağı yok", message: "Ayarlar > Haber Akışı'ndan bir adres ekle." });
+      notify({ tone: "info", title: "Henüz haber kaynağı yok", message: "Ayarlar > Repack Oyunlar'dan bir adres ekle." });
     } else if (r.failed > 0) {
-      notify({ tone: "error", title: `${r.failed} kaynak yenilenemedi`, message: "Ayrıntı Ayarlar > Haber Akışı'nda." });
+      notify({ tone: "error", title: `${r.failed} kaynak yenilenemedi`, message: "Ayrıntı Ayarlar > Repack Oyunlar'da." });
     } else {
       notify({ tone: "success", title: "Haberler yenilendi", message: r.newItems > 0 ? `${r.newItems} yeni haber.` : "Yeni haber yok." });
     }

@@ -73,8 +73,6 @@
     "allow-remove-feed",
     "allow-list-feed-items",
     "allow-refresh-feeds",
-    "allow-mark-feed-items-read",
-    "allow-mark-all-feed-items-read",
     "allow-get-feed-settings",
     "allow-set-feed-settings",
     "allow-open-feed-item",

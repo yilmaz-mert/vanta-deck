@@ -52,16 +52,6 @@ pub async fn refresh_feeds(feeds: State<'_, Feeds>) -> AppResult<RefreshReport> 
 }
 
 #[tauri::command]
-pub async fn mark_feed_items_read(feeds: State<'_, Feeds>, ids: Vec<i64>) -> AppResult<()> {
-    feeds.mark_read(ids).await
-}
-
-#[tauri::command]
-pub async fn mark_all_feed_items_read(feeds: State<'_, Feeds>, feed_id: Option<i64>) -> AppResult<()> {
-    feeds.mark_all_read(feed_id).await
-}
-
-#[tauri::command]
 pub async fn get_feed_settings(feeds: State<'_, Feeds>) -> AppResult<FeedSettings> {
     feeds.settings().await
 }

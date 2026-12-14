@@ -25,7 +25,6 @@ pub fn feeds(c: &Connection) -> AppResult<Vec<Feed>> {
     let mut stmt = c.prepare(
         "SELECT f.id, f.url, f.title, f.last_error, f.last_fetched_at,
                 (SELECT count(*) FROM feed_items i WHERE i.feed_id = f.id),
-                (SELECT count(*) FROM feed_items i WHERE i.feed_id = f.id AND i.read_at IS NULL),
                 f.search_url_template
          FROM feeds f ORDER BY f.title COLLATE NOCASE, f.id",
     )?;
@@ -37,8 +36,7 @@ pub fn feeds(c: &Connection) -> AppResult<Vec<Feed>> {
             last_error: r.get(3)?,
             last_fetched_at: r.get(4)?,
             item_count: r.get(5)?,
-            unread_count: r.get(6)?,
-            search_url_template: r.get(7)?,
+            search_url_template: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -195,15 +193,15 @@ pub fn mark_image_failed(c: &Connection, item_id: i64) -> AppResult<()> {
 }
 
 /// Every item (newest first) of one source or all, unmatched.
-pub fn items(c: &Connection, feed_id: Option<i64>, unread_only: bool) -> AppResult<Vec<FeedItem>> {
+pub fn items(c: &Connection, feed_id: Option<i64>) -> AppResult<Vec<FeedItem>> {
     let mut stmt = c.prepare(
-        "SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.url IS NOT NULL, i.image_path, i.published_at, i.read_at IS NOT NULL,
+        "SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.url IS NOT NULL, i.image_path, i.published_at,
                 i.meta_json, CASE WHEN i.magnet IS NOT NULL THEN 'magnet' WHEN i.enclosure_url IS NOT NULL THEN 'file' END, i.enclosure_bytes
          FROM feed_items i JOIN feeds f ON f.id = i.feed_id
-         WHERE (?1 IS NULL OR i.feed_id = ?1) AND (?2 = 0 OR i.read_at IS NULL)
+         WHERE (?1 IS NULL OR i.feed_id = ?1)
          ORDER BY coalesce(i.published_at, i.fetched_at) DESC, i.id DESC",
     )?;
-    let rows = stmt.query_map(params![feed_id, unread_only], |r| {
+    let rows = stmt.query_map(params![feed_id], |r| {
         Ok(FeedItem {
             id: r.get(0)?,
             feed_id: r.get(1)?,
@@ -213,25 +211,16 @@ pub fn items(c: &Connection, feed_id: Option<i64>, unread_only: bool) -> AppResu
             has_link: r.get(5)?,
             image_path: r.get::<_, Option<String>>(6)?.filter(|p| !p.is_empty()),
             published_at: r.get(7)?,
-            read: r.get(8)?,
-            meta: serde_json::from_str::<Vec<MetaPair>>(&r.get::<_, String>(9)?).unwrap_or_default(),
-            download: match r.get::<_, Option<String>>(10)?.as_deref() {
+            meta: serde_json::from_str::<Vec<MetaPair>>(&r.get::<_, String>(8)?).unwrap_or_default(),
+            download: match r.get::<_, Option<String>>(9)?.as_deref() {
                 Some("magnet") => Some(DownloadKind::Magnet),
                 Some("file") => Some(DownloadKind::TorrentFile),
                 _ => None,
             },
-            download_bytes: r.get::<_, Option<i64>>(11)?.and_then(|b| u64::try_from(b).ok()),
+            download_bytes: r.get::<_, Option<i64>>(10)?.and_then(|b| u64::try_from(b).ok()),
             matches: Vec::new(),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-/// Unread items' `(feed id, title)`, so the service can leave hidden ones
-/// out of each source's unread count.
-pub fn unread_titles(c: &Connection) -> AppResult<Vec<(i64, String)>> {
-    let mut stmt = c.prepare("SELECT feed_id, title FROM feed_items WHERE read_at IS NULL")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -250,43 +239,16 @@ pub fn download_source(c: &Connection, id: i64) -> AppResult<(String, Option<Str
     .ok_or_else(|| AppError::NotFound("Haber".into()))
 }
 
-pub fn mark_read(c: &mut Connection, ids: &[i64], now: i64) -> AppResult<()> {
-    let tx = c.transaction()?;
-    for id in ids {
-        tx.execute("UPDATE feed_items SET read_at = ?2 WHERE id = ?1 AND read_at IS NULL", params![id, now])?;
-    }
-    tx.commit()?;
-    Ok(())
-}
-
-pub fn mark_all_read(c: &Connection, feed_id: Option<i64>, now: i64) -> AppResult<()> {
-    c.execute(
-        "UPDATE feed_items SET read_at = ?2 WHERE read_at IS NULL AND (?1 IS NULL OR feed_id = ?1)",
-        params![feed_id, now],
-    )?;
-    Ok(())
-}
-
 pub fn settings(c: &Connection) -> AppResult<FeedSettings> {
-    let (interval_mins, keywords, blocked): (u32, String, String) = c.query_row(
-        "SELECT interval_mins, keywords_json, blocked_json FROM feed_settings WHERE id = 1",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    Ok(FeedSettings {
-        interval_mins,
-        keywords: serde_json::from_str(&keywords).unwrap_or_default(),
-        blocked: serde_json::from_str(&blocked).unwrap_or_default(),
-    })
+    let (interval_mins, blocked): (u32, String) =
+        c.query_row("SELECT interval_mins, blocked_json FROM feed_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(FeedSettings { interval_mins, blocked: serde_json::from_str(&blocked).unwrap_or_default() })
 }
 
+/// (The old `keywords_json` column stays in the table, unused: migrations are append-only.)
 pub fn set_settings(c: &Connection, s: &FeedSettings) -> AppResult<()> {
-    let keywords = serde_json::to_string(&s.keywords).map_err(|e| AppError::InvalidInput(e.to_string()))?;
     let blocked = serde_json::to_string(&s.blocked).map_err(|e| AppError::InvalidInput(e.to_string()))?;
-    c.execute(
-        "UPDATE feed_settings SET interval_mins = ?1, keywords_json = ?2, blocked_json = ?3 WHERE id = 1",
-        params![s.interval_mins, keywords, blocked],
-    )?;
+    c.execute("UPDATE feed_settings SET interval_mins = ?1, blocked_json = ?2 WHERE id = 1", params![s.interval_mins, blocked])?;
     Ok(())
 }
 
@@ -335,23 +297,20 @@ mod tests {
     }
 
     #[test]
-    fn items_seen_again_keep_their_read_mark_and_picture() -> AppResult<()> {
+    fn items_seen_again_keep_their_picture() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             assert_eq!(upsert_items(c, id, &[item("1", "One", 10, Some("https://i.test/1.png"))], 5)?, 1);
-            let item_id = items(c, None, false)?[0].id;
-            mark_read(c, &[item_id], 6)?;
+            let item_id = items(c, None)?[0].id;
             set_image_path(c, item_id, "C:/img/1.jpg")?;
 
             // The same item again, retitled, same picture; plus a new one.
             let again = [item("1", "One (edited)", 10, Some("https://i.test/1.png")), item("2", "Two", 20, None)];
             assert_eq!(upsert_items(c, id, &again, 7)?, 1);
-            let all = items(c, None, false)?;
+            let all = items(c, None)?;
             assert_eq!(all.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Two", "One (edited)"]);
-            assert!(all[1].read && all[1].image_path.as_deref() == Some("C:/img/1.jpg"));
-            assert!(!all[0].read);
-            assert_eq!(feeds(c)?[0].unread_count, 1);
+            assert_eq!(all[1].image_path.as_deref(), Some("C:/img/1.jpg"));
 
             // A changed picture is fetched again.
             upsert_items(c, id, &[item("1", "One", 10, Some("https://i.test/other.png"))], 8)?;
@@ -368,23 +327,22 @@ mod tests {
             let many: Vec<ParsedItem> = (0..10).map(|n| item(&n.to_string(), &format!("T{n}"), n, None)).collect();
             upsert_items(c, id, &many, 50)?;
             prune(c, id, 4)?;
-            let left = items(c, None, false)?;
+            let left = items(c, None)?;
             assert_eq!(left.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["T9", "T8", "T7", "T6"]);
             Ok(())
         })
     }
 
     #[test]
-    fn an_item_seen_again_is_enriched_but_keeps_its_read_mark_and_picture() -> AppResult<()> {
+    fn an_item_seen_again_is_enriched_but_keeps_its_picture() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             // First seen the way an older version stored it: prose only.
             upsert_items(c, id, &[item("1", "Game", 10, Some("https://i.test/c.png"))], 5)?;
-            let item_id = items(c, None, false)?[0].id;
-            mark_read(c, &[item_id], 6)?;
+            let item_id = items(c, None)?[0].id;
             set_image_path(c, item_id, "C:/img/c.jpg")?;
-            assert!(items(c, None, false)?[0].download.is_none());
+            assert!(items(c, None)?[0].download.is_none());
 
             let mut richer = item("1", "Game", 10, Some("https://i.test/c.png"));
             richer.summary = "A real summary".into();
@@ -393,33 +351,19 @@ mod tests {
             richer.enclosure_url = Some("https://a.test/g.torrent".into());
             richer.enclosure_bytes = Some(5_000);
             assert_eq!(upsert_items(c, id, &[richer], 7)?, 0, "not a new item");
-            let got = &items(c, None, false)?[0];
+            let got = &items(c, None)?[0];
             assert_eq!(got.summary, "A real summary");
             assert_eq!(got.meta, [MetaPair { key: "Boyut".into(), value: "5 GB".into() }]);
             assert_eq!((got.download, got.download_bytes), (Some(DownloadKind::Magnet), Some(5_000)));
-            assert!(got.read, "the read mark survives");
-            assert_eq!(got.image_path.as_deref(), Some("C:/img/c.jpg"), "so does the local picture");
+            assert_eq!(got.image_path.as_deref(), Some("C:/img/c.jpg"), "the local picture survives");
 
             // Without a magnet the .torrent enclosure is the download.
             let mut file_only = item("1", "Game", 10, Some("https://i.test/c.png"));
             file_only.enclosure_url = Some("https://a.test/g.torrent".into());
             upsert_items(c, id, &[file_only], 8)?;
-            assert_eq!(items(c, None, false)?[0].download, Some(DownloadKind::TorrentFile));
+            assert_eq!(items(c, None)?[0].download, Some(DownloadKind::TorrentFile));
             assert_eq!(download_source(c, item_id)?, ("Game".into(), None, Some("https://a.test/g.torrent".into())));
             assert!(download_source(c, item_id + 1000).is_err());
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn unread_titles_lists_only_unread_items() -> AppResult<()> {
-        let db = Db::open_in_memory()?;
-        db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
-            upsert_items(c, id, &[item("1", "One", 1, None), item("2", "Two", 2, None)], 5)?;
-            let first = items(c, None, false)?.into_iter().find(|i| i.title == "One").map_or(0, |i| i.id);
-            mark_read(c, &[first], 6)?;
-            assert_eq!(unread_titles(c)?, [(id, "Two".to_owned())]);
             Ok(())
         })
     }
@@ -432,7 +376,7 @@ mod tests {
             let same = Some("https://i.test/same.png");
             upsert_items(c, id, &[item("old", "Old", 1, same), item("new", "New", 2, same), item("lone", "Lone", 0, Some("https://i.test/lone.png"))], 5)?;
             for (item_id, _) in items_missing_image(c, id, 5)? {
-                let path = if item_id == items(c, None, false)?.iter().find(|i| i.title == "Lone").map_or(0, |i| i.id) { "C:/img/lone.jpg" } else { "C:/img/same.jpg" };
+                let path = if item_id == items(c, None)?.iter().find(|i| i.title == "Lone").map_or(0, |i| i.id) { "C:/img/lone.jpg" } else { "C:/img/same.jpg" };
                 set_image_path(c, item_id, path)?;
             }
             // Keep the two newest: "Lone" goes, "Old" and "New" stay and still use same.jpg.
@@ -453,7 +397,7 @@ mod tests {
             mark_image_failed(c, item_id)?;
             upsert_items(c, id, &[item("1", "One", 1, Some("https://i.test/dead.png"))], 6)?;
             assert!(items_missing_image(c, id, 5)?.is_empty());
-            assert!(items(c, None, false)?[0].image_path.is_none());
+            assert!(items(c, None)?[0].image_path.is_none());
             upsert_items(c, id, &[item("1", "One", 1, Some("https://i.test/alive.png"))], 7)?;
             assert_eq!(items_missing_image(c, id, 5)?.len(), 1);
             Ok(())
@@ -461,22 +405,19 @@ mod tests {
     }
 
     #[test]
-    fn read_marks_filters_and_settings() -> AppResult<()> {
+    fn sources_filter_and_settings() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let a = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             let b = insert_feed(c, "https://b.test/f", "B", None, 1)?;
             upsert_items(c, a, &[item("1", "A1", 1, None), item("2", "A2", 2, None)], 5)?;
             upsert_items(c, b, &[item("1", "B1", 3, None)], 5)?;
-            assert_eq!(items(c, Some(a), false)?.len(), 2);
-            mark_all_read(c, Some(a), 9)?;
-            assert_eq!(items(c, None, true)?.len(), 1);
-            mark_all_read(c, None, 9)?;
-            assert!(items(c, None, true)?.is_empty());
+            assert_eq!(items(c, Some(a))?.len(), 2);
+            assert_eq!(items(c, Some(b))?.len(), 1);
 
-            assert_eq!(settings(c)?, FeedSettings { interval_mins: 30, keywords: vec![], blocked: vec![] });
-            set_settings(c, &FeedSettings { interval_mins: 0, keywords: vec!["gpu".into()], blocked: vec!["weather".into()] })?;
-            assert_eq!((settings(c)?.keywords, settings(c)?.blocked), (vec!["gpu".to_owned()], vec!["weather".to_owned()]));
+            assert_eq!(settings(c)?, FeedSettings { interval_mins: 30, blocked: vec![] });
+            set_settings(c, &FeedSettings { interval_mins: 0, blocked: vec!["weather".into()] })?;
+            assert_eq!(settings(c)?, FeedSettings { interval_mins: 0, blocked: vec!["weather".to_owned()] });
             Ok(())
         })
     }

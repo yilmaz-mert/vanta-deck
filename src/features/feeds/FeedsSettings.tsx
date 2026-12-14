@@ -4,7 +4,8 @@ import { formatAgo } from "@/app/cloud";
 import { useFeeds } from "@/app/feeds";
 import { notify } from "@/app/notices";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { errorMessage, type Feed, type FeedSettings, ipc } from "@/lib/tauri";
 
@@ -19,7 +20,7 @@ const INTERVALS: ReadonlyArray<{ mins: number; label: string }> = [
   { mins: 0, label: "Yalnızca ben yenileyince" },
 ];
 
-/** Settings tab "Haber Akışı": sources, refresh interval and keywords. */
+/** Settings tab "Repack Oyunlar": sources, refresh interval and hidden titles. */
 export function FeedsSettingsSection() {
   return (
     <>
@@ -218,26 +219,17 @@ function PreferencesPanel() {
 
   return (
     <Panel>
-      <PanelHeader icon={Rss} title="Yenileme, anahtar kelimeler ve gizleme" />
+      <PanelHeader icon={Rss} title="Yenileme ve gizleme" />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
         <Field id="feed-interval" label="Otomatik yenileme">
-          <Select id="feed-interval" className="max-w-[260px]" value={settings.intervalMins} onChange={(e) => void save({ ...settings, intervalMins: Number(e.target.value) })}>
-            {INTERVALS.map((i) => (
-              <option key={i.mins} value={i.mins}>
-                {i.label}
-              </option>
-            ))}
-          </Select>
+          <Select
+            id="feed-interval"
+            className="max-w-[260px]"
+            value={String(settings.intervalMins)}
+            onValueChange={(v) => void save({ ...settings, intervalMins: Number(v) })}
+            options={INTERVALS.map((i) => ({ value: String(i.mins), label: i.label }))}
+          />
         </Field>
-        <TermEditor
-          id="feed-keyword"
-          label="Anahtar kelimeler"
-          hint="Repack Oyunlar'da bu ifadeleri (tam sözcük olarak) içeren kartlar etiketle işaretlenir."
-          placeholder="ör. nvidia driver"
-          noun="anahtar kelimesini"
-          terms={settings.keywords}
-          onChange={(keywords) => void save({ ...settings, keywords })}
-        />
         <TermEditor
           id="feed-blocked"
           label="Gizlenecek başlıklar"

@@ -6,10 +6,11 @@ import { notify } from "@/app/notices";
 import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input, Select } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
-import { assetUrl, errorMessage, type FeedItem, type FeedMeta, ipc } from "@/lib/tauri";
+import { Select } from "@/components/ui/select";
+import { assetUrl, errorMessage, events, type FeedItem, type FeedMeta, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 30;
@@ -65,7 +66,7 @@ export function FeedsPage() {
     let cancelled = false;
     ipc.feeds
       // The page lists releases you can actually download; hiding rules from Settings apply silently.
-      .items({ scope: "all", unreadOnly: false, feedId, query, downloadableOnly: true, showHidden: false, offset: 0, limit: count })
+      .items({ feedId, query, downloadableOnly: true, showHidden: false, offset: 0, limit: count })
       .then((page) => {
         if (cancelled) return;
         setItems(page.items);
@@ -86,6 +87,27 @@ export function FeedsPage() {
     setPageItems([]);
     setPageBusy(false);
   };
+
+  // Covers of search results and live pages arrive after the cards.
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    const withCover = (list: FeedItem[], id: number, imagePath: string) =>
+      list.some((i) => i.id === id) ? list.map((i) => (i.id === id ? { ...i, imagePath } : i)) : list;
+    void events
+      .onFeedCoverReady(({ id, imagePath }) => {
+        setPageItems((list) => withCover(list, id, imagePath));
+        setRemote((r) => (r === null ? r : { ...r, items: withCover(r.items, id, imagePath) }));
+      })
+      .then((unlisten) => {
+        if (gone) unlisten();
+        else off = unlisten;
+      });
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
 
   const changeFilter = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
@@ -185,16 +207,10 @@ export function FeedsPage() {
             <Select
               aria-label="Kaynak"
               className="w-auto max-w-[240px]"
-              value={feedId ?? ""}
-              onChange={(e) => changeFilter(setFeedId)(e.target.value === "" ? null : Number(e.target.value))}
-            >
-              <option value="">Tüm kaynaklar</option>
-              {feeds?.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.title}
-                </option>
-              ))}
-            </Select>
+              value={feedId === null ? "" : String(feedId)}
+              onValueChange={(v) => changeFilter(setFeedId)(v === "" ? null : Number(v))}
+              options={[{ value: "", label: "Tüm kaynaklar" }, ...(feeds ?? []).map((f) => ({ value: String(f.id), label: f.title }))]}
+            />
             <Button size="sm" disabled={refreshing} onClick={() => void refreshFeeds()}>
               <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />
               Yenile

@@ -1,5 +1,5 @@
 //! News feeds: RSS, Atom and JSON Feed sources the user adds, read in one page
-//! and matched to the library and the user's keywords.
+//! and matched to the library's games.
 //!
 //! # Interface
 //! - [`init`] manages the [`Feeds`] state the `commands` use and starts the
@@ -22,6 +22,7 @@ mod details;
 mod filter;
 mod images;
 mod model;
+mod pages;
 mod parse;
 mod repo;
 mod search;
@@ -38,8 +39,9 @@ use service::Feeds;
 
 /// `$APPDATA/feed-images/` — local copies of item pictures (asset scope).
 const IMAGES_DIR: &str = "feed-images";
-/// `$APPDATA/feed-search-cache/` — covers of the latest source search only
-/// (asset scope); emptied at start-up, before each search and at exit.
+/// `$APPDATA/feed-search-cache/` — covers of source searches and live pages
+/// (asset scope); at most 60 files (least recently used go first), emptied
+/// at start-up and at exit.
 const SEARCH_CACHE_DIR: &str = "feed-search-cache";
 
 /// Called when the app exits: no search cover outlives the run.

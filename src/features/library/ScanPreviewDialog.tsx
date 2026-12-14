@@ -4,7 +4,8 @@ import { attempt, formatBytes, pickAndScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
-import { Input, Select } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { errorMessage, ipc, type ScanCandidate, type ScanReport } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useLibraryView } from "./library-view";
@@ -252,16 +253,13 @@ function ScanRow({ row, folder, onChange }: { row: Row; folder: string; onChange
           <Select
             aria-label={`${row.title} için başlatılacak dosya`}
             value={row.exePath}
-            onChange={(e) => onChange({ exePath: e.target.value })}
+            onValueChange={(v) => onChange({ exePath: v })}
             className="numeric h-8 text-[12px]"
-          >
-            {candidate.exeOptions.map((option, i) => (
-              <option key={option.path} value={option.path}>
-                {option.relative} · {formatBytes(option.sizeBytes)}
-                {i === 0 ? " · önerilen" : ""}
-              </option>
-            ))}
-          </Select>
+            options={candidate.exeOptions.map((option, i) => ({
+              value: option.path,
+              label: `${option.relative} · ${formatBytes(option.sizeBytes)}${i === 0 ? " · önerilen" : ""}`,
+            }))}
+          />
         ) : (
           <span className="flex h-8 items-center text-[12px] text-muted-foreground">Tek seçenek</span>
         )}

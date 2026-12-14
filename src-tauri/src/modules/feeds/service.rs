@@ -11,8 +11,9 @@ use tokio::sync::{Mutex, Notify};
 
 use super::filter::{self, MIN_KEY_CHARS, Matcher};
 use super::images;
+use super::pages::{self, PageCache, PageKey};
 use super::model::{
-    Feed, FeedItem, FeedSettings, INTERVALS, ItemFilter, ItemPage, MAX_BLOCKED, MAX_KEYWORD_CHARS, MAX_KEYWORDS, RefreshReport,
+    Feed, FeedItem, FeedSettings, INTERVALS, ItemFilter, ItemPage, MAX_BLOCKED, MAX_TERM_CHARS, RefreshReport,
 };
 use super::parse::{self, ParsedFeed};
 use super::search::{self, RemoteResults};
@@ -25,8 +26,10 @@ use crate::core::magnet;
 use crate::core::title::normalize_title;
 use crate::core::net::{self, Validators};
 
-/// Pushed to every window whenever sources, items or read marks change.
+/// Pushed to every window whenever sources or items change.
 pub const FEEDS_CHANGED_EVENT: &str = "vanta://feeds-changed";
+/// A card's cover finished downloading: `{ id, imagePath }` for a result id.
+pub const COVER_READY_EVENT: &str = "vanta://feed-cover-ready";
 
 const MAX_FEED_BYTES: usize = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -39,8 +42,15 @@ const FIRST_REFRESH_DELAY: Duration = Duration::from_secs(20);
 const MAX_ERROR_CHARS: usize = 200;
 /// Source-search covers downloaded in parallel.
 const COVER_DOWNLOADS_AT_ONCE: usize = 5;
-/// Cards of one search or page that get a cover.
-const MAX_COVERS: usize = 60;
+/// Covers of the page after the one on screen that are fetched ahead.
+const PREFETCH_COVERS: usize = 12;
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CoverReady {
+    id: i64,
+    image_path: String,
+}
 
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
@@ -60,24 +70,33 @@ struct Inner {
     wake: Notify,
     /// The latest "search the source" results: in memory only, never stored.
     remote: std::sync::Mutex<RemoteResults>,
-    /// One source search at a time, so a newer search never has its cover
-    /// folder emptied by an older one still downloading.
+    /// One search or page request at a time.
     searching: Mutex<()>,
-    /// `$APPDATA/feed-search-cache/`: covers of the latest search only.
+    /// `$APPDATA/feed-search-cache/`: covers of searches and live pages, at
+    /// most [`pages::MAX_COVER_FILES`] (least recently used go first).
     search_cache_dir: PathBuf,
+    /// The last few live listing pages, in memory only.
+    pages: std::sync::Mutex<PageCache<(FeedItem, search::Remote)>>,
+    /// Bumped by every answer: covers still downloading for an older one stop.
+    cover_generation: std::sync::atomic::AtomicU64,
 }
 
 impl Feeds {
     pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf, search_cache_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
-        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new(), remote: Default::default(), searching: Mutex::new(()), search_cache_dir }) })
+        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new(), remote: Default::default(), searching: Mutex::new(()), search_cache_dir, pages: std::sync::Mutex::new(PageCache::new(pages::PAGE_CACHE, pages::PAGE_TTL)), cover_generation: Default::default() }) })
     }
 
     fn db(&self) -> &Db {
         &self.inner.db
     }
 
+    fn pages(&self) -> std::sync::MutexGuard<'_, PageCache<(FeedItem, search::Remote)>> {
+        self.inner.pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn changed(&self) {
+        self.pages().clear(); // sources or items changed: fetched pages may be stale
         if let Err(err) = self.inner.app.emit(FEEDS_CHANGED_EVENT, ()) {
             tracing::warn!(error = %err, "could not emit feeds-changed");
         }
@@ -86,15 +105,15 @@ impl Feeds {
     // ── Reading ──────────────────────────────────────────────────────────
 
     pub async fn list(&self) -> AppResult<Vec<Feed>> {
-        self.db().run(|c| visible_feeds(c)).await
+        self.db().run(|c| repo::feeds(c)).await
     }
 
     pub async fn items(&self, filter: ItemFilter) -> AppResult<ItemPage> {
         self.db()
             .run(move |c| {
                 let settings = repo::settings(c)?;
-                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords, &settings.blocked);
-                let rows = repo::items(c, filter.feed_id, filter.unread_only)?;
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.blocked);
+                let rows = repo::items(c, filter.feed_id)?;
                 Ok(filter::select_page(rows, &matcher, &filter))
             })
             .await
@@ -143,7 +162,7 @@ impl Feeds {
             feeds.fetch_images(id).await;
             feeds.changed();
         });
-        self.db().run(move |c| visible_feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))).await
+        self.db().run(move |c| repo::feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))).await
     }
 
     /// Sets (or, when blank, clears) the address that searches this source's own site.
@@ -152,7 +171,7 @@ impl Feeds {
             .run(move |c| {
                 let template = search::validated_template(&repo::feed_url(c, id)?, &raw)?;
                 repo::set_search_template(c, id, template.as_deref())?;
-                visible_feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))
+                repo::feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))
             })
             .await
             .inspect(|_| self.changed())
@@ -161,8 +180,8 @@ impl Feeds {
     /// Searches the sources that have a search address (or just `feed_id`)
     /// through their own site. The answer goes through the same parser and the
     /// same hiding rules as the stored list, is ranked by relevance and kept
-    /// only in memory; its covers live in a cache folder that is emptied at
-    /// the next search and when the app closes.
+    /// only in memory. The cards come back at once; their covers follow as
+    /// `vanta://feed-cover-ready` events.
     pub async fn search_remote(&self, query: String, feed_id: Option<i64>) -> AppResult<Vec<FeedItem>> {
         let query = search::clean_query(&query)?;
         let _one_at_a_time = self.inner.searching.lock().await;
@@ -170,12 +189,12 @@ impl Feeds {
             .db()
             .run(move |c| {
                 let settings = repo::settings(c)?;
-                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords, &settings.blocked);
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.blocked);
                 Ok((repo::searchable(c, feed_id)?, matcher))
             })
             .await?;
         if sources.is_empty() {
-            return Err(AppError::InvalidInput("Aranabilecek bir kaynak yok; Ayarlar > Haber Akışı'nda kaynağa arama adresi ekleyin".into()));
+            return Err(AppError::InvalidInput("Aranabilecek bir kaynak yok; Ayarlar > Repack Oyunlar'da kaynağa arama adresi ekleyin".into()));
         }
         let mut found = Vec::new();
         let mut last_error = None;
@@ -193,10 +212,7 @@ impl Feeds {
         {
             return Err(err);
         }
-        let mut ranked = search::ranked(found, &query);
-        self.fetch_search_covers(&mut ranked).await;
-        let mut store = self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(store.replace(ranked))
+        Ok(self.publish(search::ranked(found, &query)))
     }
 
     /// One source: the query exactly as typed, so a server that sorts by
@@ -216,9 +232,11 @@ impl Feeds {
     }
 
     /// Page `page` (2 to 50) of the sources' own listing (all sources when
-    /// `feed_id` is `None`): fetched live, never stored. Same cards, covers and
-    /// negative ids as a search, so sending to the torrent client and opening
-    /// the source page work the same.
+    /// `feed_id` is `None`): fetched live, never stored. At least
+    /// [`pages::MIN_PAGE_ITEMS`] downloadable cards and an even count: a short
+    /// page borrows the missing ones from the next (the next page then skips
+    /// them). Cards come back at once with the covers already cached; the rest
+    /// follow as events, and the next pages are fetched ahead.
     pub async fn fetch_page(&self, feed_id: Option<i64>, page: u32) -> AppResult<Vec<FeedItem>> {
         search::check_page(page)?;
         let _one_at_a_time = self.inner.searching.lock().await;
@@ -226,7 +244,7 @@ impl Feeds {
             .db()
             .run(move |c| {
                 let settings = repo::settings(c)?;
-                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords, &settings.blocked);
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.blocked);
                 let sources: Vec<Feed> = repo::feeds(c)?.into_iter().filter(|f| feed_id.is_none_or(|id| id == f.id)).collect();
                 Ok((sources, matcher))
             })
@@ -234,13 +252,34 @@ impl Feeds {
         if sources.is_empty() {
             return Err(AppError::NotFound("Haber kaynağı".into()));
         }
+        let (sources, matcher) = (Arc::new(sources), Arc::new(matcher));
+        let base = self.page_base(&sources, &matcher, (feed_id, page)).await?;
+        let skip = self.pages().skip((feed_id, page));
+        let next = if pages::needs_top_up(base.len(), skip) {
+            // The listing may simply end here: then the page stays short.
+            self.page_base(&sources, &matcher, (feed_id, page + 1)).await.unwrap_or_default()
+        } else {
+            Arc::default()
+        };
+        let (list, borrowed) = pages::top_up(&base, &next, skip);
+        self.pages().set_skip((feed_id, page + 1), borrowed);
+        self.prefetch(sources, matcher, feed_id, page);
+        Ok(self.publish(list))
+    }
+
+    /// One listing page as cards (downloadable, not hidden), from the page
+    /// cache or the sources. A source that fails is left out; all failing is an error.
+    async fn page_base(&self, sources: &[Feed], matcher: &Matcher, key: PageKey) -> AppResult<Arc<Vec<(FeedItem, search::Remote)>>> {
+        if let Some(hit) = self.pages().get(key, std::time::Instant::now()) {
+            return Ok(hit);
+        }
         let mut found = Vec::new();
         let mut last_error = None;
         for source in sources {
-            match self.page_one(&source, page, &matcher).await {
+            match self.page_one(source, key.1, matcher).await {
                 Ok(mut cards) => found.append(&mut cards),
                 Err(err) => {
-                    tracing::info!(feed_id = source.id, page, error = %err, "source page failed");
+                    tracing::info!(feed_id = source.id, page = key.1, error = %err, "source page failed");
                     last_error = Some(err);
                 }
             }
@@ -250,10 +289,7 @@ impl Feeds {
         {
             return Err(err);
         }
-        found.truncate(MAX_COVERS);
-        self.fetch_search_covers(&mut found).await;
-        let mut store = self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(store.replace(found))
+        Ok(self.pages().put(key, std::time::Instant::now(), found))
     }
 
     async fn page_one(&self, source: &Feed, page: u32, matcher: &Matcher) -> AppResult<Vec<(FeedItem, search::Remote)>> {
@@ -262,7 +298,115 @@ impl Feeds {
         let fetched = net::fetch(&client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
         let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
         let parsed = blocking_parse(body).await?;
-        Ok(search::page_cards(parsed, source.id, &source.title, matcher))
+        Ok(search::cards(parsed, source.id, &source.title, matcher))
+    }
+
+    /// Quietly warms the cache with the two pages after `page` and the covers
+    /// of the first of them, so the next click opens at once.
+    fn prefetch(&self, sources: Arc<Vec<Feed>>, matcher: Arc<Matcher>, feed_id: Option<i64>, page: u32) {
+        let feeds = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut ahead = None;
+            for next in [page + 1, page + 2] {
+                match feeds.page_base(&sources, &matcher, (feed_id, next)).await {
+                    Ok(cards) if next == page + 1 => ahead = Some(cards),
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::debug!(page = next, error = %err, "prefetch stopped");
+                        break;
+                    }
+                }
+            }
+            let Some(cards) = ahead else { return };
+            let jobs: Vec<_> = cards
+                .iter()
+                .take(PREFETCH_COVERS)
+                .filter(|(_, r)| !r.image_candidates.is_empty() && feeds.cached_cover(&r.image_candidates).is_none())
+                .map(|(_, r)| (None, r.image_candidates.clone()))
+                .collect();
+            feeds.download_covers(jobs, None).await;
+        });
+    }
+
+    /// Numbers `cards` as the current results (older ones expire), gives each
+    /// the cover that is already cached, and fetches the others in the background.
+    fn publish(&self, mut cards: Vec<(FeedItem, search::Remote)>) -> Vec<FeedItem> {
+        for (item, remote) in &mut cards {
+            item.image_path = self.cached_cover(&remote.image_candidates);
+        }
+        let mut store = self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let items = store.replace(cards);
+        let jobs: Vec<(Option<i64>, Vec<String>)> = items
+            .iter()
+            .filter(|i| i.image_path.is_none())
+            .filter_map(|i| store.get(i.id).ok().filter(|r| !r.image_candidates.is_empty()).map(|r| (Some(i.id), r.image_candidates.clone())))
+            .collect();
+        drop(store);
+        let generation = self.inner.cover_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if !jobs.is_empty() {
+            let feeds = self.clone();
+            tauri::async_runtime::spawn(async move { feeds.download_covers(jobs, Some(generation)).await });
+        }
+        items
+    }
+
+    /// The cached file of the first candidate that has one (and marks it used).
+    fn cached_cover(&self, candidates: &[String]) -> Option<String> {
+        candidates.iter().find_map(|url| {
+            let path = self.cover_path(url);
+            path.is_file().then(|| {
+                pages::touch(&path);
+                path.to_string_lossy().into_owned()
+            })
+        })
+    }
+
+    fn cover_path(&self, url: &str) -> PathBuf {
+        self.inner.search_cache_dir.join(format!("{}.jpg", images::file_stem(url)))
+    }
+
+    /// Downloads covers a few at a time into the cache folder (same size and
+    /// decoding checks as stored pictures); for a result id the finished one
+    /// is announced. A generation that is no longer current stops early.
+    async fn download_covers(&self, jobs: Vec<(Option<i64>, Vec<String>)>, generation: Option<u64>) {
+        if jobs.is_empty() {
+            return;
+        }
+        if let Err(err) = tokio::fs::create_dir_all(&self.inner.search_cache_dir).await {
+            tracing::warn!(error = %err, "could not create the search cover cache");
+            return;
+        }
+        let permits = Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS_AT_ONCE));
+        let mut tasks = tokio::task::JoinSet::new();
+        for (id, candidates) in jobs {
+            let (feeds, permits) = (self.clone(), permits.clone());
+            tasks.spawn(async move {
+                let _slot = permits.acquire().await.ok()?;
+                if generation.is_some_and(|g| feeds.inner.cover_generation.load(std::sync::atomic::Ordering::Relaxed) != g) {
+                    return None;
+                }
+                let path = match feeds.cached_cover(&candidates) {
+                    Some(path) => path,
+                    None => {
+                        let (url, jpeg) = feeds.first_cover(&candidates).await?;
+                        let file = feeds.cover_path(&url);
+                        tokio::fs::write(&file, jpeg).await.ok()?;
+                        file.to_string_lossy().into_owned()
+                    }
+                };
+                if let Some(id) = id
+                    && let Err(err) = feeds.inner.app.emit(COVER_READY_EVENT, CoverReady { id, image_path: path })
+                {
+                    tracing::warn!(error = %err, "could not emit feed-cover-ready");
+                }
+                Some(())
+            });
+        }
+        while tasks.join_next().await.is_some() {}
+        let dir = self.inner.search_cache_dir.clone();
+        if let Err(err) = tauri::async_runtime::spawn_blocking(move || pages::prune_files(&dir, pages::MAX_COVER_FILES)).await {
+            tracing::debug!(error = %err, "cover cache pruning failed");
+        }
     }
 
     async fn fetch_answer(&self, client: &reqwest::Client, template: &str, words: &str) -> AppResult<ParsedFeed> {
@@ -270,42 +414,6 @@ impl Feeds {
         let fetched = net::fetch(client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
         let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
         blocking_parse(body).await
-    }
-
-    /// Empties the cover cache and downloads the covers of `results` into it
-    /// (a few at a time, same size and decoding checks as stored pictures).
-    /// A cover that cannot be had leaves the card with the placeholder.
-    async fn fetch_search_covers(&self, results: &mut [(FeedItem, search::Remote)]) {
-        let dir = self.inner.search_cache_dir.clone();
-        let wipe = dir.clone();
-        if let Err(err) = tauri::async_runtime::spawn_blocking(move || clear_dir(&wipe)).await {
-            tracing::warn!(error = %err, "could not empty the search cover cache");
-        }
-        if let Err(err) = tokio::fs::create_dir_all(&dir).await {
-            tracing::warn!(error = %err, "could not create the search cover cache");
-            return;
-        }
-        let permits = Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS_AT_ONCE));
-        let mut tasks = tokio::task::JoinSet::new();
-        for (index, (_, remote)) in results.iter().enumerate().take(MAX_COVERS) {
-            if remote.image_candidates.is_empty() {
-                continue;
-            }
-            let candidates = remote.image_candidates.clone();
-            let (feeds, permits, dir) = (self.clone(), permits.clone(), dir.clone());
-            tasks.spawn(async move {
-                let _slot = permits.acquire().await.ok()?;
-                let (url, jpeg) = feeds.first_cover(&candidates).await?;
-                let path = dir.join(format!("{}.jpg", images::file_stem(&url)));
-                tokio::fs::write(&path, jpeg).await.ok()?;
-                Some((index, path.to_string_lossy().into_owned()))
-            });
-        }
-        while let Some(done) = tasks.join_next().await {
-            if let Ok(Some((index, path))) = done {
-                results[index].0.image_path = Some(path);
-            }
-        }
     }
 
     /// The first candidate that downloads and decodes, with the address that worked.
@@ -337,29 +445,16 @@ impl Feeds {
         Ok(())
     }
 
-    // ── Reading marks and opening ────────────────────────────────────────
+    // ── Opening ──────────────────────────────────────────────────────────
 
-    pub async fn mark_read(&self, ids: Vec<i64>) -> AppResult<()> {
-        self.db().run(move |c| repo::mark_read(c, &ids, unix_now())).await?;
-        self.changed();
-        Ok(())
-    }
-
-    pub async fn mark_all_read(&self, feed_id: Option<i64>) -> AppResult<()> {
-        self.db().run(move |c| repo::mark_all_read(c, feed_id, unix_now())).await?;
-        self.changed();
-        Ok(())
-    }
-
-    /// Opens an item's page in the browser (the address stays in Rust) and marks it read.
+    /// Opens an item's page in the browser (the address stays in Rust).
     pub async fn open_item(&self, id: i64) -> AppResult<()> {
         if id < 0 {
             let page = self.remote_result(id)?.page_url.ok_or_else(|| AppError::NotFound("Haber bağlantısı".into()))?;
             return self.open_page(&page).await;
         }
         let url = self.db().run(move |c| repo::item_url(c, id)).await?;
-        self.open_page(&url).await?;
-        self.mark_read(vec![id]).await
+        self.open_page(&url).await
     }
 
     async fn open_page(&self, url: &str) -> AppResult<()> {
@@ -565,33 +660,13 @@ fn host_of(url: &str) -> String {
     reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| url.to_owned())
 }
 
-/// The sources with unread counts that leave out hidden titles, so the badge
-/// and the page never promise items the user chose not to see.
-fn visible_feeds(c: &rusqlite::Connection) -> AppResult<Vec<Feed>> {
-    let mut feeds = repo::feeds(c)?;
-    let blocked = repo::settings(c)?.blocked;
-    if !blocked.is_empty() {
-        let matcher = Matcher::new(&[], &[], &blocked);
-        for (feed_id, title) in repo::unread_titles(c)? {
-            if matcher.is_blocked(&title)
-                && let Some(feed) = feeds.iter_mut().find(|f| f.id == feed_id)
-            {
-                feed.unread_count = feed.unread_count.saturating_sub(1);
-            }
-        }
-    }
-    Ok(feeds)
-}
-
-/// Settings the page may send: a known interval and a few short words to
-/// look for and to hide.
+/// Settings the page may send: a known interval and a few short phrases to hide.
 fn validated(settings: FeedSettings) -> AppResult<FeedSettings> {
     if !INTERVALS.contains(&settings.interval_mins) {
         return Err(AppError::InvalidInput("Geçersiz yenileme aralığı".into()));
     }
-    let keywords = clean_terms(settings.keywords, MAX_KEYWORDS, "Anahtar kelime", "anahtar kelime")?;
     let blocked = clean_terms(settings.blocked, MAX_BLOCKED, "Gizlenecek ifade", "gizlenecek ifade")?;
-    Ok(FeedSettings { interval_mins: settings.interval_mins, keywords, blocked })
+    Ok(FeedSettings { interval_mins: settings.interval_mins, blocked })
 }
 
 /// Trims, drops blanks and case-insensitive duplicates, and enforces the limits.
@@ -602,8 +677,8 @@ fn clean_terms(raw: Vec<String>, max_count: usize, singular: &str, plural: &str)
         if word.is_empty() || terms.iter().any(|k| k.eq_ignore_ascii_case(&word)) {
             continue;
         }
-        if word.chars().count() > MAX_KEYWORD_CHARS {
-            return Err(AppError::InvalidInput(format!("{singular} en fazla {MAX_KEYWORD_CHARS} karakter olabilir")));
+        if word.chars().count() > MAX_TERM_CHARS {
+            return Err(AppError::InvalidInput(format!("{singular} en fazla {MAX_TERM_CHARS} karakter olabilir")));
         }
         // Shorter ones are too common to match anything (see `filter::MIN_KEY_CHARS`).
         if normalize_title(&word).chars().count() < MIN_KEY_CHARS {
@@ -652,13 +727,13 @@ mod tests {
         Ok(())
     }
 
-    fn settings(interval: u32, words: &[&str]) -> FeedSettings {
-        FeedSettings { interval_mins: interval, keywords: words.iter().map(|w| (*w).to_owned()).collect(), blocked: vec![] }
+    fn settings(interval: u32) -> FeedSettings {
+        FeedSettings { interval_mins: interval, blocked: vec![] }
     }
 
     #[test]
-    fn hidden_phrases_are_cleaned_and_bounded_like_keywords() -> AppResult<()> {
-        let with = |blocked: Vec<String>| FeedSettings { interval_mins: 30, keywords: vec![], blocked };
+    fn hidden_phrases_are_cleaned_and_bounded() -> AppResult<()> {
+        let with = |blocked: Vec<String>| FeedSettings { interval_mins: 30, blocked };
         let ok = validated(with(vec!["  daily   deal ".into(), "Daily Deal".into(), "".into(), "weather".into()]))?;
         assert_eq!(ok.blocked, ["daily deal", "weather"]);
         assert!(validated(with(vec!["x".repeat(61)])).is_err());
@@ -669,20 +744,9 @@ mod tests {
 
     #[test]
     fn only_known_intervals_are_accepted() {
-        assert!(validated(settings(30, &[])).is_ok());
-        assert!(validated(settings(0, &[])).is_ok());
-        assert!(validated(settings(7, &[])).is_err());
-    }
-
-    #[test]
-    fn keywords_are_trimmed_deduplicated_and_bounded() -> AppResult<()> {
-        let ok = validated(settings(30, &["  gpu   driver ", "GPU driver", "", "patch"]))?;
-        assert_eq!(ok.keywords, ["gpu driver", "patch"]);
-        assert!(validated(settings(30, &[&"x".repeat(61)])).is_err());
-        let many: Vec<String> = (0..31).map(|n| format!("kw{n}")).collect();
-        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
-        assert!(validated(settings(30, &refs)).is_err());
-        Ok(())
+        assert!(validated(settings(30)).is_ok());
+        assert!(validated(settings(0)).is_ok());
+        assert!(validated(settings(7)).is_err());
     }
 
     #[test]

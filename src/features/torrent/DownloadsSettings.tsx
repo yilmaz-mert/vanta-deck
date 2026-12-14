@@ -2,8 +2,9 @@ import { Download, FolderInput, Gauge, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { dialogs } from "@/lib/tauri";
 
@@ -154,10 +155,17 @@ function LimitField({
           className="numeric"
         />
       </Field>
-      <Select aria-label={`${label} birimi`} value={unit} onChange={(e) => setUnit(e.target.value as LimitUnit)} disabled={disabled} className="w-[88px]">
-        <option value="MB">MB/sn</option>
-        <option value="KB">KB/sn</option>
-      </Select>
+      <Select
+        aria-label={`${label} birimi`}
+        value={unit}
+        onValueChange={(v) => setUnit(v as LimitUnit)}
+        disabled={disabled}
+        className="w-[104px]"
+        options={[
+          { value: "MB", label: "MB/sn" },
+          { value: "KB", label: "KB/sn" },
+        ]}
+      />
       <Button type="submit" size="sm" disabled={disabled || !changed}>
         Uygula
       </Button>

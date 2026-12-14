@@ -155,14 +155,8 @@ pub fn cards(parsed: ParsedFeed, feed_id: i64, feed_title: &str, matcher: &Match
         .collect()
 }
 
-/// Cards for a page of a source's own listing: like the stored list, an item
-/// without a download stays (it can still open its page); hidden ones go.
-pub fn page_cards(parsed: ParsedFeed, feed_id: i64, feed_title: &str, matcher: &Matcher) -> Vec<(FeedItem, Remote)> {
-    parsed.items.into_iter().filter(|i| !matcher.is_blocked(&i.title)).map(|i| card(i, feed_id, feed_title, matcher)).collect()
-}
-
 fn card(i: ParsedItem, feed_id: i64, feed_title: &str, matcher: &Matcher) -> (FeedItem, Remote) {
-    let m = matcher.mentions(&i.title, &i.summary);
+    let matches = matcher.mentions(&i.title, &i.summary);
     let download = if i.magnet.is_some() {
         Some(DownloadKind::Magnet)
     } else if i.enclosure_url.is_some() {
@@ -182,8 +176,7 @@ fn card(i: ParsedItem, feed_id: i64, feed_title: &str, matcher: &Matcher) -> (Fe
         download_bytes: i.enclosure_bytes,
         image_path: None,
         published_at: i.published_at,
-        read: true,
-        matches: m.games.into_iter().chain(m.keywords).collect(),
+        matches,
     };
     (item, Remote { title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url, image_candidates: i.image_candidates })
 }
@@ -301,7 +294,7 @@ mod tests {
     #[test]
     fn a_synthetic_answer_becomes_clean_downloadable_cards_that_keep_addresses_in_rust() -> AppResult<()> {
         let parsed = parse::parse(synthetic_answer().as_bytes())?;
-        let matcher = Matcher::new(&[], &[], &["cam rip".to_owned()]);
+        let matcher = Matcher::new(&[], &["cam rip".to_owned()]);
         let found = ranked(cards(parsed, 7, "Games", &matcher), "alpha quest");
         let titles: Vec<&str> = found.iter().map(|(i, _)| i.title.as_str()).collect();
         assert_eq!(titles, ["Alpha Quest v1.2", "Delta Torrent"], "no download / hidden title: dropped; best match first");
@@ -357,7 +350,7 @@ mod tests {
             post("b", "Tower of Fire", "legend of the north", 9),
             post("c", "Legend Hunters", "x", 5),
         ];
-        let matcher = Matcher::new(&[], &[], &[]);
+        let matcher = Matcher::new(&[], &[]);
         let parsed = parse::parse(answer(&items).as_bytes())?;
         let found = ranked(cards(parsed, 1, "S", &matcher), "Legend of Zelda");
         assert_eq!(titles(&found), ["Zelda Fan Game", "Tower of Fire", "Legend Hunters"], "no re-sort, no date order");
@@ -373,7 +366,7 @@ mod tests {
             post("d", "The Other Day", "x", 3),
             post("e", "Legend of the North", "x", 4),
         ];
-        let matcher = Matcher::new(&[], &[], &[]);
+        let matcher = Matcher::new(&[], &[]);
         let parsed = parse::parse(answer(&items).as_bytes())?;
         let found = ranked(cards(parsed, 1, "S", &matcher), "Legend of Zelda");
         assert_eq!(
@@ -389,7 +382,7 @@ mod tests {
     #[test]
     fn a_query_of_only_short_words_still_matches_on_them() -> AppResult<()> {
         let items = [post("a", "Out of Time", "x", 1), post("b", "Nothing", "x", 2)];
-        let matcher = Matcher::new(&[], &[], &[]);
+        let matcher = Matcher::new(&[], &[]);
         let parsed = parse::parse(answer(&items).as_bytes())?;
         let found = ranked(cards(parsed, 1, "S", &matcher), "of");
         assert_eq!(relevance(&found[0].0, "of"), 4, "the whole phrase");
@@ -407,7 +400,7 @@ mod tests {
             post("e", "Unrelated", "nothing here", 10),
             post("f", "Hollow Knight Complete Edition", "x", 5),
         ];
-        let matcher = Matcher::new(&[], &[], &[]);
+        let matcher = Matcher::new(&[], &[]);
         let parsed = parse::parse(answer(&items).as_bytes())?;
         let found = ranked(cards(parsed, 1, "S", &matcher), "Hollow Knight");
         assert_eq!(
@@ -444,7 +437,7 @@ mod tests {
     #[test]
     fn results_get_fresh_negative_ids_and_older_ones_expire() -> AppResult<()> {
         let parsed = parse::parse(synthetic_answer().as_bytes())?;
-        let matcher = Matcher::new(&[], &[], &[]);
+        let matcher = Matcher::new(&[], &[]);
         let mut store = RemoteResults::default();
         let first = store.replace(cards(parsed.clone(), 1, "G", &matcher));
         assert!(first.iter().all(|i| i.id < 0));

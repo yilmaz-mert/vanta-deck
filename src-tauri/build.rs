@@ -69,8 +69,6 @@ const COMMANDS: &[&str] = &[
     "remove_feed",
     "list_feed_items",
     "refresh_feeds",
-    "mark_feed_items_read",
-    "mark_all_feed_items_read",
     "get_feed_settings",
     "set_feed_settings",
     "open_feed_item",

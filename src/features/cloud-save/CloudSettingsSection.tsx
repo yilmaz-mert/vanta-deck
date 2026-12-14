@@ -5,7 +5,7 @@ import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
@@ -97,26 +97,26 @@ export function CloudSettingsSection() {
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] text-faint">Yedekleme zamanı</span>
             <Select
-              value={settings.backupDelaySecs}
+              value={String(settings.backupDelaySecs)}
               disabled={saving || !settings.autoBackup}
-              onChange={(e) => void update({ backupDelaySecs: Number(e.target.value) })}
-            >
-              {withCurrent(DELAYS, settings.backupDelaySecs, (secs) => ({ secs, label: `${secs} saniye sonra` })).map((d) => (
-                <option key={d.secs} value={d.secs}>
-                  {d.label}
-                </option>
-              ))}
-            </Select>
+              onValueChange={(v) => void update({ backupDelaySecs: Number(v) })}
+              options={withCurrent(DELAYS, settings.backupDelaySecs, (secs) => ({ secs, label: `${secs} saniye sonra` })).map((d) => ({
+                value: String(d.secs),
+                label: d.label,
+              }))}
+            />
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] text-faint">Oyun başına saklanan sürüm</span>
-            <Select value={settings.keepCount} disabled={saving} onChange={(e) => void update({ keepCount: Number(e.target.value) })}>
-              {(KEEPS.includes(settings.keepCount) ? KEEPS : [...KEEPS, settings.keepCount].sort((a, b) => a - b)).map((n) => (
-                <option key={n} value={n}>
-                  {n} sürüm
-                </option>
-              ))}
-            </Select>
+            <Select
+              value={String(settings.keepCount)}
+              disabled={saving}
+              onValueChange={(v) => void update({ keepCount: Number(v) })}
+              options={(KEEPS.includes(settings.keepCount) ? KEEPS : [...KEEPS, settings.keepCount].sort((a, b) => a - b)).map((n) => ({
+                value: String(n),
+                label: `${n} sürüm`,
+              }))}
+            />
           </label>
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-faint">

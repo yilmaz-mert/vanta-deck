@@ -119,8 +119,6 @@ pub fn run() {
             feeds_cmd::remove_feed,
             feeds_cmd::list_feed_items,
             feeds_cmd::refresh_feeds,
-            feeds_cmd::mark_feed_items_read,
-            feeds_cmd::mark_all_feed_items_read,
             feeds_cmd::get_feed_settings,
             feeds_cmd::set_feed_settings,
             feeds_cmd::open_feed_item,

@@ -244,6 +244,22 @@ fn flyout_position(work_area: PxRect, size: (i32, i32), margin: i32, anchor_y: O
 mod tests {
     use super::*;
 
+    /// The widget's torrent permissions are exactly: read the list, pause or
+    /// resume everything. Nothing that adds, removes, inspects or configures.
+    #[test]
+    fn the_tray_widget_gets_only_the_read_only_and_bulk_torrent_permissions() -> Result<(), serde_json::Error> {
+        let capability: serde_json::Value = serde_json::from_str(include_str!("../../capabilities/tray-widget.json"))?;
+        let permissions: Vec<&str> =
+            capability["permissions"].as_array().map(|p| p.iter().filter_map(serde_json::Value::as_str).collect()).unwrap_or_default();
+        let torrent: Vec<&str> = permissions.iter().copied().filter(|p| p.contains("torrent")).collect();
+        assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
+        for forbidden in ["allow-download-feed-item", "allow-open-feed-item", "allow-fetch-feed-page", "allow-search-remote-feeds"] {
+            assert!(!permissions.contains(&forbidden), "{forbidden}");
+        }
+        assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
+        Ok(())
+    }
+
     const FHD: PxRect = PxRect { x: 0, y: 0, width: 1920, height: 1032 };
 
     #[test]

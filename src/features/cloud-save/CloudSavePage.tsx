@@ -17,7 +17,7 @@ import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -390,14 +390,13 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
       <label htmlFor={selectId} className="sr-only">
         {backup.title} yedeğini geri yüklenecek oyun
       </label>
-      <Select id={selectId} value={target} onChange={(e) => setTarget(e.target.value)} className="w-[220px]">
-        <option value="">Oyun seç…</option>
-        {games.map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.title}
-          </option>
-        ))}
-      </Select>
+      <Select
+        id={selectId}
+        value={target}
+        onValueChange={setTarget}
+        className="w-[220px]"
+        options={[{ value: "", label: "Oyun seç…" }, ...games.map((g) => ({ value: g.id, label: g.title }))]}
+      />
       <Button
         size="sm"
         disabled={!targetGame}
