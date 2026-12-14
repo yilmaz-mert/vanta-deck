@@ -190,6 +190,9 @@ const MIGRATIONS: &[&str] = &[
         categories TEXT NOT NULL DEFAULT ''
     );
     INSERT INTO indexer_settings (id) VALUES (1);",
+    // 10: optional per-source search address, e.g. https://site/?s={query}&feed=rss2
+    // (same host as the source; validated in Rust).
+    "ALTER TABLE feeds ADD COLUMN search_url_template TEXT;",
 ];
 
 #[derive(Clone)]
@@ -327,6 +330,23 @@ mod tests {
             let interval: i64 = c.query_row("SELECT interval_mins FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
             let feeds: i64 = c.query_row("SELECT count(*) FROM feeds", [], |r| r.get(0))?;
             assert_eq!((games, interval, feeds), (1, 30, 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_10_adds_an_optional_search_address_to_feeds() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..9] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 9)?;
+        conn.execute_batch("INSERT INTO feeds (id, url, title, added_at) VALUES (1, 'https://a.test/f', 'A', 0);")?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let existing: Option<String> = c.query_row("SELECT search_url_template FROM feeds WHERE id = 1", [], |r| r.get(0))?;
+            assert_eq!(existing, None, "old sources have no search address");
+            c.execute("UPDATE feeds SET search_url_template = 'https://a.test/?s={query}' WHERE id = 1", [])?;
             Ok(())
         })
     }

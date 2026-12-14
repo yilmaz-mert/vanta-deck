@@ -164,6 +164,32 @@ pub fn client(user_agent: &str) -> AppResult<reqwest::Client> {
             Err(err) => attempt.error(err.to_string()),
         }
     });
+    build_client(user_agent, redirects)
+}
+
+/// Like [`client`], but a redirect may only stay on `host`: a search address
+/// the user tied to one site cannot hand the request to another.
+pub fn host_client(user_agent: &str, host: &str) -> AppResult<reqwest::Client> {
+    let host = host.to_ascii_lowercase();
+    let redirects = Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        if same_host_redirect(attempt.url(), &host) {
+            attempt.follow()
+        } else {
+            attempt.error("redirect leaves the configured host")
+        }
+    });
+    build_client(user_agent, redirects)
+}
+
+/// A redirect target that is public `https` and on exactly `host`.
+fn same_host_redirect(url: &Url, host: &str) -> bool {
+    check_url(url).is_ok() && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host))
+}
+
+fn build_client(user_agent: &str, redirects: Policy) -> AppResult<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(user_agent)
         .https_only(true)
@@ -437,6 +463,17 @@ mod tests {
             let err = err.ok_or_else(|| AppError::InvalidInput(format!("{other} was not refused")))?;
             assert!(!err.contains("SECRETKEY") && !err.contains("169.254"), "{err}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_host_client_follows_a_redirect_only_within_its_host() -> AppResult<()> {
+        let url = |raw: &str| Url::parse(raw).map_err(|e| AppError::InvalidInput(e.to_string()));
+        assert!(same_host_redirect(&url("https://News.Example.com/feed?s=x")?, "news.example.com"));
+        assert!(!same_host_redirect(&url("https://other.example.com/feed")?, "news.example.com"));
+        assert!(!same_host_redirect(&url("https://news.example.com.evil.test/")?, "news.example.com"));
+        assert!(!same_host_redirect(&url("http://news.example.com/feed")?, "news.example.com"), "https only");
+        assert!(!same_host_redirect(&url("https://127.0.0.1/feed")?, "127.0.0.1"), "never a private address");
         Ok(())
     }
 }

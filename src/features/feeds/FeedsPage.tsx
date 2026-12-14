@@ -1,5 +1,5 @@
 import { Download, ExternalLink, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
 import { notify } from "@/app/notices";
@@ -26,6 +26,9 @@ export function FeedsPage() {
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(PAGE_SIZE);
+  // Results of searching the source's own site; `null` = showing the stored list.
+  const [remote, setRemote] = useState<{ query: string; items: FeedItem[] } | null>(null);
+  const [remoteBusy, setRemoteBusy] = useState(false);
 
   // The chosen source may have been removed in Settings meanwhile.
   useEffect(() => {
@@ -67,6 +70,20 @@ export function FeedsPage() {
   const changeFilter = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
     setCount(PAGE_SIZE);
+    setRemote(null);
+  };
+
+  const canSearchSource = feeds?.some((f) => f.searchUrlTemplate !== null && (feedId === null || f.id === feedId)) ?? false;
+  const searchSource = (e?: FormEvent) => {
+    e?.preventDefault();
+    const text = searchText.trim();
+    if (!canSearchSource || text === "" || remoteBusy) return;
+    setRemoteBusy(true);
+    ipc.feeds
+      .searchRemote(text, feedId)
+      .then((found) => setRemote({ query: text, items: found }))
+      .catch((err: unknown) => notify({ tone: "error", title: "Kaynakta aranamadı", message: errorMessage(err) }))
+      .finally(() => setRemoteBusy(false));
   };
 
   const noSources = feeds !== null && feeds.length === 0;
@@ -90,17 +107,27 @@ export function FeedsPage() {
       ) : (
         <>
           <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-3">
-            <div className="relative w-full max-w-[380px]">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
-              <Input
-                type="search"
-                aria-label="Sürüm akışında ara"
-                placeholder="Başlık, özet, tür, boyut ara…"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                className="pl-9"
-              />
-            </div>
+            <form onSubmit={searchSource} className="flex w-full max-w-[460px] items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+                <Input
+                  type="search"
+                  aria-label="Sürüm akışında ara"
+                  placeholder="Başlık, özet, tür, boyut ara…"
+                  value={searchText}
+                  onChange={(e) => {
+                    setSearchText(e.target.value);
+                    if (e.target.value.trim() === "") setRemote(null);
+                  }}
+                  className="pl-9"
+                />
+              </div>
+              {canSearchSource && searchText.trim() !== "" ? (
+                <Button type="submit" size="sm" variant="secondary" disabled={remoteBusy} title="Kaynağın kendi sitesinde ara (Enter)">
+                  {remoteBusy ? "Aranıyor…" : "Kaynakta ara"}
+                </Button>
+              ) : null}
+            </form>
             <Select
               aria-label="Kaynak"
               className="w-auto max-w-[240px]"
@@ -120,7 +147,32 @@ export function FeedsPage() {
             </Button>
           </div>
 
-          {loaded && items.length === 0 ? (
+          {remote !== null ? (
+            <p aria-live="polite" className="mt-4 flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
+              <span>
+                “{remote.query}” için kaynakta <span className="numeric">{remote.items.length}</span> sonuç
+              </span>
+              <button
+                type="button"
+                onClick={() => setRemote(null)}
+                className="rounded text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Listeye dön
+              </button>
+            </p>
+          ) : null}
+
+          {remote !== null ? (
+            remote.items.length === 0 ? (
+              <EmptyState className="mt-6" icon={Newspaper} title="Kaynakta sonuç yok" description="Bu aramaya uyan, indirilebilir bir sürüm bulunamadı." />
+            ) : (
+              <ul className={cn("mt-4 grid grid-cols-1 xl:grid-cols-2", "gap-3")}>
+                {remote.items.map((item) => (
+                  <ItemCard key={item.id} item={item} />
+                ))}
+              </ul>
+            )
+          ) : loaded && items.length === 0 ? (
             <EmptyState
               className="mt-6"
               icon={Newspaper}
@@ -139,7 +191,7 @@ export function FeedsPage() {
             </ul>
           )}
 
-          {items.length < total ? (
+          {remote === null && items.length < total ? (
             <div className="mt-5 flex justify-center">
               <Button onClick={() => setCount((c) => c + PAGE_SIZE)}>Daha fazla ({total - items.length})</Button>
             </div>

@@ -357,6 +357,8 @@ export interface Feed {
   lastFetchedAt: number | null;
   itemCount: number;
   unreadCount: number;
+  /** `https://site/?s={query}&feed=rss2` — searches the source's own site. */
+  searchUrlTemplate: string | null;
 }
 
 /** One `Label: value` detail of an item (Tür, Boyut, Sürüm, Dil…). */
@@ -604,7 +606,9 @@ interface Commands {
   cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
   cloud_archives: { args: NoArgs; result: CloudGame[] };
   list_feeds: { args: NoArgs; result: Feed[] };
-  add_feed: { args: { url: string }; result: Feed };
+  add_feed: { args: { url: string; searchUrlTemplate: string | null }; result: Feed };
+  set_feed_search_template: { args: { id: number; template: string }; result: Feed };
+  search_remote_feeds: { args: { query: string; feedId: number | null }; result: FeedItem[] };
   remove_feed: { args: { id: number }; result: null };
   list_feed_items: { args: { filter: FeedItemFilter }; result: FeedItemPage };
   refresh_feeds: { args: NoArgs; result: FeedRefreshReport };
@@ -772,7 +776,11 @@ export const ipc = {
   /** News sources. Addresses are fetched by Rust (https, public hosts only). */
   feeds: {
     list: () => call("list_feeds", {}),
-    add: (url: string) => call("add_feed", { url }),
+    add: (url: string, searchUrlTemplate: string | null = null) => call("add_feed", { url, searchUrlTemplate }),
+    /** Blank clears. Must be https, contain {query} and stay on the source's own host. */
+    setSearchTemplate: (id: number, template: string) => call("set_feed_search_template", { id, template }),
+    /** Searches the source's own site (never stored). Cards carry negative ids; addresses stay in Rust. */
+    searchRemote: (query: string, feedId: number | null) => call("search_remote_feeds", { query, feedId }),
     remove: (id: number) => call("remove_feed", { id }),
     items: (filter: FeedItemFilter) => call("list_feed_items", { filter }),
     refresh: () => call("refresh_feeds", {}),

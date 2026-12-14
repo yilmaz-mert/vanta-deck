@@ -115,6 +115,8 @@ pub fn run() {
             cloud_cmd::cloud_archives,
             feeds_cmd::list_feeds,
             feeds_cmd::add_feed,
+            feeds_cmd::set_feed_search_template,
+            feeds_cmd::search_remote_feeds,
             feeds_cmd::remove_feed,
             feeds_cmd::list_feed_items,
             feeds_cmd::refresh_feeds,

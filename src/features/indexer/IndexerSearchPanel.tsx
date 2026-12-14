@@ -3,7 +3,6 @@ import { type FormEvent, useEffect, useState } from "react";
 import { formatDate } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatSize } from "@/app/torrents";
-import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -15,7 +14,6 @@ export function IndexerSearchPanel() {
   const settings = useIndexer((s) => s.settings);
   const keyStored = useIndexer((s) => s.keyStored);
   const load = useIndexer((s) => s.load);
-  const openSettings = useUiStore((s) => s.openSettings);
 
   const configured = isConfigured(settings, keyStored);
   const hasCaps = useIndexer((s) => s.caps !== null);
@@ -32,20 +30,8 @@ export function IndexerSearchPanel() {
 
   if (settings === null || keyStored === null) return null;
 
-  if (!configured) {
-    return (
-      <p className="mt-3 flex flex-wrap items-center gap-x-1 text-[12px] text-faint">
-        Prowlarr ya da Jackett ile arama için
-        <button
-          type="button"
-          onClick={() => openSettings("downloads")}
-          className="rounded text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          indeksleyici ekle
-        </button>
-      </p>
-    );
-  }
+  // Nothing to search until the user has set up an indexer in Settings: no panel at all.
+  if (!configured) return null;
 
   return (
     <Panel className="mt-4">

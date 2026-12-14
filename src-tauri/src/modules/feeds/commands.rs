@@ -3,7 +3,7 @@
 
 use tauri::State;
 
-use super::model::{Feed, FeedSettings, ItemFilter, ItemPage, RefreshReport};
+use super::model::{Feed, FeedItem, FeedSettings, ItemFilter, ItemPage, RefreshReport};
 use super::service::Feeds;
 use crate::core::error::AppResult;
 
@@ -13,8 +13,20 @@ pub async fn list_feeds(feeds: State<'_, Feeds>) -> AppResult<Vec<Feed>> {
 }
 
 #[tauri::command]
-pub async fn add_feed(feeds: State<'_, Feeds>, url: String) -> AppResult<Feed> {
-    feeds.add(url).await
+pub async fn add_feed(feeds: State<'_, Feeds>, url: String, search_url_template: Option<String>) -> AppResult<Feed> {
+    feeds.add(url, search_url_template).await
+}
+
+/// Sets the source's `{query}` search address (blank clears it).
+#[tauri::command]
+pub async fn set_feed_search_template(feeds: State<'_, Feeds>, id: i64, template: String) -> AppResult<Feed> {
+    feeds.set_search_template(id, template).await
+}
+
+/// Searches the source's own site (never stored); results carry negative ids.
+#[tauri::command]
+pub async fn search_remote_feeds(feeds: State<'_, Feeds>, query: String, feed_id: Option<i64>) -> AppResult<Vec<FeedItem>> {
+    feeds.search_remote(query, feed_id).await
 }
 
 #[tauri::command]

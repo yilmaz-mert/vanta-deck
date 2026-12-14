@@ -25,7 +25,8 @@ pub fn feeds(c: &Connection) -> AppResult<Vec<Feed>> {
     let mut stmt = c.prepare(
         "SELECT f.id, f.url, f.title, f.last_error, f.last_fetched_at,
                 (SELECT count(*) FROM feed_items i WHERE i.feed_id = f.id),
-                (SELECT count(*) FROM feed_items i WHERE i.feed_id = f.id AND i.read_at IS NULL)
+                (SELECT count(*) FROM feed_items i WHERE i.feed_id = f.id AND i.read_at IS NULL),
+                f.search_url_template
          FROM feeds f ORDER BY f.title COLLATE NOCASE, f.id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -37,6 +38,7 @@ pub fn feeds(c: &Connection) -> AppResult<Vec<Feed>> {
             last_fetched_at: r.get(4)?,
             item_count: r.get(5)?,
             unread_count: r.get(6)?,
+            search_url_template: r.get(7)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -50,8 +52,11 @@ pub fn feed_rows(c: &Connection) -> AppResult<Vec<FeedRow>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-pub fn insert_feed(c: &Connection, url: &str, title: &str, now: i64) -> AppResult<i64> {
-    let inserted = c.execute("INSERT INTO feeds (url, title, added_at) VALUES (?1, ?2, ?3)", params![url, title, now]);
+pub fn insert_feed(c: &Connection, url: &str, title: &str, search_template: Option<&str>, now: i64) -> AppResult<i64> {
+    let inserted = c.execute(
+        "INSERT INTO feeds (url, title, search_url_template, added_at) VALUES (?1, ?2, ?3, ?4)",
+        params![url, title, search_template, now],
+    );
     match inserted {
         Ok(_) => Ok(c.last_insert_rowid()),
         Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == ErrorCode::ConstraintViolation => {
@@ -62,6 +67,28 @@ pub fn insert_feed(c: &Connection, url: &str, title: &str, now: i64) -> AppResul
 }
 
 /// Removes a source and its items; returns the picture files they had.
+/// `(id, title, url, search template)` of the sources that can be searched
+/// (all of them, or just `feed_id`).
+pub fn searchable(c: &Connection, feed_id: Option<i64>) -> AppResult<Vec<(i64, String, String, String)>> {
+    let mut stmt = c.prepare(
+        "SELECT id, title, url, search_url_template FROM feeds
+         WHERE search_url_template IS NOT NULL AND (?1 IS NULL OR id = ?1) ORDER BY id",
+    )?;
+    let rows = stmt.query_map([feed_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn feed_url(c: &Connection, id: i64) -> AppResult<String> {
+    c.query_row("SELECT url FROM feeds WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))
+}
+
+pub fn set_search_template(c: &Connection, id: i64, template: Option<&str>) -> AppResult<()> {
+    c.execute("UPDATE feeds SET search_url_template = ?2 WHERE id = ?1", params![id, template])?;
+    Ok(())
+}
+
 pub fn delete_feed(c: &Connection, id: i64) -> AppResult<Vec<String>> {
     let paths = image_paths(c, "feed_id = ?1", params![id])?;
     c.execute("DELETE FROM feeds WHERE id = ?1", [id])?;
@@ -294,8 +321,8 @@ mod tests {
     fn a_source_is_added_once_and_removed_with_its_items() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/feed", "A", 1)?;
-            assert!(matches!(insert_feed(c, "https://a.test/feed", "A again", 2), Err(AppError::Conflict(_))));
+            let id = insert_feed(c, "https://a.test/feed", "A", None, 1)?;
+            assert!(matches!(insert_feed(c, "https://a.test/feed", "A again", None, 2), Err(AppError::Conflict(_))));
             upsert_items(c, id, &[item("1", "One", 10, Some("https://i.test/1.png"))], 5)?;
             let (_, path) = (0, "C:/img/1.jpg");
             let (item_id, _) = items_missing_image(c, id, 5)?.remove(0);
@@ -310,7 +337,7 @@ mod tests {
     fn items_seen_again_keep_their_read_mark_and_picture() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", 1)?;
+            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             assert_eq!(upsert_items(c, id, &[item("1", "One", 10, Some("https://i.test/1.png"))], 5)?, 1);
             let item_id = items(c, None, false)?[0].id;
             mark_read(c, &[item_id], 6)?;
@@ -336,7 +363,7 @@ mod tests {
     fn only_the_newest_items_are_kept() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", 1)?;
+            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             let many: Vec<ParsedItem> = (0..10).map(|n| item(&n.to_string(), &format!("T{n}"), n, None)).collect();
             upsert_items(c, id, &many, 50)?;
             prune(c, id, 4)?;
@@ -350,7 +377,7 @@ mod tests {
     fn an_item_seen_again_is_enriched_but_keeps_its_read_mark_and_picture() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", 1)?;
+            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             // First seen the way an older version stored it: prose only.
             upsert_items(c, id, &[item("1", "Game", 10, Some("https://i.test/c.png"))], 5)?;
             let item_id = items(c, None, false)?[0].id;
@@ -387,7 +414,7 @@ mod tests {
     fn unread_titles_lists_only_unread_items() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", 1)?;
+            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             upsert_items(c, id, &[item("1", "One", 1, None), item("2", "Two", 2, None)], 5)?;
             let first = items(c, None, false)?.into_iter().find(|i| i.title == "One").map_or(0, |i| i.id);
             mark_read(c, &[first], 6)?;
@@ -400,7 +427,7 @@ mod tests {
     fn a_picture_shared_by_two_items_outlives_the_pruned_one() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", 1)?;
+            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             let same = Some("https://i.test/same.png");
             upsert_items(c, id, &[item("old", "Old", 1, same), item("new", "New", 2, same), item("lone", "Lone", 0, Some("https://i.test/lone.png"))], 5)?;
             for (item_id, _) in items_missing_image(c, id, 5)? {
@@ -419,7 +446,7 @@ mod tests {
     fn a_failed_picture_is_not_retried_until_its_address_changes() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let id = insert_feed(c, "https://a.test/f", "A", 1)?;
+            let id = insert_feed(c, "https://a.test/f", "A", None, 1)?;
             upsert_items(c, id, &[item("1", "One", 1, Some("https://i.test/dead.png"))], 5)?;
             let (item_id, _) = items_missing_image(c, id, 5)?.remove(0);
             mark_image_failed(c, item_id)?;
@@ -436,8 +463,8 @@ mod tests {
     fn read_marks_filters_and_settings() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let a = insert_feed(c, "https://a.test/f", "A", 1)?;
-            let b = insert_feed(c, "https://b.test/f", "B", 1)?;
+            let a = insert_feed(c, "https://a.test/f", "A", None, 1)?;
+            let b = insert_feed(c, "https://b.test/f", "B", None, 1)?;
             upsert_items(c, a, &[item("1", "A1", 1, None), item("2", "A2", 2, None)], 5)?;
             upsert_items(c, b, &[item("1", "B1", 3, None)], 5)?;
             assert_eq!(items(c, Some(a), false)?.len(), 2);

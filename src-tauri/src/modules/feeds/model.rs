@@ -13,6 +13,8 @@ pub struct Feed {
     pub last_fetched_at: Option<i64>,
     pub item_count: u32,
     pub unread_count: u32,
+    /// `https://site/?s={query}&feed=rss2`: searches this source's own site.
+    pub search_url_template: Option<String>,
 }
 
 /// One `Label: value` detail of an item (Genre, Size, Version, Language…).

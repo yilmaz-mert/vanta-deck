@@ -9,7 +9,7 @@
 //! - Publishes `DomainEvent::DownloadRequested` when the user sends an item's
 //!   download to the torrent client (`download_feed_item`).
 //!
-//! Inside: `parse` (documents → plain items) · `filter` (matching, one page)
+//! Inside: `search` (a source's own `{query}` RSS search: address rules, cards) · `parse` (documents → plain items) · `filter` (matching, one page)
 //! · `images` (pictures: decode, shrink, JPEG) · `repo` (SQL) · `service`
 //! (network, files, scheduler). Network access goes through
 //! `core::net`, which refuses non-`https` and non-public addresses.
@@ -24,6 +24,7 @@ mod images;
 mod model;
 mod parse;
 mod repo;
+mod search;
 mod service;
 
 use std::path::Path;

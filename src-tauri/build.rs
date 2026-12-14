@@ -63,6 +63,8 @@ const COMMANDS: &[&str] = &[
     "cloud_archives",
     "list_feeds",
     "add_feed",
+    "set_feed_search_template",
+    "search_remote_feeds",
     "remove_feed",
     "list_feed_items",
     "refresh_feeds",

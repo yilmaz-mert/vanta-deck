@@ -12,9 +12,10 @@ use tokio::sync::{Mutex, Notify};
 use super::filter::{self, MIN_KEY_CHARS, Matcher};
 use super::images;
 use super::model::{
-    Feed, FeedSettings, INTERVALS, ItemFilter, ItemPage, MAX_BLOCKED, MAX_KEYWORD_CHARS, MAX_KEYWORDS, RefreshReport,
+    Feed, FeedItem, FeedSettings, INTERVALS, ItemFilter, ItemPage, MAX_BLOCKED, MAX_KEYWORD_CHARS, MAX_KEYWORDS, RefreshReport,
 };
 use super::parse::{self, ParsedFeed};
+use super::search::{self, RemoteResults};
 use super::repo::{self, FeedRow, KEEP_ITEMS};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
@@ -53,12 +54,14 @@ struct Inner {
     refreshing: Mutex<()>,
     /// Woken when the settings change, so a new interval applies at once.
     wake: Notify,
+    /// The latest "search the source" results: in memory only, never stored.
+    remote: std::sync::Mutex<RemoteResults>,
 }
 
 impl Feeds {
     pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
-        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new() }) })
+        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new(), remote: Default::default() }) })
     }
 
     fn db(&self) -> &Db {
@@ -104,14 +107,18 @@ impl Feeds {
     // ── Subscriptions ────────────────────────────────────────────────────
 
     /// Fetches `url` once to make sure it is a feed, then subscribes.
-    pub async fn add(&self, url: String) -> AppResult<Feed> {
+    pub async fn add(&self, url: String, search_template: Option<String>) -> AppResult<Feed> {
         let url = net::parse_https_url(&url)?.to_string();
+        let template = match search_template {
+            Some(raw) => search::validated_template(&url, &raw)?,
+            None => None,
+        };
         let fetched = net::fetch(&self.inner.http, &url, MAX_FEED_BYTES, &Validators::default()).await?;
         let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
         let parsed = blocking_parse(body).await?;
         let title = if parsed.title.is_empty() { host_of(&url) } else { parsed.title.clone() };
         let (stored_url, stored_title) = (url.clone(), title.clone());
-        let id = self.db().run(move |c| repo::insert_feed(c, &stored_url, &stored_title, unix_now())).await?;
+        let id = self.db().run(move |c| repo::insert_feed(c, &stored_url, &stored_title, template.as_deref(), unix_now())).await?;
         let row = FeedRow { id, url, etag: None, last_modified: None };
         if let Err(err) = self.ingest(&row, parsed, fetched.etag, fetched.last_modified).await {
             // A source that could not be stored must not linger half-added.
@@ -128,6 +135,72 @@ impl Feeds {
             feeds.changed();
         });
         self.db().run(move |c| visible_feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))).await
+    }
+
+    /// Sets (or, when blank, clears) the address that searches this source's own site.
+    pub async fn set_search_template(&self, id: i64, raw: String) -> AppResult<Feed> {
+        self.db()
+            .run(move |c| {
+                let template = search::validated_template(&repo::feed_url(c, id)?, &raw)?;
+                repo::set_search_template(c, id, template.as_deref())?;
+                visible_feeds(c)?.into_iter().find(|f| f.id == id).ok_or_else(|| AppError::NotFound("Haber kaynağı".into()))
+            })
+            .await
+            .inspect(|_| self.changed())
+    }
+
+    /// Searches the sources that have a search address (or just `feed_id`)
+    /// through their own site. The answer goes through the same parser and the
+    /// same hiding rules as the stored list and is kept only in memory.
+    pub async fn search_remote(&self, query: String, feed_id: Option<i64>) -> AppResult<Vec<FeedItem>> {
+        let query = search::clean_query(&query)?;
+        let (sources, matcher) = self
+            .db()
+            .run(move |c| {
+                let settings = repo::settings(c)?;
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.keywords, &settings.blocked);
+                Ok((repo::searchable(c, feed_id)?, matcher))
+            })
+            .await?;
+        if sources.is_empty() {
+            return Err(AppError::InvalidInput("Aranabilecek bir kaynak yok; Ayarlar > Haber Akışı'nda kaynağa arama adresi ekleyin".into()));
+        }
+        let mut found = Vec::new();
+        let mut last_error = None;
+        for (id, title, feed_url, template) in sources {
+            match self.search_one(&query, id, &title, &feed_url, &template, &matcher).await {
+                Ok(mut cards) => found.append(&mut cards),
+                Err(err) => {
+                    tracing::info!(feed_id = id, error = %err, "source search failed");
+                    last_error = Some(err);
+                }
+            }
+        }
+        if found.is_empty()
+            && let Some(err) = last_error
+        {
+            return Err(err);
+        }
+        let mut store = self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(store.replace(search::newest(found)))
+    }
+
+    async fn search_one(
+        &self,
+        query: &str,
+        id: i64,
+        title: &str,
+        feed_url: &str,
+        template: &str,
+        matcher: &Matcher,
+    ) -> AppResult<Vec<(FeedItem, search::Remote)>> {
+        let url = search::expand(template, query)?;
+        let host = net::parse_https_url(feed_url)?.host_str().map(str::to_owned).unwrap_or_default();
+        let client = net::host_client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")), &host)?;
+        let fetched = net::fetch(&client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
+        let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
+        let parsed = blocking_parse(body).await?;
+        Ok(search::cards(parsed, id, title, matcher))
     }
 
     pub async fn remove(&self, id: i64) -> AppResult<()> {
@@ -159,18 +232,36 @@ impl Feeds {
 
     /// Opens an item's page in the browser (the address stays in Rust) and marks it read.
     pub async fn open_item(&self, id: i64) -> AppResult<()> {
+        if id < 0 {
+            let page = self.remote_result(id)?.page_url.ok_or_else(|| AppError::NotFound("Haber bağlantısı".into()))?;
+            return self.open_page(&page).await;
+        }
         let url = self.db().run(move |c| repo::item_url(c, id)).await?;
-        let url = net::parse_https_url(&url)?.to_string();
+        self.open_page(&url).await?;
+        self.mark_read(vec![id]).await
+    }
+
+    async fn open_page(&self, url: &str) -> AppResult<()> {
+        let url = net::parse_https_url(url)?.to_string();
         tauri::async_runtime::spawn_blocking(move || {
             tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| AppError::Remote(format!("Bağlantı açılamadı: {e}")))
         })
         .await??;
-        self.mark_read(vec![id]).await
+        Ok(())
+    }
+
+    fn remote_result(&self, id: i64) -> AppResult<search::Remote> {
+        self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
     }
 
     /// Asks the torrent client (through the event bus) to preview the item's
     /// download. The webview sends only the id; the address stays here.
     pub async fn download(&self, id: i64) -> AppResult<()> {
+        if id < 0 {
+            let r = self.remote_result(id)?;
+            self.inner.bus.publish(download_request(r.title, r.magnet.as_deref(), r.torrent_url.as_deref())?);
+            return Ok(());
+        }
         let (title, magnet, url) = self.db().run(move |c| repo::download_source(c, id)).await?;
         self.inner.bus.publish(download_request(title, magnet.as_deref(), url.as_deref())?);
         Ok(())
