@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
-import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, summarize, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -9,8 +10,11 @@ import { Field, Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
-import { dialogs, errorMessage, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
+import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { classifyDrop, rejectionMessage } from "./drop";
+import { DiskStrip } from "./DiskStrip";
+import { SpeedChart } from "./SpeedChart";
 
 const STATUS_LABELS: Record<TorrentStatus, string> = {
   checking: "Denetleniyor",
@@ -21,26 +25,94 @@ const STATUS_LABELS: Record<TorrentStatus, string> = {
   error: "Hata",
 };
 
+/**
+ * A `.torrent` file dropped on the page opens the same confirmation dialog as
+ * "pick a file" (Rust re-checks the path and extension; nothing ever starts
+ * without the user's confirmation). Anything else is refused politely.
+ */
+function useTorrentDrop(): boolean {
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    void events
+      .onFileDrop((e) => {
+        if (e.kind === "hover") setDragging(true);
+        else if (e.kind === "leave") setDragging(false);
+        else {
+          setDragging(false);
+          const { torrent, rejected, extra } = classifyDrop(e.paths);
+          if (rejected.length > 0) {
+            notify({ tone: "error", title: "Yalnızca .torrent dosyaları bırakılabilir", message: rejectionMessage(rejected) });
+          }
+          if (extra > 0) notify({ tone: "info", title: "Birden fazla .torrent bırakıldı", message: "İlki önizleniyor; diğerlerini sırayla bırakabilirsin." });
+          if (torrent) void previewTorrent({ kind: "file", path: torrent });
+        }
+      })
+      .then((unlisten) => {
+        if (gone) unlisten();
+        else off = unlisten;
+      });
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
+  return dragging;
+}
+
 export function DownloadsPage() {
   const rows = useTorrents((s) => s.rows);
+  const session = useTorrents((s) => s.session);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
+  const dragging = useTorrentDrop();
+  const navigate = useUiStore((s) => s.navigate);
+  const active = summarize(rows).active;
 
   return (
-    <div className="w-full">
+    <div className="relative w-full">
+      {dragging ? (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed inset-4 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-brand/70 bg-canvas/80 backdrop-blur-sm"
+        >
+          <p className="flex items-center gap-3 text-[15px] font-medium text-foreground">
+            <FileDown className="size-5 text-brand" aria-hidden />
+            .torrent dosyasını bırak — önizleme açılır, onaylamadan indirme başlamaz
+          </p>
+        </div>
+      ) : null}
       <PageHeader
         title="İndirmeler"
         description="Magnet bağlantıları ve .torrent dosyaları. Dosya listesini ve hedef klasörü onaylamadan hiçbir indirme başlamaz."
       />
 
       <AddPanel />
+      <DiskStrip />
+      {active > 0 ? <SpeedChart /> : null}
       <Toolbar rows={rows} />
       {rows !== null && rows.length === 0 ? (
         <EmptyState
           className="mt-5"
           icon={Download}
           title="Henüz indirme yok"
-          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Repack Oyunlar'da bir sürümün Torrent'e gönder düğmesine bas."
-        />
+          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç, dosyayı buraya sürükle ya da Repack Oyunlar'da bir sürümün Torrent'e gönder düğmesine bas."
+        >
+          <Button className="mt-5" variant="primary" onClick={() => navigate("feeds")}>
+            Repack Oyunlar'a Göz At
+            <ArrowRight aria-hidden />
+          </Button>
+          <p className="numeric mt-4 text-[12px] text-muted-foreground">
+            {session.bytes > 0 || session.completed > 0 ? (
+              <>
+                Bu oturumda <span className="text-foreground">{formatSize(session.bytes)}</span> indirildi ·{" "}
+                <span className="text-foreground">{session.completed}</span> indirme tamamlandı
+              </>
+            ) : (
+              "Bu oturumda henüz bir şey indirilmedi."
+            )}
+          </p>
+        </EmptyState>
       ) : (
         <ul className="mt-5 grid grid-cols-1 items-start gap-3 @4xl:grid-cols-2" aria-label="İndirmeler">
           {rows?.map((row) => (

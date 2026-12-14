@@ -19,12 +19,15 @@ pub enum Happened {
     Ended { game_id: String, exited: bool },
     SaveSynced { game_id: String },
     SaveFailed { game_id: String },
+    /// The last running download finished; no game is involved.
+    DownloadsDone,
 }
 
 impl Happened {
-    fn game_id(&self) -> &str {
+    fn game_id(&self) -> Option<&str> {
         match self {
-            Self::Launched { game_id } | Self::Ended { game_id, .. } | Self::SaveSynced { game_id } | Self::SaveFailed { game_id } => game_id,
+            Self::Launched { game_id } | Self::Ended { game_id, .. } | Self::SaveSynced { game_id } | Self::SaveFailed { game_id } => Some(game_id),
+            Self::DownloadsDone => None,
         }
     }
 
@@ -35,6 +38,7 @@ impl Happened {
             Self::Ended { exited: false, .. } => None,
             Self::SaveSynced { .. } => Some(Trigger::SaveSynced),
             Self::SaveFailed { .. } => Some(Trigger::SaveSyncFailed),
+            Self::DownloadsDone => Some(Trigger::AllDownloadsCompleted),
         }
     }
 }
@@ -52,6 +56,9 @@ pub enum Step {
     /// The last holder closed: undo the effect.
     Revert { effect: Effect },
     Notify { rule: RuleRef },
+    /// An action done once, nothing to undo (Cloud Save backup, sleep
+    /// countdown, focus mode). `game_id` is the game of the event, if any.
+    Run { rule: RuleRef, action: Action, game_id: Option<String> },
     /// The rule fired but had nothing to do (logged).
     Skip { rule: RuleRef, reason: &'static str },
 }
@@ -60,12 +67,23 @@ pub enum Step {
 #[derive(Debug, Default)]
 pub struct Holds {
     by_effect: HashMap<Effect, HashSet<String>>,
+    /// The rules whose lasting action is in force right now, per effect.
+    rules_by_effect: HashMap<Effect, HashSet<String>>,
 }
 
 impl Holds {
     /// The effect could not be applied: nobody holds it, nothing to undo.
     pub fn forget(&mut self, effect: Effect) {
         self.by_effect.remove(&effect);
+        self.rules_by_effect.remove(&effect);
+    }
+
+    /// Ids of the rules whose lasting action is in force (a game they fired
+    /// for is still running), sorted: the "active" badge of the rule list.
+    pub fn active_rules(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.rules_by_effect.values().flatten().cloned().collect::<HashSet<_>>().into_iter().collect();
+        ids.sort();
+        ids
     }
 
     #[cfg(test)]
@@ -79,7 +97,7 @@ pub fn plan(happened: &Happened, rules: &[Rule], holds: &mut Holds) -> Vec<Step>
     let game = happened.game_id();
     let mut steps = Vec::new();
 
-    if let Happened::Ended { .. } = happened {
+    if let (Happened::Ended { .. }, Some(game)) = (happened, game) {
         let mut released: Vec<Effect> = holds
             .by_effect
             .iter_mut()
@@ -87,19 +105,26 @@ pub fn plan(happened: &Happened, rules: &[Rule], holds: &mut Holds) -> Vec<Step>
             .collect();
         released.sort_by_key(|e| *e as u8);
         holds.by_effect.retain(|_, games| !games.is_empty());
+        holds.rules_by_effect.retain(|effect, _| holds.by_effect.contains_key(effect));
         steps.extend(released.into_iter().map(|effect| Step::Revert { effect }));
     }
 
     let Some(trigger) = happened.trigger() else { return steps };
-    for rule in rules.iter().filter(|r| r.enabled && r.trigger == trigger && r.game_id.as_deref().is_none_or(|g| g == game)) {
+    for rule in rules.iter().filter(|r| r.enabled && r.trigger == trigger && r.game_id.as_deref().is_none_or(|g| Some(g) == game)) {
         let rule_ref = RuleRef { id: rule.id.clone(), name: rule.name.clone() };
         match rule.action.effect() {
             None if rule.action == Action::Notify => steps.push(Step::Notify { rule: rule_ref }),
+            None if rule.action.is_instant() => {
+                steps.push(Step::Run { rule: rule_ref, action: rule.action.clone(), game_id: game.map(str::to_owned) });
+            }
             None => steps.push(Step::Skip { rule: rule_ref, reason: "Bu eylem Faz 3'te gelecek" }),
             Some(_) if trigger != Trigger::GameLaunched => {
                 steps.push(Step::Skip { rule: rule_ref, reason: "Bu eylem yalnızca oyun açılınca çalışır" });
             }
             Some(effect) => {
+                // A lasting action always has a game (validation ties it to "game launched").
+                let game = game.unwrap_or_default();
+                holds.rules_by_effect.entry(effect).or_default().insert(rule.id.clone());
                 let games = holds.by_effect.entry(effect).or_default();
                 if games.is_empty() {
                     games.insert(game.to_owned());
@@ -147,6 +172,7 @@ mod tests {
                 Step::Apply { rule, .. } => format!("apply:{}", rule.id),
                 Step::Revert { effect } => format!("revert:{effect:?}"),
                 Step::Notify { rule } => format!("notify:{}", rule.id),
+                Step::Run { rule, .. } => format!("run:{}", rule.id),
                 Step::Skip { rule, .. } => format!("skip:{}", rule.id),
             })
             .collect()
@@ -227,5 +253,51 @@ mod tests {
         let mut holds = Holds::default();
         assert_eq!(ids(&plan(&Happened::SaveFailed { game_id: "a".into() }, &rules, &mut holds)), ["notify:fail"]);
         assert_eq!(ids(&plan(&Happened::SaveSynced { game_id: "b".into() }, &rules, &mut holds)), ["notify:ok"]);
+    }
+
+    #[test]
+    fn one_off_actions_run_once_with_their_game() {
+        let rules = vec![
+            rule("cloud", Trigger::GameExited, None, Action::CloudBackup),
+            rule("focus", Trigger::GameLaunched, Some("a"), Action::CloseProcesses { names: vec!["onedrive.exe".into()] }),
+        ];
+        let mut holds = Holds::default();
+        let steps = plan(&launched("a"), &rules, &mut holds);
+        assert_eq!(ids(&steps), ["run:focus"]);
+        assert!(plan(&launched("b"), &rules, &mut holds).is_empty(), "the focus rule is for game a only");
+        let steps = plan(&exited("b"), &rules, &mut holds);
+        assert_eq!(ids(&steps), ["run:cloud"]);
+        assert!(matches!(&steps[0], Step::Run { game_id: Some(g), .. } if g == "b"), "the backup is for the game that closed");
+        assert!(!holds.is_held(Effect::PauseDownloads), "one-off actions hold nothing");
+    }
+
+    #[test]
+    fn all_downloads_completed_fires_only_download_rules() {
+        let rules = vec![
+            rule("sleep", Trigger::AllDownloadsCompleted, None, Action::SystemSleep),
+            rule("tell", Trigger::AllDownloadsCompleted, None, Action::Notify),
+            rule("launch", Trigger::GameLaunched, None, Action::Notify),
+        ];
+        let mut holds = Holds::default();
+        let steps = plan(&Happened::DownloadsDone, &rules, &mut holds);
+        assert_eq!(ids(&steps), ["run:sleep", "notify:tell"]);
+        assert!(matches!(&steps[0], Step::Run { game_id: None, .. }));
+    }
+
+    #[test]
+    fn rules_whose_lasting_action_is_in_force_are_listed_until_the_game_closes() {
+        let rules = vec![
+            rule("pause", Trigger::GameLaunched, None, Action::PauseDownloads),
+            rule("power", Trigger::GameLaunched, Some("zzz"), Action::PowerPlan { plan: PowerPlan::HighPerformance }),
+        ];
+        let mut holds = Holds::default();
+        assert!(holds.active_rules().is_empty());
+        plan(&launched("a"), &rules, &mut holds);
+        assert_eq!(holds.active_rules(), ["pause"], "the power rule belongs to another game");
+        plan(&launched("b"), &rules, &mut holds);
+        plan(&exited("a"), &rules, &mut holds);
+        assert_eq!(holds.active_rules(), ["pause"], "b still holds it");
+        plan(&exited("b"), &rules, &mut holds);
+        assert!(holds.active_rules().is_empty());
     }
 }

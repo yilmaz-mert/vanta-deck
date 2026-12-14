@@ -24,6 +24,7 @@ use tokio::sync::OnceCell;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::automation::AutoHold;
+use super::completion::{Phase, Watch};
 use super::inspect::{Inspections, Ready};
 use super::model::{
     InspectSource, InspectState, InspectUpdate, PREVIEW_FILES, Preview, PreviewFile, TorrentRow, TorrentSettings,
@@ -79,6 +80,7 @@ pub struct Torrents {
 struct Inner {
     app: AppHandle,
     db: Db,
+    bus: EventBus,
     http: reqwest::Client,
     session_dir: PathBuf,
     forbidden: Forbidden,
@@ -93,6 +95,8 @@ struct Inner {
     settled: Mutex<HashSet<usize>>,
     /// What the automation engine paused or limited, so only that is undone.
     auto: Mutex<AutoHold>,
+    /// Knows when the last running download finished (`AllDownloadsCompleted`).
+    completion: Mutex<Watch>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -106,13 +110,14 @@ fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
 }
 
 impl Torrents {
-    pub fn new(app: AppHandle, db: Db, session_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, session_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
         Ok(Self {
             inner: Arc::new(Inner {
                 app,
                 db,
+                bus,
                 http,
                 session_dir,
                 forbidden: Forbidden::of_this_system(),
@@ -122,6 +127,7 @@ impl Torrents {
                 seed_on_complete: AtomicBool::new(seed),
                 settled: Mutex::new(HashSet::new()),
                 auto: Mutex::new(AutoHold::default()),
+                completion: Mutex::new(Watch::default()),
             }),
         })
     }
@@ -433,6 +439,11 @@ impl Torrents {
                 }
                 torrents.settle_finished(session).await;
                 let rows = rows(session);
+                let phases: Vec<(usize, Phase)> = rows.iter().map(|r| (r.id, phase_of(r.status))).collect();
+                let all_done = lock(&torrents.inner.completion).observe(&phases);
+                if let Some(completed) = all_done {
+                    torrents.inner.bus.publish(DomainEvent::AllDownloadsCompleted { completed });
+                }
                 // An empty list is sent once, not every second.
                 if rows.is_empty() && was_empty {
                     continue;
@@ -805,6 +816,16 @@ fn status_of(state: &TorrentStatsState, finished: bool) -> TorrentStatus {
         (TorrentStatsState::Paused, false) => TorrentStatus::Paused,
         (TorrentStatsState::Paused, true) => TorrentStatus::Completed,
         (TorrentStatsState::Error, _) => TorrentStatus::Error,
+    }
+}
+
+fn phase_of(status: TorrentStatus) -> Phase {
+    match status {
+        TorrentStatus::Downloading => Phase::Downloading,
+        TorrentStatus::Checking => Phase::Checking,
+        TorrentStatus::Paused => Phase::Paused,
+        TorrentStatus::Seeding | TorrentStatus::Completed => Phase::Done,
+        TorrentStatus::Error => Phase::Failed,
     }
 }
 

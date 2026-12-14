@@ -5,6 +5,8 @@
 //!   `DomainEvent::DownloadRequested` and `DomainEvent::TorrentAutomation`
 //!   (pause/resume/temporary limit while a game runs; only what automation
 //!   did is undone) and resumes the downloads of the last run.
+//! - Publishes `DomainEvent::AllDownloadsCompleted` when the last running
+//!   download finishes and nothing unfinished is left (`completion`).
 //! - [`shutdown`] stops the session (at most 5 s) when the app exits.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
 //! - Pushes `vanta://torrent-confirm` (preview steps) and
@@ -14,12 +16,13 @@
 //! goes into a new folder of its own; destinations and file paths are checked
 //! by `paths`. Downloaded files are never opened or run.
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
 mod automation;
 pub mod commands;
+mod completion;
 mod inspect;
 mod model;
 mod paths;
@@ -36,7 +39,7 @@ use crate::core::event_bus::EventBus;
 use service::{SESSION_DIR, Torrents};
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
-    let torrents = Torrents::new(app.clone(), db, data_dir.join(SESSION_DIR))?;
+    let torrents = Torrents::new(app.clone(), db, bus.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
     torrents.resume_saved_session();
     app.manage(torrents);

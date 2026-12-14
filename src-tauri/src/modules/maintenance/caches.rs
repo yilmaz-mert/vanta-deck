@@ -1,12 +1,14 @@
 //! The safe cache cleaner. Only fixed, rebuildable cache folders — shader
-//! caches the GPU driver regenerates, the user's own `%TEMP%` (files older
-//! than a day) and Vanta Deck's own restore backups older than 7 days — are
-//! ever touched. The webview sends target ids; every path is built here.
+//! caches the GPU driver regenerates, the launchers' web caches (Steam
+//! `htmlcache`, Epic `webcache*`, Discord `Cache` / `Code Cache`), the user's
+//! own `%TEMP%` (files older than a day) and Vanta Deck's own restore backups
+//! older than 7 days — are ever touched. The webview sends target ids; every
+//! path is built here.
 //!
 //! Guarantees:
 //! - a target folder must lie strictly inside its known base folder
-//!   (`%LOCALAPPDATA%`, `LocalLow`, the app's data folder) — never a drive
-//!   root, never the base itself;
+//!   (`%LOCALAPPDATA%`, `%APPDATA%`, `LocalLow`, the app's data folder) —
+//!   never a drive root, never the base itself;
 //! - links, junctions and other reparse points are neither followed nor
 //!   removed, so the walk never leaves the target;
 //! - only files are deleted, one by one; a file in use, read-only or
@@ -20,6 +22,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::walk_files::{self, Visit};
+use crate::core::links::is_link;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,15 +33,46 @@ pub enum CacheId {
     AmdDx,
     UserTemp,
     RestoreBackups,
+    SteamHtml,
+    EpicWeb,
+    DiscordCache,
 }
 
-pub const ALL: [CacheId; 6] =
-    [CacheId::DirectXShader, CacheId::NvidiaDx, CacheId::NvidiaGl, CacheId::AmdDx, CacheId::UserTemp, CacheId::RestoreBackups];
+pub const ALL: [CacheId; 9] = [
+    CacheId::DirectXShader,
+    CacheId::NvidiaDx,
+    CacheId::NvidiaGl,
+    CacheId::AmdDx,
+    CacheId::UserTemp,
+    CacheId::RestoreBackups,
+    CacheId::SteamHtml,
+    CacheId::EpicWeb,
+    CacheId::DiscordCache,
+];
+
+/// How the page groups a target: ordinary cleanup, or a GPU shader cache
+/// (games rebuild it on the next launch, so it starts unchecked).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheGroup {
+    Safe,
+    Shader,
+}
+
+impl CacheId {
+    pub fn group(self) -> CacheGroup {
+        match self {
+            Self::DirectXShader | Self::NvidiaDx | Self::NvidiaGl | Self::AmdDx => CacheGroup::Shader,
+            Self::UserTemp | Self::RestoreBackups | Self::SteamHtml | Self::EpicWeb | Self::DiscordCache => CacheGroup::Safe,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheTarget {
     pub id: CacheId,
+    pub group: CacheGroup,
     pub label: String,
     pub description: String,
     /// The first existing folder (for display); `None` = nothing here on this PC.
@@ -87,6 +121,8 @@ pub struct Roots {
     pub local: PathBuf,
     /// `%USERPROFILE%\AppData\LocalLow`
     pub local_low: PathBuf,
+    /// `%APPDATA%` (Roaming).
+    pub roaming: PathBuf,
     /// `%TEMP%`
     pub temp: PathBuf,
     /// The app's own data folder (`$APPDATA`).
@@ -97,7 +133,7 @@ impl Roots {
     pub fn of_this_user(data_dir: &Path) -> Option<Self> {
         let local = dirs::data_local_dir()?;
         let local_low = local.parent()?.join("LocalLow");
-        Some(Self { local, local_low, temp: std::env::temp_dir(), data_dir: data_dir.to_path_buf() })
+        Some(Self { local, local_low, roaming: dirs::data_dir()?, temp: std::env::temp_dir(), data_dir: data_dir.to_path_buf() })
     }
 }
 
@@ -121,15 +157,40 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 fn target(id: CacheId, roots: &Roots) -> Target {
     let local = |parts: &[&str]| Folder { path: parts.iter().fold(roots.local.clone(), |p, s| p.join(s)), within: roots.local.clone() };
     let low = |parts: &[&str]| Folder { path: parts.iter().fold(roots.local_low.clone(), |p, s| p.join(s)), within: roots.local_low.clone() };
+    let roaming = |parts: &[&str]| Folder { path: parts.iter().fold(roots.roaming.clone(), |p, s| p.join(s)), within: roots.roaming.clone() };
     let (label, description, folders, min_age) = match id {
         CacheId::DirectXShader => ("DirectX gölgelendirici önbelleği", "Windows'un derlenmiş gölgelendiricileri; oyunlar ilk açılışta yeniden oluşturur.", vec![local(&["D3DSCache"])], Duration::ZERO),
         CacheId::NvidiaDx => ("NVIDIA DXCache", "NVIDIA sürücüsünün DirectX gölgelendirici önbelleği.", vec![local(&["NVIDIA", "DXCache"]), low(&["NVIDIA", "PerDriverVersion", "DXCache"])], Duration::ZERO),
         CacheId::NvidiaGl => ("NVIDIA GLCache", "NVIDIA sürücüsünün OpenGL/Vulkan gölgelendirici önbelleği.", vec![local(&["NVIDIA", "GLCache"]), low(&["NVIDIA", "PerDriverVersion", "GLCache"])], Duration::ZERO),
         CacheId::AmdDx => ("AMD DxCache", "AMD sürücüsünün DirectX gölgelendirici önbelleği.", vec![local(&["AMD", "DxCache"]), local(&["AMD", "DxcCache"])], Duration::ZERO),
         CacheId::UserTemp => ("Kullanıcı %TEMP% klasörü", "Bir günden eski geçici dosyalar; kullanımda olanlar atlanır.", vec![Folder { path: roots.temp.clone(), within: roots.local.clone() }], DAY),
+        CacheId::SteamHtml => ("Steam Web/HTML önbelleği", "Steam arayüzünün web sayfası önbelleği (htmlcache); Steam yeniden oluşturur, oyun kayıtlarına dokunulmaz.", vec![local(&["Steam", "htmlcache"])], Duration::ZERO),
+        CacheId::EpicWeb => ("Epic Games WebCache", "Epic Games Launcher'ın web önbellekleri (webcache*); launcher yeniden oluşturur.", epic_webcaches(roots), Duration::ZERO),
+        CacheId::DiscordCache => ("Discord önbelleği", "Discord'un Cache ve Code Cache klasörleri; açık Discord'un kullandığı dosyalar atlanır.", vec![roaming(&["discord", "Cache"]), roaming(&["discord", "Code Cache"])], Duration::ZERO),
         CacheId::RestoreBackups => ("Eski geri yükleme yedekleri", "Vanta Deck'in geri yüklemeden önce aldığı, 7 günden eski yerel kopyalar.", vec![Folder { path: roots.data_dir.join("restore-backups"), within: roots.data_dir.clone() }], DAY * 7),
     };
     Target { id, label, description, folders, min_age }
+}
+
+/// The Epic Games Launcher keeps one web cache per client build:
+/// `EpicGamesLauncher\Saved\webcache`, `webcache_4147`, … Only real folders
+/// of that name are returned (a link is never listed).
+fn epic_webcaches(roots: &Roots) -> Vec<Folder> {
+    let saved = roots.local.join("EpicGamesLauncher").join("Saved");
+    let Ok(entries) = std::fs::read_dir(&saved) else { return Vec::new() };
+    let mut names: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|e| is_webcache_name(&e.file_name().to_string_lossy()) && e.metadata().is_ok_and(|m| m.is_dir() && !is_link(&m)))
+        .map(|e| e.path())
+        .collect();
+    names.sort();
+    names.into_iter().map(|path| Folder { path, within: roots.local.clone() }).collect()
+}
+
+/// `webcache` or `webcache_<anything>`, any case — not `webcachefoo`.
+fn is_webcache_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower == "webcache" || lower.starts_with("webcache_")
 }
 
 /// `folder` lies strictly inside `within`, both absolute, no `..`, and is
@@ -206,6 +267,7 @@ pub fn scan(roots: &Roots) -> Vec<CacheTarget> {
             }
             CacheTarget {
                 id: t.id,
+                group: t.id.group(),
                 label: t.label.into(),
                 description: t.description.into(),
                 path: usable.first().map(|f| f.path.to_string_lossy().into_owned()),
@@ -240,6 +302,99 @@ mod tests {
 
     fn age(path: &Path, days: u64) -> AppResult<()> {
         std::fs::File::options().write(true).open(path)?.set_modified(SystemTime::now() - DAY * u32::try_from(days).unwrap_or(0))?;
+        Ok(())
+    }
+
+    fn roots_in(base: &Path) -> Roots {
+        Roots {
+            local: base.join("Local"),
+            local_low: base.join("LocalLow"),
+            roaming: base.join("Roaming"),
+            temp: base.join("Local").join("Temp"),
+            data_dir: base.join("data"),
+        }
+    }
+
+    #[test]
+    fn launcher_caches_resolve_to_their_fixed_folders() {
+        let roots = Roots {
+            local: PathBuf::from(r"C:\Users\Ana\AppData\Local"),
+            local_low: PathBuf::from(r"C:\Users\Ana\AppData\LocalLow"),
+            roaming: PathBuf::from(r"C:\Users\Ana\AppData\Roaming"),
+            temp: PathBuf::from(r"C:\Users\Ana\AppData\Local\Temp"),
+            data_dir: PathBuf::from(r"C:\Users\Ana\AppData\Roaming\vanta"),
+        };
+        let paths = |id| target(id, &roots).folders.into_iter().map(|f| (f.path, f.within)).collect::<Vec<_>>();
+        assert_eq!(paths(CacheId::SteamHtml), [(PathBuf::from(r"C:\Users\Ana\AppData\Local\Steam\htmlcache"), roots.local.clone())]);
+        assert_eq!(
+            paths(CacheId::DiscordCache),
+            [
+                (PathBuf::from(r"C:\Users\Ana\AppData\Roaming\discord\Cache"), roots.roaming.clone()),
+                (PathBuf::from(r"C:\Users\Ana\AppData\Roaming\discord\Code Cache"), roots.roaming.clone()),
+            ],
+            "Discord lives under %APPDATA%, not %LOCALAPPDATA%"
+        );
+        for id in [CacheId::SteamHtml, CacheId::DiscordCache] {
+            assert!(target(id, &roots).folders.iter().all(|f| safe_root(&f.path, &f.within)), "{id:?} stays inside its base");
+        }
+        assert_eq!(CacheId::SteamHtml.group(), CacheGroup::Safe);
+        assert_eq!(CacheId::DiscordCache.group(), CacheGroup::Safe);
+        assert_eq!(CacheId::NvidiaDx.group(), CacheGroup::Shader);
+    }
+
+    #[test]
+    fn epic_web_caches_are_found_by_name_and_links_are_left_out() -> AppResult<()> {
+        assert!(is_webcache_name("webcache") && is_webcache_name("webcache_4147") && is_webcache_name("WebCache_4430"));
+        assert!(!is_webcache_name("webcachefoo") && !is_webcache_name("Logs") && !is_webcache_name("mywebcache"));
+
+        let base = scratch("clean-epic")?;
+        let outside = scratch("clean-epic-out")?;
+        std::fs::write(outside.join("keep.dat"), b"x")?;
+        let roots = roots_in(&base);
+        let saved = roots.local.join("EpicGamesLauncher").join("Saved");
+        for name in ["webcache", "webcache_4147", "Config", "Logs"] {
+            std::fs::create_dir_all(saved.join(name))?;
+        }
+        std::fs::write(saved.join("webcache_4147").join("a.bin"), vec![0u8; 30])?;
+        std::fs::write(saved.join("Config").join("settings.ini"), b"keep me")?;
+        junction(&saved.join("webcache_9999"), &outside)?;
+
+        let names: Vec<String> = epic_webcaches(&roots).iter().map(|f| f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+        assert_eq!(names, ["webcache", "webcache_4147"], "no Config, no Logs, no junction");
+        let report = clean(&roots, &[CacheId::EpicWeb]);
+        assert_eq!(report.total.freed_bytes, 30);
+        assert!(saved.join("Config").join("settings.ini").is_file() && outside.join("keep.dat").is_file(), "nothing outside the web caches is touched");
+
+        std::fs::remove_dir(saved.join("webcache_9999"))?;
+        std::fs::remove_dir_all(&base)?;
+        std::fs::remove_dir_all(&outside)?;
+        Ok(())
+    }
+
+    #[test]
+    fn steam_and_discord_caches_are_cleaned_but_nothing_beside_them() -> AppResult<()> {
+        let base = scratch("clean-apps")?;
+        let roots = roots_in(&base);
+        let html = roots.local.join("Steam").join("htmlcache");
+        let discord = roots.roaming.join("discord");
+        std::fs::create_dir_all(&html)?;
+        std::fs::create_dir_all(discord.join("Cache"))?;
+        std::fs::create_dir_all(discord.join("Code Cache"))?;
+        std::fs::create_dir_all(discord.join("Local Storage"))?;
+        std::fs::write(html.join("page"), vec![0u8; 11])?;
+        std::fs::write(roots.local.join("Steam").join("config.vdf"), b"login")?;
+        std::fs::write(discord.join("Cache").join("c"), vec![0u8; 20])?;
+        std::fs::write(discord.join("Code Cache").join("js"), vec![0u8; 5])?;
+        std::fs::write(discord.join("Local Storage").join("token"), b"secret")?;
+
+        let found = scan(&roots);
+        let size = |id| found.iter().find(|t| t.id == id).map(|t| t.bytes);
+        assert_eq!((size(CacheId::SteamHtml), size(CacheId::DiscordCache)), (Some(11), Some(25)));
+        let report = clean(&roots, &[CacheId::SteamHtml, CacheId::DiscordCache]);
+        assert_eq!(report.total.freed_bytes, 36);
+        assert!(roots.local.join("Steam").join("config.vdf").is_file(), "Steam's own files stay");
+        assert!(discord.join("Local Storage").join("token").is_file(), "Discord's login data stays");
+        std::fs::remove_dir_all(&base)?;
         Ok(())
     }
 
@@ -297,7 +452,7 @@ mod tests {
     #[test]
     fn only_old_restore_backups_are_offered_and_cleaned() -> AppResult<()> {
         let base = scratch("clean-roots")?;
-        let roots = Roots { local: base.join("Local"), local_low: base.join("LocalLow"), temp: base.join("Local").join("Temp"), data_dir: base.join("data") };
+        let roots = roots_in(&base);
         let backups = roots.data_dir.join("restore-backups").join("Hades [abc]");
         std::fs::create_dir_all(&backups)?;
         std::fs::write(backups.join("old.tar.zst"), vec![0u8; 40])?;

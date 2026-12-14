@@ -10,14 +10,19 @@
 //! The cleaner removes files only in fixed cache folders it builds itself,
 //! after the user picked them and confirmed (`caches`).
 //!
+//! `maintenance_readiness` reports Game Mode, HAGS, the active power plan
+//! and the user's startup programs — read-only, never changes a setting.
+//!
 //! Inside: `runtimes` (detection, pure judgement) · `caches` (targets,
-//! boundaries, clean) · `stats` (lifetime freed-space counter, one row) ·
-//! `walk_files` (link-free walk). Depends only on `core`.
+//! boundaries, clean) · `system` (game readiness: registry + power plan) ·
+//! `stats` (lifetime freed-space counter, one row) · `walk_files` (link-free
+//! walk). Depends only on `core`.
 
 mod caches;
 pub mod commands;
 mod runtimes;
 mod stats;
+mod system;
 mod walk_files;
 
 use std::path::{Path, PathBuf};
@@ -30,6 +35,7 @@ use crate::core::error::{AppError, AppResult};
 use caches::{CacheId, CacheTarget, CleanReport, Roots};
 use runtimes::{RuntimeId, RuntimeStatus};
 use stats::MaintenanceStats;
+use system::Readiness;
 
 pub struct Maintenance {
     db: Db,
@@ -78,6 +84,11 @@ impl Maintenance {
             tracing::warn!(error = %err, "could not update the freed-space counter");
         }
         Ok(report)
+    }
+
+    /// Game Mode, HAGS, the active power plan and the startup programs (read-only).
+    pub async fn readiness(&self) -> AppResult<Readiness> {
+        blocking(|| Ok(system::read())).await
     }
 
     /// Space freed by every clean so far.

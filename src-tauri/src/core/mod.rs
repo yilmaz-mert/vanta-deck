@@ -11,6 +11,7 @@ pub mod links;
 pub mod magnet;
 pub mod markup;
 pub mod net;
+pub mod power;
 pub mod secrets;
 pub mod shell;
 #[cfg(test)]

@@ -97,6 +97,7 @@ const COMMANDS: &[&str] = &[
     "maintenance_scan_caches",
     "maintenance_clean_caches",
     "maintenance_stats",
+    "maintenance_readiness",
     // automation (Step 4)
     "automation_rules",
     "automation_add_rule",
@@ -104,6 +105,9 @@ const COMMANDS: &[&str] = &[
     "automation_set_rule_enabled",
     "automation_remove_rule",
     "automation_logs",
+    "automation_status",
+    "automation_test_rule",
+    "automation_cancel_sleep",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -7,7 +7,7 @@
  */
 import { create } from "zustand";
 import { notify } from "@/app/notices";
-import { type CacheTarget, type Drive, errorMessage, type GameStorage, ipc, type MaintenanceStats, type RuntimeStatus } from "@/lib/tauri";
+import { type CacheTarget, type Drive, errorMessage, type GameStorage, ipc, type MaintenanceStats, type Readiness, type RuntimeStatus } from "@/lib/tauri";
 
 export interface CareScan {
   runtimes: RuntimeStatus[];
@@ -26,9 +26,19 @@ interface SystemState {
   /** `null` until the first measurement. */
   games: GameStorage[] | null;
   stats: MaintenanceStats | null;
+  /** Game Mode, HAGS, power plan, startup programs; `null` until read. */
+  readiness: Readiness | null;
 }
 
-export const useSystem = create<SystemState>()(() => ({ drives: null, measuring: false, care: null, scanning: false, games: null, stats: null }));
+export const useSystem = create<SystemState>()(() => ({
+  drives: null,
+  measuring: false,
+  care: null,
+  scanning: false,
+  games: null,
+  stats: null,
+  readiness: null,
+}));
 
 // ── Drives ────────────────────────────────────────────────────────────────
 
@@ -96,9 +106,14 @@ export async function scanSystem(): Promise<boolean> {
   const id = ++scanRequest;
   useSystem.setState({ scanning: true });
   try {
-    const [runtimes, caches] = await Promise.all([ipc.maintenance.runtimes(), ipc.maintenance.scanCaches()]);
+    const [runtimes, caches, readiness] = await Promise.all([
+      ipc.maintenance.runtimes(),
+      ipc.maintenance.scanCaches(),
+      // A failed readiness read must not fail the whole scan.
+      ipc.maintenance.readiness().catch(() => null),
+    ]);
     if (id !== scanRequest) return false;
-    useSystem.setState({ care: { runtimes, caches, scannedAt: Math.floor(Date.now() / 1000) } });
+    useSystem.setState((s) => ({ care: { runtimes, caches, scannedAt: Math.floor(Date.now() / 1000) }, readiness: readiness ?? s.readiness }));
     return true;
   } catch (e) {
     if (id === scanRequest) notify({ tone: "error", title: "Sistem taranamadı", message: errorMessage(e) });

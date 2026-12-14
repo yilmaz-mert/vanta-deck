@@ -208,8 +208,10 @@ impl CloudSave {
                     }
                     Ok(DomainEvent::GameExited { game_id, .. }) => {
                         lock(&service.running).remove(&game_id);
-                        service.schedule_auto_backup(game_id);
+                        service.schedule_auto_backup(game_id, false);
                     }
+                    // An automation rule asked for this backup: it does not need the global "auto backup" switch.
+                    Ok(DomainEvent::CloudBackupRequested { game_id }) => service.schedule_auto_backup(game_id, true),
                     Ok(_) => {}
                     Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "cloud save listener lagged"),
                     Err(RecvError::Closed) => break,
@@ -218,24 +220,27 @@ impl CloudSave {
         });
     }
 
-    fn schedule_auto_backup(&self, game_id: String) {
+    /// `requested`: an automation rule asked for it, so the switches for
+    /// automatic backup (global and per game) do not apply; an account and a
+    /// game that is not ignored are still required.
+    fn schedule_auto_backup(&self, game_id: String, requested: bool) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(err) = service.auto_backup(&game_id).await {
+            if let Err(err) = service.auto_backup(&game_id, requested).await {
                 tracing::warn!(error = %err, %game_id, "automatic backup failed");
             }
         });
     }
 
-    async fn auto_backup(&self, game_id: &str) -> AppResult<()> {
+    async fn auto_backup(&self, game_id: &str, requested: bool) -> AppResult<()> {
         let settings = self.db.run(|c| repo::settings(c)).await?;
-        if !settings.auto_backup || !self.is_connected().await? {
+        if (!requested && !settings.auto_backup) || !self.is_connected().await? {
             return Ok(());
         }
         let game = self.game(game_id).await?;
         self.db.run(|c| auto_ignore_known(c, unix_now())).await?;
         let cfg = self.config(game_id).await?;
-        if !cfg.auto_backup || cfg.ignored {
+        if (!requested && !cfg.auto_backup) || cfg.ignored {
             return Ok(());
         }
         self.progress(&game, SyncPhase::Queued, None, None);

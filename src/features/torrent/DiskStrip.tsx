@@ -1,0 +1,84 @@
+import { FolderOpen, FolderSync, HardDrive } from "lucide-react";
+import { useEffect, useState } from "react";
+import { formatBytes } from "@/app/library";
+import { notify } from "@/app/notices";
+import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { Button } from "@/components/ui/button";
+import { dialogs, type Drive, errorMessage, ipc } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+import { isCrowded } from "@/features/maintenance-hub/disk";
+import { mountOf } from "./drop";
+
+const REFRESH_MS = 20_000;
+
+/** The folder new downloads go into and how much room its drive has left — live. */
+export function DiskStrip() {
+  const settings = useTorrents((s) => s.settings);
+  const [drives, setDrives] = useState<Drive[] | null>(null);
+
+  useEffect(() => loadTorrentSettings(), []);
+
+  // Free space changes while downloading: read the totals again every few seconds.
+  useEffect(() => {
+    let gone = false;
+    const read = () =>
+      ipc.storage
+        .drives(false)
+        .then((d) => {
+          if (!gone) setDrives(d);
+        })
+        .catch(() => {});
+    void read();
+    const timer = window.setInterval(() => void read(), REFRESH_MS);
+    return () => {
+      gone = true;
+      window.clearInterval(timer);
+    };
+  }, [settings?.downloadDir]);
+
+  if (!settings) return null;
+  const mount = mountOf(settings.downloadDir);
+  const drive = mount ? drives?.find((d) => d.mount.toUpperCase() === mount) : undefined;
+  const low = drive ? isCrowded(drive) : false;
+
+  const open = () =>
+    ipc.storage
+      .openFolder(settings.downloadDir)
+      .catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: `${errorMessage(e)} (klasör ilk indirmede oluşturulur)` }));
+  const change = async () => {
+    const picked = await dialogs.pickFolder("İndirme klasörünü seç");
+    if (picked) await updateTorrentSettings({ downloadDir: picked });
+  };
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-hairline bg-surface px-4 py-2.5 text-[13px]">
+      <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <span className="numeric min-w-0 truncate text-foreground select-text" title={settings.downloadDir}>
+          {settings.downloadDir}
+        </span>
+        <span className="text-faint" aria-hidden>
+          ·
+        </span>
+        {drive ? (
+          <span className={cn("numeric", low ? "text-warning" : "text-muted-foreground")}>
+            <span className="font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> boş
+            {low ? " — sürücü neredeyse dolu" : ""}
+          </span>
+        ) : (
+          <span className="text-faint">boş alan okunuyor…</span>
+        )}
+      </p>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button size="sm" variant="ghost" onClick={() => void open()}>
+          <FolderOpen aria-hidden />
+          Klasörü aç
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void change()}>
+          <FolderSync aria-hidden />
+          Değiştir
+        </Button>
+      </div>
+    </div>
+  );
+}

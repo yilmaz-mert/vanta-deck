@@ -3,29 +3,40 @@
 //! # Interface
 //! - [`init`] manages the [`Automation`] state the `commands` use, puts back a
 //!   power plan a crash left switched, and starts listening to
-//!   `GameLaunched` / `GameExited` / `NeverStarted` / `SaveSynced` / `SaveSyncFailed`.
+//!   `GameLaunched` / `GameExited` / `NeverStarted` / `SaveSynced` / `SaveSyncFailed`
+//!   / `AllDownloadsCompleted`.
 //! - [`shutdown`] restores a power plan a running game still holds (app exit).
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
 //! - Publishes `DomainEvent::TorrentAutomation` (the torrent module carries it
-//!   out and undoes only its own changes); pushes `vanta://automation-changed`
-//!   and `vanta://automation-notice`.
+//!   out and undoes only its own changes) and `DomainEvent::CloudBackupRequested`
+//!   (the cloud-save module backs the game up); pushes
+//!   `vanta://automation-changed`, `vanta://automation-notice` and
+//!   `vanta://sleep-countdown`.
 //!
 //! Lasting actions (pause / limit downloads, power plan) run on "game
 //! launched" and are undone when the last game holding them closes
 //! (`engine`). Nothing here needs admin rights: `powercfg` only switches
 //! between existing plans. Fan and DPI profiles are reserved for Phase 3.
 //!
+//! One-off actions: `notify`, `cloudBackup`, `systemSleep` (never at once: a
+//! 60 s countdown the user can cancel, `sleep`) and `closeProcesses` (focus
+//! mode: only names the user typed, never a protected Windows/anti-cheat
+//! process, `focus`). "Test" (`dry_run`) previews a rule without doing it.
+//!
 //! Inside: `model` (rules, actions, validation) · `engine` (matching and
-//! holds, pure) · `power` (`powercfg` parsing + runner) · `repo` (SQL) ·
-//! `service` (listener, steps, history). Depends only on `core`; reads game
-//! titles from the `games` table read-only.
+//! holds, pure) · `focus` (protected list, selection, close) · `sleep`
+//! (countdown state, pure) · `dry_run` (preview, pure) · `repo` (SQL) ·
+//! `service` (listener, steps, history). Power plans live in `core::power`.
+//! Depends only on `core`; reads game titles from the `games` table read-only.
 
 pub mod commands;
+mod dry_run;
 mod engine;
+mod focus;
 mod model;
-mod power;
 mod repo;
 mod service;
+mod sleep;
 
 use tauri::{AppHandle, Manager};
 

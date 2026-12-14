@@ -7,19 +7,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::RecvError;
 
+use super::dry_run::{self, DryRun, Probe};
 use super::engine::{self, Happened, Holds, RuleRef, Step};
-use super::model::{self, Action, Effect, LogEntry, MAX_RULES, Notice, Outcome, PowerPlan, Rule, RuleInput, Template, format_rate};
-use super::power;
+use super::focus;
+use super::model::{
+    self, Action, Effect, EngineStatus, LogEntry, MAX_RULES, Notice, Outcome, PowerPlan, Rule, RuleInput, SleepNotice, Template, format_rate,
+};
+use super::sleep::{COUNTDOWN_SECS, Check, Countdown, Pending};
 use super::repo::{self, NewLog, POWER_RESTORE};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, EventBus, TorrentAutomationCommand};
+use crate::core::power;
 
 /// Rules or the history changed; every window reloads them.
 pub const CHANGED_EVENT: &str = "vanta://automation-changed";
 /// A "notify" rule fired: `Notice` to every window.
 pub const NOTICE_EVENT: &str = "vanta://automation-notice";
+/// A sleep countdown started or ended: `SleepNotice` to every window.
+pub const SLEEP_EVENT: &str = "vanta://sleep-countdown";
 
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
@@ -32,6 +39,7 @@ struct Inner {
     db: Db,
     bus: EventBus,
     holds: Mutex<Holds>,
+    countdown: Mutex<Countdown>,
 }
 
 /// One step's history line.
@@ -43,11 +51,15 @@ struct Done {
 
 impl Automation {
     pub fn new(app: AppHandle, db: Db, bus: EventBus) -> Self {
-        Self { inner: Arc::new(Inner { app, db, bus, holds: Mutex::new(Holds::default()) }) }
+        Self { inner: Arc::new(Inner { app, db, bus, holds: Mutex::new(Holds::default()), countdown: Mutex::new(Countdown::default()) }) }
     }
 
     fn holds(&self) -> MutexGuard<'_, Holds> {
         self.inner.holds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn countdown(&self) -> MutexGuard<'_, Countdown> {
+        self.inner.countdown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn changed(&self) {
@@ -86,8 +98,8 @@ impl Automation {
         rules.into_iter().find(|r| r.id == id).ok_or_else(|| AppError::NotFound("Kural".into()))
     }
 
-    pub async fn add_template(&self, template: Template) -> AppResult<Rule> {
-        self.add_rule(template.input()).await
+    pub async fn add_template(&self, template: Template, game_id: Option<String>) -> AppResult<Rule> {
+        self.add_rule(template.input(game_id)?).await
     }
 
     pub async fn set_enabled(&self, id: String, enabled: bool) -> AppResult<()> {
@@ -125,6 +137,10 @@ impl Automation {
     }
 
     async fn on_event(&self, event: DomainEvent) {
+        // Nobody sleeps into a game: a game that opens during the countdown cancels it.
+        if matches!(event, DomainEvent::GameLaunched { .. }) && self.cancel_countdown() {
+            self.log_line(None, "Oyun açıldı", Outcome::Ok, "Oyun açıldığı için uyku geri sayımı iptal edildi").await;
+        }
         let Some((happened, label)) = self.happened(event).await else { return };
         let rules = match self.rules().await {
             Ok(rules) => rules,
@@ -176,7 +192,8 @@ impl Automation {
                 let label = format!("{} ({reason})", self.labelled("Kayıt yedeklenemedi", &game_id).await);
                 (Happened::SaveFailed { game_id }, label)
             }
-            DomainEvent::DownloadRequested { .. } | DomainEvent::TorrentAutomation { .. } => return None,
+            DomainEvent::AllDownloadsCompleted { completed } => (Happened::DownloadsDone, format!("Tüm indirmeler bitti ({completed} tamamlandı)")),
+            DomainEvent::DownloadRequested { .. } | DomainEvent::TorrentAutomation { .. } | DomainEvent::CloudBackupRequested { .. } => return None,
         })
     }
 
@@ -198,6 +215,10 @@ impl Automation {
                 Done { rule: Some(rule), outcome: Outcome::Ok, message: "Bildirim gösterildi".into() }
             }
             Step::Skip { rule, reason } => Done { rule: Some(rule), outcome: Outcome::Skipped, message: reason.into() },
+            Step::Run { rule, action, game_id } => {
+                let (outcome, message) = self.run_once(&rule, action, game_id).await;
+                Done { rule: Some(rule), outcome, message }
+            }
             Step::Apply { rule, action } => {
                 let effect = action.effect();
                 match self.apply(&action).await {
@@ -228,8 +249,160 @@ impl Automation {
                 Ok(format!("İndirme hızı geçici olarak {} ile sınırlandı", format_rate(*kbps)))
             }
             Action::PowerPlan { plan } => self.switch_power(*plan).await,
-            Action::Notify | Action::FanProfile { .. } | Action::DpiProfile { .. } => Ok(String::new()),
+            Action::Notify
+            | Action::CloudBackup
+            | Action::SystemSleep
+            | Action::CloseProcesses { .. }
+            | Action::FanProfile { .. }
+            | Action::DpiProfile { .. } => Ok(String::new()),
         }
+    }
+
+    /// An action done once when its rule fires.
+    async fn run_once(&self, rule: &RuleRef, action: Action, game_id: Option<String>) -> (Outcome, String) {
+        match action {
+            Action::CloudBackup => match game_id {
+                Some(game_id) => {
+                    self.inner.bus.publish(DomainEvent::CloudBackupRequested { game_id });
+                    (Outcome::Ok, "Cloud Save yedeği istendi; kayıtlar yazıldıktan sonra yüklenir".into())
+                }
+                None => (Outcome::Skipped, "Yedeklenecek oyun belli değil".into()),
+            },
+            Action::SystemSleep => self.start_sleep(rule),
+            Action::CloseProcesses { names } => {
+                let closed = blocking(move || Ok(focus::close(&names))).await.unwrap_or_default();
+                match (closed.names.is_empty(), closed.failed) {
+                    (true, 0) => (Outcome::Skipped, "Kapatılacak program çalışmıyordu".into()),
+                    (true, failed) => (Outcome::Failed, format!("{failed} program kapatılamadı (başka kullanıcıya ait ya da yönetici yetkili)")),
+                    (false, 0) => (Outcome::Ok, format!("Kapatıldı: {}", closed.names.join(", "))),
+                    (false, failed) => (Outcome::Ok, format!("Kapatıldı: {}; {failed} süreç kapatılamadı", closed.names.join(", "))),
+                }
+            }
+            Action::Notify | Action::PauseDownloads | Action::LimitDownloads { .. } | Action::PowerPlan { .. } | Action::FanProfile { .. } | Action::DpiProfile { .. } => {
+                (Outcome::Skipped, "Bu eylem tek seferlik değil".into())
+            }
+        }
+    }
+
+    // ── Sleep countdown ──────────────────────────────────────────────────
+
+    fn sleep_notice(pending: &Pending, active: bool) -> SleepNotice {
+        SleepNotice { active, deadline_at: pending.deadline, total_secs: COUNTDOWN_SECS, rule_name: pending.rule_name.clone() }
+    }
+
+    fn emit_sleep(&self, notice: &SleepNotice) {
+        if let Err(err) = self.inner.app.emit(SLEEP_EVENT, notice) {
+            tracing::warn!(error = %err, "could not emit sleep-countdown");
+        }
+    }
+
+    /// Opens the cancellable countdown. The PC sleeps only when it runs out;
+    /// the window comes forward so the user can see and cancel it.
+    fn start_sleep(&self, rule: &RuleRef) -> (Outcome, String) {
+        let Some(pending) = self.countdown().begin(unix_now(), &rule.name) else {
+            return (Outcome::Skipped, "Bir uyku geri sayımı zaten sürüyor".into());
+        };
+        self.emit_sleep(&Self::sleep_notice(&pending, true));
+        if let Err(err) = crate::core::shell::show_main(&self.inner.app) {
+            tracing::warn!(error = %err, "could not show the window for the sleep countdown");
+        }
+        self.spawn_sleep_timer(pending);
+        (Outcome::Ok, format!("{COUNTDOWN_SECS} sn geri sayım başladı; iptal edilmezse sistem uyutulacak"))
+    }
+
+    fn spawn_sleep_timer(&self, pending: Pending) {
+        let automation = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let check = automation.countdown().check(pending.id, unix_now());
+                match check {
+                    Check::Wait => {}
+                    Check::Gone => break,
+                    Check::Fire => {
+                        automation.emit_sleep(&Self::sleep_notice(&pending, false));
+                        let rule = RuleRef { id: String::new(), name: pending.rule_name.clone() };
+                        automation.log_line(Some(&rule), "Uyku geri sayımı bitti", Outcome::Ok, "Sistem uyutuluyor").await;
+                        if let Err(err) = blocking(power::suspend).await {
+                            automation.log_line(Some(&rule), "Uyku", Outcome::Failed, &err.to_string()).await;
+                        }
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Cancels a running countdown; `true` = there was one.
+    fn cancel_countdown(&self) -> bool {
+        let pending = {
+            let mut countdown = self.countdown();
+            let pending = countdown.current().cloned();
+            if !countdown.cancel() {
+                return false;
+            }
+            pending
+        };
+        if let Some(pending) = pending {
+            self.emit_sleep(&Self::sleep_notice(&pending, false));
+        }
+        true
+    }
+
+    /// The user cancels the countdown.
+    pub async fn cancel_sleep(&self) -> AppResult<bool> {
+        let cancelled = self.cancel_countdown();
+        if cancelled {
+            self.log_line(None, "Uyku geri sayımı", Outcome::Ok, "Kullanıcı uykuyu iptal etti").await;
+        }
+        Ok(cancelled)
+    }
+
+    async fn log_line(&self, rule: Option<&RuleRef>, event: &str, outcome: Outcome, message: &str) {
+        let (rule_id, rule_name) = rule.map(|r| ((!r.id.is_empty()).then(|| r.id.clone()), r.name.clone())).unzip();
+        let rule_id = rule_id.flatten();
+        let (event, message) = (event.to_owned(), message.to_owned());
+        let result = self
+            .inner
+            .db
+            .run(move |c| {
+                let log = NewLog { rule_id: rule_id.as_deref(), rule_name: rule_name.as_deref(), event: &event, outcome, message: &message };
+                repo::add_log(c, &log, unix_now())
+            })
+            .await;
+        if let Err(err) = result {
+            tracing::warn!(error = %err, "could not write the automation log");
+        }
+        self.changed();
+    }
+
+    // ── Status and test ──────────────────────────────────────────────────
+
+    /// What the engine is doing: the power plan, the rules in force, a countdown.
+    pub async fn status(&self) -> AppResult<EngineStatus> {
+        let power_plan = blocking(|| Ok(power::active_name().ok())).await?;
+        let active_rule_ids = self.holds().active_rules();
+        let sleep = self.countdown().current().map(|p| Self::sleep_notice(p, true));
+        Ok(EngineStatus { power_plan, active_rule_ids, sleep })
+    }
+
+    /// "Test": checks what the rule would do on this PC without doing any of
+    /// it, shows a preview notice and writes a dry-run history line.
+    pub async fn test_rule(&self, id: String) -> AppResult<DryRun> {
+        let rule = self.rules().await?.into_iter().find(|r| r.id == id).ok_or_else(|| AppError::NotFound("Kural".into()))?;
+        let action = rule.action.clone();
+        let probe = blocking(move || Ok(probe_for(&action))).await?;
+        let run = dry_run::describe(&rule, &probe);
+        let first_problem = run.lines.iter().find(|l| !l.ok).map(|l| l.text.clone());
+        let message = first_problem.clone().unwrap_or_else(|| "Kural bu bilgisayarda çalışır; hiçbir şey değiştirilmedi".into());
+        let notice = Notice { title: format!("Test: {}", rule.name), message: message.clone() };
+        if let Err(err) = self.inner.app.emit(NOTICE_EVENT, notice) {
+            tracing::warn!(error = %err, "could not emit the test notice");
+        }
+        let rule_ref = RuleRef { id: rule.id.clone(), name: rule.name.clone() };
+        let outcome = if run.ok { Outcome::Ok } else { Outcome::Failed };
+        self.log_line(Some(&rule_ref), "Test (kuru çalıştırma)", outcome, &message).await;
+        Ok(run)
     }
 
     async fn revert(&self, effect: Effect) -> AppResult<String> {
@@ -325,6 +498,16 @@ impl Automation {
             Err(err) => tracing::warn!(error = %err, "could not restore the power plan at exit"),
         }
     }
+}
+
+/// Facts about this PC a rule's preview needs (cheap, read-only).
+fn probe_for(action: &Action) -> Probe {
+    let power_plan_available = match action {
+        Action::PowerPlan { plan } => power::exists(plan.guid()).ok(),
+        _ => None,
+    };
+    let running = if dry_run::needs_processes(action) { focus::running().0.into_iter().map(|p| p.name).collect() } else { Vec::new() };
+    Probe { power_plan_available, running }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {

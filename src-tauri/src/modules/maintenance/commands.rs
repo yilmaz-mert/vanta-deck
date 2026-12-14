@@ -7,6 +7,7 @@ use super::Maintenance;
 use super::caches::{CacheId, CacheTarget, CleanReport};
 use super::runtimes::{RuntimeId, RuntimeStatus};
 use super::stats::MaintenanceStats;
+use super::system::Readiness;
 use crate::core::error::AppResult;
 
 /// Visual C++, .NET Desktop and DirectX runtimes (read-only).
@@ -37,4 +38,10 @@ pub async fn maintenance_clean_caches(maintenance: State<'_, Maintenance>, ids: 
 #[tauri::command]
 pub async fn maintenance_stats(maintenance: State<'_, Maintenance>) -> AppResult<MaintenanceStats> {
     maintenance.stats().await
+}
+
+/// Game Mode, HAGS, the active power plan and the startup programs (read-only).
+#[tauri::command]
+pub async fn maintenance_readiness(maintenance: State<'_, Maintenance>) -> AppResult<Readiness> {
+    maintenance.readiness().await
 }

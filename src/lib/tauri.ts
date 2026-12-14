@@ -14,6 +14,7 @@
  */
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -535,6 +536,8 @@ export interface FolderEntry {
   files: number;
   /** `false` = the files lying directly in the analysed folder, as one row. */
   isDir: boolean;
+  /** A Windows housekeeping folder that measured 0 B (`$RECYCLE.BIN`…): hidden by default. */
+  hidden: boolean;
 }
 
 /** `storage::model::FolderScan` */
@@ -570,11 +573,24 @@ export interface RuntimeStatus {
 }
 
 /** `maintenance::caches::CacheId` */
-export type CacheId = "directXShader" | "nvidiaDx" | "nvidiaGl" | "amdDx" | "userTemp" | "restoreBackups";
+export type CacheId =
+  | "directXShader"
+  | "nvidiaDx"
+  | "nvidiaGl"
+  | "amdDx"
+  | "userTemp"
+  | "restoreBackups"
+  | "steamHtml"
+  | "epicWeb"
+  | "discordCache";
+
+/** `maintenance::caches::CacheGroup` — `shader` caches are rebuilt on the next game launch. */
+export type CacheGroup = "safe" | "shader";
 
 /** `maintenance::caches::CacheTarget` */
 export interface CacheTarget {
   id: CacheId;
+  group: CacheGroup;
   label: string;
   description: string;
   /** `null` = not on this PC. */
@@ -604,8 +620,26 @@ export interface MaintenanceStats {
   lastCleanedAt: number | null;
 }
 
+/** `maintenance::system::FeatureState` — `notSet` = no registry value (Windows default / unsupported). */
+export type FeatureState = "on" | "off" | "notSet";
+
+/** `maintenance::system::StartupItem` — a program in the user's `Run` key (name only, no arguments). */
+export interface StartupItem {
+  name: string;
+  program: string;
+}
+
+/** `maintenance::system::Readiness` — read-only game readiness of this PC. */
+export interface Readiness {
+  gameMode: FeatureState;
+  hags: FeatureState;
+  /** `null` when `powercfg` failed. */
+  powerPlan: string | null;
+  startup: StartupItem[];
+}
+
 /** `automation::model::Trigger` */
-export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "saveSyncFailed";
+export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "saveSyncFailed" | "allDownloadsCompleted";
 export type PowerPlan = "balanced" | "highPerformance";
 
 /** `automation::model::Action`. Fan/DPI are reserved for Phase 3 and cannot be saved yet. */
@@ -614,6 +648,9 @@ export type AutomationAction =
   | { kind: "limitDownloads"; kbps: number }
   | { kind: "powerPlan"; plan: PowerPlan }
   | { kind: "notify" }
+  | { kind: "cloudBackup" }
+  | { kind: "systemSleep" }
+  | { kind: "closeProcesses"; names: string[] }
   | { kind: "fanProfile"; profile: string }
   | { kind: "dpiProfile"; profile: string };
 
@@ -639,7 +676,15 @@ export interface AutomationRuleInput {
 }
 
 /** `automation::model::Template` */
-export type AutomationTemplate = "pauseDownloads" | "highPerformance" | "limitDownloads";
+export type AutomationTemplate =
+  | "pauseDownloads"
+  | "highPerformance"
+  | "limitDownloads"
+  | "competitivePause"
+  | "competitiveLimit"
+  | "cloudSaveOnExit"
+  | "notifyWhenDownloadsDone"
+  | "sleepWhenDownloadsDone";
 
 /** `automation::model::LogEntry` */
 export interface AutomationLog {
@@ -656,6 +701,34 @@ export interface AutomationLog {
 export interface AutomationNotice {
   title: string;
   message: string;
+}
+
+/** `automation::model::SleepNotice` — payload of `vanta://sleep-countdown`. */
+export interface SleepNotice {
+  active: boolean;
+  /** Unix seconds at which the PC sleeps unless cancelled. */
+  deadlineAt: number;
+  totalSecs: number;
+  ruleName: string;
+}
+
+/** `automation::model::EngineStatus` */
+export interface EngineStatus {
+  powerPlan: string | null;
+  /** Rules whose lasting action is in force (a game they fired for is running). */
+  activeRuleIds: string[];
+  sleep: SleepNotice | null;
+}
+
+/** `automation::dry_run::DryRun` — what a rule would do on this PC (nothing is done). */
+export interface DryRunLine {
+  ok: boolean;
+  text: string;
+}
+export interface DryRun {
+  ruleName: string;
+  ok: boolean;
+  lines: DryRunLine[];
 }
 
 export type IpcErrorKind =
@@ -774,12 +847,16 @@ interface Commands {
   maintenance_scan_caches: { args: NoArgs; result: CacheTarget[] };
   maintenance_clean_caches: { args: { ids: CacheId[] }; result: CleanReport };
   maintenance_stats: { args: NoArgs; result: MaintenanceStats };
+  maintenance_readiness: { args: NoArgs; result: Readiness };
   automation_rules: { args: NoArgs; result: AutomationRule[] };
   automation_add_rule: { args: { rule: AutomationRuleInput }; result: AutomationRule };
-  automation_add_template: { args: { template: AutomationTemplate }; result: AutomationRule };
+  automation_add_template: { args: { template: AutomationTemplate; gameId: string | null }; result: AutomationRule };
   automation_set_rule_enabled: { args: { id: string; enabled: boolean }; result: null };
   automation_remove_rule: { args: { id: string }; result: null };
   automation_logs: { args: NoArgs; result: AutomationLog[] };
+  automation_status: { args: NoArgs; result: EngineStatus };
+  automation_test_rule: { args: { id: string }; result: DryRun };
+  automation_cancel_sleep: { args: NoArgs; result: boolean };
 }
 
 export class IpcCallError extends Error {
@@ -976,14 +1053,22 @@ export const ipc = {
     cleanCaches: (ids: CacheId[]) => call("maintenance_clean_caches", { ids }),
     /** Space freed by every clean so far. */
     stats: () => call("maintenance_stats", {}),
+    /** Game Mode, HAGS, the active power plan and startup programs (read-only). */
+    readiness: () => call("maintenance_readiness", {}),
   },
   automation: {
     rules: () => call("automation_rules", {}),
     addRule: (rule: AutomationRuleInput) => call("automation_add_rule", { rule }),
-    addTemplate: (template: AutomationTemplate) => call("automation_add_template", { template }),
+    addTemplate: (template: AutomationTemplate, gameId: string | null = null) =>
+      call("automation_add_template", { template, gameId }),
     setEnabled: (id: string, enabled: boolean) => call("automation_set_rule_enabled", { id, enabled }),
     remove: (id: string) => call("automation_remove_rule", { id }),
     logs: () => call("automation_logs", {}),
+    status: () => call("automation_status", {}),
+    /** "Test": previews what the rule would do on this PC; nothing is changed. */
+    testRule: (id: string) => call("automation_test_rule", { id }),
+    /** Cancels a running sleep countdown; `false` = none was running. */
+    cancelSleep: () => call("automation_cancel_sleep", {}),
   },
 } as const;
 
@@ -1023,6 +1108,8 @@ const STORAGE_SCAN_PROGRESS_EVENT = "vanta://storage-scan-progress";
 const AUTOMATION_CHANGED_EVENT = "vanta://automation-changed";
 /** Mirrors `automation::service::NOTICE_EVENT`. */
 const AUTOMATION_NOTICE_EVENT = "vanta://automation-notice";
+/** Mirrors `automation::service::SLEEP_EVENT`. */
+const SLEEP_COUNTDOWN_EVENT = "vanta://sleep-countdown";
 
 /** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
 const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
@@ -1204,6 +1291,34 @@ export const events = {
       ? listen<unknown>(AUTOMATION_NOTICE_EVENT, (e) => {
           const p = e.payload;
           if (isRecord(p) && typeof p.title === "string" && typeof p.message === "string") handler({ title: p.title, message: p.message });
+        })
+      : Promise.resolve(noopUnlisten),
+  onSleepCountdown: (handler: (notice: SleepNotice) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(SLEEP_COUNTDOWN_EVENT, (e) => {
+          const p = e.payload;
+          if (
+            isRecord(p) &&
+            typeof p.active === "boolean" &&
+            typeof p.deadlineAt === "number" &&
+            typeof p.totalSecs === "number" &&
+            typeof p.ruleName === "string"
+          ) {
+            handler({ active: p.active, deadlineAt: p.deadlineAt, totalSecs: p.totalSecs, ruleName: p.ruleName });
+          }
+        })
+      : Promise.resolve(noopUnlisten),
+  /**
+   * Files dropped on the window (full local paths). `hover` is true while a
+   * drag is over the window. The paths are re-checked in Rust before use.
+   */
+  onFileDrop: (handler: (event: { kind: "hover" } | { kind: "leave" } | { kind: "drop"; paths: string[] }) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? getCurrentWebview().onDragDropEvent((e) => {
+          const p = e.payload;
+          if (p.type === "over" || p.type === "enter") handler({ kind: "hover" });
+          else if (p.type === "leave") handler({ kind: "leave" });
+          else if (p.type === "drop") handler({ kind: "drop", paths: p.paths });
         })
       : Promise.resolve(noopUnlisten),
   onTorrentProgress: (handler: (rows: TorrentRow[]) => void): Promise<UnlistenFn> =>

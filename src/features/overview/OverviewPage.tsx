@@ -447,40 +447,46 @@ function RepackLatestCard() {
       ) : page.items.length === 0 ? (
         <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">İndirilebilir sürüm yok. Kaynaklar yenilendiğinde burada listelenir.</p>
       ) : (
-        <div className="@container flex flex-1 flex-col px-5 pb-4">
-          <ul className="grid grid-cols-3 gap-2.5 @sm:grid-cols-4">
+        <div className="flex flex-1 flex-col px-3 pb-3">
+          <ul className="flex flex-col">
             {page.items.map((item) => (
-              <li key={item.id} className="@max-sm:last:hidden min-w-0">
-                <RepackPoster item={item} onOpen={() => navigate("feeds")} />
-              </li>
+              <RepackRow key={item.id} item={item} onOpen={() => navigate("feeds")} />
             ))}
           </ul>
-          <p className="numeric mt-auto pt-3 text-[12px] text-faint">{page.total.toLocaleString("tr")} indirilebilir sürüm</p>
+          <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{page.total.toLocaleString("tr")} indirilebilir sürüm</p>
         </div>
       )}
     </Panel>
   );
 }
 
-function RepackPoster({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
+/** One release: 2:3 poster, the whole title, size and kind, and an open button. */
+function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
   const src = assetUrl(item.imagePath);
+  const kind = item.download === "magnet" ? "Magnet" : item.download === "torrentFile" ? ".torrent" : null;
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      title={item.title}
-      aria-label={`${item.title}, Repack Oyunlar'da aç`}
-      className="relative block aspect-[2/3] w-full overflow-hidden rounded-lg border border-hairline bg-elevated outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {src ? (
-        <img src={src} alt="" width={200} height={300} loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
-      ) : (
-        <Newspaper className="absolute top-3 left-1/2 size-5 -translate-x-1/2 text-faint" strokeWidth={1.5} aria-hidden />
-      )}
-      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-canvas/95 via-canvas/70 to-transparent px-1.5 pt-6 pb-1.5 text-left text-[11px] leading-tight font-medium text-foreground">
-        <span className="line-clamp-2">{item.title}</span>
-      </span>
-    </button>
+    <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="relative block aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-md border border-hairline bg-elevated">
+          {src ? (
+            <img src={src} alt="" width={80} height={120} loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
+          ) : (
+            <Newspaper className="absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 text-faint" strokeWidth={1.5} aria-hidden />
+          )}
+        </span>
+        <span className="min-w-0">
+          <span className="line-clamp-2 text-[13px] leading-snug font-medium text-foreground" title={item.title}>
+            {item.title}
+          </span>
+          <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">
+            {[item.downloadBytes !== null ? formatBytes(item.downloadBytes) : null, kind].filter((x) => x !== null).join(" · ") || item.feedTitle}
+          </span>
+        </span>
+      </button>
+      <Button size="icon" variant="ghost" aria-label={`${item.title}, Repack Oyunlar'da aç`} title="Aç" onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
+        <ArrowRight aria-hidden />
+      </Button>
+    </li>
   );
 }
 
@@ -528,7 +534,11 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
   const tracked = (games ?? []).filter((g) => !g.ignored && g.paths.length > 0);
   const pending = tracked.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length;
   const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
-  const latest = tracked.reduce<CloudGame | null>((best, g) => (g.lastBackupAt !== null && (best?.lastBackupAt ?? 0) < g.lastBackupAt ? g : best), null);
+  const recent = tracked
+    .filter((g) => g.lastBackupAt !== null)
+    .sort((a, b) => (b.lastBackupAt ?? 0) - (a.lastBackupAt ?? 0))
+    .slice(0, 3);
+  const latest = recent[0] ?? null;
 
   return (
     <Panel className="flex-1">
@@ -552,12 +562,19 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
             <ProgressBar value={active.progress} className="mt-2" />
           </div>
         ) : latest ? (
-          <div className="flex items-center gap-3">
-            <SnapshotSlots count={latest.snapshotCount} keep={keep} />
-            <p className="min-w-0 truncate text-[13px] text-muted-foreground">
-              <span className="text-foreground">{latest.title}</span>, <span className="numeric">{formatAgo(latest.lastBackupAt)}</span>
-            </p>
-          </div>
+          <ul aria-label="Son yedekler" className="flex flex-col gap-2.5">
+            {recent.map((g) => (
+              <li key={g.gameId} className="flex items-center gap-3">
+                <StatusDot tone={g.state === "changed" ? "idle" : "ok"} />
+                <span className="min-w-0 flex-1 truncate text-[13px] text-foreground" title={g.title}>
+                  {g.title}
+                </span>
+                {g.state === "changed" ? <span className="shrink-0 text-[12px] text-warning">Yeni kayıt</span> : null}
+                <SnapshotSlots count={g.snapshotCount} keep={keep} />
+                <span className="numeric w-24 shrink-0 text-right text-[12px] text-muted-foreground">{formatAgo(g.lastBackupAt)}</span>
+              </li>
+            ))}
+          </ul>
         ) : (
           <p className="text-[13px] text-muted-foreground">Henüz yedek yok. Kayıt konumu bilinen oyunları tek seferde yedekleyebilirsin.</p>
         )}

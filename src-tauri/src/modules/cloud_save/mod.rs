@@ -4,8 +4,10 @@
 //! # Interface
 //! - [`init`] wires the module into the app: manages the [`CloudSave`] state
 //!   the `commands` use, subscribes to `DomainEvent::GameExited` (delayed
-//!   automatic backup, one job per game at a time) and loads the save-path
-//!   manifest cache in the background.
+//!   automatic backup, one job per game at a time) and to
+//!   `DomainEvent::CloudBackupRequested` (an automation rule's backup, which
+//!   skips the automatic-backup switches), and loads the save-path manifest
+//!   cache in the background.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`).
 //! - Publishes `DomainEvent::SaveSynced` / `DomainEvent::SaveSyncFailed`;
 //!   pushes `vanta://cloud-sync` (progress) and `vanta://cloud-changed` to

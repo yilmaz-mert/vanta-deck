@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::focus;
 use crate::core::error::{AppError, AppResult};
 
 /// The domain events a rule can react to.
@@ -12,20 +13,30 @@ pub enum Trigger {
     GameExited,
     SaveSynced,
     SaveSyncFailed,
+    /// The last running download finished (no game is involved).
+    AllDownloadsCompleted,
 }
 
 impl Trigger {
+    pub const ALL: [Self; 5] = [Self::GameLaunched, Self::GameExited, Self::SaveSynced, Self::SaveSyncFailed, Self::AllDownloadsCompleted];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::GameLaunched => "gameLaunched",
             Self::GameExited => "gameExited",
             Self::SaveSynced => "saveSynced",
             Self::SaveSyncFailed => "saveSyncFailed",
+            Self::AllDownloadsCompleted => "allDownloadsCompleted",
         }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
-        [Self::GameLaunched, Self::GameExited, Self::SaveSynced, Self::SaveSyncFailed].into_iter().find(|t| t.as_str() == raw)
+        Self::ALL.into_iter().find(|t| t.as_str() == raw)
+    }
+
+    /// Whether the trigger belongs to a game (a rule may then be limited to one).
+    pub fn has_game(self) -> bool {
+        self != Self::AllDownloadsCompleted
     }
 }
 
@@ -55,8 +66,10 @@ impl PowerPlan {
 }
 
 /// What a rule does. Torrent and power actions hold while the game runs
-/// and are undone when it closes; the Phase 3 hardware actions are reserved
-/// (the enum is the extension point) and cannot be saved yet.
+/// and are undone when it closes; `Notify`, `CloudBackup`, `SystemSleep` and
+/// `CloseProcesses` happen once, when the rule fires. The Phase 3 hardware
+/// actions are reserved (the enum is the extension point) and cannot be
+/// saved yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Action {
@@ -68,6 +81,14 @@ pub enum Action {
     PowerPlan { plan: PowerPlan },
     /// An in-app notification (and a log line).
     Notify,
+    /// Back up the game's saves to Google Drive (rule trigger: game exited).
+    CloudBackup,
+    /// Put the PC to sleep — never at once: a 60 second countdown the user
+    /// can cancel comes first (rule trigger: all downloads completed).
+    SystemSleep,
+    /// Focus mode: close these background programs (`name.exe`) when the game
+    /// starts. Critical Windows and anti-cheat programs are refused (`focus`).
+    CloseProcesses { names: Vec<String> },
     /// Phase 3 (hardware sidecar): a fan curve profile.
     FanProfile { profile: String },
     /// Phase 3 (privileged service): a mouse DPI profile.
@@ -89,8 +110,13 @@ impl Action {
             Self::PauseDownloads => Some(Effect::PauseDownloads),
             Self::LimitDownloads { .. } => Some(Effect::LimitDownloads),
             Self::PowerPlan { .. } => Some(Effect::PowerPlan),
-            Self::Notify | Self::FanProfile { .. } | Self::DpiProfile { .. } => None,
+            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } | Self::FanProfile { .. } | Self::DpiProfile { .. } => None,
         }
+    }
+
+    /// Done once when the rule fires, nothing to undo.
+    pub fn is_instant(&self) -> bool {
+        matches!(self, Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. })
     }
 }
 
@@ -129,16 +155,48 @@ pub enum Template {
     PauseDownloads,
     HighPerformance,
     LimitDownloads,
+    /// One chosen game: downloads pause while it runs.
+    CompetitivePause,
+    /// One chosen game: downloads are limited to 512 KB/s while it runs.
+    CompetitiveLimit,
+    /// After a game closes, back its saves up to Google Drive.
+    CloudSaveOnExit,
+    NotifyWhenDownloadsDone,
+    /// Sleep (after a cancellable countdown) once every download finished.
+    SleepWhenDownloadsDone,
 }
 
+/// Download limit of the competitive template, KiB/s.
+pub const COMPETITIVE_LIMIT_KBPS: u32 = 512;
+
 impl Template {
-    pub fn input(self) -> RuleInput {
-        let (name, action) = match self {
-            Self::PauseDownloads => ("Oyun Modu: İndirmeleri Duraklat", Action::PauseDownloads),
-            Self::HighPerformance => ("Oyun Modu: Yüksek Performans Güç Planı", Action::PowerPlan { plan: PowerPlan::HighPerformance }),
-            Self::LimitDownloads => ("Düşük Ping: İndirmeleri 1 MB/sn Sınırla", Action::LimitDownloads { kbps: 1024 }),
+    /// The competitive modes only make sense for one chosen game.
+    pub fn needs_game(self) -> bool {
+        matches!(self, Self::CompetitivePause | Self::CompetitiveLimit)
+    }
+
+    /// Templates the picked game narrows; the others are for any game.
+    fn accepts_game(self) -> bool {
+        self.needs_game() || self == Self::CloudSaveOnExit
+    }
+
+    pub fn input(self, game_id: Option<String>) -> AppResult<RuleInput> {
+        let (name, trigger, action) = match self {
+            Self::PauseDownloads => ("Oyun Modu: İndirmeleri Duraklat", Trigger::GameLaunched, Action::PauseDownloads),
+            Self::HighPerformance => ("Oyun Modu: Yüksek Performans Güç Planı", Trigger::GameLaunched, Action::PowerPlan { plan: PowerPlan::HighPerformance }),
+            Self::LimitDownloads => ("Düşük Ping: İndirmeleri 1 MB/sn Sınırla", Trigger::GameLaunched, Action::LimitDownloads { kbps: 1024 }),
+            Self::CompetitivePause => ("Rekabetçi Mod: İndirmeleri Duraklat", Trigger::GameLaunched, Action::PauseDownloads),
+            Self::CompetitiveLimit => ("Rekabetçi Mod: İndirmeleri Sınırla", Trigger::GameLaunched, Action::LimitDownloads { kbps: COMPETITIVE_LIMIT_KBPS }),
+            Self::CloudSaveOnExit => ("Oyun Kapanınca Cloud Save Yedekle", Trigger::GameExited, Action::CloudBackup),
+            Self::NotifyWhenDownloadsDone => ("İndirmeler Bitince Bildir", Trigger::AllDownloadsCompleted, Action::Notify),
+            Self::SleepWhenDownloadsDone => ("İndirmeler Bitince Sistemi Uyut", Trigger::AllDownloadsCompleted, Action::SystemSleep),
         };
-        RuleInput { name: name.into(), trigger: Trigger::GameLaunched, game_id: None, action }
+        let game_id = game_id.map(|g| g.trim().to_owned()).filter(|g| !g.is_empty());
+        if self.needs_game() && game_id.is_none() {
+            return Err(AppError::InvalidInput("Rekabetçi Mod için bir oyun seçin".into()));
+        }
+        let game_id = if self.accepts_game() { game_id } else { None };
+        Ok(RuleInput { name: name.into(), trigger, game_id, action })
     }
 }
 
@@ -190,6 +248,30 @@ pub struct Notice {
     pub message: String,
 }
 
+/// Payload of `vanta://sleep-countdown`: a countdown to sleep started
+/// (`active`) or ended (cancelled, or the PC went to sleep).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepNotice {
+    pub active: bool,
+    /// Unix seconds at which the PC sleeps unless cancelled.
+    pub deadline_at: i64,
+    pub total_secs: u32,
+    pub rule_name: String,
+}
+
+/// What the engine is doing right now (`automation_status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    /// The active Windows power plan's name; `None` when `powercfg` failed.
+    pub power_plan: Option<String>,
+    /// Rules whose lasting action is in force (a game they fired for runs).
+    pub active_rule_ids: Vec<String>,
+    /// A sleep countdown that is running.
+    pub sleep: Option<SleepNotice>,
+}
+
 pub const MAX_NAME_CHARS: usize = 60;
 pub const MAX_RULES: usize = 50;
 /// The temporary download limit, KiB/s.
@@ -208,9 +290,22 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(AppError::InvalidInput(format!("Kural adı en fazla {MAX_NAME_CHARS} karakter olabilir")));
     }
-    match &input.action {
+    let mut action = input.action;
+    match &mut action {
         Action::FanProfile { .. } | Action::DpiProfile { .. } => {
             return bad("Fan ve DPI profilleri Faz 3'teki donanım servisiyle gelecek");
+        }
+        Action::CloseProcesses { names } => {
+            if input.trigger != Trigger::GameLaunched {
+                return bad("Odak Modu yalnızca \"Oyun açıldığında\" çalışır");
+            }
+            *names = focus::validated_names(names)?;
+        }
+        Action::CloudBackup if input.trigger != Trigger::GameExited => {
+            return bad("Cloud Save yedeği yalnızca \"Oyun kapandığında\" çalışır");
+        }
+        Action::SystemSleep if input.trigger != Trigger::AllDownloadsCompleted => {
+            return bad("Sistemi uyutma yalnızca \"Tüm indirmeler bitince\" çalışır");
         }
         Action::LimitDownloads { kbps } if !(MIN_LIMIT_KBPS..=MAX_LIMIT_KBPS).contains(kbps) => {
             return Err(AppError::InvalidInput(format!(
@@ -224,8 +319,9 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
         }
         _ => {}
     }
-    let game_id = input.game_id.map(|g| g.trim().to_owned()).filter(|g| !g.is_empty());
-    Ok(RuleInput { name, trigger: input.trigger, game_id, action: input.action })
+    // "All downloads completed" belongs to no game.
+    let game_id = input.game_id.map(|g| g.trim().to_owned()).filter(|g| !g.is_empty() && input.trigger.has_game());
+    Ok(RuleInput { name, trigger: input.trigger, game_id, action })
 }
 
 #[cfg(test)]
@@ -253,11 +349,61 @@ mod tests {
     #[test]
     fn templates_are_valid_game_mode_rules() -> AppResult<()> {
         for template in [Template::PauseDownloads, Template::HighPerformance, Template::LimitDownloads] {
-            let rule = validated(template.input())?;
+            let rule = validated(template.input(None)?)?;
             assert_eq!(rule.trigger, Trigger::GameLaunched);
             assert!(rule.action.effect().is_some());
         }
-        assert_eq!(Template::LimitDownloads.input().action, Action::LimitDownloads { kbps: 1024 });
+        assert_eq!(Template::LimitDownloads.input(None)?.action, Action::LimitDownloads { kbps: 1024 });
+        Ok(())
+    }
+
+    #[test]
+    fn competitive_templates_need_a_game_and_are_limited_to_it() -> AppResult<()> {
+        for template in [Template::CompetitivePause, Template::CompetitiveLimit] {
+            assert!(matches!(template.input(None), Err(AppError::InvalidInput(_))), "no game, no competitive mode");
+            assert!(template.input(Some("  ".into())).is_err());
+            let rule = validated(template.input(Some("hades".into()))?)?;
+            assert_eq!((rule.trigger, rule.game_id.as_deref()), (Trigger::GameLaunched, Some("hades")));
+        }
+        assert_eq!(Template::CompetitiveLimit.input(Some("g".into()))?.action, Action::LimitDownloads { kbps: COMPETITIVE_LIMIT_KBPS });
+        assert_eq!(Template::CompetitivePause.input(Some("g".into()))?.action, Action::PauseDownloads);
+        // A game picked for a template for any game is ignored.
+        assert_eq!(Template::PauseDownloads.input(Some("g".into()))?.game_id, None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_new_templates_make_valid_rules_with_their_own_triggers() -> AppResult<()> {
+        let cloud = validated(Template::CloudSaveOnExit.input(None)?)?;
+        assert_eq!((cloud.trigger, cloud.action), (Trigger::GameExited, Action::CloudBackup));
+        assert_eq!(validated(Template::CloudSaveOnExit.input(Some("g".into()))?)?.game_id.as_deref(), Some("g"));
+        let sleep = validated(Template::SleepWhenDownloadsDone.input(None)?)?;
+        assert_eq!((sleep.trigger, sleep.action), (Trigger::AllDownloadsCompleted, Action::SystemSleep));
+        let tell = validated(Template::NotifyWhenDownloadsDone.input(None)?)?;
+        assert_eq!((tell.trigger, tell.action), (Trigger::AllDownloadsCompleted, Action::Notify));
+        Ok(())
+    }
+
+    #[test]
+    fn one_off_actions_are_tied_to_the_trigger_they_make_sense_for() -> AppResult<()> {
+        assert!(validated(input(Trigger::GameExited, Action::CloudBackup)).is_ok());
+        assert!(validated(input(Trigger::GameLaunched, Action::CloudBackup)).is_err(), "a backup needs the game closed");
+        assert!(validated(input(Trigger::AllDownloadsCompleted, Action::SystemSleep)).is_ok());
+        assert!(validated(input(Trigger::GameLaunched, Action::SystemSleep)).is_err(), "never sleep when a game opens");
+        assert!(validated(input(Trigger::GameExited, Action::SystemSleep)).is_err());
+        let close = Action::CloseProcesses { names: vec![" OneDrive.EXE".into(), "onedrive.exe".into()] };
+        let ok = validated(input(Trigger::GameLaunched, close.clone()))?;
+        assert_eq!(ok.action, Action::CloseProcesses { names: vec!["onedrive.exe".into()] }, "lowercased and deduplicated");
+        assert!(validated(input(Trigger::GameExited, close)).is_err(), "focus mode runs when the game opens");
+        let unsafe_close = Action::CloseProcesses { names: vec!["csrss.exe".into()] };
+        assert!(validated(input(Trigger::GameLaunched, unsafe_close)).is_err(), "a protected process cannot be saved");
+        assert!(validated(input(Trigger::GameLaunched, Action::CloseProcesses { names: vec![] })).is_err());
+        // The download trigger belongs to no game.
+        let any = validated(input(Trigger::AllDownloadsCompleted, Action::Notify))?;
+        assert_eq!(any.game_id, None);
+        let mut with_game = input(Trigger::AllDownloadsCompleted, Action::Notify);
+        with_game.game_id = Some("g".into());
+        assert_eq!(validated(with_game)?.game_id, None);
         Ok(())
     }
 
@@ -268,6 +414,11 @@ mod tests {
         let back: Action = serde_json::from_value(serde_json::json!({ "kind": "limitDownloads", "kbps": 2048 }))?;
         assert_eq!(back, Action::LimitDownloads { kbps: 2048 });
         assert_eq!(Trigger::parse("saveSyncFailed"), Some(Trigger::SaveSyncFailed));
+        assert_eq!(Trigger::parse("allDownloadsCompleted"), Some(Trigger::AllDownloadsCompleted));
+        let close = serde_json::to_value(Action::CloseProcesses { names: vec!["a.exe".into()] })?;
+        assert_eq!(close, serde_json::json!({ "kind": "closeProcesses", "names": ["a.exe"] }));
+        assert_eq!(serde_json::to_value(Action::SystemSleep)?, serde_json::json!({ "kind": "systemSleep" }));
+        assert_eq!(serde_json::to_value(Action::CloudBackup)?, serde_json::json!({ "kind": "cloudBackup" }));
         assert_eq!(format_rate(1024), "1 MB/sn");
         Ok(())
     }

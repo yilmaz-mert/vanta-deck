@@ -151,12 +151,16 @@ pub fn run() {
             maint_cmd::maintenance_scan_caches,
             maint_cmd::maintenance_clean_caches,
             maint_cmd::maintenance_stats,
+            maint_cmd::maintenance_readiness,
             auto_cmd::automation_rules,
             auto_cmd::automation_add_rule,
             auto_cmd::automation_add_template,
             auto_cmd::automation_set_rule_enabled,
             auto_cmd::automation_remove_rule,
             auto_cmd::automation_logs,
+            auto_cmd::automation_status,
+            auto_cmd::automation_test_rule,
+            auto_cmd::automation_cancel_sleep,
         ])
         .build(tauri::generate_context!());
 

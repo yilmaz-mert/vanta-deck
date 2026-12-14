@@ -46,6 +46,15 @@ pub enum DomainEvent {
     /// game runs, and to step back afterwards. The torrent module undoes only
     /// what such a command did (never a pause the user made).
     TorrentAutomation { command: TorrentAutomationCommand },
+    /// The last running download finished and nothing unfinished is left
+    /// (a paused unfinished download counts as left). `completed` is how many
+    /// finished since the previous such moment. The automation engine reacts
+    /// ("notify", "put the PC to sleep"); the torrent module knows nothing of it.
+    AllDownloadsCompleted { completed: u32 },
+    /// An automation rule asks for a Cloud Save backup of a game that just
+    /// closed, even if automatic backup is off in the settings. The cloud-save
+    /// module still needs a connected account and skips an ignored game.
+    CloudBackupRequested { game_id: String },
 }
 
 /// What the automation engine may ask of the torrent client.

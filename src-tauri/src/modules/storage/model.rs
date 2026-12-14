@@ -52,6 +52,9 @@ pub struct FolderEntry {
     pub bytes: u64,
     pub files: u64,
     pub is_dir: bool,
+    /// A Windows housekeeping folder that measured `0 B` (`$RECYCLE.BIN`,
+    /// `System Volume Information`…): the list hides it unless asked.
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

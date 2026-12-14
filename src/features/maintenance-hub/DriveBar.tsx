@@ -89,13 +89,41 @@ export function DriveBar({ drive, compact = false }: { drive: Drive; compact?: b
   );
 }
 
-/** One drive as a Bento card: the free space as the headline, a thick segmented bar and a legend of what is not empty. */
-export function DriveCard({ drive }: { drive: Drive }) {
+/**
+ * One drive as a Bento card: the free space as the headline, a thick
+ * segmented bar and a legend of what is not empty. With `onSelect` the card
+ * is a toggle button (the storage tab picks the drive whose folders show);
+ * `selected` draws the highlight frame.
+ */
+export function DriveCard({ drive, selected = false, onSelect }: { drive: Drive; selected?: boolean; onSelect?: () => void }) {
   const crowded = isCrowded(drive);
   const parts = usedParts(drive);
+  const selectable = onSelect !== undefined;
 
   return (
-    <article className={cn("flex min-w-0 flex-col rounded-[14px] border bg-surface p-5", crowded ? "border-warning/45" : "border-hairline")}>
+    <article
+      {...(selectable
+        ? {
+            role: "button" as const,
+            tabIndex: 0,
+            "aria-pressed": selected,
+            "aria-label": `${driveName(drive)} sürücüsünün klasörlerini göster`,
+            onClick: onSelect,
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelect();
+              }
+            },
+          }
+        : {})}
+      className={cn(
+        "flex min-w-0 flex-col rounded-[14px] border bg-surface p-5 transition-colors duration-150",
+        crowded ? "border-warning/45" : "border-hairline",
+        selectable && "cursor-pointer outline-none hover:border-hairline-strong focus-visible:ring-2 focus-visible:ring-ring",
+        selected && "border-brand! bg-brand/[0.05] ring-1 ring-brand/60",
+      )}
+    >
       <header className="flex items-center gap-2">
         <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <h3 className="min-w-0 truncate text-[13px] font-medium text-foreground">{driveName(drive)}</h3>

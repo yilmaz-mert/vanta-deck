@@ -15,6 +15,7 @@ import {
   type TorrentSettings,
   type TorrentSettingsInput,
 } from "@/lib/tauri";
+import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
 import { formatBytes } from "./library";
 import { notify } from "./notices";
 
@@ -26,9 +27,20 @@ interface TorrentsState {
   adding: boolean;
   /** Folder, seeding and speed limits; `null` until loaded. */
   settings: TorrentSettings | null;
+  /** The last 60 seconds of combined speed, one sample per progress event. */
+  history: SpeedSample[];
+  /** Bytes downloaded and downloads completed since the app started. */
+  session: { bytes: number; completed: number };
 }
 
-export const useTorrents = create<TorrentsState>()(() => ({ rows: null, confirm: null, adding: false, settings: null }));
+export const useTorrents = create<TorrentsState>()(() => ({
+  rows: null,
+  confirm: null,
+  adding: false,
+  settings: null,
+  history: [],
+  session: { bytes: 0, completed: 0 },
+}));
 
 /** Loads the settings once per call site that needs them; failures are reported. */
 export function loadTorrentSettings(): void {
@@ -120,8 +132,14 @@ export function ensureTorrents(): void {
     .then((rows) => useTorrents.setState((s) => ({ rows: s.rows ?? rows })))
     .catch(() => useTorrents.setState((s) => ({ rows: s.rows ?? [] })));
   void events.onTorrentProgress((rows) => {
-    announceFinished(useTorrents.getState().rows, rows);
-    useTorrents.setState({ rows });
+    const before = useTorrents.getState().rows;
+    announceFinished(before, rows);
+    const delta = sessionDelta(before, rows);
+    useTorrents.setState((s) => ({
+      rows,
+      history: pushSample(s.history, sampleOf(rows)),
+      session: { bytes: s.session.bytes + delta.bytes, completed: s.session.completed + delta.completed },
+    }));
   });
   void events.onTorrentConfirm(showUpdate);
 }
@@ -174,4 +192,12 @@ export function formatEta(secs: number): string {
   const hours = Math.floor(mins / 60);
   if (hours < 48) return mins % 60 === 0 ? `${hours} sa` : `${hours} sa ${mins % 60} dk`;
   return `${Math.round(hours / 24)} gün`;
+}
+
+/** One word for the engine band and the tray: what the torrent client is doing. */
+export function torrentStateText(rows: TorrentRow[] | null): string {
+  const { active, speed } = summarize(rows);
+  if (active > 0) return `${active} indiriyor · ${formatSize(speed)}/sn`;
+  if ((rows ?? []).some((r) => r.status === "paused")) return "duraklatıldı";
+  return "boşta";
 }

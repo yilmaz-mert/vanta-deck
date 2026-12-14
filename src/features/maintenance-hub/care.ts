@@ -3,22 +3,34 @@
  * what counts as cleanable, how ready the runtimes are. Type-only imports:
  * also run by Node's test runner (`pnpm test`).
  */
-import type { CacheId, CacheTarget, RuntimeStatus } from "@/lib/tauri";
+import type { CacheId, CacheTarget, FeatureState, Readiness, RuntimeStatus } from "@/lib/tauri";
 
 /** GPU/driver shader caches: harmless to delete, but games rebuild them on the next launch. */
-export const SHADER_CACHES: ReadonlySet<CacheId> = new Set<CacheId>(["directXShader", "nvidiaDx", "nvidiaGl", "amdDx"]);
+export function isShaderCache(target: Pick<CacheTarget, "group">): boolean {
+  return target.group === "shader";
+}
 
-export type CacheCategory = "shader" | "temp" | "backups";
+export type CacheCategory = "shader" | "temp" | "apps" | "backups";
 
 export const CATEGORY_LABELS: Record<CacheCategory, string> = {
   shader: "Gölgelendirici önbellekleri",
   temp: "Geçici dosyalar",
+  apps: "Uygulama önbellekleri",
   backups: "Eski yedekler",
 };
 
-export function categoryOf(id: CacheId): CacheCategory {
-  if (SHADER_CACHES.has(id)) return "shader";
-  return id === "userTemp" ? "temp" : "backups";
+export function categoryOf(target: Pick<CacheTarget, "id" | "group">): CacheCategory {
+  if (isShaderCache(target)) return "shader";
+  switch (target.id) {
+    case "userTemp":
+      return "temp";
+    case "steamHtml":
+    case "epicWeb":
+    case "discordCache":
+      return "apps";
+    default:
+      return "backups";
+  }
 }
 
 /** A target that exists on this PC and has something to remove. */
@@ -35,19 +47,80 @@ export function cleanableBytes(caches: readonly CacheTarget[]): number {
 export function cleanableByCategory(caches: readonly CacheTarget[]): Array<{ category: CacheCategory; bytes: number }> {
   const totals = new Map<CacheCategory, number>();
   for (const c of caches.filter(isCleanable)) {
-    const category = categoryOf(c.id);
+    const category = categoryOf(c);
     totals.set(category, (totals.get(category) ?? 0) + c.bytes);
   }
   return [...totals].map(([category, bytes]) => ({ category, bytes })).sort((a, b) => b.bytes - a.bytes);
 }
 
+/** Cleanable bytes split in the two groups of the page: ordinary cleanup and shader caches. */
+export function cleanableSplit(caches: readonly CacheTarget[]): { safe: number; shader: number } {
+  let safe = 0;
+  let shader = 0;
+  for (const c of caches.filter(isCleanable)) {
+    if (isShaderCache(c)) shader += c.bytes;
+    else safe += c.bytes;
+  }
+  return { safe, shader };
+}
+
+/** The two sub-lists of the cache panel; targets keep the order Rust sent. */
+export function groupCaches(caches: readonly CacheTarget[]): { safe: CacheTarget[]; shader: CacheTarget[] } {
+  return { safe: caches.filter((c) => !isShaderCache(c)), shader: caches.filter(isShaderCache) };
+}
+
 /** Targets pre-ticked when the list opens: never a shader cache (it costs a rebuild), and never the PC-wide `%TEMP%`. */
 export function defaultSelection(caches: readonly CacheTarget[]): Set<CacheId> {
-  return new Set(caches.filter((c) => isCleanable(c) && !SHADER_CACHES.has(c.id) && c.id !== "userTemp").map((c) => c.id));
+  return new Set(caches.filter((c) => isCleanable(c) && !isShaderCache(c) && c.id !== "userTemp").map((c) => c.id));
 }
 
 /** `installed` of `total` runtimes. */
 export function runtimeReadiness(runtimes: readonly RuntimeStatus[]): { ready: number; total: number; missing: number } {
   const ready = runtimes.filter((r) => r.state === "installed").length;
   return { ready, total: runtimes.length, missing: runtimes.length - ready };
+}
+
+/** The runtimes that are not (fully) installed. */
+export function missingRuntimes(runtimes: readonly RuntimeStatus[]): RuntimeStatus[] {
+  return runtimes.filter((r) => r.state !== "installed");
+}
+
+/** The runtimes section stays folded away while nothing is missing. */
+export function runtimesOpenByDefault(runtimes: readonly RuntimeStatus[]): boolean {
+  return missingRuntimes(runtimes).length > 0;
+}
+
+// ── Game readiness (read-only Windows settings) ───────────────────────────
+
+export type ReadinessTone = "good" | "attention" | "unknown";
+
+export interface ReadinessLine {
+  label: string;
+  value: string;
+  tone: ReadinessTone;
+  hint: string;
+}
+
+/** Game Mode: on is good; off deserves a look; no value = the Windows default. */
+export function gameModeLine(state: FeatureState): ReadinessLine {
+  const hint = "Windows Ayarları › Oyun › Oyun Modu";
+  if (state === "on") return { label: "Windows Oyun Modu", value: "Açık", tone: "good", hint };
+  if (state === "off") return { label: "Windows Oyun Modu", value: "Kapalı", tone: "attention", hint };
+  return { label: "Windows Oyun Modu", value: "Varsayılan", tone: "unknown", hint };
+}
+
+/** HAGS: the registry value `HwSchMode = 2` is on; no value = unsupported or never set. */
+export function hagsLine(state: FeatureState): ReadinessLine {
+  const hint = "Windows Ayarları › Ekran › Grafik › Varsayılan grafik ayarları";
+  if (state === "on") return { label: "Donanım hızlandırmalı GPU zamanlama", value: "Açık", tone: "good", hint };
+  if (state === "off") return { label: "Donanım hızlandırmalı GPU zamanlama", value: "Kapalı", tone: "unknown", hint };
+  return { label: "Donanım hızlandırmalı GPU zamanlama", value: "Ayarlanmamış", tone: "unknown", hint };
+}
+
+export function powerPlanLine(plan: string | null): ReadinessLine {
+  return { label: "Aktif güç planı", value: plan ?? "Okunamadı", tone: plan === null ? "unknown" : "good", hint: "powercfg /getactivescheme" };
+}
+
+export function readinessLines(readiness: Readiness): ReadinessLine[] {
+  return [gameModeLine(readiness.gameMode), hagsLine(readiness.hags), powerPlanLine(readiness.powerPlan)];
 }

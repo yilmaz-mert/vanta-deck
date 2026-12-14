@@ -5,12 +5,12 @@
  */
 import { create } from "zustand";
 import {
-  type AutomationAction,
   type AutomationLog,
   type AutomationRule,
   type AutomationRuleInput,
   type AutomationTemplate,
-  type AutomationTrigger,
+  type DryRun,
+  type EngineStatus,
   errorMessage,
   events,
   ipc,
@@ -21,17 +21,19 @@ interface AutomationState {
   /** `null` until the first load. */
   rules: AutomationRule[] | null;
   logs: AutomationLog[];
+  /** The power plan, rules in force and a sleep countdown; `null` until read. */
+  status: EngineStatus | null;
 }
 
-export const useAutomation = create<AutomationState>()(() => ({ rules: null, logs: [] }));
+export const useAutomation = create<AutomationState>()(() => ({ rules: null, logs: [], status: null }));
 
 let latest = 0;
 
 export async function loadAutomation(): Promise<void> {
   const request = ++latest;
   try {
-    const [rules, logs] = await Promise.all([ipc.automation.rules(), ipc.automation.logs()]);
-    if (request === latest) useAutomation.setState({ rules, logs });
+    const [rules, logs, status] = await Promise.all([ipc.automation.rules(), ipc.automation.logs(), ipc.automation.status().catch(() => null)]);
+    if (request === latest) useAutomation.setState((s) => ({ rules, logs, status: status ?? s.status }));
   } catch {
     if (request === latest) useAutomation.setState((s) => ({ rules: s.rules ?? [] }));
   }
@@ -62,9 +64,20 @@ async function attempt(failure: string, action: () => Promise<unknown>): Promise
   }
 }
 
-export async function addTemplate(template: AutomationTemplate): Promise<void> {
-  const ok = await attempt("Şablon eklenemedi", () => ipc.automation.addTemplate(template));
-  if (ok) notify({ tone: "success", title: "Kural eklendi", message: "Bir oyun açıldığında çalışacak." });
+/** `gameId` narrows the templates that take a game (competitive mode, Cloud Save on exit). */
+export async function addTemplate(template: AutomationTemplate, gameId: string | null = null): Promise<void> {
+  const ok = await attempt("Şablon eklenemedi", () => ipc.automation.addTemplate(template, gameId));
+  if (ok) notify({ tone: "success", title: "Kural eklendi" });
+}
+
+/** "Test": previews what the rule would do on this PC (nothing is changed); `null` after an error notice. */
+export async function testRule(id: string): Promise<DryRun | null> {
+  try {
+    return await ipc.automation.testRule(id);
+  } catch (e) {
+    notify({ tone: "error", title: "Kural test edilemedi", message: errorMessage(e) });
+    return null;
+  }
 }
 
 export async function addRule(rule: AutomationRuleInput): Promise<boolean> {
@@ -82,39 +95,6 @@ export async function removeRule(id: string): Promise<void> {
   await attempt("Kural silinemedi", () => ipc.automation.remove(id));
 }
 
-// ── Copy ──────────────────────────────────────────────────────────────────
+// ── Copy (pure; lives in `automation-copy.ts` so Node's test runner can load it) ──
 
-export const TRIGGER_LABELS: Record<AutomationTrigger, string> = {
-  gameLaunched: "Oyun açıldığında",
-  gameExited: "Oyun kapandığında",
-  saveSynced: "Kayıt yedeklendiğinde",
-  saveSyncFailed: "Kayıt yedeklenemediğinde",
-};
-
-export function formatRate(kbps: number): string {
-  return kbps >= 1024 && kbps % 1024 === 0 ? `${kbps / 1024} MB/sn` : `${kbps} KB/sn`;
-}
-
-export function describeAction(action: AutomationAction): string {
-  switch (action.kind) {
-    case "pauseDownloads":
-      return "İndirmeleri duraklat";
-    case "limitDownloads":
-      return `İndirmeyi ${formatRate(action.kbps)} ile sınırla`;
-    case "powerPlan":
-      return action.plan === "highPerformance" ? "Yüksek Performans güç planı" : "Dengeli güç planı";
-    case "notify":
-      return "Bildirim göster";
-    case "fanProfile":
-      return `Fan profili: ${action.profile}`;
-    case "dpiProfile":
-      return `DPI profili: ${action.profile}`;
-  }
-}
-
-/** Lasting actions hold while the game runs, so they exist only for "game launched" and are undone when it closes. */
-export const LASTING_ACTIONS: readonly AutomationAction["kind"][] = ["pauseDownloads", "limitDownloads", "powerPlan"];
-
-export function revertsOnExit(action: AutomationAction): boolean {
-  return LASTING_ACTIONS.includes(action.kind);
-}
+export { ACTION_TRIGGER, actionFits, describeAction, engineBand, parseProgramNames, PROTECTED_HINT, formatRate, LASTING_ACTIONS, revertsOnExit, ruleFlow, TRIGGER_LABELS, triggerHasGame } from "./automation-copy";

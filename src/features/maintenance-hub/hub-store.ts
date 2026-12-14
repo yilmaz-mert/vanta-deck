@@ -16,6 +16,9 @@ interface HubState {
   scanRequest: number;
   /** The last request the care tab ran. */
   scanHandled: number;
+  /** The "new rule" dialog of the automation tab (opened from the tab strip too). */
+  ruleDialog: boolean;
+  setRuleDialog: (open: boolean) => void;
   setTab: (tab: HubTab) => void;
   /** True once per request: the care tab runs it and marks it handled. */
   takeScanRequest: () => boolean;
@@ -25,6 +28,8 @@ export const useHub = create<HubState>()((set, get) => ({
   tab: "storage",
   scanRequest: 0,
   scanHandled: 0,
+  ruleDialog: false,
+  setRuleDialog: (ruleDialog) => set({ ruleDialog }),
   setTab: (tab) => set({ tab }),
   takeScanRequest: () => {
     const { scanRequest, scanHandled } = get();

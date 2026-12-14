@@ -1,11 +1,11 @@
-import { ArrowRight, HardDrive, TriangleAlert, Wrench } from "lucide-react";
+import { ArrowRight, HardDrive, TriangleAlert, Wrench, Zap } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { cleanableBytes, runtimeReadiness } from "./care";
+import { cleanableSplit, runtimeReadiness } from "./care";
 import { DriveBar } from "./DriveBar";
 import { isCrowded } from "./disk";
 import { openHub } from "./hub-store";
@@ -56,14 +56,19 @@ export function MaintenanceSummaryCard() {
   const lastLog = useAutomation((s) => s.logs[0] ?? null);
   const care = useSystem((s) => s.care);
   const stats = useSystem((s) => s.stats);
+  const status = useAutomation((s) => s.status);
+  const sysReadiness = useSystem((s) => s.readiness);
 
   useEffect(() => {
     ensureSystemScan();
     loadMaintenanceStats();
   }, []);
 
-  const active = rules?.filter((r) => r.enabled).length ?? 0;
-  const readiness = care ? runtimeReadiness(care.runtimes) : null;
+  const enabled = rules?.filter((r) => r.enabled) ?? [];
+  const inForce = enabled.filter((r) => status?.activeRuleIds.includes(r.id));
+  const runtimes = care ? runtimeReadiness(care.runtimes) : null;
+  const split = care ? cleanableSplit(care.caches) : null;
+  const powerPlan = status?.powerPlan ?? sysReadiness?.powerPlan ?? null;
 
   return (
     <Panel className="flex-1">
@@ -77,27 +82,48 @@ export function MaintenanceSummaryCard() {
           </Button>
         }
       />
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-4 px-5 pt-3 pb-4 @md:grid-cols-3">
-        <Fact term="Çalışma zamanları" onOpen={() => openHub("care")}>
-          {readiness ? (
-            <>
-              <span className="numeric">
-                {readiness.ready}/{readiness.total}
-              </span>{" "}
-              <span className="text-muted-foreground">Hazır</span>
-              {readiness.missing > 0 ? <span className="numeric ml-2 text-[12px] text-warning">{readiness.missing} eksik</span> : null}
-            </>
-          ) : (
-            <span className="text-muted-foreground">Taranıyor…</span>
-          )}
-        </Fact>
-        <Fact term="Temizlenebilir alan" onOpen={() => openHub("care")}>
-          {care ? <span className="numeric">{formatBytes(cleanableBytes(care.caches))}</span> : <span className="text-muted-foreground">Taranıyor…</span>}
-        </Fact>
-        <Fact term="Etkin kural" onOpen={() => openHub("automation")}>
-          <span className="numeric">{active}</span>
-        </Fact>
-      </dl>
+      <div className="flex flex-1 flex-col gap-4 px-5 pt-3 pb-4">
+        <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <Zap className="size-4 shrink-0 text-brand" aria-hidden />
+          Güç planı:
+          <span className="truncate text-foreground">{powerPlan ?? "okunuyor…"}</span>
+        </p>
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 @md:grid-cols-3">
+          <Fact term="Çalışma zamanları" onOpen={() => openHub("care")}>
+            {runtimes ? (
+              <>
+                <span className="numeric">
+                  {runtimes.ready}/{runtimes.total}
+                </span>{" "}
+                <span className="text-muted-foreground">Hazır</span>
+                {runtimes.missing > 0 ? <span className="numeric ml-2 text-[12px] text-warning">{runtimes.missing} eksik</span> : null}
+              </>
+            ) : (
+              <span className="text-muted-foreground">Taranıyor…</span>
+            )}
+          </Fact>
+          <Fact term="Temizlenebilir alan" onOpen={() => openHub("care")}>
+            {split ? <span className="numeric">{formatBytes(split.safe + split.shader)}</span> : <span className="text-muted-foreground">Taranıyor…</span>}
+          </Fact>
+          <Fact term="Etkin kural" onOpen={() => openHub("automation")}>
+            <span className="numeric">{enabled.length}</span>
+          </Fact>
+        </dl>
+        {split ? (
+          <p className="text-[12px] text-muted-foreground">
+            Geçici: <span className="numeric text-foreground">{formatBytes(split.safe)}</span>
+            <span className="mx-2 text-faint">·</span>
+            Gölgelendirici: <span className="numeric text-foreground">{formatBytes(split.shader)}</span>
+          </p>
+        ) : null}
+        <p className="min-w-0 truncate text-[12px] text-muted-foreground">
+          {enabled.length === 0
+            ? "Etkin kural yok"
+            : inForce.length > 0
+              ? `Devrede: ${inForce.map((r) => r.name).join(", ")}`
+              : `Bekleyen: ${enabled.map((r) => r.name).join(", ")}`}
+        </p>
+      </div>
       <p className="mt-auto flex flex-wrap items-center gap-x-2 border-t border-hairline px-5 py-3 text-[12px] text-muted-foreground">
         <span className="min-w-0 truncate">{lastLog ? `Son kural: ${lastLog.event}, ${formatAgo(lastLog.at)}` : "Henüz çalışan kural yok"}</span>
         {stats && stats.totalFreedBytes > 0 ? (

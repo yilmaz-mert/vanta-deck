@@ -45,9 +45,28 @@ test("only a crowded system drive gets the clean-up hint", () => {
 
 // ── Maintenance center rules ──────────────────────────────────────────────
 
-const { cleanableBytes, cleanableByCategory, defaultSelection, runtimeReadiness } = await import("../src/features/maintenance-hub/care.ts");
+const {
+  cleanableBytes,
+  cleanableByCategory,
+  cleanableSplit,
+  defaultSelection,
+  gameModeLine,
+  groupCaches,
+  hagsLine,
+  runtimeReadiness,
+  runtimesOpenByDefault,
+} = await import("../src/features/maintenance-hub/care.ts");
 
-const target = (id, bytes, path = "C:\\x\\y\\z") => ({ id, label: id, description: "", path, bytes, files: bytes > 0 ? 1 : 0 });
+const SHADERS = new Set(["directXShader", "nvidiaDx", "nvidiaGl", "amdDx"]);
+const target = (id, bytes, path = "C:\\x\\y\\z") => ({
+  id,
+  label: id,
+  description: "",
+  group: SHADERS.has(id) ? "shader" : "safe",
+  path,
+  bytes,
+  files: bytes > 0 ? 1 : 0,
+});
 const caches = [
   target("directXShader", 400),
   target("nvidiaDx", 300),
@@ -55,19 +74,43 @@ const caches = [
   target("amdDx", 900, null),
   target("userTemp", 200),
   target("restoreBackups", 100),
+  target("steamHtml", 50),
 ];
 
 test("only existing, non-empty targets are cleanable", () => {
-  assert.equal(cleanableBytes(caches), 1000, "the empty and the missing one do not count");
+  assert.equal(cleanableBytes(caches), 1050, "the empty and the missing one do not count");
   assert.deepEqual(cleanableByCategory(caches), [
     { category: "shader", bytes: 700 },
     { category: "temp", bytes: 200 },
     { category: "backups", bytes: 100 },
+    { category: "apps", bytes: 50 },
   ]);
+  assert.deepEqual(cleanableSplit(caches), { safe: 350, shader: 700 });
 });
 
-test("shader caches start unticked; old restore backups start ticked", () => {
-  assert.deepEqual([...defaultSelection(caches)], ["restoreBackups"]);
+test("shader caches start unticked; the safe group starts ticked, the user temp folder does not", () => {
+  assert.deepEqual([...defaultSelection(caches)].sort(), ["restoreBackups", "steamHtml"]);
+});
+
+test("caches split into the safe list and the shader list, in Rust's order", () => {
+  const { safe, shader } = groupCaches(caches);
+  assert.deepEqual(safe.map((c) => c.id), ["userTemp", "restoreBackups", "steamHtml"]);
+  assert.deepEqual(shader.map((c) => c.id), ["directXShader", "nvidiaDx", "nvidiaGl", "amdDx"]);
+});
+
+test("the runtimes section opens by itself only when something is missing", () => {
+  const rt = (...states) => states.map((state, i) => ({ id: `r${i}`, state }));
+  assert.equal(runtimesOpenByDefault(rt("installed", "installed")), false);
+  assert.equal(runtimesOpenByDefault(rt("installed", "missing")), true);
+  assert.equal(runtimesOpenByDefault(rt("partial")), true);
+});
+
+test("Game Mode and HAGS read as on, off or unset", () => {
+  assert.equal(gameModeLine("on").tone, "good");
+  assert.equal(gameModeLine("off").tone, "attention");
+  assert.equal(gameModeLine("notSet").value, "Varsayılan");
+  assert.equal(hagsLine("on").value, "Açık");
+  assert.equal(hagsLine("notSet").tone, "unknown");
 });
 
 test("runtimes are counted as ready or missing", () => {
@@ -89,4 +132,128 @@ test("a folder path becomes clickable crumbs from the drive root", () => {
     { label: "a", path: "E:\\a" },
   ]);
   assert.deepEqual(breadcrumbs("\\\\server\\share\\x"), [], "UNC paths have no drive crumbs");
+});
+
+// ── Storage tab ───────────────────────────────────────────────────────────
+
+const { defaultDrive, driveKey, visibleEntries } = await import("../src/features/maintenance-hub/folders.ts");
+
+test("empty system folders hide behind a count; showing them lists everything", () => {
+  const entries = [
+    { name: "Games", hidden: false },
+    { name: "$RECYCLE.BIN", hidden: true },
+    { name: "System Volume Information", hidden: true },
+  ];
+  assert.deepEqual(visibleEntries(entries, false), { shown: [entries[0]], hiddenCount: 2 });
+  assert.equal(visibleEntries(entries, true).shown.length, 3);
+});
+
+test("a drive's cache key ignores case and the folder", () => {
+  assert.equal(driveKey("C:\\"), "c:");
+  assert.equal(driveKey("c:\\Games\\x"), "c:");
+});
+
+test("the storage tab opens on the drive with the most games, else the system drive", () => {
+  const drives = [
+    { mount: "C:\\", isSystem: true },
+    { mount: "D:\\", isSystem: false },
+  ];
+  assert.equal(defaultDrive(drives, [{ drive: "D:\\" }, { drive: "d:" }, { drive: "C:\\" }]).mount, "D:\\");
+  assert.equal(defaultDrive(drives, []).mount, "C:\\");
+  assert.equal(defaultDrive(drives, null).mount, "C:\\");
+  assert.equal(defaultDrive([], []), null);
+});
+
+// ── Downloads page ────────────────────────────────────────────────────────
+
+const { areaPath, chartPoints, linePath, niceMax, peaks, pushSample, sampleOf, sessionDelta } = await import("../src/lib/speed-history.ts");
+
+test("the speed window keeps the newest 60 samples", () => {
+  let history = [];
+  for (let i = 0; i < 75; i++) history = pushSample(history, { down: i, up: 0 });
+  assert.equal(history.length, 60);
+  assert.equal(history[0].down, 15);
+  assert.equal(history[59].down, 74);
+  assert.deepEqual(peaks(history), { down: 74, up: 0 });
+  assert.deepEqual(sampleOf([{ downloadSpeed: 5, uploadSpeed: 1 }, { downloadSpeed: 7, uploadSpeed: 2 }]), { down: 12, up: 3 });
+});
+
+test("the vertical scale rounds up to 1, 2, 5 or 10 times a power of ten", () => {
+  assert.equal(niceMax(0), 128 * 1024, "never below 128 KB/s");
+  assert.equal(niceMax(Number.NaN), 128 * 1024);
+  assert.equal(niceMax(3_000_000), 5_000_000);
+  assert.equal(niceMax(5_000_000), 5_000_000);
+  assert.equal(niceMax(5_000_001), 10_000_000);
+});
+
+test("a short series grows in from the right edge", () => {
+  const points = chartPoints([0, 100], 590, 100, 100, 60);
+  assert.deepEqual(points, [[580, 100], [590, 0]]);
+  assert.deepEqual(chartPoints([], 100, 100, 100), []);
+  assert.equal(linePath(points), "M580 100 L590 0");
+  assert.equal(areaPath(points, 100), "M580 100 L590 0 L590 100 L580 100 Z");
+  assert.equal(areaPath([], 100), "");
+});
+
+test("the session counts bytes added to known downloads and the ones that finished", () => {
+  const row = (id, status, progressBytes, totalBytes = 100) => ({ id, status, progressBytes, totalBytes });
+  assert.deepEqual(sessionDelta(null, [row(1, "downloading", 50)]), { bytes: 0, completed: 0 }, "first reading");
+  assert.deepEqual(sessionDelta([row(1, "downloading", 40)], [row(1, "downloading", 70), row(2, "downloading", 90)]), { bytes: 30, completed: 0 }, "new torrent adds nothing");
+  assert.deepEqual(sessionDelta([row(1, "downloading", 90)], [row(1, "seeding", 100)]), { bytes: 10, completed: 1 });
+  assert.deepEqual(sessionDelta([row(1, "seeding", 100)], [row(1, "seeding", 100)]), { bytes: 0, completed: 0 }, "a finished one is not finished again");
+});
+
+const { classifyDrop, fileName, isTorrentFile, mountOf, rejectionMessage } = await import("../src/features/torrent/drop.ts");
+
+test("only .torrent files are offered to the preview; the rest is refused politely", () => {
+  assert.equal(isTorrentFile("C:\\x\\Game.TORRENT"), true);
+  assert.equal(isTorrentFile("C:\\x\\game.torrent.exe"), false);
+  const out = classifyDrop(["C:\\a\\notes.txt", "C:\\a\\one.torrent", "C:\\a\\two.torrent"]);
+  assert.equal(out.torrent, "C:\\a\\one.torrent");
+  assert.deepEqual(out.rejected, ["C:\\a\\notes.txt"]);
+  assert.equal(out.extra, 1);
+  assert.equal(classifyDrop(["C:\\a\\notes.txt"]).torrent, null, "never starts anything unconfirmed");
+  assert.equal(fileName("C:\\a\\notes.txt"), "notes.txt");
+  assert.match(rejectionMessage(["C:\\a\\notes.txt"]), /notes\.txt.*\.torrent/);
+  assert.equal(rejectionMessage([]), "");
+  assert.equal(mountOf("d:\\Downloads\\Vanta"), "D:\\");
+  assert.equal(mountOf("\\\\server\\share"), null);
+});
+
+// ── Automation wording ────────────────────────────────────────────────────
+
+const { actionFits, engineBand, parseProgramNames, ruleFlow } = await import("../src/app/automation-copy.ts");
+
+test("a rule's flow reads trigger, action and how it is undone", () => {
+  assert.deepEqual(ruleFlow("gameLaunched", { kind: "powerPlan", plan: "highPerformance" }), {
+    trigger: "Oyun açılınca",
+    action: "Güç: Yüksek Performans",
+    undo: "Kapanınca geri al",
+  });
+  assert.equal(ruleFlow("gameExited", { kind: "cloudBackup" }).undo, null);
+  assert.equal(ruleFlow("allDownloadsCompleted", { kind: "systemSleep" }).undo, "60 sn içinde iptal edilebilir");
+  assert.equal(ruleFlow("gameLaunched", { kind: "closeProcesses", names: ["a.exe", "b.exe", "c.exe"] }).action, "Kapat: a.exe +2");
+});
+
+test("actions are offered only with the triggers they work with", () => {
+  assert.equal(actionFits("pauseDownloads", "gameLaunched"), true);
+  assert.equal(actionFits("pauseDownloads", "gameExited"), false, "lasting actions need a launch");
+  assert.equal(actionFits("cloudBackup", "gameExited"), true);
+  assert.equal(actionFits("cloudBackup", "gameLaunched"), false);
+  assert.equal(actionFits("systemSleep", "allDownloadsCompleted"), true);
+  assert.equal(actionFits("notify", "saveSyncFailed"), true);
+  assert.equal(actionFits("fanProfile", "gameLaunched"), false, "Phase 3");
+});
+
+test("program names are split by comma, semicolon or line and trimmed", () => {
+  assert.deepEqual(parseProgramNames(" OneDrive.exe, Spotify.exe;\nDiscord.exe ,, "), ["OneDrive.exe", "Spotify.exe", "Discord.exe"]);
+  assert.deepEqual(parseProgramNames("  "), []);
+});
+
+test("the engine band is one line of live facts", () => {
+  assert.equal(
+    engineBand({ activeRules: 2, powerPlan: "Dengeli", torrent: "boşta" }),
+    "Motor Etkin · 2 Aktif Kural · Güç Planı: Dengeli · Torrent: boşta",
+  );
+  assert.match(engineBand({ activeRules: 0, powerPlan: null, torrent: "boşta" }), /okunamadı/);
 });

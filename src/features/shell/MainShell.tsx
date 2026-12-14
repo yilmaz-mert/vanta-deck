@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { ensureAutomation } from "@/app/automation";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
+import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureFeeds } from "@/app/feeds";
 import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
@@ -21,6 +22,7 @@ import { NoticeStack } from "@/components/ui/notice-stack";
 import { events } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { Sidebar } from "./Sidebar";
+import { SleepHost } from "./SleepHost";
 import { TitleBar } from "./TitleBar";
 
 const loadPalette = () => import("@/features/command-palette/CommandPalette");
@@ -54,6 +56,7 @@ export function MainShell() {
     ensureFeeds();
     ensureTorrents();
     ensureAutomation();
+    ensureSleepCountdown();
     ensureCloudStatus(true);
     loadCloudGames();
     // The tray widget's "İndirmeler'i aç".
@@ -90,6 +93,7 @@ export function MainShell() {
       </div>
       <PaletteHost />
       <ConfirmHost />
+      <SleepHost />
       <Notices />
     </div>
   );
