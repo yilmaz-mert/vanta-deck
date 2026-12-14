@@ -26,7 +26,7 @@ export function DownloadsPage() {
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
 
   return (
-    <div className="mx-auto max-w-[920px]">
+    <div className="w-full">
       <PageHeader
         title="İndirmeler"
         description="Magnet bağlantıları ve .torrent dosyaları. Dosya listesini ve hedef klasörü onaylamadan hiçbir indirme başlamaz."
@@ -42,7 +42,7 @@ export function DownloadsPage() {
           description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Repack Oyunlar'da bir sürümün Torrent'e gönder düğmesine bas."
         />
       ) : (
-        <ul className="mt-5 flex flex-col gap-3" aria-label="İndirmeler">
+        <ul className="mt-5 grid grid-cols-1 items-start gap-3 @4xl:grid-cols-2" aria-label="İndirmeler">
           {rows?.map((row) => (
             <DownloadRow key={row.id} row={row} onRemove={() => setRemoving(row)} />
           ))}

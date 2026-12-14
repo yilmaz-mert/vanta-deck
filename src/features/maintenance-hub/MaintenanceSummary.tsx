@@ -1,34 +1,69 @@
-import { ArrowRight, Wrench } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowRight, HardDrive, TriangleAlert, Wrench } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
 import { useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
+import { formatBytes } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { type Drive, ipc } from "@/lib/tauri";
+import { cleanableBytes, runtimeReadiness } from "./care";
 import { DriveBar } from "./DriveBar";
+import { isCrowded } from "./disk";
 import { openHub } from "./hub-store";
+import { ensureDriveTotals, ensureSystemScan, loadMaintenanceStats, useSystem } from "./system-store";
 
-/** Overview card: the system drive, active rules and the last automation run. */
+/** Overview card: every fixed drive as a compact bar, with a warning from 85 % in use. */
+export function DrivesSummaryCard() {
+  const drives = useSystem((s) => s.drives);
+  useEffect(() => ensureDriveTotals(), []);
+  const crowded = drives?.filter(isCrowded).length ?? 0;
+
+  return (
+    <Panel className="flex-1">
+      <PanelHeader
+        icon={HardDrive}
+        title="Tüm sürücüler"
+        aside={
+          <Button size="sm" variant="ghost" onClick={() => openHub("storage")}>
+            Depolama
+            <ArrowRight aria-hidden />
+          </Button>
+        }
+      />
+      <div className="flex flex-col gap-4 px-5 pt-3 pb-5">
+        {drives === null ? (
+          <p className="text-[13px] text-muted-foreground">Sürücüler okunuyor…</p>
+        ) : drives.length === 0 ? (
+          <p className="text-[13px] text-muted-foreground">Sabit sürücü bulunamadı.</p>
+        ) : (
+          drives.map((d) => <DriveBar key={d.mount} drive={d} compact />)
+        )}
+      </div>
+      {crowded > 0 ? (
+        <p className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3 text-[12px] text-warning">
+          <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+          <span>
+            <span className="numeric">{crowded}</span> sürücü %85'in üzerinde dolu
+          </span>
+        </p>
+      ) : null}
+    </Panel>
+  );
+}
+
+/** Overview card: system health (runtimes, what could be cleaned) and the automation rules. */
 export function MaintenanceSummaryCard() {
   const rules = useAutomation((s) => s.rules);
   const lastLog = useAutomation((s) => s.logs[0] ?? null);
-  const [system, setSystem] = useState<Drive | null>(null);
+  const care = useSystem((s) => s.care);
+  const stats = useSystem((s) => s.stats);
 
   useEffect(() => {
-    let cancelled = false;
-    // Totals only: the overview never waits for folders to be measured.
-    ipc.storage
-      .drives(false)
-      .then((drives) => {
-        if (!cancelled) setSystem(drives.find((d) => d.isSystem) ?? drives[0] ?? null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    ensureSystemScan();
+    loadMaintenanceStats();
   }, []);
 
   const active = rules?.filter((r) => r.enabled).length ?? 0;
+  const readiness = care ? runtimeReadiness(care.runtimes) : null;
 
   return (
     <Panel className="flex-1">
@@ -36,27 +71,58 @@ export function MaintenanceSummaryCard() {
         icon={Wrench}
         title="Bakım & Otomasyon"
         aside={
-          <Button size="sm" variant="ghost" onClick={() => openHub("storage")}>
+          <Button size="sm" variant="ghost" onClick={() => openHub("care")}>
             Aç
             <ArrowRight aria-hidden />
           </Button>
         }
       />
-      <div className="grid grid-cols-1 gap-x-8 gap-y-4 px-5 pt-3 pb-5 @3xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        {system ? <DriveBar drive={system} compact /> : <p className="text-[13px] text-muted-foreground">Sürücü okunuyor…</p>}
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-4 px-5 pt-3 pb-4 @md:grid-cols-3">
+        <Fact term="Çalışma zamanları" onOpen={() => openHub("care")}>
+          {readiness ? (
+            <>
+              <span className="numeric">
+                {readiness.ready}/{readiness.total}
+              </span>{" "}
+              <span className="text-muted-foreground">Hazır</span>
+              {readiness.missing > 0 ? <span className="numeric ml-2 text-[12px] text-warning">{readiness.missing} eksik</span> : null}
+            </>
+          ) : (
+            <span className="text-muted-foreground">Taranıyor…</span>
+          )}
+        </Fact>
+        <Fact term="Temizlenebilir alan" onOpen={() => openHub("care")}>
+          {care ? <span className="numeric">{formatBytes(cleanableBytes(care.caches))}</span> : <span className="text-muted-foreground">Taranıyor…</span>}
+        </Fact>
+        <Fact term="Etkin kural" onOpen={() => openHub("automation")}>
+          <span className="numeric">{active}</span>
+        </Fact>
+      </dl>
+      <p className="mt-auto flex flex-wrap items-center gap-x-2 border-t border-hairline px-5 py-3 text-[12px] text-muted-foreground">
+        <span className="min-w-0 truncate">{lastLog ? `Son kural: ${lastLog.event}, ${formatAgo(lastLog.at)}` : "Henüz çalışan kural yok"}</span>
+        {stats && stats.totalFreedBytes > 0 ? (
+          <span className="ml-auto shrink-0">
+            Kurtarılan: <span className="numeric text-foreground">{formatBytes(stats.totalFreedBytes)}</span>
+          </span>
+        ) : null}
+      </p>
+    </Panel>
+  );
+}
+
+function Fact({ term, onOpen, children }: { term: string; onOpen: () => void; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[12px] text-faint">{term}</dt>
+      <dd className="mt-1">
         <button
           type="button"
-          onClick={() => openHub("automation")}
-          className="min-w-0 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={onOpen}
+          className="rounded text-left text-[18px] leading-tight font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <p className="text-[13px] text-foreground">
-            <span className="numeric">{active}</span> etkin otomasyon kuralı
-          </p>
-          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
-            {lastLog ? `${lastLog.event}, ${formatAgo(lastLog.at)}` : "Henüz çalışan kural yok"}
-          </p>
+          {children}
         </button>
-      </div>
-    </Panel>
+      </dd>
+    </div>
   );
 }

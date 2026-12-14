@@ -226,6 +226,15 @@ const MIGRATIONS: &[&str] = &[
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );",
+    // 14: lifetime counter of the maintenance center (one row): bytes freed by
+    // cache cleans, how many cleans ran and when the last one finished.
+    "CREATE TABLE maintenance_stats (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        freed_bytes_total INTEGER NOT NULL DEFAULT 0,
+        clean_runs INTEGER NOT NULL DEFAULT 0,
+        last_cleaned_at INTEGER
+    );
+    INSERT INTO maintenance_stats (id) VALUES (1);",
 ];
 
 #[derive(Clone)]
@@ -415,7 +424,7 @@ mod tests {
         insert_game(&conn, "g", "C:\\G\\g.exe")?;
         conn.execute("UPDATE torrent_settings SET download_limit_kbps = 512", [])?;
         let db = Db::configure(conn)?;
-        assert_eq!(user_version(&db)?, 13);
+        assert_eq!(user_version(&db)?, latest());
         db.run_blocking(|c| {
             let limit: i64 = c.query_row("SELECT download_limit_kbps FROM torrent_settings", [], |r| r.get(0))?;
             assert_eq!(limit, 512, "earlier settings kept");
@@ -436,6 +445,32 @@ mod tests {
             let logs: i64 = c.query_row("SELECT COUNT(*) FROM automation_logs", [], |r| r.get(0))?;
             assert_eq!((rules, logs), (1, 1), "the game's rule went with it, its log stays");
             c.execute("INSERT INTO automation_state (key, value) VALUES ('k', 'v')", [])?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_14_adds_the_maintenance_counter_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..13] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 13)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        conn.execute(
+            "INSERT INTO automation_rules (id, name, trigger_kind, game_id, action_json, created_at) VALUES ('r', 'R', 'gameLaunched', NULL, '{}', 0)",
+            [],
+        )?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, 14);
+        db.run_blocking(|c| {
+            let row: (i64, i64, Option<i64>) =
+                c.query_row("SELECT freed_bytes_total, clean_runs, last_cleaned_at FROM maintenance_stats WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            assert_eq!(row, (0, 0, None), "the counter starts empty");
+            assert!(c.execute("INSERT INTO maintenance_stats (id) VALUES (2)", []).is_err(), "there is only one counter row");
+            let rules: i64 = c.query_row("SELECT COUNT(*) FROM automation_rules", [], |r| r.get(0))?;
+            assert_eq!(rules, 1, "earlier data kept");
             Ok(())
         })
     }

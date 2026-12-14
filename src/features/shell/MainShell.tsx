@@ -33,9 +33,13 @@ const MaintenancePage = lazy(() =>
 );
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
+/** Pages that fill a wide screen like Repack Oyunlar does; the rest keep the reading width. */
+const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "feeds", "downloads", "maintenance"]);
+
 /** Consistent max-width standard across pages; only the cover grid widens further. */
 function pageWidth(page: PageId, inDetail: boolean): string {
   if (page === "library" && !inDetail) return "max-w-[1800px]";
+  if (WIDE_PAGES.has(page)) return "max-w-[1600px]";
   return "max-w-[1440px]";
 }
 

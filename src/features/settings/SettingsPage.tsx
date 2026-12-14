@@ -16,6 +16,7 @@ import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
+import { ControlsSection, CoreSection } from "./SystemAboutSection";
 
 const TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: LucideIcon }> = [
   { id: "appearance", label: "Görünüm", icon: Palette },
@@ -108,8 +109,10 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       return (
         <>
           <ShortcutsSection />
+          <ControlsSection />
           <WindowSection />
           <DataSection />
+          <CoreSection />
         </>
       );
   }

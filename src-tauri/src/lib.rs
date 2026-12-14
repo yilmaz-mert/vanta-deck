@@ -45,7 +45,7 @@ pub fn run() {
                 feeds::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
-                maintenance::init(app.handle(), &data_dir);
+                maintenance::init(app.handle(), db.clone(), &data_dir);
                 automation::init(app.handle(), db.clone(), bus.clone());
                 cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
@@ -150,6 +150,7 @@ pub fn run() {
             maint_cmd::maintenance_open_runtime_download,
             maint_cmd::maintenance_scan_caches,
             maint_cmd::maintenance_clean_caches,
+            maint_cmd::maintenance_stats,
             auto_cmd::automation_rules,
             auto_cmd::automation_add_rule,
             auto_cmd::automation_add_template,

@@ -597,6 +597,13 @@ export interface CleanReport {
   targets: Array<{ id: CacheId } & CacheCleaned>;
 }
 
+/** `maintenance::stats::MaintenanceStats` — the lifetime freed-space counter. */
+export interface MaintenanceStats {
+  totalFreedBytes: number;
+  cleanRuns: number;
+  lastCleanedAt: number | null;
+}
+
 /** `automation::model::Trigger` */
 export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "saveSyncFailed";
 export type PowerPlan = "balanced" | "highPerformance";
@@ -766,6 +773,7 @@ interface Commands {
   maintenance_open_runtime_download: { args: { id: RuntimeId }; result: null };
   maintenance_scan_caches: { args: NoArgs; result: CacheTarget[] };
   maintenance_clean_caches: { args: { ids: CacheId[] }; result: CleanReport };
+  maintenance_stats: { args: NoArgs; result: MaintenanceStats };
   automation_rules: { args: NoArgs; result: AutomationRule[] };
   automation_add_rule: { args: { rule: AutomationRuleInput }; result: AutomationRule };
   automation_add_template: { args: { template: AutomationTemplate }; result: AutomationRule };
@@ -966,6 +974,8 @@ export const ipc = {
     scanCaches: () => call("maintenance_scan_caches", {}),
     /** Only after the user picked targets and confirmed. */
     cleanCaches: (ids: CacheId[]) => call("maintenance_clean_caches", { ids }),
+    /** Space freed by every clean so far. */
+    stats: () => call("maintenance_stats", {}),
   },
   automation: {
     rules: () => call("automation_rules", {}),

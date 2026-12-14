@@ -6,6 +6,7 @@ use tauri::State;
 use super::Maintenance;
 use super::caches::{CacheId, CacheTarget, CleanReport};
 use super::runtimes::{RuntimeId, RuntimeStatus};
+use super::stats::MaintenanceStats;
 use crate::core::error::AppResult;
 
 /// Visual C++, .NET Desktop and DirectX runtimes (read-only).
@@ -30,4 +31,10 @@ pub async fn maintenance_scan_caches(maintenance: State<'_, Maintenance>) -> App
 #[tauri::command]
 pub async fn maintenance_clean_caches(maintenance: State<'_, Maintenance>, ids: Vec<CacheId>) -> AppResult<CleanReport> {
     maintenance.clean_caches(ids).await
+}
+
+/// Total space the cache cleans have freed so far (read-only).
+#[tauri::command]
+pub async fn maintenance_stats(maintenance: State<'_, Maintenance>) -> AppResult<MaintenanceStats> {
+    maintenance.stats().await
 }

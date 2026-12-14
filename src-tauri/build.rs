@@ -96,6 +96,7 @@ const COMMANDS: &[&str] = &[
     "maintenance_open_runtime_download",
     "maintenance_scan_caches",
     "maintenance_clean_caches",
+    "maintenance_stats",
     // automation (Step 4)
     "automation_rules",
     "automation_add_rule",

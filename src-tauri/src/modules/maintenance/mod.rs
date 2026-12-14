@@ -11,29 +11,35 @@
 //! after the user picked them and confirmed (`caches`).
 //!
 //! Inside: `runtimes` (detection, pure judgement) · `caches` (targets,
-//! boundaries, clean) · `walk_files` (link-free walk). Depends only on `core`.
+//! boundaries, clean) · `stats` (lifetime freed-space counter, one row) ·
+//! `walk_files` (link-free walk). Depends only on `core`.
 
 mod caches;
 pub mod commands;
 mod runtimes;
+mod stats;
 mod walk_files;
 
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::clock::unix_now;
+use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use caches::{CacheId, CacheTarget, CleanReport, Roots};
 use runtimes::{RuntimeId, RuntimeStatus};
+use stats::MaintenanceStats;
 
 pub struct Maintenance {
+    db: Db,
     data_dir: PathBuf,
     /// One clean at a time.
     cleaning: tokio::sync::Mutex<()>,
 }
 
-pub fn init(app: &AppHandle, data_dir: &Path) {
-    app.manage(Maintenance { data_dir: data_dir.to_path_buf(), cleaning: tokio::sync::Mutex::new(()) });
+pub fn init(app: &AppHandle, db: Db, data_dir: &Path) {
+    app.manage(Maintenance { db, data_dir: data_dir.to_path_buf(), cleaning: tokio::sync::Mutex::new(()) });
 }
 
 impl Maintenance {
@@ -66,7 +72,17 @@ impl Maintenance {
         let _one_at_a_time = self.cleaning.try_lock().map_err(|_| AppError::Conflict("Temizlik zaten sürüyor".into()))?;
         let report = blocking(move || Ok(caches::clean(&roots, &ids))).await?;
         tracing::info!(freed = report.total.freed_bytes, removed = report.total.removed_files, skipped = report.total.skipped_files, "caches cleaned");
+        // The files are gone already: a counter that cannot be written must not turn the clean into an error.
+        let freed = report.total.freed_bytes;
+        if let Err(err) = self.db.run(move |c| stats::record_clean(c, freed, unix_now())).await {
+            tracing::warn!(error = %err, "could not update the freed-space counter");
+        }
         Ok(report)
+    }
+
+    /// Space freed by every clean so far.
+    pub async fn stats(&self) -> AppResult<MaintenanceStats> {
+        self.db.run(|c| stats::read(c)).await
     }
 }
 
