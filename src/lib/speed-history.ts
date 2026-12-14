@@ -99,3 +99,62 @@ export function sessionDelta(before: readonly Progress[] | null, after: readonly
   }
   return { bytes, completed };
 }
+
+/**
+ * A smooth line through `points` that never overshoots (monotone cubic,
+ * Fritsch–Carlson): a speed of 0 never dips below the axis and a peak never
+ * reads higher than it was. `M …` then one `C …` per segment; empty for no points.
+ */
+export function monotonePath(points: ReadonlyArray<readonly [number, number]>): string {
+  const n = points.length;
+  const first = points[0];
+  if (!first) return "";
+  if (n === 1) return `M${first[0]} ${first[1]}`;
+  const dx: number[] = [];
+  const slope: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const a = points[i] as readonly [number, number];
+    const b = points[i + 1] as readonly [number, number];
+    dx.push(b[0] - a[0] || 1e-6);
+    slope.push((b[1] - a[1]) / (dx[i] as number));
+  }
+  const t: number[] = [slope[0] as number];
+  for (let i = 1; i < n - 1; i++) {
+    const m0 = slope[i - 1] as number;
+    const m1 = slope[i] as number;
+    t.push(m0 * m1 <= 0 ? 0 : (m0 + m1) / 2);
+  }
+  t.push(slope[n - 2] as number);
+  for (let i = 0; i < n - 1; i++) {
+    const m = slope[i] as number;
+    if (m === 0) {
+      t[i] = 0;
+      t[i + 1] = 0;
+      continue;
+    }
+    const a = (t[i] as number) / m;
+    const b = (t[i + 1] as number) / m;
+    const s = a * a + b * b;
+    if (s > 9) {
+      const k = 3 / Math.sqrt(s);
+      t[i] = k * a * m;
+      t[i + 1] = k * b * m;
+    }
+  }
+  let d = `M${first[0]} ${first[1]}`;
+  for (let i = 0; i < n - 1; i++) {
+    const a = points[i] as readonly [number, number];
+    const b = points[i + 1] as readonly [number, number];
+    const h = (dx[i] as number) / 3;
+    d += ` C${round(a[0] + h)} ${round(a[1] + (t[i] as number) * h)} ${round(b[0] - h)} ${round(b[1] - (t[i + 1] as number) * h)} ${b[0]} ${b[1]}`;
+  }
+  return d;
+}
+
+/** `monotonePath` closed down to the baseline, for a gradient fill. */
+export function monotoneAreaPath(points: ReadonlyArray<readonly [number, number]>, height: number): string {
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last || points.length < 2) return "";
+  return `${monotonePath(points)} L${last[0]} ${height} L${first[0]} ${height} Z`;
+}

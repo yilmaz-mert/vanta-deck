@@ -16,6 +16,10 @@ export interface CareScan {
   scannedAt: number;
 }
 
+/** The three parts of a system scan, for the row states while it runs. */
+export type ScanStep = "runtimes" | "caches" | "readiness";
+export type ScanSteps = Record<ScanStep, "running" | "done">;
+
 interface SystemState {
   /** `null` until the first read. */
   drives: Drive[] | null;
@@ -23,6 +27,8 @@ interface SystemState {
   measuring: boolean;
   care: CareScan | null;
   scanning: boolean;
+  /** Each part of the running scan; `null` when no scan runs. */
+  scanSteps: ScanSteps | null;
   /** `null` until the first measurement. */
   games: GameStorage[] | null;
   stats: MaintenanceStats | null;
@@ -35,6 +41,7 @@ export const useSystem = create<SystemState>()(() => ({
   measuring: false,
   care: null,
   scanning: false,
+  scanSteps: null,
   games: null,
   stats: null,
   readiness: null,
@@ -104,13 +111,22 @@ let scanRequest = 0;
 /** Scans runtimes and caches; only the newest scan lands. Resolves to whether it did. */
 export async function scanSystem(): Promise<boolean> {
   const id = ++scanRequest;
-  useSystem.setState({ scanning: true });
+  useSystem.setState({ scanning: true, scanSteps: { runtimes: "running", caches: "running", readiness: "running" } });
+  const done =
+    (step: ScanStep) =>
+    <T,>(value: T): T => {
+      if (id === scanRequest) useSystem.setState((s) => (s.scanSteps ? { scanSteps: { ...s.scanSteps, [step]: "done" } } : s));
+      return value;
+    };
   try {
     const [runtimes, caches, readiness] = await Promise.all([
-      ipc.maintenance.runtimes(),
-      ipc.maintenance.scanCaches(),
+      ipc.maintenance.runtimes().then(done("runtimes")),
+      ipc.maintenance.scanCaches().then(done("caches")),
       // A failed readiness read must not fail the whole scan.
-      ipc.maintenance.readiness().catch(() => null),
+      ipc.maintenance
+        .readiness()
+        .catch(() => null)
+        .then(done("readiness")),
     ]);
     if (id !== scanRequest) return false;
     useSystem.setState((s) => ({ care: { runtimes, caches, scannedAt: Math.floor(Date.now() / 1000) }, readiness: readiness ?? s.readiness }));
@@ -119,7 +135,7 @@ export async function scanSystem(): Promise<boolean> {
     if (id === scanRequest) notify({ tone: "error", title: "Sistem taranamadı", message: errorMessage(e) });
     return false;
   } finally {
-    if (id === scanRequest) useSystem.setState({ scanning: false });
+    if (id === scanRequest) useSystem.setState({ scanning: false, scanSteps: null });
   }
 }
 

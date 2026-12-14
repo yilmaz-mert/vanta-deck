@@ -1,7 +1,8 @@
-import { ArrowLeft, BadgeCheck, ImageOff, LoaderCircle, Search } from "lucide-react";
+import { ArrowLeft, BadgeCheck, ImageOff, Search } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { mutateGame } from "@/app/library";
 import { notify } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -183,7 +184,7 @@ function OptionGrid({
                   />
                   {applying === option.id ? (
                     <span className="absolute inset-0 grid place-items-center bg-scrim">
-                      <LoaderCircle className="size-5 animate-spin text-foreground" aria-label="İndiriliyor" />
+                      <VantaLoader size={20} tone="mono" label="İndiriliyor" className="text-foreground" />
                     </span>
                   ) : null}
                 </button>
@@ -211,7 +212,7 @@ function OptionGrid({
 function Loading({ label }: { label: string }) {
   return (
     <div role="status" className="flex items-center justify-center gap-2.5 py-14 text-[13px] text-muted-foreground">
-      <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden />
+      <VantaLoader size={16} />
       {label}
     </div>
   );

@@ -169,7 +169,7 @@ test("the storage tab opens on the drive with the most games, else the system dr
 
 // ── Downloads page ────────────────────────────────────────────────────────
 
-const { areaPath, chartPoints, linePath, niceMax, peaks, pushSample, sampleOf, sessionDelta } = await import("../src/lib/speed-history.ts");
+const { areaPath, chartPoints, linePath, monotoneAreaPath, monotonePath, niceMax, peaks, pushSample, sampleOf, sessionDelta } = await import("../src/lib/speed-history.ts");
 
 test("the speed window keeps the newest 60 samples", () => {
   let history = [];
@@ -274,4 +274,69 @@ test("the engine band is one line of live facts", () => {
     "Motor Etkin · 2 Aktif Kural · Güç Planı: Dengeli · Torrent: boşta",
   );
   assert.match(engineBand({ activeRules: 0, powerPlan: null, torrent: "boşta" }), /okunamadı/);
+});
+
+// ── Live chart curve & brush loader geometry ──────────────────────────────
+
+/** Every y the cubic segments of a `monotonePath` reach (control points included). */
+function curveYs(d) {
+  return [...d.matchAll(/-?\d+(?:\.\d+)?/g)].map(Number).filter((_, i) => i % 2 === 1);
+}
+
+test("the speed curve never overshoots: a zero stays on the axis, a peak stays the peak", () => {
+  const height = 100;
+  const points = chartPoints([0, 0, 80, 100, 0, 0, 30], 600, height, 100);
+  const ys = curveYs(monotonePath(points));
+  assert.ok(ys.every((y) => y >= 0 && y <= height), `out of range: ${ys}`);
+  assert.equal(Math.min(...ys), 0, "the peak is not exceeded");
+  assert.equal(monotonePath([]), "");
+  assert.equal(monotonePath([[3, 4]]), "M3 4");
+  assert.equal(monotoneAreaPath([[0, 1]], 10), "");
+  assert.match(monotoneAreaPath(points, height), / Z$/);
+  // A flat run stays flat (no wobble between equal samples).
+  const flat = curveYs(monotonePath([[0, 50], [10, 50], [20, 50]]));
+  assert.ok(flat.every((y) => y === 50));
+});
+
+const { brushGeometry, guideOffset, GUIDE_HIDDEN, MINI_MAX } = await import("../src/lib/brush.ts");
+
+/** Clock position (hours, 12 = 0) of a point around the loader's centre. */
+function clock(g, [x, y]) {
+  return (((Math.atan2(x - g.c, g.c - y) * 180) / Math.PI + 360) % 360) / 30;
+}
+
+test("the brush stroke mirrors the logo: head at 12, counter-clockwise, dot at ~1:00–1:15", () => {
+  for (const size of [14, 16, 20, 24, 32, 40, 64]) {
+    const g = brushGeometry(size);
+    assert.ok(g.dot > 0, `${size}px has a dot`);
+    assert.ok(g.sweep <= 315, `${size}px lifts off at or after 1:30`);
+    assert.ok(Math.abs(g.headPoint[0] - g.c) < 1e-9 && g.headPoint[1] < g.c, `${size}px starts at 12 o'clock`);
+    const dot = clock(g, g.dotPoint);
+    assert.ok(dot >= 1 && dot <= 1.3, `${size}px dot at ${dot.toFixed(2)} h`);
+    assert.ok(!/NaN|undefined/.test(g.body + g.guide), `${size}px path is clean`);
+  }
+});
+
+test("mini loaders (14–16 px) keep the stroke + dot signature, dot clear of tip and head", () => {
+  for (const size of [14, 16]) {
+    assert.ok(size <= MINI_MAX);
+    const g = brushGeometry(size);
+    assert.ok(g.dot >= 1, `${size}px dot is at least 1 px`);
+    assert.ok(g.tip >= 1.1, "the tip stays solid, not spindly");
+    const dot = clock(g, g.dotPoint);
+    assert.ok(dot >= 1 && dot <= 1.4, `${size}px dot at ${dot.toFixed(2)} h`);
+    // The dot stays inside the canvas and apart from the stroke's tip (lift-off) end.
+    assert.ok(Math.hypot(g.dotPoint[0] - g.c, g.dotPoint[1] - g.c) + g.dot <= g.c);
+    const tipClock = (360 - g.sweep) / 30;
+    assert.ok(tipClock > dot, "the tip lifts off after (below) the dot");
+  }
+});
+
+test("a determinate loader paints exactly its share of the stroke", () => {
+  const g = brushGeometry(32);
+  assert.equal(guideOffset(g, 0), GUIDE_HIDDEN);
+  assert.equal(guideOffset(g, Number.NaN), GUIDE_HIDDEN);
+  assert.equal(guideOffset(g, 1), 0);
+  const half = guideOffset(g, 0.5);
+  assert.ok(half > 0 && half < 1 && guideOffset(g, 0.75) < half);
 });

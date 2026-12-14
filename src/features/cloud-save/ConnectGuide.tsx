@@ -1,7 +1,8 @@
-import { ExternalLink, KeyRound, LoaderCircle, LogIn, ShieldCheck, X } from "lucide-react";
+import { ExternalLink, KeyRound, LogIn, ShieldCheck, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useCloud } from "@/app/cloud";
 import { notify } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -93,7 +94,7 @@ function ConnectForm() {
       {waiting ? (
         <div className="flex flex-1 flex-col px-5 pt-2 pb-5" aria-live="polite">
           <div className="flex items-center gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3.5">
-            <LoaderCircle className="size-4 shrink-0 animate-spin text-brand" aria-hidden />
+            <VantaLoader size={16} className="shrink-0" />
             <div className="min-w-0">
               <p className="text-[13px] font-medium text-foreground">Tarayıcıda Google onayı bekleniyor</p>
               <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">

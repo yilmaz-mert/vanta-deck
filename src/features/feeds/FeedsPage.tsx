@@ -340,7 +340,7 @@ function ItemCard({ item, compact }: { item: FeedItem; compact: boolean }) {
   };
 
   return (
-    <li className={cn("flex h-full rounded-[14px] border border-hairline bg-surface", compact ? "gap-3 p-3" : "gap-4 p-4")}>
+    <li className={cn("card-edge flex h-full rounded-[14px] border border-card-border bg-surface", compact ? "gap-3 p-3" : "gap-4 p-4")}>
       <div
         className={cn(
           "grid shrink-0 place-items-center self-start overflow-hidden rounded-lg border border-hairline bg-elevated",

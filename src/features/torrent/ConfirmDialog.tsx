@@ -1,6 +1,7 @@
-import { File, FolderInput, LoaderCircle, TriangleAlert } from "lucide-react";
+import { File, FolderInput, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { closeConfirm, confirmDownload, formatSize, useTorrents } from "@/app/torrents";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { dialogs, type TorrentInspectUpdate, type TorrentPreview } from "@/lib/tauri";
@@ -25,7 +26,7 @@ function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
         <DialogContent title="Torrent önizleniyor" description={update.title} size="sm">
           <DialogBody>
             <p className="flex items-start gap-3 text-[13px] leading-relaxed text-muted-foreground" role="status">
-              <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-brand" aria-hidden />
+              <VantaLoader size={16} className="mt-0.5 shrink-0" />
               Meta veri alınıyor… Henüz hiçbir şey indirilmiyor; magnet bağlantılarında bu 25 saniyeye kadar
               sürebilir.
             </p>
@@ -166,7 +167,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
           onClick={() => void confirmDownload(destination, selectable ? [...selected].sort((a, b) => a - b) : null)}
           disabled={adding || selectedCount === 0}
         >
-          {adding ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
+          {adding ? <VantaLoader tone="mono" /> : null}
           İndir
         </Button>
       </DialogFooter>

@@ -39,6 +39,7 @@ pub enum ThemeMode {
 pub enum DarkPalette {
     #[default]
     Vanta,
+    AbyssalAqua,
     Obsidian,
     TokyoNight,
     CatppuccinMocha,
@@ -53,6 +54,7 @@ pub enum DarkPalette {
 pub enum LightPalette {
     #[default]
     Daylight,
+    GlacierGlass,
     WarmPaper,
     ArcticMist,
     SlateLight,
@@ -132,6 +134,7 @@ impl Appearance {
         if dark {
             match self.dark_palette {
                 DarkPalette::Vanta => (0x09, 0x09, 0x0b),
+                DarkPalette::AbyssalAqua => (0x06, 0x0b, 0x12),
                 DarkPalette::Obsidian => (0x00, 0x00, 0x00),
                 DarkPalette::TokyoNight => (0x16, 0x16, 0x1e),
                 DarkPalette::CatppuccinMocha => (0x11, 0x11, 0x1b),
@@ -142,6 +145,7 @@ impl Appearance {
         } else {
             match self.light_palette {
                 LightPalette::Daylight => (0xf5, 0xf6, 0xf8),
+                LightPalette::GlacierGlass => (0xf3, 0xf8, 0xfc),
                 LightPalette::WarmPaper => (0xf5, 0xf1, 0xe8),
                 LightPalette::ArcticMist => (0xec, 0xf2, 0xf7),
                 LightPalette::SlateLight => (0xf1, 0xf5, 0xf9),
@@ -335,5 +339,33 @@ mod tests {
         assert_eq!(light.canvas(true), (0xf5, 0xf6, 0xf8));
         let oled = Appearance { dark_palette: DarkPalette::Obsidian, ..Appearance::default() };
         assert_eq!(oled.canvas(true), (0x00, 0x00, 0x00));
+        let abyssal = Appearance { dark_palette: DarkPalette::AbyssalAqua, ..Appearance::default() };
+        assert_eq!(abyssal.canvas(true), (0x06, 0x0b, 0x12));
+        let glacier = Appearance {
+            mode: ThemeMode::Light,
+            light_palette: LightPalette::GlacierGlass,
+            ..Appearance::default()
+        };
+        assert_eq!(glacier.canvas(false), (0xf3, 0xf8, 0xfc));
+    }
+
+    #[test]
+    fn signature_palettes_round_trip_in_kebab_case() -> AppResult<()> {
+        let dir = temp_dir()?;
+        let chosen = Appearance {
+            mode: ThemeMode::Dark,
+            dark_palette: DarkPalette::AbyssalAqua,
+            light_palette: LightPalette::GlacierGlass,
+            ..Appearance::default()
+        };
+        let json = serde_json::to_string(&chosen).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        assert!(json.contains("\"abyssal-aqua\""));
+        assert!(json.contains("\"glacier-glass\""));
+        AppearanceStore::open(&dir).save(chosen)?;
+        let reopened = AppearanceStore::open(&dir).get();
+        assert_eq!(reopened.dark_palette, DarkPalette::AbyssalAqua);
+        assert_eq!(reopened.light_palette, LightPalette::GlacierGlass);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }

@@ -1,19 +1,10 @@
-import {
-  CloudUpload,
-  EyeOff,
-  FilePlus2,
-  FolderPlus,
-  FolderSearch,
-  HardDriveDownload,
-  LoaderCircle,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { CloudUpload, EyeOff, FilePlus2, FolderPlus, FolderSearch, HardDriveDownload, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, isActivePhase, mutateCloudGame, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -212,7 +203,7 @@ function SummaryPanel({
             disabled={active || game.paths.length === 0}
             onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
           >
-            {active ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+            {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
             Şimdi yedekle
           </Button>
           <label className="flex items-center gap-2.5 text-[12px] text-muted-foreground">
@@ -306,7 +297,7 @@ function LocationsPanel({
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => void detect()} disabled={busy !== null}>
-              {busy === "detect" ? <LoaderCircle className="animate-spin" aria-hidden /> : <FolderSearch />}
+              {busy === "detect" ? <VantaLoader tone="mono" /> : <FolderSearch />}
               Otomatik bul
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSearching(true)} disabled={busy !== null}>
@@ -425,7 +416,7 @@ function ManifestSearchDialog({
             </label>
             <Input id="manifest-query" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
             <Button type="submit" disabled={searching || query.trim() === ""}>
-              {searching ? <LoaderCircle className="animate-spin" aria-hidden /> : <Search />}
+              {searching ? <VantaLoader tone="mono" /> : <Search />}
               Ara
             </Button>
           </form>

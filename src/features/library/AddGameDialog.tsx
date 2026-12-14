@@ -1,8 +1,9 @@
-import { FileSearch, LoaderCircle } from "lucide-react";
+import { FileSearch } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { mutateGame } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
@@ -75,7 +76,7 @@ export function AddGameDialog() {
               Vazgeç
             </Button>
             <Button type="submit" variant="primary" disabled={!exePath || saving}>
-              {saving ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
+              {saving ? <VantaLoader tone="mono" /> : null}
               Kütüphaneye ekle
             </Button>
           </DialogFooter>

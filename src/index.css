@@ -40,6 +40,36 @@
   --scrim: rgb(0 0 0 / 0.55);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --card-border: rgb(255 255 255 / 0.09);
+  --card-rim: rgb(255 255 255 / 0.07);
+  --card-shadow: 0 0 #0000;
+}
+
+[data-palette="abyssal-aqua"] {
+  color-scheme: dark;
+  --canvas: #060b12;
+  --surface: #0b131e;
+  --elevated: #111d2c;
+  --elevated-hover: #172638;
+  --text: #eef8ff;
+  --text-muted: #9cb6cc;
+  --text-faint: #7592ab;
+  --brand: #22d3ee;
+  --brand-strong: #0277bd;
+  --brand-strong-hover: #0369a1;
+  --brand-alt: #38bdf8;
+  --destructive: #fb7185;
+  --warning: #fbbf24;
+  --scrollbar: #1e3148;
+  --hairline: rgb(186 230 253 / 0.08);
+  --hairline-strong: rgb(186 230 253 / 0.15);
+  --highlight: rgb(186 230 253 / 0.06);
+  --scrim: rgb(2 6 14 / 0.64);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --card-border: rgb(186 230 253 / 0.12);
+  --card-rim: rgb(207 250 254 / 0.09);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="obsidian"] {
@@ -64,6 +94,9 @@
   --scrim: rgb(0 0 0 / 0.65);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --card-border: rgb(255 255 255 / 0.1);
+  --card-rim: rgb(255 255 255 / 0.07);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="tokyo-night"] {
@@ -88,6 +121,9 @@
   --scrim: rgb(0 0 0 / 0.55);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --card-border: rgb(192 202 245 / 0.1);
+  --card-rim: rgb(192 202 245 / 0.07);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="catppuccin-mocha"] {
@@ -112,6 +148,9 @@
   --scrim: rgb(0 0 0 / 0.55);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --card-border: rgb(205 214 244 / 0.1);
+  --card-rim: rgb(205 214 244 / 0.07);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="nord-slate"] {
@@ -136,6 +175,9 @@
   --scrim: rgb(11 15 23 / 0.58);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 13%, transparent);
+  --card-border: rgb(216 222 233 / 0.11);
+  --card-rim: rgb(216 222 233 / 0.08);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="carbon-amber"] {
@@ -160,6 +202,9 @@
   --scrim: rgb(0 0 0 / 0.6);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 12%, transparent);
+  --card-border: rgb(255 244 230 / 0.1);
+  --card-rim: rgb(255 244 230 / 0.07);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="emerald-night"] {
@@ -184,6 +229,9 @@
   --scrim: rgb(0 0 0 / 0.6);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 12%, transparent);
+  --card-border: rgb(209 250 229 / 0.1);
+  --card-rim: rgb(209 250 229 / 0.07);
+  --card-shadow: 0 0 #0000;
 }
 
 [data-palette="daylight"] {
@@ -208,6 +256,36 @@
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
+  --card-border: rgb(15 23 42 / 0.14);
+  --card-rim: rgb(255 255 255 / 0);
+  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+}
+
+[data-palette="glacier-glass"] {
+  color-scheme: light;
+  --canvas: #f3f8fc;
+  --surface: #ffffff;
+  --elevated: #e6f0f8;
+  --elevated-hover: #d8e7f3;
+  --text: #0b1727;
+  --text-muted: #3e546c;
+  --text-faint: #50667e;
+  --brand: #1d4ed8;
+  --brand-strong: #1d4ed8;
+  --brand-strong-hover: #1e40af;
+  --brand-alt: #0891b2;
+  --destructive: #dc2626;
+  --warning: #b45309;
+  --scrollbar: #bdd1e2;
+  --hairline: rgb(12 36 68 / 0.08);
+  --hairline-strong: rgb(12 36 68 / 0.16);
+  --highlight: rgb(14 116 144 / 0.05);
+  --scrim: rgb(11 23 39 / 0.34);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand-alt) 9%, transparent);
+  --card-border: rgb(12 36 68 / 0.14);
+  --card-rim: rgb(255 255 255 / 0);
+  --card-shadow: 0 1px 0 rgb(12 36 68 / 0.04), 0 1px 3px rgb(12 36 68 / 0.06);
 }
 
 [data-palette="warm-paper"] {
@@ -232,6 +310,9 @@
   --scrim: rgb(28 25 23 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 7%, transparent);
+  --card-border: rgb(28 25 23 / 0.14);
+  --card-rim: rgb(255 255 255 / 0);
+  --card-shadow: 0 1px 0 rgb(28 25 23 / 0.04), 0 1px 3px rgb(28 25 23 / 0.06);
 }
 
 [data-palette="arctic-mist"] {
@@ -256,6 +337,9 @@
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
+  --card-border: rgb(15 23 42 / 0.14);
+  --card-rim: rgb(255 255 255 / 0);
+  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
 }
 
 [data-palette="slate-light"] {
@@ -280,6 +364,9 @@
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
+  --card-border: rgb(15 23 42 / 0.14);
+  --card-rim: rgb(255 255 255 / 0);
+  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
 }
 
 [data-palette="catppuccin-latte"] {
@@ -304,6 +391,9 @@
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
+  --card-border: rgb(15 23 42 / 0.14);
+  --card-rim: rgb(255 255 255 / 0);
+  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
 }
 
 /* `data-font` is always set before the first paint; this is the preview default. */
@@ -355,6 +445,7 @@
   --color-brand-strong-hover: var(--brand-strong-hover);
   --color-brand-alt: var(--brand-alt);
   --color-ambient: var(--ambient);
+  --color-card-border: var(--card-border);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -417,13 +508,6 @@
   scrollbar-color: var(--scrollbar) transparent;
 }
 
-/* Very soft indigo/cyan light at the top of a surface. */
-@utility ambient-top {
-  background:
-    radial-gradient(55% 100% at 28% 0%, color-mix(in srgb, var(--brand) 11%, transparent), transparent 72%),
-    radial-gradient(38% 80% at 88% 0%, color-mix(in srgb, var(--brand-alt) 6%, transparent), transparent 70%);
-}
-
 /*
  * Game ambience: a soft glow in the game's own colour. `--game-accent` is set
  * inline from the cover-derived `accentColor` (runtime data, not a design
@@ -472,4 +556,142 @@
   .dialog-content[data-state="open"] {
     animation: palette-content-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+}
+
+/* ── 01-A card language ─────────────────────────────────────────────────
+ * Flat surfaces, a 1 px `--card-border` (a step above the inner `--hairline`
+ * dividers), a 1 px top inner light (`--card-rim`) on dark palettes and a
+ * hairline shadow on light ones. No glow, no wells.
+ */
+@utility card-edge {
+  box-shadow: inset 0 1px 0 var(--card-rim), var(--card-shadow);
+}
+
+/* "Other" storage: hatched, never a colour that could read as a warning. */
+@utility bg-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--text-faint) 70%, transparent) 0 1.2px,
+    transparent 1.2px 3.6px
+  );
+}
+
+/* ScanBeam: a light running along a card's top edge (transform only). */
+@keyframes scan-beam {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scan-beam {
+    animation: scan-beam 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan-beam {
+    left: 0;
+    width: 100%;
+    opacity: 0.45;
+  }
+}
+
+/*
+ * VantaLoader (components/brand/VantaLoader.tsx): the logo's brush stroke is
+ * drawn by a mask guide's `stroke-dashoffset` — the one documented exception
+ * to the transform/opacity rule (a tiny SVG; paused with the window and off
+ * under reduced motion). 0–63 % draw · 61–72 % the dot drops · breath ·
+ * 80–96 % wipe in the same direction.
+ */
+.vl-guide {
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 0;
+}
+.vl-ink,
+.vl-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes vl-draw {
+  0% {
+    stroke-dashoffset: 1.02;
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1);
+  }
+  63% { stroke-dashoffset: 0; }
+  80% {
+    stroke-dashoffset: 0;
+    animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+  }
+  96%,
+  100% { stroke-dashoffset: -1.02; }
+}
+@keyframes vl-ink {
+  0% {
+    transform: scale(0.55);
+    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
+  }
+  9% { transform: scale(1.16); }
+  20%,
+  100% { transform: scale(1); }
+}
+/*
+ * The dot is pressed, not popped: the brush tip touches down as a faint
+ * point (scale .15), presses the ink out from the dot's own centre a touch
+ * past its size (1.08), and it settles at 1. Lifting off, it fades and
+ * shrinks back (1 → .35). Centre-anchored by `transform-box: fill-box`.
+ */
+@keyframes vl-dot {
+  0%,
+  60% {
+    opacity: 0;
+    transform: scale(0.15);
+  }
+  61.5% {
+    opacity: 0.35;
+    transform: scale(0.15);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.08);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  73%,
+  82% {
+    opacity: 1;
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  97%,
+  100% { opacity: 0; transform: scale(0.35); }
+}
+/* The same press once, for a determinate loader reaching 100 %. */
+@keyframes vl-dot-press {
+  0% { opacity: 0; transform: scale(0.15); }
+  12% {
+    opacity: 0.35;
+    transform: scale(0.15);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .vl-anim .vl-guide { animation: vl-draw var(--vl-duration, 1.8s) linear infinite; }
+  .vl-anim .vl-ink { animation: vl-ink var(--vl-duration, 1.8s) linear infinite; }
+  .vl-anim .vl-dot { animation: vl-dot var(--vl-duration, 1.8s) linear infinite; }
+  .vl-det .vl-guide { transition: stroke-dashoffset 600ms cubic-bezier(0.45, 0.05, 0.35, 1); }
+  .vl-det .vl-dot { transition: opacity 240ms ease-out, transform 240ms cubic-bezier(0.45, 0, 0.55, 1); }
+  .vl-det .vl-dot[data-on] { animation: vl-dot-press 560ms linear 450ms both; }
+}
+.vl-det .vl-dot { opacity: 0; transform: scale(0.35); }
+.vl-det .vl-dot[data-on] { opacity: 1; transform: none; }
+
+/* Zero game-FPS overhead while the window is minimized or occluded. */
+[data-window-hidden="true"] *,
+[data-window-hidden="true"] *::before,
+[data-window-hidden="true"] *::after {
+  animation-play-state: paused !important;
 }

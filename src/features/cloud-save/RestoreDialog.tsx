@@ -1,7 +1,8 @@
-import { History, LoaderCircle } from "lucide-react";
+import { History } from "lucide-react";
 import { useState } from "react";
 import { formatDateTime, restoreSnapshot } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 
@@ -80,7 +81,7 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
               Vazgeç
             </Button>
             <Button variant="primary" onClick={() => void run()} disabled={running}>
-              {running ? <LoaderCircle className="animate-spin" aria-hidden /> : <History />}
+              {running ? <VantaLoader tone="mono" /> : <History />}
               Geri yükle
             </Button>
           </DialogFooter>

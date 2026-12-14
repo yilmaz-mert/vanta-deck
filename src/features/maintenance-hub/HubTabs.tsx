@@ -1,8 +1,9 @@
-import { LoaderCircle, Plus, RefreshCw, ScanSearch } from "lucide-react";
+import { Plus, RefreshCw, ScanSearch } from "lucide-react";
 import { type KeyboardEvent, useRef } from "react";
 import { useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { cleanableBytes } from "./care";
@@ -95,7 +96,7 @@ function TabActions({ tab }: { tab: HubTab }) {
   if (tab === "storage") {
     return (
       <Button size="sm" variant="ghost" disabled={measuring} onClick={remeasureStorage}>
-        {measuring ? <LoaderCircle className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+        {measuring ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
         {measuring ? "Ölçülüyor…" : "Yeniden ölç"}
       </Button>
     );
@@ -109,7 +110,7 @@ function TabActions({ tab }: { tab: HubTab }) {
           </span>
         ) : null}
         <Button size="sm" variant="ghost" disabled={scanning} onClick={() => void scanSystem()}>
-          {scanning ? <LoaderCircle className="animate-spin" aria-hidden /> : <ScanSearch aria-hidden />}
+          {scanning ? <VantaLoader tone="mono" /> : <ScanSearch aria-hidden />}
           {scanning ? "Taranıyor…" : "Yeniden tara"}
         </Button>
       </>

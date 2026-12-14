@@ -45,7 +45,8 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[1040px]">
+    // A flex item with auto margins shrinks to its content: `w-full` pins every tab to the same 1040 px frame.
+    <div className="mx-auto w-full max-w-[1040px] min-w-0">
       <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, haber kaynakları, indirmeler, kısayollar ve uygulama verisi." />
       <div className="mt-7 grid items-start gap-x-6 gap-y-4 @3xl:grid-cols-[200px_minmax(0,1fr)]">
         <div
@@ -75,7 +76,7 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
-        <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className="flex min-w-0 flex-col gap-3">
+        <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className="flex w-full min-w-0 flex-col gap-3">
           <TabContent tab={tab} />
         </div>
       </div>

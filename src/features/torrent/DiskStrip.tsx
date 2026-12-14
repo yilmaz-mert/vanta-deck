@@ -51,7 +51,7 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
   };
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-hairline bg-surface px-4 py-2.5 text-[13px]">
+    <div className="card-edge mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-card-border bg-surface px-4 py-2.5 text-[13px]">
       <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
         <span className="numeric min-w-0 truncate text-foreground select-text" title={settings.downloadDir}>
@@ -79,7 +79,7 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
           Değiştir
         </Button>
       </div>
-      {aside ? <div className="flex shrink-0 items-center gap-2 border-l border-hairline pl-3">{aside}</div> : null}
+      {aside ? <div className="flex shrink-0 items-center gap-2 border-l border-card-border pl-3">{aside}</div> : null}
     </div>
   );
 }

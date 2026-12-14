@@ -96,6 +96,8 @@ export type ReadinessTone = "good" | "attention" | "unknown";
 
 export interface ReadinessLine {
   label: string;
+  /** For the one-line strip: "Game Mode", "HAGS", "Güç Planı". */
+  short: string;
   value: string;
   tone: ReadinessTone;
   hint: string;
@@ -104,21 +106,27 @@ export interface ReadinessLine {
 /** Game Mode: on is good; off deserves a look; no value = the Windows default. */
 export function gameModeLine(state: FeatureState): ReadinessLine {
   const hint = "Windows Ayarları › Oyun › Oyun Modu";
-  if (state === "on") return { label: "Windows Oyun Modu", value: "Açık", tone: "good", hint };
-  if (state === "off") return { label: "Windows Oyun Modu", value: "Kapalı", tone: "attention", hint };
-  return { label: "Windows Oyun Modu", value: "Varsayılan", tone: "unknown", hint };
+  const base = { label: "Windows Oyun Modu", short: "Game Mode", hint };
+  if (state === "on") return { ...base, value: "Açık", tone: "good" };
+  if (state === "off") return { ...base, value: "Kapalı", tone: "attention" };
+  return { ...base, value: "Varsayılan", tone: "unknown" };
 }
 
 /** HAGS: the registry value `HwSchMode = 2` is on; no value = unsupported or never set. */
 export function hagsLine(state: FeatureState): ReadinessLine {
   const hint = "Windows Ayarları › Ekran › Grafik › Varsayılan grafik ayarları";
-  if (state === "on") return { label: "Donanım hızlandırmalı GPU zamanlama", value: "Açık", tone: "good", hint };
-  if (state === "off") return { label: "Donanım hızlandırmalı GPU zamanlama", value: "Kapalı", tone: "unknown", hint };
-  return { label: "Donanım hızlandırmalı GPU zamanlama", value: "Ayarlanmamış", tone: "unknown", hint };
+  const base = { label: "Donanım hızlandırmalı GPU zamanlama", short: "HAGS", hint };
+  if (state === "on") return { ...base, value: "Açık", tone: "good" };
+  if (state === "off") return { ...base, value: "Kapalı", tone: "unknown" };
+  return { ...base, value: "Ayarlanmamış", tone: "unknown" };
 }
 
+/** A power-saving plan throttles the CPU while playing; any other readable plan is fine. */
 export function powerPlanLine(plan: string | null): ReadinessLine {
-  return { label: "Aktif güç planı", value: plan ?? "Okunamadı", tone: plan === null ? "unknown" : "good", hint: "powercfg /getactivescheme" };
+  const base = { label: "Aktif güç planı", short: "Güç Planı" };
+  if (plan === null) return { ...base, value: "Okunamadı", tone: "unknown", hint: "powercfg /getactivescheme" };
+  if (/tasarruf|saver/i.test(plan)) return { ...base, value: plan, tone: "attention", hint: "Oyun sırasında Dengeli ya da Yüksek Performans önerilir" };
+  return { ...base, value: plan, tone: "good", hint: "powercfg /getactivescheme" };
 }
 
 export function readinessLines(readiness: Readiness): ReadinessLine[] {

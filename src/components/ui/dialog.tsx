@@ -35,7 +35,7 @@ export function DialogContent({
       <DialogPrimitive.Content
         className={cn(
           "dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[min(720px,calc(100vh-64px))] -translate-x-1/2 -translate-y-1/2 flex-col",
-          "rounded-[16px] border border-hairline-strong bg-surface shadow-2xl shadow-black/60 outline-none",
+          "rounded-[16px] border border-card-border bg-surface shadow-[inset_0_1px_0_var(--card-rim),0_24px_60px_-24px_rgb(0_0_0/0.6)] outline-none",
           SIZES[size],
           className,
         )}

@@ -1,7 +1,8 @@
-import { FilePlus2, FolderOpen, FolderSearch, LoaderCircle, SearchX } from "lucide-react";
+import { FilePlus2, FolderOpen, FolderSearch, SearchX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attempt, formatBytes, pickAndScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -113,7 +114,7 @@ export function ScanPreviewDialog({ path }: { path: string }) {
         <DialogBody className="px-0 pb-0">
           {state.phase === "scanning" ? (
             <div role="status" className="flex flex-col items-center gap-3 px-6 py-16 text-[13px] text-muted-foreground">
-              <LoaderCircle className="size-5 animate-spin text-brand" aria-hidden />
+              <VantaLoader size={20} />
               Klasör taranıyor…
             </div>
           ) : state.phase === "error" ? (
@@ -168,7 +169,7 @@ export function ScanPreviewDialog({ path }: { path: string }) {
             Vazgeç
           </Button>
           <Button variant="primary" disabled={selected.length === 0 || importing} onClick={() => void confirm()}>
-            {importing ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
+            {importing ? <VantaLoader tone="mono" /> : null}
             {selected.length > 0 ? `${selected.length} oyunu ekle` : "Oyun seç"}
           </Button>
         </DialogFooter>

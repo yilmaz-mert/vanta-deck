@@ -35,7 +35,7 @@ export function DrivesSummaryCard() {
         ) : drives.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">Sabit sürücü bulunamadı.</p>
         ) : (
-          drives.map((d) => <DriveBar key={d.mount} drive={d} compact />)
+          drives.map((d) => <DriveBar key={d.mount} drive={d} />)
         )}
       </div>
       {crowded > 0 ? (

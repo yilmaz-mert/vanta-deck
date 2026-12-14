@@ -2,11 +2,11 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-/** Bento surface: card colour + 1px hairline, no shadow. */
+/** 01-A surface: card colour, a 1 px `card-border` and the top inner light (`card-edge`). No glow. */
 export function Panel({ className, ...props }: ComponentProps<"section">) {
   return (
     <section
-      className={cn("relative flex min-w-0 flex-col rounded-[14px] border border-hairline bg-surface", className)}
+      className={cn("card-edge relative flex min-w-0 flex-col rounded-[14px] border border-card-border bg-surface", className)}
       {...props}
     />
   );

@@ -1,14 +1,4 @@
-import {
-  ArrowLeft,
-  Clock,
-  FolderOpen,
-  HardDrive,
-  LoaderCircle,
-  Pencil,
-  Play,
-  Star,
-  Trash2,
-} from "lucide-react";
+import { ArrowLeft, Clock, FolderOpen, HardDrive, Pencil, Play, Star, Trash2 } from "lucide-react";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useState } from "react";
 import {
   attempt,
@@ -21,6 +11,7 @@ import {
 } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { SessionClock } from "@/components/game/SessionClock";
@@ -211,7 +202,7 @@ function PlayControl({ game, startedAt }: { game: Game; startedAt: number | unde
         void launchGame(game).finally(() => setStarting(false));
       }}
     >
-      {starting ? <LoaderCircle className="animate-spin" aria-hidden /> : <Play className="fill-primary-foreground stroke-primary-foreground" aria-hidden />}
+      {starting ? <VantaLoader tone="mono" /> : <Play className="fill-primary-foreground stroke-primary-foreground" aria-hidden />}
       Oyna
     </Button>
   );
@@ -290,7 +281,7 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
             disabled={removing}
             onClick={() => void remove()}
           >
-            {removing ? <LoaderCircle className="animate-spin" aria-hidden /> : <Trash2 />}
+            {removing ? <VantaLoader tone="mono" /> : <Trash2 />}
             Kütüphaneden kaldır
           </Button>
         </DialogFooter>

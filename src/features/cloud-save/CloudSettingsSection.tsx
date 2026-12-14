@@ -1,8 +1,9 @@
-import { CloudUpload, LoaderCircle, LogOut, RefreshCw } from "lucide-react";
+import { CloudUpload, LogOut, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { formatAgo, useCloud } from "@/app/cloud";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
@@ -138,7 +139,7 @@ export function CloudSettingsSection() {
             </p>
           </div>
           <Button size="sm" onClick={() => void refreshManifest()} disabled={refreshing}>
-            {refreshing ? <LoaderCircle className="animate-spin" aria-hidden /> : <RefreshCw />}
+            {refreshing ? <VantaLoader tone="mono" /> : <RefreshCw />}
             Şimdi güncelle
           </Button>
         </div>
@@ -215,7 +216,7 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
             Vazgeç
           </Button>
           <Button className="border-destructive/40 text-destructive hover:border-destructive/60" disabled={busy} onClick={() => void disconnect()}>
-            {busy ? <LoaderCircle className="animate-spin" aria-hidden /> : <LogOut />}
+            {busy ? <VantaLoader tone="mono" /> : <LogOut />}
             Bağlantıyı kaldır
           </Button>
         </DialogFooter>

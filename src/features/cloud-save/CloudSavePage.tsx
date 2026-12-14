@@ -1,4 +1,4 @@
-import { ChevronDown, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, LoaderCircle, Settings2, Unlink } from "lucide-react";
+import { ChevronDown, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Settings2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   backupAll,
@@ -14,6 +14,7 @@ import {
 import { formatBytes, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -91,11 +92,11 @@ function HeaderActions() {
   return (
     <>
       <Button onClick={() => void run("scan")} disabled={running !== null}>
-        {running === "scan" ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudDownload />}
+        {running === "scan" ? <VantaLoader tone="mono" /> : <CloudDownload />}
         Buluttan tara
       </Button>
       <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
-        {running === "all" ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+        {running === "all" ? <VantaLoader tone="mono" /> : <CloudUpload />}
         Tümünü yedekle
       </Button>
     </>
@@ -261,7 +262,7 @@ function GameRow({ game }: { game: CloudGame }) {
         aria-label={`${game.title} yedekle`}
         onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
       >
-        {active ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+        {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
         Yedekle
       </Button>
     </li>
@@ -307,7 +308,7 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
               Elle ekle
             </Button>
             <Button size="sm" onClick={() => void find(g)} disabled={finding !== null}>
-              {finding === g.gameId ? <LoaderCircle className="animate-spin" aria-hidden /> : <FolderSearch />}
+              {finding === g.gameId ? <VantaLoader tone="mono" /> : <FolderSearch />}
               Konum bul
             </Button>
           </li>

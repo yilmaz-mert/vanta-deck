@@ -1,9 +1,10 @@
-import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, LoaderCircle, Maximize2, Pause, Play, Power } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, Maximize2, Pause, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
 import { useNotices } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { formatSpeed } from "@/lib/format";
 import { GameCover } from "@/components/game/GameCover";
 import { SessionClock } from "@/components/game/SessionClock";
@@ -57,10 +58,9 @@ export function TrayWidget() {
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden border border-hairline bg-canvas">
-      <div aria-hidden className="ambient-top pointer-events-none absolute inset-x-0 top-0 h-40" />
 
       <header className="relative flex h-14 shrink-0 items-center gap-3 px-4">
-        <div className="grid size-8 place-items-center rounded-lg border border-hairline bg-surface">
+        <div className="grid size-8 place-items-center rounded-lg border border-card-border bg-surface">
           <LogoMark className="size-4 text-foreground" />
         </div>
         <div className="min-w-0">
@@ -145,7 +145,7 @@ function CloudCard() {
           onClick={() => void runBackupAll()}
           disabled={uploading || active !== undefined}
         >
-          {uploading ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
+          {uploading ? <VantaLoader tone="mono" /> : null}
           Yedekle
         </Button>
       ) : (
@@ -203,7 +203,7 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.floor(ratio * 100)}
-          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-canvas ring-1 ring-inset ring-hairline"
+          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-elevated"
         >
           <div className="h-full origin-left rounded-full bg-brand transition-transform duration-700 ease-out" style={{ transform: `scaleX(${ratio})` }} />
         </div>
@@ -242,7 +242,7 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
   const rows = [...live, ...recent].slice(0, rowCount);
 
   return (
-    <section aria-labelledby="quick-launch" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-surface p-1">
+    <section aria-labelledby="quick-launch" className="card-edge flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-card-border bg-surface p-1">
       <h2 id="quick-launch" className="px-1.5 pt-0.5 pb-1 text-[12px] text-faint">
         {live.length > 0 || played ? "Son oynanan" : "Son eklenen"}
       </h2>
@@ -292,7 +292,7 @@ function WidgetNotices() {
 }
 
 function WidgetCard({ children }: { children: ReactNode }) {
-  return <section className="flex shrink-0 items-center gap-3 rounded-xl border border-hairline bg-surface px-3 py-2.5">{children}</section>;
+  return <section className="card-edge flex shrink-0 items-center gap-3 rounded-xl border border-card-border bg-surface px-3 py-2.5">{children}</section>;
 }
 
 function IconTile({ children }: { children: ReactNode }) {

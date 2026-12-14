@@ -1,11 +1,12 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, CloudUpload, Download, Gamepad2, LoaderCircle, Newspaper, Play, Activity } from "lucide-react";
+import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, Play, Activity } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
 import { backupAll, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { useFeeds } from "@/app/feeds";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { formatEta, useTorrents } from "@/app/torrents";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { formatSpeed } from "@/lib/format";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
@@ -14,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
 import {
@@ -140,7 +142,6 @@ function LastPlayedHero() {
 
   return (
     <Panel style={accentStyle} className="relative flex-1 overflow-hidden">
-      <div aria-hidden className="game-glow pointer-events-none absolute inset-0" />
       {heroSrc ? (
         <>
           <img
@@ -160,7 +161,7 @@ function LastPlayedHero() {
           type="button"
           onClick={() => openGame(game.id)}
           aria-label={`${game.title} ayrıntıları`}
-          className="shrink-0 overflow-hidden rounded-xl border border-hairline-strong shadow-[0_8px_32px_rgb(0_0_0/0.35)] outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring"
+          className="shrink-0 overflow-hidden rounded-xl border border-card-border outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring"
         >
           <GameCover game={game} eager className="w-[96px] @2xl:w-[116px]" />
         </button>
@@ -218,6 +219,7 @@ const EmptyCovers = () => (
 
 function ActivityCard() {
   const rows = useTorrents((s) => s.rows);
+  const history = useTorrents((s) => s.history);
   const navigate = useUiStore((s) => s.navigate);
   const live = rows?.filter((r) => r.status === "downloading" || r.status === "checking") ?? [];
 
@@ -243,7 +245,8 @@ function ActivityCard() {
           </span>
         }
       />
-      <ul className="flex flex-col gap-4 px-5 pt-3 pb-4" aria-live="polite">
+      <SpeedSparkline className="mx-5 mt-2" samples={history} height={44} label={`Son 60 saniyenin indirme hızı, şu an ${formatSpeed(speed)}`} />
+      <ul className="flex flex-col gap-4 px-5 pt-4 pb-4" aria-live="polite">
         {shown.map((r) => {
           const ratio = r.totalBytes > 0 ? Math.min(1, r.progressBytes / r.totalBytes) : 0;
           return (
@@ -561,8 +564,13 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
           </span>
         }
       />
-      {/* Content starts right under the header like the neighbouring cards; the totals sit at the bottom, above the footer. */}
+      {/* Top-aligned like the neighbouring cards: the totals first, then what happened last. */}
       <div className="flex flex-1 flex-col gap-4 px-5 pt-2 pb-4">
+        <dl className="grid grid-cols-3 gap-x-4 border-b border-hairline pb-3">
+          <Spec term="Takip edilen" value={<span className="numeric">{tracked.length}</span>} />
+          <Spec term="Yedek bekleyen" value={<span className={cn("numeric", pending > 0 && "text-warning")}>{pending}</span>} />
+          <Spec term="Son eşitleme" value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
+        </dl>
         {active ? (
           <div aria-live="polite">
             <p className="truncate text-[13px] text-foreground">
@@ -587,13 +595,8 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
         ) : (
           <p className="text-[13px] text-muted-foreground">Henüz yedek yok. Kayıt konumu bilinen oyunları tek seferde yedekleyebilirsin.</p>
         )}
-        <dl className="mt-auto grid grid-cols-3 gap-x-4 border-t border-hairline pt-3">
-          <Spec term="Takip edilen" value={<span className="numeric">{tracked.length}</span>} />
-          <Spec term="Yedek bekleyen" value={<span className={cn("numeric", pending > 0 && "text-warning")}>{pending}</span>} />
-          <Spec term="Son eşitleme" value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
-        </dl>
       </div>
-      <div className="flex items-center gap-2 border-t border-hairline px-5 py-3">
+      <div className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3">
         <Button
           size="sm"
           variant="primary"
@@ -603,7 +606,7 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
             void backupAll().finally(() => setBackingUp(false));
           }}
         >
-          {backingUp ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+          {backingUp ? <VantaLoader tone="mono" /> : <CloudUpload />}
           Tümünü yedekle
         </Button>
         <Button size="sm" variant="ghost" onClick={() => navigate("cloud-save")}>

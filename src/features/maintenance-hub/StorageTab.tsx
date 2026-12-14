@@ -1,15 +1,17 @@
-import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, FolderSearch, Gamepad2, HardDrive, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, FolderSearch, Gamepad2, HardDrive, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCloud } from "@/app/cloud";
 import { formatBytes, formatLastPlayed, formatPlaytime } from "@/app/library";
 import { notify } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageScanProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { cleanableBytes } from "./care";
-import { breadcrumbs, crowdedSystemDrive, usedPercent } from "./disk";
+import { breadcrumbs, crowdedSystemDrive } from "./disk";
 import { DriveCard, mountLabel } from "./DriveBar";
 import { analyseFolder, cancelFolderScan, ensureDefaultDrive, selectDrive, useFolders } from "./folder-store";
 import { visibleEntries } from "./folders";
@@ -41,7 +43,6 @@ export function StorageTab() {
 
   return (
     <div className="mt-6 flex min-h-0 flex-1 flex-col gap-4">
-      <CleanupSuggestion />
       <DrivesSection />
       {/* Tall window: the two panels share what the drive cards leave and scroll inside themselves. */}
       <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-12 @5xl:tall:min-h-[380px] @5xl:tall:flex-1 @5xl:tall:grid-rows-[minmax(0,1fr)]">
@@ -54,30 +55,26 @@ export function StorageTab() {
 
 // ── Smart disk suggestion ─────────────────────────────────────────────────
 
-/** One line: the system drive is crowded and the care center knows what could be freed. */
-function CleanupSuggestion() {
-  const drives = useSystem((s) => s.drives);
-  const caches = useSystem((s) => s.care?.caches);
+/**
+ * The action strip under a crowded system drive's legend: what the care
+ * center could free there. Nothing when the drive has room or nothing is
+ * cleanable.
+ */
+function CleanupAction({ cleanable }: { cleanable: number }) {
   const setTab = useHub((s) => s.setTab);
-
-  const drive = drives ? crowdedSystemDrive(drives) : null;
-  const cleanable = caches ? cleanableBytes(caches) : 0;
-  if (!drive || cleanable <= 0) return null;
-
   return (
     <button
       type="button"
       onClick={() => setTab("care")}
-      className="flex w-full items-center gap-3 rounded-xl border border-warning/40 bg-warning/[0.07] px-4 py-3 text-left text-[13px] outline-none transition-colors hover:bg-warning/[0.12] focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex w-full items-center gap-2.5 rounded-lg border border-warning/35 bg-warning/[0.07] px-3 py-2 text-left text-[12px] outline-none transition-colors hover:bg-warning/[0.12] focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden />
-      <span className="min-w-0 flex-1 text-muted-foreground">
-        <span className="numeric font-medium text-warning">
-          {mountLabel(drive.mount)} %{usedPercent(drive)} dolu
-        </span>{" "}
-        — Bakım Merkezi'nde <span className="numeric font-medium text-foreground">{formatBytes(cleanable)}</span> temizlenebilir alan var
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+        Bakım Merkezi'nde <span className="numeric font-medium text-foreground">{formatBytes(cleanable)}</span> temizlenebilir
       </span>
-      <ArrowRight className="size-4 shrink-0 text-warning" aria-hidden />
+      <span className="inline-flex shrink-0 items-center gap-1 font-medium text-warning">
+        Temizle
+        <ArrowRight className="size-3.5" aria-hidden />
+      </span>
     </button>
   );
 }
@@ -86,7 +83,11 @@ function CleanupSuggestion() {
 
 function DrivesSection() {
   const drives = useSystem((s) => s.drives);
+  const measuring = useSystem((s) => s.measuring);
+  const caches = useSystem((s) => s.care?.caches);
   const selected = useFolders((s) => s.selected);
+  const crowded = drives ? crowdedSystemDrive(drives) : null;
+  const cleanable = caches ? cleanableBytes(caches) : 0;
 
   return (
     <section aria-label="Sürücüler">
@@ -102,7 +103,14 @@ function DrivesSection() {
       ) : (
         <div className={cn("grid grid-cols-1 gap-3", drives.length === 2 ? "@3xl:grid-cols-2" : drives.length > 2 && "@3xl:grid-cols-2 @5xl:grid-cols-3")}>
           {drives.map((d) => (
-            <DriveCard key={d.mount} drive={d} selected={selected === d.mount} onSelect={() => selectDrive(d.mount)} />
+            <DriveCard
+              key={d.mount}
+              drive={d}
+              measuring={measuring}
+              selected={selected === d.mount}
+              onSelect={() => selectDrive(d.mount)}
+              action={crowded?.mount === d.mount && cleanable > 0 ? <CleanupAction cleanable={cleanable} /> : undefined}
+            />
           ))}
         </div>
       )}
@@ -264,6 +272,7 @@ function FolderPanel({ className }: { className?: string }) {
 
   return (
     <Panel className={className}>
+      <ScanBeam active={busy} />
       <PanelHeader
         icon={FolderSearch}
         title="Klasör analizi"
@@ -402,7 +411,7 @@ function ScanProgressLine({ progress, onCancel }: { progress: StorageScanProgres
   const ratio = progress && progress.total > 0 ? progress.done / progress.total : 0;
   return (
     <div className="flex items-center gap-3" aria-live="polite">
-      <LoaderCircle className="size-4 shrink-0 animate-spin text-brand" aria-hidden />
+      <VantaLoader size={16} className="shrink-0" />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2 text-[12px] text-muted-foreground">
           <span className="truncate">{progress ? progress.current : "Klasörler listeleniyor…"}</span>

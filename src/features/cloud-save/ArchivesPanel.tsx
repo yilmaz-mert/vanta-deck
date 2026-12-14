@@ -1,7 +1,8 @@
-import { Archive, ChevronDown, CloudUpload, HardDriveDownload, History, LoaderCircle, ScanSearch } from "lucide-react";
+import { Archive, ChevronDown, CloudUpload, HardDriveDownload, History, ScanSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, isActivePhase, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
@@ -29,7 +30,7 @@ export function ArchivesPanel() {
         title="Yüklü olmayan oyun kayıtları"
         aside={
           <Button size="sm" onClick={() => void scan()} disabled={scanning}>
-            {scanning ? <LoaderCircle className="animate-spin" aria-hidden /> : <ScanSearch />}
+            {scanning ? <VantaLoader tone="mono" /> : <ScanSearch />}
             {scanning ? "Disk taranıyor…" : "Diskteki diğer kayıtları tara"}
           </Button>
         }
@@ -109,7 +110,7 @@ function ArchiveRow({
           aria-label={`${archive.title} yedekle`}
           onClick={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
         >
-          {active ? <LoaderCircle className="animate-spin" aria-hidden /> : <CloudUpload />}
+          {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
           Yedekle
         </Button>
       </div>

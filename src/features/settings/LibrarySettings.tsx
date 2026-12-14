@@ -1,4 +1,4 @@
-import { FolderPlus, FolderSearch, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { FolderPlus, FolderSearch, KeyRound, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import {
   attempt,
@@ -10,6 +10,7 @@ import {
   useLibrary,
 } from "@/app/library";
 import { notify } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -97,7 +98,7 @@ export function SteamGridDbSection() {
               />
             </Field>
             <Button type="submit" variant="primary" disabled={busy || key.trim() === ""} className={error ? "mb-[22px]" : undefined}>
-              {busy ? <LoaderCircle className="animate-spin" aria-hidden /> : <ShieldCheck />}
+              {busy ? <VantaLoader tone="mono" /> : <ShieldCheck />}
               Doğrula ve kaydet
             </Button>
             {editing ? (

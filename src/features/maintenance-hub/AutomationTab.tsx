@@ -32,6 +32,7 @@ import {
 import { formatAgo } from "@/app/cloud";
 import { useLibrary } from "@/app/library";
 import { torrentStateText, useTorrents } from "@/app/torrents";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
@@ -161,7 +162,7 @@ export function AutomationTab() {
               Henüz kural yok. Yukarıdaki hazır kurallardan birini ekle ya da kendi kuralını oluştur.
             </p>
           ) : (
-            <ul className="px-2 pt-1 pb-2">
+            <ul className="flex flex-col gap-2 px-3 pt-1 pb-3">
               {rules.map((r) => (
                 <RuleRow key={r.id} rule={r} />
               ))}
@@ -190,47 +191,70 @@ export function AutomationTab() {
   );
 }
 
-/** `Motor Etkin · 2 Aktif Kural · Güç Planı: Dengeli · Torrent: boşta`, with a live dot while a rule holds something. */
+/**
+ * One line: `Motor Etkin · 2 Aktif Kural · Güç Planı: Dengeli · Torrent:
+ * boşta`, then (right) how many rules hold something now and the last thing
+ * the engine did. The dot breathes (opacity only) while a rule is in force.
+ */
 function EngineBand() {
   const rules = useAutomation((s) => s.rules);
   const status = useAutomation((s) => s.status);
+  const last = useAutomation((s) => s.logs[0] ?? null);
   const rows = useTorrents((s) => s.rows);
   const enabled = rules?.filter((r) => r.enabled).length ?? 0;
   const inForce = status?.activeRuleIds.length ?? 0;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] border border-hairline bg-surface px-5 py-3">
-      <span aria-hidden className="relative grid size-2.5 place-items-center">
-        <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand-alt opacity-60 motion-reduce:animate-none" />
-        <span className="relative inline-flex size-2 rounded-full bg-brand-alt" />
-      </span>
-      <p className="numeric text-[13px] text-foreground">
+    <div role="status" className="card-edge flex min-w-0 items-center gap-3 rounded-[14px] border border-card-border bg-surface px-5 py-3">
+      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", enabled > 0 ? "bg-brand-alt" : "bg-faint", inForce > 0 && "live-dot")} />
+      <p className="numeric min-w-0 shrink truncate text-[13px] text-foreground">
         {engineBand({ activeRules: enabled, powerPlan: status?.powerPlan ?? null, torrent: torrentStateText(rows) })}
       </p>
       {inForce > 0 ? (
-        <span className="ml-auto rounded-full border border-brand/40 bg-brand/10 px-2.5 py-0.5 text-[12px] font-medium text-brand">
-          {inForce} kural şu an devrede
-        </span>
+        <span className="numeric shrink-0 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[12px] font-medium text-foreground">{inForce} kural devrede</span>
+      ) : null}
+      {last ? (
+        <p className="ml-auto hidden min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground @4xl:flex" title={last.message}>
+          <span className="shrink-0 text-faint">Son:</span>
+          <span className="min-w-0 truncate">{last.ruleName ?? last.event}</span>
+          <span className="numeric shrink-0 text-faint">{formatAgo(last.at)}</span>
+        </p>
       ) : null}
     </div>
   );
 }
 
-/** `[Oyun açılınca] → [Güç: Yüksek Performans] → [Kapanınca geri al]`. */
+/** `Tetikleyici [Oyun açılınca] → Aksiyon [Güç: Yüksek Performans] → Geri alma [Kapanınca geri al]`. */
 function FlowChips({ trigger, action }: { trigger: AutomationTrigger; action: AutomationAction }) {
   const flow = ruleFlow(trigger, action);
-  const chip = "rounded-md border border-hairline bg-elevated px-2 py-0.5 text-[12px] text-foreground/90";
   return (
-    <p className="flex flex-wrap items-center gap-1.5" aria-label={`${flow.trigger}, ${flow.action}${flow.undo ? `, ${flow.undo}` : ""}`}>
-      <span className={chip}>{flow.trigger}</span>
-      <ArrowRight className="size-3.5 text-faint" aria-hidden />
-      <span className={cn(chip, "border-brand/30 text-brand")}>{flow.action}</span>
+    <p className="flex flex-wrap items-end gap-x-1.5 gap-y-2" aria-label={`Tetikleyici: ${flow.trigger}, aksiyon: ${flow.action}${flow.undo ? `, geri alma: ${flow.undo}` : ""}`}>
+      <FlowBadge label="Tetikleyici" text={flow.trigger} />
+      <ArrowRight className="mb-1 size-3.5 shrink-0 text-faint" aria-hidden />
+      <FlowBadge label="Aksiyon" text={flow.action} accent />
       {flow.undo ? (
         <>
-          <ArrowRight className="size-3.5 text-faint" aria-hidden />
-          <span className={cn(chip, "text-muted-foreground")}>{flow.undo}</span>
+          <ArrowRight className="mb-1 size-3.5 shrink-0 text-faint" aria-hidden />
+          <FlowBadge label="Geri alma" text={flow.undo} muted />
         </>
       ) : null}
     </p>
+  );
+}
+
+function FlowBadge({ label, text, accent = false, muted = false }: { label: string; text: string; accent?: boolean; muted?: boolean }) {
+  return (
+    <span aria-hidden className="inline-flex min-w-0 flex-col gap-1">
+      <span className="text-[10.5px] font-medium tracking-[0.06em] text-faint uppercase">{label}</span>
+      <span
+        className={cn(
+          "truncate rounded-md border px-2 py-0.5 text-[12px]",
+          accent ? "border-brand/35 bg-brand/10 text-foreground" : "border-card-border bg-elevated",
+          muted ? "text-muted-foreground" : !accent && "text-foreground/90",
+        )}
+      >
+        {text}
+      </span>
+    </span>
   );
 }
 
@@ -240,7 +264,7 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
   const Icon = t.icon;
   const needsPick = t.game === "required" && gameId === "";
   return (
-    <div className="flex flex-col rounded-[14px] border border-hairline bg-surface p-4">
+    <div className="card-edge flex flex-col rounded-[14px] border border-card-border bg-surface p-4">
       <Icon className="size-5 text-brand" strokeWidth={1.75} aria-hidden />
       <h3 className="mt-3 text-[14px] leading-snug font-medium text-foreground">{t.name}</h3>
       <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t.text}</p>
@@ -285,7 +309,7 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
   };
 
   return (
-    <li className={cn("border-t border-hairline px-3 py-3 first:border-t-0", live && "rounded-lg border-t-transparent bg-brand/5 ring-1 ring-brand/30")}>
+    <li className={cn("rounded-xl border px-3.5 py-3 transition-colors", live ? "border-brand/45 bg-brand/[0.04]" : "border-card-border")}>
       <div className="flex items-start gap-3">
         <Switch
           className="mt-0.5"
@@ -297,8 +321,8 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
           <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
             {rule.name}
             {live ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-medium text-brand">
-                <span aria-hidden className="size-1.5 rounded-full bg-brand-alt" />
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand-alt" />
                 Devrede
               </span>
             ) : null}
@@ -309,13 +333,13 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
             {describeAction(rule.action)}
             {revertsOnExit(rule.action) ? <span className="text-faint">. Oyun kapanınca geri alınır.</span> : null}
           </p>
-          <div className="mt-2">
+          <div className="mt-2.5">
             <FlowChips trigger={rule.trigger} action={rule.action} />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title="Kuralı hiçbir şeyi değiştirmeden dene">
-            <FlaskConical aria-hidden />
+            {testing ? <VantaLoader tone="mono" /> : <FlaskConical aria-hidden />}
             {testing ? "Deneniyor…" : "Test Et"}
           </Button>
           {confirm ? (
@@ -342,7 +366,7 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
 /** What a test found: nothing was changed. */
 function DryRunNote({ dry, onClose }: { dry: DryRun; onClose: () => void }) {
   return (
-    <div className="mt-3 ml-12 rounded-lg border border-hairline bg-elevated/60 px-3 py-2.5">
+    <div className={cn("mt-3 ml-12 rounded-lg border px-3 py-2.5", dry.ok ? "border-card-border" : "border-warning/35")}>
       <p className="flex items-center gap-2 text-[12px] font-medium text-foreground">
         <FlaskConical className="size-3.5 text-brand" aria-hidden />
         Test (hiçbir şey değişmedi): {dry.ok ? "çalışmaya hazır" : "dikkat edilmeli"}

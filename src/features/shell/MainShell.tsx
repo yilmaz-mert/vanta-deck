@@ -81,7 +81,6 @@ export function MainShell() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-          <div aria-hidden className="ambient-top pointer-events-none absolute inset-x-0 top-0 h-80" />
           <div
             className={cn(
               "@container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",

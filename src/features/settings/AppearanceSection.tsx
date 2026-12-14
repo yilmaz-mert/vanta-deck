@@ -105,7 +105,7 @@ function Swatches<T extends string>({
           )}
         >
           <span data-palette={key} aria-hidden className="flex h-10 items-end gap-1 rounded-md bg-canvas p-1.5">
-            <span className="h-full flex-1 rounded-sm border border-hairline bg-surface p-1">
+            <span className="card-edge h-full flex-1 rounded-sm border border-card-border bg-surface p-1">
               <span className="block h-1 w-3/4 rounded-full bg-foreground" />
               <span className="mt-1 block h-1 w-1/2 rounded-full bg-faint" />
             </span>

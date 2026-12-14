@@ -1,8 +1,9 @@
-import { FileSearch, ImageUp, LoaderCircle, Sparkles, X } from "lucide-react";
+import { FileSearch, ImageUp, Sparkles, X } from "lucide-react";
 import { type FormEvent, lazy, type ReactNode, Suspense, useState } from "react";
 import { mutateGame, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -154,7 +155,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
           Vazgeç
         </Button>
         <Button type="submit" variant="primary" disabled={busy || title.trim() === ""}>
-          {busy ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
+          {busy ? <VantaLoader tone="mono" /> : null}
           Kaydet
         </Button>
       </DialogFooter>

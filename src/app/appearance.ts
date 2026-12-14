@@ -22,6 +22,7 @@ import { notify } from "./notices";
 export const MODE_LABELS: Record<ThemeMode, string> = { system: "Sistem", dark: "Koyu", light: "Açık" };
 export const DARK_PALETTES: Record<DarkPalette, string> = {
   vanta: "Vanta",
+  "abyssal-aqua": "Abyssal Aqua",
   obsidian: "Obsidian (OLED)",
   "tokyo-night": "Tokyo Night",
   "catppuccin-mocha": "Catppuccin Mocha",
@@ -31,6 +32,7 @@ export const DARK_PALETTES: Record<DarkPalette, string> = {
 };
 export const LIGHT_PALETTES: Record<LightPalette, string> = {
   daylight: "Daylight",
+  "glacier-glass": "Glacier Glass",
   "warm-paper": "Warm Paper",
   "arctic-mist": "Arctic Mist",
   "slate-light": "Slate Light",
@@ -133,6 +135,11 @@ export function initAppearance(): void {
   if (initialized) return;
   initialized = true;
   apply(useAppearance.getState().appearance);
+  const syncVisibility = () => {
+    document.documentElement.dataset.windowHidden = document.hidden ? "true" : "false";
+  };
+  syncVisibility();
+  document.addEventListener("visibilitychange", syncVisibility);
   systemDark.addEventListener("change", () => apply(useAppearance.getState().appearance));
   // The injected value goes stale if the page reloads after a change.
   ipc.appearance

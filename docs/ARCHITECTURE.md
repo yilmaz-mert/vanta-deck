@@ -218,9 +218,13 @@ src/
 ├── lib/
 │   ├── tauri.ts          # Tipli IPC seam'i (ipc, events, dialogs, appWindow, assetUrl, currentWindowLabel)
 │   ├── use-subscription.ts # Async Tauri aboneliği için güvenli hook
+│   ├── motion.ts         # useMotionGate(): pencere gizli / azaltılmış hareket → animasyon yok (html[data-window-hidden])
+│   ├── brush.ts          # VantaLoader'ın saf fırça geometrisi (testli)
+│   ├── speed-history.ts  # 60 sn hız penceresi + monoton spline (testli)
 │   └── utils.ts          # cn() (clsx + tailwind-merge)
-├── components/ui/        # shadcn/ui uyumlu, domain bilgisi olmayan primitive'ler (button, badge, panel…)
-├── components/brand/     # LogoMark
+├── components/ui/        # shadcn/ui uyumlu, domain bilgisi olmayan primitive'ler (button, badge, panel, speed-sparkline,
+│                         # segmented-storage-bar, scan-beam…)
+├── components/brand/     # LogoMark, VantaLoader (fırça çizimli yükleyici)
 ├── components/game/      # GameCover (geometrik monokrom yedek plaka), SessionClock
 └── features/             # Feature-based: her feature kendi bileşen/hook'u ile
     ├── shell/            # MainShell (sayfa kompozisyonu), TitleBar, Sidebar
@@ -253,6 +257,7 @@ src/
 - **Adım 4.2 — Genel Bakış:** Repack kartı 4 satırlık kompakt liste (2:3 poster, tam başlık, boyut + tür (yoksa yayın zamanı), aç düğmesi); Cloud Save kartı son 3 yedekli oyunu (ad, zaman, durum noktası, anlık görüntü yuvaları) listeler; Bakım & Otomasyon kartı güç planı, Geçici/Gölgelendirici dökümü ve etkin/devrede kural özetini gösterir.
 - **Adım 4.2 — İndirmeler:** `DiskStrip` (indirme klasörü, canlı boş alan, Klasörü aç, Değiştir); saf SVG `SpeedChart` (son 60 sn ↓/↑, gradyan dolgu, anlık + tepe değer, `lib/speed-history.ts`); `.torrent` sürükle-bırak Tauri `onDragDropEvent` ile (yalnızca `lib/tauri.ts`'te) mevcut `torrent_inspect` onay diyaloğunu açar — onaysız indirme yok, `.torrent` olmayan dosya kibarca reddedilir (`drop.ts`); boş durum "Repack Oyunlar'a Göz At" düğmesi + oturum özeti. `pnpm test` kapsamı: `care`, `folders`, `speed-history`, `drop`, `automation-copy`.
 - **Adım 4.2.1 — yerleşim kararlılığı:** ana kaydırma kapsayıcısı `scrollbar-gutter: stable` (dikey çubuk çıkıp gizlenince ortalanmış sayfa — Ayarlar sekmeleri dahil — sağa sola kaymaz). Bakım sekmeleri her durumda `font-medium h-10`, etkinlik yalnızca renk + alt kenarla ayrılır. `tall` özel varyantı (`@media (min-height: 900px)`): bir sayfa kökünde `data-fill-viewport` varsa kabuk sarmalayıcısı `h-full` olur (`:has`), Depolama sekmesi kalan yüksekliği "Oyunların kapladığı alan" ve "Klasör analizi" panellerine verir, uzun listeler kendi kartında kayar; kısa pencerede normal akış. **Hız birimi** her yerde `lib/format.ts` `formatSpeed` (`B/sn`, `KB/sn`, `MB/sn`). **İndirilen bayt:** librqbit `progress_bytes` yalnızca hash'i doğrulanmış parçaları sayar (büyük parçalı torrentte hız grafiği MB/sn gösterirken `0 B` kalırdı); `service::shown_progress` doğrulanmış baytın üstüne yoldaki veriyi (`fetched_bytes − downloaded_and_checked_bytes`) ekler, tamamlanana kadar toplama ulaşmaz. Oturum toplamı (`sessionDelta`) yalnızca `downloading` durumdaki artışı sayar (yeniden denetim indirme değildir). İndirmeler: tek torrent tam genişlik, 2+ iki sütun; `SpeedChart` torrent listesi doluyken hep görünür (hiçbiri aktif değilse soluk "Duraklatıldı" ile yüksekliğini korur), eksen 60 sn ve soldan sağa dolar, liste boşalınca geçmiş sıfırlanır; indirme yokken hız sınırı `DiskStrip`'in sağına gömülür. Tray widget 360×470; Genel Bakış Repack satırı "Boyut · Tür" (yoksa yayın zamanı), Bakım kartı tek durum satırı.
+- **Adım 4.3 — 01-A sayfaları:** İndirmeler'de tek torrent başlık + sayılar + canlı grafik + ilerlemeyi tek kartta birleştirir (`SpeedChart` kaldırıldı, `SpeedSparkline`); 2+ torrentte üstte kompakt toplam hız kartı (tümünü duraklat/sürdür), altında 2 sütun kart; boş durum iki sütunlu (eylemler | oturum + kısayollar), indirme sınırı her zaman `DiskStrip`'te. Depolama: 01-A sürücü kartları, %85+ amber çerçeve + kartın içinde temizlik eylem şeridi, ölçerken `ScanBeam` + mini yükleyici. Bakım: tek satır `Game Mode · HAGS · Güç Planı` şeridi, `Güvenli Temizlik` / `Gölgelendirici Önbelleği` grupları grup toplamıyla, sabit 92 px oran çubukları, tarama adımları (`system-store.scanSteps`) satır durumunda, tarama bitene dek Temizle kapalı; başlangıç uygulamaları ayrı panel. Otomasyon: tek satır canlı motor bandı (son olay + zaman), `Tetikleyici → Aksiyon → Geri alma` etiketli rozetli kural kartları, Test Et sırasında yükleyici. Genel Bakış: hero parıltısız, canlı aktivitede mini hız grafiği, Cloud Save kartı toplamları üstte. Tepsi 360×470 yapısı değişmedi, yalnızca kart token'ları.
 
 ## 4. Tasarım Sistemi — "Obsidian Bento"
 
@@ -271,7 +276,8 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | `brand` | `#7C6CFF` | Electric Indigo — varsayılan vurgu (gösterge, odak halkası) |
 | `brand-strong` | `#6656F5` | Dolu butonlar; beyaz metinle ≥4.5:1 |
 | `brand-alt` | `#4FC3D9` | Slate Cyan — ikincil vurgu, durum |
-| `ambient` | `rgb(124 108 255 / .14)` | Ambiyans parıltısı |
+| `ambient` | `rgb(124 108 255 / .14)` | Ayrılmış token; `ambient-top` parıltısı 01-A ile kaldırıldı (kabuk, Genel Bakış, tepsi parıltısız). Yalnızca oyun detayındaki `game-glow` kalır |
+| `card-border` / `card-rim` / `card-shadow` | palete göre | 01-A kart kenarı, üst iç ışık, (açık temada) hafif gölge — `card-edge` |
 | `--game-accent` | runtime (`games.accent_color`) | `game-glow` utility'si: oyun detayında kapaktan türetilen yumuşak parıltı; yoksa `brand` |
 
 **Tipografi**
@@ -281,6 +287,13 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 
 **Hareket**
 - `framer-motion`; süreler 150–500 ms, `ease-out` eğrileri. `MotionConfig reducedMotion="user"` köke bağlıdır — sistemde "animasyonları azalt" açıksa saygı gösterilir.
+
+**01-A Bileşen Kiti (Adım 4.3)** — düz kart, ışıma yok, kuyu yok.
+- **Kart:** `bg-surface` + 1 px `border-card-border` + `card-edge` utility'si (`box-shadow: inset 0 1px 0 var(--card-rim), var(--card-shadow)`). Her palet üç token'ı tanımlar: koyu paletlerde `--card-border` ≈ `rgb(taban / .09–.12)`, `--card-rim` çok ince üst ışık, `--card-shadow` yok; açık paletlerde `--card-border` `rgb(taban / .14)`, rim yok, `--card-shadow` iki katmanlı hafif gölge. `Panel`, `Dialog`, bildirimler, sürücü/indirme/kural kartları ve tepsi widget'ı bu dili kullanır.
+- **Renk anlamı:** vurgu (`brand`) = oyunlar/ana veri, `brand-alt` = indirmeler/ikincil, nötr gri = Cloud Save & uygulama verisi, taralı (`bg-hatch`) = Diğer. **Amber yalnızca uyarıdır** (%85+ dolu sürücü, güç tasarrufu planı, dikkat isteyen satır) — hiçbir zaman bir veri kategorisinin rengi değildir.
+- **Rakamlar:** tüm telemetri `numeric`; lejant değerleri sağa hizalı mono.
+- **`VantaLoader`:** logonun fırça darbesi gerçekten çizilir — incelen gövde (Catmull-Rom → kübik Bézier, `lib/brush.ts`) bir SVG maskesinin altındadır; maskenin orta çizgi kılavuzu `pathLength=1` ile `stroke-dashoffset` animasyonu alır: 12:00'de tok başlar, saat yönünün tersine 9 → 6 → 3 ve ~1:30'da kalkar; ayrık nokta (yumuşak `radialGradient` küre, neon yok) ~1:00–1:15'e fırça bastırmasıyla kendi merkezinden oluşur (`scale .15 → 1.08 → 1`, `transform-box: fill-box`), döngü sonunda `1 → .35` sönerek kalkar; gövde nefes alır, aynı yönde silinir (1,8 sn). ≤ 16 px'te de imza korunur: biraz daha tok gövde + düz renkli, net nokta. `value` ile belirli ilerleme, `settled` ile logo pozunda durur, `tone="mono"` düğme içinde `currentColor`. Pencere gizliyken (`data-window-hidden`) ya da azaltılmış harekette animasyon tamamen durur.
+- **`SpeedSparkline`:** monoton kübik (Fritsch–Carlson) spline — 0 eksenin altına inmez, tepe abartılmaz; hover cetveli en yakın saniyeye oturur (↓/↑). **`SegmentedStorageBar` + `StorageLegend`:** kategori bölümleri, boş alan iz. **`ScanBeam`:** ölçüm/tarama sürerken kartın üst kenarında 1,5 px ışık (yalnızca `transform`).
 
 **Genişlik (Adım 3.2):** kütüphane ≤2400 px (ızgarada kapak ~156–210 px, pencereyle büyür), Genel Bakış/Cloud Save ≤1760 px, ayarlar ve planlı sayfalar ≤1200 px.
 
@@ -378,3 +391,6 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-14 | Adım 4.2: Odak Modu yalnızca kullanıcının yazdığı `.exe` adlarını tam eşleşmeyle kapatır; korumalı liste (sistem + anti-hile + Vanta Deck) kuraldan üstündür | Süreç sonlandırma geri alınamaz; joker/yol yok, yanlış kapatma ihtimali en aza iner |
 | 2026-12-14 | Adım 4.2: Sistem & Oyun Hazırlığı yalnızca okur (Game Mode, HAGS, Run, güç planı) | Ayar değiştirmek HKLM yazımı/yönetici gerektirir; UI süreci asla yönetici istemez (Faz 3 servisi) |
 | 2026-12-14 | Adım 4.2.1: `scrollbar-gutter: stable` + `tall` varyantı ile `data-fill-viewport` (`:has`); gösterilen indirme ilerlemesi yoldaki veriyi içerir | Çubuk çıkınca sayfa kayıyordu; 1080p tam ekranda Depolama sayfası gereksiz kayıyordu; librqbit yalnızca doğrulanmış parçaları sayar, hız ile ilerleme tutarsız görünüyordu |
+| 2026-12-15 | Adım 4.3: 01-A Bileşen Kiti uygulandı; 3B "liquid" bileşenleri ve `--liquid-*` token'ları kaldırıldı, `motion.ts` `src/lib`'e taşındı | Düz kart dili (`card-border`/`card-rim`/`card-shadow`) tüm temalarda tutarlı; kullanılmayan bileşen ve CSS yükü yok. Abyssal Aqua ve Glacier Glass paletleri korunur |
+| 2026-12-15 | Adım 4.3: `VantaLoader` maskede `stroke-dashoffset` animasyonu kullanır | "Yalnızca `transform`/`opacity`" kuralının bilinçli istisnası: fırçanın sıfırdan çizilmesi başka türlü yapılamaz; maske tek, küçük bir SVG yolu olduğundan maliyet düşüktür. Gizli pencerede ve azaltılmış harekette durur |
+| 2026-12-15 | Adım 4.3: İndirmeler'de `Ctrl+V` (panodaki magnet → önizleme) ve `Ctrl+O` (`.torrent` seç) yalnızca odakta alan/diyalog yokken | Yazarken yapıştırma bozulmaz; her iki yol da mevcut onay diyaloğunu açar, onaysız indirme yok |

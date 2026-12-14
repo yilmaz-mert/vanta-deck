@@ -1,5 +1,6 @@
-import { ImageDown, LoaderCircle } from "lucide-react";
+import { ImageDown } from "lucide-react";
 import { fetchMissingArtwork, hasMissingArtwork, useLibrary } from "@/app/library";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 
 /** "Fetch missing artwork", with progress while it runs. Hidden without a key. */
@@ -11,7 +12,7 @@ export function FetchArtworkButton() {
 
   return (
     <Button onClick={() => void fetchMissingArtwork()} disabled={progress !== null || !missing}>
-      {progress ? <LoaderCircle className="animate-spin" aria-hidden /> : <ImageDown />}
+      {progress ? <VantaLoader tone="mono" /> : <ImageDown />}
       {progress ? (
         <span aria-live="polite">
           Görseller{" "}
