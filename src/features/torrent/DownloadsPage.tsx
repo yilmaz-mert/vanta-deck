@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
-import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, summarize, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
+import { formatSpeed } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { classifyDrop, rejectionMessage } from "./drop";
 import { DiskStrip } from "./DiskStrip";
@@ -67,7 +68,8 @@ export function DownloadsPage() {
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
   const dragging = useTorrentDrop();
   const navigate = useUiStore((s) => s.navigate);
-  const active = summarize(rows).active;
+  const hasRows = (rows?.length ?? 0) > 0;
+  const idle = !(rows ?? []).some((r) => r.status === "downloading" || r.status === "checking" || r.status === "seeding");
 
   return (
     <div className="relative w-full">
@@ -88,9 +90,10 @@ export function DownloadsPage() {
       />
 
       <AddPanel />
-      <DiskStrip />
-      {active > 0 ? <SpeedChart /> : null}
-      <Toolbar rows={rows} />
+      {/* Without downloads the speed limit sits in the disk strip: no lone toolbar row. */}
+      <DiskStrip aside={hasRows ? undefined : <LimitControl />} />
+      {hasRows ? <SpeedChart paused={idle} /> : null}
+      {hasRows ? <Toolbar rows={rows} /> : null}
       {rows !== null && rows.length === 0 ? (
         <EmptyState
           className="mt-5"
@@ -114,7 +117,7 @@ export function DownloadsPage() {
           </p>
         </EmptyState>
       ) : (
-        <ul className="mt-5 grid grid-cols-1 items-start gap-3 @4xl:grid-cols-2" aria-label="İndirmeler">
+        <ul className={cn("mt-5 grid grid-cols-1 items-start gap-3", rows !== null && rows.length > 1 && "@4xl:grid-cols-2")} aria-label="İndirmeler">
           {rows?.map((row) => (
             <DownloadRow key={row.id} row={row} onRemove={() => setRemoving(row)} />
           ))}
@@ -131,40 +134,47 @@ export function DownloadsPage() {
   );
 }
 
-/** Quick download limit and the pause/resume-everything buttons. */
-function Toolbar({ rows }: { rows: TorrentRow[] | null }) {
+/** The quick download limit: a label and a select (also used compactly inside the disk strip). */
+function LimitControl() {
   const settings = useTorrents((s) => s.settings);
   useEffect(() => loadTorrentSettings(), []);
-
-  const running = rows?.some((r) => r.status === "downloading" || r.status === "checking" || r.status === "seeding") ?? false;
-  const paused = rows?.some((r) => r.status === "paused") ?? false;
-  const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
 
   const limit = settings?.downloadLimitKbps ?? null;
   const presets = QUICK_LIMITS.includes(limit) ? QUICK_LIMITS : [...QUICK_LIMITS, limit].sort(byLimit);
   const upload = settings?.uploadLimitKbps ?? null;
 
   return (
+    <div className="flex items-center gap-2">
+      <label htmlFor="torrent-quick-limit" className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <Gauge className="size-4" aria-hidden />
+        İndirme sınırı
+      </label>
+      <Select
+        id="torrent-quick-limit"
+        className="numeric h-8 w-[140px]"
+        value={String(limit ?? 0)}
+        disabled={!settings}
+        onValueChange={(v) => void updateTorrentSettings({ downloadLimitKbps: Number(v) || null })}
+        options={presets.map((p) => ({ value: String(p ?? 0), label: formatLimit(p) }))}
+      />
+      {upload !== null ? (
+        <span className="numeric text-[12px] text-faint" title="Gönderme sınırı, Ayarlar > İndirmeler'den değişir">
+          Gönderme: {formatLimit(upload)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** Quick download limit and the pause/resume-everything buttons. */
+function Toolbar({ rows }: { rows: TorrentRow[] | null }) {
+  const running = rows?.some((r) => r.status === "downloading" || r.status === "checking" || r.status === "seeding") ?? false;
+  const paused = rows?.some((r) => r.status === "paused") ?? false;
+  const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
+
+  return (
     <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="flex items-center gap-2">
-        <label htmlFor="torrent-quick-limit" className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-          <Gauge className="size-4" aria-hidden />
-          İndirme sınırı
-        </label>
-        <Select
-          id="torrent-quick-limit"
-          className="numeric h-8 w-[140px]"
-          value={String(limit ?? 0)}
-          disabled={!settings}
-          onValueChange={(v) => void updateTorrentSettings({ downloadLimitKbps: Number(v) || null })}
-          options={presets.map((p) => ({ value: String(p ?? 0), label: formatLimit(p) }))}
-        />
-        {upload !== null ? (
-          <span className="numeric text-[12px] text-faint" title="Gönderme sınırı, Ayarlar > İndirmeler'den değişir">
-            Gönderme: {formatLimit(upload)}
-          </span>
-        ) : null}
-      </div>
+      <LimitControl />
       <div className="ml-auto flex items-center gap-2">
         {running ? (
           <Button size="sm" onClick={() => void ipc.torrents.pauseAll().catch(fail("İndirmeler duraklatılamadı"))}>
@@ -263,11 +273,11 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
               <>
                 <span className="numeric inline-flex items-center gap-1" title="İndirme hızı">
                   <ArrowDown className="size-3.5" aria-label="İndirme" />
-                  {formatSize(row.downloadSpeed)}/sn
+                  {formatSpeed(row.downloadSpeed)}
                 </span>
                 <span className="numeric inline-flex items-center gap-1" title="Gönderme hızı">
                   <ArrowUp className="size-3.5" aria-label="Gönderme" />
-                  {formatSize(row.uploadSpeed)}/sn
+                  {formatSpeed(row.uploadSpeed)}
                 </span>
               </>
             ) : null}
@@ -300,7 +310,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        className="mt-3 h-1.5 overflow-hidden rounded-full bg-elevated"
+        className="mt-3 h-2 overflow-hidden rounded-full bg-canvas ring-1 ring-inset ring-hairline"
       >
         <div
           className={cn(
@@ -310,7 +320,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
               : row.status === "completed" || row.status === "seeding"
                 ? "bg-brand-alt"
                 : paused
-                  ? "bg-faint"
+                  ? "bg-muted-foreground/60"
                   : "bg-brand",
           )}
           style={{ transform: `scaleX(${ratio})` }}

@@ -3,7 +3,6 @@
 //! thing it ever does to a folder is show it in Explorer.
 
 use std::collections::HashMap;
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::drives::{breakdown, drive_of, idle_rank};
 use super::model::{Drive, FolderEntry, FolderScan, GameStorage, MAX_ENTRIES, ScanProgress};
 use super::repo::{self, GameRow};
-use super::walk::{self, Tally, is_system_noise};
+use super::walk::{self, Tally, is_empty_folder};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -218,7 +217,7 @@ fn checked_dir(raw: &str) -> AppResult<PathBuf> {
 /// Measures every child of `dir` (folders in parallel; the files directly
 /// inside it as one entry). Pure apart from the file system.
 fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress) + Sync)) -> FolderScan {
-    let mut folders: Vec<(String, PathBuf, u32)> = Vec::new();
+    let mut folders: Vec<(String, PathBuf)> = Vec::new();
     let mut loose = Tally::default();
     let mut skipped = 0;
     match std::fs::read_dir(dir) {
@@ -231,7 +230,7 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
                 if is_link(&meta) {
                     skipped += 1;
                 } else if meta.is_dir() {
-                    folders.push((name, path, meta.file_attributes()));
+                    folders.push((name, path));
                 } else {
                     loose.files += 1;
                     loose.bytes += meta.len();
@@ -243,7 +242,7 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
     let total = u32::try_from(folders.len()).unwrap_or(u32::MAX);
     let done = std::sync::atomic::AtomicU32::new(0);
     let last = Mutex::new(Instant::now() - PROGRESS_EVERY);
-    let paths: Vec<PathBuf> = folders.iter().map(|(_, p, _)| p.clone()).collect();
+    let paths: Vec<PathBuf> = folders.iter().map(|(_, p)| p.clone()).collect();
     let tallies = walk::sizes(&paths, cancel, &|index, _| {
         let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
         let mut last = lock(&last);
@@ -252,11 +251,12 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
             progress(ScanProgress { done: finished, total, current: folders[index].0.clone() });
         }
     });
+    let cancelled = cancel.load(Ordering::Relaxed);
     let mut entries: Vec<FolderEntry> = folders
         .into_iter()
         .zip(&tallies)
-        .map(|((name, path, attributes), t)| FolderEntry {
-            hidden: is_system_noise(&name, attributes, t.bytes),
+        .map(|((name, path), t)| FolderEntry {
+            hidden: is_empty_folder(t.bytes, cancelled),
             name,
             path: path.to_string_lossy().into_owned(),
             bytes: t.bytes,
@@ -279,7 +279,7 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
         entries,
         more,
         skipped: skipped + tallies.iter().map(|t| t.skipped).sum::<u64>(),
-        cancelled: cancel.load(Ordering::Relaxed),
+        cancelled,
     }
 }
 
@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_system_folders_are_flagged_hidden_and_real_ones_are_not() -> AppResult<()> {
+    fn every_empty_folder_is_flagged_hidden_and_real_ones_are_not() -> AppResult<()> {
         let root = scratch("analyse-hidden")?;
         std::fs::create_dir_all(root.join("$RECYCLE.BIN"))?;
         std::fs::create_dir_all(root.join("System Volume Information"))?;
@@ -359,12 +359,11 @@ mod tests {
         std::fs::write(root.join("Steam").join("a.bin"), vec![0u8; 8])?;
 
         let scan = analyse(&root, &Arc::new(AtomicBool::new(false)), &|_| {});
-        let hidden: Vec<&str> = scan.entries.iter().filter(|e| e.hidden).map(|e| e.name.as_str()).collect();
-        let mut sorted = hidden.clone();
-        sorted.sort_unstable();
-        assert_eq!(sorted, ["$RECYCLE.BIN", "System Volume Information"]);
+        let mut hidden: Vec<&str> = scan.entries.iter().filter(|e| e.hidden).map(|e| e.name.as_str()).collect();
+        hidden.sort_unstable();
+        assert_eq!(hidden, ["$RECYCLE.BIN", "Empty Games", "System Volume Information"]);
         let shown: Vec<&str> = scan.entries.iter().filter(|e| !e.hidden).map(|e| e.name.as_str()).collect();
-        assert_eq!(shown, ["Recovery", "Steam", "Empty Games"], "content or an ordinary name keeps a folder visible");
+        assert_eq!(shown, ["Recovery", "Steam"], "only folders with content stay visible");
         std::fs::remove_dir_all(&root)?;
         Ok(())
     }

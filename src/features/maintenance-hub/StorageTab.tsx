@@ -40,12 +40,13 @@ export function StorageTab() {
   }, []);
 
   return (
-    <div className="mt-6 flex flex-col gap-4">
+    <div className="mt-6 flex min-h-0 flex-1 flex-col gap-4">
       <CleanupSuggestion />
       <DrivesSection />
-      <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-12">
-        <GamesPanel className="@5xl:col-span-7" />
-        <FolderPanel className="@5xl:col-span-5" />
+      {/* Tall window: the two panels share what the drive cards leave and scroll inside themselves. */}
+      <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-12 @5xl:tall:min-h-[380px] @5xl:tall:flex-1 @5xl:tall:grid-rows-[minmax(0,1fr)]">
+        <GamesPanel className="@5xl:col-span-7 @5xl:tall:min-h-0" />
+        <FolderPanel className="@5xl:col-span-5 @5xl:tall:min-h-0" />
       </div>
     </div>
   );
@@ -161,7 +162,7 @@ function GamesPanel({ className }: { className?: string }) {
       ) : games.length === 0 ? (
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Kütüphanede oyun yok.</p>
       ) : (
-        <div className="px-2 pt-2 pb-3">
+        <div className="px-2 pt-2 pb-3 @5xl:tall:min-h-0 @5xl:tall:flex-1 @5xl:tall:overflow-y-auto">
           <table className="w-full table-fixed text-[13px]">
             <thead>
               <tr className="text-left text-[12px] text-faint">
@@ -272,7 +273,7 @@ function FolderPanel({ className }: { className?: string }) {
           </Button>
         }
       />
-      <div className="px-5 pt-1 pb-5">
+      <div className="flex min-h-0 flex-1 flex-col px-5 pt-1 pb-5">
         {busy ? (
           <ScanProgressLine progress={progress} onCancel={cancelFolderScan} />
         ) : scan === null ? (
@@ -284,7 +285,7 @@ function FolderPanel({ className }: { className?: string }) {
         ) : null}
 
         {scan !== null ? (
-          <div className={cn(busy ? "mt-4 opacity-50 transition-opacity" : "transition-opacity")}>
+          <div className={cn("flex min-h-0 flex-1 flex-col", busy ? "mt-4 opacity-50 transition-opacity" : "transition-opacity")}>
             <div className="flex items-center gap-1.5">
               <Button size="icon" variant="ghost" aria-label="Üst klasör" title="Üst klasör" disabled={busy || scan.parent === null} onClick={() => scan.parent && analyseFolder(scan.parent)}>
                 <ArrowUp aria-hidden />
@@ -333,7 +334,7 @@ function FolderPanel({ className }: { className?: string }) {
             {shown.length === 0 && hiddenCount === 0 ? (
               <p className="mt-4 text-[13px] text-muted-foreground">Bu klasör boş ya da okunamadı.</p>
             ) : (
-              <ul className="mt-3 flex max-h-[560px] flex-col gap-1 overflow-y-auto">
+              <ul className="mt-3 flex max-h-[560px] flex-col gap-1 overflow-y-auto @5xl:tall:max-h-none @5xl:tall:min-h-0 @5xl:tall:flex-1">
                 {shown.map((entry) => (
                   <li key={`${entry.path}-${entry.isDir}`} className="relative shrink-0 overflow-hidden rounded-lg">
                     <span
@@ -378,7 +379,7 @@ function FolderPanel({ className }: { className?: string }) {
                       className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[12px] text-faint outline-none hover:bg-elevated/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", showHidden && "rotate-180")} aria-hidden />
-                      {showHidden ? "Gizli/boş sistem klasörlerini gizle" : `Gizli/boş ${hiddenCount} sistem klasörünü göster`}
+                      {showHidden ? "Gizli/boş klasörleri gizle" : `Gizli/boş ${hiddenCount} klasörü göster`}
                     </button>
                   </li>
                 ) : null}

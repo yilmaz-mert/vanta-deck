@@ -1,10 +1,10 @@
-import { AppWindow, ArrowDown, CloudUpload, Download, LoaderCircle, Maximize2, Pause, Play, Power } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, LoaderCircle, Maximize2, Pause, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
 import { useNotices } from "@/app/notices";
-import { formatSize } from "@/app/torrents";
+import { formatSpeed } from "@/lib/format";
 import { GameCover } from "@/components/game/GameCover";
 import { SessionClock } from "@/components/game/SessionClock";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
@@ -28,7 +28,7 @@ function quit() {
   ipc.quitApp().catch((err: unknown) => console.error("quit failed", err));
 }
 
-/** 360×440 Windows 11–style flyout. Fixed layout: never scrolls. Hides on blur (Rust) or Esc. */
+/** 360×470 Windows 11–style flyout. Fixed layout: never scrolls. Hides on blur (Rust) or Esc. */
 export function TrayWidget() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const running = snapshot.state === "ready";
@@ -75,7 +75,7 @@ export function TrayWidget() {
         </Button>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-3 pb-2.5">
         <CloudCard />
         {showDownloads ? <DownloadsCard status={downloads} /> : null}
         <QuickLaunch rowCount={showDownloads ? 2 : 3} />
@@ -119,9 +119,7 @@ function CloudCard() {
     );
   } else if (connected) {
     line = status?.lastSyncAt ? (
-      <>
-        Son yedek <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
-      </>
+      `Son yedek ${formatAgo(status.lastSyncAt)}`
     ) : (
       "Google Drive bağlı, henüz yedek yok"
     );
@@ -139,12 +137,19 @@ function CloudCard() {
         <p className={cn("mt-0.5 truncate text-[12px]", active ? "text-brand" : "text-muted-foreground")}>{line}</p>
       </div>
       {connected ? (
-        <Button size="sm" onClick={() => void runBackupAll()} disabled={uploading || active !== undefined}>
+        <Button
+          size="sm"
+          className="h-7 gap-1.5 px-2.5 text-[12px]"
+          title="Tüm oyunların kayıtlarını yedekle"
+          aria-label="Tümünü yedekle"
+          onClick={() => void runBackupAll()}
+          disabled={uploading || active !== undefined}
+        >
           {uploading ? <LoaderCircle className="animate-spin" aria-hidden /> : null}
-          Tümünü Yedekle
+          Yedekle
         </Button>
       ) : (
-        <Button size="sm" onClick={openMain}>
+        <Button size="sm" className="h-7 px-2.5 text-[12px]" onClick={openMain}>
           Bağla
         </Button>
       )}
@@ -185,7 +190,7 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
           {active > 0 ? (
             <span className="numeric ml-auto inline-flex items-center gap-0.5 text-[12px] font-normal text-muted-foreground tabular-nums" title="Toplam indirme hızı">
               <ArrowDown className="size-3" aria-hidden />
-              {formatSize(speed)}/s
+              {formatSpeed(speed)}
             </span>
           ) : null}
         </p>
@@ -198,16 +203,17 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.floor(ratio * 100)}
-          className="mt-1.5 h-1 overflow-hidden rounded-full bg-elevated"
+          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-canvas ring-1 ring-inset ring-hairline"
         >
           <div className="h-full origin-left rounded-full bg-brand transition-transform duration-700 ease-out" style={{ transform: `scaleX(${ratio})` }} />
         </div>
         <button
           type="button"
           onClick={openDownloads}
-          className="mt-1.5 rounded text-[12px] text-faint underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="group mt-1.5 inline-flex items-center gap-1 rounded text-[12px] font-medium text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           İndirmeler'i aç
+          <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
         </button>
       </div>
       <Button
@@ -236,8 +242,8 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
   const rows = [...live, ...recent].slice(0, rowCount);
 
   return (
-    <section aria-labelledby="quick-launch" className="flex min-h-0 flex-col rounded-xl border border-hairline bg-surface p-1.5">
-      <h2 id="quick-launch" className="px-1.5 pt-1 pb-1.5 text-[12px] text-faint">
+    <section aria-labelledby="quick-launch" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-surface p-1">
+      <h2 id="quick-launch" className="px-1.5 pt-0.5 pb-1 text-[12px] text-faint">
         {live.length > 0 || played ? "Son oynanan" : "Son eklenen"}
       </h2>
       {rows.length === 0 ? (
@@ -247,7 +253,7 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
           {rows.map((game) => {
             const startedAt = running[game.id];
             return (
-              <li key={game.id} className="flex items-center gap-3 rounded-lg px-1.5 py-1.5 hover:bg-elevated">
+              <li key={game.id} className="flex items-center gap-3 rounded-lg px-1.5 py-1 hover:bg-elevated">
                 <GameCover game={game} className="w-8 shrink-0 rounded-md border border-hairline" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-medium text-foreground" title={game.title}>
@@ -267,7 +273,7 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
                   <PlayingBadge />
                 ) : (
                   <Button size="icon" variant="primary" aria-label={`${game.title} oyna`} onClick={() => void launchGame(game)}>
-                    <Play fill="currentColor" />
+                    <Play className="fill-primary-foreground stroke-primary-foreground" />
                   </Button>
                 )}
               </li>
@@ -286,7 +292,7 @@ function WidgetNotices() {
 }
 
 function WidgetCard({ children }: { children: ReactNode }) {
-  return <section className="flex shrink-0 items-center gap-3 rounded-xl border border-hairline bg-surface p-3">{children}</section>;
+  return <section className="flex shrink-0 items-center gap-3 rounded-xl border border-hairline bg-surface px-3 py-2.5">{children}</section>;
 }
 
 function IconTile({ children }: { children: ReactNode }) {

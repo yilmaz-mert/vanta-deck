@@ -2,7 +2,8 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
-import { formatSize, summarize, useTorrents } from "@/app/torrents";
+import { summarize, useTorrents } from "@/app/torrents";
+import { formatSpeed } from "@/lib/format";
 import { useUiStore } from "@/app/ui-store";
 import { cn } from "@/lib/utils";
 
@@ -166,7 +167,7 @@ function DownloadsActivity({ collapsed }: { collapsed: boolean }) {
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2">
       <span className="numeric text-[12px] tabular-nums text-faint" title="Toplam indirme hızı">
-        {formatSize(speed)}/s
+        {formatSpeed(speed)}
       </span>
       <span
         className="numeric grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand/15 px-1 text-[11px] text-brand"

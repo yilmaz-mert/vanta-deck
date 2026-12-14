@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/maintenance-hub/disk.ts";
-import { formatBytes } from "../src/lib/format.ts";
+import { formatBytes, formatSpeed } from "../src/lib/format.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
   assert.equal(formatBytes(0), "0 B");
@@ -138,14 +138,17 @@ test("a folder path becomes clickable crumbs from the drive root", () => {
 
 const { defaultDrive, driveKey, visibleEntries } = await import("../src/features/maintenance-hub/folders.ts");
 
-test("empty system folders hide behind a count; showing them lists everything", () => {
+test("every 0 B folder (Games, WindowsApps, $RECYCLE.BIN…) hides behind a count; showing them lists everything", () => {
   const entries = [
-    { name: "Games", hidden: false },
-    { name: "$RECYCLE.BIN", hidden: true },
-    { name: "System Volume Information", hidden: true },
+    { name: "Steam", bytes: 10, hidden: false },
+    { name: "Games", bytes: 0, hidden: true },
+    { name: "Microsoft Games", bytes: 0, hidden: true },
+    { name: "WindowsApps", bytes: 0, hidden: true },
+    { name: "$RECYCLE.BIN", bytes: 0, hidden: true },
   ];
-  assert.deepEqual(visibleEntries(entries, false), { shown: [entries[0]], hiddenCount: 2 });
-  assert.equal(visibleEntries(entries, true).shown.length, 3);
+  assert.deepEqual(visibleEntries(entries, false), { shown: [entries[0]], hiddenCount: 4 });
+  assert.equal(visibleEntries(entries, true).shown.length, 5);
+  assert.equal(visibleEntries([entries[0]], false).hiddenCount, 0, "no toggle row without empty folders");
 });
 
 test("a drive's cache key ignores case and the folder", () => {
@@ -186,13 +189,25 @@ test("the vertical scale rounds up to 1, 2, 5 or 10 times a power of ten", () =>
   assert.equal(niceMax(5_000_001), 10_000_000);
 });
 
-test("a short series grows in from the right edge", () => {
+test("a short series fills the 60 s axis from the left edge", () => {
   const points = chartPoints([0, 100], 590, 100, 100, 60);
-  assert.deepEqual(points, [[580, 100], [590, 0]]);
+  assert.deepEqual(points, [[0, 100], [10, 0]]);
   assert.deepEqual(chartPoints([], 100, 100, 100), []);
-  assert.equal(linePath(points), "M580 100 L590 0");
-  assert.equal(areaPath(points, 100), "M580 100 L590 0 L590 100 L580 100 Z");
+  assert.equal(linePath(points), "M0 100 L10 0");
+  assert.equal(areaPath(points, 100), "M0 100 L10 0 L10 100 L0 100 Z");
   assert.equal(areaPath([], 100), "");
+  const full = chartPoints(Array.from({ length: 60 }, () => 50), 590, 100, 100, 60);
+  assert.equal(full[0][0], 0);
+  assert.equal(full[59][0], 590, "a full window ends on the right edge");
+});
+
+test("speeds read B/sn, KB/sn, MB/sn", () => {
+  assert.equal(formatSpeed(0), "0 B/sn");
+  assert.equal(formatSpeed(512), "512 B/sn");
+  assert.equal(formatSpeed(640 * 1024), "640 KB/sn");
+  assert.equal(formatSpeed(1.2 * 1024 ** 2), "1.2 MB/sn");
+  assert.equal(formatSpeed(Number.NaN), "0 B/sn");
+  assert.doesNotMatch(formatSpeed(5 * 1024), /\/s\b/);
 });
 
 test("the session counts bytes added to known downloads and the ones that finished", () => {
@@ -201,6 +216,9 @@ test("the session counts bytes added to known downloads and the ones that finish
   assert.deepEqual(sessionDelta([row(1, "downloading", 40)], [row(1, "downloading", 70), row(2, "downloading", 90)]), { bytes: 30, completed: 0 }, "new torrent adds nothing");
   assert.deepEqual(sessionDelta([row(1, "downloading", 90)], [row(1, "seeding", 100)]), { bytes: 10, completed: 1 });
   assert.deepEqual(sessionDelta([row(1, "seeding", 100)], [row(1, "seeding", 100)]), { bytes: 0, completed: 0 }, "a finished one is not finished again");
+  assert.deepEqual(sessionDelta([row(1, "checking", 10)], [row(1, "checking", 60)]), { bytes: 0, completed: 0 }, "re-checking files on disk is not downloading");
+  assert.deepEqual(sessionDelta([row(1, "downloading", 0, 9000)], [row(1, "downloading", 1200, 9000)]), { bytes: 1200, completed: 0 }, "in-flight bytes count at once");
+  assert.deepEqual(sessionDelta([row(1, "downloading", 50)], [row(1, "paused", 50)]), { bytes: 0, completed: 0 }, "pausing adds nothing");
 });
 
 const { classifyDrop, fileName, isTorrentFile, mountOf, rejectionMessage } = await import("../src/features/torrent/drop.ts");

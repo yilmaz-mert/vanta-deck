@@ -211,7 +211,7 @@ function PlayControl({ game, startedAt }: { game: Game; startedAt: number | unde
         void launchGame(game).finally(() => setStarting(false));
       }}
     >
-      {starting ? <LoaderCircle className="animate-spin" aria-hidden /> : <Play fill="currentColor" aria-hidden />}
+      {starting ? <LoaderCircle className="animate-spin" aria-hidden /> : <Play className="fill-primary-foreground stroke-primary-foreground" aria-hidden />}
       Oyna
     </Button>
   );

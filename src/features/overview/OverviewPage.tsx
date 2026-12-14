@@ -5,7 +5,8 @@ import { useAutomation } from "@/app/automation";
 import { backupAll, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { useFeeds } from "@/app/feeds";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
-import { formatEta, formatSize, useTorrents } from "@/app/torrents";
+import { formatEta, useTorrents } from "@/app/torrents";
+import { formatSpeed } from "@/lib/format";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
@@ -188,7 +189,7 @@ function LastPlayedHero() {
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
             {isRunning ? null : (
               <Button variant="primary" onClick={() => void launchGame(game)} className="h-10 px-5 text-[14px]">
-                <Play fill="currentColor" />
+                <Play className="fill-primary-foreground stroke-primary-foreground" />
                 Oyna
               </Button>
             )}
@@ -238,7 +239,7 @@ function ActivityCard() {
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <span aria-hidden className="live-dot size-2 rounded-full bg-brand-alt" />
-            <span className="numeric text-foreground">{formatSize(speed)}/sn</span>
+            <span className="numeric text-foreground">{formatSpeed(speed)}</span>
           </span>
         }
       />
@@ -255,7 +256,7 @@ function ActivityCard() {
               </div>
               <p className="numeric mt-1.5 flex gap-3 text-[12px] text-muted-foreground">
                 <span className="text-foreground">%{Math.floor(ratio * 100)}</span>
-                <span>{formatSize(r.downloadSpeed)}/sn</span>
+                <span>{formatSpeed(r.downloadSpeed)}</span>
                 {r.etaSecs !== null ? <span>{formatEta(r.etaSecs)} kaldı</span> : null}
               </p>
             </li>
@@ -460,10 +461,18 @@ function RepackLatestCard() {
   );
 }
 
+/** `Boyut · Tür` from the item's own meta; without a genre the publish time, without both the source name. */
+function repackDetails(item: FeedItem): string {
+  const meta = (key: string) => item.meta.find((m) => m.key === key)?.value.trim() || null;
+  const size = item.downloadBytes !== null ? formatBytes(item.downloadBytes) : meta("Boyut");
+  const kind = meta("Tür") ?? (item.publishedAt !== null ? formatAgo(item.publishedAt) : null);
+  return [size, kind].filter((x) => x !== null).join(" · ") || item.feedTitle;
+}
+
 /** One release: 2:3 poster, the whole title, size and kind, and an open button. */
 function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
   const src = assetUrl(item.imagePath);
-  const kind = item.download === "magnet" ? "Magnet" : item.download === "torrentFile" ? ".torrent" : null;
+  const details = repackDetails(item);
   return (
     <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -479,7 +488,7 @@ function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
             {item.title}
           </span>
           <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">
-            {[item.downloadBytes !== null ? formatBytes(item.downloadBytes) : null, kind].filter((x) => x !== null).join(" · ") || item.feedTitle}
+            {details}
           </span>
         </span>
       </button>
@@ -552,8 +561,8 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
           </span>
         }
       />
-      {/* The body takes the free height and centres what it holds, so the card has no empty strip above its footer. */}
-      <div className="flex flex-1 flex-col justify-center gap-4 px-5 py-3">
+      {/* Content starts right under the header like the neighbouring cards; the totals sit at the bottom, above the footer. */}
+      <div className="flex flex-1 flex-col gap-4 px-5 pt-2 pb-4">
         {active ? (
           <div aria-live="polite">
             <p className="truncate text-[13px] text-foreground">
@@ -578,7 +587,7 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
         ) : (
           <p className="text-[13px] text-muted-foreground">Henüz yedek yok. Kayıt konumu bilinen oyunları tek seferde yedekleyebilirsin.</p>
         )}
-        <dl className="grid grid-cols-3 gap-x-4">
+        <dl className="mt-auto grid grid-cols-3 gap-x-4 border-t border-hairline pt-3">
           <Spec term="Takip edilen" value={<span className="numeric">{tracked.length}</span>} />
           <Spec term="Yedek bekleyen" value={<span className={cn("numeric", pending > 0 && "text-warning")}>{pending}</span>} />
           <Spec term="Son eşitleme" value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />

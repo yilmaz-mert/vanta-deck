@@ -282,9 +282,11 @@ export function formatAgo(unixSecs: number | null): string {
   if (unixSecs === null) return "Hiç";
   const diff = Math.floor(Date.now() / 1000) - unixSecs;
   if (diff < 60) return "az önce";
-  if (diff < 3600) return relative.format(-Math.floor(diff / 60), "minute");
-  if (diff < 86_400) return relative.format(-Math.floor(diff / 3600), "hour");
-  return dateTime.format(new Date(unixSecs * 1000));
+  // Intl puts no-break / narrow spaces in its output; one plain space reads (and truncates) cleanly.
+  const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+  if (diff < 3600) return clean(relative.format(-Math.floor(diff / 60), "minute"));
+  if (diff < 86_400) return clean(relative.format(-Math.floor(diff / 3600), "hour"));
+  return clean(dateTime.format(new Date(unixSecs * 1000)));
 }
 
 export function formatDateTime(unixSecs: number): string {

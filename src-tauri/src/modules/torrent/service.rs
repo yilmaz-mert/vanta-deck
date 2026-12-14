@@ -794,11 +794,12 @@ fn row_of(handle: &ManagedTorrent) -> TorrentRow {
     let (download_speed, upload_speed) =
         stats.live.as_ref().map_or((0, 0), |l| (speed(l.download_speed.mbps), speed(l.upload_speed.mbps)));
     let status = status_of(&stats.state, stats.finished);
+    let (fetched, checked) = stats.live.as_ref().map_or((0, 0), |l| (l.snapshot.fetched_bytes, l.snapshot.downloaded_and_checked_bytes));
     TorrentRow {
         id: handle.id(),
         name: handle.name().unwrap_or_else(|| handle.info_hash().as_string()),
         status,
-        progress_bytes: stats.progress_bytes,
+        progress_bytes: shown_progress(stats.progress_bytes, stats.total_bytes, fetched, checked),
         total_bytes: stats.total_bytes,
         download_speed,
         upload_speed,
@@ -806,6 +807,18 @@ fn row_of(handle: &ManagedTorrent) -> TorrentRow {
         eta_secs: eta(status, stats.total_bytes.saturating_sub(stats.progress_bytes), download_speed),
         error: stats.error.map(|_| DOWNLOAD_FAILED.to_owned()),
     }
+}
+
+/// Bytes shown as downloaded. librqbit's `progress_bytes` counts only pieces
+/// that are complete and passed their hash check, so on a big torrent with big
+/// pieces it sits at `0 B` for many seconds while the speed graph already
+/// shows megabytes per second. What was received (`fetched`) beyond what was
+/// verified (`checked`, both since this torrent went live) is data in flight;
+/// it is added, but never up to the total before the torrent is finished.
+fn shown_progress(verified: u64, total: u64, fetched: u64, checked: u64) -> u64 {
+    let in_flight = fetched.saturating_sub(checked);
+    let ceiling = total.saturating_sub(1).max(verified);
+    verified.saturating_add(in_flight).min(ceiling)
 }
 
 fn status_of(state: &TorrentStatsState, finished: bool) -> TorrentStatus {
@@ -836,6 +849,22 @@ fn eta(status: TorrentStatus, left: u64, bytes_per_sec: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_progress_counts_data_in_flight_but_never_reaches_the_total_early() {
+        const MIB: u64 = 1_048_576;
+        // Nothing verified yet, 6 MiB received: shown, not `0 B`.
+        assert_eq!(shown_progress(0, 9_000 * MIB, 6 * MIB, 0), 6 * MIB);
+        // A 4 MiB piece got verified: the shown value does not move (received - checked shrinks).
+        assert_eq!(shown_progress(4 * MIB, 9_000 * MIB, 6 * MIB, 4 * MIB), 6 * MIB);
+        // Resumed torrent: the verified base is kept and in-flight data is added on top.
+        assert_eq!(shown_progress(100 * MIB, 200 * MIB, 3 * MIB, 0), 103 * MIB);
+        // Wasted/duplicate data cannot show 100 % before completion.
+        assert_eq!(shown_progress(190 * MIB, 200 * MIB, 50 * MIB, 0), 200 * MIB - 1);
+        // Finished: exactly what is verified; checked above fetched never underflows.
+        assert_eq!(shown_progress(200 * MIB, 200 * MIB, 10, 20), 200 * MIB);
+        assert_eq!(shown_progress(0, 0, 0, 0), 0);
+    }
 
     #[test]
     fn a_finished_torrent_is_complete_or_seeding_and_errors_win() {

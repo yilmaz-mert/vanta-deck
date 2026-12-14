@@ -48,15 +48,16 @@ export function niceMax(value: number): number {
 }
 
 /**
- * Points of a series in a `width × height` box, the newest sample on the
- * right edge. Fewer than `slots` samples leave the left part empty, so the
- * line grows in from the right as time passes.
+ * Points of a series in a `width × height` box on a fixed `slots`-second time
+ * axis: the first sample sits on the left edge and each later one a step
+ * further right, so the line fills the chart from left to right. Once more
+ * than `slots` samples exist the window slides (the caller keeps only the
+ * newest `slots`) and the newest sample is on the right edge.
  */
 export function chartPoints(values: readonly number[], width: number, height: number, max: number, slots = HISTORY_SECONDS): Array<[number, number]> {
   if (values.length === 0 || max <= 0) return [];
   const step = width / Math.max(1, slots - 1);
-  const offset = (slots - values.length) * step;
-  return values.map((v, i) => [round(offset + i * step), round(height - Math.min(1, Math.max(0, v / max)) * height)]);
+  return values.map((v, i) => [round(i * step), round(height - Math.min(1, Math.max(0, v / max)) * height)]);
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -80,7 +81,7 @@ const isRunning = (r: Progress) => r.status === "downloading" || (r.status === "
 
 /**
  * What this session downloaded between two readings: the bytes added to
- * downloads already known (a torrent seen for the first time adds nothing:
+ * downloads already known and downloading (a torrent seen for the first time adds nothing:
  * its earlier progress is not this session's) and the downloads that were
  * running and are now complete. `before` null = the first reading.
  */
@@ -92,7 +93,8 @@ export function sessionDelta(before: readonly Progress[] | null, after: readonly
   for (const row of after) {
     const was = previous.get(row.id);
     if (!was) continue;
-    bytes += Math.max(0, row.progressBytes - was.progressBytes);
+    // Only what a running download received: a re-check of files already on disk also moves `progressBytes`.
+    if (was.status === "downloading") bytes += Math.max(0, row.progressBytes - was.progressBytes);
     if (isRunning(was) && row.status !== "error" && row.totalBytes > 0 && row.progressBytes >= row.totalBytes) completed += 1;
   }
   return { bytes, completed };

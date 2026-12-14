@@ -15,6 +15,7 @@ import {
   type TorrentSettings,
   type TorrentSettingsInput,
 } from "@/lib/tauri";
+import { formatSpeed } from "@/lib/format";
 import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
 import { formatBytes } from "./library";
 import { notify } from "./notices";
@@ -137,7 +138,8 @@ export function ensureTorrents(): void {
     const delta = sessionDelta(before, rows);
     useTorrents.setState((s) => ({
       rows,
-      history: pushSample(s.history, sampleOf(rows)),
+      // No torrents left: the next download starts a fresh 60-second axis.
+      history: rows.length === 0 ? [] : pushSample(s.history, sampleOf(rows)),
       session: { bytes: s.session.bytes + delta.bytes, completed: s.session.completed + delta.completed },
     }));
   });
@@ -197,7 +199,7 @@ export function formatEta(secs: number): string {
 /** One word for the engine band and the tray: what the torrent client is doing. */
 export function torrentStateText(rows: TorrentRow[] | null): string {
   const { active, speed } = summarize(rows);
-  if (active > 0) return `${active} indiriyor · ${formatSize(speed)}/sn`;
+  if (active > 0) return `${active} indiriyor · ${formatSpeed(speed)}`;
   if ((rows ?? []).some((r) => r.status === "paused")) return "duraklatıldı";
   return "boşta";
 }

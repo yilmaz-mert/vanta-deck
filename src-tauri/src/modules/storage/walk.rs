@@ -20,8 +20,6 @@ use jwalk::{Parallelism, WalkDir};
 
 use crate::core::links::is_link;
 
-const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
 const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
 const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
@@ -39,29 +37,13 @@ fn is_cloud_only(attributes: u32) -> bool {
     attributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
 }
 
-/// Whether the attributes mark a hidden or system entry.
-pub fn is_hidden_or_system(attributes: u32) -> bool {
-    attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
-}
-
-/// Windows' own housekeeping folders that show up at a drive root. Shown as
-/// `0 B` (access denied or empty), they only add noise to a folder list.
-const SYSTEM_NOISE: [&str; 8] = [
-    "$recycle.bin",
-    "system volume information",
-    "wpsystem",
-    "recovery",
-    "config.msi",
-    "$winreagent",
-    "$windows.~bt",
-    "documents and settings",
-];
-
-/// A folder the list hides by default: it measured `0 B` and is a known
-/// Windows housekeeping folder or carries the hidden/system attribute. A
-/// system folder with real content is shown; so is any ordinary empty folder.
-pub fn is_system_noise(name: &str, attributes: u32, bytes: u64) -> bool {
-    bytes == 0 && (is_hidden_or_system(attributes) || SYSTEM_NOISE.iter().any(|n| name.eq_ignore_ascii_case(n)))
+/// A folder the list hides by default: it measured `0 B`. That is every empty
+/// or unreadable folder (`$RECYCLE.BIN`, `System Volume Information`,
+/// `WindowsApps`, an empty `Games`…), which only add noise to the list. A
+/// cancelled scan measured nothing for the folders it never reached, so it
+/// hides none.
+pub fn is_empty_folder(bytes: u64, cancelled: bool) -> bool {
+    bytes == 0 && !cancelled
 }
 
 /// The shared worker pool; `None` if the OS refused to start threads (the
@@ -247,16 +229,9 @@ mod tests {
     }
 
     #[test]
-    fn only_empty_system_folders_are_noise() {
-        const HIDDEN: u32 = FILE_ATTRIBUTE_HIDDEN;
-        const SYSTEM: u32 = FILE_ATTRIBUTE_SYSTEM;
-        assert!(is_system_noise("$RECYCLE.BIN", 0, 0));
-        assert!(is_system_noise("System Volume Information", SYSTEM | HIDDEN, 0));
-        assert!(is_system_noise("wpsystem", 0, 0), "case does not matter");
-        assert!(is_system_noise("Recovery", 0, 0));
-        assert!(is_system_noise("Anything", HIDDEN, 0), "an empty hidden folder");
-        assert!(!is_system_noise("Recovery", 0, 4_096), "a system folder with content is shown");
-        assert!(!is_system_noise("Games", 0, 0), "an ordinary empty folder is shown");
-        assert!(!is_system_noise("Steam", 0, 10));
+    fn every_zero_byte_folder_is_hidden_unless_the_scan_was_cut_short() {
+        assert!(is_empty_folder(0, false), "$RECYCLE.BIN, WindowsApps, an empty Games…");
+        assert!(!is_empty_folder(4_096, false), "a folder with content is shown");
+        assert!(!is_empty_folder(0, true), "unmeasured folders of a cancelled scan are not 'empty'");
     }
 }

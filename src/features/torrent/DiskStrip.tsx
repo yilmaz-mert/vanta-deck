@@ -1,5 +1,5 @@
 import { FolderOpen, FolderSync, HardDrive } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
@@ -12,7 +12,7 @@ import { mountOf } from "./drop";
 const REFRESH_MS = 20_000;
 
 /** The folder new downloads go into and how much room its drive has left — live. */
-export function DiskStrip() {
+export function DiskStrip({ aside }: { aside?: ReactNode }) {
   const settings = useTorrents((s) => s.settings);
   const [drives, setDrives] = useState<Drive[] | null>(null);
 
@@ -79,6 +79,7 @@ export function DiskStrip() {
           Değiştir
         </Button>
       </div>
+      {aside ? <div className="flex shrink-0 items-center gap-2 border-l border-hairline pl-3">{aside}</div> : null}
     </div>
   );
 }

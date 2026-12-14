@@ -53,8 +53,8 @@ export function HubTabs() {
               onClick={() => setTab(id)}
               onKeyDown={(e) => move(e, id)}
               className={cn(
-                "inline-flex h-10 items-center gap-2 border-b-2 px-3 text-[13px] outline-none transition-colors duration-150 focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-ring",
-                active ? "border-brand font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                "inline-flex h-10 items-center gap-2 border-b-2 px-3 text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-ring",
+                active ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
               {HUB_TABS[id]}

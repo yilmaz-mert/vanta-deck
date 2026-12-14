@@ -19,3 +19,8 @@ export function formatBytes(bytes: number): string {
   if (unit < UNITS.length - 1 && Number(shown) >= 1024) return `${(Number(shown) / 1024).toFixed(1)} ${UNITS[unit + 1]}`;
   return `${shown} ${UNITS[unit]}`;
 }
+
+/** A transfer rate in Turkish units: `0 B/sn`, `512 B/sn`, `640 KB/sn`, `1.2 MB/sn`. */
+export function formatSpeed(bytesPerSec: number): string {
+  return `${formatBytes(bytesPerSec)}/sn`;
+}

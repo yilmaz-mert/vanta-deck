@@ -3,6 +3,9 @@
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 
+/* A window tall enough (16:9 full screen at 1080p and up) for a page to fill it instead of scrolling. */
+@custom-variant tall (@media (min-height: 900px));
+
 /*
  * Obsidian Bento — design tokens (source of truth: docs/ARCHITECTURE.md §Design system).
  * Use the semantic utilities (bg-canvas, bg-surface, border-hairline, text-muted-foreground …),

@@ -80,10 +80,15 @@ export function MainShell() {
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
-        <main data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto">
+        <main data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div aria-hidden className="ambient-top pointer-events-none absolute inset-x-0 top-0 h-80" />
           <div
-            className={cn("@container relative mx-auto w-full px-8 pt-8 pb-12", pageWidth(page, inDetail))}
+            className={cn(
+              "@container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",
+              // A page that marks itself `data-fill-viewport` takes exactly the window's height (tall windows only).
+              "tall:has-[[data-fill-viewport]]:h-full",
+              pageWidth(page, inDetail),
+            )}
           >
             <Suspense fallback={null}>
               <PageView page={page} />

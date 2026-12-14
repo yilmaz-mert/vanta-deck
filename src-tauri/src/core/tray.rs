@@ -36,7 +36,7 @@ const MENU_TOGGLE_WIDGET: &str = "toggle-widget";
 const MENU_QUIT: &str = "quit";
 
 /// Logical (DIP) size; must match `tray-widget` in `tauri.conf.json`.
-const WIDGET_SIZE: (f64, f64) = (360.0, 440.0);
+const WIDGET_SIZE: (f64, f64) = (360.0, 470.0);
 /// Logical gap between the widget and the work-area edges.
 const EDGE_MARGIN: f64 = 12.0;
 const REOPEN_GUARD: Duration = Duration::from_millis(200);

@@ -88,7 +88,7 @@ export function MaintenanceSummaryCard() {
           Güç planı:
           <span className="truncate text-foreground">{powerPlan ?? "okunuyor…"}</span>
         </p>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 @md:grid-cols-3">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 @md:grid-cols-2">
           <Fact term="Çalışma zamanları" onOpen={() => openHub("care")}>
             {runtimes ? (
               <>
@@ -105,9 +105,6 @@ export function MaintenanceSummaryCard() {
           <Fact term="Temizlenebilir alan" onOpen={() => openHub("care")}>
             {split ? <span className="numeric">{formatBytes(split.safe + split.shader)}</span> : <span className="text-muted-foreground">Taranıyor…</span>}
           </Fact>
-          <Fact term="Etkin kural" onOpen={() => openHub("automation")}>
-            <span className="numeric">{enabled.length}</span>
-          </Fact>
         </dl>
         {split ? (
           <p className="text-[12px] text-muted-foreground">
@@ -116,16 +113,17 @@ export function MaintenanceSummaryCard() {
             Gölgelendirici: <span className="numeric text-foreground">{formatBytes(split.shader)}</span>
           </p>
         ) : null}
-        <p className="min-w-0 truncate text-[12px] text-muted-foreground">
-          {enabled.length === 0
-            ? "Etkin kural yok"
-            : inForce.length > 0
-              ? `Devrede: ${inForce.map((r) => r.name).join(", ")}`
-              : `Bekleyen: ${enabled.map((r) => r.name).join(", ")}`}
-        </p>
       </div>
       <p className="mt-auto flex flex-wrap items-center gap-x-2 border-t border-hairline px-5 py-3 text-[12px] text-muted-foreground">
-        <span className="min-w-0 truncate">{lastLog ? `Son kural: ${lastLog.event}, ${formatAgo(lastLog.at)}` : "Henüz çalışan kural yok"}</span>
+        {/* One status line instead of three: what is in force, else the last run, else how many wait. */}
+        <button
+          type="button"
+          onClick={() => openHub("automation")}
+          title="Otomasyon kuralları"
+          className="min-w-0 truncate rounded text-left outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {ruleStatus(enabled.map((r) => r.name), inForce.map((r) => r.name), lastLog ? `${lastLog.event}, ${formatAgo(lastLog.at)}` : null)}
+        </button>
         {stats && stats.totalFreedBytes > 0 ? (
           <span className="ml-auto shrink-0">
             Kurtarılan: <span className="numeric text-foreground">{formatBytes(stats.totalFreedBytes)}</span>
@@ -134,6 +132,14 @@ export function MaintenanceSummaryCard() {
       </p>
     </Panel>
   );
+}
+
+/** The card's single rules line. */
+function ruleStatus(enabled: readonly string[], inForce: readonly string[], lastRun: string | null): string {
+  if (inForce.length > 0) return `Devrede: ${inForce.join(", ")}`;
+  if (lastRun !== null) return `Son kural: ${lastRun}`;
+  if (enabled.length > 0) return `${enabled.length} kural tetik bekliyor`;
+  return "Etkin kural yok";
 }
 
 function Fact({ term, onOpen, children }: { term: string; onOpen: () => void; children: ReactNode }) {
