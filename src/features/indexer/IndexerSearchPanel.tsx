@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, FileDown, LoaderCircle, Magnet, Search, Settings } from "lucide-react";
+import { ArrowDown, ArrowUp, FileDown, LoaderCircle, Magnet, Search } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { formatDate } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -34,12 +34,15 @@ export function IndexerSearchPanel() {
 
   if (!configured) {
     return (
-      <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
-        Kendi Prowlarr ya da Jackett indeksleyicinde arama yapmak için adresini ve API anahtarını ekle.
-        <Button size="sm" variant="ghost" onClick={() => openSettings("downloads")}>
-          <Settings />
-          İndirme ayarları
-        </Button>
+      <p className="mt-3 flex flex-wrap items-center gap-x-1 text-[12px] text-faint">
+        Prowlarr ya da Jackett ile arama için
+        <button
+          type="button"
+          onClick={() => openSettings("downloads")}
+          className="rounded text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          indeksleyici ekle
+        </button>
       </p>
     );
   }
@@ -144,7 +147,7 @@ function Results() {
         {hidden > 0 ? (
           <>
             <span>
-              <span className="numeric">{hidden}</span> sonuç Haberler'deki gizlenecek başlıklara uyduğu için{" "}
+              <span className="numeric">{hidden}</span> sonuç Sürüm Akışı'ndaki gizlenecek başlıklara uyduğu için{" "}
               {showHidden ? "gösteriliyor" : "gizlendi"}
             </span>
             <Button size="sm" variant="ghost" className="h-7" onClick={() => setShowHidden(!showHidden)}>

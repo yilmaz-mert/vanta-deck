@@ -11,13 +11,35 @@
 //! client (id + secret) and the tokens it was granted. Nothing OAuth-related
 //! is ever written to SQLite, JSON stores or logs.
 //!
+//! # Isolation per app identity
+//! The Credential Manager "target" is the app identifier ([`init`], called
+//! first thing at startup). The shipped identifier equals the historical fixed
+//! name, so existing production secrets keep working; a differently
+//! identified build (a verification sandbox, `dev.vantadeck.verify`) reads and
+//! writes its own entries and can never see or delete the user's real keys.
+//!
 //! Credential Manager caps a value at 2,560 bytes; every value stored here is
 //! far below that.
 
+use std::sync::OnceLock;
+
 use crate::core::error::AppResult;
 
-/// Credential Manager "target" prefix shared by every Vanta Deck secret.
-const SERVICE: &str = "dev.vantadeck.app";
+/// Credential Manager "target" prefix of the shipped app (and of anything that
+/// forgot to call [`init`], e.g. unit tests — which never touch real entries).
+const DEFAULT_SERVICE: &str = "dev.vantadeck.app";
+
+static SERVICE: OnceLock<String> = OnceLock::new();
+
+/// Binds every later call to this app identity. Call once, before any secret
+/// is read or written; later calls are ignored.
+pub fn init(identifier: &str) {
+    let _ = SERVICE.set(identifier.to_owned());
+}
+
+fn service() -> &'static str {
+    SERVICE.get().map_or(DEFAULT_SERVICE, String::as_str)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretKey {
@@ -48,7 +70,7 @@ impl SecretKey {
     }
 
     fn entry(self) -> AppResult<keyring::Entry> {
-        Ok(keyring::Entry::new(SERVICE, self.account())?)
+        Ok(keyring::Entry::new(service(), self.account())?)
     }
 }
 
@@ -71,5 +93,18 @@ pub fn delete(key: SecretKey) -> AppResult<()> {
     match key.entry()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(err.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_init_the_shipped_identity_is_used() {
+        // Unit tests never call `init`, so this also proves the default
+        // stays the historical target the user's existing secrets live under.
+        assert_eq!(DEFAULT_SERVICE, "dev.vantadeck.app");
+        assert_eq!(service(), DEFAULT_SERVICE);
     }
 }

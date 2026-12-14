@@ -146,7 +146,7 @@ function PreferencesPanel() {
         <TermEditor
           id="feed-keyword"
           label="Anahtar kelimeler"
-          hint="Haberlerde bu ifadeler (tam sözcük olarak) geçince “Anahtar kelimelerim” süzgecinde görünür."
+          hint="Sürüm Akışı'nda bu ifadeleri (tam sözcük olarak) içeren kartlar etiketle işaretlenir."
           placeholder="ör. nvidia driver"
           noun="anahtar kelimesini"
           terms={settings.keywords}
@@ -155,7 +155,7 @@ function PreferencesPanel() {
         <TermEditor
           id="feed-blocked"
           label="Gizlenecek başlıklar"
-          hint="Başlığında bu ifade (tam sözcük olarak) geçen haberler listeden, okunmamış sayısından ve rozetten çıkar. Kuralı silince haberler geri gelir."
+          hint="Başlığında bu ifade (tam sözcük olarak) geçen kayıtlar Sürüm Akışı'ndan ve indeksleyici sonuçlarından sessizce çıkar. Kuralı silince geri gelirler."
           placeholder="ör. haftalık fırsatlar"
           noun="gizleme kuralını"
           terms={settings.blocked}

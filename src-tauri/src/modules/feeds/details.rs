@@ -11,12 +11,55 @@ use super::model::MetaPair;
 pub const MAX_PAIRS: usize = 10;
 const MAX_KEY_CHARS: usize = 24;
 const MAX_VALUE_CHARS: usize = 120;
+/// A detail chip stays short: a known label's value is cut here, an unknown
+/// label's longer value is not a chip at all.
+const MAX_CHIP_CHARS: usize = 60;
 /// Unknown labels are only trusted inside a block that also has this many known ones.
 const KNOWN_LABELS_NEEDED: usize = 2;
 
 static DETAIL: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(&format!(r"^(\p{{L}}[\p{{L}} /&\-]{{1,{}}}?)\s*:\s*(\S.{{0,{}}})$", MAX_KEY_CHARS - 1, MAX_VALUE_CHARS - 1)).ok()
 });
+
+/// Labels that only describe where a file can be downloaded from: never a chip.
+fn is_hosting_label(label: &str) -> bool {
+    let key = label.trim().to_lowercase();
+    const HOSTING: &[&str] = &["filehoster", "file hoster", "filehosters", "file hosters", "hoster", "hosters", "hosting", "host"];
+    HOSTING.contains(&key.as_str()) || key.contains("mirror") || key.contains("direct link") || key.starts_with("click to")
+}
+
+static FILE_DUMP: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)\.part\d+\b|\.(?:rar|7z|zip|iso)(?:\s|$|[,;)\]])").ok());
+
+/// A line that starts the raw download-link noise of a release post: mirror
+/// headings, "click to show direct links", file hoster lists, archive part names.
+fn is_download_noise(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    ["download mirror", "direct link", "click to show", "filehoster", "file hoster", "mirrors"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || FILE_DUMP.as_ref().is_some_and(|re| re.is_match(line))
+}
+
+/// The prose up to where download-link noise begins (everything from that
+/// line on is dropped); empty when there is no meaningful text before it.
+pub fn without_download_noise(lines: &[String]) -> Vec<String> {
+    lines.iter().take_while(|l| !is_download_noise(l)).cloned().collect()
+}
+
+fn short_value(value: &str, known: bool) -> Option<String> {
+    if value.chars().count() <= MAX_CHIP_CHARS {
+        return Some(value.to_owned());
+    }
+    known.then(|| {
+        let mut cut: String = value.chars().take(MAX_CHIP_CHARS).collect();
+        if let Some(space) = cut.rfind(' ') {
+            cut.truncate(space);
+        }
+        let trimmed = cut.trim_end_matches([',', ';', ' ']);
+        format!("{trimmed}…")
+    })
+}
 
 /// The label every known spelling is shown under (Turkish UI).
 fn canonical(label: &str) -> Option<&'static str> {
@@ -52,11 +95,16 @@ pub fn meta_of(lines: &[String]) -> (Vec<MetaPair>, Vec<String>) {
         value: String,
     }
     let mut found = Vec::new();
+    let mut dropped = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         // List bullets and similar markers in front of a label do not count.
         let text = line.trim().trim_start_matches(|c: char| !c.is_alphanumeric());
         let Some(caps) = shape.captures(text) else { continue };
         let label = caps[1].trim();
+        if is_hosting_label(label) {
+            dropped.push(index);
+            continue;
+        }
         let value = caps[2].split_whitespace().collect::<Vec<_>>().join(" ");
         let lower = value.to_ascii_lowercase();
         if value.is_empty() || value.contains("://") || value.starts_with("//") || lower.contains("magnet:") || lower.contains(".torrent") {
@@ -71,14 +119,17 @@ pub fn meta_of(lines: &[String]) -> (Vec<MetaPair>, Vec<String>) {
     let block = found.iter().filter(|c| c.known).count() >= KNOWN_LABELS_NEEDED;
     let mut pairs: Vec<MetaPair> = Vec::new();
     let mut used = Vec::new();
-    for c in found {
+    // Known, short labels first: they are what the cards are meant to show.
+    let (known, unknown): (Vec<_>, Vec<_>) = found.into_iter().partition(|c| c.known);
+    for c in known.into_iter().chain(unknown) {
         if !(c.known || block) || pairs.len() >= MAX_PAIRS || pairs.iter().any(|p| p.key == c.key) {
             continue;
         }
+        let Some(value) = short_value(&c.value, c.known) else { continue };
         used.push(c.index);
-        pairs.push(MetaPair { key: c.key, value: c.value });
+        pairs.push(MetaPair { key: c.key, value });
     }
-    let rest = lines.iter().enumerate().filter(|(i, _)| !used.contains(i)).map(|(_, l)| l.clone()).collect();
+    let rest = lines.iter().enumerate().filter(|(i, _)| !used.contains(i) && !dropped.contains(i)).map(|(_, l)| l.clone()).collect();
     (pairs, rest)
 }
 
@@ -127,6 +178,36 @@ mod tests {
         assert_eq!(pairs.len(), 1);
         let many: String = (0..30).map(|n| format!("Version: {n}\nLabel{}: v\n", "x".repeat(n % 5))).collect();
         assert!(meta_of(&lines(&many)).0.len() <= MAX_PAIRS);
+    }
+
+    #[test]
+    fn hosting_and_mirror_lines_never_become_chips() {
+        let (pairs, _) = meta_of(&lines(
+            "Genres: Action\nSize: 3 GB\nFilehoster: Rapidgator, Nitroflare\nDirect Links: Click to show\nDownload Mirrors: 3\nMirrors: a, b",
+        ));
+        let keys: Vec<&str> = pairs.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["Tür", "Boyut"]);
+    }
+
+    #[test]
+    fn chips_are_short_and_known_labels_come_first() {
+        let long_known = format!("Genres: {}", ["Action", "Adventure", "Indie", "RPG", "Simulation", "Strategy", "Racing", "Sports"].join(", "));
+        let long_unknown = format!("Platform: {}", "x".repeat(70));
+        let (pairs, _) = meta_of(&lines(&format!("Engine: Unity\n{long_unknown}\n{long_known}\nSize: 2 GB")));
+        let keys: Vec<&str> = pairs.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["Tür", "Boyut", "Engine"], "known first; the over-long unknown value is no chip");
+        let genre = &pairs[0].value;
+        assert!(genre.chars().count() <= MAX_CHIP_CHARS + 1 && genre.ends_with('…') && !genre.contains(",…"), "{genre}");
+    }
+
+    #[test]
+    fn a_summary_stops_where_the_download_link_dump_begins() {
+        let prose = lines("A tense roguelike about escaping.\nDownload Mirrors (Direct Links)\nClick to show direct links\nGame.part1.rar");
+        assert_eq!(without_download_noise(&prose), ["A tense roguelike about escaping."]);
+        let only_noise = lines("Filehoster: Rapidgator\nGame.part1.rar\nGame.part2.rar");
+        assert!(without_download_noise(&only_noise).is_empty());
+        let clean = lines("First paragraph.\nSecond paragraph about the .NET runtime.");
+        assert_eq!(without_download_noise(&clean).len(), 2);
     }
 
     #[test]

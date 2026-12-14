@@ -353,6 +353,35 @@ mod tests {
     }
 
     #[test]
+    fn a_redirect_into_this_machine_or_the_local_network_is_refused() -> AppResult<()> {
+        for refused in [
+            "http://169.254.169.254/latest/meta-data/",
+            "https://169.254.169.254/latest/meta-data/",
+            "http://127.0.0.1:9696/1/download?id=2",
+            "https://127.0.0.1:8080/x",
+            "https://192.168.1.10/x.torrent",
+            "https://10.0.0.5/x.torrent",
+            "https://[::1]/x.torrent",
+            "https://[fd00::1]/x.torrent",
+            "https://localhost/x.torrent",
+            "https://user:pw@files.example.org/x.torrent",
+            "ftp://files.example.org/x.torrent",
+        ] {
+            assert!(after_redirect(refused).is_err(), "{refused}");
+        }
+        // Same for a download link in a search result that is not on the indexer's origin.
+        let indexer = origin("http://192.168.1.2:9696/1/api")?;
+        for refused in ["http://192.168.1.2:9697/x", "https://192.168.1.2:9696/x", "http://169.254.169.254/x", "http://192.168.1.3:9696/x"] {
+            assert!(route(&indexer, None, Some(refused)).is_err(), "{refused}");
+        }
+        // The error never repeats the address (it may carry a key).
+        let message = after_redirect("http://127.0.0.1/?apikey=SECRETKEY").err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!message.is_empty());
+        assert!(!message.contains("SECRETKEY") && !message.contains("127.0.0.1"));
+        Ok(())
+    }
+
+    #[test]
     fn hidden_titles_from_the_news_page_hide_whole_words_only() {
         let list = Blocklist::new(&["cam rip".into(), "x".into(), "Repack".into()]);
         assert!(list.hides("Some Movie 2026 CAM-Rip 720p"));

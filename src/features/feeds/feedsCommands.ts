@@ -10,7 +10,7 @@ registerCommandProvider("feeds", () => {
     {
       id: "feeds:refresh",
       title: "Akışları yenile",
-      group: "Haberler",
+      group: "Sürüm Akışı",
       icon: RefreshCw,
       keywords: ["haber", "rss", "feed", "yenile"],
       perform: refreshFeeds,

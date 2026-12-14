@@ -1,7 +1,7 @@
 /**
  * News feeds state shared by the shell: the sources (with unread counts) and
  * the live subscription to `vanta://feeds-changed`. The item list itself lives
- * in the Haberler page. Read with selectors.
+ * in the Sürüm Akışı page. Read with selectors.
  */
 import { create } from "zustand";
 import { errorMessage, events, type Feed, ipc } from "@/lib/tauri";
@@ -32,11 +32,6 @@ export const useFeeds = create<FeedsState>()((set) => ({
     }
   },
 }));
-
-/** Unread items over all sources. */
-export function totalUnread(feeds: readonly Feed[] | null): number {
-  return feeds?.reduce((sum, f) => sum + f.unreadCount, 0) ?? 0;
-}
 
 let initialized = false;
 let timer: number | undefined;

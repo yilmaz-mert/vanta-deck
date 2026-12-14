@@ -73,7 +73,7 @@ fn item(entry: &feed_rs::model::Entry) -> Option<ParsedItem> {
     let lines: Vec<String> = markup::clean_body(body).iter().map(|l| magnet::strip(l)).collect();
     let (mut meta, prose) = details::meta_of(&lines);
     add_tags(&mut meta, entry);
-    let summary = cap(&prose.join(" "), SUMMARY_CHARS);
+    let summary = cap(&details::without_download_noise(&prose).join(" "), SUMMARY_CHARS);
     let title = entry.title.as_ref().map(|t| one_line(&t.content, TITLE_CHARS)).unwrap_or_default();
     let title = if title.is_empty() { summary.chars().take(80).collect() } else { title };
     if title.is_empty() {
@@ -346,6 +346,21 @@ mod tests {
         let feed = parse(rss_with(html, "").as_bytes())?;
         let keys: Vec<&str> = feed.items[0].meta.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["Tür", "Boyut", "Sürüm"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_post_keeps_clean_chips_and_loses_the_mirror_dump() -> AppResult<()> {
+        let html = "<p>Genres: Action, RPG</p><p>Original Size: 4.2 GB</p><p>Filehoster: Rapidgator, Nitroflare</p>\
+            <p>An atmospheric dungeon crawler.</p><p>Download Mirrors (Direct Links)</p>\
+            <p>Click to show direct links</p><p>Game.part1.rar</p><p>Game.part2.rar</p>";
+        let item = &parse(rss_with(html, "").as_bytes())?.items[0];
+        assert_eq!(item.summary, "An atmospheric dungeon crawler.");
+        let keys: Vec<&str> = item.meta.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["Tür", "Boyut"]);
+        let junk = "<p>Filehoster: Rapidgator</p><p>Download Mirrors (Direct Links)</p><p>Game.part1.rar</p>";
+        let bare = &parse(rss_with(junk, "").as_bytes())?.items[0];
+        assert!(bare.summary.is_empty() && bare.meta.is_empty(), "{:?} {:?}", bare.summary, bare.meta);
         Ok(())
     }
 

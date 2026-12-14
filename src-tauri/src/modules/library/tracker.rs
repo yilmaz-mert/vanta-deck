@@ -32,8 +32,11 @@ use super::model::GameStatus;
 
 /// Poll interval for the process snapshot.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-/// For this long after launch, absence is judged with [`STARTUP_GRACE_SECS`].
-const STARTUP_WINDOW_SECS: i64 = 60;
+/// Until the game has been *seen alive* for this long, absence is judged with
+/// [`STARTUP_GRACE_SECS`]. Short on purpose: once a game has really run for a
+/// few polls, closing it must end the session in [`EXIT_GRACE_SECS`], not in
+/// the launcher-handoff time.
+const STARTUP_WINDOW_SECS: i64 = 10;
 /// Absence tolerated while a launcher may still be handing off.
 const STARTUP_GRACE_SECS: i64 = 45;
 /// Absence tolerated once the game has settled (restarts, splash → game).
@@ -576,6 +579,27 @@ mod tests {
         assert_eq!(clock.observe(true, 600), Verdict::Running);
         assert_eq!(clock.observe(false, 606), Verdict::Running);
         assert_eq!(clock.observe(false, 608), Verdict::Ended { ended_at: 600, duration_secs: 600 });
+    }
+
+    #[test]
+    fn a_game_seen_running_ends_quickly_when_closed_even_within_its_first_minute() {
+        // Steam-started: appears at 100, played 30 s, closed at 130.
+        let mut clock = SessionClock::awaiting(60);
+        assert_eq!(clock.observe(true, 100), Verdict::Running);
+        assert_eq!(clock.observe(true, 130), Verdict::Running);
+        assert_eq!(clock.observe(false, 132), Verdict::Running);
+        assert_eq!(clock.observe(false, 136), Verdict::Running);
+        assert_eq!(clock.observe(false, 138), Verdict::Ended { ended_at: 130, duration_secs: 30 });
+    }
+
+    #[test]
+    fn a_game_seen_for_only_a_moment_still_gets_the_handoff_grace() {
+        let mut clock = SessionClock::awaiting(60);
+        assert_eq!(clock.observe(true, 100), Verdict::Running);
+        assert_eq!(clock.observe(true, 104), Verdict::Running);
+        // splash → real process takes a while: no false early end
+        assert_eq!(clock.observe(false, 120), Verdict::Running);
+        assert_eq!(clock.observe(true, 140), Verdict::Running);
     }
 
     #[test]

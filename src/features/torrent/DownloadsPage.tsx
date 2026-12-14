@@ -40,7 +40,7 @@ export function DownloadsPage() {
           className="mt-5"
           icon={Download}
           title="Henüz indirme yok"
-          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Haberler'de indirilebilir bir haberin Torrent'e gönder düğmesine bas."
+          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Sürüm Akışı'nda bir sürümün Torrent'e gönder düğmesine bas."
         />
       ) : (
         <ul className="mt-5 flex flex-col gap-3" aria-label="İndirmeler">

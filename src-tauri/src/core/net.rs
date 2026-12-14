@@ -421,4 +421,22 @@ mod tests {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn fetching_outside_the_configured_origin_is_refused_before_any_request() -> AppResult<()> {
+        let origin = Origin::of(&Url::parse("http://127.0.0.1:9696/1/api").map_err(|e| AppError::InvalidInput(e.to_string()))?)?;
+        let client = origin_client(&origin, "test", Duration::from_secs(1))?;
+        for other in [
+            "http://127.0.0.1:9697/x?apikey=SECRETKEY",
+            "http://169.254.169.254/latest/meta-data/?apikey=SECRETKEY",
+            "http://192.168.1.2:9696/x?apikey=SECRETKEY",
+            "https://127.0.0.1:9696/x?apikey=SECRETKEY",
+        ] {
+            let url = Url::parse(other).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+            let err = fetch_origin(&client, &origin, url, 1024).await.err().map(|e| e.to_string());
+            let err = err.ok_or_else(|| AppError::InvalidInput(format!("{other} was not refused")))?;
+            assert!(!err.contains("SECRETKEY") && !err.contains("169.254"), "{err}");
+        }
+        Ok(())
+    }
 }

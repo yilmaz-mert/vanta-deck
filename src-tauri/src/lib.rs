@@ -12,7 +12,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
-use crate::core::{app_info, appearance, shell, tray};
+use crate::core::{app_info, appearance, secrets, shell, tray};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::feeds::{self, commands as feeds_cmd};
 use crate::modules::indexer::{self, commands as indexer_cmd};
@@ -34,6 +34,7 @@ pub fn run() {
         .setup({
             let bus = bus.clone();
             move |app| {
+                secrets::init(&app.config().identifier);
                 event_bus::spawn_event_logger(&bus);
                 let data_dir = app.path().app_data_dir()?;
                 std::fs::create_dir_all(&data_dir)?;
