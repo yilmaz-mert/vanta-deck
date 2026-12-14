@@ -55,9 +55,14 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     phase: 2,
-    status: "Planlı",
+    status: "Aktif",
     items: [
-      { id: "maintenance", label: "Bakım & Otomasyon", icon: Wrench, keywords: ["bağımlılık", "otomasyon", "temizlik"] },
+      {
+        id: "maintenance",
+        label: "Bakım & Otomasyon",
+        icon: Wrench,
+        keywords: ["depolama", "disk", "bağımlılık", "önbellek", "temizlik", "otomasyon", "güç planı", "oyun modu"],
+      },
     ],
   },
   {
@@ -76,10 +81,10 @@ export const SETTINGS_ITEM: NavItem = {
 
 export const ALL_NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((g) => g.items), SETTINGS_ITEM];
 
-export type PlannedPageId = "maintenance" | "network-fan";
+export type PlannedPageId = "network-fan";
 
 export function isPlannedPage(id: PageId): id is PlannedPageId {
-  return id === "maintenance" || id === "network-fan";
+  return id === "network-fan";
 }
 
 export interface PlannedModule {
@@ -91,20 +96,6 @@ export interface PlannedModule {
 }
 
 export const PLANNED_MODULES: Record<PlannedPageId, PlannedModule> = {
-  maintenance: {
-    title: "Bakım & Otomasyon",
-    phase: 2,
-    summary: "Sistemin çalışma zamanlarını güncel tutar, tekrar eden işleri kurallara bağlar.",
-    capabilities: [
-      "Visual C++, .NET ve DirectX çalışma zamanlarının eksik ya da eski olanlarını bulur.",
-      "Geçici dosya ve önbellek temizliği için güvenli öneriler sunar.",
-      "Olay ve eylem kuralları kurar: örneğin bir oyun kapandığında kayıtlarını yedekler.",
-    ],
-    architecture: [
-      "Otomasyon motoru EventBus'taki olaylara abone olur, diğer modüllere doğrudan bağlanmaz.",
-      "Yönetici yetkisi gereken adımlar Faz 3'teki Windows servisine devredilir.",
-    ],
-  },
   "network-fan": {
     title: "Ağ (DPI/DNS) & Fan",
     phase: 3,

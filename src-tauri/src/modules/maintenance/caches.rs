@@ -1,0 +1,319 @@
+//! The safe cache cleaner. Only fixed, rebuildable cache folders — shader
+//! caches the GPU driver regenerates, the user's own `%TEMP%` (files older
+//! than a day) and Vanta Deck's own restore backups older than 7 days — are
+//! ever touched. The webview sends target ids; every path is built here.
+//!
+//! Guarantees:
+//! - a target folder must lie strictly inside its known base folder
+//!   (`%LOCALAPPDATA%`, `LocalLow`, the app's data folder) — never a drive
+//!   root, never the base itself;
+//! - links, junctions and other reparse points are neither followed nor
+//!   removed, so the walk never leaves the target;
+//! - only files are deleted, one by one; a file in use, read-only or
+//!   refusing access is skipped and counted, never fatal; empty folders left
+//!   behind go, the target folder itself stays;
+//! - game saves and system folders are not among the targets at all.
+
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+use super::walk_files::{self, Visit};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheId {
+    DirectXShader,
+    NvidiaDx,
+    NvidiaGl,
+    AmdDx,
+    UserTemp,
+    RestoreBackups,
+}
+
+pub const ALL: [CacheId; 6] =
+    [CacheId::DirectXShader, CacheId::NvidiaDx, CacheId::NvidiaGl, CacheId::AmdDx, CacheId::UserTemp, CacheId::RestoreBackups];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheTarget {
+    pub id: CacheId,
+    pub label: String,
+    pub description: String,
+    /// The first existing folder (for display); `None` = nothing here on this PC.
+    pub path: Option<String>,
+    /// What a clean would remove now.
+    pub bytes: u64,
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cleaned {
+    pub freed_bytes: u64,
+    pub removed_files: u64,
+    /// In use, read-only or refusing access: left as they are.
+    pub skipped_files: u64,
+}
+
+impl Cleaned {
+    fn add(&mut self, other: Cleaned) {
+        self.freed_bytes += other.freed_bytes;
+        self.removed_files += other.removed_files;
+        self.skipped_files += other.skipped_files;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetCleaned {
+    pub id: CacheId,
+    #[serde(flatten)]
+    pub cleaned: Cleaned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanReport {
+    pub total: Cleaned,
+    pub targets: Vec<TargetCleaned>,
+}
+
+/// The current user's known folders the targets are built from.
+#[derive(Debug, Clone)]
+pub struct Roots {
+    /// `%LOCALAPPDATA%`
+    pub local: PathBuf,
+    /// `%USERPROFILE%\AppData\LocalLow`
+    pub local_low: PathBuf,
+    /// `%TEMP%`
+    pub temp: PathBuf,
+    /// The app's own data folder (`$APPDATA`).
+    pub data_dir: PathBuf,
+}
+
+impl Roots {
+    pub fn of_this_user(data_dir: &Path) -> Option<Self> {
+        let local = dirs::data_local_dir()?;
+        let local_low = local.parent()?.join("LocalLow");
+        Some(Self { local, local_low, temp: std::env::temp_dir(), data_dir: data_dir.to_path_buf() })
+    }
+}
+
+/// One folder of a target and the base it must stay inside.
+struct Folder {
+    path: PathBuf,
+    within: PathBuf,
+}
+
+struct Target {
+    id: CacheId,
+    label: &'static str,
+    description: &'static str,
+    folders: Vec<Folder>,
+    /// Only files at least this old are removed.
+    min_age: Duration,
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn target(id: CacheId, roots: &Roots) -> Target {
+    let local = |parts: &[&str]| Folder { path: parts.iter().fold(roots.local.clone(), |p, s| p.join(s)), within: roots.local.clone() };
+    let low = |parts: &[&str]| Folder { path: parts.iter().fold(roots.local_low.clone(), |p, s| p.join(s)), within: roots.local_low.clone() };
+    let (label, description, folders, min_age) = match id {
+        CacheId::DirectXShader => ("DirectX gölgelendirici önbelleği", "Windows'un derlenmiş gölgelendiricileri; oyunlar ilk açılışta yeniden oluşturur.", vec![local(&["D3DSCache"])], Duration::ZERO),
+        CacheId::NvidiaDx => ("NVIDIA DXCache", "NVIDIA sürücüsünün DirectX gölgelendirici önbelleği.", vec![local(&["NVIDIA", "DXCache"]), low(&["NVIDIA", "PerDriverVersion", "DXCache"])], Duration::ZERO),
+        CacheId::NvidiaGl => ("NVIDIA GLCache", "NVIDIA sürücüsünün OpenGL/Vulkan gölgelendirici önbelleği.", vec![local(&["NVIDIA", "GLCache"]), low(&["NVIDIA", "PerDriverVersion", "GLCache"])], Duration::ZERO),
+        CacheId::AmdDx => ("AMD DxCache", "AMD sürücüsünün DirectX gölgelendirici önbelleği.", vec![local(&["AMD", "DxCache"]), local(&["AMD", "DxcCache"])], Duration::ZERO),
+        CacheId::UserTemp => ("Kullanıcı %TEMP% klasörü", "Bir günden eski geçici dosyalar; kullanımda olanlar atlanır.", vec![Folder { path: roots.temp.clone(), within: roots.local.clone() }], DAY),
+        CacheId::RestoreBackups => ("Eski geri yükleme yedekleri", "Vanta Deck'in geri yüklemeden önce aldığı, 7 günden eski yerel kopyalar.", vec![Folder { path: roots.data_dir.join("restore-backups"), within: roots.data_dir.clone() }], DAY * 7),
+    };
+    Target { id, label, description, folders, min_age }
+}
+
+/// `folder` lies strictly inside `within`, both absolute, no `..`, and is
+/// not a drive root or other top-level folder.
+pub fn safe_root(folder: &Path, within: &Path) -> bool {
+    let plain = |p: &Path| p.is_absolute() && !p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir));
+    let depth = folder.components().filter(|c| matches!(c, Component::Normal(_))).count();
+    plain(folder) && plain(within) && depth >= 3 && folder != within && starts_with_ignoring_case(folder, within)
+}
+
+fn starts_with_ignoring_case(path: &Path, base: &Path) -> bool {
+    let lower = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    let (path, base) = (lower(path), lower(base));
+    path.len() > base.len() && path[..base.len()] == base[..]
+}
+
+fn old_enough(modified: Option<SystemTime>, min_age: Duration, now: SystemTime) -> bool {
+    min_age.is_zero() || modified.is_some_and(|m| now.duration_since(m).is_ok_and(|age| age >= min_age))
+}
+
+/// What cleaning `root` would remove (files old enough). Read-only.
+pub fn measure(root: &Path, min_age: Duration, now: SystemTime) -> Cleaned {
+    let mut found = Cleaned::default();
+    walk_files::visit(root, &mut |visit| {
+        if let Visit::File { modified, len, .. } = visit
+            && old_enough(modified, min_age, now)
+        {
+            found.freed_bytes += len;
+            found.removed_files += 1;
+        }
+    });
+    found
+}
+
+/// Removes the files of `root` that are old enough, then the folders left
+/// empty (not `root`). Never follows or removes links.
+pub fn clean_folder(root: &Path, min_age: Duration, now: SystemTime) -> Cleaned {
+    let mut cleaned = Cleaned::default();
+    let mut folders = Vec::new();
+    walk_files::visit(root, &mut |visit| match visit {
+        Visit::File { path, modified, len } => {
+            if !old_enough(modified, min_age, now) || !starts_with_ignoring_case(path, root) {
+                return;
+            }
+            match std::fs::remove_file(path) {
+                Ok(()) => {
+                    cleaned.freed_bytes += len;
+                    cleaned.removed_files += 1;
+                }
+                Err(_) => cleaned.skipped_files += 1,
+            }
+        }
+        Visit::Folder { path } => folders.push(path.to_path_buf()),
+        Visit::Unreadable => cleaned.skipped_files += 1,
+    });
+    // Deepest first; `remove_dir` refuses a folder that still holds anything.
+    folders.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for folder in folders.iter().filter(|f| f.as_path() != root && starts_with_ignoring_case(f, root)) {
+        let _ = std::fs::remove_dir(folder);
+    }
+    cleaned
+}
+
+/// Every target with what a clean would free now. Blocking.
+pub fn scan(roots: &Roots) -> Vec<CacheTarget> {
+    let now = SystemTime::now();
+    ALL.iter()
+        .map(|id| {
+            let t = target(*id, roots);
+            let usable: Vec<&Folder> = t.folders.iter().filter(|f| safe_root(&f.path, &f.within) && f.path.is_dir()).collect();
+            let mut found = Cleaned::default();
+            for folder in &usable {
+                found.add(measure(&folder.path, t.min_age, now));
+            }
+            CacheTarget {
+                id: t.id,
+                label: t.label.into(),
+                description: t.description.into(),
+                path: usable.first().map(|f| f.path.to_string_lossy().into_owned()),
+                bytes: found.freed_bytes,
+                files: found.removed_files,
+            }
+        })
+        .collect()
+}
+
+/// Cleans the chosen targets. Blocking.
+pub fn clean(roots: &Roots, ids: &[CacheId]) -> CleanReport {
+    let now = SystemTime::now();
+    let mut report = CleanReport { total: Cleaned::default(), targets: Vec::new() };
+    for id in ALL.iter().filter(|id| ids.contains(id)) {
+        let t = target(*id, roots);
+        let mut done = Cleaned::default();
+        for folder in t.folders.iter().filter(|f| safe_root(&f.path, &f.within) && f.path.is_dir()) {
+            done.add(clean_folder(&folder.path, t.min_age, now));
+        }
+        report.total.add(done);
+        report.targets.push(TargetCleaned { id: *id, cleaned: done });
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::error::AppResult;
+    use crate::core::test_support::{junction, scratch};
+
+    fn age(path: &Path, days: u64) -> AppResult<()> {
+        std::fs::File::options().write(true).open(path)?.set_modified(SystemTime::now() - DAY * u32::try_from(days).unwrap_or(0))?;
+        Ok(())
+    }
+
+    #[test]
+    fn targets_must_stay_inside_their_base_folder() {
+        let local = Path::new(r"C:\Users\Ana\AppData\Local");
+        assert!(safe_root(&local.join("D3DSCache"), local));
+        assert!(safe_root(Path::new(r"c:\users\ana\appdata\local\Temp"), local), "case does not matter");
+        assert!(!safe_root(local, local), "never the base itself");
+        assert!(!safe_root(Path::new(r"C:\Temp"), local), "a TEMP outside the profile is refused");
+        assert!(!safe_root(Path::new(r"C:\"), Path::new(r"C:\")), "never a drive root");
+        assert!(!safe_root(Path::new(r"C:\Users\Ana\AppData\Local\..\..\Documents"), local), "no climbing out");
+        assert!(!safe_root(Path::new(r"C:\Users\Ana\AppData\LocalX\a"), local), "a sibling with the same prefix is not inside");
+        assert!(!safe_root(Path::new(r"Local\D3DSCache"), Path::new("Local")), "relative paths are refused");
+    }
+
+    #[test]
+    fn cleaning_removes_old_files_skips_locked_ones_and_never_leaves_the_folder() -> AppResult<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = scratch("clean")?;
+        let outside = scratch("clean-outside")?;
+        std::fs::write(outside.join("save.dat"), b"precious")?;
+        std::fs::create_dir_all(root.join("a").join("b"))?;
+        std::fs::write(root.join("old.tmp"), vec![0u8; 100])?;
+        std::fs::write(root.join("a").join("b").join("old2.tmp"), vec![0u8; 50])?;
+        std::fs::write(root.join("new.tmp"), vec![0u8; 7])?;
+        std::fs::write(root.join("locked.tmp"), vec![0u8; 9])?;
+        for name in ["old.tmp", "locked.tmp"] {
+            age(&root.join(name), 3)?;
+        }
+        age(&root.join("a").join("b").join("old2.tmp"), 3)?;
+        junction(&root.join("link"), &outside)?;
+
+        let now = SystemTime::now();
+        let preview = measure(&root, DAY, now);
+        assert_eq!((preview.freed_bytes, preview.removed_files), (159, 3), "only files a day old; nothing behind the link");
+
+        // Held open without sharing: deleting it fails, as with a file in use.
+        let lock = std::fs::File::options().read(true).share_mode(0).open(root.join("locked.tmp"))?;
+        let cleaned = clean_folder(&root, DAY, now);
+        drop(lock);
+        assert_eq!(cleaned, Cleaned { freed_bytes: 150, removed_files: 2, skipped_files: 1 });
+        assert!(root.join("new.tmp").is_file(), "too new to remove");
+        assert!(root.join("locked.tmp").is_file(), "in use: left alone");
+        assert!(!root.join("a").exists(), "folders left empty go");
+        assert!(root.is_dir(), "the target folder itself stays");
+        assert!(root.join("link").exists() && outside.join("save.dat").is_file(), "the link and what it points to are untouched");
+
+        std::fs::remove_dir(root.join("link"))?;
+        std::fs::remove_dir_all(&root)?;
+        std::fs::remove_dir_all(&outside)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_old_restore_backups_are_offered_and_cleaned() -> AppResult<()> {
+        let base = scratch("clean-roots")?;
+        let roots = Roots { local: base.join("Local"), local_low: base.join("LocalLow"), temp: base.join("Local").join("Temp"), data_dir: base.join("data") };
+        let backups = roots.data_dir.join("restore-backups").join("Hades [abc]");
+        std::fs::create_dir_all(&backups)?;
+        std::fs::write(backups.join("old.tar.zst"), vec![0u8; 40])?;
+        std::fs::write(backups.join("recent.tar.zst"), vec![0u8; 5])?;
+        age(&backups.join("old.tar.zst"), 8)?;
+        age(&backups.join("recent.tar.zst"), 2)?;
+
+        let found = scan(&roots);
+        let restore = found.iter().find(|t| t.id == CacheId::RestoreBackups).map(|t| (t.bytes, t.files));
+        assert_eq!(restore, Some((40, 1)));
+        assert!(found.iter().filter(|t| t.id != CacheId::RestoreBackups).all(|t| t.path.is_none()), "nothing else exists here");
+
+        let report = clean(&roots, &[CacheId::RestoreBackups, CacheId::DirectXShader]);
+        assert_eq!((report.total.freed_bytes, report.total.removed_files), (40, 1));
+        assert!(backups.join("recent.tar.zst").is_file());
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+}

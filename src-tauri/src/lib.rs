@@ -13,9 +13,12 @@ use tracing_subscriber::EnvFilter;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, appearance, secrets, shell, tray};
+use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::feeds::{self, commands as feeds_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
+use crate::modules::maintenance::{self, commands as maint_cmd};
+use crate::modules::storage::{self, commands as storage_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
@@ -41,6 +44,9 @@ pub fn run() {
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 feeds::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                storage::init(app.handle(), db.clone(), &data_dir);
+                maintenance::init(app.handle(), &data_dir);
+                automation::init(app.handle(), db.clone(), bus.clone());
                 cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
@@ -135,13 +141,31 @@ pub fn run() {
             torrent_cmd::torrent_open_folder,
             torrent_cmd::torrent_settings,
             torrent_cmd::set_torrent_settings,
+            storage_cmd::storage_drives,
+            storage_cmd::storage_games,
+            storage_cmd::storage_scan_folder,
+            storage_cmd::storage_cancel_scan,
+            storage_cmd::storage_open_folder,
+            maint_cmd::maintenance_runtimes,
+            maint_cmd::maintenance_open_runtime_download,
+            maint_cmd::maintenance_scan_caches,
+            maint_cmd::maintenance_clean_caches,
+            auto_cmd::automation_rules,
+            auto_cmd::automation_add_rule,
+            auto_cmd::automation_add_template,
+            auto_cmd::automation_set_rule_enabled,
+            auto_cmd::automation_remove_rule,
+            auto_cmd::automation_logs,
         ])
         .build(tauri::generate_context!());
 
     match result {
         Ok(app) => app.run(|app, event| {
             if let RunEvent::Exit = event {
-                // Writes the downloads' resume data; bounded to 5 s.
+                // A power plan a running game switched goes back first.
+                automation::shutdown(app);
+                storage::shutdown(app);
+                // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
                 tauri::async_runtime::block_on(torrent::shutdown(app));
                 feeds::shutdown(app);
             }

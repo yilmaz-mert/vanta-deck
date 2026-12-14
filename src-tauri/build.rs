@@ -85,6 +85,24 @@ const COMMANDS: &[&str] = &[
     "torrent_open_folder",
     "torrent_settings",
     "set_torrent_settings",
+    // storage (Step 4)
+    "storage_drives",
+    "storage_games",
+    "storage_scan_folder",
+    "storage_cancel_scan",
+    "storage_open_folder",
+    // maintenance (Step 4)
+    "maintenance_runtimes",
+    "maintenance_open_runtime_download",
+    "maintenance_scan_caches",
+    "maintenance_clean_caches",
+    // automation (Step 4)
+    "automation_rules",
+    "automation_add_rule",
+    "automation_add_template",
+    "automation_set_rule_enabled",
+    "automation_remove_rule",
+    "automation_logs",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::OnceCell;
 use tokio::sync::broadcast::error::RecvError;
 
+use super::automation::AutoHold;
 use super::inspect::{Inspections, Ready};
 use super::model::{
     InspectSource, InspectState, InspectUpdate, PREVIEW_FILES, Preview, PreviewFile, TorrentRow, TorrentSettings,
@@ -34,7 +35,7 @@ use super::repo;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus};
+use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
 use crate::core::magnet;
 use crate::core::net::{self, Validators};
 
@@ -47,6 +48,9 @@ pub const PROGRESS_EVENT: &str = "vanta://torrent-progress";
 pub const SESSION_DIR: &str = "torrent-session";
 /// The session writes this once it has something to remember.
 const SESSION_FILE: &str = "session.json";
+/// Downloads automation paused (ids), kept until it resumes them: librqbit
+/// saves the paused flag, so after a crash they would stay paused for good.
+const HOLD_FILE: &str = "automation-paused.json";
 /// Created inside the user's Downloads folder while no folder was chosen.
 const DEFAULT_SUBFOLDER: &str = "Vanta Deck";
 
@@ -87,6 +91,8 @@ struct Inner {
     /// Finished torrents already paused (or left seeding) this run: a torrent
     /// the user resumes afterwards is not paused again.
     settled: Mutex<HashSet<usize>>,
+    /// What the automation engine paused or limited, so only that is undone.
+    auto: Mutex<AutoHold>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -115,6 +121,7 @@ impl Torrents {
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
                 settled: Mutex::new(HashSet::new()),
+                auto: Mutex::new(AutoHold::default()),
             }),
         })
     }
@@ -144,6 +151,9 @@ impl Torrents {
                 let dir = self.inner.session_dir.clone();
                 tokio::fs::create_dir_all(&dir).await?;
                 let (down, up) = self.inner.db.run(|c| repo::limits(c)).await?;
+                // A game started before the first download: its temporary limit
+                // applies, never looser than the user's own.
+                let down = lock(&self.inner.auto).effective_limit(down);
                 let options = SessionOptions {
                     dht: Some(DhtSessionConfig {
                         bootstrap_addrs: None,
@@ -167,6 +177,7 @@ impl Torrents {
                     tracing::warn!("torrent session did not start");
                     AppError::Remote("Torrent istemcisi başlatılamadı".into())
                 })?;
+                self.resume_after_crash(&session).await;
                 self.spawn_progress_loop();
                 Ok::<_, AppError>(session)
             })
@@ -178,6 +189,9 @@ impl Torrents {
     /// closing the app never hangs on the network.
     pub async fn shutdown(&self) {
         let Some(session) = self.inner.session.get() else { return };
+        // Downloads automation paused for a game must not stay paused in the
+        // saved session: the next run would find them stopped for no reason.
+        self.automation(TorrentAutomationCommand::ResumeAll).await;
         match tokio::time::timeout(STOP_TIMEOUT, session.stop()).await {
             Ok(()) => tracing::info!("torrent session stopped"),
             Err(_) => tracing::warn!("torrent session did not stop in time"),
@@ -321,6 +335,7 @@ impl Torrents {
     }
 
     pub async fn pause(&self, id: usize) -> AppResult<()> {
+        self.let_go(Some(id)).await;
         let (session, handle) = self.handle(id)?;
         session.pause(&handle).await.map_err(fixed_error("İndirme duraklatılamadı"))?;
         self.publish_progress(&session);
@@ -328,6 +343,7 @@ impl Torrents {
     }
 
     pub async fn resume(&self, id: usize) -> AppResult<()> {
+        self.let_go(Some(id)).await;
         let (session, handle) = self.handle(id)?;
         session.unpause(&handle).await.map_err(fixed_error("İndirme sürdürülemedi"))?;
         self.publish_progress(&session);
@@ -342,6 +358,7 @@ impl Torrents {
         drop(handle);
         session.delete(TorrentIdOrHash::Id(id), delete_files).await.map_err(fixed_error("İndirme kaldırılamadı"))?;
         lock(&self.inner.settled).remove(&id);
+        self.let_go(Some(id)).await;
         if delete_files {
             let cleaned = blocking(move || match paths::remove_empty_dirs(&folder) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
@@ -368,8 +385,9 @@ impl Torrents {
         .await
     }
 
-    /// Pauses every download.
+    /// Pauses every download (the user's choice: automation lets go of them).
     pub async fn pause_all(&self) {
+        self.let_go(None).await;
         let Some(session) = self.inner.session.get() else { return };
         for handle in handles(session) {
             if let Err(err) = session.pause(&handle).await {
@@ -379,8 +397,10 @@ impl Torrents {
         self.publish_progress(session);
     }
 
-    /// Resumes every paused download that is not complete.
+    /// Resumes every paused download that is not complete (the user's choice:
+    /// automation lets go of them).
     pub async fn resume_all(&self) {
+        self.let_go(None).await;
         let Some(session) = self.inner.session.get() else { return };
         for handle in handles(session) {
             if handle.is_paused()
@@ -485,6 +505,7 @@ impl Torrents {
             })
             .await?;
         self.inner.seed_on_complete.store(seed, Ordering::Relaxed);
+        lock(&self.inner.auto).drop_temp_limit();
         // A running session takes the new limits at once; a session started
         // later reads them from the database.
         if let Some(session) = self.inner.session.get() {
@@ -536,12 +557,118 @@ impl Torrents {
             loop {
                 match rx.recv().await {
                     Ok(DomainEvent::DownloadRequested { source, title }) => torrents.requested(source, title),
+                    Ok(DomainEvent::TorrentAutomation { command }) => torrents.automation(command).await,
                     Ok(_) => {}
                     Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "torrent request listener lagged"),
                     Err(RecvError::Closed) => break,
                 }
             }
         });
+    }
+
+    /// Carries out an automation command; undoing touches only what an
+    /// earlier command did (`AutoHold`). Without a session there is nothing
+    /// to pause, and a limit waits for the session to start.
+    async fn automation(&self, command: TorrentAutomationCommand) {
+        let session = self.inner.session.get();
+        match command {
+            TorrentAutomationCommand::PauseAll | TorrentAutomationCommand::ResumeAll => {
+                let Some(session) = session else { return };
+                let all = handles(session);
+                let states: Vec<(usize, bool)> = all.iter().map(|h| (h.id(), h.is_paused())).collect();
+                let pausing = command == TorrentAutomationCommand::PauseAll;
+                let ids = {
+                    let mut hold = lock(&self.inner.auto);
+                    if pausing { hold.pause(&states) } else { hold.resume(&states) }
+                };
+                self.save_hold().await;
+                for handle in all.iter().filter(|h| ids.contains(&h.id())) {
+                    let done = if pausing { session.pause(handle).await } else { session.unpause(handle).await };
+                    if let Err(err) = done {
+                        tracing::debug!(error = %err, pausing, "automation could not change a download");
+                    }
+                }
+                tracing::info!(count = ids.len(), pausing, "automation changed downloads");
+                self.publish_progress(session);
+            }
+            TorrentAutomationCommand::SetTempDownloadLimit(Some(kbps)) => {
+                lock(&self.inner.auto).set_temp_limit(Some(kbps.min(MAX_LIMIT_KBPS)));
+                let Some(session) = session else { return };
+                match self.inner.db.run(|c| repo::limits(c)).await {
+                    Ok((down, _)) => {
+                        let limit = lock(&self.inner.auto).effective_limit(down);
+                        session.ratelimits.set_download_bps(limit_bps(limit));
+                    }
+                    Err(err) => tracing::warn!(error = %err, "could not read the saved download limit"),
+                }
+            }
+            TorrentAutomationCommand::SetTempDownloadLimit(None) => {
+                if !lock(&self.inner.auto).set_temp_limit(None) {
+                    return;
+                }
+                let Some(session) = session else { return };
+                match self.inner.db.run(|c| repo::limits(c)).await {
+                    Ok((down, _)) => session.ratelimits.set_download_bps(limit_bps(down)),
+                    Err(err) => tracing::warn!(error = %err, "could not restore the saved download limit"),
+                }
+            }
+        }
+    }
+
+    /// The user paused, resumed or removed a download (`None`: all of them)
+    /// by hand: automation lets go of it, and the saved hold follows.
+    async fn let_go(&self, id: Option<usize>) {
+        let changed = {
+            let mut hold = lock(&self.inner.auto);
+            match id {
+                Some(id) => hold.let_go(id),
+                None => hold.let_go_all(),
+            }
+        };
+        if changed {
+            self.save_hold().await;
+        }
+    }
+
+    /// Writes the held downloads next to the session; none = no file.
+    async fn save_hold(&self) {
+        let held = lock(&self.inner.auto).held();
+        let path = self.inner.session_dir.join(HOLD_FILE);
+        let saved = if held.is_empty() {
+            match tokio::fs::remove_file(&path).await {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+                _ => Ok(()),
+            }
+        } else {
+            match serde_json::to_vec(&held) {
+                Ok(bytes) => tokio::fs::write(&path, bytes).await,
+                Err(err) => Err(std::io::Error::other(err)),
+            }
+        };
+        if let Err(err) = saved {
+            tracing::warn!(error = %err, "could not save the downloads automation paused");
+        }
+    }
+
+    /// The last run ended (crashed) while automation held downloads paused:
+    /// resume those that are still paused. The user's own pauses stay.
+    async fn resume_after_crash(&self, session: &Arc<Session>) {
+        let Ok(bytes) = tokio::fs::read(self.inner.session_dir.join(HOLD_FILE)).await else { return };
+        let saved: Vec<usize> = serde_json::from_slice(&bytes).unwrap_or_default();
+        let all = handles(session);
+        let states: Vec<(usize, bool)> = all.iter().map(|h| (h.id(), h.is_paused())).collect();
+        let ids = {
+            let mut hold = lock(&self.inner.auto);
+            hold.adopt(&saved);
+            hold.resume(&states)
+        };
+        for handle in all.iter().filter(|h| ids.contains(&h.id())) {
+            if let Err(err) = session.unpause(handle).await {
+                tracing::debug!(error = %err, "could not resume a download after a crash");
+            }
+        }
+        tracing::info!(count = ids.len(), "resumed downloads automation had paused before a crash");
+        self.save_hold().await;
     }
 
     fn requested(&self, source: DownloadSource, title: String) {

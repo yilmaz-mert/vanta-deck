@@ -7,10 +7,13 @@ pub mod clock;
 pub mod db;
 pub mod error;
 pub mod event_bus;
+pub mod links;
 pub mod magnet;
 pub mod markup;
 pub mod net;
 pub mod secrets;
 pub mod shell;
+#[cfg(test)]
+pub mod test_support;
 pub mod title;
 pub mod tray;

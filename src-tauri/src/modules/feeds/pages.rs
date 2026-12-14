@@ -1,55 +1,71 @@
-//! The pure parts of live listing pages: topping a page up to an even, full
-//! count from the next one, the small in-memory page cache, and the LRU limit
-//! of the cover files. No network, no database.
+//! The pure parts of listing pages: fixed 8-card pages over one deduplicated
+//! stream of the source's live listing, the small in-memory cache of source
+//! pages, and the LRU limit of the cover files. No network, no database.
+//!
+//! Page 1 is the stored list (its first [`PAGE_SIZE`] downloadable items).
+//! Page N ≥ 2 is a slice of the *stream*: the live listing's cards in order
+//! (source page 1, 2, 3…), without the ones page 1 already shows and without
+//! repeats. A short source page therefore hands its gap to the next one and a
+//! long one carries its extra cards over: every page has exactly
+//! [`PAGE_SIZE`] cards until the listing ends, and no card is on two pages.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashSet, VecDeque};
+use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Every page aims for at least this many cards (and an even count).
-pub const MIN_PAGE_ITEMS: usize = 8;
-/// Pages kept in memory.
-pub const PAGE_CACHE: usize = 5;
-/// A cached page older than this is fetched again.
+/// Cards on every page: four rows of the two-column grid.
+pub const PAGE_SIZE: usize = 8;
+/// Source pages kept in memory: a deep page needs every source page before it.
+pub const PAGE_CACHE: usize = 64;
+/// A cached source page older than this is fetched again.
 pub const PAGE_TTL: Duration = Duration::from_secs(15 * 60);
 /// Cover files kept in the cache folder.
 pub const MAX_COVER_FILES: usize = 60;
 
-/// `base` without its first `skip` cards (the ones the previous page already
-/// borrowed), topped up from `next` to [`MIN_PAGE_ITEMS`] and an even count so
-/// the two-column grid ends on a full row. Also returns how many cards were
-/// borrowed: the next page skips exactly those.
-pub fn top_up<T: Clone>(base: &[T], next: &[T], skip: usize) -> (Vec<T>, usize) {
-    let own = base.get(skip..).unwrap_or_default();
-    let target = own.len().max(MIN_PAGE_ITEMS).next_multiple_of(2);
-    let borrowed = (target - own.len()).min(next.len());
-    let mut page = own.to_vec();
-    page.extend_from_slice(&next[..borrowed]);
-    (page, borrowed)
+/// Stream cards that must be collected before page `page` (≥ 2) can be cut:
+/// every card up to its end.
+pub fn needed_for(page: u32) -> usize {
+    usize::try_from(page.saturating_sub(1)).unwrap_or(usize::MAX).saturating_mul(PAGE_SIZE)
 }
 
-/// Whether `top_up` needs the next page at all.
-pub fn needs_top_up(base_len: usize, skip: usize) -> bool {
-    let own = base_len.saturating_sub(skip);
-    own < MIN_PAGE_ITEMS || own % 2 == 1
+/// Appends the cards of one source page that are neither on page 1 nor already
+/// in the stream (`seen` starts as page 1's keys and grows).
+pub fn extend_unique<T: Clone, K: Eq + Hash>(stream: &mut Vec<T>, seen: &mut HashSet<K>, cards: &[T], key: impl Fn(&T) -> K) {
+    for card in cards {
+        if seen.insert(key(card)) {
+            stream.push(card.clone());
+        }
+    }
 }
 
-/// `(source or None for all, page number)`.
+/// Page `page` (≥ 2) of the stream: [`PAGE_SIZE`] cards, fewer only where the listing ends.
+pub fn slice_page<T: Clone>(stream: &[T], page: u32) -> Vec<T> {
+    let start = needed_for(page).saturating_sub(PAGE_SIZE).min(stream.len());
+    let end = start.saturating_add(PAGE_SIZE).min(stream.len());
+    stream[start..end].to_vec()
+}
+
+/// The stored list cannot fill page 1: the refresh also stores the source's
+/// second page.
+pub fn first_page_short(stored_downloadable: u32) -> bool {
+    usize::try_from(stored_downloadable).unwrap_or(usize::MAX) < PAGE_SIZE
+}
+
+/// `(source or None for all, source page number)`.
 pub type PageKey = (Option<i64>, u32);
 
-/// The last few fetched pages, newest use first, plus how many cards each page
-/// borrowed from the one after it.
+/// The last fetched source pages, newest use first.
 pub struct PageCache<T> {
     max: usize,
     ttl: Duration,
     entries: VecDeque<(PageKey, Instant, Arc<Vec<T>>)>,
-    skips: HashMap<PageKey, usize>,
 }
 
 impl<T> PageCache<T> {
     pub fn new(max: usize, ttl: Duration) -> Self {
-        Self { max, ttl, entries: VecDeque::new(), skips: HashMap::new() }
+        Self { max, ttl, entries: VecDeque::new() }
     }
 
     pub fn get(&mut self, key: PageKey, now: Instant) -> Option<Arc<Vec<T>>> {
@@ -70,18 +86,8 @@ impl<T> PageCache<T> {
         page
     }
 
-    /// Cards of this page the previous one already showed.
-    pub fn skip(&self, key: PageKey) -> usize {
-        self.skips.get(&key).copied().unwrap_or(0)
-    }
-
-    pub fn set_skip(&mut self, key: PageKey, borrowed: usize) {
-        self.skips.insert(key, borrowed);
-    }
-
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.skips.clear();
     }
 
     #[cfg(test)]
@@ -122,44 +128,58 @@ mod tests {
     use super::*;
     use crate::core::error::AppResult;
 
-    fn cards(n: usize, from: usize) -> Vec<usize> {
-        (from..from + n).collect()
+    /// Cards are `(source page, position)`; the key is the card itself.
+    fn source_page(page: u32, n: usize) -> Vec<(u32, usize)> {
+        (0..n).map(|i| (page, i)).collect()
+    }
+
+    /// The stream after page 1 over the given source pages.
+    fn stream_of(first_page: &[(u32, usize)], source_pages: &[Vec<(u32, usize)>]) -> Vec<(u32, usize)> {
+        let mut seen: HashSet<(u32, usize)> = first_page.iter().copied().collect();
+        let mut stream = Vec::new();
+        for cards in source_pages {
+            extend_unique(&mut stream, &mut seen, cards, |c| *c);
+        }
+        stream
     }
 
     #[test]
-    fn seven_cards_become_eight_by_borrowing_one() {
-        let (page, borrowed) = top_up(&cards(7, 0), &cards(10, 100), 0);
-        assert_eq!((page.len(), borrowed), (8, 1));
-        assert_eq!(page[7], 100, "the borrowed card is the next page's first");
+    fn page_one_then_page_two_show_eight_different_cards_each() {
+        // The source's first page has 7 downloadable releases; the refresh stored
+        // its second page too, so page 1 = those 7 + the first of page two.
+        let (one, two, three) = (source_page(1, 7), source_page(2, 10), source_page(3, 10));
+        let first_page: Vec<_> = one.iter().chain(two.iter()).copied().take(PAGE_SIZE).collect();
+        assert_eq!(first_page.len(), 8);
+
+        let stream = stream_of(&first_page, &[one, two, three]);
+        let second = slice_page(&stream, 2);
+        let third = slice_page(&stream, 3);
+        assert_eq!(second.len(), 8, "a full page");
+        assert_eq!(third.len(), 8, "the page after it too");
+        assert!(second.iter().all(|c| !first_page.contains(c)), "nothing of page 1 again");
+        assert!(third.iter().all(|c| !second.contains(c)), "nothing of page 2 again");
+        assert_eq!(second.first(), Some(&(2, 1)), "page 2 starts right after what page 1 borrowed");
+        assert_eq!(third.first(), Some(&(2, 9)), "the extra card of source page 2 moves to page 3");
     }
 
     #[test]
-    fn full_even_pages_borrow_nothing_and_odd_ones_round_up() {
-        assert_eq!(top_up(&cards(10, 0), &cards(10, 100), 0).1, 0);
-        assert_eq!(top_up(&cards(9, 0), &cards(10, 100), 0), ([cards(9, 0), vec![100]].concat(), 1));
-        assert_eq!(top_up(&cards(8, 0), &cards(10, 100), 0).1, 0);
-        let (page, borrowed) = top_up(&cards(5, 0), &cards(10, 100), 0);
-        assert_eq!((page.len(), borrowed), (8, 3), "thin pages reach the minimum");
-        assert!(!needs_top_up(10, 0) && needs_top_up(7, 0) && needs_top_up(9, 0) && !needs_top_up(10, 2) && needs_top_up(10, 1));
+    fn thin_and_repeating_source_pages_still_make_full_pages() {
+        // 3 cards, then a page repeating one of them (a sticky post), then plenty.
+        let pages = vec![source_page(1, 3), vec![(1, 2), (2, 0), (2, 1)], source_page(3, 12)];
+        let stream = stream_of(&[], &pages);
+        assert_eq!(stream.len(), 3 + 2 + 12, "the repeat is dropped");
+        let page_two = slice_page(&stream, 2);
+        assert_eq!(page_two.len(), 8);
+        assert_eq!(page_two[5], (3, 0), "the gap is filled from the next source page");
+        assert_eq!(slice_page(&stream, 3).len(), 8);
+        assert_eq!(slice_page(&stream, 4).len(), 1, "the listing ends");
+        assert!(slice_page(&stream, 9).is_empty(), "past the end");
     }
 
     #[test]
-    fn what_the_previous_page_borrowed_is_not_shown_twice() {
-        let first_base = cards(7, 0);
-        let second_base = cards(10, 100);
-        let third_base = cards(10, 200);
-        let (first, borrowed) = top_up(&first_base, &second_base, 0);
-        let (second, borrowed_again) = top_up(&second_base, &third_base, borrowed);
-        assert!(first.iter().all(|c| !second.contains(c)), "no card on two pages");
-        assert_eq!((second.len(), borrowed_again), (10, 1), "nine left, one borrowed to make ten");
-        assert_eq!(second.last(), Some(&200));
-    }
-
-    #[test]
-    fn an_exhausted_listing_leaves_what_there_is() {
-        let (page, borrowed) = top_up(&cards(3, 0), &[], 0);
-        assert_eq!((page.len(), borrowed), (3, 0));
-        assert_eq!(top_up(&cards(3, 0), &cards(2, 50), 5).0, [50, 51], "skipping past the end shows only what is borrowed");
+    fn how_many_cards_a_page_needs() {
+        assert_eq!((needed_for(2), needed_for(3), needed_for(50)), (8, 16, 392));
+        assert!(first_page_short(7) && !first_page_short(8) && !first_page_short(30));
     }
 
     #[test]
@@ -177,10 +197,8 @@ mod tests {
         assert!(cache.get((None, 4), start).is_none() && cache.get((None, 3), start).is_some());
         assert!(cache.get((Some(1), 3), start).is_none(), "another source is another page");
         assert!(cache.get((None, 3), start + Duration::from_secs(61)).is_none(), "expired");
-        cache.set_skip((None, 4), 2);
-        assert_eq!(cache.skip((None, 4)), 2);
         cache.clear();
-        assert_eq!((cache.len(), cache.skip((None, 4))), (0, 0));
+        assert_eq!(cache.len(), 0);
     }
 
     #[test]

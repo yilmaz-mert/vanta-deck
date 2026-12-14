@@ -199,6 +199,33 @@ const MIGRATIONS: &[&str] = &[
     // 12: speed limits in KiB/s; NULL = unlimited. Validated in Rust (torrent module).
     "ALTER TABLE torrent_settings ADD COLUMN download_limit_kbps INTEGER;
      ALTER TABLE torrent_settings ADD COLUMN upload_limit_kbps INTEGER;",
+    // 13: the automation engine. `game_id` NULL = any game; a rule for a game
+    // goes with the game. `action_json` is `automation::model::Action`. Logs
+    // keep no FK (they outlive their rule) and are pruned to the last 100.
+    // `automation_state` holds what must be undone after a crash (the power
+    // plan that was active before a game started).
+    "CREATE TABLE automation_rules (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        trigger_kind TEXT NOT NULL,
+        game_id TEXT REFERENCES games(id) ON DELETE CASCADE,
+        action_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE automation_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rule_id TEXT,
+        rule_name TEXT,
+        event TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        message TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE TABLE automation_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -373,6 +400,42 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
             assert_eq!(row, ("D:\\T".to_owned(), 1, None, None), "settings kept, no limit");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_13_adds_automation_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..12] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 12)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        conn.execute("UPDATE torrent_settings SET download_limit_kbps = 512", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, 13);
+        db.run_blocking(|c| {
+            let limit: i64 = c.query_row("SELECT download_limit_kbps FROM torrent_settings", [], |r| r.get(0))?;
+            assert_eq!(limit, 512, "earlier settings kept");
+            c.execute(
+                "INSERT INTO automation_rules (id, name, trigger_kind, game_id, action_json, created_at)
+                 VALUES ('any', 'A', 'gameLaunched', NULL, '{}', 0), ('one', 'B', 'gameLaunched', 'g', '{}', 0)",
+                [],
+            )?;
+            let enabled: i64 = c.query_row("SELECT enabled FROM automation_rules WHERE id = 'any'", [], |r| r.get(0))?;
+            assert_eq!(enabled, 1, "a new rule is on");
+            assert!(
+                c.execute("INSERT INTO automation_rules (id, name, trigger_kind, game_id, action_json, created_at) VALUES ('x', 'X', 't', 'nope', '{}', 0)", []).is_err(),
+                "a rule names a real game"
+            );
+            c.execute("INSERT INTO automation_logs (rule_id, event, outcome, message, at) VALUES ('one', 'e', 'ok', 'm', 1)", [])?;
+            c.execute("DELETE FROM games WHERE id = 'g'", [])?;
+            let rules: i64 = c.query_row("SELECT COUNT(*) FROM automation_rules", [], |r| r.get(0))?;
+            let logs: i64 = c.query_row("SELECT COUNT(*) FROM automation_logs", [], |r| r.get(0))?;
+            assert_eq!((rules, logs), (1, 1), "the game's rule went with it, its log stays");
+            c.execute("INSERT INTO automation_state (key, value) VALUES ('k', 'v')", [])?;
             Ok(())
         })
     }

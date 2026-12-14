@@ -42,6 +42,23 @@ pub enum DomainEvent {
     /// with the torrent client. The torrent module previews it and asks for
     /// confirmation; nothing starts without it.
     DownloadRequested { source: DownloadSource, title: String },
+    /// The automation engine asks the torrent client to step aside while a
+    /// game runs, and to step back afterwards. The torrent module undoes only
+    /// what such a command did (never a pause the user made).
+    TorrentAutomation { command: TorrentAutomationCommand },
+}
+
+/// What the automation engine may ask of the torrent client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TorrentAutomationCommand {
+    /// Pause every running download and remember which.
+    PauseAll,
+    /// Resume only the downloads `PauseAll` paused and that are still paused.
+    ResumeAll,
+    /// A temporary download limit in KiB/s; `None` restores the saved limit.
+    /// Never written to the settings.
+    SetTempDownloadLimit(Option<u32>),
 }
 
 /// What to download. The address may carry a private tracker passkey, so
@@ -167,6 +184,18 @@ mod tests {
         let json = serde_json::to_string(&event)?;
         assert!(!debug.contains("passkey") && !json.contains("passkey"), "{debug} {json}");
         assert!(debug.contains("torrentUrl"));
+        Ok(())
+    }
+
+    #[test]
+    fn automation_commands_serialize_with_their_payload() -> Result<(), serde_json::Error> {
+        let event = DomainEvent::TorrentAutomation { command: TorrentAutomationCommand::SetTempDownloadLimit(Some(1024)) };
+        assert_eq!(
+            serde_json::to_value(&event)?,
+            serde_json::json!({ "type": "torrentAutomation", "command": { "setTempDownloadLimit": 1024 } })
+        );
+        let pause = DomainEvent::TorrentAutomation { command: TorrentAutomationCommand::PauseAll };
+        assert_eq!(serde_json::to_value(&pause)?["command"], "pauseAll");
         Ok(())
     }
 

@@ -11,8 +11,15 @@
 //! - `feeds` (Step 3.5): user-added RSS / Atom / JSON news sources.
 //! - `torrent` (Step 3.6): embedded torrent client; previews what `feeds`
 //!   sends through `DownloadRequested` and downloads only once confirmed.
+//! - `storage` (Step 4): drive breakdown, game sizes, folder analyser (read-only).
+//! - `maintenance` (Step 4): runtime audit and the safe cache cleaner.
+//! - `automation` (Step 4): event → action rules; asks the torrent module
+//!   through `TorrentAutomation`, switches power plans with `powercfg`.
 
+pub mod automation;
 pub mod cloud_save;
 pub mod feeds;
 pub mod library;
+pub mod maintenance;
+pub mod storage;
 pub mod torrent;

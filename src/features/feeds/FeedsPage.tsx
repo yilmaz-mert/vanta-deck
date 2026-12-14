@@ -13,7 +13,10 @@ import { Select } from "@/components/ui/select";
 import { assetUrl, errorMessage, events, type FeedItem, type FeedMeta, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-const PAGE_SIZE = 30;
+/** Cards on every browsing page (4 rows × 2 columns); mirrors `pages::PAGE_SIZE`. */
+const PAGE_SIZE = 8;
+/** A local text filter lists matches in steps of this many ("Daha fazla"). */
+const FILTER_STEP = 30;
 const SEARCH_DELAY_MS = 250;
 /** Deepest page the source can be asked for (mirrors `search::MAX_PAGE`). */
 const MAX_PAGE = 50;
@@ -32,7 +35,7 @@ export function FeedsPage() {
   const [feedId, setFeedId] = useState<number | null>(null);
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
-  const [count, setCount] = useState(PAGE_SIZE);
+  const [count, setCount] = useState(FILTER_STEP);
   // Results of searching the source's own site; `null` = showing the stored list.
   const [remote, setRemote] = useState<{ query: string; items: FeedItem[] } | null>(null);
   const [remoteBusy, setRemoteBusy] = useState(false);
@@ -55,18 +58,20 @@ export function FeedsPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setQuery(searchText.trim());
-      setCount(PAGE_SIZE);
+      setCount(FILTER_STEP);
       backToFirstPage();
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [searchText]);
 
-  // One request carries every item shown so far, so a refresh keeps the list in place.
+  // Browsing: page 1 is exactly the first PAGE_SIZE stored releases (live pages continue after them).
+  // Filtering: one request carries every match shown so far, so a refresh keeps the list in place.
+  const limit = query === "" ? PAGE_SIZE : count;
   useEffect(() => {
     let cancelled = false;
     ipc.feeds
       // The page lists releases you can actually download; hiding rules from Settings apply silently.
-      .items({ feedId, query, downloadableOnly: true, showHidden: false, offset: 0, limit: count })
+      .items({ feedId, query, downloadableOnly: true, showHidden: false, offset: 0, limit })
       .then((page) => {
         if (cancelled) return;
         setItems(page.items);
@@ -79,7 +84,7 @@ export function FeedsPage() {
     return () => {
       cancelled = true;
     };
-  }, [feedId, query, count, revision]);
+  }, [feedId, query, limit, revision]);
 
   const backToFirstPage = () => {
     pageRequest.current += 1; // a page still on its way is dropped
@@ -111,7 +116,7 @@ export function FeedsPage() {
 
   const changeFilter = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
-    setCount(PAGE_SIZE);
+    setCount(FILTER_STEP);
     setRemote(null);
     backToFirstPage();
   };
@@ -278,13 +283,13 @@ export function FeedsPage() {
             </ul>
           )}
 
-          {remote === null && pageNo === 1 && items.length < total ? (
+          {remote === null && query !== "" && items.length < total ? (
             <div className="mt-5 flex justify-center">
-              <Button onClick={() => setCount((c) => c + PAGE_SIZE)}>Daha fazla ({total - items.length})</Button>
+              <Button onClick={() => setCount((c) => c + FILTER_STEP)}>Daha fazla ({total - items.length})</Button>
             </div>
           ) : null}
           {remote === null && query === "" && !noSources ? (
-            <Pager page={pageNo} busy={pageBusy} lastPageEmpty={pageNo >= 2 && pageItems.length === 0} onGo={goToPage} />
+            <Pager page={pageNo} busy={pageBusy} atEnd={pageNo >= 2 && pageItems.length < PAGE_SIZE} onGo={goToPage} />
           ) : null}
         </>
       )}
@@ -293,7 +298,7 @@ export function FeedsPage() {
 }
 
 /** Previous · three page numbers around the current one · next. Page 1 is the stored list. */
-function Pager({ page, busy, lastPageEmpty, onGo }: { page: number; busy: boolean; lastPageEmpty: boolean; onGo: (page: number) => void }) {
+function Pager({ page, busy, atEnd, onGo }: { page: number; busy: boolean; atEnd: boolean; onGo: (page: number) => void }) {
   const first = Math.max(1, Math.min(page - 1, MAX_PAGE - 2));
   const numbers = [first, first + 1, first + 2];
   return (
@@ -315,7 +320,7 @@ function Pager({ page, busy, lastPageEmpty, onGo }: { page: number; busy: boolea
           {n === page ? `Sayfa ${n}` : n}
         </Button>
       ))}
-      <Button size="sm" variant="ghost" disabled={busy || page >= MAX_PAGE || lastPageEmpty} onClick={() => onGo(page + 1)}>
+      <Button size="sm" variant="ghost" disabled={busy || page >= MAX_PAGE || atEnd} onClick={() => onGo(page + 1)}>
         Sonraki
         <ChevronRight aria-hidden />
       </Button>

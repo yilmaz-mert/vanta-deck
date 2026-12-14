@@ -2,7 +2,9 @@
 //!
 //! # Interface
 //! - [`init`] manages the [`Torrents`] state the `commands` use, listens for
-//!   `DomainEvent::DownloadRequested` and resumes the downloads of the last run.
+//!   `DomainEvent::DownloadRequested` and `DomainEvent::TorrentAutomation`
+//!   (pause/resume/temporary limit while a game runs; only what automation
+//!   did is undone) and resumes the downloads of the last run.
 //! - [`shutdown`] stops the session (at most 5 s) when the app exits.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
 //! - Pushes `vanta://torrent-confirm` (preview steps) and
@@ -12,10 +14,11 @@
 //! goes into a new folder of its own; destinations and file paths are checked
 //! by `paths`. Downloaded files are never opened or run.
 //!
-//! Inside: `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
+mod automation;
 pub mod commands;
 mod inspect;
 mod model;

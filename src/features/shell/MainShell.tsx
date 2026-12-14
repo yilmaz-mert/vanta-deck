@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { ensureAutomation } from "@/app/automation";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
 import { ensureFeeds } from "@/app/feeds";
@@ -11,6 +12,7 @@ import "@/features/cloud-save/cloudCommands";
 import "@/features/feeds/feedsCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
+import "@/features/maintenance-hub/maintenanceCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
 import { PlannedModulePage } from "@/features/planned/PlannedModulePage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -26,6 +28,9 @@ const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.Comman
 const FeedsPage = lazy(() => import("@/features/feeds/FeedsPage").then((m) => ({ default: m.FeedsPage })));
 const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
 const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
+const MaintenancePage = lazy(() =>
+  import("@/features/maintenance-hub/MaintenancePage").then((m) => ({ default: m.MaintenancePage })),
+);
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 /** Consistent max-width standard across pages; only the cover grid widens further. */
@@ -44,6 +49,7 @@ export function MainShell() {
     ensureLibrary();
     ensureFeeds();
     ensureTorrents();
+    ensureAutomation();
     ensureCloudStatus(true);
     loadCloudGames();
     // The tray widget's "İndirmeler'i aç".
@@ -98,6 +104,8 @@ function PageView({ page }: { page: PageId }) {
       return <FeedsPage />;
     case "downloads":
       return <DownloadsPage />;
+    case "maintenance":
+      return <MaintenancePage />;
     case "settings":
       return <SettingsPage />;
   }

@@ -105,9 +105,18 @@ pub fn paged_url(feed_url: &str, page: u32) -> AppResult<Url> {
     Ok(url)
 }
 
+/// The listing address of source page `page`: the source's own address for
+/// page 1, [`paged_url`] after it.
+pub fn listing_url(feed_url: &str, page: u32) -> AppResult<Url> {
+    if page == 1 { net::parse_https_url(feed_url) } else { paged_url(feed_url, page) }
+}
+
 /// What a result keeps in Rust so only its id crosses IPC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
+    /// The item's id within its source (`feed_items.guid` for stored ones):
+    /// with the source id, what makes a card the same card on two pages.
+    pub guid: String,
     pub title: String,
     pub magnet: Option<String>,
     pub torrent_url: Option<String>,
@@ -178,7 +187,7 @@ fn card(i: ParsedItem, feed_id: i64, feed_title: &str, matcher: &Matcher) -> (Fe
         published_at: i.published_at,
         matches,
     };
-    (item, Remote { title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url, image_candidates: i.image_candidates })
+    (item, Remote { guid: i.guid, title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url, image_candidates: i.image_candidates })
 }
 
 /// A word too common to say what a title is about: three letters or fewer
@@ -431,6 +440,8 @@ mod tests {
         }
         assert!(paged_url("http://games.example.com/feed/", 2).is_err(), "https only");
         assert_eq!(paged_url("https://games.example.com/feed/", 2)?.host_str(), Some("games.example.com"));
+        assert_eq!(listing_url("https://games.example.com/feed/", 1)?.as_str(), "https://games.example.com/feed/", "page 1 is the source itself");
+        assert_eq!(listing_url("https://games.example.com/feed/", 2)?.as_str(), "https://games.example.com/feed/?paged=2");
         Ok(())
     }
 

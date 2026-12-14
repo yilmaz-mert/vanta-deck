@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust. News feeds (Step 3.5): feeds commands only (3.7.1: set_feed_search_template stores a https {query} address on the source's own host; search_remote_feeds takes search words and returns cards with negative ids, nothing stored, addresses stay in Rust; 3.8: fetch_feed_page takes a source id and a page number 2-50, same kind of cards, covers only in the search cache); sources are fetched by Rust (https, public addresses), item links are opened from ids, pictures are local copies under $APPDATA/feed-images. Torrent downloads (Step 3.6): torrent_* commands and download_feed_item; the webview sends a pasted magnet, a picked .torrent path or a feed item id (also those of source-search results, which are negative ids held in memory), all re-validated in Rust; a download starts only from a confirmed preview, into a folder Rust checks; folders are opened by torrent id; dialog:allow-open also picks .torrent files and the download folder. Patch notes (Step 3.2): open_patch_note takes ids, never a URL; Rust opens the cached https link.",
+  "description": "Main window. Least privilege: grant a permission in the same change as the feature that calls it. App commands are declared in build.rs and must be listed here as allow-<command>. dialog:allow-open = library folder scan, manual .exe add and local artwork pick (Step 2); the picked path goes to Rust, which validates it. Cloud save (Step 3): every cloud_* command; the Google consent page is opened by Rust (tauri-plugin-opener, URL checked to be accounts.google.com), so the webview gets no URL-opening permission; dialog:allow-open also picks save folders/files, re-validated in Rust. News feeds (Step 3.5): feeds commands only (3.7.1: set_feed_search_template stores a https {query} address on the source's own host; search_remote_feeds takes search words and returns cards with negative ids, nothing stored, addresses stay in Rust; 3.8: fetch_feed_page takes a source id and a page number 2-50, same kind of cards, covers only in the search cache); sources are fetched by Rust (https, public addresses), item links are opened from ids, pictures are local copies under $APPDATA/feed-images. Torrent downloads (Step 3.6): torrent_* commands and download_feed_item; the webview sends a pasted magnet, a picked .torrent path or a feed item id (also those of source-search results, which are negative ids held in memory), all re-validated in Rust; a download starts only from a confirmed preview, into a folder Rust checks; folders are opened by torrent id; dialog:allow-open also picks .torrent files and the download folder. Patch notes (Step 3.2): open_patch_note takes ids, never a URL; Rust opens the cached https link. Storage, maintenance and automation (Step 4): storage_* commands are read-only (drive totals, game folder sizes, a cancellable folder analyser that follows no links); storage_open_folder shows an existing folder (never a file) in Explorer; maintenance_* audits runtimes read-only, opens only fixed official Microsoft download pages chosen in Rust from an id, and cleans only fixed cache folders Rust builds itself, after the user picks and confirms; automation_* stores rules whose actions are limited to pausing/limiting downloads, switching between built-in power plans (powercfg, no admin) and in-app notices.",
   "windows": [
     "main"
   ],
@@ -43,7 +43,8 @@
     "allow-delete-steamgriddb-key",
     "allow-fetch-missing-artwork",
     "allow-get-game-patch-notes",
-    "allow-open-patch-note", "allow-open-patch-link",
+    "allow-open-patch-note",
+    "allow-open-patch-link",
     "allow-cloud-status",
     "allow-cloud-connect",
     "allow-cloud-cancel-connect",
@@ -88,6 +89,21 @@
     "allow-torrent-remove",
     "allow-torrent-open-folder",
     "allow-torrent-settings",
-    "allow-set-torrent-settings"
+    "allow-set-torrent-settings",
+    "allow-storage-drives",
+    "allow-storage-games",
+    "allow-storage-scan-folder",
+    "allow-storage-cancel-scan",
+    "allow-storage-open-folder",
+    "allow-maintenance-runtimes",
+    "allow-maintenance-open-runtime-download",
+    "allow-maintenance-scan-caches",
+    "allow-maintenance-clean-caches",
+    "allow-automation-rules",
+    "allow-automation-add-rule",
+    "allow-automation-add-template",
+    "allow-automation-set-rule-enabled",
+    "allow-automation-remove-rule",
+    "allow-automation-logs"
   ]
 }

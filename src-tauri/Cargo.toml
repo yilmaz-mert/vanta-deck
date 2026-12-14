@@ -34,7 +34,7 @@ keyring = "4"                                                  # default `v1` �
 reqwest = { version = "0.13", features = ["json", "form", "query"] }  # default TLS = rustls
 uuid = { version = "1", features = ["v4"] }
 regex = "1"                                                    # scanner title cleanup (already in the tree via tauri)
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }  # 4: fixed drives (storage)
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 # Step 3 — cloud save
@@ -50,7 +50,8 @@ dirs = "7"                                                     # Windows known f
 feed-rs = "3.1.0"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
-# Step 3.7 — Torznab search (both already in the tree through feed-rs: no new code to build)
+# Step 4 — maintenance: read-only runtime audit (VC++ redistributable keys); safe API over the registry
+winreg = "0.56"
 
 [lints.rust]
 unsafe_code = "forbid"

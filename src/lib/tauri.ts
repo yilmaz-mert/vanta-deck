@@ -492,6 +492,165 @@ export interface TorrentSettingsInput {
   uploadLimitKbps: number | null;
 }
 
+// ── Storage, maintenance, automation (Step 4) ─────────────────────────────
+
+/** `storage::model::Breakdown` — the used part of a drive, split. */
+export interface DriveBreakdown {
+  gamesBytes: number;
+  downloadsBytes: number;
+  appDataBytes: number;
+  otherBytes: number;
+}
+
+/** `storage::model::Drive` */
+export interface Drive {
+  /** `C:\` */
+  mount: string;
+  label: string;
+  totalBytes: number;
+  freeBytes: number;
+  isSystem: boolean;
+  /** `null` when only the totals were asked for. */
+  breakdown: DriveBreakdown | null;
+}
+
+/** `storage::model::GameStorage` */
+export interface GameStorage {
+  gameId: string;
+  title: string;
+  installDir: string;
+  drive: string | null;
+  /** `null` = the folder is missing. */
+  sizeBytes: number | null;
+  lastPlayedAt: number | null;
+  totalPlaytimeSecs: number;
+  coverPath: string | null;
+}
+
+/** `storage::model::FolderEntry` */
+export interface FolderEntry {
+  name: string;
+  path: string;
+  bytes: number;
+  files: number;
+  /** `false` = the files lying directly in the analysed folder, as one row. */
+  isDir: boolean;
+}
+
+/** `storage::model::FolderScan` */
+export interface FolderScan {
+  path: string;
+  parent: string | null;
+  totalBytes: number;
+  totalFiles: number;
+  entries: FolderEntry[];
+  /** Children beyond the 200 listed (their sizes are in the total). */
+  more: number;
+  skipped: number;
+  cancelled: boolean;
+}
+
+/** `storage::model::ScanProgress` — payload of `vanta://storage-scan-progress`. */
+export interface StorageScanProgress {
+  done: number;
+  total: number;
+  current: string;
+}
+
+/** `maintenance::runtimes::RuntimeId` */
+export type RuntimeId = "vcRedistX64" | "vcRedistX86" | "dotnetDesktop" | "directX";
+export type RuntimeState = "installed" | "partial" | "missing";
+
+/** `maintenance::runtimes::RuntimeStatus` */
+export interface RuntimeStatus {
+  id: RuntimeId;
+  name: string;
+  state: RuntimeState;
+  detail: string;
+}
+
+/** `maintenance::caches::CacheId` */
+export type CacheId = "directXShader" | "nvidiaDx" | "nvidiaGl" | "amdDx" | "userTemp" | "restoreBackups";
+
+/** `maintenance::caches::CacheTarget` */
+export interface CacheTarget {
+  id: CacheId;
+  label: string;
+  description: string;
+  /** `null` = not on this PC. */
+  path: string | null;
+  bytes: number;
+  files: number;
+}
+
+/** `maintenance::caches::Cleaned` */
+export interface CacheCleaned {
+  freedBytes: number;
+  removedFiles: number;
+  /** In use, read-only or refusing access: left alone. */
+  skippedFiles: number;
+}
+
+/** `maintenance::caches::CleanReport` */
+export interface CleanReport {
+  total: CacheCleaned;
+  targets: Array<{ id: CacheId } & CacheCleaned>;
+}
+
+/** `automation::model::Trigger` */
+export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "saveSyncFailed";
+export type PowerPlan = "balanced" | "highPerformance";
+
+/** `automation::model::Action`. Fan/DPI are reserved for Phase 3 and cannot be saved yet. */
+export type AutomationAction =
+  | { kind: "pauseDownloads" }
+  | { kind: "limitDownloads"; kbps: number }
+  | { kind: "powerPlan"; plan: PowerPlan }
+  | { kind: "notify" }
+  | { kind: "fanProfile"; profile: string }
+  | { kind: "dpiProfile"; profile: string };
+
+/** `automation::model::Rule` */
+export interface AutomationRule {
+  id: string;
+  name: string;
+  trigger: AutomationTrigger;
+  /** `null` = any game. */
+  gameId: string | null;
+  gameTitle: string | null;
+  action: AutomationAction;
+  enabled: boolean;
+  createdAt: number;
+}
+
+/** `automation::model::RuleInput` */
+export interface AutomationRuleInput {
+  name: string;
+  trigger: AutomationTrigger;
+  gameId: string | null;
+  action: AutomationAction;
+}
+
+/** `automation::model::Template` */
+export type AutomationTemplate = "pauseDownloads" | "highPerformance" | "limitDownloads";
+
+/** `automation::model::LogEntry` */
+export interface AutomationLog {
+  id: number;
+  ruleId: string | null;
+  ruleName: string | null;
+  event: string;
+  outcome: "ok" | "skipped" | "failed";
+  message: string;
+  at: number;
+}
+
+/** `automation::model::Notice` — payload of `vanta://automation-notice`. */
+export interface AutomationNotice {
+  title: string;
+  message: string;
+}
+
 export type IpcErrorKind =
   | "io"
   | "tauri"
@@ -598,6 +757,21 @@ interface Commands {
   torrent_open_folder: { args: { id: number }; result: null };
   torrent_settings: { args: NoArgs; result: TorrentSettings };
   set_torrent_settings: { args: { settings: TorrentSettingsInput }; result: TorrentSettings };
+  storage_drives: { args: { detailed: boolean; refresh: boolean }; result: Drive[] };
+  storage_games: { args: { refresh: boolean }; result: GameStorage[] };
+  storage_scan_folder: { args: { path: string }; result: FolderScan };
+  storage_cancel_scan: { args: NoArgs; result: null };
+  storage_open_folder: { args: { path: string }; result: null };
+  maintenance_runtimes: { args: NoArgs; result: RuntimeStatus[] };
+  maintenance_open_runtime_download: { args: { id: RuntimeId }; result: null };
+  maintenance_scan_caches: { args: NoArgs; result: CacheTarget[] };
+  maintenance_clean_caches: { args: { ids: CacheId[] }; result: CleanReport };
+  automation_rules: { args: NoArgs; result: AutomationRule[] };
+  automation_add_rule: { args: { rule: AutomationRuleInput }; result: AutomationRule };
+  automation_add_template: { args: { template: AutomationTemplate }; result: AutomationRule };
+  automation_set_rule_enabled: { args: { id: string; enabled: boolean }; result: null };
+  automation_remove_rule: { args: { id: string }; result: null };
+  automation_logs: { args: NoArgs; result: AutomationLog[] };
 }
 
 export class IpcCallError extends Error {
@@ -744,7 +918,7 @@ export const ipc = {
     setSearchTemplate: (id: number, template: string) => call("set_feed_search_template", { id, template }),
     /** Searches the source's own site (never stored). Cards carry negative ids; addresses stay in Rust. */
     searchRemote: (query: string, feedId: number | null) => call("search_remote_feeds", { query, feedId }),
-    /** Page `page` (2–50) of the source's own listing, fetched live and never stored: at least 8 cards, an even count, covers follow as `onFeedCoverReady` events. */
+    /** Page `page` (2–50) of the source's own listing, fetched live and never stored: exactly 8 cards none of which page 1 or an earlier page showed (fewer only where the listing ends); covers follow as `onFeedCoverReady` events. */
     fetchPage: (feedId: number | null, page: number) => call("fetch_feed_page", { feedId, page }),
     remove: (id: number) => call("remove_feed", { id }),
     items: (filter: FeedItemFilter) => call("list_feed_items", { filter }),
@@ -773,6 +947,33 @@ export const ipc = {
     openFolder: (id: number) => call("torrent_open_folder", { id }),
     settings: () => call("torrent_settings", {}),
     setSettings: (settings: TorrentSettingsInput) => call("set_torrent_settings", { settings }),
+  },
+  /** Read-only disk analysis. Nothing is ever deleted; links are not followed. */
+  storage: {
+    /** `detailed` also measures games, downloads and app data (cached; `refresh` measures again). */
+    drives: (detailed: boolean, refresh = false) => call("storage_drives", { detailed, refresh }),
+    games: (refresh = false) => call("storage_games", { refresh }),
+    /** Progress on `events.onStorageScanProgress`; a new scan stops the running one. */
+    scanFolder: (path: string) => call("storage_scan_folder", { path }),
+    cancelScan: () => call("storage_cancel_scan", {}),
+    /** Shows an existing folder (never a file) in Explorer. */
+    openFolder: (path: string) => call("storage_open_folder", { path }),
+  },
+  maintenance: {
+    runtimes: () => call("maintenance_runtimes", {}),
+    /** Rust opens the runtime's official Microsoft page; no URL crosses IPC. */
+    openRuntimeDownload: (id: RuntimeId) => call("maintenance_open_runtime_download", { id }),
+    scanCaches: () => call("maintenance_scan_caches", {}),
+    /** Only after the user picked targets and confirmed. */
+    cleanCaches: (ids: CacheId[]) => call("maintenance_clean_caches", { ids }),
+  },
+  automation: {
+    rules: () => call("automation_rules", {}),
+    addRule: (rule: AutomationRuleInput) => call("automation_add_rule", { rule }),
+    addTemplate: (template: AutomationTemplate) => call("automation_add_template", { template }),
+    setEnabled: (id: string, enabled: boolean) => call("automation_set_rule_enabled", { id, enabled }),
+    remove: (id: string) => call("automation_remove_rule", { id }),
+    logs: () => call("automation_logs", {}),
   },
 } as const;
 
@@ -805,6 +1006,13 @@ export interface FeedCoverReady {
 const TORRENT_CONFIRM_EVENT = "vanta://torrent-confirm";
 /** Mirrors `torrent::service::PROGRESS_EVENT`. */
 const TORRENT_PROGRESS_EVENT = "vanta://torrent-progress";
+
+/** Mirrors `storage::service::SCAN_PROGRESS_EVENT`. */
+const STORAGE_SCAN_PROGRESS_EVENT = "vanta://storage-scan-progress";
+/** Mirrors `automation::service::CHANGED_EVENT`. */
+const AUTOMATION_CHANGED_EVENT = "vanta://automation-changed";
+/** Mirrors `automation::service::NOTICE_EVENT`. */
+const AUTOMATION_NOTICE_EVENT = "vanta://automation-notice";
 
 /** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
 const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
@@ -968,6 +1176,24 @@ export const events = {
     isTauri()
       ? listen<unknown>(TORRENT_CONFIRM_EVENT, (e) => {
           if (isInspectUpdate(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onStorageScanProgress: (handler: (progress: StorageScanProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(STORAGE_SCAN_PROGRESS_EVENT, (e) => {
+          const p = e.payload;
+          if (isRecord(p) && typeof p.done === "number" && typeof p.total === "number" && typeof p.current === "string") {
+            handler({ done: p.done, total: p.total, current: p.current });
+          }
+        })
+      : Promise.resolve(noopUnlisten),
+  onAutomationChanged: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? listen(AUTOMATION_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onAutomationNotice: (handler: (notice: AutomationNotice) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(AUTOMATION_NOTICE_EVENT, (e) => {
+          const p = e.payload;
+          if (isRecord(p) && typeof p.title === "string" && typeof p.message === "string") handler({ title: p.title, message: p.message });
         })
       : Promise.resolve(noopUnlisten),
   onTorrentProgress: (handler: (rows: TorrentRow[]) => void): Promise<UnlistenFn> =>

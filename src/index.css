@@ -29,6 +29,7 @@
   --brand-strong-hover: #5a4aec;
   --brand-alt: #4fc3d9;
   --destructive: #ef4444;
+  --warning: #fbbf24;
   --scrollbar: #2a2a30;
   --hairline: rgb(255 255 255 / 0.07);
   --hairline-strong: rgb(255 255 255 / 0.12);
@@ -52,6 +53,7 @@
   --brand-strong-hover: #4f46e5;
   --brand-alt: #38bdf8;
   --destructive: #f87171;
+  --warning: #fbbf24;
   --scrollbar: #27272d;
   --hairline: rgb(255 255 255 / 0.08);
   --hairline-strong: rgb(255 255 255 / 0.15);
@@ -75,6 +77,7 @@
   --brand-strong-hover: #354e8d;
   --brand-alt: #7dcfff;
   --destructive: #f7768e;
+  --warning: #e0af68;
   --scrollbar: #33354a;
   --hairline: rgb(255 255 255 / 0.07);
   --hairline-strong: rgb(255 255 255 / 0.12);
@@ -98,6 +101,7 @@
   --brand-strong-hover: #7a2fe0;
   --brand-alt: #89dceb;
   --destructive: #f38ba8;
+  --warning: #f9e2af;
   --scrollbar: #3a3b50;
   --hairline: rgb(255 255 255 / 0.07);
   --hairline-strong: rgb(255 255 255 / 0.12);
@@ -121,6 +125,7 @@
   --brand-strong-hover: #415e84;
   --brand-alt: #a3be8c;
   --destructive: #e5838c;
+  --warning: #ebcb8b;
   --scrollbar: #434c5e;
   --hairline: rgb(255 255 255 / 0.08);
   --hairline-strong: rgb(255 255 255 / 0.14);
@@ -144,6 +149,7 @@
   --brand-strong-hover: #92400e;
   --brand-alt: #fb923c;
   --destructive: #f87171;
+  --warning: #fbbf24;
   --scrollbar: #38322a;
   --hairline: rgb(255 244 230 / 0.08);
   --hairline-strong: rgb(255 244 230 / 0.14);
@@ -167,6 +173,7 @@
   --brand-strong-hover: #065f46;
   --brand-alt: #2dd4bf;
   --destructive: #f87171;
+  --warning: #fbbf24;
   --scrollbar: #274037;
   --hairline: rgb(236 253 245 / 0.08);
   --hairline-strong: rgb(236 253 245 / 0.15);
@@ -190,6 +197,7 @@
   --brand-strong-hover: #3730a3;
   --brand-alt: #0284c7;
   --destructive: #dc2626;
+  --warning: #b45309;
   --scrollbar: #cbd5e1;
   --hairline: rgb(15 23 42 / 0.08);
   --hairline-strong: rgb(15 23 42 / 0.16);
@@ -213,6 +221,7 @@
   --brand-strong-hover: #7c2d12;
   --brand-alt: #0f766e;
   --destructive: #dc2626;
+  --warning: #b45309;
   --scrollbar: #d6cfc2;
   --hairline: rgb(28 25 23 / 0.09);
   --hairline-strong: rgb(28 25 23 / 0.18);
@@ -236,6 +245,7 @@
   --brand-strong-hover: #075985;
   --brand-alt: #4f46e5;
   --destructive: #dc2626;
+  --warning: #b45309;
   --scrollbar: #bfd0e0;
   --hairline: rgb(15 23 42 / 0.09);
   --hairline-strong: rgb(15 23 42 / 0.17);
@@ -259,6 +269,7 @@
   --brand-strong-hover: #4338ca;
   --brand-alt: #0e7490;
   --destructive: #dc2626;
+  --warning: #b45309;
   --scrollbar: #cbd5e1;
   --hairline: rgb(15 23 42 / 0.09);
   --hairline-strong: rgb(15 23 42 / 0.18);
@@ -282,6 +293,7 @@
   --brand-strong-hover: #7a2fe0;
   --brand-alt: #126b73;
   --destructive: #d20f39;
+  --warning: #df8e1d;
   --scrollbar: #bcc0cc;
   --hairline: rgb(15 23 42 / 0.09);
   --hairline-strong: rgb(15 23 42 / 0.18);
@@ -356,6 +368,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

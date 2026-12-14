@@ -2,6 +2,7 @@
 //! reading state. The network and file work happens here; parsing, matching
 //! and SQL live in their own files.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -155,6 +156,7 @@ impl Feeds {
             }
             return Err(err);
         }
+        self.top_up_stored(&row).await;
         self.changed();
         // Pictures arrive afterwards so adding a source does not wait for them.
         let feeds = self.clone();
@@ -232,42 +234,74 @@ impl Feeds {
     }
 
     /// Page `page` (2 to 50) of the sources' own listing (all sources when
-    /// `feed_id` is `None`): fetched live, never stored. At least
-    /// [`pages::MIN_PAGE_ITEMS`] downloadable cards and an even count: a short
-    /// page borrows the missing ones from the next (the next page then skips
-    /// them). Cards come back at once with the covers already cached; the rest
-    /// follow as events, and the next pages are fetched ahead.
+    /// `feed_id` is `None`): fetched live, never stored. Exactly
+    /// [`pages::PAGE_SIZE`] downloadable cards (fewer only where the listing
+    /// ends), none of them on page 1 or an earlier page: the page is a slice of
+    /// the deduplicated live stream (`pages`). Cards come back at once with the
+    /// covers already cached; the rest follow as events, and the next page is
+    /// fetched ahead.
     pub async fn fetch_page(&self, feed_id: Option<i64>, page: u32) -> AppResult<Vec<FeedItem>> {
         search::check_page(page)?;
         let _one_at_a_time = self.inner.searching.lock().await;
-        let (sources, matcher) = self
+        let (sources, matcher, shown) = self
             .db()
             .run(move |c| {
                 let settings = repo::settings(c)?;
                 let matcher = Matcher::new(&repo::library_titles(c)?, &settings.blocked);
                 let sources: Vec<Feed> = repo::feeds(c)?.into_iter().filter(|f| feed_id.is_none_or(|id| id == f.id)).collect();
-                Ok((sources, matcher))
+                let shown = first_page_keys(c, feed_id, &matcher)?;
+                Ok((sources, matcher, shown))
             })
             .await?;
         if sources.is_empty() {
             return Err(AppError::NotFound("Haber kaynağı".into()));
         }
-        let (sources, matcher) = (Arc::new(sources), Arc::new(matcher));
-        let base = self.page_base(&sources, &matcher, (feed_id, page)).await?;
-        let skip = self.pages().skip((feed_id, page));
-        let next = if pages::needs_top_up(base.len(), skip) {
-            // The listing may simply end here: then the page stays short.
-            self.page_base(&sources, &matcher, (feed_id, page + 1)).await.unwrap_or_default()
-        } else {
-            Arc::default()
-        };
-        let (list, borrowed) = pages::top_up(&base, &next, skip);
-        self.pages().set_skip((feed_id, page + 1), borrowed);
-        self.prefetch(sources, matcher, feed_id, page);
+        let (sources, matcher, shown) = (Arc::new(sources), Arc::new(matcher), Arc::new(shown));
+        let stream = self.stream(&sources, &matcher, feed_id, &shown, pages::needed_for(page)).await?;
+        let list = pages::slice_page(&stream, page);
+        self.prefetch(sources, matcher, shown, feed_id, page);
         Ok(self.publish(list))
     }
 
-    /// One listing page as cards (downloadable, not hidden), from the page
+    /// The live listing after page 1 until it holds `need` cards (or the
+    /// listing ends): source pages 1, 2, 3… in order, without what page 1
+    /// shows and without repeats. A failing first source page is an error;
+    /// a later one ends the listing.
+    async fn stream(
+        &self,
+        sources: &[Feed],
+        matcher: &Matcher,
+        feed_id: Option<i64>,
+        shown: &HashSet<(i64, String)>,
+        need: usize,
+    ) -> AppResult<Vec<(FeedItem, search::Remote)>> {
+        let mut seen = shown.clone();
+        let mut stream = Vec::new();
+        let mut empty_in_a_row = 0;
+        for number in 1..=search::MAX_PAGE {
+            if stream.len() >= need {
+                break;
+            }
+            let cards = match self.page_base(sources, matcher, (feed_id, number)).await {
+                Ok(cards) => cards,
+                Err(err) if number == 1 => return Err(err),
+                Err(err) => {
+                    tracing::debug!(page = number, error = %err, "the listing ends here");
+                    break;
+                }
+            };
+            let before = stream.len();
+            pages::extend_unique(&mut stream, &mut seen, &cards, |(item, remote)| (item.feed_id, remote.guid.clone()));
+            // Pages with nothing new (only sticky posts or repeats) three times running: the listing is over.
+            empty_in_a_row = if stream.len() == before { empty_in_a_row + 1 } else { 0 };
+            if empty_in_a_row >= 3 {
+                break;
+            }
+        }
+        Ok(stream)
+    }
+
+    /// One source page as cards (downloadable, not hidden), from the page
     /// cache or the sources. A source that fails is left out; all failing is an error.
     async fn page_base(&self, sources: &[Feed], matcher: &Matcher, key: PageKey) -> AppResult<Arc<Vec<(FeedItem, search::Remote)>>> {
         if let Some(hit) = self.pages().get(key, std::time::Instant::now()) {
@@ -293,36 +327,40 @@ impl Feeds {
     }
 
     async fn page_one(&self, source: &Feed, page: u32, matcher: &Matcher) -> AppResult<Vec<(FeedItem, search::Remote)>> {
-        let url = search::paged_url(&source.url, page)?;
-        let client = source_client(&source.url)?;
-        let fetched = net::fetch(&client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
-        let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
-        let parsed = blocking_parse(body).await?;
+        let parsed = self.fetch_listing(&source.url, page).await?;
         Ok(search::cards(parsed, source.id, &source.title, matcher))
     }
 
-    /// Quietly warms the cache with the two pages after `page` and the covers
-    /// of the first of them, so the next click opens at once.
-    fn prefetch(&self, sources: Arc<Vec<Feed>>, matcher: Arc<Matcher>, feed_id: Option<i64>, page: u32) {
+    /// Source page `page` of a source's listing, parsed.
+    async fn fetch_listing(&self, feed_url: &str, page: u32) -> AppResult<ParsedFeed> {
+        let url = search::listing_url(feed_url, page)?;
+        let client = source_client(feed_url)?;
+        let fetched = net::fetch(&client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
+        let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
+        blocking_parse(body).await
+    }
+
+    /// Quietly warms the cache with the source pages the next page needs and
+    /// downloads that page's covers, so the next click opens at once.
+    fn prefetch(&self, sources: Arc<Vec<Feed>>, matcher: Arc<Matcher>, shown: Arc<HashSet<(i64, String)>>, feed_id: Option<i64>, page: u32) {
+        if page >= search::MAX_PAGE {
+            return;
+        }
         let feeds = self.clone();
         tauri::async_runtime::spawn(async move {
-            let mut ahead = None;
-            for next in [page + 1, page + 2] {
-                match feeds.page_base(&sources, &matcher, (feed_id, next)).await {
-                    Ok(cards) if next == page + 1 => ahead = Some(cards),
-                    Ok(_) => {}
-                    Err(err) => {
-                        tracing::debug!(page = next, error = %err, "prefetch stopped");
-                        break;
-                    }
+            let next = page + 1;
+            let stream = match feeds.stream(&sources, &matcher, feed_id, &shown, pages::needed_for(next)).await {
+                Ok(stream) => stream,
+                Err(err) => {
+                    tracing::debug!(page = next, error = %err, "prefetch stopped");
+                    return;
                 }
-            }
-            let Some(cards) = ahead else { return };
-            let jobs: Vec<_> = cards
-                .iter()
+            };
+            let jobs: Vec<_> = pages::slice_page(&stream, next)
+                .into_iter()
                 .take(PREFETCH_COVERS)
                 .filter(|(_, r)| !r.image_candidates.is_empty() && feeds.cached_cover(&r.image_candidates).is_none())
-                .map(|(_, r)| (None, r.image_candidates.clone()))
+                .map(|(_, r)| (None, r.image_candidates))
                 .collect();
             feeds.download_covers(jobs, None).await;
         });
@@ -517,9 +555,50 @@ impl Feeds {
     }
 
     async fn refresh_one(&self, row: &FeedRow) -> AppResult<u32> {
-        let new_items = self.fetch_and_ingest(row).await?;
+        let new_items = self.fetch_and_ingest(row).await? + self.top_up_stored(row).await;
         self.fetch_images(row.id).await;
         Ok(new_items)
+    }
+
+    /// When the stored list cannot fill page 1 with [`pages::PAGE_SIZE`]
+    /// downloadable releases (e.g. 7 of the 10 newest posts have a link), the
+    /// source's second page is stored too. Returns the new items; a failure
+    /// only leaves page 1 short.
+    async fn top_up_stored(&self, row: &FeedRow) -> u32 {
+        let id = row.id;
+        let stored = self
+            .db()
+            .run(move |c| {
+                let settings = repo::settings(c)?;
+                let matcher = Matcher::new(&repo::library_titles(c)?, &settings.blocked);
+                Ok(filter::select_page(repo::items(c, Some(id))?, &matcher, &first_page_filter(Some(id))).total)
+            })
+            .await;
+        match stored {
+            Ok(total) if pages::first_page_short(total) => {}
+            Ok(_) => return 0,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not count stored releases");
+                return 0;
+            }
+        }
+        let added = async {
+            let mut parsed = self.fetch_listing(&row.url, 2).await?;
+            parse::newest_first(&mut parsed.items, KEEP_ITEMS as usize);
+            let (new_items, stale) = self
+                .db()
+                .run(move |c| {
+                    let new_items = repo::upsert_items(c, id, &parsed.items, unix_now())?;
+                    Ok((new_items, repo::prune(c, id, KEEP_ITEMS)?))
+                })
+                .await?;
+            self.delete_images(&stale).await;
+            Ok::<_, AppError>(new_items)
+        };
+        added.await.unwrap_or_else(|err| {
+            tracing::debug!(feed_id = id, error = %err, "second source page not stored");
+            0
+        })
     }
 
     async fn fetch_and_ingest(&self, row: &FeedRow) -> AppResult<u32> {
@@ -634,13 +713,26 @@ impl Feeds {
     }
 }
 
-/// Deletes what is inside `dir` (the folder itself stays). Missing is fine.
+/// The stored list's page 1: its first [`pages::PAGE_SIZE`] downloadable,
+/// not hidden releases (the same filter the page uses with an empty search).
+fn first_page_filter(feed_id: Option<i64>) -> ItemFilter {
+    ItemFilter { feed_id, downloadable_only: true, limit: u32::try_from(pages::PAGE_SIZE).unwrap_or(8), ..ItemFilter::default() }
+}
+
+/// `(source, guid)` of what page 1 shows, so live pages never repeat it.
+fn first_page_keys(c: &rusqlite::Connection, feed_id: Option<i64>, matcher: &Matcher) -> AppResult<HashSet<(i64, String)>> {
+    let page = filter::select_page(repo::items(c, feed_id)?, matcher, &first_page_filter(feed_id));
+    let ids: Vec<i64> = page.items.iter().map(|i| i.id).collect();
+    Ok(repo::item_keys(c, &ids)?.into_iter().collect())
+}
+
 /// A client for one source's own host (redirects stay on it).
 fn source_client(feed_url: &str) -> AppResult<reqwest::Client> {
     let host = net::parse_https_url(feed_url)?.host_str().map(str::to_owned).unwrap_or_default();
     net::host_client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")), &host)
 }
 
+/// Deletes what is inside `dir` (the folder itself stays). Missing is fine.
 fn clear_dir(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {

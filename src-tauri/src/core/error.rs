@@ -45,7 +45,9 @@ pub enum AppError {
     #[error("Bu uygulama yönetici yetkisi istiyor; Vanta Deck yetki yükseltmez")]
     ElevationRequired,
 
-    /// A remote service rejected or failed the request.
+    /// A remote service, or an outside program or OS facility the app drives
+    /// (the torrent engine, `powercfg`, the disk list), rejected or failed
+    /// the request. The message is fixed, user-facing text.
     #[error("{0}")]
     Remote(String),
 

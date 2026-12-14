@@ -230,6 +230,18 @@ pub fn item_url(c: &Connection, id: i64) -> AppResult<String> {
     url.flatten().ok_or_else(|| AppError::NotFound("Haber bağlantısı".into()))
 }
 
+/// `(source id, guid)` of each stored item in `ids` (unknown ids are left out).
+pub fn item_keys(c: &Connection, ids: &[i64]) -> AppResult<Vec<(i64, String)>> {
+    let mut stmt = c.prepare("SELECT feed_id, guid FROM feed_items WHERE id = ?1")?;
+    let mut keys = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(key) = stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional()? {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
+}
+
 /// The title and stored download addresses (magnet, `.torrent`) of an item.
 pub fn download_source(c: &Connection, id: i64) -> AppResult<(String, Option<String>, Option<String>)> {
     c.query_row("SELECT title, magnet, enclosure_url FROM feed_items WHERE id = ?1", [id], |r| {

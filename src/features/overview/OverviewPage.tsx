@@ -15,6 +15,7 @@ import { PathActions } from "@/components/ui/path-actions";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
+import { MaintenanceSummaryCard } from "@/features/maintenance-hub";
 import { assetUrl, type CloudGame, type Game, ipc } from "@/lib/tauri";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -58,6 +59,9 @@ export function OverviewPage() {
         </motion.div>
         <motion.div variants={cell} className="col-span-12 flex @4xl:col-span-7">
           <CoreCard />
+        </motion.div>
+        <motion.div variants={cell} className="col-span-12 flex">
+          <MaintenanceSummaryCard />
         </motion.div>
       </motion.div>
     </>
@@ -459,21 +463,22 @@ const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ label: stri
       { label: "Sistem tepsisi", status: "done" },
       { label: "Oyun kütüphanesi", status: "done" },
       { label: "Cloud Save", status: "done" },
+      { label: "Repack oyunlar", status: "done" },
+      { label: "Torrent", status: "done" },
     ],
   },
   {
     phase: 2,
     items: [
-      { label: "Bakım merkezi", status: "next" },
-      { label: "Otomasyon", status: "planned" },
-      { label: "Torrent", status: "planned" },
-      { label: "Feed takibi", status: "planned" },
+      { label: "Depolama analizi", status: "done" },
+      { label: "Bakım merkezi", status: "done" },
+      { label: "Otomasyon", status: "done" },
     ],
   },
   {
     phase: 3,
     items: [
-      { label: "Windows servisi", status: "planned" },
+      { label: "Windows servisi", status: "next" },
       { label: "DPI ve DNS", status: "planned" },
       { label: "Fan kontrolü", status: "planned" },
     ],
