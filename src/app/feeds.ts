@@ -1,7 +1,7 @@
 /**
  * News feeds state shared by the shell: the sources (with unread counts) and
  * the live subscription to `vanta://feeds-changed`. The item list itself lives
- * in the Sürüm Akışı page. Read with selectors.
+ * in the Repack Oyunlar page. Read with selectors.
  */
 import { create } from "zustand";
 import { errorMessage, events, type Feed, ipc } from "@/lib/tauri";

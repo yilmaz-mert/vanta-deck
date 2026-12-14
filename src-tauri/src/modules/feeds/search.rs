@@ -10,6 +10,7 @@ use reqwest::Url;
 use super::filter::Matcher;
 use super::model::{DownloadKind, FeedItem};
 use super::parse::{ParsedFeed, ParsedItem};
+use crate::core::title::normalize_title;
 use crate::core::error::{AppError, AppResult};
 use crate::core::net;
 
@@ -17,7 +18,10 @@ pub const PLACEHOLDER: &str = "{query}";
 pub const MAX_TEMPLATE_CHARS: usize = 300;
 pub const MAX_QUERY_CHARS: usize = 100;
 /// Cards one search returns, over all sources.
-pub const MAX_RESULTS: usize = 50;
+pub const MAX_RESULTS: usize = 20;
+/// A phrase search that finds fewer downloadable items than this is topped up
+/// with the plain (unquoted) search.
+pub const MIN_PHRASE_HITS: usize = 3;
 
 /// The address a source may be searched at: `https`, containing `{query}`,
 /// on exactly the host (and port) of the source itself. `None` for blank.
@@ -87,6 +91,8 @@ pub struct Remote {
     pub magnet: Option<String>,
     pub torrent_url: Option<String>,
     pub page_url: Option<String>,
+    /// The cover address: fetched into the search cache, never sent to the webview.
+    pub image_url: Option<String>,
 }
 
 /// The latest search's results. Ids are negative and never reused, so a card
@@ -146,12 +152,64 @@ fn card(i: ParsedItem, feed_id: i64, feed_title: &str, matcher: &Matcher) -> (Fe
         read: true,
         matches: m.games.into_iter().chain(m.keywords).collect(),
     };
-    (item, Remote { title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url })
+    (item, Remote { title: i.title, magnet: i.magnet, torrent_url: i.enclosure_url, page_url: i.url, image_url: i.image_url })
 }
 
-/// Newest first (undated last), at most [`MAX_RESULTS`].
-pub fn newest(mut found: Vec<(FeedItem, Remote)>) -> Vec<(FeedItem, Remote)> {
-    found.sort_by_key(|(item, _)| std::cmp::Reverse(item.published_at.unwrap_or(i64::MIN)));
+/// The phrase form of a multi-word search (`"hollow knight"`), unless the
+/// user already quoted something or typed a single word. Plain CMS searches
+/// return the newest ten posts that mention the words anywhere in the body;
+/// the phrase form keeps the post that is actually about them in that ten.
+pub fn quoted(query: &str) -> Option<String> {
+    (query.split_whitespace().count() > 1 && !query.contains('"')).then(|| format!("\"{query}\""))
+}
+
+/// How many of `items` can be downloaded.
+pub fn downloadable(items: &[ParsedItem]) -> usize {
+    items.iter().filter(|i| i.magnet.is_some() || i.enclosure_url.is_some()).count()
+}
+
+/// `first` followed by those of `more` it does not already have (same page
+/// link, or same guid when there is no link).
+pub fn merge_unique(mut first: Vec<ParsedItem>, more: Vec<ParsedItem>) -> Vec<ParsedItem> {
+    let key = |i: &ParsedItem| i.url.clone().unwrap_or_else(|| i.guid.clone());
+    let mut seen: std::collections::HashSet<String> = first.iter().map(key).collect();
+    for item in more {
+        if seen.insert(key(&item)) {
+            first.push(item);
+        }
+    }
+    first
+}
+
+/// 4 the title has the whole phrase · 3 it has every word · 2 some word ·
+/// 1 only the summary or details do · 0 none (the site matched something we
+/// cannot see).
+pub fn relevance(item: &FeedItem, query: &str) -> u8 {
+    let phrase = normalize_title(query);
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    if words.is_empty() {
+        return 0;
+    }
+    let title = format!(" {} ", normalize_title(&item.title));
+    if title.contains(&format!(" {phrase} ")) {
+        return 4;
+    }
+    if words.iter().all(|w| title.contains(w)) {
+        return 3;
+    }
+    if words.iter().any(|w| title.contains(w)) {
+        return 2;
+    }
+    let details = item.meta.iter().map(|p| p.value.as_str()).collect::<Vec<_>>().join(" ");
+    let rest = normalize_title(&format!("{} {details}", item.summary));
+    u8::from(words.iter().any(|w| rest.contains(w)))
+}
+
+/// Best match first, newest first among equals (undated last), at most
+/// [`MAX_RESULTS`]. The server's own order (newest posts that merely mention
+/// the words) is not a ranking.
+pub fn ranked(mut found: Vec<(FeedItem, Remote)>, query: &str) -> Vec<(FeedItem, Remote)> {
+    found.sort_by_key(|(item, _)| (std::cmp::Reverse(relevance(item, query)), std::cmp::Reverse(item.published_at.unwrap_or(i64::MIN))));
     found.truncate(MAX_RESULTS);
     found
 }
@@ -216,22 +274,92 @@ mod tests {
     fn a_synthetic_answer_becomes_clean_downloadable_cards_that_keep_addresses_in_rust() -> AppResult<()> {
         let parsed = parse::parse(synthetic_answer().as_bytes())?;
         let matcher = Matcher::new(&[], &[], &["cam rip".to_owned()]);
-        let found = newest(cards(parsed, 7, "Games", &matcher));
+        let found = ranked(cards(parsed, 7, "Games", &matcher), "alpha quest");
         let titles: Vec<&str> = found.iter().map(|(i, _)| i.title.as_str()).collect();
-        assert_eq!(titles, ["Delta Torrent", "Alpha Quest v1.2"], "no download / hidden title: dropped; newest first");
+        assert_eq!(titles, ["Alpha Quest v1.2", "Delta Torrent"], "no download / hidden title: dropped; best match first");
 
-        let (alpha, remote) = &found[1];
+        let (alpha, remote) = &found[0];
         assert_eq!(alpha.download, Some(DownloadKind::Magnet));
         assert_eq!(alpha.summary, "A tale.", "mirror dump cut");
         let keys: Vec<&str> = alpha.meta.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["Tür", "Boyut"], "hoster line is no chip");
         assert!(remote.magnet.as_deref().is_some_and(|m| m.contains(HASH)));
-        assert_eq!(found[0].0.download, Some(DownloadKind::TorrentFile));
-        assert_eq!(found[0].0.download_bytes, Some(2048));
+        assert_eq!(found[1].0.download, Some(DownloadKind::TorrentFile));
+        assert_eq!(found[1].0.download_bytes, Some(2048));
 
         // Only ids and kinds are serialized for the webview.
-        let json = serde_json::to_string(&found[1].0).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        let json = serde_json::to_string(&found[0].0).map_err(|e| AppError::InvalidInput(e.to_string()))?;
         assert!(!json.contains("magnet:") && !json.contains(HASH) && !json.contains(".torrent"), "{json}");
+        Ok(())
+    }
+
+    fn post(guid: &str, title: &str, body: &str, day: u32) -> String {
+        format!(
+            r#"<item><title>{title}</title><link>https://games.example.com/{guid}</link><guid>{guid}</guid><pubDate>Mon, {day:02} Jun 2026 10:00:00 +0000</pubDate>
+<enclosure url="https://games.example.com/{guid}.torrent" length="10" type="application/x-bittorrent"/><description>{body}</description></item>"#
+        )
+    }
+
+    fn answer(items: &[String]) -> String {
+        format!(r#"<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>{}</channel></rss>"#, items.concat())
+    }
+
+    #[test]
+    fn a_multi_word_search_is_sent_as_a_phrase_first_unless_quoted_already() {
+        assert_eq!(quoted("hollow knight").as_deref(), Some("\"hollow knight\""));
+        assert_eq!(quoted("hades"), None, "one word needs no phrase");
+        assert_eq!(quoted("\"hollow knight\""), None, "the user already quoted");
+        assert_eq!(quoted("hollow \"knight\" silksong"), None);
+        let url = expand("https://games.example.com/?s={query}", "\"hollow knight\"").map(|u| u.to_string());
+        assert_eq!(url.as_deref().ok(), Some("https://games.example.com/?s=%22hollow%20knight%22"));
+    }
+
+    #[test]
+    fn the_plain_search_tops_up_a_thin_phrase_search_without_duplicates() -> AppResult<()> {
+        // The phrase answer: the one real post. The plain answer: ten newer posts that only
+        // mention the words in their text, plus the real post again.
+        let phrase = parse::parse(answer(&[post("real", "Hollow Knight Silksong", "x", 1)]).as_bytes())?.items;
+        assert!(downloadable(&phrase) < MIN_PHRASE_HITS, "a thin phrase answer asks for the plain search");
+        let mut noisy: Vec<String> = (2..=11).map(|d| post(&format!("n{d}"), &format!("Other Game {d}"), "mentions hollow knight once", d)).collect();
+        noisy.push(post("real", "Hollow Knight Silksong", "x", 1));
+        let plain = parse::parse(answer(&noisy).as_bytes())?.items;
+        let merged = merge_unique(phrase, plain);
+        assert_eq!(merged.len(), 11, "the repeated post is kept once");
+
+        let matcher = Matcher::new(&[], &[], &[]);
+        let found = ranked(cards(ParsedFeed { title: "S".into(), items: merged }, 1, "S", &matcher), "hollow knight");
+        assert_eq!(found[0].0.title, "Hollow Knight Silksong", "the real title outranks newer posts that only mention it");
+        assert_eq!(found.len(), MAX_RESULTS.min(11));
+        Ok(())
+    }
+
+    #[test]
+    fn relevance_orders_phrase_then_all_words_then_some_then_text_only() -> AppResult<()> {
+        let items = [
+            post("a", "Knight of Hollow Lands", "x", 9),
+            post("b", "Hollow Knight: Silksong", "x", 1),
+            post("c", "Another Game", "a hollow knight appears", 8),
+            post("d", "Hollow Caves", "x", 7),
+            post("e", "Unrelated", "nothing here", 10),
+            post("f", "Hollow Knight Complete Edition", "x", 5),
+        ];
+        let matcher = Matcher::new(&[], &[], &[]);
+        let parsed = parse::parse(answer(&items).as_bytes())?;
+        let found = ranked(cards(parsed, 1, "S", &matcher), "Hollow Knight");
+        let order: Vec<&str> = found.iter().map(|(i, _)| i.title.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "Hollow Knight Complete Edition", // phrase, newer of the two phrase titles (day 5 > day 1)
+                "Hollow Knight: Silksong",
+                "Knight of Hollow Lands", // every word, no phrase
+                "Hollow Caves",           // some word
+                "Another Game",           // only the summary
+                "Unrelated",              // nothing visible
+            ]
+        );
+        let scores: Vec<u8> = found.iter().map(|(i, _)| relevance(i, "Hollow Knight")).collect();
+        assert_eq!(scores, [4, 4, 3, 2, 1, 0]);
         Ok(())
     }
 

@@ -89,8 +89,8 @@ export function FeedsPage() {
   const noSources = feeds !== null && feeds.length === 0;
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <PageHeader title="Sürüm Akışı" />
+    <div className="mx-auto w-full max-w-[1600px]">
+      <PageHeader title="Repack Oyunlar" />
 
       {noSources ? (
         <EmptyState
@@ -112,7 +112,7 @@ export function FeedsPage() {
                 <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
                 <Input
                   type="search"
-                  aria-label="Sürüm akışında ara"
+                  aria-label="Repack oyunlarda ara"
                   placeholder="Başlık, özet, tür, boyut ara…"
                   value={searchText}
                   onChange={(e) => {
@@ -214,15 +214,15 @@ function ItemCard({ item }: { item: FeedItem }) {
   };
 
   return (
-    <li className={cn("flex rounded-[14px] border border-hairline bg-surface", "gap-4 p-4")}>
+    <li className={cn("flex h-full rounded-[14px] border border-hairline bg-surface", "gap-4 p-4")}>
       <div
         className={cn(
-          "grid aspect-[2/3] shrink-0 place-items-center self-start overflow-hidden rounded-lg border border-hairline bg-elevated",
-          "w-28 sm:w-32",
+          "grid shrink-0 place-items-center self-start overflow-hidden rounded-lg border border-hairline bg-elevated",
+          "h-[168px] w-28 sm:h-[192px] sm:w-32",
         )}
       >
         {image ? (
-          <img src={image} alt="" loading="lazy" onError={() => setBroken(true)} className="size-full object-cover" />
+          <img src={image} alt="" loading="lazy" onError={() => setBroken(true)} className="h-full w-full object-cover" />
         ) : (
           <Newspaper className="size-6 text-faint" strokeWidth={1.5} aria-hidden />
         )}

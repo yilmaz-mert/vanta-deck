@@ -38,11 +38,23 @@ use service::Feeds;
 
 /// `$APPDATA/feed-images/` — local copies of item pictures (asset scope).
 const IMAGES_DIR: &str = "feed-images";
+/// `$APPDATA/feed-search-cache/` — covers of the latest source search only
+/// (asset scope); emptied at start-up, before each search and at exit.
+const SEARCH_CACHE_DIR: &str = "feed-search-cache";
+
+/// Called when the app exits: no search cover outlives the run.
+pub fn shutdown(app: &AppHandle) {
+    if let Some(feeds) = app.try_state::<Feeds>() {
+        feeds.clear_search_cache();
+    }
+}
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
     let images_dir = data_dir.join(IMAGES_DIR);
     std::fs::create_dir_all(&images_dir)?;
-    let feeds = Feeds::new(app.clone(), db, bus, images_dir)?;
+    let search_cache = data_dir.join(SEARCH_CACHE_DIR);
+    let feeds = Feeds::new(app.clone(), db, bus, images_dir, search_cache)?;
+    feeds.clear_search_cache(); // leftovers of a crash
     feeds.spawn_scheduler();
     app.manage(feeds);
     Ok(())

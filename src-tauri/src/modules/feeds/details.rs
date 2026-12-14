@@ -11,10 +11,9 @@ use super::model::MetaPair;
 pub const MAX_PAIRS: usize = 10;
 const MAX_KEY_CHARS: usize = 24;
 const MAX_VALUE_CHARS: usize = 120;
-/// A detail chip stays short: a known label's value is cut here, an unknown
-/// label's longer value is not a chip at all.
+/// A detail chip stays short: a longer value is cut here.
 const MAX_CHIP_CHARS: usize = 60;
-/// Unknown labels are only trusted inside a block that also has this many known ones.
+/// A block of details has at least this many known labels.
 const KNOWN_LABELS_NEEDED: usize = 2;
 
 static DETAIL: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -47,18 +46,16 @@ pub fn without_download_noise(lines: &[String]) -> Vec<String> {
     lines.iter().take_while(|l| !is_download_noise(l)).cloned().collect()
 }
 
-fn short_value(value: &str, known: bool) -> Option<String> {
+fn short_value(value: &str) -> Option<String> {
     if value.chars().count() <= MAX_CHIP_CHARS {
         return Some(value.to_owned());
     }
-    known.then(|| {
-        let mut cut: String = value.chars().take(MAX_CHIP_CHARS).collect();
-        if let Some(space) = cut.rfind(' ') {
-            cut.truncate(space);
-        }
-        let trimmed = cut.trim_end_matches([',', ';', ' ']);
-        format!("{trimmed}…")
-    })
+    let mut cut: String = value.chars().take(MAX_CHIP_CHARS).collect();
+    if let Some(space) = cut.rfind(' ') {
+        cut.truncate(space);
+    }
+    let trimmed = cut.trim_end_matches([',', ';', ' ']);
+    Some(format!("{trimmed}…"))
 }
 
 /// The label every known spelling is shown under (Turkish UI).
@@ -67,7 +64,7 @@ fn canonical(label: &str) -> Option<&'static str> {
     Some(match key.as_str() {
         "genre" | "genres" | "genres/tags" | "tags" | "tag" | "category" | "categories" | "tür" | "türler" | "tur" => "Tür",
         "size" | "original size" | "repack size" | "file size" | "download size" | "boyut" | "boyutu" => "Boyut",
-        "version" | "build" | "ver" | "sürüm" | "surum" => "Sürüm",
+        "version" | "game version" | "app version" | "game build" | "build" | "ver" | "sürüm" | "surum" => "Sürüm",
         "language" | "languages" | "dil" | "diller" | "interface language" => "Dil",
         "developer" | "developers" | "publisher" | "company" | "companies" | "studio" | "geliştirici" | "yayıncı" | "yapımcı" => {
             "Yapımcı"
@@ -80,10 +77,11 @@ fn canonical(label: &str) -> Option<&'static str> {
 /// Splits `lines` (already plain text, one per source line) into `Label: value`
 /// details and the rest of the prose.
 ///
-/// A line is a detail when it is short and shaped `Label: value`. A label we
-/// know (Genre, Size, Version, Language…) is always accepted; an unknown one
-/// ("Important: …" in a news post) only when the item also has at least two
-/// known labels, i.e. it really is a details block.
+/// A line is a detail when it is short and shaped `Label: value` with a label
+/// we know (Genre, Size, Version, Language…, see `canonical`). No other label
+/// ever becomes a chip. When the item has a details block (two or more known
+/// labels), its unknown `Label: value` lines (feature lists, hosters…) are
+/// dropped; elsewhere they stay prose.
 pub fn meta_of(lines: &[String]) -> (Vec<MetaPair>, Vec<String>) {
     let Some(shape) = DETAIL.as_ref() else {
         return (Vec::new(), lines.to_vec());
@@ -116,16 +114,23 @@ pub fn meta_of(lines: &[String]) -> (Vec<MetaPair>, Vec<String>) {
         };
         found.push(Candidate { index, key, known, value });
     }
+    // Only the fixed set of labels ever becomes a chip. Inside a details block
+    // (two or more known labels) the other `Label: value` lines are feature
+    // lists and the like: no chip, and no prose either.
     let block = found.iter().filter(|c| c.known).count() >= KNOWN_LABELS_NEEDED;
     let mut pairs: Vec<MetaPair> = Vec::new();
     let mut used = Vec::new();
-    // Known, short labels first: they are what the cards are meant to show.
-    let (known, unknown): (Vec<_>, Vec<_>) = found.into_iter().partition(|c| c.known);
-    for c in known.into_iter().chain(unknown) {
-        if !(c.known || block) || pairs.len() >= MAX_PAIRS || pairs.iter().any(|p| p.key == c.key) {
+    for c in found {
+        if !c.known {
+            if block {
+                dropped.push(c.index);
+            }
             continue;
         }
-        let Some(value) = short_value(&c.value, c.known) else { continue };
+        if pairs.len() >= MAX_PAIRS || pairs.iter().any(|p| p.key == c.key) {
+            continue;
+        }
+        let Some(value) = short_value(&c.value) else { continue };
         used.push(c.index);
         pairs.push(MetaPair { key: c.key, value });
     }
@@ -154,10 +159,16 @@ mod tests {
     }
 
     #[test]
-    fn turkish_labels_and_an_unknown_label_inside_a_block_are_kept() {
-        let (pairs, _) = meta_of(&lines("Tür: Aksiyon\nBoyut: 2 GB\nPlatform: PC"));
-        let keys: Vec<&str> = pairs.iter().map(|p| p.key.as_str()).collect();
-        assert_eq!(keys, ["Tür", "Boyut", "Platform"]);
+    fn only_the_fixed_labels_become_chips_and_feature_lists_vanish_from_a_block() {
+        let (pairs, rest) = meta_of(&lines(
+            "Tür: Aksiyon\nBoyut: 2 GB\nAllies and quests: Yes\nPrecise movement: Yes\nGame version: 1.4.2\nFilehoster: DataNodes\nPlatform: PC\nA short blurb.",
+        ));
+        let got: Vec<(&str, &str)> = pairs.iter().map(|p| (p.key.as_str(), p.value.as_str())).collect();
+        assert_eq!(got, [("Tür", "Aksiyon"), ("Boyut", "2 GB"), ("Sürüm", "1.4.2")]);
+        assert_eq!(rest, ["A short blurb."], "no stray feature lines in the summary either");
+        // Without a block of known labels an unknown line is just prose.
+        let (pairs, rest) = meta_of(&lines("Platform: PC\nNote: patch out soon"));
+        assert!(pairs.is_empty() && rest.len() == 2);
     }
 
     #[test]
@@ -190,12 +201,11 @@ mod tests {
     }
 
     #[test]
-    fn chips_are_short_and_known_labels_come_first() {
+    fn chip_values_are_cut_to_a_short_length() {
         let long_known = format!("Genres: {}", ["Action", "Adventure", "Indie", "RPG", "Simulation", "Strategy", "Racing", "Sports"].join(", "));
-        let long_unknown = format!("Platform: {}", "x".repeat(70));
-        let (pairs, _) = meta_of(&lines(&format!("Engine: Unity\n{long_unknown}\n{long_known}\nSize: 2 GB")));
+        let (pairs, _) = meta_of(&lines(&format!("{long_known}\nSize: 2 GB")));
         let keys: Vec<&str> = pairs.iter().map(|p| p.key.as_str()).collect();
-        assert_eq!(keys, ["Tür", "Boyut", "Engine"], "known first; the over-long unknown value is no chip");
+        assert_eq!(keys, ["Tür", "Boyut"]);
         let genre = &pairs[0].value;
         assert!(genre.chars().count() <= MAX_CHIP_CHARS + 1 && genre.ends_with('…') && !genre.contains(",…"), "{genre}");
     }

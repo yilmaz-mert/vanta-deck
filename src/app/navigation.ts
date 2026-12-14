@@ -49,7 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { id: "overview", label: "Genel Bakış", icon: LayoutGrid, keywords: ["dashboard", "ana sayfa", "overview"] },
       { id: "library", label: "Oyun Kütüphanesi", icon: Gamepad2, keywords: ["oyunlar", "games", "library"] },
       { id: "cloud-save", label: "Cloud Save", icon: CloudUpload, keywords: ["yedek", "google drive", "kayıt"] },
-      { id: "feeds", label: "Sürüm Akışı", icon: Newspaper, keywords: ["rss", "atom", "feed", "haber", "yama", "sürüm"] },
+      { id: "feeds", label: "Repack Oyunlar", icon: Newspaper, keywords: ["rss", "atom", "feed", "haber", "yama", "sürüm"] },
       { id: "downloads", label: "İndirmeler", icon: Download, keywords: ["torrent", "magnet", "indir", "download"] },
     ],
   },

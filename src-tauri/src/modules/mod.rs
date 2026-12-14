@@ -11,11 +11,8 @@
 //! - `feeds` (Step 3.5): user-added RSS / Atom / JSON news sources.
 //! - `torrent` (Step 3.6): embedded torrent client; previews what `feeds`
 //!   sends through `DownloadRequested` and downloads only once confirmed.
-//! - `indexer` (Step 3.7): Torznab search on the user's own indexer; sends a
-//!   chosen result to the torrent confirmation through `DownloadRequested`.
 
 pub mod cloud_save;
 pub mod feeds;
-pub mod indexer;
 pub mod library;
 pub mod torrent;

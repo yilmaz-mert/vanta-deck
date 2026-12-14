@@ -101,10 +101,10 @@ fn item(entry: &feed_rs::model::Entry) -> Option<ParsedItem> {
     })
 }
 
-/// Source categories / JSON Feed tags as one "Etiketler" detail, unless the
+/// Source categories / JSON Feed tags as the "Tür" detail, unless the
 /// item already says its genre.
 fn add_tags(meta: &mut Vec<MetaPair>, entry: &feed_rs::model::Entry) {
-    if meta.len() >= details::MAX_PAIRS || meta.iter().any(|p| p.key == "Tür" || p.key == "Etiketler") {
+    if meta.len() >= details::MAX_PAIRS || meta.iter().any(|p| p.key == "Tür") {
         return;
     }
     let tags: Vec<String> = entry
@@ -115,7 +115,7 @@ fn add_tags(meta: &mut Vec<MetaPair>, entry: &feed_rs::model::Entry) {
         .take(MAX_TAGS)
         .collect();
     if !tags.is_empty() {
-        meta.push(MetaPair { key: "Etiketler".into(), value: tags.join(", ") });
+        meta.push(MetaPair { key: "Tür".into(), value: tags.join(", ") });
     }
 }
 
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn categories_become_a_tags_detail() -> AppResult<()> {
         let feed = parse(rss_with("Plain text", "<category>Action</category><category>Indie</category>").as_bytes())?;
-        assert_eq!(feed.items[0].meta, [MetaPair { key: "Etiketler".into(), value: "Action, Indie".into() }]);
+        assert_eq!(feed.items[0].meta, [MetaPair { key: "Tür".into(), value: "Action, Indie".into() }]);
         Ok(())
     }
 
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(item.image_url.as_deref(), Some("https://j.test/b.png"));
         assert_eq!((item.enclosure_url.as_deref(), item.enclosure_bytes), (Some("https://j.test/a.torrent"), Some(4096)));
         let keys: Vec<&str> = item.meta.iter().map(|p| p.key.as_str()).collect();
-        assert_eq!(keys, ["Sürüm", "Boyut", "Etiketler"]);
+        assert_eq!(keys, ["Sürüm", "Boyut", "Tür"]);
         Ok(())
     }
 }

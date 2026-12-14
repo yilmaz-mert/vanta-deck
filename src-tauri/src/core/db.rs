@@ -193,6 +193,9 @@ const MIGRATIONS: &[&str] = &[
     // 10: optional per-source search address, e.g. https://site/?s={query}&feed=rss2
     // (same host as the source; validated in Rust).
     "ALTER TABLE feeds ADD COLUMN search_url_template TEXT;",
+    // 11: the Torznab indexer (migration 9) was removed; the source `{query}`
+    // search replaced it. Migration 9 itself stays as published.
+    "DROP TABLE indexer_settings;",
 ];
 
 #[derive(Clone)]
@@ -352,20 +355,20 @@ mod tests {
     }
 
     #[test]
-    fn migration_9_adds_indexer_settings_next_to_existing_data() -> AppResult<()> {
+    fn migration_11_drops_the_unused_indexer_table_and_keeps_the_rest() -> AppResult<()> {
         let conn = Connection::open_in_memory()?;
-        for sql in &MIGRATIONS[..8] {
+        for sql in &MIGRATIONS[..10] {
             conn.execute_batch(sql)?;
         }
-        conn.pragma_update(None, "user_version", 8)?;
+        conn.pragma_update(None, "user_version", 10)?;
         conn.execute("UPDATE torrent_settings SET download_dir = 'D:\\T', seed_on_complete = 1", [])?;
+        conn.execute("UPDATE indexer_settings SET base_url = 'http://x.test/api'", [])?;
         let db = Db::configure(conn)?;
         db.run_blocking(|c| {
             let kept: (String, i64) = c.query_row("SELECT download_dir, seed_on_complete FROM torrent_settings", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!(kept, ("D:\\T".to_owned(), 1));
-            let (url, cats): (Option<String>, String) =
-                c.query_row("SELECT base_url, categories FROM indexer_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            assert_eq!((url, cats.as_str()), (None, ""), "not set up yet");
+            let tables: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'indexer_settings'", [], |r| r.get(0))?;
+            assert_eq!(tables, 0, "the indexer table is gone");
             Ok(())
         })
     }

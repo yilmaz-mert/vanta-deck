@@ -37,6 +37,8 @@ const TICK: Duration = Duration::from_secs(60);
 /// First automatic refresh after start-up.
 const FIRST_REFRESH_DELAY: Duration = Duration::from_secs(20);
 const MAX_ERROR_CHARS: usize = 200;
+/// Source-search covers downloaded in parallel.
+const COVER_DOWNLOADS_AT_ONCE: usize = 5;
 
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
@@ -56,12 +58,17 @@ struct Inner {
     wake: Notify,
     /// The latest "search the source" results: in memory only, never stored.
     remote: std::sync::Mutex<RemoteResults>,
+    /// One source search at a time, so a newer search never has its cover
+    /// folder emptied by an older one still downloading.
+    searching: Mutex<()>,
+    /// `$APPDATA/feed-search-cache/`: covers of the latest search only.
+    search_cache_dir: PathBuf,
 }
 
 impl Feeds {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf, search_cache_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
-        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new(), remote: Default::default() }) })
+        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, images_dir, refreshing: Mutex::new(()), wake: Notify::new(), remote: Default::default(), searching: Mutex::new(()), search_cache_dir }) })
     }
 
     fn db(&self) -> &Db {
@@ -151,9 +158,12 @@ impl Feeds {
 
     /// Searches the sources that have a search address (or just `feed_id`)
     /// through their own site. The answer goes through the same parser and the
-    /// same hiding rules as the stored list and is kept only in memory.
+    /// same hiding rules as the stored list, is ranked by relevance and kept
+    /// only in memory; its covers live in a cache folder that is emptied at
+    /// the next search and when the app closes.
     pub async fn search_remote(&self, query: String, feed_id: Option<i64>) -> AppResult<Vec<FeedItem>> {
         let query = search::clean_query(&query)?;
+        let _one_at_a_time = self.inner.searching.lock().await;
         let (sources, matcher) = self
             .db()
             .run(move |c| {
@@ -181,10 +191,14 @@ impl Feeds {
         {
             return Err(err);
         }
+        let mut ranked = search::ranked(found, &query);
+        self.fetch_search_covers(&mut ranked).await;
         let mut store = self.inner.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(store.replace(search::newest(found)))
+        Ok(store.replace(ranked))
     }
 
+    /// One source: the phrase search first (multi-word queries), topped up with
+    /// the plain search when it finds too little.
     async fn search_one(
         &self,
         query: &str,
@@ -194,13 +208,74 @@ impl Feeds {
         template: &str,
         matcher: &Matcher,
     ) -> AppResult<Vec<(FeedItem, search::Remote)>> {
-        let url = search::expand(template, query)?;
         let host = net::parse_https_url(feed_url)?.host_str().map(str::to_owned).unwrap_or_default();
         let client = net::host_client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")), &host)?;
-        let fetched = net::fetch(&client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
+        let mut items = Vec::new();
+        if let Some(phrase) = search::quoted(query) {
+            match self.fetch_answer(&client, template, &phrase).await {
+                Ok(parsed) => items = parsed.items,
+                Err(err) => tracing::debug!(feed_id = id, error = %err, "phrase search failed; trying the plain search"),
+            }
+        }
+        if items.is_empty() || search::downloadable(&items) < search::MIN_PHRASE_HITS {
+            match self.fetch_answer(&client, template, query).await {
+                Ok(parsed) => items = search::merge_unique(items, parsed.items),
+                Err(err) if items.is_empty() => return Err(err),
+                Err(err) => tracing::debug!(feed_id = id, error = %err, "plain top-up search failed"),
+            }
+        }
+        Ok(search::cards(ParsedFeed { title: title.to_owned(), items }, id, title, matcher))
+    }
+
+    async fn fetch_answer(&self, client: &reqwest::Client, template: &str, words: &str) -> AppResult<ParsedFeed> {
+        let url = search::expand(template, words)?;
+        let fetched = net::fetch(client, url.as_str(), MAX_FEED_BYTES, &Validators::default()).await?;
         let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
-        let parsed = blocking_parse(body).await?;
-        Ok(search::cards(parsed, id, title, matcher))
+        blocking_parse(body).await
+    }
+
+    /// Empties the cover cache and downloads the covers of `results` into it
+    /// (a few at a time, same size and decoding checks as stored pictures).
+    /// A cover that cannot be had leaves the card with the placeholder.
+    async fn fetch_search_covers(&self, results: &mut [(FeedItem, search::Remote)]) {
+        let dir = self.inner.search_cache_dir.clone();
+        let wipe = dir.clone();
+        if let Err(err) = tauri::async_runtime::spawn_blocking(move || clear_dir(&wipe)).await {
+            tracing::warn!(error = %err, "could not empty the search cover cache");
+        }
+        if let Err(err) = tokio::fs::create_dir_all(&dir).await {
+            tracing::warn!(error = %err, "could not create the search cover cache");
+            return;
+        }
+        let permits = Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS_AT_ONCE));
+        let mut tasks = tokio::task::JoinSet::new();
+        for (index, (_, remote)) in results.iter().enumerate().take(search::MAX_RESULTS) {
+            let Some(url) = remote.image_url.clone() else { continue };
+            let (feeds, permits, dir) = (self.clone(), permits.clone(), dir.clone());
+            tasks.spawn(async move {
+                let _slot = permits.acquire().await.ok()?;
+                let jpeg = feeds.cover_jpeg(&url).await.ok()?;
+                let path = dir.join(format!("{}.jpg", images::file_stem(&url)));
+                tokio::fs::write(&path, jpeg).await.ok()?;
+                Some((index, path.to_string_lossy().into_owned()))
+            });
+        }
+        while let Some(done) = tasks.join_next().await {
+            if let Ok(Some((index, path))) = done {
+                results[index].0.image_path = Some(path);
+            }
+        }
+    }
+
+    async fn cover_jpeg(&self, url: &str) -> AppResult<Vec<u8>> {
+        let fetched = net::fetch(&self.inner.http, url, MAX_IMAGE_BYTES, &Validators::default()).await?;
+        let body = fetched.body.ok_or_else(|| AppError::Remote("Boş görsel yanıtı".into()))?;
+        tauri::async_runtime::spawn_blocking(move || images::shrink(&body)).await?
+    }
+
+    /// Removes every search cover (start-up, and when the app closes).
+    pub fn clear_search_cache(&self) {
+        clear_dir(&self.inner.search_cache_dir);
     }
 
     pub async fn remove(&self, id: i64) -> AppResult<()> {
@@ -420,6 +495,18 @@ impl Feeds {
     }
 }
 
+/// Deletes what is inside `dir` (the folder itself stays). Missing is fine.
+fn clear_dir(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        if let Err(err) = removed {
+            tracing::debug!(error = %err, "could not remove a cached cover");
+        }
+    }
+}
+
 async fn blocking_parse(body: Vec<u8>) -> AppResult<ParsedFeed> {
     tauri::async_runtime::spawn_blocking(move || parse::parse(&body)).await?
 }
@@ -545,6 +632,19 @@ mod tests {
         let many: Vec<String> = (0..31).map(|n| format!("kw{n}")).collect();
         let refs: Vec<&str> = many.iter().map(String::as_str).collect();
         assert!(validated(settings(30, &refs)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_the_cover_cache_empties_it_and_keeps_the_folder() -> AppResult<()> {
+        let dir = std::env::temp_dir().join(format!("vd-search-cache-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub"))?;
+        std::fs::write(dir.join("a.jpg"), b"x")?;
+        std::fs::write(dir.join("sub").join("b.jpg"), b"y")?;
+        clear_dir(&dir);
+        assert!(dir.is_dir() && std::fs::read_dir(&dir)?.next().is_none());
+        clear_dir(&dir.join("missing"));
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

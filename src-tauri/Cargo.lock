@@ -6203,7 +6203,6 @@ name = "vanta-deck"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "dirs",
  "feed-rs",
  "getrandom 0.4.4",
@@ -6211,7 +6210,6 @@ dependencies = [
  "image",
  "keyring",
  "librqbit",
- "quick-xml 0.42.0",
  "regex",
  "reqwest",
  "rusqlite",

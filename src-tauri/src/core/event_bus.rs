@@ -52,21 +52,13 @@ pub enum DownloadSource {
     Magnet(String),
     /// An `https` `.torrent` address, fetched through `core::net`.
     TorrentUrl(String),
-    /// A `.torrent` another module already downloaded into
-    /// `$APPDATA/`[`TORRENT_INBOX_DIR`]; the torrent module reads only files
-    /// there and deletes each once read.
-    TorrentFile(std::path::PathBuf),
 }
-
-/// Folder under the app data dir where `.torrent` files wait for the torrent module.
-pub const TORRENT_INBOX_DIR: &str = "torrent-inbox";
 
 impl DownloadSource {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Magnet(_) => "magnet",
             Self::TorrentUrl(_) => "torrentUrl",
-            Self::TorrentFile(_) => "torrentFile",
         }
     }
 }
@@ -175,10 +167,6 @@ mod tests {
         let json = serde_json::to_string(&event)?;
         assert!(!debug.contains("passkey") && !json.contains("passkey"), "{debug} {json}");
         assert!(debug.contains("torrentUrl"));
-
-        let file = DownloadSource::TorrentFile(r"C:\Users\me\AppData\Roaming\x\torrent-inbox\private.torrent".into());
-        let (debug, json) = (format!("{file:?}"), serde_json::to_string(&file)?);
-        assert!(!debug.contains("private") && !json.contains("private"), "{debug} {json}");
         Ok(())
     }
 

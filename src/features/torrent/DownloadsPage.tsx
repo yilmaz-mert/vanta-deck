@@ -7,7 +7,6 @@ import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
-import { IndexerSearchPanel } from "@/features/indexer";
 import { Panel } from "@/components/ui/panel";
 import { dialogs, errorMessage, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -33,14 +32,12 @@ export function DownloadsPage() {
       />
 
       <AddPanel />
-      <IndexerSearchPanel />
-
       {rows !== null && rows.length === 0 ? (
         <EmptyState
           className="mt-5"
           icon={Download}
           title="Henüz indirme yok"
-          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Sürüm Akışı'nda bir sürümün Torrent'e gönder düğmesine bas."
+          description="Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da Repack Oyunlar'da bir sürümün Torrent'e gönder düğmesine bas."
         />
       ) : (
         <ul className="mt-5 flex flex-col gap-3" aria-label="İndirmeler">

@@ -11,7 +11,6 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
 import { FeedsSettingsSection } from "@/features/feeds";
-import { IndexerSettingsSection } from "@/features/indexer";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -104,12 +103,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
     case "feeds":
       return <FeedsSettingsSection />;
     case "downloads":
-      return (
-        <>
-          <DownloadsSettingsSection />
-          <IndexerSettingsSection />
-        </>
-      );
+      return <DownloadsSettingsSection />;
     case "system":
       return (
         <>
