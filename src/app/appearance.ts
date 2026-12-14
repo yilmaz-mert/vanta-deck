@@ -21,12 +21,18 @@ import { notify } from "./notices";
 
 export const MODE_LABELS: Record<ThemeMode, string> = { system: "Sistem", dark: "Koyu", light: "Açık" };
 export const DARK_PALETTES: Record<DarkPalette, string> = {
-  obsidian: "Obsidian",
+  vanta: "Vanta",
+  obsidian: "Obsidian (OLED)",
   "tokyo-night": "Tokyo Night",
   "catppuccin-mocha": "Catppuccin Mocha",
-  nord: "Nord",
+  "nord-slate": "Nord Slate",
+  "carbon-amber": "Carbon Amber",
+  "emerald-night": "Emerald Night",
 };
 export const LIGHT_PALETTES: Record<LightPalette, string> = {
+  daylight: "Daylight",
+  "warm-paper": "Warm Paper",
+  "arctic-mist": "Arctic Mist",
   "slate-light": "Slate Light",
   "catppuccin-latte": "Catppuccin Latte",
 };
@@ -45,8 +51,8 @@ export const ACCENT_PRESETS: ReadonlyArray<{ name: string; hex: string }> = [
 
 export const DEFAULT_APPEARANCE: Appearance = {
   mode: "dark",
-  darkPalette: "obsidian",
-  lightPalette: "slate-light",
+  darkPalette: "vanta",
+  lightPalette: "daylight",
   accent: null,
   font: "geist",
   scale: "default",

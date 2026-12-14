@@ -15,7 +15,7 @@
  * `--text-faint` keeps ≥4.5:1 on surface and elevated.
  */
 :root,
-[data-palette="obsidian"] {
+[data-palette="vanta"] {
   color-scheme: dark;
   --canvas: #09090b;
   --surface: #111114;
@@ -34,6 +34,29 @@
   --hairline-strong: rgb(255 255 255 / 0.12);
   --highlight: rgb(255 255 255 / 0.06);
   --scrim: rgb(0 0 0 / 0.55);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+}
+
+[data-palette="obsidian"] {
+  color-scheme: dark;
+  --canvas: #000000;
+  --surface: #0a0a0c;
+  --elevated: #131317;
+  --elevated-hover: #1b1b21;
+  --text: #ffffff;
+  --text-muted: #a3a3ad;
+  --text-faint: #868692;
+  --brand: #818cf8;
+  --brand-strong: #6366f1;
+  --brand-strong-hover: #4f46e5;
+  --brand-alt: #38bdf8;
+  --destructive: #f87171;
+  --scrollbar: #27272d;
+  --hairline: rgb(255 255 255 / 0.08);
+  --hairline-strong: rgb(255 255 255 / 0.15);
+  --highlight: rgb(255 255 255 / 0.06);
+  --scrim: rgb(0 0 0 / 0.65);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
 }
@@ -84,35 +107,150 @@
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
 }
 
-[data-palette="nord"] {
+[data-palette="nord-slate"] {
   color-scheme: dark;
-  --canvas: #242933;
-  --surface: #2e3440;
-  --elevated: #3b4252;
-  --elevated-hover: #434c5e;
+  --canvas: #1d222c;
+  --surface: #252b37;
+  --elevated: #2f3746;
+  --elevated-hover: #384152;
   --text: #eceff4;
-  --text-muted: #d8dee9;
-  --text-faint: #aeb8cc;
+  --text-muted: #c8d0df;
+  --text-faint: #9aa6bc;
   --brand: #88c0d0;
   --brand-strong: #4c6c96;
-  --brand-strong-hover: #436087;
+  --brand-strong-hover: #415e84;
   --brand-alt: #a3be8c;
   --destructive: #e5838c;
-  --scrollbar: #4c566a;
-  --hairline: rgb(255 255 255 / 0.07);
-  --hairline-strong: rgb(255 255 255 / 0.12);
+  --scrollbar: #434c5e;
+  --hairline: rgb(255 255 255 / 0.08);
+  --hairline-strong: rgb(255 255 255 / 0.14);
   --highlight: rgb(255 255 255 / 0.06);
-  --scrim: rgb(0 0 0 / 0.55);
+  --scrim: rgb(11 15 23 / 0.58);
   --primary-foreground: #ffffff;
-  --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --ambient: color-mix(in srgb, var(--brand) 13%, transparent);
+}
+
+[data-palette="carbon-amber"] {
+  color-scheme: dark;
+  --canvas: #12100e;
+  --surface: #1b1815;
+  --elevated: #25211c;
+  --elevated-hover: #2f2a24;
+  --text: #faf6f0;
+  --text-muted: #bfb6aa;
+  --text-faint: #988e82;
+  --brand: #f59e0b;
+  --brand-strong: #b45309;
+  --brand-strong-hover: #92400e;
+  --brand-alt: #fb923c;
+  --destructive: #f87171;
+  --scrollbar: #38322a;
+  --hairline: rgb(255 244 230 / 0.08);
+  --hairline-strong: rgb(255 244 230 / 0.14);
+  --highlight: rgb(255 244 230 / 0.06);
+  --scrim: rgb(0 0 0 / 0.6);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+[data-palette="emerald-night"] {
+  color-scheme: dark;
+  --canvas: #09110e;
+  --surface: #101b17;
+  --elevated: #172621;
+  --elevated-hover: #1f322b;
+  --text: #f0fdf8;
+  --text-muted: #a7c4b8;
+  --text-faint: #7ea394;
+  --brand: #34d399;
+  --brand-strong: #047857;
+  --brand-strong-hover: #065f46;
+  --brand-alt: #2dd4bf;
+  --destructive: #f87171;
+  --scrollbar: #274037;
+  --hairline: rgb(236 253 245 / 0.08);
+  --hairline-strong: rgb(236 253 245 / 0.15);
+  --highlight: rgb(236 253 245 / 0.06);
+  --scrim: rgb(0 0 0 / 0.6);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+[data-palette="daylight"] {
+  color-scheme: light;
+  --canvas: #f5f6f8;
+  --surface: #ffffff;
+  --elevated: #eef0f4;
+  --elevated-hover: #e3e7ee;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-faint: #59677a;
+  --brand: #4f46e5;
+  --brand-strong: #4338ca;
+  --brand-strong-hover: #3730a3;
+  --brand-alt: #0284c7;
+  --destructive: #dc2626;
+  --scrollbar: #cbd5e1;
+  --hairline: rgb(15 23 42 / 0.08);
+  --hairline-strong: rgb(15 23 42 / 0.16);
+  --highlight: rgb(15 23 42 / 0.045);
+  --scrim: rgb(15 23 42 / 0.35);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
+}
+
+[data-palette="warm-paper"] {
+  color-scheme: light;
+  --canvas: #f5f1e8;
+  --surface: #fdfbf7;
+  --elevated: #ece6da;
+  --elevated-hover: #e2dacb;
+  --text: #1c1917;
+  --text-muted: #57534e;
+  --text-faint: #6c665f;
+  --brand: #b45309;
+  --brand-strong: #9a3412;
+  --brand-strong-hover: #7c2d12;
+  --brand-alt: #0f766e;
+  --destructive: #dc2626;
+  --scrollbar: #d6cfc2;
+  --hairline: rgb(28 25 23 / 0.09);
+  --hairline-strong: rgb(28 25 23 / 0.18);
+  --highlight: rgb(28 25 23 / 0.05);
+  --scrim: rgb(28 25 23 / 0.35);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 7%, transparent);
+}
+
+[data-palette="arctic-mist"] {
+  color-scheme: light;
+  --canvas: #ecf2f7;
+  --surface: #f8fbfe;
+  --elevated: #e1eaf2;
+  --elevated-hover: #d4e1ec;
+  --text: #0f172a;
+  --text-muted: #44556b;
+  --text-faint: #556880;
+  --brand: #0369a1;
+  --brand-strong: #0369a1;
+  --brand-strong-hover: #075985;
+  --brand-alt: #4f46e5;
+  --destructive: #dc2626;
+  --scrollbar: #bfd0e0;
+  --hairline: rgb(15 23 42 / 0.09);
+  --hairline-strong: rgb(15 23 42 / 0.17);
+  --highlight: rgb(15 23 42 / 0.045);
+  --scrim: rgb(15 23 42 / 0.35);
+  --primary-foreground: #ffffff;
+  --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
 }
 
 [data-palette="slate-light"] {
   color-scheme: light;
   --canvas: #f1f5f9;
   --surface: #ffffff;
-  --elevated: #f1f5f9;
-  --elevated-hover: #e2e8f0;
+  --elevated: #e8eef5;
+  --elevated-hover: #dde6f0;
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #556274;
@@ -122,20 +260,20 @@
   --brand-alt: #0e7490;
   --destructive: #dc2626;
   --scrollbar: #cbd5e1;
-  --hairline: rgb(15 23 42 / 0.11);
-  --hairline-strong: rgb(15 23 42 / 0.2);
+  --hairline: rgb(15 23 42 / 0.09);
+  --hairline-strong: rgb(15 23 42 / 0.18);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
-  --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
 }
 
 [data-palette="catppuccin-latte"] {
   color-scheme: light;
   --canvas: #e6e9ef;
   --surface: #eff1f5;
-  --elevated: #e6e9ef;
-  --elevated-hover: #dce0e8;
+  --elevated: #e1e5ec;
+  --elevated-hover: #d7dce5;
   --text: #4c4f69;
   --text-muted: #52556d;
   --text-faint: #5c5f77;
@@ -145,12 +283,12 @@
   --brand-alt: #126b73;
   --destructive: #d20f39;
   --scrollbar: #bcc0cc;
-  --hairline: rgb(15 23 42 / 0.11);
-  --hairline-strong: rgb(15 23 42 / 0.2);
+  --hairline: rgb(15 23 42 / 0.09);
+  --hairline-strong: rgb(15 23 42 / 0.18);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
-  --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
+  --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
 }
 
 /* `data-font` is always set before the first paint; this is the preview default. */

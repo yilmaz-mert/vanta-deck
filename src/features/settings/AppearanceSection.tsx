@@ -11,6 +11,7 @@ import {
   SCALE_LABELS,
   useAppearance,
 } from "@/app/appearance";
+import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -19,6 +20,8 @@ import { cn } from "@/lib/utils";
 
 export function AppearanceSection() {
   const a = useAppearance((s) => s.appearance);
+  const cardDensity = useUiStore((s) => s.prefs.cardDensity);
+  const setCardDensity = useUiStore((s) => s.setCardDensity);
 
   return (
     <Panel>
@@ -55,6 +58,9 @@ export function AppearanceSection() {
         </Row>
         <Row label="Arayüz ölçeği" hint="Ana pencereyi büyütür ya da sıklaştırır; mini widget sabit kalır.">
           <Segmented label="Arayüz ölçeği" options={SCALE_LABELS} value={a.scale} onChange={(scale) => void changeAppearance({ scale })} />
+        </Row>
+        <Row label="Kart yoğunluğu" hint="Kütüphane ve Haberler akışındaki kart aralığını ayarlar.">
+          <Segmented label="Kart yoğunluğu" options={CARD_DENSITY_LABELS} value={cardDensity} onChange={setCardDensity} />
         </Row>
       </div>
     </Panel>

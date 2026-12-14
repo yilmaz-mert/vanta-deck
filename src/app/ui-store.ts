@@ -10,9 +10,16 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { PageId } from "./navigation";
 
 export type SettingsTab = "appearance" | "library" | "cloud" | "feeds" | "downloads" | "system";
+export type CardDensity = "comfortable" | "compact";
+
+export const CARD_DENSITY_LABELS: Record<CardDensity, string> = {
+  comfortable: "Rahat",
+  compact: "Kompakt",
+};
 
 interface Prefs {
   sidebarStartsCollapsed: boolean;
+  cardDensity: CardDensity;
 }
 
 interface UiState {
@@ -35,19 +42,23 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void;
   togglePalette: () => void;
   setSidebarStartsCollapsed: (value: boolean) => void;
+  setCardDensity: (density: CardDensity) => void;
 }
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, cardDensity: "comfortable" };
 
 function readPrefs(persisted: unknown): Prefs {
   if (typeof persisted !== "object" || persisted === null || !("prefs" in persisted)) return DEFAULT_PREFS;
   const prefs: unknown = persisted.prefs;
   if (typeof prefs !== "object" || prefs === null) return DEFAULT_PREFS;
+  const rawDensity = "cardDensity" in prefs ? prefs.cardDensity : null;
+  const cardDensity: CardDensity = rawDensity === "compact" || rawDensity === "comfortable" ? rawDensity : DEFAULT_PREFS.cardDensity;
   return {
     sidebarStartsCollapsed:
       "sidebarStartsCollapsed" in prefs && typeof prefs.sidebarStartsCollapsed === "boolean"
         ? prefs.sidebarStartsCollapsed
         : DEFAULT_PREFS.sidebarStartsCollapsed,
+    cardDensity,
   };
 }
 
@@ -69,6 +80,7 @@ export const useUiStore = create<UiState>()(
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),
       setSidebarStartsCollapsed: (value) => set((s) => ({ prefs: { ...s.prefs, sidebarStartsCollapsed: value } })),
+      setCardDensity: (cardDensity) => set((s) => ({ prefs: { ...s.prefs, cardDensity } })),
     }),
     {
       name: "vanta-deck:ui",

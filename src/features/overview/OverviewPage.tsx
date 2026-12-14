@@ -1,11 +1,12 @@
 import { motion, type Variants } from "framer-motion";
 import { ArrowRight, Check, CloudUpload, Command, Cpu, Gamepad2, LoaderCircle, Play } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { backupAll, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
 import { describeGlobalShortcut, openDataDir, useCoreStatus, PALETTE_GLOBAL_KEYS } from "@/app/core-status";
 import { featuredGames, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
+import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { KeyCombo } from "@/components/ui/kbd";
@@ -14,7 +15,9 @@ import { PathActions } from "@/components/ui/path-actions";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
-import { type CloudGame, type Game, ipc } from "@/lib/tauri";
+import { assetUrl, type CloudGame, type Game, ipc } from "@/lib/tauri";
+
+const HEX = /^#[0-9a-f]{6}$/i;
 
 // The page's single orchestrated moment: the bento settles in once per app launch.
 let introPlayed = false;
@@ -43,6 +46,7 @@ export function OverviewPage() {
         initial={playIntro ? "hidden" : false}
         animate="show"
       >
+        <LastPlayedHero />
         <motion.div variants={cell} className="col-span-12 flex @4xl:col-span-7">
           <RecentGamesCard />
         </motion.div>
@@ -57,6 +61,94 @@ export function OverviewPage() {
         </motion.div>
       </motion.div>
     </>
+  );
+}
+
+// ── Last played wide hero ─────────────────────────────────────────────────
+
+function LastPlayedHero() {
+  const games = useLibrary((s) => s.games);
+  const running = useLibrary((s) => s.running);
+  const openGame = useUiStore((s) => s.openGame);
+
+  if (games.length === 0) return null;
+
+  const { games: top, played } = featuredGames(games, 1);
+  const game = top[0];
+  if (!game) return null;
+
+  const isRunning = game.id in running;
+  const heroSrc = assetUrl(game.heroPath);
+  const playtime = formatPlaytime(game.totalPlaytimeSecs);
+  const accentStyle: CSSProperties & { "--game-accent"?: string } =
+    game.accentColor && HEX.test(game.accentColor) ? { "--game-accent": game.accentColor } : {};
+
+  return (
+    <motion.div variants={cell} className="col-span-12 flex">
+      <Panel style={accentStyle} className="relative flex-1 overflow-hidden">
+        <div aria-hidden className="game-glow pointer-events-none absolute inset-0" />
+        {heroSrc ? (
+          <>
+            <img
+              src={heroSrc}
+              alt=""
+              loading="eager"
+              decoding="async"
+              draggable={false}
+              className="pointer-events-none absolute inset-0 size-full object-cover opacity-22"
+            />
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface via-surface/85 to-surface/40"
+            />
+          </>
+        ) : null}
+
+        <div className="relative flex flex-wrap items-center gap-5 px-6 py-5">
+          <button
+            type="button"
+            onClick={() => openGame(game.id)}
+            aria-label={`${game.title} ayrıntıları`}
+            className="shrink-0 overflow-hidden rounded-xl border border-hairline-strong outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <GameCover game={game} eager className="w-[74px] @2xl:w-[86px]" />
+          </button>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {isRunning ? (
+                <PlayingBadge />
+              ) : (
+                <Badge tone="next">{played ? "Son oynanan" : "Öne çıkan"}</Badge>
+              )}
+              <span className="numeric text-[12px] text-muted-foreground">
+                {isRunning ? "Şu an çalışıyor" : formatLastPlayed(game.lastPlayedAt)}
+              </span>
+              {playtime ? (
+                <span className="text-[12px] text-faint">
+                  · Toplam <span className="numeric text-muted-foreground">{playtime}</span>
+                </span>
+              ) : null}
+            </div>
+            <h2 className="mt-1.5 truncate text-[20px] font-semibold tracking-[-0.02em] text-foreground @2xl:text-[22px]">
+              {game.title}
+            </h2>
+            <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+              {isRunning ? null : (
+                <Button variant="primary" size="sm" onClick={() => void launchGame(game)}>
+                  <Play fill="currentColor" />
+                  Kaldığın yerden oyna
+                </Button>
+              )}
+              <Button variant="secondary" size="sm" onClick={() => openGame(game.id)}>
+                Ayrıntılar
+                <ArrowRight />
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Panel>
+    </motion.div>
   );
 }
 

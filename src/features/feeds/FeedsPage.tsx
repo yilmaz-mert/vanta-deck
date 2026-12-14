@@ -3,11 +3,12 @@ import { type FormEvent, useEffect, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
 import { notify } from "@/app/notices";
-import { useUiStore } from "@/app/ui-store";
+import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input, Select } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, errorMessage, type FeedItem, type FeedMeta, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +22,9 @@ export function FeedsPage() {
   const revision = useFeeds((s) => s.revision);
   const refreshing = useFeeds((s) => s.refreshing);
   const openSettings = useUiStore((s) => s.openSettings);
+  const cardDensity = useUiStore((s) => s.prefs.cardDensity);
+  const setCardDensity = useUiStore((s) => s.setCardDensity);
+  const compact = cardDensity === "compact";
 
   const [feedId, setFeedId] = useState<number | null>(null);
   const [searchText, setSearchText] = useState("");
@@ -145,6 +149,9 @@ export function FeedsPage() {
               <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />
               Yenile
             </Button>
+            <div className="ml-auto">
+              <Segmented label="Kart yoğunluğu" options={CARD_DENSITY_LABELS} value={cardDensity} onChange={setCardDensity} />
+            </div>
           </div>
 
           {remote !== null ? (
@@ -166,9 +173,9 @@ export function FeedsPage() {
             remote.items.length === 0 ? (
               <EmptyState className="mt-6" icon={Newspaper} title="Kaynakta sonuç yok" description="Bu aramaya uyan, indirilebilir bir sürüm bulunamadı." />
             ) : (
-              <ul className={cn("mt-4 grid grid-cols-1 xl:grid-cols-2", "gap-3")}>
+              <ul className={cn("mt-4 grid grid-cols-1 xl:grid-cols-2", compact ? "gap-2" : "gap-3")}>
                 {remote.items.map((item) => (
-                  <ItemCard key={item.id} item={item} />
+                  <ItemCard key={item.id} item={item} compact={compact} />
                 ))}
               </ul>
             )
@@ -184,9 +191,9 @@ export function FeedsPage() {
               }
             />
           ) : (
-            <ul className={cn("mt-5 grid grid-cols-1 xl:grid-cols-2", "gap-3")}>
+            <ul className={cn("mt-5 grid grid-cols-1 xl:grid-cols-2", compact ? "gap-2" : "gap-3")}>
               {items.map((item) => (
-                <ItemCard key={item.id} item={item} />
+                <ItemCard key={item.id} item={item} compact={compact} />
               ))}
             </ul>
           )}
@@ -202,7 +209,7 @@ export function FeedsPage() {
   );
 }
 
-function ItemCard({ item }: { item: FeedItem }) {
+function ItemCard({ item, compact }: { item: FeedItem; compact: boolean }) {
   const [broken, setBroken] = useState(false);
   const image = broken ? null : assetUrl(item.imagePath);
   const open = () => {
@@ -214,11 +221,11 @@ function ItemCard({ item }: { item: FeedItem }) {
   };
 
   return (
-    <li className={cn("flex h-full rounded-[14px] border border-hairline bg-surface", "gap-4 p-4")}>
+    <li className={cn("flex h-full rounded-[14px] border border-hairline bg-surface", compact ? "gap-3 p-3" : "gap-4 p-4")}>
       <div
         className={cn(
           "grid shrink-0 place-items-center self-start overflow-hidden rounded-lg border border-hairline bg-elevated",
-          "h-[168px] w-28 sm:h-[192px] sm:w-32",
+          compact ? "h-[120px] w-20 sm:h-[144px] sm:w-24" : "h-[168px] w-28 sm:h-[192px] sm:w-32",
         )}
       >
         {image ? (
@@ -232,22 +239,22 @@ function ItemCard({ item }: { item: FeedItem }) {
           <span className="truncate text-muted-foreground">{item.feedTitle}</span>
           {item.publishedAt !== null ? <span className="numeric">{formatAgo(item.publishedAt)}</span> : null}
         </p>
-        <h2 className={cn("leading-snug font-medium text-pretty text-foreground select-text", "mt-1 text-[15px]")}>
+        <h2 className={cn("leading-snug font-medium text-pretty text-foreground select-text", compact ? "mt-0.5 text-[14px]" : "mt-1 text-[15px]")}>
           {item.title}
         </h2>
         {item.meta.length > 0 ? (
-          <ul className={cn("flex flex-wrap gap-1.5", "mt-2")} aria-label="Ayrıntılar">
+          <ul className={cn("flex flex-wrap gap-1.5", compact ? "mt-1.5" : "mt-2")} aria-label="Ayrıntılar">
             {item.meta.map((m) => (
               <MetaChip key={m.key} meta={m} />
             ))}
           </ul>
         ) : null}
         {item.summary ? (
-          <p className={cn("text-muted-foreground select-text", "mt-2 line-clamp-3 text-[13px] leading-relaxed")}>
+          <p className={cn("text-muted-foreground select-text", compact ? "mt-1.5 line-clamp-2 text-[12.5px] leading-snug" : "mt-2 line-clamp-3 text-[13px] leading-relaxed")}>
             {item.summary}
           </p>
         ) : null}
-        <div className={cn("mt-auto flex flex-wrap items-center gap-2 pt-3")}>
+        <div className={cn("mt-auto flex flex-wrap items-center gap-2 pt-3", compact && "pt-2")}>
           {item.download ? (
             <Button size="sm" variant="primary" onClick={sendToTorrent}>
               <Download aria-hidden />

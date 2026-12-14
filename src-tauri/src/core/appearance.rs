@@ -38,16 +38,23 @@ pub enum ThemeMode {
 #[serde(rename_all = "kebab-case")]
 pub enum DarkPalette {
     #[default]
+    Vanta,
     Obsidian,
     TokyoNight,
     CatppuccinMocha,
-    Nord,
+    #[serde(alias = "nord")]
+    NordSlate,
+    CarbonAmber,
+    EmeraldNight,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LightPalette {
     #[default]
+    Daylight,
+    WarmPaper,
+    ArcticMist,
     SlateLight,
     CatppuccinLatte,
 }
@@ -124,13 +131,19 @@ impl Appearance {
         };
         if dark {
             match self.dark_palette {
-                DarkPalette::Obsidian => (0x09, 0x09, 0x0b),
+                DarkPalette::Vanta => (0x09, 0x09, 0x0b),
+                DarkPalette::Obsidian => (0x00, 0x00, 0x00),
                 DarkPalette::TokyoNight => (0x16, 0x16, 0x1e),
                 DarkPalette::CatppuccinMocha => (0x11, 0x11, 0x1b),
-                DarkPalette::Nord => (0x24, 0x29, 0x33),
+                DarkPalette::NordSlate => (0x1d, 0x22, 0x2c),
+                DarkPalette::CarbonAmber => (0x12, 0x10, 0x0e),
+                DarkPalette::EmeraldNight => (0x09, 0x11, 0x0e),
             }
         } else {
             match self.light_palette {
+                LightPalette::Daylight => (0xf5, 0xf6, 0xf8),
+                LightPalette::WarmPaper => (0xf5, 0xf1, 0xe8),
+                LightPalette::ArcticMist => (0xec, 0xf2, 0xf7),
                 LightPalette::SlateLight => (0xf1, 0xf5, 0xf9),
                 LightPalette::CatppuccinLatte => (0xe6, 0xe9, 0xef),
             }
@@ -274,7 +287,7 @@ mod tests {
         let dir = temp_dir()?;
         let chosen = Appearance {
             mode: ThemeMode::Light,
-            light_palette: LightPalette::CatppuccinLatte,
+            light_palette: LightPalette::WarmPaper,
             accent: Some("#FF8800".into()),
             scale: UiScale::Compact,
             ..Appearance::default()
@@ -282,7 +295,7 @@ mod tests {
         AppearanceStore::open(&dir).save(chosen)?;
         let reopened = AppearanceStore::open(&dir).get();
         assert_eq!(reopened.mode, ThemeMode::Light);
-        assert_eq!(reopened.light_palette, LightPalette::CatppuccinLatte);
+        assert_eq!(reopened.light_palette, LightPalette::WarmPaper);
         assert_eq!(reopened.accent.as_deref(), Some("#ff8800"));
         assert_eq!(reopened.scale, UiScale::Compact);
         std::fs::remove_dir_all(dir)?;
@@ -290,12 +303,12 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_broken_file_means_dark_obsidian() -> AppResult<()> {
+    fn a_missing_or_broken_file_means_dark_vanta() -> AppResult<()> {
         let dir = temp_dir()?;
         assert_eq!(AppearanceStore::open(&dir).get(), Appearance::default());
         std::fs::write(dir.join(FILE), b"{ not json")?;
         let got = AppearanceStore::open(&dir).get();
-        assert_eq!((got.mode, got.dark_palette), (ThemeMode::Dark, DarkPalette::Obsidian));
+        assert_eq!((got.mode, got.dark_palette), (ThemeMode::Dark, DarkPalette::Vanta));
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -317,8 +330,10 @@ mod tests {
     fn the_window_colour_follows_the_mode_and_palette() {
         let system = Appearance { mode: ThemeMode::System, ..Appearance::default() };
         assert_eq!(system.canvas(true), (0x09, 0x09, 0x0b));
-        assert_eq!(system.canvas(false), (0xf1, 0xf5, 0xf9));
+        assert_eq!(system.canvas(false), (0xf5, 0xf6, 0xf8));
         let light = Appearance { mode: ThemeMode::Light, ..Appearance::default() };
-        assert_eq!(light.canvas(true), (0xf1, 0xf5, 0xf9));
+        assert_eq!(light.canvas(true), (0xf5, 0xf6, 0xf8));
+        let oled = Appearance { dark_palette: DarkPalette::Obsidian, ..Appearance::default() };
+        assert_eq!(oled.canvas(true), (0x00, 0x00, 0x00));
     }
 }

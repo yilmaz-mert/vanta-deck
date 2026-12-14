@@ -21,7 +21,7 @@ export function TitleBar() {
       className="relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline bg-canvas"
     >
       <div data-tauri-drag-region className="flex h-full items-center gap-2.5 pl-4">
-        <LogoMark className="pointer-events-none size-[18px] text-foreground" />
+        <LogoMark className="pointer-events-none size-[21px] text-foreground" />
         <span className="pointer-events-none text-[13px] font-semibold tracking-[-0.01em] text-foreground">
           Vanta Deck
         </span>

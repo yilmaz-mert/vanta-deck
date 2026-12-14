@@ -193,8 +193,15 @@ export interface ArtworkBatchReport {
 // ── Appearance (mirror `core::appearance`) ─────────────────────────────────
 
 export type ThemeMode = "system" | "dark" | "light";
-export type DarkPalette = "obsidian" | "tokyo-night" | "catppuccin-mocha" | "nord";
-export type LightPalette = "slate-light" | "catppuccin-latte";
+export type DarkPalette =
+  | "vanta"
+  | "obsidian"
+  | "tokyo-night"
+  | "catppuccin-mocha"
+  | "nord-slate"
+  | "carbon-amber"
+  | "emerald-night";
+export type LightPalette = "daylight" | "warm-paper" | "arctic-mist" | "slate-light" | "catppuccin-latte";
 export type UiFont = "geist" | "inter" | "system";
 export type UiScale = "compact" | "default" | "comfortable";
 

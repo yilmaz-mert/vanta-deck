@@ -1,10 +1,11 @@
 import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star } from "lucide-react";
 import { lazy, Suspense, useDeferredValue } from "react";
 import { type LibrarySort, pickAndScan, selectGames, SORT_LABELS, useLibrary } from "@/app/library";
-import { useUiStore } from "@/app/ui-store";
+import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
@@ -45,6 +46,8 @@ function LibraryGridView() {
   const setQuery = useLibraryView((s) => s.setQuery);
   const setSort = useLibraryView((s) => s.setSort);
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
+  const cardDensity = useUiStore((s) => s.prefs.cardDensity);
+  const setCardDensity = useUiStore((s) => s.setCardDensity);
   // Typing stays responsive; the grid catches up a frame later.
   const deferredQuery = useDeferredValue(query);
   const visible = selectGames(games, deferredQuery, sort);
@@ -89,24 +92,27 @@ function LibraryGridView() {
             className="h-9 w-full rounded-lg border border-hairline bg-surface pr-3 pl-9 text-[13px] text-foreground outline-none select-text placeholder:text-faint hover:border-hairline-strong focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60"
           />
         </label>
-        <div role="radiogroup" aria-label="Sıralama" className="ml-auto flex rounded-lg border border-hairline bg-surface p-0.5">
-          {SORTS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={sort === option}
-              disabled={games.length === 0}
-              onClick={() => setSort(option)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
-                sort === option ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {option === "favorites" ? <Star className="size-3" aria-hidden /> : null}
-              {SORT_LABELS[option]}
-            </button>
-          ))}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Segmented label="Kart yoğunluğu" options={CARD_DENSITY_LABELS} value={cardDensity} onChange={setCardDensity} />
+          <div role="radiogroup" aria-label="Sıralama" className="flex rounded-lg border border-hairline bg-surface p-0.5">
+            {SORTS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={sort === option}
+                disabled={games.length === 0}
+                onClick={() => setSort(option)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
+                  sort === option ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {option === "favorites" ? <Star className="size-3" aria-hidden /> : null}
+                {SORT_LABELS[option]}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

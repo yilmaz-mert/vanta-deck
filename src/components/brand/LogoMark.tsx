@@ -1,17 +1,23 @@
+import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
+import logoMaskUrl from "./logo-mark-mask.png";
 
-/** Vanta Deck emblem: Command Orbit — kinetic open ring with floating orb in current font color. */
+const MASK_STYLE: CSSProperties = {
+  WebkitMaskImage: `url(${logoMaskUrl})`,
+  maskImage: `url(${logoMaskUrl})`,
+  WebkitMaskRepeat: "no-repeat",
+  maskRepeat: "no-repeat",
+  WebkitMaskPosition: "center",
+  maskPosition: "center",
+  WebkitMaskSize: "contain",
+  maskSize: "contain",
+};
+
+/**
+ * Vanta Deck emblem: Command Orbit rendered via a 1024→128 Lanczos-supersampled
+ * alpha mask + `bg-current`, keeping outer edges smooth at 16–24 px across all
+ * DPI scales while inheriting the active theme's font color.
+ */
 export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-4 shrink-0", className)}>
-      <path
-        d="M11.4 3.4A8.6 8.6 0 1 0 20.6 12.6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.8}
-        strokeLinecap="round"
-      />
-      <circle cx="17.6" cy="6.4" r="2.5" fill="currentColor" />
-    </svg>
-  );
+  return <span aria-hidden style={MASK_STYLE} className={cn("inline-block size-4 shrink-0 bg-current", className)} />;
 }

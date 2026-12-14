@@ -27,17 +27,10 @@ const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then
 const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
-/** The cover grid fills the window; dashboards widen; forms and prose stay narrow. */
+/** Consistent max-width standard across pages; only the cover grid widens further. */
 function pageWidth(page: PageId, inDetail: boolean): string {
-  switch (page) {
-    case "library":
-      return inDetail ? "max-w-[1760px]" : "max-w-[2400px]";
-    case "overview":
-    case "cloud-save":
-      return "max-w-[1760px]";
-    default:
-      return "max-w-[1200px]";
-  }
+  if (page === "library" && !inDetail) return "max-w-[1800px]";
+  return "max-w-[1440px]";
 }
 
 export function MainShell() {
