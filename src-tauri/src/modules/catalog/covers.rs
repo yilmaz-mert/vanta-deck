@@ -415,6 +415,21 @@ mod tests {
         Ok(())
     }
 
+    /// Steam answers both full names with nothing (checked 2026-12-16).
+    #[tokio::test]
+    async fn a_bundle_gets_the_cover_of_its_game() -> AppResult<()> {
+        let silksong = || vec![(1_030_300, "Hollow Knight: Silksong".to_owned()), (3_928_720, "Hollow Knight: Silksong - Official Soundtrack".to_owned())];
+        let (found, asked) =
+            ask("Hollow Knight: Silksong & Soundtrack Bundle", |term| Ok(if term == "Hollow Knight: Silksong" { silksong() } else { Vec::new() })).await;
+        assert_eq!((found?, asked.len()), (Some(1_030_300), 2), "the game, not its soundtrack");
+
+        let le_mans = || vec![(3_260_810, "Le Mans Ultimate - 2024 Pack 3".to_owned()), (2_399_420, "Le Mans Ultimate".to_owned())];
+        let (found, asked) =
+            ask("Le Mans Ultimate: WEC Full Access Bundle", |term| Ok(if term == "Le Mans Ultimate" { le_mans() } else { Vec::new() })).await;
+        assert_eq!((found?, asked.len()), (Some(2_399_420), 2), "the game, not one of its packs");
+        Ok(())
+    }
+
     /// `Some(status)` of the stored row, `None` when there is none.
     fn stored(db: &Db, key: &'static str) -> AppResult<Option<String>> {
         use rusqlite::OptionalExtension;

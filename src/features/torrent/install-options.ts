@@ -8,6 +8,7 @@
  *   downloaded can never be chosen.
  * - `buildOptions`: everything handed to Rust; the priority mode goes along
  *   for both ways of installing.
+ * - `defaultInstallRoot`: the folder games go into, never one game's own.
  * - `runButtons`: a running engine only offers "cancel"; a running wizard
  *   only offers "stop following".
  */
@@ -80,6 +81,39 @@ export function toggleComponent(report: ProbeReport, selected: ReadonlySet<strin
 export function isDefaultSelection(report: ProbeReport, selected: ReadonlySet<string>): boolean {
   const base = initialSelection(report);
   return base.size === selected.size && [...base].every((n) => selected.has(n));
+}
+
+// ── Where the next game goes ──────────────────────────────────────────────
+
+const trimEnd = (path: string) => path.replace(/[\\/]+$/, "");
+
+/** `D:\Games` + `Hades II` → `D:\Games\Hades II`. */
+export const joinPath = (base: string, name: string): string => `${trimEnd(base)}\\${name}`;
+
+/** `D:\Games\Hades` → `D:\Games`; `D:\Hades` → `D:\`. */
+export function parentFolder(path: string): string {
+  const own = trimEnd(path);
+  const parent = trimEnd(own.slice(0, Math.max(own.lastIndexOf("\\"), own.lastIndexOf("/")) + 1));
+  if (parent === "") return path;
+  return /^[a-z]:$/i.test(parent) ? `${parent}\\` : parent;
+}
+
+/**
+ * The folder to propose the next game in: the one the last install went into,
+ * else the library folder scanned last. Adding an installed game to the
+ * library scans that game's own folder, so a root that is one game's folder
+ * (`gameFolders`) stands for the folder around it.
+ */
+export function defaultInstallRoot(
+  remembered: string | null,
+  roots: readonly { path: string; addedAt: number }[],
+  gameFolders: readonly string[],
+): string | null {
+  if (remembered !== null) return remembered;
+  const latest = [...roots].sort((a, b) => b.addedAt - a.addedAt)[0];
+  if (!latest) return null;
+  const key = (path: string) => trimEnd(path).replaceAll("/", "\\").toLowerCase();
+  return gameFolders.some((folder) => key(folder) === key(latest.path)) ? parentFolder(latest.path) : latest.path;
 }
 
 export type MemoryMode = "auto" | "custom";

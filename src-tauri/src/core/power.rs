@@ -2,11 +2,24 @@
 //! between existing plans) and the system sleep call. Parsing is pure; the
 //! runner passes only GUIDs that passed [`is_guid`] — never text from the
 //! webview. Shared by `automation` (switches the plan, sleeps) and
-//! `maintenance` (shows the active plan's name, read-only).
+//! `maintenance` (shows the active plan, read-only).
 
 use std::process::Command;
 
+use serde::Serialize;
+
 use crate::core::error::{AppError, AppResult};
+
+/// The active plan, for display. Windows words `name` in its own language, so
+/// the frontend names the plans it knows by `guid` and shows `name` for others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivePlan {
+    /// Lowercase.
+    pub guid: String,
+    /// `None` when Windows gave none.
+    pub name: Option<String>,
+}
 
 /// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, hex digits only.
 pub fn is_guid(text: &str) -> bool {
@@ -63,9 +76,11 @@ pub fn active() -> AppResult<String> {
     parse_active(&powercfg(&["/getactivescheme"])?).ok_or_else(|| AppError::Remote("Etkin güç planı okunamadı".into()))
 }
 
-/// The active plan's display name (`Balanced`, `Yüksek performans`…). Blocking.
-pub fn active_name() -> AppResult<String> {
-    parse_active_name(&powercfg(&["/getactivescheme"])?).ok_or_else(|| AppError::Remote("Etkin güç planı okunamadı".into()))
+/// The active plan's GUID and name. Blocking.
+pub fn active_plan() -> AppResult<ActivePlan> {
+    let output = powercfg(&["/getactivescheme"])?;
+    let guid = parse_active(&output).ok_or_else(|| AppError::Remote("Etkin güç planı okunamadı".into()))?;
+    Ok(ActivePlan { guid, name: parse_active_name(&output) })
 }
 
 /// The fixed command that puts the PC to sleep without any `unsafe` Win32

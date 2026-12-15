@@ -8,6 +8,8 @@
 
 use serde::Serialize;
 
+use crate::core::power::{self, ActivePlan};
+
 const GAME_BAR_KEY: &str = r"Software\Microsoft\GameBar";
 const GAME_MODE_VALUE: &str = "AutoGameModeEnabled";
 const GRAPHICS_KEY: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
@@ -89,8 +91,8 @@ pub fn startup_items(values: Vec<(String, String)>) -> Vec<StartupItem> {
 pub struct Readiness {
     pub game_mode: FeatureState,
     pub hags: FeatureState,
-    /// The active Windows power plan's name; `None` when `powercfg` failed.
-    pub power_plan: Option<String>,
+    /// The active Windows power plan; `None` when `powercfg` failed.
+    pub power_plan: Option<ActivePlan>,
     pub startup: Vec<StartupItem>,
 }
 
@@ -117,7 +119,7 @@ pub fn read() -> Readiness {
     Readiness {
         game_mode: game_mode_state(dword(HKEY_CURRENT_USER, GAME_BAR_KEY, GAME_MODE_VALUE)),
         hags: hags_state(dword(HKEY_LOCAL_MACHINE, GRAPHICS_KEY, HAGS_VALUE)),
-        power_plan: crate::core::power::active_name().ok(),
+        power_plan: power::active_plan().ok(),
         startup: startup_items(run),
     }
 }

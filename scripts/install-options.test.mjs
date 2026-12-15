@@ -7,10 +7,13 @@ import {
   canRetryWithWizard,
   chooseEngine,
   DEFAULT_PRIORITY,
+  defaultInstallRoot,
   endKind,
   fallbackReason,
   initialSelection,
   isMissing,
+  joinPath,
+  parentFolder,
   runButtons,
   toggleComponent,
 } from "../src/features/torrent/install-options.ts";
@@ -110,4 +113,25 @@ test("uncertain, interrupted and partialCleanable views", () => {
   assert.equal(canCleanPartial({ partialCleanable: false, phase: "failed" }), false);
   assert.equal(canRetryWithWizard({ engine: "arc", phase: "failed", interrupted: false }), true);
   assert.equal(canRetryWithWizard({ engine: "wizard", phase: "failed", interrupted: false }), false);
+});
+
+test("the next game is proposed beside the last one, never inside its folder", () => {
+  const silksong = "D:\\Games\\Hollow Knight - Silksong";
+  // Remembered when an install starts: the folder around the game's own.
+  const remembered = parentFolder(silksong);
+  assert.equal(remembered, "D:\\Games");
+  assert.equal(joinPath(defaultInstallRoot(remembered, [{ path: silksong, addedAt: 9 }], []), "Hades II"), "D:\\Games\\Hades II");
+
+  // Nothing remembered yet: "add to library" left the game's own folder as the newest scan root.
+  const roots = [{ path: "C:\\Old", addedAt: 1 }, { path: "d:/games/Hollow Knight - Silksong/", addedAt: 5 }];
+  assert.equal(defaultInstallRoot(null, roots, [silksong]), "d:/games");
+  assert.equal(defaultInstallRoot(null, [{ path: "D:\\Games", addedAt: 5 }], [silksong]), "D:\\Games", "a folder of games stays");
+  assert.equal(defaultInstallRoot(null, [], [silksong]), null);
+});
+
+test("the folder around a game on a drive's root is the drive", () => {
+  assert.equal(parentFolder("D:\\Hades"), "D:\\");
+  assert.equal(parentFolder("D:\\Hades\\"), "D:\\");
+  assert.equal(parentFolder("D:\\"), "D:\\");
+  assert.equal(joinPath("D:\\", "Hades II"), "D:\\Hades II");
 });

@@ -1,12 +1,12 @@
-import { Boxes, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { Boxes, ChevronDown, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { type FormEvent, useId, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { formatCount, getT, useT } from "@/i18n";
@@ -14,6 +14,8 @@ import { Rich } from "@/i18n/rich";
 import { describeError } from "@/lib/error-text";
 import { type CatalogSource, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { parseAddresses } from "./bulk-add";
+import { useBulkAdd } from "./bulk-store";
 
 /** Settings › Repack Oyunlar › JSON catalog sources: add, switch, refresh one, remove (asked first). */
 export function CatalogSourcesPanel() {
@@ -24,10 +26,11 @@ export function CatalogSourcesPanel() {
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const bulkRunning = useBulkAdd((b) => b.running !== null);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    if (adding || url.trim() === "") return;
+    if (adding || bulkRunning || url.trim() === "") return;
     setAdding(true);
     setError(null);
     try {
@@ -47,7 +50,7 @@ export function CatalogSourcesPanel() {
       <PanelHeader icon={Boxes} title={s.title} />
       <p className="px-5 text-[12.5px] leading-relaxed text-muted-foreground">{s.intro}</p>
       <form onSubmit={(e) => void add(e)} className="flex flex-wrap items-start gap-2 px-5 pt-3">
-        <Field id="catalog-url" label={s.url} error={error} hint={s.urlHint} className="min-w-[260px] flex-1">
+        <Field id="catalog-url" label={s.url} error={error} hint={adding ? <Verifying /> : s.urlHint} className="min-w-[260px] flex-1">
           <Input
             id="catalog-url"
             value={url}
@@ -58,11 +61,12 @@ export function CatalogSourcesPanel() {
             disabled={adding}
           />
         </Field>
-        <Button type="submit" variant="primary" disabled={adding || url.trim() === ""} className="mt-[22px]">
+        <Button type="submit" variant="primary" disabled={adding || bulkRunning || url.trim() === ""} className="mt-[22px]">
           <Plus aria-hidden />
           {adding ? s.adding : s.add}
         </Button>
       </form>
+      <BulkAdd disabled={adding} />
       <ul className="mt-4 flex flex-col px-5 pb-4">
         {sources === null && loadError !== null ? (
           <li className="flex items-center gap-3 py-3 text-[13px] text-destructive">
@@ -82,6 +86,76 @@ export function CatalogSourcesPanel() {
         )}
       </ul>
     </Panel>
+  );
+}
+
+/** A download, and — behind Cloudflare — up to nine quiet seconds of its browser check. */
+function Verifying({ step }: { step?: string }) {
+  const s = useT().catalog.settings;
+  return (
+    <span role="status" className="flex items-center gap-2 text-muted-foreground">
+      <VantaLoader size={14} />
+      {s.verifying}
+      {step ? <span className="numeric">{step}</span> : null}
+    </span>
+  );
+}
+
+/** Folded away: several addresses at once, added in turn, with a summary of what failed and why. */
+function BulkAdd({ disabled }: { disabled: boolean }) {
+  const s = useT().catalog.settings;
+  const { text, running, result, setText, start } = useBulkAdd();
+  const [open, setOpen] = useState(running !== null || result !== null || text !== "");
+  const panel = useId();
+  const count = parseAddresses(text).length;
+  return (
+    <div className="px-5 pt-2">
+      <Button size="sm" variant="ghost" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((v) => !v)} className="-ml-3">
+        <ChevronDown aria-hidden className={cn("transition-transform duration-150", open && "rotate-180")} />
+        {s.bulkAdd}
+      </Button>
+      {open ? (
+        <div id={panel} className="pt-2">
+          <Field id="catalog-bulk" label={s.bulkLabel} hint={running ? <Verifying step={`${running.index}/${running.total}`} /> : s.bulkHint}>
+            <Textarea
+              id="catalog-bulk"
+              rows={4}
+              wrap="off"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={`${s.urlPlaceholder}\n${s.urlPlaceholder.replace(".json", "-2.json")}`}
+              spellCheck={false}
+              aria-describedby="catalog-bulk-hint"
+              disabled={running !== null}
+              className="numeric"
+            />
+          </Field>
+          <div className="mt-2 flex justify-end">
+            <Button size="sm" onClick={() => void start()} disabled={disabled || running !== null || count === 0}>
+              <Plus aria-hidden />
+              {running ? s.adding : s.bulkStart(count)}
+            </Button>
+          </div>
+          {result ? (
+            <div role="status" className="mt-3 rounded-lg border border-card-border px-3 py-2.5 text-[12px]">
+              <p className="font-medium text-foreground">{s.bulkDone(result.added, result.failed.length)}</p>
+              {result.failed.length > 0 ? (
+                <ul className="mt-1.5 flex max-h-40 flex-col gap-1.5 overflow-y-auto">
+                  {result.failed.map((f) => (
+                    <li key={f.url} className="min-w-0">
+                      <p className="numeric truncate text-muted-foreground select-text" title={f.url}>
+                        {f.url}
+                      </p>
+                      <p className="text-destructive">{f.message}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -110,14 +184,20 @@ function SourceRow({ source }: { source: CatalogSource }) {
         <p className="numeric truncate text-[12px] text-faint" title={source.url}>
           {source.url}
         </p>
-        {source.lastError ? (
+        {source.lastError && busy !== "refresh" ? (
           <p role="alert" className="mt-0.5 text-[12px] text-destructive">
             {s.lastFailed(describeError(source.lastError, source.lastErrorCode, t))}
           </p>
         ) : null}
         <p className="mt-0.5 text-[12px] text-muted-foreground">
-          <Rich text={s.items} values={{ count: <span className="numeric">{formatCount(source.itemCount)}</span> }} /> ·{" "}
-          {source.lastFetchedAt === null ? s.neverRefreshed : s.refreshedAgo(formatAgo(source.lastFetchedAt))}
+          {busy === "refresh" ? (
+            <Verifying />
+          ) : (
+            <>
+              <Rich text={s.items} values={{ count: <span className="numeric">{formatCount(source.itemCount)}</span> }} /> ·{" "}
+              {source.lastFetchedAt === null ? s.neverRefreshed : s.refreshedAgo(formatAgo(source.lastFetchedAt))}
+            </>
+          )}
         </p>
       </div>
       <Switch

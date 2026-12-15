@@ -15,6 +15,8 @@ export type CardDensity = "comfortable" | "compact";
 interface Prefs {
   sidebarStartsCollapsed: boolean;
   cardDensity: CardDensity;
+  /** The folder the last install put its game's folder in; proposed for the next one. */
+  installRoot: string | null;
 }
 
 interface UiState {
@@ -38,9 +40,10 @@ interface UiState {
   togglePalette: () => void;
   setSidebarStartsCollapsed: (value: boolean) => void;
   setCardDensity: (density: CardDensity) => void;
+  setInstallRoot: (folder: string) => void;
 }
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, cardDensity: "comfortable" };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, cardDensity: "comfortable", installRoot: null };
 
 function readPrefs(persisted: unknown): Prefs {
   if (typeof persisted !== "object" || persisted === null || !("prefs" in persisted)) return DEFAULT_PREFS;
@@ -54,6 +57,7 @@ function readPrefs(persisted: unknown): Prefs {
         ? prefs.sidebarStartsCollapsed
         : DEFAULT_PREFS.sidebarStartsCollapsed,
     cardDensity,
+    installRoot: "installRoot" in prefs && typeof prefs.installRoot === "string" && prefs.installRoot !== "" ? prefs.installRoot : null,
   };
 }
 
@@ -76,6 +80,7 @@ export const useUiStore = create<UiState>()(
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),
       setSidebarStartsCollapsed: (value) => set((s) => ({ prefs: { ...s.prefs, sidebarStartsCollapsed: value } })),
       setCardDensity: (cardDensity) => set((s) => ({ prefs: { ...s.prefs, cardDensity } })),
+      setInstallRoot: (installRoot) => set((s) => ({ prefs: { ...s.prefs, installRoot } })),
     }),
     {
       name: "vanta-deck:ui",

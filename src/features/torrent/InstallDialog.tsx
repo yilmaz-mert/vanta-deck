@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { requestScan } from "@/app/library";
+import { requestScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatSize, receiveInstall, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
@@ -63,10 +63,13 @@ import {
   canRetryWithWizard,
   chooseEngine,
   DEFAULT_PRIORITY,
+  defaultInstallRoot,
   endKind,
   fallbackReason,
   initialSelection,
+  joinPath,
   type MemoryMode,
+  parentFolder,
   type ProbeState,
   runButtons,
   toggleComponent,
@@ -105,14 +108,13 @@ function InstallFlow({ item, setup, onClose }: { item: CompletedDownload; setup:
 
 type TargetCheck = { state: "idle" } | { state: "checking" } | { state: "ok"; target: InstallTarget } | { state: "error"; message: string };
 
-const joinPath = (base: string, name: string) => `${base.replace(/[\\/]+$/, "")}\\${name}`;
-
 /** Starts an install; a denied UAC prompt is a calm notice, anything else an error. */
 async function startInstall(id: number, target: string, options: InstallOptionsInput): Promise<boolean> {
   try {
     // Through the same ordering as the events: a run that already ended
     // (a fast cancel) is never put back to "running" by this late reply.
     receiveInstall(await ipc.torrents.installStart(id, target, options));
+    useUiStore.getState().setInstallRoot(parentFolder(target));
     return true;
   } catch (e) {
     if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
@@ -141,16 +143,18 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   const navigate = useUiStore((s) => s.navigate);
   const probedFor = useRef<string | null>(null);
 
-  // Default: the library folder scanned last, plus a clean game name.
+  // Default: the folder the last game went into (before any: the library's own), plus a clean game name.
   useEffect(() => {
     let gone = false;
     ipc.library
       .scanRoots()
+      .catch(() => [])
       .then((roots) => {
-        const latest = [...roots].sort((a, b) => b.addedAt - a.addedAt)[0];
-        if (!gone && latest) setTarget((t) => (t === "" ? joinPath(latest.path, setup.suggestedName) : t));
-      })
-      .catch(() => {});
+        const games = (useLibrary.getState().games ?? []).map((g) => g.installDir);
+        const installed = (useTorrents.getState().completed ?? []).flatMap((c) => (c.installed ? [c.installed.folder] : []));
+        const root = defaultInstallRoot(useUiStore.getState().prefs.installRoot, roots, [...games, ...installed]);
+        if (!gone && root !== null) setTarget((t) => (t === "" ? joinPath(root, setup.suggestedName) : t));
+      });
     return () => {
       gone = true;
     };
@@ -421,7 +425,7 @@ function VerifySection({
   const progress = useTorrents((s) => (s.verify?.completedId === completedId ? s.verify : null));
   const ratio = progress && progress.bytesTotal > 0 ? progress.bytesDone / progress.bytesTotal : 0;
   return (
-    <div className="relative rounded-xl border border-card-border px-4 py-3.5">
+    <div className="relative overflow-hidden rounded-xl border border-card-border px-4 py-3.5">
       <ScanBeam active={verifying} />
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
@@ -579,7 +583,7 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
   return (
     <>
       <DialogBody>
-        <div className="relative rounded-xl border border-card-border px-5 py-4">
+        <div className="relative overflow-hidden rounded-xl border border-card-border px-5 py-4">
           <ScanBeam active />
           <div className="flex items-center gap-4">
             <VantaLoader size={36} label={i.running} />

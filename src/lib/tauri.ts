@@ -1015,12 +1015,19 @@ export interface StartupItem {
   program: string;
 }
 
+/** `core::power::ActivePlan`. Shown through `lib/power-plan.ts`: `name` is in Windows' language. */
+export interface ActivePowerPlan {
+  /** Lowercase. */
+  guid: string;
+  name: string | null;
+}
+
 /** `maintenance::system::Readiness` — read-only game readiness of this PC. */
 export interface Readiness {
   gameMode: FeatureState;
   hags: FeatureState;
   /** `null` when `powercfg` failed. */
-  powerPlan: string | null;
+  powerPlan: ActivePowerPlan | null;
   startup: StartupItem[];
 }
 
@@ -1100,7 +1107,7 @@ export interface SleepNotice {
 
 /** `automation::model::EngineStatus` */
 export interface EngineStatus {
-  powerPlan: string | null;
+  powerPlan: ActivePowerPlan | null;
   /** Rules whose lasting action is in force (a game they fired for is running). */
   activeRuleIds: string[];
   sleep: SleepNotice | null;

@@ -42,6 +42,7 @@ import { Switch } from "@/components/ui/switch";
 import type { AutomationAction, AutomationLog, AutomationRule, AutomationTemplate, AutomationTrigger, DryRun } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
+import { powerPlanName } from "@/lib/power-plan";
 import { useHub } from "./hub-store";
 import { RuleDialog } from "./RuleDialog";
 
@@ -168,7 +169,7 @@ export function AutomationTab() {
 
       {/* The user's own rules come first; the ready-made ones are there to add from. */}
       <h2 className="mt-3 text-[13px] font-medium text-foreground">{a.readyRules}</h2>
-      <section aria-label={a.readyRules} className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @5xl:grid-cols-4">
+      <section aria-label={a.readyRules} className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @6xl:grid-cols-3">
         {TEMPLATES.map((t) => (
           <TemplateTile key={t.id} template={t} added={t.game !== "required" && names.has(TEMPLATE_RULE_NAMES[t.id])} />
         ))}
@@ -196,7 +197,7 @@ function EngineBand() {
     <div role="status" className="card-edge flex min-w-0 items-center gap-3 rounded-[14px] border border-card-border bg-surface px-5 py-3">
       <span aria-hidden className={cn("size-2 shrink-0 rounded-full", enabled > 0 ? "bg-brand-alt" : "bg-faint", inForce > 0 && "live-dot")} />
       <p className="numeric min-w-0 shrink truncate text-[13px] text-foreground">
-        {engineBand({ activeRules: enabled, powerPlan: status?.powerPlan ?? null, torrent: torrentStateText(rows) })}
+        {engineBand({ activeRules: enabled, powerPlan: powerPlanName(status?.powerPlan), torrent: torrentStateText(rows) })}
       </p>
       {inForce > 0 ? (
         <span className="numeric shrink-0 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[12px] font-medium text-foreground">{a.inForce(inForce)}</span>
@@ -212,39 +213,20 @@ function EngineBand() {
   );
 }
 
-/** `Tetikleyici [Oyun açılınca] → Aksiyon [Güç: Yüksek Performans] → Geri alma [Kapanınca geri al]`. */
-function FlowChips({ trigger, action }: { trigger: AutomationTrigger; action: AutomationAction }) {
+/** `Oyun açılır → İndirmeleri duraklat · Kapanınca geri al`: one line where it fits. */
+function FlowLine({ trigger, action }: { trigger: AutomationTrigger; action: AutomationAction }) {
   const a = useT().automation.tab;
   const flow = ruleFlow(trigger, action);
   return (
-    <p className="flex flex-wrap items-end gap-x-1.5 gap-y-2" aria-label={a.flowLabel(flow.trigger, flow.action, flow.undo)}>
-      <FlowBadge label={a.trigger} text={flow.trigger} />
-      <ArrowRight className="mb-1 size-3.5 shrink-0 text-faint" aria-hidden />
-      <FlowBadge label={a.action} text={flow.action} accent />
-      {flow.undo ? (
-        <>
-          <ArrowRight className="mb-1 size-3.5 shrink-0 text-faint" aria-hidden />
-          <FlowBadge label={a.undo} text={flow.undo} muted />
-        </>
-      ) : null}
-    </p>
-  );
-}
-
-function FlowBadge({ label, text, accent = false, muted = false }: { label: string; text: string; accent?: boolean; muted?: boolean }) {
-  return (
-    <span aria-hidden className="inline-flex min-w-0 flex-col gap-1">
-      <span className="text-[10.5px] font-medium tracking-[0.06em] text-faint uppercase">{label}</span>
-      <span
-        className={cn(
-          "truncate rounded-md border px-2 py-0.5 text-[12px]",
-          accent ? "border-brand/35 bg-brand/10 text-foreground" : "border-card-border bg-elevated",
-          muted ? "text-muted-foreground" : !accent && "text-foreground/90",
-        )}
-      >
-        {text}
+    <p className="text-[12px] leading-relaxed text-muted-foreground">
+      <span className="sr-only">{a.flowLabel(flow.trigger, flow.action, flow.undo)}</span>
+      <span aria-hidden>
+        {flow.trigger}
+        <ArrowRight className="mx-1.5 inline size-3.5 align-[-0.2em] text-faint" />
+        <span className="font-medium text-foreground">{flow.action}</span>
+        {flow.undo ? <span className="whitespace-nowrap text-faint"> · {flow.undo}</span> : null}
       </span>
-    </span>
+    </p>
   );
 }
 
@@ -257,32 +239,35 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
   const Icon = t.icon;
   const needsPick = t.game === "required" && gameId === "";
   return (
-    <div className="card-edge flex flex-col rounded-[14px] border border-card-border bg-surface p-4">
-      <Icon className="size-5 text-brand" strokeWidth={1.75} aria-hidden />
-      <h3 className="mt-3 text-[14px] leading-snug font-medium text-foreground">{copy.name}</h3>
-      <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{copy.text}</p>
-      <div className="mt-3">
-        <FlowChips trigger={t.trigger} action={t.action} />
+    <div className="card-edge flex min-w-0 flex-col rounded-[14px] border border-card-border bg-surface p-5">
+      <div className="flex items-start gap-2.5">
+        <Icon className="mt-px size-[18px] shrink-0 text-brand" strokeWidth={1.75} aria-hidden />
+        <h3 className="min-w-0 text-[14px] leading-snug font-medium text-foreground">{copy.name}</h3>
       </div>
-      {t.game ? (
-        <div className="mt-3">
+      <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{copy.text}</p>
+      <div className="mt-3">
+        <FlowLine trigger={t.trigger} action={t.action} />
+      </div>
+      {/* One row on every card, the picker beside its button: same height, same baseline. */}
+      <div className="mt-auto flex items-center gap-2 pt-4">
+        {t.game ? (
           <Select
             aria-label={a.gameFor(copy.name)}
+            className="h-8 flex-1"
             value={gameId}
             onValueChange={setGameId}
             placeholder={a.pickGame}
+            disabled={added}
             options={[...(t.game === "optional" ? [{ value: "", label: a.allGames }] : []), ...(games ?? []).map((g) => ({ value: g.id, label: g.title }))]}
           />
-        </div>
-      ) : null}
-      <div className="mt-auto pt-4">
+        ) : null}
         <Button
           size="sm"
           variant={added ? "ghost" : "secondary"}
           disabled={added || needsPick}
           onClick={() => void addTemplate(t.id, t.game && gameId !== "" ? gameId : null)}
         >
-          {added ? a.added : needsPick ? a.pickGameFirst : a.addOneClick}
+          {added ? a.added : t.game ? a.add : a.addOneClick}
         </Button>
       </div>
     </div>
@@ -329,9 +314,6 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
             {describeAction(rule.action)}
             {revertsOnExit(rule.action) ? <span className="text-faint">{a.revertsNote}</span> : null}
           </p>
-          <div className="mt-2.5">
-            <FlowChips trigger={rule.trigger} action={rule.action} />
-          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title={a.testTitle}>

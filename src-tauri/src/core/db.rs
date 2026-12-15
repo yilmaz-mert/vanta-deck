@@ -366,6 +366,9 @@ const MIGRATIONS: &[&str] = &[
     // after a restart. Both NULL = never, as far as Vanta Deck knows.
     "ALTER TABLE completed_torrents ADD COLUMN installed_at INTEGER;
     ALTER TABLE completed_torrents ADD COLUMN install_dir TEXT;",
+    // 23 — Step 7.4: covers recorded as missing are forgotten once more: the
+    // second Steam search now also understands bundles.
+    "DELETE FROM catalog_covers WHERE status = 'not_found';",
 ];
 
 #[derive(Clone)]
@@ -536,6 +539,25 @@ mod tests {
             assert_eq!(kept, (1, 1, 1), "library and catalog untouched");
             Ok(())
         })
+    }
+
+    #[test]
+    fn migration_23_forgets_only_missing_covers() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..22] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 22)?;
+        conn.execute_batch(
+            "INSERT INTO catalog_covers (normalized_title, steam_app_id, image_path, status, checked_at) VALUES
+                 ('hades 2', 1145350, 'C:\\c.jpg', 'found', 5), ('le mans ultimate wec full access bundle', NULL, NULL, 'not_found', 5);",
+        )?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        let covers: String = db.run_blocking(|c| Ok(c.query_row("SELECT group_concat(normalized_title) FROM catalog_covers", [], |r| r.get(0))?))?;
+        assert_eq!(covers, "hades 2");
+        Ok(())
     }
 
     /// A step 5.3 library with launch arguments in use keeps them.

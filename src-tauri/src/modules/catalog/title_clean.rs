@@ -51,6 +51,18 @@ static ANY_EDITION: LazyLock<Option<Regex>> = LazyLock::new(|| {
     )
     .ok()
 });
+/// `& Soundtrack Bundle`, `and Digital Artbook`: what a package adds to the game.
+/// Only words for such extras, so `Ratchet & Clank` stays one name.
+static EXTRAS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\s+(?:&|and)\s+(?:(?:the|official|original|digital|game)\s+)*(?:soundtrack|ost|art\s?book|season\s+pass|supporter\s+pack|bonus\s+content|dlcs?)\b[^:–—]*$",
+    )
+    .ok()
+});
+/// `: WEC Full Access Bundle`, ` Full Access`: the package with everything in
+/// it, with the short capitals (a series' name) that may stand before it.
+static FULL_ACCESS: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"[\s:,\-–—]+(?:[A-Z]{2,6}\s+)?(?i:full\s+access(?:\s+(?:edition|bundle|pack|pass))?)\s*$").ok());
 /// ` – Subtitle` / `: Subtitle`, the last one. A separator needs a space
 /// beside it: `NieR:Automata` and `Spider-Man` are one name.
 static SUBTITLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^(.*\S)(?:\s*:\s+|\s+[-–—]\s+)\S.*$").ok());
@@ -84,8 +96,8 @@ pub fn version_hint(raw: &str) -> Option<String> {
 }
 
 /// A shorter name to search Steam for when `clean_title` itself finds
-/// nothing: without its editions (`Game: Sub – Midnight Edition` →
-/// `Game: Sub`), or, when it names none, without its last subtitle (`Game:
+/// nothing: without its editions and packages (`Game: Sub – Midnight Edition`,
+/// `Game: Sub & Soundtrack Bundle` → `Game: Sub`), or, when it names none, without its last subtitle (`Game:
 /// Sub` → `Game`). `None` when nothing can be dropped. Only a search term:
 /// the results are still compared with the full title.
 pub fn fallback_cover_query(clean_title: &str) -> Option<String> {
@@ -100,17 +112,20 @@ pub fn fallback_cover_query(clean_title: &str) -> Option<String> {
     Some(name)
 }
 
-/// `name` without its last edition; always shorter than `name`.
+/// `name` without its last edition or package; always shorter than `name`.
 fn without_edition(name: &str) -> Option<String> {
-    capture(&DASH_EDITION, name).and_then(|rest| usable(&rest)).or_else(|| {
-        let found = ANY_EDITION.as_ref()?.find(name)?;
-        usable(&name[..found.start()])
-    })
+    let before = |pattern: &LazyLock<Option<Regex>>| usable(&name[..pattern.as_ref()?.find(name)?.start()]);
+    // The two packages first: `ANY_EDITION` would take only their last two words.
+    before(&EXTRAS)
+        .or_else(|| before(&FULL_ACCESS))
+        .or_else(|| capture(&DASH_EDITION, name).and_then(|rest| usable(&rest)))
+        .or_else(|| before(&ANY_EDITION))
 }
 
-/// `name` tidied, if it still has a letter or digit.
+/// `name` tidied (also of the `&` a dropped edition leaves), if it still has
+/// a letter or digit.
 fn usable(name: &str) -> Option<String> {
-    let name = trim_separators(name);
+    let name = trim_separators(trim_separators(name).trim_end_matches('&'));
     name.chars().any(char::is_alphanumeric).then_some(name)
 }
 
@@ -272,13 +287,24 @@ mod tests {
             ("Grand Theft Auto: San Andreas – The Definitive Edition", "Grand Theft Auto: San Andreas"),
             ("Death Stranding Director's Cut", "Death Stranding"),
             ("Alan Wake Remastered - Complete Edition", "Alan Wake"),
+            // Packages: the game with its soundtrack, or with everything.
+            ("Hollow Knight: Silksong & Soundtrack Bundle", "Hollow Knight: Silksong"),
+            ("Le Mans Ultimate: WEC Full Access Bundle", "Le Mans Ultimate"),
+            ("Le Mans Ultimate: WEC Full Access", "Le Mans Ultimate"),
+            ("NBA 2K25 Full Access Bundle", "NBA 2K25"),
+            ("Hades and Original Soundtrack", "Hades"),
+            ("Hades & Digital Artbook – Deluxe Edition", "Hades"),
+            ("Dead Island 2: Complete Bundle", "Dead Island 2"),
+            ("Dead Island 2 Collector's Bundle", "Dead Island 2"),
+            ("Hades & Bastion Bundle", "Hades"),
+            ("Ratchet & Clank: Rift Apart – Digital Deluxe Edition", "Ratchet & Clank: Rift Apart"),
             // No edition: the last subtitle goes.
             ("Cyberpunk 2077: Phantom Liberty", "Cyberpunk 2077"),
             ("The Witcher 3: Wild Hunt – Blood and Wine", "The Witcher 3: Wild Hunt"),
         ] {
             assert_eq!(fallback_cover_query(title).as_deref(), Some(query), "{title}");
         }
-        for title in ["Hades II", "Marvel's Spider-Man 2", "NieR:Automata", "Definitive Edition", "GOTY", "", " – "] {
+        for title in ["Hades II", "Command & Conquer", "Full Access", "Marvel's Spider-Man 2", "NieR:Automata", "Definitive Edition", "GOTY", "", " – "] {
             assert_eq!(fallback_cover_query(title), None, "{title}");
         }
     }

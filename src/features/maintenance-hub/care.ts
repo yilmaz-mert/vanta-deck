@@ -3,8 +3,9 @@
  * what counts as cleanable, how ready the runtimes are. Type-only imports:
  * also run by Node's test runner (`pnpm test`).
  */
-import type { CacheId, CacheTarget, FeatureState, Readiness, RuntimeStatus } from "@/lib/tauri";
+import type { ActivePowerPlan, CacheId, CacheTarget, FeatureState, Readiness, RuntimeStatus } from "@/lib/tauri";
 import { getT } from "../../i18n/index.ts";
+import { POWER_SAVER_GUID, powerPlanName } from "../../lib/power-plan.ts";
 
 /** GPU/driver shader caches: harmless to delete, but games rebuild them on the next launch. */
 export function isShaderCache(target: Pick<CacheTarget, "group">): boolean {
@@ -120,13 +121,14 @@ export function hagsLine(state: FeatureState): ReadinessLine {
 }
 
 /** A power-saving plan throttles the CPU while playing; any other readable plan is fine. */
-export function powerPlanLine(plan: string | null): ReadinessLine {
+export function powerPlanLine(plan: ActivePowerPlan | null): ReadinessLine {
   const r = getT().maintenance.readiness;
   const base = { label: r.powerLabel, short: r.powerShort };
-  if (plan === null) return { ...base, value: r.unreadable, tone: "unknown", hint: "powercfg /getactivescheme" };
-  // Windows names the plan in its own display language.
-  if (/tasarruf|saver/i.test(plan)) return { ...base, value: plan, tone: "attention", hint: r.powerSaverHint };
-  return { ...base, value: plan, tone: "good", hint: "powercfg /getactivescheme" };
+  const value = powerPlanName(plan);
+  if (plan === null || value === null) return { ...base, value: r.unreadable, tone: "unknown", hint: "powercfg /getactivescheme" };
+  // A manufacturer's own saver plan is only known by its name.
+  if (plan.guid === POWER_SAVER_GUID || /tasarruf|saver/i.test(plan.name ?? "")) return { ...base, value, tone: "attention", hint: r.powerSaverHint };
+  return { ...base, value, tone: "good", hint: "powercfg /getactivescheme" };
 }
 
 export function readinessLines(readiness: Readiness): ReadinessLine[] {

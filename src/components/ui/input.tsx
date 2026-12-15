@@ -10,6 +10,11 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cn(fieldControl, "select-text", className)} {...props} />;
 }
 
+/** Several lines, with the look of `Input`. */
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  return <textarea className={cn(fieldControl, "h-auto resize-y py-2 leading-relaxed select-text", className)} {...props} />;
+}
+
 /** Visible label + control + helper or error text, wired with ids. */
 export function Field({
   id,

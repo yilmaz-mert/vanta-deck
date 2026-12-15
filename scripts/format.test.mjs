@@ -80,6 +80,7 @@ const {
   cleanableSplit,
   defaultSelection,
   gameModeLine,
+  powerPlanLine,
   groupCaches,
   hagsLine,
   runtimeReadiness,
@@ -278,16 +279,17 @@ test("only .torrent files are offered to the preview; the rest is refused polite
 
 // ── Automation wording ────────────────────────────────────────────────────
 
+const { powerPlanName } = await import("../src/lib/power-plan.ts");
 const { actionFits, engineBand, parseProgramNames, ruleFlow } = await import("../src/app/automation-copy.ts");
 
 test("a rule's flow reads trigger, action and how it is undone", () => {
   assert.deepEqual(ruleFlow("gameLaunched", { kind: "powerPlan", plan: "highPerformance" }), {
-    trigger: "Oyun açılınca",
+    trigger: "Oyun açılır",
     action: "Güç: Yüksek Performans",
     undo: "Kapanınca geri al",
   });
   assert.equal(ruleFlow("gameExited", { kind: "cloudBackup" }).undo, null);
-  assert.equal(ruleFlow("allDownloadsCompleted", { kind: "systemSleep" }).undo, "60 sn içinde iptal edilebilir");
+  assert.equal(ruleFlow("allDownloadsCompleted", { kind: "systemSleep" }).undo, "60 sn iptal süresi");
   assert.equal(ruleFlow("gameLaunched", { kind: "closeProcesses", names: ["a.exe", "b.exe", "c.exe"] }).action, "Kapat: a.exe +2");
 });
 
@@ -387,6 +389,27 @@ test("the Windows language applies until the user picks one", () => {
   assert.equal(resolveLocale("system", "en"), "en");
   assert.equal(resolveLocale("tr", "en"), "tr");
   assert.equal(resolveLocale("en", "tr"), "en");
+});
+
+test("a built-in power plan is named in the interface language, whatever language Windows is in", () => {
+  const plan = (guid, name) => ({ guid, name });
+  const balanced = plan("381b4222-f694-41f0-9685-ff5bb260df2e", "Dengeli");
+  const high = plan("8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C", "High performance");
+  const saver = plan("a1841308-3541-4fab-bc81-f71556f20b4a", "Güç tasarrufu");
+  const own = plan("11111111-2222-3333-4444-555555555555", "Sessiz Gece");
+  assert.deepEqual([balanced, high, saver, own].map(powerPlanName), ["Dengeli", "Yüksek Performans", "Güç Tasarrufu", "Sessiz Gece"]);
+  assert.equal(powerPlanName(null), null);
+  assert.equal(powerPlanName(plan("11111111-2222-3333-4444-555555555555", null)), null);
+  setLocale("en");
+  try {
+    assert.deepEqual([balanced, high, saver, own].map(powerPlanName), ["Balanced", "High Performance", "Power Saver", "Sessiz Gece"]);
+    assert.match(engineBand({ activeRules: 1, powerPlan: powerPlanName(balanced), torrent: "idle" }), /Power plan: Balanced ·/);
+    assert.deepEqual([powerPlanLine(saver).value, powerPlanLine(saver).tone], ["Power Saver", "attention"]);
+    assert.equal(powerPlanLine(balanced).tone, "good");
+    assert.equal(powerPlanLine(null).tone, "unknown");
+  } finally {
+    setLocale("tr");
+  }
 });
 
 test("switching to English changes the wording, not the shape", () => {

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { powerPlanName } from "@/lib/power-plan";
 import { cleanableSplit, runtimeReadiness } from "./care";
 import { DriveBar } from "./DriveBar";
 import { isCrowded } from "./disk";
@@ -73,7 +74,7 @@ export function MaintenanceSummaryCard() {
   const inForce = enabled.filter((r) => status?.activeRuleIds.includes(r.id));
   const runtimes = care ? runtimeReadiness(care.runtimes) : null;
   const split = care ? cleanableSplit(care.caches) : null;
-  const powerPlan = status?.powerPlan ?? sysReadiness?.powerPlan ?? null;
+  const powerPlan = powerPlanName(status?.powerPlan ?? sysReadiness?.powerPlan);
 
   return (
     <Panel className="flex-1">

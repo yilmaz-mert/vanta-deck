@@ -1,0 +1,35 @@
+/**
+ * Adding several catalog addresses in one go (pure; run by `pnpm test`). Each
+ * address takes the same way as a single one (`catalog_add_source`: Rust
+ * checks, downloads and stores it); this only splits the text and keeps order.
+ */
+export interface BulkResult {
+  added: number;
+  /** In the order they were pasted, each with its own reason. */
+  failed: { url: string; message: string }[];
+}
+
+/** The pasted addresses, one per line (an address has no spaces, so any gap splits), each once. */
+export function parseAddresses(text: string): string[] {
+  return [...new Set(text.split(/\s+/).filter((part) => part !== ""))];
+}
+
+/** One after the other; an address that fails does not stop the rest. */
+export async function addAll(
+  urls: readonly string[],
+  add: (url: string) => Promise<unknown>,
+  describe: (error: unknown) => string,
+  onStart: (index: number) => void = () => {},
+): Promise<BulkResult> {
+  const result: BulkResult = { added: 0, failed: [] };
+  for (const [index, url] of urls.entries()) {
+    onStart(index);
+    try {
+      await add(url);
+      result.added += 1;
+    } catch (error) {
+      result.failed.push({ url, message: describe(error) });
+    }
+  }
+  return result;
+}

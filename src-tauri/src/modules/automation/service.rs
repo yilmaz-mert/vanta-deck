@@ -442,7 +442,7 @@ impl Automation {
 
     /// What the engine is doing: the power plan, the rules in force, a countdown.
     pub async fn status(&self) -> AppResult<EngineStatus> {
-        let power_plan = blocking(|| Ok(power::active_name().ok())).await?;
+        let power_plan = blocking(|| Ok(power::active_plan().ok())).await?;
         let active_rule_ids = self.holds().active_rules();
         let sleep = self.countdown().current().map(|p| Self::sleep_notice(p, true));
         Ok(EngineStatus { power_plan, active_rule_ids, sleep })

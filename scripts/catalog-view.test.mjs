@@ -91,3 +91,28 @@ test("a finished cover reaches every card of that title", () => {
   assert.equal(withCover(list, { key: "nope", imagePath: null }), list, "same list when nothing matches");
   assert.deepEqual(withCover(list, { key: "game 3", imagePath: null })[2].coverChecked, true, "looked up, none");
 });
+
+const { addAll, parseAddresses } = await import("../src/features/catalog/bulk-add.ts");
+
+test("pasted addresses: one per line, blank lines and repeats dropped", () => {
+  const text = "  https://a.example.com/x.json\r\n\r\nhttps://b.example.com/y.json\nhttps://a.example.com/x.json\n";
+  assert.deepEqual(parseAddresses(text), ["https://a.example.com/x.json", "https://b.example.com/y.json"]);
+  assert.deepEqual(parseAddresses(" \n "), []);
+});
+
+test("addresses are added in turn and a failing one does not stop the rest", async () => {
+  const log = [];
+  let open = 0;
+  const add = async (url) => {
+    assert.equal(++open, 1, "never two at once");
+    log.push(url);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    open -= 1;
+    if (url === "b") throw new Error("bad");
+  };
+  const started = [];
+  const result = await addAll(["a", "b", "c"], add, (e) => e.message, (i) => started.push(i));
+  assert.deepEqual(log, ["a", "b", "c"]);
+  assert.deepEqual(started, [0, 1, 2]);
+  assert.deepEqual(result, { added: 2, failed: [{ url: "b", message: "bad" }] });
+});

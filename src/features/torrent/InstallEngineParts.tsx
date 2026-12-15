@@ -21,7 +21,7 @@ type I = Messages["torrent"]["install"];
 export function ProbeSkeleton() {
   const e = useT().torrent.install.engine;
   return (
-    <div className="relative rounded-xl border border-card-border px-4 py-3.5" role="status" aria-live="polite">
+    <div className="relative overflow-hidden rounded-xl border border-card-border px-4 py-3.5" role="status" aria-live="polite">
       <ScanBeam active />
       <p className="flex items-center gap-2 text-[13px] font-medium text-foreground">
         <VantaLoader size={14} /> {e.probing}
@@ -268,7 +268,7 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
   const stopping = install.cancelRequested;
   const stage = install.stage ? e.stages[install.stage] : e.stages.preparing;
   return (
-    <div className="relative rounded-xl border border-card-border px-5 py-4">
+    <div className="relative overflow-hidden rounded-xl border border-card-border px-5 py-4">
       <ScanBeam active={!stopping} />
       <div className="flex items-end justify-between gap-4">
         <p className="numeric text-[34px] leading-none font-medium text-foreground">{ratio === null ? "—" : formatPercent(ratio)}</p>

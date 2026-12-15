@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::focus;
 use crate::core::error::{AppError, AppResult};
+use crate::core::power::ActivePlan;
 
 /// The domain events a rule can react to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -264,8 +265,8 @@ pub struct SleepNotice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
-    /// The active Windows power plan's name; `None` when `powercfg` failed.
-    pub power_plan: Option<String>,
+    /// The active Windows power plan; `None` when `powercfg` failed.
+    pub power_plan: Option<ActivePlan>,
     /// Rules whose lasting action is in force (a game they fired for runs).
     pub active_rule_ids: Vec<String>,
     /// A sleep countdown that is running.

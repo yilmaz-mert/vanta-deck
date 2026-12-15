@@ -21,8 +21,9 @@
 //!   anything else the site tries to download is cancelled. The file is
 //!   size-checked ([`size_ok`]), read and always deleted.
 //! - One window at a time; hidden for [`REVEAL_AFTER`] (a silent check
-//!   needs none), then shown for an interactive one; gone after
-//!   [`GIVE_UP_AFTER`]. Closing it cancels cleanly.
+//!   needs none), then shown for an interactive one — earlier when
+//!   Cloudflare's widget says it waits for the user ([`WAITS_FOR_USER`]);
+//!   gone after [`GIVE_UP_AFTER`]. Closing it cancels cleanly.
 //!
 //! Built only from async code: creating a webview on the thread that runs
 //! the event loop deadlocks WebView2.
@@ -35,7 +36,7 @@ use std::time::Duration;
 use reqwest::Url;
 use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 use crate::core::appearance::{AppearanceStore, Locale, system_locale};
 use crate::core::error::{AppError, AppResult};
@@ -43,8 +44,12 @@ use crate::core::net::{self, NetError};
 
 /// The largest catalog accepted (the same as a direct download).
 pub const MAX_CATALOG_BYTES: u64 = 32 * 1024 * 1024;
-/// A silent check is done by then; afterwards the window is shown.
-const REVEAL_AFTER: Duration = Duration::from_secs(3);
+/// A silent check (4–6 s) is done by then; afterwards the window is shown.
+const REVEAL_AFTER: Duration = Duration::from_secs(9);
+/// The document title the script sets when the check waits for a click. The
+/// page has no other way to reach the app; one that sets it itself only gets
+/// its own window shown sooner.
+const WAITS_FOR_USER: &str = "vanta-deck:waits-for-user";
 /// The whole verification, shown or not.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(90);
 /// Labels of verification windows. No capability file may name it.
@@ -87,14 +92,22 @@ impl BrowserFetcher {
         let file = self.tmp_dir.join(format!("{id}.json"));
         let (tx, mut rx) = oneshot::channel();
         let reply = Reply::new(tx);
-        let window = self.open(&format!("{LABEL_PREFIX}{id}"), &target, &file, &reply)?;
+        let waits_for_user = Arc::new(Notify::new());
+        let window = self.open(&format!("{LABEL_PREFIX}{id}"), &target, &file, &reply, waits_for_user.clone())?;
         tracing::info!(host = target.host_str().unwrap_or_default(), "verifying a catalog source in a browser window");
 
-        let outcome = match tokio::time::timeout(REVEAL_AFTER, &mut rx).await {
-            Ok(got) => got,
-            Err(_) => {
+        let deadline = tokio::time::Instant::now() + GIVE_UP_AFTER;
+        let silent = tokio::select! {
+            biased;
+            got = &mut rx => Some(got),
+            () = waits_for_user.notified() => None,
+            () = tokio::time::sleep(REVEAL_AFTER) => None,
+        };
+        let outcome = match silent {
+            Some(got) => got,
+            None => {
                 reveal(&window);
-                match tokio::time::timeout(GIVE_UP_AFTER.saturating_sub(REVEAL_AFTER), &mut rx).await {
+                match tokio::time::timeout_at(deadline, &mut rx).await {
                     Ok(got) => got,
                     Err(_) => Ok(Err(NetError::VerificationTimeout(GIVE_UP_AFTER.as_secs()).into())),
                 }
@@ -109,7 +122,7 @@ impl BrowserFetcher {
         outcome
     }
 
-    fn open(&self, label: &str, target: &Url, file: &Path, reply: &Reply) -> AppResult<WebviewWindow> {
+    fn open(&self, label: &str, target: &Url, file: &Path, reply: &Reply, waits_for_user: Arc<Notify>) -> AppResult<WebviewWindow> {
         let accepted: Arc<Mutex<Option<Url>>> = Arc::new(Mutex::new(None));
         let navigation_target = target.clone();
         let download_target = target.clone();
@@ -131,6 +144,11 @@ impl BrowserFetcher {
                 allowed
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_document_title_changed(move |_, title| {
+                if title == WAITS_FOR_USER {
+                    waits_for_user.notify_one();
+                }
+            })
             .on_download(move |_, event| match event {
                 DownloadEvent::Requested { url, destination } => {
                     let mut taken = accepted.lock().unwrap_or_else(PoisonError::into_inner);
@@ -277,7 +295,9 @@ async fn remove_quietly(file: PathBuf) {
 /// Runs in the page before its own scripts, top frame only. Does nothing
 /// unless the page is the catalog's exact origin and path; there, once the
 /// document parses as a catalog (`downloads` list — never Cloudflare's HTML),
-/// hands its text over as one `blob:` download.
+/// hands its text over as one `blob:` download. Until then it listens for the
+/// Turnstile widget's own "the user has to act now" message and passes it on
+/// as a document title ([`WAITS_FOR_USER`]).
 const SCRIPT: &str = r#"(function () {
   "use strict";
   var ORIGIN = __ORIGIN__;
@@ -285,6 +305,11 @@ const SCRIPT: &str = r#"(function () {
   if (window.top !== window.self) return;
   if (window.location.origin !== ORIGIN || window.location.pathname !== PATH) return;
   var sent = false;
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (event.origin !== "https://challenges.cloudflare.com" || !data || typeof data !== "object") return;
+    if (data.source === "cloudflare-challenge" && data.event === "interactiveBegin") document.title = __WAITS__;
+  });
   function catalogText() {
     if (!document.body) return null;
     var text = (document.body.textContent || "").trim();
@@ -325,7 +350,7 @@ fn init_script(target: &Url) -> AppResult<String> {
     let literal = |s: &str| serde_json::to_string(s).map_err(|e| AppError::InvalidInput(e.to_string()));
     let origin = literal(&target.origin().ascii_serialization())?;
     let path = literal(target.path())?;
-    Ok(SCRIPT.replace("__ORIGIN__", &origin).replace("__PATH__", &path))
+    Ok(SCRIPT.replace("__WAITS__", &literal(WAITS_FOR_USER)?).replace("__ORIGIN__", &origin).replace("__PATH__", &path))
 }
 
 #[cfg(test)]
@@ -400,7 +425,8 @@ mod tests {
         let script = init_script(&url("https://hydralinks.example.com:443/a%22b/games.json?x=1")?)?;
         assert!(script.contains(r#"var ORIGIN = "https://hydralinks.example.com";"#));
         assert!(script.contains(r#"var PATH = "/a%22b/games.json";"#), "path only, quotes stay encoded");
-        assert!(!script.contains("__ORIGIN__") && !script.contains("__PATH__"));
+        assert!(script.contains(r#"document.title = "vanta-deck:waits-for-user";"#));
+        assert!(!script.contains("__"), "every placeholder is filled in");
         Ok(())
     }
 
