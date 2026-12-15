@@ -81,7 +81,7 @@ export const automation = {
     notifyWhenDownloadsDone: { name: "İndirmeler Bitince Bildir", text: "Kuyruktaki tüm indirmeler tamamlanınca bildirim gelir." },
     sleepWhenDownloadsDone: {
       name: "İndirmeler Bitince Sistemi Uyut",
-      text: "Tüm indirmeler bitince 60 sn'lik iptal edilebilir geri sayımdan sonra PC uyur.",
+      text: "Tüm indirmeler bitince 60 sn'lik iptal edilebilir geri sayımdan sonra PC uyur; açık oyun ya da kurulum varsa bitmesini bekler.",
     },
   },
   tab: {
@@ -133,7 +133,8 @@ export const automation = {
       `Yalnızca adını yazdığın programlar, oyun açılırken kapatılır; kaydedilmemiş işler kaybolabilir ve program geri açılmaz. Sistem ve anti-hile süreçleri hiçbir zaman kapatılmaz (${hint}).`,
     lastingNote: "Oyun kapanınca geri alınır. Kullanıcının elle duraklattığı indirmelere dokunulmaz.",
     cloudNote: "Oyun kapanınca kayıtlar yedeklenir (Google Drive bağlı olmalı; yedekleme kapalı olsa da bu kural çalışır).",
-    sleepNote: "Tüm indirmeler bitince 60 saniyelik bir geri sayım başlar; iptal edebilirsin, yoksa bilgisayar uyur.",
+    sleepNote:
+      "Tüm indirmeler bitince 60 saniyelik bir geri sayım başlar; iptal edebilirsin, yoksa bilgisayar uyur. Açık oyun, kurulum, oyun taşıma ya da kayıt yedeği varsa önce onun bitmesi beklenir.",
     adding: "Ekleniyor…",
     add: "Kuralı ekle",
     actionLabels: {

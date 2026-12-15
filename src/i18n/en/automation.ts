@@ -81,7 +81,7 @@ export const automation: Messages["automation"] = {
     notifyWhenDownloadsDone: { name: "Notify When Downloads Finish", text: "You get a notification once every queued download is done." },
     sleepWhenDownloadsDone: {
       name: "Sleep When Downloads Finish",
-      text: "Once every download is done, the PC sleeps after a cancellable 60 s countdown.",
+      text: "Once every download is done, the PC sleeps after a cancellable 60 s countdown; a running game or install is waited for.",
     },
   },
   tab: {
@@ -132,7 +132,8 @@ export const automation: Messages["automation"] = {
       `Only the programs you name are closed when the game starts; unsaved work may be lost and the program is not reopened. System and anti-cheat processes are never closed (${hint}).`,
     lastingNote: "Undone when the game closes. Downloads you paused yourself are left alone.",
     cloudNote: "Saves are backed up when the game closes (Google Drive must be connected; this rule runs even with automatic backup off).",
-    sleepNote: "When every download is done a 60-second countdown starts; you can cancel it, otherwise the PC sleeps.",
+    sleepNote:
+      "When every download is done a 60-second countdown starts; you can cancel it, otherwise the PC sleeps. A running game, an install, a game being moved or a save backup is waited for first.",
     adding: "Adding…",
     add: "Add rule",
     actionLabels: {

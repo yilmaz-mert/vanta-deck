@@ -5,6 +5,9 @@
 //! - [`collect`] expands portable templates (`%APPDATA%/Game/*.sav`) into
 //!   the files that exist on this PC, grouped under *roots* (the template of
 //!   the folder they are relative to). Symlinks/junctions are not followed.
+//!   What could not be read is listed too ([`Collected::unreadable`]):
+//!   [`require_complete`] refuses to back such a collection up, because the
+//!   snapshot would look whole and push a whole one out of the rotation.
 //! - [`fingerprint`] is a cheap digest (names, sizes, mtimes — no reads) used
 //!   to show "changed since the last backup" without hashing.
 //! - [`digest`] reads every file once and returns the deterministic
@@ -20,7 +23,8 @@
 //!   must match. Any violation rejects the whole archive before a single
 //!   byte reaches a save folder — files land in a staging dir only.
 //! - [`restore_targets`] maps an unpacked manifest onto this PC and refuses
-//!   roots the game does not own.
+//!   roots the game does not own; [`existing_targets`] lists what a restore
+//!   would overwrite, for the safety copy. The files change in `swap`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -32,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::paths::KnownFolders;
+use super::swap;
 use crate::core::error::{AppError, AppResult};
 
 /// First entry of every archive.
@@ -65,6 +70,8 @@ pub struct Collected {
     /// Portable templates of the folders files are relative to.
     pub roots: Vec<String>,
     pub files: Vec<SaveFile>,
+    /// Files and folders that are there but could not be read.
+    pub unreadable: Vec<PathBuf>,
 }
 
 impl Collected {
@@ -186,10 +193,24 @@ struct Collector {
     root_index: HashMap<String, usize>,
     seen: HashSet<(usize, String)>,
     files: Vec<SaveFile>,
+    unreadable: Vec<PathBuf>,
     total: u64,
 }
 
+/// It was deleted between being listed and being looked at: not a problem,
+/// games write and drop temporary files all the time.
+fn is_gone(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::NotFound
+}
+
 impl Collector {
+    fn cannot_read(&mut self, path: &Path, err: &io::Error) {
+        if !is_gone(err) {
+            tracing::warn!(error = %err, "part of a save folder could not be read");
+            self.unreadable.push(path.to_path_buf());
+        }
+    }
+
     fn root(&mut self, template: &str) -> usize {
         let key = template.to_lowercase();
         if let Some(&i) = self.root_index.get(&key) {
@@ -202,7 +223,8 @@ impl Collector {
 
     fn add_file(&mut self, root: usize, rel: String, abs: &Path, meta: &fs::Metadata) -> AppResult<()> {
         if safe_components(&rel).is_err() {
-            tracing::warn!("skipping a save file with an unsupported name");
+            tracing::warn!("a save file has a name no archive may hold");
+            self.unreadable.push(abs.to_path_buf());
             return Ok(());
         }
         if !self.seen.insert((root, rel.to_lowercase())) {
@@ -225,7 +247,13 @@ impl Collector {
 
     /// Adds `path` (file or folder, never a link) under `root` with `prefix`.
     fn add_tree(&mut self, root: usize, prefix: &str, path: &Path) -> AppResult<()> {
-        let Ok(meta) = fs::symlink_metadata(path) else { return Ok(()) };
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(err) => {
+                self.cannot_read(path, &err);
+                return Ok(());
+            }
+        };
         if meta.file_type().is_symlink() {
             return Ok(());
         }
@@ -235,16 +263,20 @@ impl Collector {
         if !meta.is_dir() {
             return Ok(());
         }
-        let mut entries: Vec<_> = match fs::read_dir(path) {
-            Ok(rd) => rd.filter_map(Result::ok).collect(),
+        let listed = fs::read_dir(path).and_then(Iterator::collect::<io::Result<Vec<_>>>);
+        let mut entries = match listed {
+            Ok(entries) => entries,
             Err(err) => {
-                tracing::warn!(error = %err, "could not list a save folder");
+                self.cannot_read(path, &err);
                 return Ok(());
             }
         };
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
+            if swap::is_leftover(&name) {
+                continue;
+            }
             let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
             self.add_tree(root, &rel, &entry.path())?;
         }
@@ -254,20 +286,28 @@ impl Collector {
 
 /// Every save file the templates point at on this PC. Templates whose
 /// variable has no value here (e.g. `<install_dir>` for a game without one)
-/// and paths that do not exist are skipped, not errors.
+/// and paths that do not exist are skipped, not errors; what exists but
+/// cannot be read ends up in [`Collected::unreadable`].
 pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collected> {
     let mut c = Collector {
         roots: Vec::new(),
         root_index: HashMap::new(),
         seen: HashSet::new(),
         files: Vec::new(),
+        unreadable: Vec::new(),
         total: 0,
     };
     for template in templates {
         let (base, pattern) = split_glob(template);
         let Ok(base_abs) = folders.resolve(&base) else { continue };
         if pattern.is_empty() {
-            let Ok(meta) = fs::symlink_metadata(&base_abs) else { continue };
+            let meta = match fs::symlink_metadata(&base_abs) {
+                Ok(meta) => meta,
+                Err(err) => {
+                    c.cannot_read(&base_abs, &err);
+                    continue;
+                }
+            };
             if meta.is_dir() && !meta.file_type().is_symlink() {
                 let root = c.root(&base);
                 c.add_tree(root, "", &base_abs)?;
@@ -293,7 +333,13 @@ pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collec
             tracing::warn!("invalid save-path pattern skipped");
             continue;
         };
-        let mut found: Vec<PathBuf> = matches.filter_map(Result::ok).collect();
+        let mut found: Vec<PathBuf> = Vec::new();
+        for path in matches {
+            match path {
+                Ok(path) => found.push(path),
+                Err(err) => c.cannot_read(err.path(), err.error()),
+            }
+        }
         found.sort();
         if found.is_empty() {
             continue;
@@ -312,9 +358,22 @@ pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collec
             c.add_tree(root, &rel, &path)?;
         }
     }
-    let mut collected = Collected { roots: c.roots, files: c.files };
+    let mut collected = Collected { roots: c.roots, files: c.files, unreadable: c.unreadable };
     sort(&mut collected);
     Ok(collected)
+}
+
+/// Refuses to back up saves of which a part could not be read.
+pub fn require_complete(c: &Collected) -> AppResult<()> {
+    match c.unreadable.as_slice() {
+        [] => Ok(()),
+        [only] => Err(incomplete(&only.display().to_string())),
+        [first, rest @ ..] => Err(incomplete(&format!("{} ve {} öğe daha", first.display(), rest.len()))),
+    }
+}
+
+fn incomplete(what: &str) -> AppError {
+    AppError::Integrity(format!("Kayıtların bir kısmı okunamadı ({what}). Eksik yedek alınmadı; Drive'daki yedeklere dokunulmadı."))
 }
 
 /// Whether anything on this PC matches `template` (no walking).
@@ -381,11 +440,18 @@ fn hash_file(path: &Path) -> AppResult<(u64, String)> {
     Ok((size, hex(&h.finalize())))
 }
 
-/// Reads every collected file once.
+/// Reads every collected file once; one that cannot be read fails it all.
 pub fn digest(c: &Collected) -> AppResult<ContentDigest> {
     let mut files = Vec::with_capacity(c.files.len());
     for f in &c.files {
-        let (size, sha256) = hash_file(&f.abs)?;
+        let (size, sha256) = hash_file(&f.abs).map_err(|err| match err {
+            AppError::Io(io) if is_gone(&io) => changed_during_backup(),
+            AppError::Io(io) => {
+                tracing::warn!(error = %io, "a save file could not be read");
+                incomplete(&f.abs.display().to_string())
+            }
+            other => other,
+        })?;
         files.push(ManifestFile { root: f.root, path: f.rel.clone(), size, sha256, modified: f.modified });
     }
     Ok(ContentDigest { content_hash: content_hash(&c.roots, &files), files })
@@ -653,50 +719,38 @@ fn plausible_save_root(template: &str) -> bool {
     first.is_some_and(|f| !f.eq_ignore_ascii_case("Microsoft") && !f.eq_ignore_ascii_case("Windows"))
 }
 
-/// Copies staged files over their targets (temp file + rename per file).
-/// Overwrites, never deletes.
-pub fn apply(targets: &[RestoreTarget]) -> AppResult<usize> {
+/// The files `targets` would overwrite, as a [`Collected`] over the
+/// manifest's roots — packed into a safety backup before restoring. A target
+/// that is no plain file, or cannot even be looked at, stops the restore: it
+/// could not be saved first.
+pub fn existing_targets(manifest: &ArchiveManifest, targets: &[RestoreTarget]) -> AppResult<Collected> {
+    let mut files = Vec::new();
     for t in targets {
-        if t.target.is_dir() {
+        let meta = match fs::symlink_metadata(&t.target) {
+            Ok(meta) => meta,
+            Err(err) if is_gone(&err) => continue,
+            Err(err) => return Err(err.into()),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(AppError::Conflict(format!("Hedef bir bağlantı: {}", t.target.display())));
+        }
+        if !meta.is_file() {
             return Err(AppError::Conflict(format!("Hedef bir klasör: {}", t.target.display())));
         }
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        files.push(SaveFile { root: t.root, rel: t.rel.clone(), abs: t.target.clone(), size: meta.len(), modified });
     }
-    for t in targets {
-        if let Some(parent) = t.target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let mut tmp = t.target.clone().into_os_string();
-        tmp.push(".vanta-restore");
-        let tmp = PathBuf::from(tmp);
-        fs::copy(&t.staged, &tmp)?;
-        if let Err(err) = fs::rename(&tmp, &t.target) {
-            let _ = fs::remove_file(&tmp);
-            return Err(err.into());
-        }
-    }
-    Ok(targets.len())
-}
-
-/// The files `targets` would overwrite, as a [`Collected`] over the
-/// manifest's roots — packed into a safety backup before restoring.
-pub fn existing_targets(manifest: &ArchiveManifest, targets: &[RestoreTarget]) -> Collected {
-    let files = targets
-        .iter()
-        .filter_map(|t| {
-            let meta = fs::symlink_metadata(&t.target).ok().filter(|m| m.is_file())?;
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-            Some(SaveFile { root: t.root, rel: t.rel.clone(), abs: t.target.clone(), size: meta.len(), modified })
-        })
-        .collect();
-    Collected { roots: manifest.roots.clone(), files }
+    Ok(Collected { roots: manifest.roots.clone(), files, unreadable: Vec::new() })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use super::*;
 
     struct TempDir(PathBuf);
@@ -759,6 +813,81 @@ mod tests {
         assert_eq!(c.roots, vec!["%APPDATA%/Hades".to_owned(), "<install_dir>/save".to_owned()]);
         let rels: Vec<(usize, &str)> = c.files.iter().map(|f| (f.root, f.rel.as_str())).collect();
         assert_eq!(rels, vec![(0, "Profile1.sav"), (0, "sub/Profile2.sav"), (1, "slot1.dat")]);
+        Ok(())
+    }
+
+    /// Nobody may list this folder (removed again on drop).
+    struct Denied(PathBuf);
+    impl Denied {
+        fn new(dir: &Path) -> AppResult<Self> {
+            fs::create_dir_all(dir)?;
+            fs::write(dir.join("slot9.sav"), b"hidden")?;
+            // `*S-1-1-0` = Everyone; (RD) = list the folder.
+            icacls(dir, &["/deny", "*S-1-1-0:(RD)"])?;
+            Ok(Self(dir.to_path_buf()))
+        }
+    }
+    impl Drop for Denied {
+        fn drop(&mut self) {
+            drop(icacls(&self.0, &["/remove:d", "*S-1-1-0"]));
+        }
+    }
+
+    fn icacls(dir: &Path, args: &[&str]) -> AppResult<()> {
+        let status = std::process::Command::new("icacls").arg(dir).args(args).stdout(std::process::Stdio::null()).status()?;
+        if status.success() { Ok(()) } else { Err(AppError::Remote("icacls".into())) }
+    }
+
+    /// It used to be skipped with a log line: the backup then looked complete
+    /// and pushed complete ones out of the rotation.
+    #[test]
+    fn saves_that_cannot_be_read_are_never_backed_up_as_if_whole() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let f = folders(&t.0);
+        require_complete(&collect(&f, &templates)?)?;
+
+        let locked = t.0.join(r"Roaming\Hades\locked");
+        let denied = Denied::new(&locked)?;
+        let partly = collect(&f, &templates)?;
+        assert_eq!(partly.files.len(), 3, "the rest is still found (for the game's page)");
+        assert_eq!(partly.unreadable, std::slice::from_ref(&locked));
+        let refused = require_complete(&partly);
+        assert!(matches!(&refused, Err(AppError::Integrity(m)) if m.contains("locked") && m.contains("Eksik yedek alınmadı")), "{refused:?}");
+        drop(denied);
+        assert_eq!(collect(&f, &templates)?.files.len(), 4, "readable again: all of it");
+
+        // A file another program holds exclusively.
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(t.0.join(r"Roaming\Hades\Profile1.sav"))?;
+        let refused = digest(&collect(&f, &templates)?);
+        assert!(matches!(&refused, Err(AppError::Integrity(m)) if m.contains("Profile1.sav")), "{refused:?}");
+        drop(held);
+        // One that was deleted between listing and reading is a changing save, not an unreadable one.
+        let listed = collect(&f, &templates)?;
+        fs::remove_file(t.0.join(r"Roaming\Hades\Profile1.sav"))?;
+        assert!(matches!(digest(&listed), Err(AppError::Integrity(m)) if m.contains("yedekleme sırasında değişti")));
+        Ok(())
+    }
+
+    #[test]
+    fn what_an_interrupted_restore_left_behind_is_no_save() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        write(&t.0.join(r"Roaming\Hades\.vanta-swap-1a2b3c4d-0.old"), b"old")?;
+        let found = collect(&folders(&t.0), &templates)?;
+        assert!(found.files.iter().all(|f| !f.rel.contains("vanta-swap")) && found.files.len() == 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_restore_stops_at_what_it_could_not_save_first() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let manifest = one_file_manifest("save.dat", b"good");
+        let f = folders(&t.0);
+        let targets = restore_targets(&manifest, &f, &[], &t.0)?;
+        assert!(existing_targets(&manifest, &targets)?.files.is_empty(), "nothing there yet");
+        fs::create_dir_all(t.0.join(r"Roaming\Hades\save.dat"))?;
+        assert!(matches!(existing_targets(&manifest, &targets), Err(AppError::Conflict(m)) if m.contains("klasör")));
         Ok(())
     }
 
@@ -993,9 +1122,10 @@ mod tests {
         let staging = t.0.join("staging");
         let manifest = unpack(&archive, &staging)?;
         let targets = restore_targets(&manifest, &other_folders, &[], &staging)?;
-        let existing = existing_targets(&manifest, &targets);
+        let existing = existing_targets(&manifest, &targets)?;
         assert_eq!(existing.files.len(), 1, "only Profile1.sav would be overwritten");
-        assert_eq!(apply(&targets)?, 3);
+        let swap = swap::Swap::prepare(targets.iter().map(|t| (t.staged.as_path(), t.target.as_path())))?;
+        assert_eq!(swap.commit().map_err(|e| e.cause)?, 3);
         assert_eq!(fs::read(other.join(r"Roaming\Hades\Profile1.sav"))?, b"profile one");
         assert_eq!(fs::read(other.join(r"Games\Hades\save\slot1.dat"))?, b"slot");
         assert_eq!(fs::read(other.join(r"Roaming\Hades\keep.me"))?, b"untouched", "restore never deletes");

@@ -260,28 +260,38 @@ pub fn fts_query(text: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// One page of entries of enabled sources, with the cover each has cached.
-pub fn query(c: &Connection, q: &CatalogQuery, fts: Option<&str>, offset: u32, limit: u32, now: i64) -> AppResult<(Vec<CatalogItem>, u32)> {
-    let from = "FROM catalog_items i JOIN catalog_sources s ON s.id = i.source_id";
-    let filter = "WHERE s.enabled = 1
+const PAGE_FROM: &str = "FROM catalog_items i JOIN catalog_sources s ON s.id = i.source_id";
+const PAGE_FILTER: &str = "WHERE s.enabled = 1
            AND (?1 IS NULL OR i.source_id = ?1)
            AND (?2 = 0 OR i.magnet_uri IS NOT NULL)
            AND (?3 IS NULL OR i.id IN (SELECT rowid FROM catalog_items_fts WHERE catalog_items_fts MATCH ?3))";
-    let order = match q.sort {
-        CatalogSort::Newest => "i.upload_ts IS NULL, i.upload_ts DESC, i.id DESC",
+
+/// The entries of one page: source, magnet only, FTS expression, limit, offset.
+fn page_sql(sort: CatalogSort) -> String {
+    let order = match sort {
+        // Unknown dates come last by themselves (SQLite sorts NULL lowest).
+        // Saying so (`upload_ts IS NULL, …`) would keep the index on the date
+        // from being used: 90 ms instead of 0.1 ms with 100 000 entries.
+        CatalogSort::Newest => "i.upload_ts DESC, i.id DESC",
         CatalogSort::Title => "i.clean_title COLLATE NOCASE, i.title COLLATE NOCASE, i.id",
         CatalogSort::SizeDesc => "i.file_size_bytes IS NULL, i.file_size_bytes DESC, i.id DESC",
         CatalogSort::SizeAsc => "i.file_size_bytes IS NULL, i.file_size_bytes ASC, i.id DESC",
     };
-    let total: u32 = c.query_row(&format!("SELECT COUNT(*) {from} {filter}"), params![q.source_id, q.only_magnet, fts], |r| r.get(0))?;
-    let mut stmt = c.prepare(&format!(
+    format!(
         "SELECT i.id, i.source_id, s.name, i.title, i.clean_title, i.cover_key, i.version_hint, i.file_size, i.file_size_bytes,
                 i.magnet_uri IS NOT NULL, i.direct_uris_json, i.upload_ts, cv.image_path, cv.status, cv.checked_at
-         {from}
+         {PAGE_FROM}
          LEFT JOIN catalog_covers cv ON cv.normalized_title = i.cover_key
-         {filter}
+         {PAGE_FILTER}
          ORDER BY {order} LIMIT ?4 OFFSET ?5"
-    ))?;
+    )
+}
+
+/// One page of entries of enabled sources, with the cover each has cached.
+pub fn query(c: &Connection, q: &CatalogQuery, fts: Option<&str>, offset: u32, limit: u32, now: i64) -> AppResult<(Vec<CatalogItem>, u32)> {
+    let count = format!("SELECT COUNT(*) {PAGE_FROM} {PAGE_FILTER}");
+    let total: u32 = c.query_row(&count, params![q.source_id, q.only_magnet, fts], |r| r.get(0))?;
+    let mut stmt = c.prepare(&page_sql(q.sort))?;
     let rows = stmt.query_map(params![q.source_id, q.only_magnet, fts, limit, offset], |r| {
         let links: String = r.get(10)?;
         let image: Option<String> = r.get(12)?;
@@ -483,6 +493,31 @@ mod tests {
             set_enabled(c, id, false)?;
             assert_eq!(page(c, CatalogQuery::default())?.1, 0, "a switched-off source is not listed");
             assert_eq!(page(c, CatalogQuery { source_id: Some(id + 1), ..Default::default() })?.1, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn the_newest_page_reads_the_date_index_and_puts_unknown_dates_last() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let mut entries = catalog();
+            for (title, at) in [("Undated A", 1), ("Undated B", 2)] {
+                let mut undated = entry(title, "", 0, Some(at), true);
+                (undated.upload_date, undated.upload_ts) = (None, None);
+                // First in the file: the order must come from the date.
+                entries.insert(0, undated);
+            }
+            insert_source(c, "https://a.test/c.json", "A", &prepare(entries), None, None, 10)?;
+            let newest = page(c, CatalogQuery::default())?.0;
+            assert_eq!(newest[..4], ["Pokémon Legends Z-A", "Hollow Knight: Silksong", "Hades II", "Elden Ring"]);
+            assert!(newest[4].starts_with("Undated") && newest[5].starts_with("Undated"), "{newest:?}");
+
+            let sql = format!("EXPLAIN QUERY PLAN {}", page_sql(CatalogSort::Newest));
+            let mut stmt = c.prepare(&sql)?;
+            let plan = stmt.query_map(params![None::<i64>, false, None::<&str>, 24, 0], |r| r.get::<_, String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(plan.iter().any(|step| step.contains("idx_catalog_items_newest")), "{plan:#?}");
+            assert!(!plan.iter().any(|step| step.ends_with("TEMP B-TREE FOR ORDER BY")), "nothing is sorted from scratch: {plan:#?}");
             Ok(())
         })
     }

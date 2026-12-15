@@ -82,7 +82,37 @@ pub enum TorrentStatus {
     Error,
 }
 
-/// One row of the downloads list (`vanta://torrent-progress`, ~1 s).
+/// Why a download stopped. The engine's own text never leaves Rust (it may
+/// name a tracker and its passkey); the frontend words these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadFailure {
+    /// The drive it writes to is full.
+    DiskFull,
+    Other,
+}
+
+/// Payload of `vanta://torrent-progress`: all a window shows of the downloads.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentProgress {
+    pub rows: Vec<TorrentRow>,
+    /// The last minute, one sample a second, oldest first; shorter until a
+    /// minute has passed, empty before the first download runs.
+    pub history: Vec<SpeedSample>,
+    /// Downloaded since the app started.
+    pub session_bytes: u64,
+}
+
+/// Bytes per second, every download together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedSample {
+    pub down: u64,
+    pub up: u64,
+}
+
+/// One row of the downloads list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentRow {
@@ -91,18 +121,41 @@ pub struct TorrentRow {
     pub status: TorrentStatus,
     pub progress_bytes: u64,
     pub total_bytes: u64,
+    /// `false` when nobody knows how far a failed download got
+    /// (`progress`): the two figures above then mean nothing.
+    pub progress_known: bool,
     /// Bytes per second.
     pub download_speed: u64,
     pub upload_speed: u64,
     pub uploaded_bytes: u64,
     /// Seconds left at the current speed; `None` when stalled or done.
     pub eta_secs: Option<u64>,
-    pub error: Option<String>,
+    pub error: Option<DownloadFailure>,
     /// Piece map in `pieces::BINS` bins (`0..=100` each) while unfinished;
     /// empty once complete or while the engine has no map yet.
     pub pieces: Vec<u8>,
     /// Pieces the map stands for (`0` without a map): hover shows ranges.
     pub piece_count: u32,
+}
+
+/// The room for a new download on the drive it would go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationSpace {
+    /// `None` when Windows does not say (a network folder).
+    pub free_bytes: Option<u64>,
+    /// What unfinished downloads on the same drive still have to write.
+    pub pending_bytes: u64,
+}
+
+/// What cleaning up an unfinished engine install would delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartialInstall {
+    /// The whole folder goes.
+    pub target: String,
+    pub files: u64,
+    pub bytes: u64,
 }
 
 /// One file a finished download brought, relative to its folder

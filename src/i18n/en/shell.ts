@@ -56,6 +56,19 @@ export const shell: Messages["shell"] = {
       quit: ["close", "quit", "exit"],
     },
   },
+  quit: {
+    title: "Quit Vanta Deck now?",
+    body: (n) => (n === 1 ? "Something is still running and would be cut short." : `${n} things are still running and would be cut short.`),
+    work: {
+      install: { label: "Installation", effect: "The installation stops and its unfinished files stay on the disk. You can clean them up or install again later." },
+      gameMove: { label: "Moving a game", effect: "The move is cancelled and the partial copy deleted. The game stays in its old folder." },
+      saveRestore: { label: "Restoring saves", effect: "The restore is cancelled and your saves stay as they are now." },
+      other: { label: "Running", effect: "It is cut short." },
+    },
+    stay: "Keep it open",
+    confirm: "Quit anyway",
+    failed: "Couldn't quit",
+  },
   sleep: {
     title: "The PC will go to sleep",
     description: (rule) => `Rule "${rule}": all downloads finished.`,

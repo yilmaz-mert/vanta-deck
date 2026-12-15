@@ -9,8 +9,10 @@ import { type CatalogSource, errorMessage, events, ipc } from "@/lib/tauri";
 import { notify } from "./notices";
 
 interface CatalogState {
-  /** `null` until the first load. */
+  /** `null` until the first load that worked. */
   sources: CatalogSource[] | null;
+  /** Why the last load failed, while nothing is known about the sources. */
+  loadError: string | null;
   /** Bumps on every `vanta://catalog-changed`: views that query on their own query again. */
   revision: number;
   refreshing: boolean;
@@ -21,15 +23,17 @@ let latest = 0;
 
 export const useCatalog = create<CatalogState>()((set) => ({
   sources: null,
+  loadError: null,
   revision: 0,
   refreshing: false,
   load: async () => {
     const request = ++latest;
     try {
       const sources = await ipc.catalog.sources();
-      if (request === latest) set({ sources });
-    } catch {
-      if (request === latest) set((s) => ({ sources: s.sources ?? [] }));
+      if (request === latest) set({ sources, loadError: null });
+    } catch (e) {
+      // Not an empty list: that would read as "no sources added yet".
+      if (request === latest) set((s) => ({ loadError: s.sources === null ? errorMessage(e) : null }));
     }
   },
 }));

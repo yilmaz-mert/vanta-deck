@@ -1,4 +1,4 @@
-import { History } from "lucide-react";
+import { CircleAlert, History } from "lucide-react";
 import { useState } from "react";
 import { formatDateTime, restoreSnapshot } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
@@ -26,17 +26,25 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
   const t = useT();
   const r = t.cloud.restore;
   const [running, setRunning] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const close = () => {
+    setFailure(null);
+    onClose();
+  };
 
   const run = async () => {
     if (!request) return;
     setRunning(true);
-    const ok = await restoreSnapshot({ gameId: request.gameId, title: request.title }, request.snapshotId);
+    setFailure(null);
+    const failed = await restoreSnapshot({ gameId: request.gameId, title: request.title }, request.snapshotId);
     setRunning(false);
-    if (ok) onClose();
+    if (failed === null) close();
+    else setFailure(failed);
   };
 
   return (
-    <Dialog open={request !== null} onOpenChange={(open) => !open && !running && onClose()}>
+    <Dialog open={request !== null} onOpenChange={(open) => !open && !running && close()}>
       {request ? (
         <DialogContent
           size="sm"
@@ -77,14 +85,23 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
                 <p className="mt-1.5 text-[13px] text-muted-foreground">{r.mapped}</p>
               )}
             </div>
+            {failure !== null ? (
+              <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
+                <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                <div className="min-w-0 text-[13px] leading-relaxed text-foreground">
+                  <p className="font-medium">{t.cloud.notices.restoreFailed(request.title)}</p>
+                  <p className="mt-0.5 break-words select-text">{failure}</p>
+                </div>
+              </div>
+            ) : null}
           </DialogBody>
           <DialogFooter className="justify-end">
-            <Button onClick={onClose} disabled={running}>
-              {t.common.cancel}
+            <Button onClick={close} disabled={running}>
+              {failure !== null ? t.common.close : t.common.cancel}
             </Button>
             <Button variant="primary" onClick={() => void run()} disabled={running}>
               {running ? <VantaLoader tone="mono" /> : <History />}
-              {r.restore}
+              {failure !== null ? t.common.retry : r.restore}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -531,20 +531,6 @@ pub fn dir_size(dir: &Path) -> u64 {
     total
 }
 
-/// Free space on the drive holding `path` (longest matching mount point).
-pub fn free_space(path: &Path) -> Option<u64> {
-    let text = path.to_string_lossy().to_lowercase();
-    let disks = sysinfo::Disks::new_with_refreshed_list_specifics(sysinfo::DiskRefreshKind::nothing().with_storage()).ok()?;
-    disks
-        .iter()
-        .filter(|d| {
-            let mount = d.mount_point().to_string_lossy().to_lowercase();
-            !mount.is_empty() && text.starts_with(&mount)
-        })
-        .max_by_key(|d| d.mount_point().as_os_str().len())
-        .map(sysinfo::Disk::available_space)
-}
-
 /// Deletes the downloaded files listed in `files` from `root`, then the
 /// folders they leave empty. Anything else in the folder (and every link)
 /// stays. Returns the bytes freed. Blocking.
@@ -585,6 +571,29 @@ pub fn is_fresh_target(target: &Path) -> bool {
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
         Ok(meta) => meta.is_dir() && !is_link(&meta) && fs::read_dir(target).is_ok_and(|mut d| d.next().is_none()),
     }
+}
+
+/// `(files, bytes)` [`remove_partial`] would delete from `target`: every file
+/// in it, also one put there after the install. Links are not followed. Blocking.
+pub fn partial_size(target: &Path) -> (u64, u64) {
+    let (mut files, mut bytes) = (0_u64, 0_u64);
+    let mut stack = vec![target.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else { continue };
+        for entry in read.filter_map(Result::ok) {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if is_link(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                files += 1;
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    (files, bytes)
 }
 
 /// Removes what an unfinished install wrote into `target`: its files, then
@@ -950,7 +959,9 @@ mod tests {
         assert!(remove_partial(Path::new("C:\\"), true).is_err(), "a drive root");
 
         junction(&target.join("Data").join("link"), &outside)?;
+        let measured = partial_size(&target);
         let removal = remove_partial(&target, true)?;
+        assert_eq!(measured, (removal.files, removal.freed_bytes), "the question names exactly what goes");
         assert_eq!((removal.files, removal.freed_bytes), (3, 50));
         assert!(outside.join("keep.txt").exists(), "a junction is never followed");
         assert!(target.join("Data").join("link").exists(), "…nor removed: its folder stays");

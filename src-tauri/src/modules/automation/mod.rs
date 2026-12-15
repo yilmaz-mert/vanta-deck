@@ -1,7 +1,8 @@
 //! Automation engine: "when this happens, do that" rules over the event bus.
 //!
 //! # Interface
-//! - [`init`] manages the [`Automation`] state the `commands` use, puts back a
+//! - [`init`] manages the [`Automation`] state the `commands` use (`busy` tells
+//!   it what must not be slept into), puts back a
 //!   power plan a crash left switched, and starts listening to
 //!   `GameLaunched` / `GameExited` / `NeverStarted` / `SaveSynced` / `SaveSyncFailed`
 //!   / `AllDownloadsCompleted`.
@@ -19,7 +20,8 @@
 //! between existing plans. Fan and DPI profiles are reserved for Phase 3.
 //!
 //! One-off actions: `notify`, `cloudBackup`, `systemSleep` (never at once: a
-//! 60 s countdown the user can cancel, `sleep`) and `closeProcesses` (focus
+//! 60 s countdown the user can cancel, and not before a running game, install,
+//! move or backup is over, `sleep`) and `closeProcesses` (focus
 //! mode: only names the user typed, never a protected Windows/anti-cheat
 //! process, `focus`). "Test" (`dry_run`) previews a rule without doing it.
 //!
@@ -40,12 +42,13 @@ mod sleep;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::event_bus::EventBus;
 use service::Automation;
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus) {
-    let automation = Automation::new(app.clone(), db, bus);
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: Busy) {
+    let automation = Automation::new(app.clone(), db, bus, busy);
     automation.restore_after_crash();
     automation.spawn_listener();
     app.manage(automation);

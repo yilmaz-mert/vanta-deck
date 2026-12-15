@@ -3,7 +3,9 @@ import { type FormEvent, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
@@ -13,10 +15,12 @@ import { describeError } from "@/lib/error-text";
 import { type CatalogSource, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-/** Settings › Repack Oyunlar › JSON catalog sources: add, switch, refresh one, remove. */
+/** Settings › Repack Oyunlar › JSON catalog sources: add, switch, refresh one, remove (asked first). */
 export function CatalogSourcesPanel() {
-  const s = useT().catalog.settings;
+  const t = useT();
+  const s = t.catalog.settings;
   const sources = useCatalog((st) => st.sources);
+  const loadError = useCatalog((st) => st.loadError);
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -60,7 +64,16 @@ export function CatalogSourcesPanel() {
         </Button>
       </form>
       <ul className="mt-4 flex flex-col px-5 pb-4">
-        {sources === null ? (
+        {sources === null && loadError !== null ? (
+          <li className="flex items-center gap-3 py-3 text-[13px] text-destructive">
+            <span role="alert" className="min-w-0 flex-1">
+              {loadError}
+            </span>
+            <Button size="sm" onClick={() => void useCatalog.getState().load()}>
+              {t.common.retry}
+            </Button>
+          </li>
+        ) : sources === null ? (
           <li className="py-3 text-[13px] text-muted-foreground">{s.loading}</li>
         ) : sources.length === 0 ? (
           <li className="py-3 text-[13px] text-muted-foreground">{s.empty}</li>
@@ -76,6 +89,7 @@ function SourceRow({ source }: { source: CatalogSource }) {
   const t = useT();
   const s = t.catalog.settings;
   const [busy, setBusy] = useState<"toggle" | "refresh" | "remove" | null>(null);
+  const [asking, setAsking] = useState(false);
 
   const run = async (kind: "toggle" | "refresh" | "remove", work: () => Promise<unknown>, failed: string) => {
     if (busy) return;
@@ -129,11 +143,54 @@ function SourceRow({ source }: { source: CatalogSource }) {
         aria-label={s.removeOf(source.name)}
         title={s.remove}
         className="hover:text-destructive"
-        onClick={() => void run("remove", () => ipc.catalog.removeSource(source.id), getT().catalog.settings.removeFailed(source.name))}
+        onClick={() => setAsking(true)}
       >
         <Trash2 />
       </Button>
+      <RemoveSourceDialog
+        source={asking ? source : null}
+        removing={busy === "remove"}
+        onClose={() => setAsking(false)}
+        onRemove={() => void run("remove", () => ipc.catalog.removeSource(source.id), getT().catalog.settings.removeFailed(source.name)).then(() => setAsking(false))}
+      />
     </li>
+  );
+}
+
+/** Which catalog goes and what with it; the address stays readable, the app knows no other way back to it. */
+function RemoveSourceDialog({
+  source,
+  removing,
+  onClose,
+  onRemove,
+}: {
+  source: CatalogSource | null;
+  removing: boolean;
+  onClose: () => void;
+  onRemove: () => void;
+}) {
+  const t = useT();
+  const s = t.catalog.settings;
+  return (
+    <Dialog open={source !== null} onOpenChange={(open) => !open && !removing && onClose()}>
+      {source ? (
+        <DialogContent size="sm" title={s.removeTitle(source.name)} description={s.removeBody(formatCount(source.itemCount))}>
+          <DialogBody>
+            <p className="text-[12px] text-faint">{s.removeAddress}</p>
+            <p className="numeric mt-1 text-[12px] leading-relaxed break-all text-muted-foreground select-text">{source.url}</p>
+          </DialogBody>
+          <DialogFooter className="justify-end">
+            <Button variant="ghost" autoFocus onClick={onClose} disabled={removing}>
+              {t.common.cancel}
+            </Button>
+            <Button variant="primary" onClick={onRemove} disabled={removing}>
+              {removing ? <VantaLoader tone="mono" /> : <Trash2 />}
+              {s.remove}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      ) : null}
+    </Dialog>
   );
 }
 

@@ -1,6 +1,7 @@
 import { type PointerEvent, useId, useState } from "react";
 import { formatSpeed } from "@/lib/format";
-import { chartPoints, HISTORY_SECONDS, monotoneAreaPath, monotonePath, niceMax, peaks, type SpeedSample } from "@/lib/speed-history";
+import { chartPoints, HISTORY_SECONDS, monotoneAreaPath, monotonePath, niceMax, peaks } from "@/lib/speed-history";
+import type { SpeedSample } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 

@@ -37,6 +37,7 @@ import {
   type InstallTarget,
   IpcCallError,
   ipc,
+  type PartialInstall,
   type ProbeReport,
   type SetupInfo,
   type VerifyReport,
@@ -649,6 +650,8 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
   const engineRun = install.engine === "arc";
   const e = i.engine;
   const [cleaningPartial, setCleaningPartial] = useState(false);
+  /** What cleaning up would delete, while the user is asked. */
+  const [partial, setPartial] = useState<PartialInstall | null>(null);
   const [retrying, setRetrying] = useState(false);
   const installed = phase === "completed" || phase === "uncertain";
   const empty = install.writtenBytes === 0;
@@ -686,12 +689,25 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
 
   const retry = () => useTorrents.setState({ install: null });
 
-  const cleanPartial = async () => {
+  /** Reads what would go and shows it; nothing is deleted yet. */
+  const askCleanPartial = async () => {
+    if (cleaningPartial) return;
+    setCleaningPartial(true);
+    try {
+      setPartial(await ipc.torrents.installPartialInfo(install.completedId));
+    } catch (err) {
+      notify({ tone: "error", title: getT().torrent.install.engine.partialReadFailed, message: errorMessage(err) });
+    } finally {
+      setCleaningPartial(false);
+    }
+  };
+
+  const cleanPartial = async (folder: string) => {
     if (cleaningPartial) return;
     setCleaningPartial(true);
     try {
       const freed = await ipc.torrents.installCleanPartial(install.completedId);
-      notify({ tone: "success", title: getT().torrent.install.engine.partialCleaned(formatSize(freed)), message: getT().torrent.install.gameUntouched });
+      notify({ tone: "success", title: getT().torrent.install.engine.partialCleaned(formatSize(freed)), message: folder });
       // The cleaned run is over; the next open starts from the setup page.
       useTorrents.setState({ install: null });
     } catch (err) {
@@ -791,9 +807,20 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             />
           </div>
         ) : null}
+        {partial ? <PartialQuestion partial={partial} maybeFinished={phase === "uncertain"} /> : null}
       </DialogBody>
       <DialogFooter className="flex-wrap justify-end">
-        {confirmClean ? (
+        {partial ? (
+          <>
+            <Button variant="ghost" autoFocus onClick={() => setPartial(null)} disabled={cleaningPartial}>
+              {t.common.back}
+            </Button>
+            <Button variant="primary" onClick={() => void cleanPartial(partial.target)} disabled={cleaningPartial}>
+              {cleaningPartial ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
+              {e.yesCleanPartial}
+            </Button>
+          </>
+        ) : confirmClean ? (
           <>
             <Button variant="ghost" onClick={() => setConfirmClean(false)} disabled={cleaning}>
               {t.common.back}
@@ -812,7 +839,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(() => {})} aria-label={i.openDownloadFolder} size="icon" title={i.openDownloadFolder}>
               <FolderOpen />
             </Button>
-            {phase === "uncertain" && canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void cleanPartial()} /> : null}
+            {phase === "uncertain" && canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void askCleanPartial()} /> : null}
             <Button onClick={() => setConfirmClean(true)} disabled={!item.present || verifying}>
               <Trash2 />
               {i.clean(formatSize(item.totalBytes))}
@@ -827,7 +854,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button variant="ghost" className="mr-auto" onClick={onClose}>
               {t.common.close}
             </Button>
-            {canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void cleanPartial()} /> : null}
+            {canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void askCleanPartial()} /> : null}
             {canRetryWithWizard(install) ? (
               <Button onClick={() => void retryWithWizard()} disabled={retrying}>
                 {retrying ? <VantaLoader size={16} tone="mono" /> : <PackageOpen />}
@@ -842,6 +869,25 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         )}
       </DialogFooter>
     </>
+  );
+}
+
+/** The step before an unfinished install's folder is deleted: which one, and how much is in it. */
+function PartialQuestion({ partial, maybeFinished }: { partial: PartialInstall; maybeFinished: boolean }) {
+  const e = useT().torrent.install.engine;
+  return (
+    <div role="alert" className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4">
+      <p className="text-[14px] font-medium text-foreground">{e.partialTitle}</p>
+      <p className="numeric mt-2 text-[13px] leading-relaxed break-all text-foreground select-text">{partial.target}</p>
+      <p className="numeric mt-1 text-[13px] text-muted-foreground">{e.partialContents(partial.files, formatSize(partial.bytes))}</p>
+      <p className="mt-2.5 text-[13px] leading-relaxed text-foreground">{e.partialWarning}</p>
+      {maybeFinished ? (
+        <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-relaxed text-warning">
+          <CircleAlert className="mt-[3px] size-3.5 shrink-0" aria-hidden />
+          {e.partialUncertain}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

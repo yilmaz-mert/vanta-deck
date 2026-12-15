@@ -103,6 +103,12 @@ pub enum AppError {
     #[error("{0}")]
     Integrity(String),
 
+    /// A restore stopped after the files it was about to overwrite had been
+    /// saved. The text says why, what became of the saves and where that
+    /// local backup is.
+    #[error("{0}")]
+    RestoreFailed(String),
+
     /// A magnet's metadata did not arrive from the swarm in time. Kind
     /// `remote`, code `torrent.metadataTimeout { secs }`.
     #[error("Meta veri {secs} saniyede alınamadı; şu an paylaşan kimse olmayabilir")]
@@ -126,6 +132,7 @@ impl AppError {
             Self::Remote(_) | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
             Self::AuthRequired => "authRequired",
             Self::Integrity(_) => "integrity",
+            Self::RestoreFailed(_) => "restoreFailed",
         }
     }
 
@@ -179,6 +186,8 @@ mod tests {
     fn domain_variants_use_camel_case_kinds() -> Result<(), serde_json::Error> {
         let json = serde_json::to_value(AppError::ElevationCancelled)?;
         assert_eq!(json["kind"], "elevationCancelled");
+        let json = serde_json::to_value(AppError::RestoreFailed("Yedek: C:\\b.tar.zst".into()))?;
+        assert_eq!((&json["kind"], &json["message"]), (&"restoreFailed".into(), &"Yedek: C:\\b.tar.zst".into()));
         let json = serde_json::to_value(AppError::NotFound("Oyun".into()))?;
         assert_eq!(json["kind"], "notFound");
         assert_eq!(json["message"], "Oyun bulunamadı");

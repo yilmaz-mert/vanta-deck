@@ -170,16 +170,11 @@ test("the storage tab opens on the drive with the most games, else the system dr
 
 // ── Downloads page ────────────────────────────────────────────────────────
 
-const { areaPath, chartPoints, linePath, monotoneAreaPath, monotonePath, niceMax, peaks, pushSample, sampleOf, sessionDelta } = await import("../src/lib/speed-history.ts");
+const { areaPath, chartPoints, finishedSince, linePath, monotoneAreaPath, monotonePath, niceMax, peaks } = await import("../src/lib/speed-history.ts");
 
-test("the speed window keeps the newest 60 samples", () => {
-  let history = [];
-  for (let i = 0; i < 75; i++) history = pushSample(history, { down: i, up: 0 });
-  assert.equal(history.length, 60);
-  assert.equal(history[0].down, 15);
-  assert.equal(history[59].down, 74);
-  assert.deepEqual(peaks(history), { down: 74, up: 0 });
-  assert.deepEqual(sampleOf([{ downloadSpeed: 5, uploadSpeed: 1 }, { downloadSpeed: 7, uploadSpeed: 2 }]), { down: 12, up: 3 });
+test("the peak of each direction is found on its own", () => {
+  assert.deepEqual(peaks([{ down: 5, up: 9 }, { down: 74, up: 1 }, { down: 3, up: 2 }]), { down: 74, up: 9 });
+  assert.deepEqual(peaks([]), { down: 0, up: 0 });
 });
 
 test("the vertical scale rounds up to 1, 2, 5 or 10 times a power of ten", () => {
@@ -211,15 +206,29 @@ test("speeds read B/sn, KB/sn, MB/sn", () => {
   assert.doesNotMatch(formatSpeed(5 * 1024), /\/s\b/);
 });
 
-test("the session counts bytes added to known downloads and the ones that finished", () => {
-  const row = (id, status, progressBytes, totalBytes = 100) => ({ id, status, progressBytes, totalBytes });
-  assert.deepEqual(sessionDelta(null, [row(1, "downloading", 50)]), { bytes: 0, completed: 0 }, "first reading");
-  assert.deepEqual(sessionDelta([row(1, "downloading", 40)], [row(1, "downloading", 70), row(2, "downloading", 90)]), { bytes: 30, completed: 0 }, "new torrent adds nothing");
-  assert.deepEqual(sessionDelta([row(1, "downloading", 90)], [row(1, "seeding", 100)]), { bytes: 10, completed: 1 });
-  assert.deepEqual(sessionDelta([row(1, "seeding", 100)], [row(1, "seeding", 100)]), { bytes: 0, completed: 0 }, "a finished one is not finished again");
-  assert.deepEqual(sessionDelta([row(1, "checking", 10)], [row(1, "checking", 60)]), { bytes: 0, completed: 0 }, "re-checking files on disk is not downloading");
-  assert.deepEqual(sessionDelta([row(1, "downloading", 0, 9000)], [row(1, "downloading", 1200, 9000)]), { bytes: 1200, completed: 0 }, "in-flight bytes count at once");
-  assert.deepEqual(sessionDelta([row(1, "downloading", 50)], [row(1, "paused", 50)]), { bytes: 0, completed: 0 }, "pausing adds nothing");
+test("a download is announced once, also when it finished while no window was shown", () => {
+  const row = (id, status) => ({ id, status });
+  const ids = (before, after) => finishedSince(before, after).map((r) => r.id);
+  assert.deepEqual(ids(null, [row(1, "seeding")]), [], "first reading");
+  assert.deepEqual(ids([row(1, "downloading")], [row(1, "seeding"), row(2, "seeding")]), [1], "one never seen before says nothing");
+  assert.deepEqual(ids([row(1, "seeding")], [row(1, "seeding")]), [], "once");
+  assert.deepEqual(ids([row(1, "completed")], [row(1, "seeding")]), [], "a finished one that seeds again");
+  assert.deepEqual(ids([row(1, "paused")], [row(1, "completed")]), [1], "a rule resumed it while the window was hidden");
+  assert.deepEqual(ids([row(1, "error")], [row(1, "seeding")]), [1], "tried again");
+  assert.deepEqual(ids([row(1, "checking")], [row(1, "seeding")]), [], "a finished one coming back at the start");
+  assert.deepEqual(ids([row(1, "downloading")], [row(1, "paused")]), []);
+});
+
+const { missingBytes } = await import("../src/features/torrent/space-check.ts");
+
+test("a download fits only beside what the others on that drive still have to write", () => {
+  const space = (freeBytes, pendingBytes = 0) => ({ freeBytes, pendingBytes });
+  assert.equal(missingBytes(space(100), 60), 0);
+  assert.equal(missingBytes(space(100), 100), 0, "exactly");
+  assert.equal(missingBytes(space(100), 130), 30);
+  assert.equal(missingBytes(space(100, 50), 60), 10, "free now, but spoken for");
+  assert.equal(missingBytes(space(null), 60), 0, "nobody knows: no false alarm");
+  assert.equal(missingBytes(space(10, 50), 0), 0, "nothing is picked yet");
 });
 
 const { classifyDrop, fileName, isTorrentFile, mountOf, rejectionMessage } = await import("../src/features/torrent/drop.ts");

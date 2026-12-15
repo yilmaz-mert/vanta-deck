@@ -1,7 +1,12 @@
 //! SQL for cloud save: `game_save_configs`, `cloud_snapshots`,
-//! `cloud_settings` — and read-only access to the library's `games` table
-//! (a documented schema dependency, not a module import). Every function
-//! takes a `&Connection` and runs inside `Db::run`.
+//! `cloud_owed_backups`, `cloud_settings` — and read-only access to the
+//! library's `games` table (a documented schema dependency, not a module
+//! import). Every function takes a `&Connection` and runs inside `Db::run`.
+//!
+//! Who writes a config: the user's choices (locations, automatic backup)
+//! only through [`update_config`], which reads and writes in one turn; a
+//! backup or restore only its own results ([`BackupMark`]). So a backup that
+//! took minutes never puts back the settings it started with.
 
 use std::collections::HashMap;
 
@@ -140,7 +145,17 @@ pub fn configs(c: &Connection) -> AppResult<HashMap<String, SaveConfig>> {
     Ok(rows.into_iter().map(with_paths).map(|cfg| (cfg.game_id.clone(), cfg)).collect())
 }
 
-pub fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> {
+/// Reads, changes and writes one config without anything in between, so
+/// whatever else changed it meanwhile is neither lost nor undone.
+pub fn update_config(c: &Connection, game_id: &str, now: i64, change: impl FnOnce(&mut SaveConfig)) -> AppResult<SaveConfig> {
+    let mut cfg = config(c, game_id)?.unwrap_or_else(|| SaveConfig::new(game_id));
+    change(&mut cfg);
+    save_config(c, &cfg, now)?;
+    Ok(cfg)
+}
+
+/// The whole row. Only for a config read in the same turn ([`update_config`]).
+pub(super) fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> {
     let paths = serde_json::to_string(&cfg.paths).map_err(|e| AppError::InvalidInput(e.to_string()))?;
     if is_standalone(&cfg.game_id) {
         // The row (with its title) is created by `upsert_standalone`.
@@ -186,8 +201,7 @@ pub fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> 
 }
 
 /// The user's choice. With [`auto_ignore`], the only writers of `ignored` on
-/// an existing row, so a backup in flight (which saves the config it loaded
-/// earlier) cannot undo either.
+/// an existing row.
 pub fn set_ignored(c: &Connection, game_id: &str, ignored: bool, now: i64) -> AppResult<()> {
     c.execute(
         "INSERT INTO game_save_configs (game_id, ignored, ignore_decided, updated_at) VALUES (?1, ?2, 1, ?3)
@@ -228,6 +242,79 @@ pub fn set_error(c: &Connection, game_id: &str, error: Option<&str>, now: i64) -
         "UPDATE game_save_configs SET last_error = ?2, updated_at = ?3 WHERE game_id = ?1"
     };
     c.execute(sql, params![game_id, error, now])?;
+    Ok(())
+}
+
+// ── What a backup or restore found out ────────────────────────────────────
+
+/// What this PC's saves are now known to be. Writes no choice of the user's:
+/// locations and automatic backup may have changed while the job ran.
+#[derive(Debug, Clone, Copy)]
+pub struct BackupMark<'a> {
+    pub game_id: &'a str,
+    pub folder_id: &'a str,
+    pub local_hash: &'a str,
+    pub fingerprint: &'a str,
+    /// When the newest snapshot with these contents was made.
+    pub at: i64,
+}
+
+fn mark_backed_up(c: &Connection, mark: &BackupMark<'_>, now: i64) -> AppResult<()> {
+    let (table, key) = config_table(mark.game_id);
+    c.execute(
+        &format!(
+            "UPDATE {table} SET drive_folder_id = ?2, last_local_hash = ?3, last_fingerprint = ?4,
+                last_backup_at = max(coalesce(last_backup_at, 0), ?5), last_error = NULL, updated_at = ?6 WHERE {key} = ?1"
+        ),
+        params![mark.game_id, mark.folder_id, mark.local_hash, mark.fingerprint, mark.at, now],
+    )?;
+    Ok(())
+}
+
+/// The saves are what was backed up last: only their cheap digest may have moved.
+pub fn record_unchanged(c: &Connection, game_id: &str, fingerprint: &str, now: i64) -> AppResult<()> {
+    let (table, key) = config_table(game_id);
+    c.execute(
+        &format!("UPDATE {table} SET last_fingerprint = ?2, last_error = NULL, updated_at = ?3 WHERE {key} = ?1"),
+        params![game_id, fingerprint, now],
+    )?;
+    Ok(())
+}
+
+/// The table (and its id column) a game's config is in.
+fn config_table(game_id: &str) -> (&'static str, &'static str) {
+    if is_standalone(game_id) { ("standalone_saves", "id") } else { ("game_save_configs", "game_id") }
+}
+
+// ── Backups a closed game is owed ─────────────────────────────────────────
+
+/// `game_id` closed (or a rule asked): its saves are owed a backup from now on.
+pub fn owe_backup(c: &Connection, game_id: &str, requested: bool, now: i64) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO cloud_owed_backups (game_id, requested, owed_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(game_id) DO UPDATE SET requested = max(requested, excluded.requested), owed_at = excluded.owed_at",
+        params![game_id, i64::from(requested), now],
+    )?;
+    Ok(())
+}
+
+/// Games owed a backup and whether a rule asked for it, oldest first.
+pub fn owed_backups(c: &Connection) -> AppResult<Vec<(String, bool)>> {
+    let mut stmt = c.prepare("SELECT game_id, requested FROM cloud_owed_backups ORDER BY owed_at, game_id")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// A backup that began at `since` settled what was owed until then; a game
+/// that closed again while it ran is owed another one.
+pub fn settle_backup(c: &Connection, game_id: &str, since: i64) -> AppResult<()> {
+    c.execute("DELETE FROM cloud_owed_backups WHERE game_id = ?1 AND owed_at <= ?2", params![game_id, since])?;
+    Ok(())
+}
+
+/// The game is not to be backed up any more (switched off, ignored).
+pub fn forget_owed_backup(c: &Connection, game_id: &str) -> AppResult<()> {
+    c.execute("DELETE FROM cloud_owed_backups WHERE game_id = ?1", [game_id])?;
     Ok(())
 }
 
@@ -351,22 +438,30 @@ pub fn orphan_snapshots(c: &Connection) -> AppResult<Vec<Snapshot>> {
     Ok(rows)
 }
 
-/// Records a verified upload in one transaction: the config's new hashes
-/// and folder, the snapshot row, and the rows of pruned snapshots.
-pub fn record_backup(
-    c: &mut Connection,
-    cfg: &SaveConfig,
-    uploaded: &SnapshotRow<'_>,
-    pruned: &[String],
-    now: i64,
-) -> AppResult<()> {
+/// Records a verified upload in one transaction: the new hashes and folder,
+/// the snapshot row, and the rows of pruned snapshots.
+pub fn record_backup(c: &mut Connection, mark: &BackupMark<'_>, uploaded: &Snapshot, pruned: &[String], now: i64) -> AppResult<()> {
     let tx = c.transaction()?;
-    save_config(&tx, cfg, now)?;
-    insert_snapshot(&tx, uploaded)?;
+    mark_backed_up(&tx, mark, now)?;
+    insert_snapshot(&tx, &SnapshotRow { snapshot: uploaded, folder_id: mark.folder_id })?;
     for id in pruned {
         tx.execute("DELETE FROM cloud_snapshots WHERE id = ?1", [id])?;
     }
     set_setting(&tx, KEY_LAST_SYNC, &now.to_string())?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Drive already has exactly these saves as its newest snapshot (the account
+/// was connected again): nothing was uploaded, the game is up to date, and
+/// its versions (`stored`, all of them) are known again.
+pub fn record_current(c: &mut Connection, mark: &BackupMark<'_>, stored: &[Snapshot], now: i64) -> AppResult<()> {
+    let tx = c.transaction()?;
+    mark_backed_up(&tx, mark, now)?;
+    tx.execute("DELETE FROM cloud_snapshots WHERE game_id = ?1", [mark.game_id])?;
+    for snapshot in stored {
+        insert_snapshot(&tx, &SnapshotRow { snapshot, folder_id: mark.folder_id })?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -470,12 +565,63 @@ mod tests {
     fn a_backup_records_the_snapshot_and_drops_pruned_rows() -> AppResult<()> {
         let db = db_with_game()?;
         db.run_blocking(|c| {
-            let cfg = SaveConfig { last_local_hash: Some("h".into()), ..SaveConfig::new("g1") };
-            record_backup(c, &cfg, &SnapshotRow { snapshot: &snap("old", "g1", 1), folder_id: "f" }, &[], 1)?;
-            record_backup(c, &cfg, &SnapshotRow { snapshot: &snap("new", "g1", 2), folder_id: "f" }, &["old".into()], 2)?;
+            update_config(c, "g1", 1, |_| {})?;
+            let mark = BackupMark { game_id: "g1", folder_id: "f", local_hash: "h", fingerprint: "p", at: 1 };
+            record_backup(c, &mark, &snap("old", "g1", 1), &[], 1)?;
+            record_backup(c, &BackupMark { at: 2, ..mark }, &snap("new", "g1", 2), &["old".into()], 2)?;
             let ids: Vec<String> = snapshots(c, "g1")?.into_iter().map(|s| s.id).collect();
             assert_eq!(ids, vec!["new".to_owned()]);
             assert_eq!(setting(c, KEY_LAST_SYNC)?.as_deref(), Some("2"));
+            let cfg = config(c, "g1")?.ok_or_else(|| AppError::NotFound("cfg".into()))?;
+            assert_eq!((cfg.last_local_hash.as_deref(), cfg.drive_folder_id.as_deref(), cfg.last_backup_at), (Some("h"), Some("f"), Some(2)));
+            Ok(())
+        })
+    }
+
+    /// A backup used to write back the whole config it had loaded minutes
+    /// before: a folder added or a switch changed meanwhile was undone.
+    #[test]
+    fn a_finishing_backup_keeps_what_the_user_changed_meanwhile() -> AppResult<()> {
+        let db = db_with_game()?;
+        let path = |t: &str| SavePath { template: t.into(), source: PathSource::Manual };
+        db.run_blocking(|c| {
+            update_config(c, "g1", 1, |cfg| cfg.paths = vec![path("%APPDATA%/Old")])?;
+            set_error(c, "g1", Some("earlier"), 1)?;
+
+            // While it uploads: another location, automatic backup off.
+            update_config(c, "g1", 2, |cfg| {
+                cfg.paths.push(path("D:/New"));
+                cfg.auto_backup = false;
+                cfg.manifest_name = Some("Hades".into());
+            })?;
+            let mark = BackupMark { game_id: "g1", folder_id: "f", local_hash: "h", fingerprint: "p", at: 3 };
+            record_backup(c, &mark, &snap("s", "g1", 3), &[], 3)?;
+            record_unchanged(c, "g1", "p2", 4)?;
+            record_current(c, &BackupMark { local_hash: "h2", ..mark }, &[snap("s", "g1", 3)], 5)?;
+
+            let cfg = config(c, "g1")?.ok_or_else(|| AppError::NotFound("cfg".into()))?;
+            assert_eq!(cfg.paths, [path("%APPDATA%/Old"), path("D:/New")]);
+            assert_eq!((cfg.auto_backup, cfg.manifest_name.as_deref()), (false, Some("Hades")));
+            assert_eq!((cfg.last_local_hash.as_deref(), cfg.last_error), (Some("h2"), None), "its own results are in");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn an_owed_backup_survives_until_one_that_started_later_is_done() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            owe_backup(c, "g1", true, 10)?;
+            owe_backup(c, "g1", false, 20)?;
+            assert_eq!(owed_backups(c)?, [("g1".to_owned(), true)], "one per game; a rule's request is not forgotten");
+            // The backup of the first exit ends after the game closed again.
+            settle_backup(c, "g1", 15)?;
+            assert_eq!(owed_backups(c)?.len(), 1);
+            settle_backup(c, "g1", 20)?;
+            assert!(owed_backups(c)?.is_empty());
+            owe_backup(c, "g1", false, 30)?;
+            forget_owed_backup(c, "g1")?;
+            assert!(owed_backups(c)?.is_empty());
             Ok(())
         })
     }

@@ -536,6 +536,11 @@ impl Tracker {
             .collect()
     }
 
+    /// The titles of the running games.
+    pub fn titles(&self) -> Vec<String> {
+        self.lock().sessions.values().map(|s| s.title.clone()).collect()
+    }
+
     /// What keeps each running game alive right now, by process name.
     pub fn holders(&self) -> Vec<(String, Vec<String>)> {
         self.lock().sessions.iter().map(|(id, s)| (id.clone(), s.family.holders.clone())).collect()

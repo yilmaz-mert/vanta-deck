@@ -1,4 +1,4 @@
-import { Boxes, Check, ChevronLeft, ChevronRight, Download, ExternalLink, Gamepad2, RefreshCw, Search, Settings2, Sparkles } from "lucide-react";
+import { Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, Gamepad2, RefreshCw, RotateCcw, Search, Settings2, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
@@ -33,6 +33,7 @@ export function CatalogView() {
   const t = useT();
   const p = t.catalog.page;
   const sources = useCatalog((s) => s.sources);
+  const loadError = useCatalog((s) => s.loadError);
   const revision = useCatalog((s) => s.revision);
   const refreshing = useCatalog((s) => s.refreshing);
   const openSettings = useUiStore((s) => s.openSettings);
@@ -42,6 +43,9 @@ export function CatalogView() {
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  /** Why the list could not be read; it would not be what the filters ask for. */
+  const [readError, setReadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const listTop = useRef<HTMLDivElement>(null);
 
   const enabled = (sources ?? []).filter((s) => s.enabled);
@@ -70,14 +74,15 @@ export function CatalogView() {
         setItems(page.items);
         setTotal(page.total);
         setLoaded(true);
+        setReadError(null);
       })
       .catch((e: unknown) => {
-        if (!cancelled) notify({ tone: "error", title: getT().catalog.notices.readFailed, message: errorMessage(e) });
+        if (!cancelled) setReadError(errorMessage(e));
       });
     return () => {
       cancelled = true;
     };
-  }, [filter, revision]);
+  }, [filter, revision, attempt]);
 
   useCatalogCovers(items, setItems, revision);
 
@@ -89,7 +94,23 @@ export function CatalogView() {
     });
   };
 
-  if (sources === null) return null;
+  const readAgain = () => {
+    setReadError(null);
+    setLoaded(false);
+    setAttempt((n) => n + 1);
+  };
+
+  if (sources === null) {
+    return loadError === null ? null : (
+      <ReadFailed
+        message={loadError}
+        onRetry={() => {
+          readAgain();
+          void useCatalog.getState().load();
+        }}
+      />
+    );
+  }
   if (sources.length === 0) {
     return (
       <EmptyState className="mt-7" icon={Boxes} title={p.noSources} description={p.noSourcesBody}>
@@ -163,7 +184,9 @@ export function CatalogView() {
       ) : null}
 
       <div ref={listTop} className="scroll-mt-4" />
-      {!loaded ? (
+      {readError !== null ? (
+        <ReadFailed message={readError} onRetry={readAgain} />
+      ) : !loaded ? (
         <ul aria-hidden className="mt-5 grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
           {Array.from({ length: 12 }, (_, i) => (
             <li key={i} className="card-edge rounded-[14px] border border-card-border bg-surface p-2.5">
@@ -183,8 +206,21 @@ export function CatalogView() {
         </ul>
       )}
 
-      {loaded && pages > 1 ? <Pager page={filter.page} pages={pages} onGo={goToPage} /> : null}
+      {loaded && readError === null && pages > 1 ? <Pager page={filter.page} pages={pages} onGo={goToPage} /> : null}
     </>
+  );
+}
+
+/** In place of the list: what went wrong, and another try. */
+function ReadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const t = useT();
+  return (
+    <EmptyState className="mt-6" icon={CircleAlert} title={t.catalog.notices.readFailed} description={message}>
+      <Button className="mt-5" onClick={onRetry}>
+        <RotateCcw aria-hidden />
+        {t.common.retry}
+      </Button>
+    </EmptyState>
   );
 }
 

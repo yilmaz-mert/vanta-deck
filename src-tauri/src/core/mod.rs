@@ -3,6 +3,7 @@
 
 pub mod app_info;
 pub mod appearance;
+pub mod busy;
 pub mod clock;
 pub mod db;
 pub mod elevate;

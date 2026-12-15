@@ -14,6 +14,7 @@ import {
   events,
   type InstallProgress,
   ipc,
+  type SpeedSample,
   type TorrentInspectSource,
   type TorrentInspectUpdate,
   type TorrentRow,
@@ -24,7 +25,7 @@ import {
 import { getT } from "@/i18n";
 import { formatSpeed } from "@/lib/format";
 import { justEnded, mergeInstall } from "@/lib/install-progress";
-import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
+import { finishedSince } from "@/lib/speed-history";
 import { formatBytes } from "./library";
 import { type Notice, notify } from "./notices";
 
@@ -36,7 +37,7 @@ interface TorrentsState {
   adding: boolean;
   /** Folder, seeding and speed limits; `null` until loaded. */
   settings: TorrentSettings | null;
-  /** The last 60 seconds of combined speed, one sample per progress event. */
+  /** The last 60 seconds of combined speed, as Rust measured them. */
   history: SpeedSample[];
   /** Bytes downloaded and downloads completed since the app started. */
   session: { bytes: number; completed: number };
@@ -110,24 +111,6 @@ function showUpdate(update: TorrentInspectUpdate): void {
   useTorrents.setState({ confirm: update, adding: false });
 }
 
-/** Still on its way: nothing left to fetch means it is done. */
-function isDownloading(row: TorrentRow): boolean {
-  return row.status === "downloading" || (row.status === "checking" && row.progressBytes < row.totalBytes);
-}
-
-/**
- * Says so once when a download that was running is now complete. Rows already
- * complete when the app started (`before` is `null` or lacks them) stay quiet.
- */
-function announceFinished(before: TorrentRow[] | null, after: TorrentRow[]): void {
-  if (!before) return;
-  const running = new Map(before.filter(isDownloading).map((r) => [r.id, r]));
-  for (const row of after) {
-    if (!running.has(row.id) || row.status === "error" || row.totalBytes === 0) continue;
-    if (row.progressBytes >= row.totalBytes) notify({ tone: "success", title: getT().torrent.notices.finished(row.name) });
-  }
-}
-
 /** Number of downloads in progress and their combined speed (bytes/s). */
 export function summarize(rows: TorrentRow[] | null): { active: number; speed: number } {
   let active = 0;
@@ -142,25 +125,26 @@ export function summarize(rows: TorrentRow[] | null): { active: number; speed: n
 
 let initialized = false;
 
-/** Idempotent: loads the list and follows the Rust events. */
+/** Idempotent: follows the Rust events, then loads the list. */
 export function ensureTorrents(): void {
   if (initialized) return;
   initialized = true;
-  ipc.torrents
-    .list()
+  void events
+    .onTorrentProgress(({ rows, history, sessionBytes }) => {
+      // Those that go on seeding; the others leave the list (`applyCompleted`).
+      const finished = finishedSince(useTorrents.getState().rows, rows);
+      for (const row of finished) notify({ tone: "success", title: getT().torrent.notices.finished(row.name) });
+      useTorrents.setState((s) => ({
+        rows,
+        history,
+        session: { bytes: sessionBytes, completed: s.session.completed + finished.length },
+      }));
+    })
+    // Listening first: an unchanged list is not sent again, so one sent in
+    // between would be missed for good.
+    .then(() => ipc.torrents.list())
     .then((rows) => useTorrents.setState((s) => ({ rows: s.rows ?? rows })))
     .catch(() => useTorrents.setState((s) => ({ rows: s.rows ?? [] })));
-  void events.onTorrentProgress((rows) => {
-    const before = useTorrents.getState().rows;
-    announceFinished(before, rows);
-    const delta = sessionDelta(before, rows);
-    useTorrents.setState((s) => ({
-      rows,
-      // No torrents left: the next download starts a fresh 60-second axis.
-      history: rows.length === 0 ? [] : pushSample(s.history, sampleOf(rows)),
-      session: { bytes: s.session.bytes + delta.bytes, completed: s.session.completed + delta.completed },
-    }));
-  });
   void events.onTorrentConfirm(showUpdate);
   ipc.torrents
     .completed()

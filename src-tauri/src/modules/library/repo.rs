@@ -290,23 +290,22 @@ pub fn touch_sessions(conn: &mut Connection, seen: &[(i64, i64)]) -> AppResult<(
     Ok(())
 }
 
-/// Closes a session and folds its duration into the game's totals, atomically.
-/// A game removed mid-session simply has nothing left to update.
+/// Closes a session and folds its duration into the game's totals, atomically
+/// and once: a session that is closed already (recovered, finished before)
+/// changes nothing, so its time is never counted twice. A game removed
+/// mid-session simply has nothing left to update.
 pub fn finish_session(conn: &mut Connection, session_id: i64, ended_at: i64, duration_secs: u64) -> AppResult<()> {
     let duration = i64::try_from(duration_secs).unwrap_or(i64::MAX);
     let tx = conn.transaction()?;
-    let game_id: Option<String> = tx
-        .query_row("SELECT game_id FROM play_sessions WHERE id = ?1", [session_id], |r| r.get(0))
-        .optional()?;
-    if let Some(game_id) = game_id {
-        tx.execute(
-            "UPDATE play_sessions SET ended_at = ?2, duration_secs = ?3 WHERE id = ?1",
-            params![session_id, ended_at, duration],
-        )?;
+    let closed = tx.execute(
+        "UPDATE play_sessions SET ended_at = ?2, duration_secs = ?3 WHERE id = ?1 AND ended_at IS NULL",
+        params![session_id, ended_at, duration],
+    )?;
+    if closed == 1 {
         tx.execute(
             "UPDATE games SET total_playtime_secs = total_playtime_secs + ?2, last_played_at = ?3, updated_at = ?3
-             WHERE id = ?1",
-            params![game_id, duration, ended_at],
+             WHERE id = (SELECT game_id FROM play_sessions WHERE id = ?1)",
+            params![session_id, duration, ended_at],
         )?;
     }
     tx.commit()?;
@@ -489,6 +488,31 @@ mod tests {
             let game = get_game(c, id)?;
             assert_eq!(game.total_playtime_secs, 360);
             assert_eq!(game.last_played_at, Some(1060));
+            Ok(())
+        })
+    }
+
+    /// A second copy of the app used to recover the session of a game that
+    /// was still running, and its real end then counted it again.
+    #[test]
+    fn a_session_is_counted_once_however_often_it_is_finished() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let session = start_session(c, &ids[0], 1_000, SessionSource::App)?;
+            touch_sessions(c, &[(session, 11_800)])?;
+            assert_eq!(recover_open_sessions(c)?, 1, "closed at its last heartbeat, 3 h in");
+            finish_session(c, session, 12_000, 11_000)?;
+            finish_session(c, session, 13_000, 12_000)?;
+
+            let game = get_game(c, &ids[0])?;
+            assert_eq!(game.total_playtime_secs, 10_800, "3 h, not 6");
+            assert_eq!(game.last_played_at, Some(11_800), "the first end stands");
+            let row: (i64, i64) =
+                c.query_row("SELECT ended_at, duration_secs FROM play_sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(row, (11_800, 10_800));
+            finish_session(c, 9_999, 1, 1)?;
+            assert_eq!(get_game(c, &ids[0])?, game, "an unknown session changes nothing");
             Ok(())
         })
     }

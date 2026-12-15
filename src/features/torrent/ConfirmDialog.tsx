@@ -1,16 +1,27 @@
-import { File, FolderInput, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { CircleAlert, File, FolderInput, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
 import { closeConfirm, confirmDownload, formatSize, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
-import { dialogs, failureText, type TorrentInspectUpdate, type TorrentPreview } from "@/lib/tauri";
+import {
+  type DestinationSpace,
+  dialogs,
+  errorMessage,
+  failureText,
+  IpcCallError,
+  ipc,
+  type TorrentInspectUpdate,
+  type TorrentPreview,
+} from "@/lib/tauri";
+import { missingBytes } from "./space-check";
 
 /**
- * The one place a download can start: shows what a torrent holds and where it
- * goes, and adds it only when the user presses İndir. Mounted once by the shell.
+ * The one place a download can start: shows what a torrent holds, where it
+ * goes and whether it fits there, and adds it only when the user presses
+ * İndir. Mounted once by the shell.
  */
 export function ConfirmDialog() {
   const confirm = useTorrents((s) => s.confirm);
@@ -57,6 +68,49 @@ function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
   }
 }
 
+type Room = { state: "reading" } | { state: "known"; space: DestinationSpace } | { state: "refused"; message: string };
+
+/**
+ * The room where the download would go (`null` = the settings' folder). Read
+ * again when the window comes back: the user may just have made some.
+ */
+function useRoom(destination: string | null): Room {
+  const [room, setRoom] = useState<Room>({ state: "reading" });
+  useEffect(() => {
+    let gone = false;
+    const read = () => {
+      ipc.torrents
+        .destinationSpace(destination)
+        .then((space) => {
+          if (!gone) setRoom({ state: "known", space });
+        })
+        .catch((e: unknown) => {
+          if (gone) return;
+          // A folder downloads may not go to; any other failure only leaves the figure out.
+          const refused = e instanceof IpcCallError && e.kind === "invalidInput";
+          setRoom(refused ? { state: "refused", message: errorMessage(e) } : { state: "known", space: { freeBytes: null, pendingBytes: 0 } });
+        });
+    };
+    setRoom({ state: "reading" });
+    read();
+    window.addEventListener("focus", read);
+    return () => {
+      gone = true;
+      window.removeEventListener("focus", read);
+    };
+  }, [destination]);
+  return room;
+}
+
+function Figure({ label, title, children }: { label: string; title?: string; children: string }) {
+  return (
+    <div className="min-w-0" title={title}>
+      <dt className="truncate text-[12px] text-faint">{label}</dt>
+      <dd className="numeric mt-1 truncate text-[13px] text-foreground">{children}</dd>
+    </div>
+  );
+}
+
 function ReadyContent({ preview }: { preview: TorrentPreview }) {
   const t = useT();
   const c = t.torrent.confirm;
@@ -69,6 +123,10 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
   const selectedBytes = preview.files.reduce((sum, f, i) => (selected.has(i) ? sum + f.bytes : sum), 0);
   const selectedCount = selectable ? selected.size : preview.fileCount;
   const allSelected = selected.size === preview.files.length;
+  const room = useRoom(destination);
+  const space = room.state === "known" ? room.space : null;
+  const needed = selectable ? selectedBytes : preview.totalBytes;
+  const missing = space ? missingBytes(space, needed) : 0;
 
   const toggle = (index: number) =>
     setSelected((prev) => {
@@ -154,9 +212,36 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
               {t.common.change}
             </Button>
           </div>
-          <p className="mt-1 text-[12px] leading-relaxed text-faint">
-            {c.destinationHint}
-          </p>
+          {room.state === "refused" ? (
+            <p role="alert" className="mt-1 flex items-start gap-1.5 text-[12px] leading-relaxed text-destructive">
+              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+              {room.message}
+            </p>
+          ) : (
+            <p className="mt-1 text-[12px] leading-relaxed text-faint">
+              {c.destinationHint}
+            </p>
+          )}
+          <dl className="mt-3 grid grid-cols-3 gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3">
+            <Figure label={c.freeSpace}>
+              {room.state === "reading" ? "…" : room.state === "refused" ? "—" : room.space.freeBytes === null ? c.freeUnknown : formatSize(room.space.freeBytes)}
+            </Figure>
+            <Figure label={c.toDownload}>{formatSize(needed)}</Figure>
+            {space !== null && space.pendingBytes > 0 ? (
+              <Figure label={c.pending} title={c.pendingHint}>
+                {formatSize(space.pendingBytes)}
+              </Figure>
+            ) : null}
+          </dl>
+          {missing > 0 ? (
+            <p
+              role="status"
+              className="mt-3 flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px] leading-relaxed text-foreground"
+            >
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+              {c.tooSmall(formatSize(missing))}
+            </p>
+          ) : null}
         </div>
       </DialogBody>
       <DialogFooter className="justify-end">
@@ -166,10 +251,10 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
         <Button
           variant="primary"
           onClick={() => void confirmDownload(destination, selectable ? [...selected].sort((a, b) => a - b) : null)}
-          disabled={adding || selectedCount === 0}
+          disabled={adding || selectedCount === 0 || room.state !== "known"}
         >
           {adding ? <VantaLoader tone="mono" /> : null}
-          {c.download}
+          {missing > 0 ? c.downloadAnyway : c.download}
         </Button>
       </DialogFooter>
     </DialogContent>

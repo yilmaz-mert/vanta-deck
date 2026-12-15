@@ -6,8 +6,10 @@
 //!   the `commands` use, subscribes to `DomainEvent::GameExited` (delayed
 //!   automatic backup, one job per game at a time) and to
 //!   `DomainEvent::CloudBackupRequested` (an automation rule's backup, which
-//!   skips the automatic-backup switches), and loads the save-path manifest
-//!   cache in the background.
+//!   skips the automatic-backup switches), loads the save-path manifest
+//!   cache in the background and catches up on backups an earlier run of the
+//!   app still owed. Reports its jobs to `core::busy`.
+//! - [`shutdown`] lets a restore that is replacing files finish (at most 5 s).
 //! - `commands::*` are the IPC surface (registered in `lib.rs`).
 //! - Publishes `DomainEvent::SaveSynced` / `DomainEvent::SaveSyncFailed`;
 //!   pushes `vanta://cloud-sync` (progress) and `vanta://cloud-changed` to
@@ -16,7 +18,7 @@
 //! Inside: `paths` (portable templates) · `manifest` (Ludusavi index) ·
 //! `archive` (collect, hash, tar+zstd, safe unpack) · `discovery` (saves of games
 //! that are not in the library) · `online` (games with nothing to back up)
-//! · `sync` (rotation seam)
+//! · `sync` (rotation seam) · `swap` (replaces files, all or none)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
 //!
@@ -34,12 +36,14 @@ mod online;
 mod paths;
 mod repo;
 mod service;
+mod swap;
 mod sync;
 
 use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
@@ -52,7 +56,7 @@ const TMP_DIR: &str = "cloud-tmp";
 /// `$APPDATA/restore-backups/` — local copies of files a restore overwrote.
 const RESTORE_BACKUPS_DIR: &str = "restore-backups";
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path) -> AppResult<()> {
     let dirs = Dirs {
         cache: data_dir.join(CACHE_DIR),
         tmp: data_dir.join(TMP_DIR),
@@ -62,6 +66,15 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     let cloud = CloudSave::new(app.clone(), db, bus, dirs)?;
     cloud.spawn_exit_listener();
     cloud.start_background();
+    let watched = cloud.clone();
+    busy.watch(move || watched.busy());
     app.manage(cloud);
     Ok(())
+}
+
+/// Called once on `RunEvent::Exit`.
+pub async fn shutdown(app: &AppHandle) {
+    if let Some(cloud) = app.try_state::<CloudSave>() {
+        cloud.finish_writing().await;
+    }
 }

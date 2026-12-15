@@ -9,8 +9,11 @@
 //!   download finishes and nothing unfinished is left (`completion`).
 //! - [`shutdown`] stops the session (at most 5 s) when the app exits.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
+//! - Reports running downloads and the install on screen to `core::busy`.
 //! - Pushes `vanta://torrent-confirm` (preview steps),
-//!   `vanta://torrent-progress` (the list with 96-bin piece maps, ~1 s),
+//!   `vanta://torrent-progress` (the list with 96-bin piece maps, the speed of
+//!   the last minute and this session's total; looked at every second, sent
+//!   only when something changed and a window is shown),
 //!   `vanta://torrent-completed` (finished downloads out of the engine),
 //!   `vanta://install-verify` and `vanta://install-progress` (installer).
 //! - At launch, an engine install that ended while the app was closed is
@@ -26,7 +29,7 @@
 //! pinned `arc-unpack-vanta` sidecar, checked against its SHA-256 before
 //! every start (`sidecar`, `engine`).
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
@@ -34,30 +37,37 @@ mod automation;
 pub mod commands;
 mod completion;
 mod engine;
+#[cfg(test)]
+mod flaky_storage;
 mod inspect;
 mod install_run;
 mod installer;
 mod model;
 mod paths;
 mod pieces;
+mod progress;
 mod repo;
 mod service;
 mod sidecar;
+mod space;
 
 use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
 use service::{SESSION_DIR, Torrents};
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path) -> AppResult<()> {
     let torrents = Torrents::new(app.clone(), db, bus.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
     torrents.resume_saved_session();
     torrents.restore_install_runs();
+    let watched = torrents.clone();
+    busy.watch(move || watched.busy());
     app.manage(torrents);
     Ok(())
 }

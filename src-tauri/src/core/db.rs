@@ -6,6 +6,8 @@
 //! - [`Db::run`] executes a closure against the connection on Tokio's blocking
 //!   pool — command handlers never touch SQLite on an async worker.
 //! - [`Db::run_blocking`] is the same for code already off the async runtime.
+//! - [`durably`] forces a change to the disk itself, for the rare one that
+//!   something is deleted on the strength of.
 //! - `Db` is a cheap `Clone` handle; all clones share one connection, so
 //!   callers are serialised. Each closure should be short (one query or one
 //!   transaction); never hold it across network I/O.
@@ -349,6 +351,16 @@ const MIGRATIONS: &[&str] = &[
         status     TEXT NOT NULL CHECK (status IN ('found', 'not_found')),
         checked_at INTEGER NOT NULL
     );",
+    // 21 — Step 7.2: games that closed and whose saves are owed a backup. A
+    // row is written before the wait that follows a game's exit and goes once
+    // a backup of that game succeeded (or found nothing new), so closing the
+    // app meanwhile no longer loses it. `requested` = an automation rule asked
+    // for it: the automatic-backup switches do not apply.
+    "CREATE TABLE cloud_owed_backups (
+        game_id   TEXT PRIMARY KEY NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        requested INTEGER NOT NULL DEFAULT 0,
+        owed_at   INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -397,6 +409,20 @@ impl Db {
         let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         f(&mut conn)
     }
+}
+
+/// Runs `f` with every commit waiting until it is on the disk. Otherwise a
+/// commit may sit in Windows' cache for a moment (`synchronous = NORMAL`): a
+/// power cut then brings back the state before it, which is harmless unless
+/// something was deleted because of it.
+pub fn durably<T>(conn: &mut Connection, f: impl FnOnce(&mut Connection) -> AppResult<T>) -> AppResult<T> {
+    let usual: i64 = conn.pragma_query_value(None, "synchronous", |r| r.get(0))?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    let result = f(conn);
+    if let Err(err) = conn.pragma_update(None, "synchronous", usual) {
+        tracing::warn!(error = %err, "could not switch the database back to its usual sync mode");
+    }
+    result
 }
 
 /// Applies every migration newer than the stored `user_version`, each in its
@@ -535,6 +561,44 @@ mod tests {
             c.execute("DELETE FROM games WHERE id = 'g'", [])?;
             let left: i64 = c.query_row("SELECT COUNT(*) FROM game_pcgw_cache", [], |r| r.get(0))?;
             assert_eq!(left, 0, "the summary goes with its game");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_21_adds_owed_backups_that_go_with_their_game() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..20] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 20)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        conn.execute("INSERT INTO game_save_configs (game_id, last_local_hash, updated_at) VALUES ('g', 'h', 0)", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let hash: String = c.query_row("SELECT last_local_hash FROM game_save_configs", [], |r| r.get(0))?;
+            assert_eq!(hash, "h", "earlier data kept");
+            c.execute("INSERT INTO cloud_owed_backups (game_id, owed_at) VALUES ('g', 5)", [])?;
+            assert!(c.execute("INSERT INTO cloud_owed_backups (game_id, owed_at) VALUES ('nope', 5)", []).is_err());
+            c.execute("DELETE FROM games WHERE id = 'g'", [])?;
+            let left: i64 = c.query_row("SELECT COUNT(*) FROM cloud_owed_backups", [], |r| r.get(0))?;
+            assert_eq!(left, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_durable_change_waits_for_the_disk_and_then_back_to_normal() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            c.pragma_update(None, "synchronous", "NORMAL")?;
+            let mode = |c: &Connection| -> AppResult<i64> { Ok(c.pragma_query_value(None, "synchronous", |r| r.get(0))?) };
+            assert_eq!(durably(c, |c| mode(c))?, 2, "FULL while it runs");
+            assert_eq!(mode(c)?, 1);
+            assert!(durably(c, |c| Ok(insert_game(c, "a", "C:\\A.exe").and_then(|_| insert_game(c, "a", "C:\\A.exe"))?)).is_err());
+            assert_eq!(mode(c)?, 1, "also after a failure");
             Ok(())
         })
     }

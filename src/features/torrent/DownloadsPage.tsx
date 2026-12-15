@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2, Unlock } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, releaseTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
@@ -251,8 +251,26 @@ function AddPanel() {
 const ACTIVE: readonly TorrentStatus[] = ["downloading", "checking", "seeding"];
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
 
+/** `0` when nobody knows how far a failed download got. */
 function ratioOf(row: TorrentRow): number {
-  return row.totalBytes > 0 ? Math.min(1, row.progressBytes / row.totalBytes) : 0;
+  return row.progressKnown && row.totalBytes > 0 ? Math.min(1, row.progressBytes / row.totalBytes) : 0;
+}
+
+/** `12 GB / 50 GB` — or, for a download that failed unseen, that nobody knows. */
+function Sizes({ row }: { row: TorrentRow }) {
+  const t = useT().torrent.page;
+  if (!row.progressKnown) return t.progressUnknown;
+  return (
+    <span className="numeric">
+      {formatSize(row.progressBytes)} / {formatSize(row.totalBytes)}
+    </span>
+  );
+}
+
+/** Why a download stopped and the way on (the engine's own text never leaves Rust). */
+function Failure({ row, className }: { row: TorrentRow; className?: string }) {
+  const t = useT().torrent;
+  return row.error ? <p className={cn("text-[12px] leading-relaxed text-destructive select-text", className)}>{t.failure[row.error]}</p> : null;
 }
 
 function StatusChip({ status }: { status: TorrentStatus }) {
@@ -277,31 +295,45 @@ function StatusChip({ status }: { status: TorrentStatus }) {
 }
 
 function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
-  const t = useT().torrent;
-  const [releasing, setReleasing] = useState(false);
+  const t = useT();
+  const p = t.torrent.page;
+  const n = t.torrent.notices;
+  const [busy, setBusy] = useState(false);
   const finished = row.status === "seeding" || row.status === "completed";
+  const failed = row.status === "error";
   const paused = row.status === "paused";
-  const first = () => {
-    if (finished) {
-      // Seeding keeps every file open; leaving the engine frees them (files kept).
-      setReleasing(true);
-      void releaseTorrent(row.id).then((done) => {
-        if (!done) setReleasing(false);
-      });
-    } else if (paused) ipc.torrents.resume(row.id).catch(fail(t.notices.resumeFailed));
-    else ipc.torrents.pause(row.id).catch(fail(t.notices.pauseFailed));
+
+  const act = (): Promise<unknown> => {
+    // Seeding keeps every file open; leaving the engine frees them (files kept).
+    if (finished) return releaseTorrent(row.id);
+    // The engine cannot pause a failed download, only start it again.
+    if (failed) return ipc.torrents.resume(row.id).catch(fail(n.retryFailed));
+    return paused ? ipc.torrents.resume(row.id).catch(fail(n.resumeFailed)) : ipc.torrents.pause(row.id).catch(fail(n.pauseFailed));
   };
-  const label = finished ? t.page.releaseOrStop : paused ? t.page.resume : t.page.pause;
+  const first = () => {
+    setBusy(true);
+    void act().finally(() => setBusy(false));
+  };
+  const label = finished ? p.releaseOrStop : paused ? p.resume : p.pause;
+
   return (
-    // Always the same three buttons in the same places (checking only disables the first).
+    // The same three buttons in the same places in every state (checking only
+    // disables the first); a failed download spells its first one out.
     <div className="flex shrink-0 items-center gap-1">
-      <Button size="icon" variant="ghost" disabled={row.status === "checking" || releasing} aria-label={label} title={label} onClick={first}>
-        {releasing ? <VantaLoader size={14} /> : finished ? <Unlock /> : paused ? <Play /> : <Pause />}
-      </Button>
-      <Button size="icon" variant="ghost" aria-label={t.page.openFolder} title={t.page.openFolder} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(t.notices.folderOpenFailed))}>
+      {failed ? (
+        <Button size="sm" className="mr-1" disabled={busy} title={p.retryHint} onClick={first}>
+          {busy ? <VantaLoader size={14} /> : <RotateCcw />}
+          {t.common.retry}
+        </Button>
+      ) : (
+        <Button size="icon" variant="ghost" disabled={row.status === "checking" || busy} aria-label={label} title={label} onClick={first}>
+          {finished ? busy ? <VantaLoader size={14} /> : <Unlock /> : paused ? <Play /> : <Pause />}
+        </Button>
+      )}
+      <Button size="icon" variant="ghost" aria-label={p.openFolder} title={p.openFolder} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(n.folderOpenFailed))}>
         <FolderOpen />
       </Button>
-      <Button size="icon" variant="ghost" aria-label={t.page.remove} title={t.page.remove} onClick={onRemove}>
+      <Button size="icon" variant="ghost" aria-label={p.remove} title={p.remove} onClick={onRemove}>
         <Trash2 />
       </Button>
     </div>
@@ -318,7 +350,7 @@ function ProgressBar({ row, className }: { row: TorrentRow; className?: string }
       aria-label={t.progressOf(row.name)}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.floor(ratio * 1000) / 10}
+      aria-valuenow={row.progressKnown ? Math.floor(ratio * 1000) / 10 : undefined}
       className={cn("h-1.5 overflow-hidden rounded-full bg-elevated", className)}
     >
       <div
@@ -390,9 +422,9 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
               {row.name}
             </h2>
           </div>
-          <p className="numeric mt-1.5 text-[12px] text-muted-foreground">
-            {formatSize(row.progressBytes)} / {formatSize(row.totalBytes)}
-            {row.etaSecs !== null ? ` · ${t.torrent.eta.left(formatEta(row.etaSecs))}` : ""}
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            <Sizes row={row} />
+            {row.etaSecs !== null ? <span className="numeric"> · {t.torrent.eta.left(formatEta(row.etaSecs))}</span> : null}
           </p>
         </div>
         <RowActions row={row} onRemove={onRemove} />
@@ -413,7 +445,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
           </span>
         </Stat>
         <Stat label={p.peak}>{formatSpeed(peak.down)}</Stat>
-        <Stat label={p.progress}>{t.common.percent((Math.floor(ratio * 1000) / 10).toFixed(1))}</Stat>
+        <Stat label={p.progress}>{row.progressKnown ? t.common.percent((Math.floor(ratio * 1000) / 10).toFixed(1)) : "—"}</Stat>
         <Stat label={p.thisSession}>{formatSize(session.bytes)}</Stat>
       </div>
 
@@ -428,7 +460,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
       />
       <Axis />
       <RowProgress row={row} className="mt-4" />
-      {row.error ? <p className="mt-2 text-[12px] text-destructive select-text">{row.error}</p> : null}
+      <Failure row={row} className="mt-2.5" />
     </Panel>
   );
 }
@@ -447,13 +479,14 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
   const peak = peaks(history);
   const running = rows.filter((r) => ACTIVE.includes(r.status)).length;
   const paused = rows.filter((r) => r.status === "paused").length;
+  const failed = rows.filter((r) => r.status === "error").length;
 
   return (
     <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={t.page.totalSpeed}>
       <div className="flex items-center justify-between gap-3">
         <p className="numeric min-w-0 truncate text-[13px] whitespace-nowrap text-muted-foreground">
           <span className="font-medium text-foreground">{t.title}</span>
-          {t.page.summary(running, paused)}
+          {t.page.summary(running, paused, failed)}
         </p>
         {/* Always both, side by side: the group never changes width; what cannot apply is disabled. */}
         <div className="flex shrink-0 items-center gap-2">
@@ -461,7 +494,12 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
             <Pause />
             {t.page.pauseAll}
           </Button>
-          <Button size="sm" disabled={paused === 0} onClick={() => void ipc.torrents.resumeAll().catch(fail(t.notices.resumeAllFailed))}>
+          <Button
+            size="sm"
+            disabled={paused + failed === 0}
+            title={failed > 0 ? t.page.resumeAllHint : undefined}
+            onClick={() => void ipc.torrents.resumeAll().catch(fail(t.notices.resumeAllFailed))}
+          >
             <Play />
             {t.page.resumeAll}
           </Button>
@@ -510,8 +548,8 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
           </h2>
           <p className="mt-1.5 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
             <StatusChip status={row.status} />
-            <span className="numeric truncate whitespace-nowrap">
-              {formatSize(row.progressBytes)} / {formatSize(row.totalBytes)}
+            <span className="truncate whitespace-nowrap">
+              <Sizes row={row} />
             </span>
           </p>
         </div>
@@ -519,7 +557,9 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
       </div>
       <div className="mt-3 flex items-center gap-3">
         <RowProgress row={row} className="flex-1" />
-        <span className="numeric w-11 shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">{t.common.percent(Math.floor(ratioOf(row) * 100))}</span>
+        <span className="numeric w-11 shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">
+          {row.progressKnown ? t.common.percent(Math.floor(ratioOf(row) * 100)) : "—"}
+        </span>
       </div>
       <p className="numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground">
         {live ? (
@@ -538,7 +578,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         )}
         {row.etaSecs !== null && live ? <span className="ml-auto">{t.torrent.eta.left(formatEta(row.etaSecs))}</span> : null}
       </p>
-      {row.error ? <p className="mt-2 line-clamp-2 text-[12px] text-destructive select-text">{row.error}</p> : null}
+      <Failure row={row} className="mt-2" />
     </li>
   );
 }

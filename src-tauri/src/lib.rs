@@ -10,6 +10,7 @@ mod modules;
 use tauri::{Manager, RunEvent};
 use tracing_subscriber::EnvFilter;
 
+use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, appearance, retired, secrets, shell, tray};
@@ -26,15 +27,26 @@ pub fn run() {
     init_tracing();
 
     let bus = EventBus::new(event_bus::DEFAULT_CAPACITY);
+    let busy = Busy::default();
 
     let result = tauri::Builder::default()
+        // First: a second start ends inside this plugin, before any other
+        // plugin or the `setup` below runs. It would otherwise close the play
+        // session of a running game, put the power plan back and open the
+        // downloads a second time. The app already running comes forward.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tracing::info!("started again: showing the window of the running app");
+            if let Err(err) = shell::show_main(app) {
+                tracing::warn!(error = %err, "could not show the main window for a second start");
+            }
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup({
-            let bus = bus.clone();
+            let (bus, busy) = (bus.clone(), busy.clone());
             move |app| {
                 secrets::init(&app.config().identifier);
                 event_bus::spawn_event_logger(&bus);
@@ -42,13 +54,13 @@ pub fn run() {
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
                 retired::spawn_cleanup(&data_dir);
-                library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                library::init(app.handle(), db.clone(), bus.clone(), &busy, &data_dir)?;
                 catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
-                torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                torrent::init(app.handle(), db.clone(), bus.clone(), &busy, &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
                 maintenance::init(app.handle(), db.clone(), &data_dir);
-                automation::init(app.handle(), db.clone(), bus.clone());
-                cloud_save::init(app.handle(), db, bus.clone(), &data_dir)?;
+                automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
+                cloud_save::init(app.handle(), db, bus.clone(), &busy, &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
                 tray::init(app.handle())?;
@@ -58,6 +70,7 @@ pub fn run() {
             }
         })
         .manage(bus)
+        .manage(busy)
         .on_window_event(|window, event| {
             shell::on_window_event(window, event);
             tray::on_window_event(window, event);
@@ -72,6 +85,7 @@ pub fn run() {
             shell::show_main_window,
             shell::hide_main_window,
             shell::quit_app,
+            shell::confirm_quit,
             tray::toggle_tray_widget,
             lib_cmd::list_games,
             lib_cmd::scan_folder,
@@ -142,6 +156,7 @@ pub fn run() {
             torrent_cmd::torrent_inspect,
             torrent_cmd::torrent_cancel_inspect,
             torrent_cmd::torrent_add,
+            torrent_cmd::torrent_destination_space,
             torrent_cmd::torrent_list,
             torrent_cmd::torrent_pause,
             torrent_cmd::torrent_pause_all,
@@ -160,6 +175,7 @@ pub fn run() {
             torrent_cmd::torrent_install_dismiss,
             torrent_cmd::torrent_install_probe,
             torrent_cmd::torrent_install_cancel,
+            torrent_cmd::torrent_install_partial_info,
             torrent_cmd::torrent_install_clean_partial,
             torrent_cmd::torrent_verify_installed,
             torrent_cmd::torrent_settings,
@@ -193,6 +209,8 @@ pub fn run() {
                 // A power plan a running game switched goes back first.
                 automation::shutdown(app);
                 storage::shutdown(app);
+                // Saves being put back are finished, never left half replaced (bounded to 5 s).
+                tauri::async_runtime::block_on(cloud_save::shutdown(app));
                 // A game being moved keeps its original; the partial copy goes (bounded to 5 s).
                 tauri::async_runtime::block_on(library::shutdown(app));
                 // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.

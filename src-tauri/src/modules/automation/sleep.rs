@@ -1,69 +1,122 @@
-//! The cancellable countdown in front of "put the PC to sleep". Pure state:
-//! the service owns the clock (it passes `now`, unix seconds) and the timer
-//! task; this decides whether a countdown may start, whether it was
-//! cancelled, and when it is due — so a cancel or a replaced countdown can
-//! never be followed by a sleep.
+//! The way from "put the PC to sleep" to a sleeping PC: never at once, and
+//! never in the middle of something. Pure state: the service owns the clock
+//! (it passes `now`, unix seconds), looks whether the app is busy
+//! (`core::busy`) and runs the timer; this decides what happens.
+//!
+//! - While something is going on (a game, an install, a move…) the request
+//!   *waits*; the countdown starts when that is over.
+//! - The countdown gives the user [`COUNTDOWN_SECS`] to cancel. If something
+//!   has begun meanwhile, it goes back to waiting instead of sleeping.
+//! - A cancelled or replaced request can never be followed by a sleep.
 
 /// How long the user has to cancel before the PC sleeps.
 pub const COUNTDOWN_SECS: u32 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
-    /// Identifies this countdown; a timer acts only on its own.
+    /// Identifies this request; a timer acts only on its own.
     pub id: u64,
     /// Unix seconds at which the PC sleeps unless cancelled.
     pub deadline: i64,
     pub rule_name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Check {
+/// What asking for sleep led to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// The countdown runs.
+    Counting(Pending),
+    /// Something must end first; the request with this id waits.
+    Waiting(u64),
+    /// One is on its way already: a second trigger changes nothing.
+    Already,
+}
+
+/// What the timer of a request finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tick {
     /// Not yet.
     Wait,
-    /// Due and not cancelled: sleep now. The countdown is consumed.
+    /// What was in the way is over: the countdown starts now.
+    Started(Pending),
+    /// The countdown ran out, but something is going on again: it waits.
+    Postponed,
+    /// Due and not cancelled: sleep now. The request is used up.
     Fire,
     /// Cancelled or replaced: the timer stops.
     Gone,
 }
 
 #[derive(Debug, Default)]
+enum State {
+    #[default]
+    Idle,
+    Waiting {
+        id: u64,
+        rule_name: String,
+    },
+    Counting(Pending),
+}
+
+#[derive(Debug, Default)]
 pub struct Countdown {
     next_id: u64,
-    pending: Option<Pending>,
+    state: State,
 }
 
 impl Countdown {
-    /// Starts a countdown of [`COUNTDOWN_SECS`]. `None` when one already runs
-    /// (a second trigger never restarts or doubles it).
-    pub fn begin(&mut self, now: i64, rule_name: &str) -> Option<Pending> {
-        if self.pending.is_some() {
-            return None;
+    /// A rule asks for sleep; `busy`: something is going on right now.
+    pub fn request(&mut self, now: i64, rule_name: &str, busy: bool) -> Request {
+        if !matches!(self.state, State::Idle) {
+            return Request::Already;
         }
         self.next_id += 1;
-        let pending = Pending { id: self.next_id, deadline: now + i64::from(COUNTDOWN_SECS), rule_name: rule_name.to_owned() };
-        self.pending = Some(pending.clone());
-        Some(pending)
+        let (id, rule_name) = (self.next_id, rule_name.to_owned());
+        if busy {
+            self.state = State::Waiting { id, rule_name };
+            return Request::Waiting(id);
+        }
+        Request::Counting(self.count_down(id, now, rule_name))
     }
 
-    /// The user (or a newly started game) cancels. `true` = one was running.
-    pub fn cancel(&mut self) -> bool {
-        self.pending.take().is_some()
+    fn count_down(&mut self, id: u64, now: i64, rule_name: String) -> Pending {
+        let pending = Pending { id, deadline: now + i64::from(COUNTDOWN_SECS), rule_name };
+        self.state = State::Counting(pending.clone());
+        pending
     }
 
-    /// What the timer of countdown `id` does at `now`.
-    pub fn check(&mut self, id: u64, now: i64) -> Check {
-        match &self.pending {
-            Some(p) if p.id == id && now >= p.deadline => {
-                self.pending = None;
-                Check::Fire
+    /// What the timer of request `id` does at `now`.
+    pub fn tick(&mut self, id: u64, now: i64, busy: bool) -> Tick {
+        match &self.state {
+            State::Waiting { id: own, .. } if *own == id && busy => Tick::Wait,
+            State::Waiting { id: own, rule_name } if *own == id => {
+                let rule_name = rule_name.clone();
+                Tick::Started(self.count_down(id, now, rule_name))
             }
-            Some(p) if p.id == id => Check::Wait,
-            _ => Check::Gone,
+            State::Counting(p) if p.id == id && now < p.deadline => Tick::Wait,
+            State::Counting(p) if p.id == id && busy => {
+                self.state = State::Waiting { id, rule_name: p.rule_name.clone() };
+                Tick::Postponed
+            }
+            State::Counting(p) if p.id == id => {
+                self.state = State::Idle;
+                Tick::Fire
+            }
+            _ => Tick::Gone,
         }
     }
 
+    /// The user cancels, whether it waits or counts. `true` = there was one.
+    pub fn cancel(&mut self) -> bool {
+        !matches!(std::mem::take(&mut self.state), State::Idle)
+    }
+
+    /// The countdown on screen, if one runs (a waiting request shows none).
     pub fn current(&self) -> Option<&Pending> {
-        self.pending.as_ref()
+        match &self.state {
+            State::Counting(pending) => Some(pending),
+            _ => None,
+        }
     }
 }
 
@@ -71,47 +124,92 @@ impl Countdown {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_countdown_waits_sixty_seconds_then_fires_once() {
-        let mut countdown = Countdown::default();
-        let pending = countdown.begin(1_000, "Uyut");
-        let id = pending.as_ref().map(|p| p.id);
-        assert_eq!(pending.map(|p| p.deadline), Some(1_060));
-        let Some(id) = id else { return };
-        assert_eq!(countdown.check(id, 1_000), Check::Wait, "never at once");
-        assert_eq!(countdown.check(id, 1_059), Check::Wait);
-        assert_eq!(countdown.check(id, 1_060), Check::Fire);
-        assert_eq!(countdown.check(id, 1_061), Check::Gone, "fires only once");
-        assert!(countdown.current().is_none());
+    const FREE: bool = false;
+    const BUSY: bool = true;
+
+    fn id_of(request: Request) -> u64 {
+        match request {
+            Request::Counting(p) => p.id,
+            Request::Waiting(id) => id,
+            Request::Already => 0,
+        }
     }
 
     #[test]
-    fn a_cancelled_countdown_never_fires() {
+    fn a_countdown_waits_sixty_seconds_then_fires_once() {
         let mut countdown = Countdown::default();
-        let id = countdown.begin(0, "r").map(|p| p.id).unwrap_or(0);
-        assert!(countdown.cancel());
-        assert!(!countdown.cancel(), "nothing left to cancel");
-        assert_eq!(countdown.check(id, 10_000), Check::Gone, "even long after the deadline");
+        let id = id_of(countdown.request(1_000, "Uyut", FREE));
+        assert_eq!(countdown.current().map(|p| p.deadline), Some(1_060));
+        assert_eq!(countdown.tick(id, 1_000, FREE), Tick::Wait, "never at once");
+        assert_eq!(countdown.tick(id, 1_059, FREE), Tick::Wait);
+        assert_eq!(countdown.tick(id, 1_060, FREE), Tick::Fire);
+        assert_eq!(countdown.tick(id, 1_061, FREE), Tick::Gone, "fires only once");
+        assert!(countdown.current().is_none());
+    }
+
+    /// The rule used to look at nothing but the downloads: the PC went to
+    /// sleep in the middle of a game, or of a two-hour install.
+    #[test]
+    fn nothing_counts_down_while_the_app_is_busy() {
+        let mut countdown = Countdown::default();
+        let request = countdown.request(1_000, "Uyut", BUSY);
+        assert!(matches!(request, Request::Waiting(_)));
+        let id = id_of(request);
+        assert!(countdown.current().is_none(), "nothing to show yet");
+        for now in [1_001, 1_060, 9_000] {
+            assert_eq!(countdown.tick(id, now, BUSY), Tick::Wait, "however long it takes");
+        }
+        // The install is done: a full countdown from here, not from the request.
+        let expected = Pending { id, deadline: 9_065, rule_name: "Uyut".into() };
+        assert_eq!(countdown.tick(id, 9_005, FREE), Tick::Started(expected.clone()));
+        assert_eq!(countdown.current(), Some(&expected));
+        assert_eq!(countdown.tick(id, 9_064, FREE), Tick::Wait);
+        assert_eq!(countdown.tick(id, 9_065, FREE), Tick::Fire);
+    }
+
+    #[test]
+    fn what_began_during_the_countdown_is_not_slept_into() {
+        let mut countdown = Countdown::default();
+        let id = id_of(countdown.request(0, "r", FREE));
+        assert_eq!(countdown.tick(id, 30, BUSY), Tick::Wait, "the dialog stays: it may be over in time");
+        assert_eq!(countdown.tick(id, 60, BUSY), Tick::Postponed);
+        assert!(countdown.current().is_none(), "the dialog closes");
+        assert_eq!(countdown.tick(id, 61, BUSY), Tick::Wait);
+        assert!(matches!(countdown.tick(id, 90, FREE), Tick::Started(p) if p.deadline == 150), "and gives the full time again");
+    }
+
+    #[test]
+    fn a_cancelled_request_never_fires() {
+        for busy in [FREE, BUSY] {
+            let mut countdown = Countdown::default();
+            let id = id_of(countdown.request(0, "r", busy));
+            assert!(countdown.cancel());
+            assert!(!countdown.cancel(), "nothing left to cancel");
+            assert_eq!(countdown.tick(id, 10_000, FREE), Tick::Gone, "even long after the deadline");
+        }
     }
 
     #[test]
     fn a_second_trigger_does_not_restart_or_double_the_countdown() {
         let mut countdown = Countdown::default();
-        let first = countdown.begin(0, "r");
-        assert!(first.is_some());
-        assert!(countdown.begin(30, "r").is_none(), "one at a time");
+        assert!(matches!(countdown.request(0, "r", FREE), Request::Counting(_)));
+        assert_eq!(countdown.request(30, "r", FREE), Request::Already, "one at a time");
         assert_eq!(countdown.current().map(|p| p.deadline), Some(60), "the first deadline stands");
+
+        let mut waiting = Countdown::default();
+        assert!(matches!(waiting.request(0, "r", BUSY), Request::Waiting(_)));
+        assert_eq!(waiting.request(5, "r", FREE), Request::Already, "also while it waits");
     }
 
     #[test]
     fn the_timer_of_a_cancelled_countdown_cannot_fire_a_newer_one() {
         let mut countdown = Countdown::default();
-        let old = countdown.begin(0, "r").map(|p| p.id).unwrap_or(0);
+        let old = id_of(countdown.request(0, "r", FREE));
         countdown.cancel();
-        let new = countdown.begin(100, "r").map(|p| p.id).unwrap_or(0);
+        let new = id_of(countdown.request(100, "r", FREE));
         assert_ne!(old, new);
-        assert_eq!(countdown.check(old, 10_000), Check::Gone, "the old timer stops");
-        assert_eq!(countdown.check(new, 100), Check::Wait, "the new countdown is untouched");
-        assert_eq!(countdown.check(new, 160), Check::Fire);
+        assert_eq!(countdown.tick(old, 10_000, FREE), Tick::Gone, "the old timer stops");
+        assert_eq!(countdown.tick(new, 100, FREE), Tick::Wait, "the new countdown is untouched");
+        assert_eq!(countdown.tick(new, 160, FREE), Tick::Fire);
     }
 }

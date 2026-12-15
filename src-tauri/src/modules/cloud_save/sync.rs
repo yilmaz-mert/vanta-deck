@@ -3,6 +3,9 @@
 //! # Interface
 //! - [`SnapshotRemote`] is the seam to the storage backend: upload, list,
 //!   delete. Production: `drive::DriveRemote`; tests: an in-memory fake.
+//! - [`store`] brings a game's saves there, unless its newest snapshot
+//!   already holds exactly these: an identical copy would only push an older,
+//!   different version out of the rotation. Packing happens only when needed.
 //! - [`upload_then_prune`] uploads, **verifies** the stored copy (size and
 //!   SHA-256 as reported by the remote), and only then deletes the oldest
 //!   snapshots beyond `keep`. Any upload/verify failure returns an error and
@@ -66,8 +69,46 @@ pub fn plan_prune(existing: &[RemoteSnapshot], keep: usize, protect: &str) -> Ve
     ordered.into_iter().skip(keep).filter(|s| s.id != protect).map(|s| s.id.clone()).collect()
 }
 
+/// What became of a game's saves.
+#[derive(Debug)]
+pub enum Stored {
+    /// The newest snapshot is exactly this already: nothing was uploaded,
+    /// nothing deleted. Holds every snapshot of the folder.
+    AlreadyThere(Vec<RemoteSnapshot>),
+    Uploaded(UploadOutcome),
+}
+
+/// Stores the saves with `content_hash` in `folder_id` (see the module docs).
+/// `prepare` packs them. `force` uploads even an identical copy.
+///
+/// This PC forgets what it uploaded when the account is disconnected, also
+/// when Google ends the connection; only the remote can tell then.
+pub async fn store<R, P, F>(remote: &R, folder_id: &str, content_hash: &str, keep: usize, force: bool, prepare: P) -> AppResult<Stored>
+where
+    R: SnapshotRemote,
+    P: FnOnce() -> F,
+    F: Future<Output = AppResult<PreparedUpload>>,
+{
+    if !force {
+        match remote.list(folder_id).await {
+            Ok(stored) if newest(&stored).is_some_and(|s| s.content_hash == content_hash) => return Ok(Stored::AlreadyThere(stored)),
+            Ok(_) => {}
+            // The upload would fail the same way.
+            Err(err @ AppError::AuthRequired) => return Err(err),
+            // A second copy is better than no backup.
+            Err(err) => tracing::warn!(error = %err, "could not look for an identical snapshot; uploading"),
+        }
+    }
+    let upload = prepare().await?;
+    Ok(Stored::Uploaded(upload_then_prune(remote, &upload, keep).await?))
+}
+
+fn newest(stored: &[RemoteSnapshot]) -> Option<&RemoteSnapshot> {
+    stored.iter().max_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.name.cmp(&b.name)))
+}
+
 pub async fn upload_then_prune<R: SnapshotRemote>(remote: &R, upload: &PreparedUpload, keep: usize) -> AppResult<UploadOutcome> {
-    let stored = remote.upload(upload).await?;
+    let mut stored = remote.upload(upload).await?;
     let sha_ok = stored.sha256.as_deref().is_none_or(|sha| sha.eq_ignore_ascii_case(&upload.sha256));
     if stored.size != upload.size || !sha_ok {
         // The bad copy goes; the old snapshots stay untouched.
@@ -78,6 +119,7 @@ pub async fn upload_then_prune<R: SnapshotRemote>(remote: &R, upload: &PreparedU
     }
     if stored.sha256.is_none() {
         tracing::warn!("remote reported no checksum; verified by size only");
+        stored.sha256 = Some(upload.sha256.clone());
     }
     let existing = match remote.list(&upload.folder_id).await {
         Ok(list) => list,
@@ -234,6 +276,35 @@ pub(crate) mod tests {
         assert_eq!(outcome.snapshot.id, "new");
         assert_eq!(outcome.pruned, vec!["s1".to_owned()]);
         assert_eq!(remote.ids(), vec!["s2", "s3", "s4", "s5", "new"]);
+        Ok(())
+    }
+
+    /// Every reconnect (a "Testing" Google client is cut off after 7 days)
+    /// used to upload the unchanged saves again; five of them, and the last
+    /// five real versions were gone.
+    #[tokio::test]
+    async fn saves_the_newest_snapshot_already_holds_are_not_uploaded_again() -> AppResult<()> {
+        let version = |id: &str, at: i64, hash: &str| RemoteSnapshot { content_hash: hash.into(), ..snap(id, at) };
+        let history = || vec![version("s2", 2, "older"), version("s3", 3, "now"), version("s1", 1, "oldest")];
+        let remote = FakeRemote::with(history());
+        for _ in 0..5 {
+            let stored = store(&remote, "folder", "now", 3, false, || async { Err(AppError::Remote("must not even be packed".into())) }).await?;
+            assert!(matches!(stored, Stored::AlreadyThere(all) if all.len() == 3), "every version is reported back");
+        }
+        assert_eq!(remote.ids(), ["s2", "s3", "s1"], "nothing uploaded, nothing pruned");
+
+        // The user went back to older saves: the newest snapshot is another one, so they go up.
+        let stored = store(&remote, "folder", "older", 3, false, || async { Ok(upload()) }).await?;
+        assert!(matches!(stored, Stored::Uploaded(o) if o.pruned == ["s1"]));
+
+        // Asked for explicitly: uploaded although it is there.
+        let remote = FakeRemote::with(history());
+        assert!(matches!(store(&remote, "folder", "now", 9, true, || async { Ok(upload()) }).await?, Stored::Uploaded(_)));
+        assert_eq!(remote.ids().len(), 4);
+
+        // The list cannot be read: the backup matters more than a second copy, and nothing is deleted.
+        let remote = FakeRemote { fail_list: true, ..FakeRemote::with(history()) };
+        assert!(matches!(store(&remote, "folder", "now", 1, false, || async { Ok(upload()) }).await?, Stored::Uploaded(o) if o.pruned.is_empty()));
         Ok(())
     }
 

@@ -220,7 +220,12 @@ export async function scanRemote(): Promise<void> {
   }
 }
 
-export async function restoreSnapshot(game: { gameId: string; title: string }, snapshotId: string): Promise<boolean> {
+/**
+ * Puts a snapshot back over the local saves. `null` = done; otherwise why it
+ * stopped, for the dialog that asked: the text may name the safety backup of
+ * the local saves, which must not vanish with a toast.
+ */
+export async function restoreSnapshot(game: { gameId: string; title: string }, snapshotId: string): Promise<string | null> {
   try {
     const r = await ownJob(game.gameId, () => ipc.cloud.restore(game.gameId, snapshotId));
     const t = getT().cloud.notices;
@@ -229,15 +234,9 @@ export async function restoreSnapshot(game: { gameId: string; title: string }, s
       title: t.restored(game.title),
       message: t.filesWritten(r.filesRestored) + (r.safetyBackup ? t.safetyBackup(r.safetyBackup) : ""),
     });
-    return true;
+    return null;
   } catch (e) {
-    const t = getT().cloud.notices;
-    notify({
-      tone: "error",
-      title: t.restoreFailed(game.title),
-      message: isKind(e, "integrity") ? `${errorMessage(e)}${t.localUnchanged}` : errorMessage(e),
-    });
-    return false;
+    return isKind(e, "integrity") ? `${errorMessage(e)}${getT().cloud.notices.localUnchanged}` : errorMessage(e);
   }
 }
 

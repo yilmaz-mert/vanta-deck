@@ -72,6 +72,7 @@ pub fn describe(rule: &Rule, probe: &Probe) -> DryRun {
         Action::CloudBackup => lines.push(line(true, "Oyunun kayıtları Google Drive'a yedeklenir (hesap bağlı ve oyun yok sayılmamış olmalı)")),
         Action::SystemSleep => {
             lines.push(line(true, format!("{COUNTDOWN_SECS} saniyelik iptal edilebilir bir geri sayım açılır; iptal edilmezse sistem uyutulur")));
+            lines.push(line(true, "Açık oyun, kurulum, taşıma ya da yedek varsa geri sayım ancak o bitince başlar"));
             lines.push(line(true, "Test sırasında sistem uyutulmaz"));
         }
         Action::CloseProcesses { names } => {
@@ -134,6 +135,7 @@ mod tests {
         assert!(run.ok);
         assert!(texts(&run).iter().any(|t| t.contains("60 saniyelik")));
         assert!(texts(&run).contains(&"Test sırasında sistem uyutulmaz"));
+        assert!(texts(&run).iter().any(|t| t.contains("ancak o bitince")), "and what it waits for");
         assert!(run.lines[0].text.starts_with("Tüm indirmeler bitince tetiklenir"), "no game scope for downloads");
     }
 

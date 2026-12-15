@@ -1,4 +1,4 @@
-/** App shell: navigation, title bar, sidebar, command palette, sleep countdown, planned pages. */
+/** App shell: navigation, title bar, sidebar, command palette, quit question, sleep countdown, planned pages. */
 export const shell = {
   pages: {
     overview: "Genel Bakış",
@@ -55,6 +55,20 @@ export const shell = {
       sidebar: ["sidebar", "menü", "kenar çubuğu"],
       quit: ["kapat", "quit", "exit", "çıkış"],
     },
+  },
+  quit: {
+    title: "Vanta Deck'ten şimdi çıkılsın mı?",
+    body: (n: number) => (n === 1 ? "Süren bir iş var; çıkarsan yarıda kalır." : `${n} iş sürüyor; çıkarsan yarıda kalırlar.`),
+    /** What is going on, and what becomes of it. */
+    work: {
+      install: { label: "Kurulum", effect: "Kurulum durur, yarım kalan dosyalar diskte kalır. Sonra temizleyebilir ya da yeniden kurabilirsin." },
+      gameMove: { label: "Oyun taşıma", effect: "Taşıma iptal olur, yarım kopya silinir. Oyun eski klasöründe kalır." },
+      saveRestore: { label: "Kayıt geri yükleme", effect: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır." },
+      other: { label: "Süren iş", effect: "Yarıda kesilir." },
+    },
+    stay: "Açık kalsın",
+    confirm: "Yine de çık",
+    failed: "Çıkılamadı",
   },
   sleep: {
     title: "Sistem uyutulacak",

@@ -46,6 +46,16 @@ export interface GlobalShortcutStatus {
   registered: boolean;
 }
 
+/** `busy::BusyKind` — what the app can be in the middle of. */
+export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "saveRestore" | "saveBackup" | "download";
+
+/** `busy::BusyItem` */
+export interface BusyItem {
+  kind: BusyKind;
+  /** The game (or download) it is about. */
+  title: string;
+}
+
 /** `core::app_info::CoreStatus` */
 export interface CoreStatus {
   eventBus: EventBusStats;
@@ -555,21 +565,52 @@ export type TorrentInspectUpdate = { id: number; title: string } & (
   | { state: "failed"; message: string; code?: string; params?: Record<string, number> }
 );
 
+/** `model::DestinationSpace` — the room for a new download on the drive it would go to. */
+export interface DestinationSpace {
+  /** `null` when Windows does not say (a network folder). */
+  freeBytes: number | null;
+  /** What unfinished downloads on the same drive still have to write. */
+  pendingBytes: number;
+}
+
 export type TorrentStatus = "checking" | "downloading" | "seeding" | "paused" | "completed" | "error";
 
-/** `model::TorrentRow` — payload (as a list) of `vanta://torrent-progress`. */
+/** `model::DownloadFailure` — why a download stopped; worded by the UI. */
+export type DownloadFailure = "diskFull" | "other";
+
+/** `model::SpeedSample` — bytes per second, every download together. */
+export interface SpeedSample {
+  down: number;
+  up: number;
+}
+
+/**
+ * `model::TorrentProgress` — payload of `vanta://torrent-progress`: looked at
+ * every second, sent only when something changed and a window is shown.
+ */
+export interface TorrentProgress {
+  rows: TorrentRow[];
+  /** The last minute, one sample a second, oldest first (empty before the first download runs). */
+  history: SpeedSample[];
+  /** Downloaded since the app started. */
+  sessionBytes: number;
+}
+
+/** `model::TorrentRow` */
 export interface TorrentRow {
   id: number;
   name: string;
   status: TorrentStatus;
   progressBytes: number;
   totalBytes: number;
+  /** `false` when nobody knows how far a failed download got: the two figures above mean nothing then. */
+  progressKnown: boolean;
   /** Bytes per second. */
   downloadSpeed: number;
   uploadSpeed: number;
   uploadedBytes: number;
   etaSecs: number | null;
-  error: string | null;
+  error: DownloadFailure | null;
   /** Piece map in 96 bins, each 0–100 (% of its pieces present); empty once finished. */
   pieces: number[];
   /** Pieces the map stands for; `0` without a map. */
@@ -623,6 +664,14 @@ export interface InstallTarget {
  * `uncertain`: files written but nothing proves the run finished.
  */
 export type InstallPhase = "running" | "completed" | "cancelled" | "failed" | "uncertain";
+
+/** `model::PartialInstall` — what cleaning up an unfinished engine install would delete. */
+export interface PartialInstall {
+  /** The whole folder goes. */
+  target: string;
+  files: number;
+  bytes: number;
+}
 
 /** `model::ComponentAudit` — components from the installer's uninstall record. */
 export interface ComponentAudit {
@@ -1081,7 +1130,8 @@ export type IpcErrorKind =
   | "elevationCancelled"
   | "remote"
   | "authRequired"
-  | "integrity";
+  | "integrity"
+  | "restoreFailed";
 
 /** Window labels from `tauri.conf.json`. */
 export type WindowLabel = "main" | "tray-widget";
@@ -1100,6 +1150,7 @@ interface Commands {
   hide_main_window: { args: NoArgs; result: void };
   toggle_tray_widget: { args: NoArgs; result: void };
   quit_app: { args: NoArgs; result: void };
+  confirm_quit: { args: NoArgs; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
   scan_folder: { args: { path: string }; result: ScanReport };
@@ -1174,6 +1225,7 @@ interface Commands {
   torrent_inspect: { args: { source: TorrentInspectSource }; result: number };
   torrent_cancel_inspect: { args: { id: number }; result: null };
   torrent_add: { args: { id: number; destination: string | null; selectedFiles: number[] | null }; result: null };
+  torrent_destination_space: { args: { destination: string | null }; result: DestinationSpace };
   torrent_list: { args: NoArgs; result: TorrentRow[] };
   torrent_pause_all: { args: NoArgs; result: null };
   torrent_resume_all: { args: NoArgs; result: null };
@@ -1190,6 +1242,7 @@ interface Commands {
   torrent_install_probe: { args: { id: number; target: string }; result: ProbeReport };
   torrent_install_start: { args: { id: number; target: string; options: InstallOptionsInput }; result: InstallProgress };
   torrent_install_cancel: { args: { id: number }; result: InstallProgress };
+  torrent_install_partial_info: { args: { id: number }; result: PartialInstall };
   torrent_install_clean_partial: { args: { id: number }; result: number };
   torrent_verify_installed: { args: { id: number }; result: VerifyReport };
   torrent_install_status: { args: NoArgs; result: InstallProgress | null };
@@ -1283,7 +1336,10 @@ export const ipc = {
   hideMainWindow: () => call("hide_main_window", {}),
   /** Hides the widget if open, otherwise opens it bottom-right on the primary monitor. */
   toggleTrayWidget: () => call("toggle_tray_widget", {}),
+  /** Quits, unless that would cut something short: then `main` asks first (`events.onQuitBlocked`). */
   quitApp: () => call("quit_app", {}),
+  /** Main window only: the user's answer to that question. */
+  confirmQuit: () => call("confirm_quit", {}),
   openDataDir: () => call("open_data_dir", {}),
 
   appearance: {
@@ -1414,10 +1470,14 @@ export const ipc = {
     /** Adds a confirmed preview; `destination` null = the settings' folder, `selectedFiles` (preview positions) null = every file. */
     add: (id: number, destination: string | null, selectedFiles: number[] | null = null) =>
       call("torrent_add", { id, destination, selectedFiles }),
+    /** Free space where a download would go (`null` = the settings' folder); rejects a folder `add` would refuse. */
+    destinationSpace: (destination: string | null) => call("torrent_destination_space", { destination }),
     pauseAll: () => call("torrent_pause_all", {}),
+    /** Resumes the paused ones and tries the failed ones again. */
     resumeAll: () => call("torrent_resume_all", {}),
     list: () => call("torrent_list", {}),
     pause: (id: number) => call("torrent_pause", { id }),
+    /** Also tries a failed download again: its files are checked, then it goes on from there. */
     resume: (id: number) => call("torrent_resume", { id }),
     remove: (id: number, deleteFiles: boolean) => call("torrent_remove", { id, deleteFiles }),
     openFolder: (id: number) => call("torrent_open_folder", { id }),
@@ -1441,6 +1501,8 @@ export const ipc = {
       call("torrent_install_start", { id, target, options }),
     /** Engine: asks the running install to stop; the result arrives as its last snapshot. */
     installCancel: (id: number) => call("torrent_install_cancel", { id }),
+    /** Engine: the folder and size `installCleanPartial` would delete, for the question before it. */
+    installPartialInfo: (id: number) => call("torrent_install_partial_info", { id }),
     /** Engine: removes an unfinished install's files (fresh folder only, separate confirmation); bytes freed. */
     installCleanPartial: (id: number) => call("torrent_install_clean_partial", { id }),
     /** Read-only MD5 check of the installed game; progress through `events.onInstallVerify`. */
@@ -1492,6 +1554,8 @@ export const ipc = {
 
 /** Mirrors `core::shell::NAVIGATE_EVENT`; emitted to `main` when the tray widget opens a page. */
 const NAVIGATE_EVENT = "vanta://navigate";
+/** Mirrors `core::shell::QUIT_BLOCKED_EVENT`; emitted to `main`: what quitting would cut short. */
+const QUIT_BLOCKED_EVENT = "vanta://quit-blocked";
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
 const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 /** Mirrors `library::service::GAME_STATUS_EVENT`; broadcast to every window. */
@@ -1632,6 +1696,12 @@ function isInspectUpdate(p: unknown): p is TorrentInspectUpdate {
   }
 }
 
+const BUSY_KINDS: readonly string[] = ["game", "install", "setupWizard", "gameMove", "saveRestore", "saveBackup", "download"];
+
+function isBusyItem(p: unknown): p is BusyItem {
+  return isRecord(p) && typeof p.kind === "string" && BUSY_KINDS.includes(p.kind) && typeof p.title === "string";
+}
+
 const TORRENT_STATUSES: readonly string[] = ["checking", "downloading", "seeding", "paused", "completed", "error"];
 
 function isTorrentRow(p: unknown): p is TorrentRow {
@@ -1643,14 +1713,30 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     TORRENT_STATUSES.includes(p.status) &&
     typeof p.progressBytes === "number" &&
     typeof p.totalBytes === "number" &&
+    typeof p.progressKnown === "boolean" &&
     typeof p.downloadSpeed === "number" &&
     typeof p.uploadSpeed === "number" &&
     typeof p.uploadedBytes === "number" &&
     (p.etaSecs === null || typeof p.etaSecs === "number") &&
-    (p.error === null || typeof p.error === "string") &&
+    (p.error === null || p.error === "diskFull" || p.error === "other") &&
     Array.isArray(p.pieces) &&
     p.pieces.every((b: unknown) => typeof b === "number") &&
     typeof p.pieceCount === "number"
+  );
+}
+
+function isSpeedSample(p: unknown): p is SpeedSample {
+  return isRecord(p) && typeof p.down === "number" && typeof p.up === "number";
+}
+
+function isTorrentProgress(p: unknown): p is TorrentProgress {
+  return (
+    isRecord(p) &&
+    Array.isArray(p.rows) &&
+    p.rows.every(isTorrentRow) &&
+    Array.isArray(p.history) &&
+    p.history.every(isSpeedSample) &&
+    typeof p.sessionBytes === "number"
   );
 }
 
@@ -1728,6 +1814,14 @@ export const events = {
     isTauri()
       ? getCurrentWindow().listen<unknown>(NAVIGATE_EVENT, (e) => {
           if (e.payload === "downloads") handler();
+        })
+      : Promise.resolve(noopUnlisten),
+  /** Quitting needs the user's yes: it would cut these short. */
+  onQuitBlocked: (handler: (items: BusyItem[]) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? getCurrentWindow().listen<unknown>(QUIT_BLOCKED_EVENT, (e) => {
+          const items: unknown = e.payload;
+          if (Array.isArray(items) && items.every(isBusyItem)) handler(items);
         })
       : Promise.resolve(noopUnlisten),
   onGameStatus: (handler: (status: GameStatus) => void): Promise<UnlistenFn> =>
@@ -1812,11 +1906,10 @@ export const events = {
           else if (p.type === "drop") handler({ kind: "drop", paths: p.paths });
         })
       : Promise.resolve(noopUnlisten),
-  onTorrentProgress: (handler: (rows: TorrentRow[]) => void): Promise<UnlistenFn> =>
+  onTorrentProgress: (handler: (progress: TorrentProgress) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(TORRENT_PROGRESS_EVENT, (e) => {
-          const rows: unknown = e.payload;
-          if (Array.isArray(rows) && rows.every(isTorrentRow)) handler(rows);
+          if (isTorrentProgress(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
   /** Finished downloads changed (one left the engine, was removed…). */

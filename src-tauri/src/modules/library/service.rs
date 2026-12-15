@@ -29,8 +29,9 @@ use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
 use super::watcher::{self, Sighting, Watcher};
+use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::clock::unix_now;
-use crate::core::db::Db;
+use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, EventBus};
 use crate::core::secrets::{self, SecretKey};
@@ -410,7 +411,7 @@ impl Library {
         if mover::is_steam_managed(&game) {
             return Err(MoveError::Steam.into());
         }
-        let slot = self.mover.begin(&game.id)?;
+        let slot = self.mover.begin(&game.id, &game.title)?;
         if !self.tracker.try_reserve(&game.id) {
             return Err(MoveError::Running.into());
         }
@@ -440,7 +441,9 @@ impl Library {
                     // An exe outside the folder did not move.
                     .unwrap_or_else(|| PathBuf::from(&game.exe_path));
                 let (dir, exe) = (dest.to_string_lossy(), exe.to_string_lossy());
-                stored = Some(library.db.run_blocking(|c| repo::relocate_game(c, &game, &dir, &exe, unix_now()))?);
+                // On the disk before the original goes: a power cut must not
+                // bring back a record that points at the deleted folder.
+                stored = Some(library.db.run_blocking(|c| db::durably(c, |c| repo::relocate_game(c, &game, &dir, &exe, unix_now())))?);
                 library.changed();
                 Ok(())
             })
@@ -672,6 +675,12 @@ impl Library {
 
     pub fn running(&self) -> Vec<GameStatus> {
         self.tracker.running()
+    }
+
+    /// What the library is in the middle of (`core::busy`).
+    pub fn busy(&self) -> Vec<BusyItem> {
+        let item = |kind: BusyKind| move |title: String| BusyItem { kind, title };
+        self.tracker.titles().into_iter().map(item(BusyKind::Game)).chain(self.mover.moving().map(item(BusyKind::GameMove))).collect()
     }
 
     /// Polls the process table every [`tracker::POLL_INTERVAL`] while at

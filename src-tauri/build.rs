@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "show_main_window",
     "hide_main_window",
     "quit_app",
+    "confirm_quit",
     "toggle_tray_widget",
     // library
     "list_games",
@@ -97,6 +98,7 @@ const COMMANDS: &[&str] = &[
     "torrent_inspect",
     "torrent_cancel_inspect",
     "torrent_add",
+    "torrent_destination_space",
     "torrent_list",
     "torrent_pause",
     "torrent_pause_all",
@@ -115,6 +117,7 @@ const COMMANDS: &[&str] = &[
     "torrent_install_dismiss",
     "torrent_install_probe",
     "torrent_install_cancel",
+    "torrent_install_partial_info",
     "torrent_install_clean_partial",
     "torrent_verify_installed",
     "torrent_settings",

@@ -13,8 +13,9 @@ use super::focus;
 use super::model::{
     self, Action, Effect, EngineStatus, LogEntry, MAX_RULES, Notice, Outcome, PowerPlan, Rule, RuleInput, SleepNotice, Template, format_rate,
 };
-use super::sleep::{COUNTDOWN_SECS, Check, Countdown, Pending};
+use super::sleep::{COUNTDOWN_SECS, Countdown, Pending, Request, Tick};
 use super::repo::{self, NewLog, POWER_RESTORE};
+use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -28,6 +29,10 @@ pub const NOTICE_EVENT: &str = "vanta://automation-notice";
 /// A sleep countdown started or ended: `SleepNotice` to every window.
 pub const SLEEP_EVENT: &str = "vanta://sleep-countdown";
 
+/// While a sleep request waits for something to end, how often that is looked at.
+const WAIT_TICK: std::time::Duration = std::time::Duration::from_secs(5);
+const COUNTDOWN_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
 pub struct Automation {
@@ -38,6 +43,8 @@ struct Inner {
     app: AppHandle,
     db: Db,
     bus: EventBus,
+    /// What the rest of the app is in the middle of.
+    busy: Busy,
     holds: Mutex<Holds>,
     countdown: Mutex<Countdown>,
 }
@@ -50,8 +57,9 @@ struct Done {
 }
 
 impl Automation {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus) -> Self {
-        Self { inner: Arc::new(Inner { app, db, bus, holds: Mutex::new(Holds::default()), countdown: Mutex::new(Countdown::default()) }) }
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy) -> Self {
+        let (holds, countdown) = (Mutex::new(Holds::default()), Mutex::new(Countdown::default()));
+        Self { inner: Arc::new(Inner { app, db, bus, busy, holds, countdown }) }
     }
 
     fn holds(&self) -> MutexGuard<'_, Holds> {
@@ -137,8 +145,9 @@ impl Automation {
     }
 
     async fn on_event(&self, event: DomainEvent) {
-        // Nobody sleeps into a game: a game that opens during the countdown cancels it.
-        if matches!(event, DomainEvent::GameLaunched { .. }) && self.cancel_countdown() {
+        // Nobody sleeps into a game: a game that opens during the countdown
+        // cancels it (a request that still waits just waits for it, too).
+        if matches!(event, DomainEvent::GameLaunched { .. }) && self.countdown_runs() && self.cancel_countdown() {
             self.log_line(None, "Oyun açıldı", Outcome::Ok, "Oyun açıldığı için uyku geri sayımı iptal edildi").await;
         }
         let Some((happened, label)) = self.happened(event).await else { return };
@@ -208,10 +217,7 @@ impl Automation {
     async fn run(&self, step: Step, label: &str) -> Done {
         match step {
             Step::Notify { rule } => {
-                let notice = Notice { title: rule.name.clone(), message: label.to_owned() };
-                if let Err(err) = self.inner.app.emit(NOTICE_EVENT, notice) {
-                    tracing::warn!(error = %err, "could not emit automation-notice");
-                }
+                self.notify(&rule.name, label);
                 Done { rule: Some(rule), outcome: Outcome::Ok, message: "Bildirim gösterildi".into() }
             }
             Step::Skip { rule, reason } => Done { rule: Some(rule), outcome: Outcome::Skipped, message: reason.into() },
@@ -296,32 +302,78 @@ impl Automation {
         }
     }
 
-    /// Opens the cancellable countdown. The PC sleeps only when it runs out;
-    /// the window comes forward so the user can see and cancel it.
+    /// A rule asks for sleep. Nothing going on: the cancellable countdown
+    /// opens; otherwise it opens once that is over. The PC sleeps only when
+    /// the countdown runs out.
     fn start_sleep(&self, rule: &RuleRef) -> (Outcome, String) {
-        let Some(pending) = self.countdown().begin(unix_now(), &rule.name) else {
-            return (Outcome::Skipped, "Bir uyku geri sayımı zaten sürüyor".into());
-        };
-        self.emit_sleep(&Self::sleep_notice(&pending, true));
+        let busy = self.inner.busy.current();
+        let request = self.countdown().request(unix_now(), &rule.name, !busy.is_empty());
+        match request {
+            Request::Already => (Outcome::Skipped, "Bir uyku geri sayımı zaten sürüyor".into()),
+            Request::Counting(pending) => {
+                self.show_countdown(&pending);
+                self.spawn_sleep_timer(rule.clone(), pending.id, true);
+                (Outcome::Ok, format!("{COUNTDOWN_SECS} sn geri sayım başladı; iptal edilmezse sistem uyutulacak"))
+            }
+            Request::Waiting(id) => {
+                let message = postponed(&busy);
+                self.notify(&rule.name, &message);
+                self.spawn_sleep_timer(rule.clone(), id, false);
+                (Outcome::Ok, message)
+            }
+        }
+    }
+
+    /// The window comes forward so the user can see the countdown and cancel it.
+    fn show_countdown(&self, pending: &Pending) {
+        self.emit_sleep(&Self::sleep_notice(pending, true));
         if let Err(err) = crate::core::shell::show_main(&self.inner.app) {
             tracing::warn!(error = %err, "could not show the window for the sleep countdown");
         }
-        self.spawn_sleep_timer(pending);
-        (Outcome::Ok, format!("{COUNTDOWN_SECS} sn geri sayım başladı; iptal edilmezse sistem uyutulacak"))
     }
 
-    fn spawn_sleep_timer(&self, pending: Pending) {
+    fn hide_countdown(&self, rule: &RuleRef) {
+        self.emit_sleep(&SleepNotice { active: false, deadline_at: 0, total_secs: COUNTDOWN_SECS, rule_name: rule.name.clone() });
+    }
+
+    fn notify(&self, title: &str, message: &str) {
+        let notice = Notice { title: title.to_owned(), message: message.to_owned() };
+        if let Err(err) = self.inner.app.emit(NOTICE_EVENT, notice) {
+            tracing::warn!(error = %err, "could not emit automation-notice");
+        }
+    }
+
+    /// Follows sleep request `id` until the PC sleeps or it is cancelled.
+    fn spawn_sleep_timer(&self, rule: RuleRef, id: u64, mut counting: bool) {
         let automation = self.clone();
         tauri::async_runtime::spawn(async move {
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                let check = automation.countdown().check(pending.id, unix_now());
-                match check {
-                    Check::Wait => {}
-                    Check::Gone => break,
-                    Check::Fire => {
-                        automation.emit_sleep(&Self::sleep_notice(&pending, false));
-                        let rule = RuleRef { id: String::new(), name: pending.rule_name.clone() };
+                tokio::time::sleep(if counting { COUNTDOWN_TICK } else { WAIT_TICK }).await;
+                let busy = automation.inner.busy.current();
+                let tick = automation.countdown().tick(id, unix_now(), !busy.is_empty());
+                match tick {
+                    Tick::Wait => {}
+                    Tick::Gone => break,
+                    Tick::Started(pending) => {
+                        if !automation.still_enabled(&rule.id).await {
+                            automation.cancel_countdown();
+                            automation.log_line(Some(&rule), "Uyku", Outcome::Skipped, "Kural bu arada kapatıldı; sistem uyutulmadı").await;
+                            break;
+                        }
+                        counting = true;
+                        automation.show_countdown(&pending);
+                        let message = format!("Süren işler bitti; {COUNTDOWN_SECS} sn geri sayım başladı");
+                        automation.log_line(Some(&rule), "Uyku", Outcome::Ok, &message).await;
+                    }
+                    Tick::Postponed => {
+                        counting = false;
+                        automation.hide_countdown(&rule);
+                        let message = postponed(&busy);
+                        automation.notify(&rule.name, &message);
+                        automation.log_line(Some(&rule), "Uyku", Outcome::Ok, &message).await;
+                    }
+                    Tick::Fire => {
+                        automation.hide_countdown(&rule);
                         automation.log_line(Some(&rule), "Uyku geri sayımı bitti", Outcome::Ok, "Sistem uyutuluyor").await;
                         if let Err(err) = blocking(power::suspend).await {
                             automation.log_line(Some(&rule), "Uyku", Outcome::Failed, &err.to_string()).await;
@@ -333,7 +385,17 @@ impl Automation {
         });
     }
 
-    /// Cancels a running countdown; `true` = there was one.
+    /// Whether the rule is still there and on. Unreadable rules count as
+    /// off: rather stay awake than sleep against the user's will.
+    async fn still_enabled(&self, rule_id: &str) -> bool {
+        self.rules().await.is_ok_and(|rules| rules.iter().any(|r| r.id == rule_id && r.enabled))
+    }
+
+    fn countdown_runs(&self) -> bool {
+        self.countdown().current().is_some()
+    }
+
+    /// Cancels a sleep request, counting or waiting; `true` = there was one.
     fn cancel_countdown(&self) -> bool {
         let pending = {
             let mut countdown = self.countdown();
@@ -395,10 +457,7 @@ impl Automation {
         let run = dry_run::describe(&rule, &probe);
         let first_problem = run.lines.iter().find(|l| !l.ok).map(|l| l.text.clone());
         let message = first_problem.clone().unwrap_or_else(|| "Kural bu bilgisayarda çalışır; hiçbir şey değiştirilmedi".into());
-        let notice = Notice { title: format!("Test: {}", rule.name), message: message.clone() };
-        if let Err(err) = self.inner.app.emit(NOTICE_EVENT, notice) {
-            tracing::warn!(error = %err, "could not emit the test notice");
-        }
+        self.notify(&format!("Test: {}", rule.name), &message);
         let rule_ref = RuleRef { id: rule.id.clone(), name: rule.name.clone() };
         let outcome = if run.ok { Outcome::Ok } else { Outcome::Failed };
         self.log_line(Some(&rule_ref), "Test (kuru çalıştırma)", outcome, &message).await;
@@ -500,6 +559,28 @@ impl Automation {
     }
 }
 
+/// Why the PC does not go to sleep yet, for the notice and the history.
+fn postponed(busy: &[BusyItem]) -> String {
+    let what = match busy {
+        [] => "bir iş sürüyor".to_owned(),
+        [only] => reason(only),
+        [first, rest @ ..] => format!("{} ve {} iş daha sürüyor", reason(first), rest.len()),
+    };
+    format!("Uyku ertelendi: {what}. Bitince {COUNTDOWN_SECS} saniyelik geri sayım başlar.")
+}
+
+fn reason(item: &BusyItem) -> String {
+    let title = &item.title;
+    match item.kind {
+        BusyKind::Game => format!("{title} açık"),
+        BusyKind::Install | BusyKind::SetupWizard => format!("{title} kuruluyor"),
+        BusyKind::GameMove => format!("{title} taşınıyor"),
+        BusyKind::SaveRestore => format!("{title} kayıtları geri yükleniyor"),
+        BusyKind::SaveBackup => format!("{title} kayıtları yedekleniyor"),
+        BusyKind::Download => format!("{title} iniyor"),
+    }
+}
+
 /// Facts about this PC a rule's preview needs (cheap, read-only).
 fn probe_for(action: &Action) -> Probe {
     let power_plan_available = match action {
@@ -512,4 +593,21 @@ fn probe_for(action: &Action) -> Probe {
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: BusyKind, title: &str) -> BusyItem {
+        BusyItem { kind, title: title.into() }
+    }
+
+    #[test]
+    fn a_postponed_sleep_says_what_it_waits_for() {
+        let one = postponed(&[item(BusyKind::Install, "Hades II")]);
+        assert_eq!(one, "Uyku ertelendi: Hades II kuruluyor. Bitince 60 saniyelik geri sayım başlar.");
+        let more = postponed(&[item(BusyKind::Game, "Celeste"), item(BusyKind::SaveBackup, "Hades"), item(BusyKind::GameMove, "Tunic")]);
+        assert!(more.contains("Celeste açık ve 2 iş daha sürüyor"), "{more}");
+    }
 }

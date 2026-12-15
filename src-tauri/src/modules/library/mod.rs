@@ -17,6 +17,8 @@
 //!   to every window — also for library games started outside Vanta Deck
 //!   (Steam, shortcuts), which a passive watcher finds while the
 //!   `capture_external` setting is on.
+//! - Reports running games and a move to `core::busy`, so quitting asks first
+//!   and the PC is not put to sleep meanwhile.
 //! - A game whose exe demands admin rights (or that the user marked "run as
 //!   administrator") starts through the Windows UAC prompt; the app itself
 //!   never runs elevated.
@@ -43,6 +45,7 @@ use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
@@ -54,7 +57,7 @@ const COVERS_DIR: &str = "covers";
 /// Screenshot previews; in the asset scope as `$APPDATA/screenshot-thumbs/**`.
 const PREVIEWS_DIR: &str = "screenshot-thumbs";
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path) -> AppResult<()> {
     let covers_dir = data_dir.join(COVERS_DIR);
     let previews_dir = data_dir.join(PREVIEWS_DIR);
     std::fs::create_dir_all(&covers_dir)?;
@@ -64,6 +67,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     library.recover_open_sessions()?;
     library.load_settings()?;
     library.spawn_tracker();
+    let watched = library.clone();
+    busy.watch(move || watched.busy());
     let discovery = library.clone();
     tauri::async_runtime::spawn(async move { discovery.discover_steam_ids().await });
     app.manage(library);

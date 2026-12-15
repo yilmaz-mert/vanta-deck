@@ -1,35 +1,13 @@
 /**
- * Pure maths of the live download chart and the session totals: a rolling
- * window of speed samples, a "nice" vertical scale and SVG path strings. No
- * runtime imports: also run by Node's test runner (`pnpm test`).
+ * Pure maths of the live download chart: a "nice" vertical scale and SVG path
+ * strings (the samples themselves come from Rust, `torrent::progress`), and
+ * which downloads just finished. No runtime imports: also run by Node's test
+ * runner (`pnpm test`).
  */
-import type { TorrentRow } from "@/lib/tauri";
+import type { SpeedSample, TorrentRow } from "@/lib/tauri";
 
-/** Seconds (one sample each) the chart shows. */
+/** Seconds (one sample each) the chart shows; Rust keeps as many. */
 export const HISTORY_SECONDS = 60;
-
-/** Bytes per second, summed over every torrent. */
-export interface SpeedSample {
-  down: number;
-  up: number;
-}
-
-/** `history` plus `sample`, keeping only the newest `max`. */
-export function pushSample(history: readonly SpeedSample[], sample: SpeedSample, max = HISTORY_SECONDS): SpeedSample[] {
-  const next = [...history, sample];
-  return next.length > max ? next.slice(next.length - max) : next;
-}
-
-/** The combined speed of a list. */
-export function sampleOf(rows: readonly Pick<TorrentRow, "downloadSpeed" | "uploadSpeed">[]): SpeedSample {
-  let down = 0;
-  let up = 0;
-  for (const row of rows) {
-    down += row.downloadSpeed;
-    up += row.uploadSpeed;
-  }
-  return { down, up };
-}
 
 export function peaks(history: readonly SpeedSample[]): SpeedSample {
   return history.reduce((p, s) => ({ down: Math.max(p.down, s.down), up: Math.max(p.up, s.up) }), { down: 0, up: 0 });
@@ -75,29 +53,18 @@ export function areaPath(points: ReadonlyArray<readonly [number, number]>, heigh
   return `${linePath(points)} L${last[0]} ${height} L${first[0]} ${height} Z`;
 }
 
-type Progress = Pick<TorrentRow, "id" | "status" | "progressBytes" | "totalBytes">;
-
-const isRunning = (r: Progress) => r.status === "downloading" || (r.status === "checking" && r.progressBytes < r.totalBytes);
+/** What a download is before it is complete; `checking` can end either way. */
+const UNFINISHED: readonly TorrentRow["status"][] = ["downloading", "paused", "error"];
 
 /**
- * What this session downloaded between two readings: the bytes added to
- * downloads already known and downloading (a torrent seen for the first time adds nothing:
- * its earlier progress is not this session's) and the downloads that were
- * running and are now complete. `before` null = the first reading.
+ * The downloads of `after` that were unfinished in `before` and are complete
+ * now. Any time may lie between the two (nothing is sent while no window is
+ * shown). One whose files were only being checked was complete all along:
+ * that is how finished downloads come back when the app starts.
  */
-export function sessionDelta(before: readonly Progress[] | null, after: readonly Progress[]): { bytes: number; completed: number } {
-  if (!before) return { bytes: 0, completed: 0 };
-  const previous = new Map(before.map((r) => [r.id, r]));
-  let bytes = 0;
-  let completed = 0;
-  for (const row of after) {
-    const was = previous.get(row.id);
-    if (!was) continue;
-    // Only what a running download received: a re-check of files already on disk also moves `progressBytes`.
-    if (was.status === "downloading") bytes += Math.max(0, row.progressBytes - was.progressBytes);
-    if (isRunning(was) && row.status !== "error" && row.totalBytes > 0 && row.progressBytes >= row.totalBytes) completed += 1;
-  }
-  return { bytes, completed };
+export function finishedSince<Row extends Pick<TorrentRow, "id" | "status">>(before: readonly Row[] | null, after: readonly Row[]): Row[] {
+  const unfinished = new Set(before?.filter((r) => UNFINISHED.includes(r.status)).map((r) => r.id));
+  return after.filter((r) => (r.status === "seeding" || r.status === "completed") && unfinished.has(r.id));
 }
 
 /**

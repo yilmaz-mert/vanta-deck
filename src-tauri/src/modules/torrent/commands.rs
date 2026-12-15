@@ -5,8 +5,8 @@ use tauri::State;
 
 use super::installer::VerifyReport;
 use super::model::{
-    CompletedDownload, InspectSource, InstallOptionsInput, InstallProgress, InstallTarget, ProbeReport, TorrentRow,
-    TorrentSettings, TorrentSettingsInput,
+    CompletedDownload, DestinationSpace, InspectSource, InstallOptionsInput, InstallProgress, InstallTarget, PartialInstall,
+    ProbeReport, TorrentRow, TorrentSettings, TorrentSettingsInput,
 };
 use super::service::Torrents;
 use crate::core::error::AppResult;
@@ -32,6 +32,13 @@ pub async fn torrent_add(
     selected_files: Option<Vec<usize>>,
 ) -> AppResult<()> {
     torrents.add(id, destination, selected_files).await
+}
+
+/// The room for a new download (`None` = the settings' folder). Reads only;
+/// refuses a folder `torrent_add` would refuse.
+#[tauri::command]
+pub async fn torrent_destination_space(torrents: State<'_, Torrents>, destination: Option<String>) -> AppResult<DestinationSpace> {
+    torrents.destination_space(destination).await
 }
 
 #[tauri::command]
@@ -126,6 +133,13 @@ pub async fn torrent_install_start(
 #[tauri::command]
 pub fn torrent_install_cancel(torrents: State<'_, Torrents>, id: i64) -> AppResult<InstallProgress> {
     torrents.install_cancel(id)
+}
+
+/// The folder and size of an unfinished engine install, for the question
+/// asked before `torrent_install_clean_partial`. Reads only.
+#[tauri::command]
+pub async fn torrent_install_partial_info(torrents: State<'_, Torrents>, id: i64) -> AppResult<PartialInstall> {
+    torrents.install_partial_info(id).await
 }
 
 /// Removes an unfinished engine install's files (fresh folder only);

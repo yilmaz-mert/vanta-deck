@@ -4,10 +4,17 @@
 //! - [`init`] — call once from `setup`: registers `Alt+Shift+V`. If another
 //!   program owns the combination, it logs a warning and carries on; the
 //!   result is reported by `core_status`.
-//! - [`show_main`] / [`quit`] — used by the tray and by commands.
+//! - [`show_main`] — used by the tray, by commands and by a second start of
+//!   the app (`tauri-plugin-single-instance`, wired in `lib.rs`).
 //! - [`on_window_event`] — closing `main` hides it to the tray instead of
-//!   exiting; real exit is only [`quit`] (tray menu, palette, widget).
-//! - Commands: `show_main_window`, `hide_main_window`, `quit_app`.
+//!   exiting; real exit is only [`request_quit`] (tray menu, palette, widget).
+//! - [`request_quit`] — quits at once, unless that would cut something short
+//!   (`core::busy`: an engine install, a game being moved, a restore): then
+//!   `main` comes forward and asks. Only its answer (`confirm_quit`, a command
+//!   no other window may call) quits anyway.
+//! - [`any_window_shown`] — whether anybody can see the app right now.
+//! - Commands: `show_main_window`, `hide_main_window`, `quit_app`,
+//!   `confirm_quit`.
 //!
 //! `shell` does not know about the tray widget: focusing `main` blurs the
 //! widget, which hides itself (see `tray`).
@@ -17,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+use super::busy::Busy;
 use super::error::{AppError, AppResult};
 
 pub const MAIN_WINDOW: &str = "main";
@@ -24,6 +32,9 @@ pub const MAIN_WINDOW: &str = "main";
 pub const OPEN_PALETTE_EVENT: &str = "vanta://open-command-palette";
 /// Asks `main` to open a page (payload: its id); only [`NAVIGABLE_PAGES`].
 pub const NAVIGATE_EVENT: &str = "vanta://navigate";
+/// Asks `main` to confirm quitting; payload: the [`BusyItem`](super::busy::BusyItem)s
+/// it would cut short.
+pub const QUIT_BLOCKED_EVENT: &str = "vanta://quit-blocked";
 /// Pages another window may ask `main` to open.
 const NAVIGABLE_PAGES: [&str; 1] = ["downloads"];
 pub const PALETTE_SHORTCUT_LABEL: &str = "Alt+Shift+V";
@@ -86,9 +97,29 @@ fn hide_main(app: &AppHandle) -> tauri::Result<()> {
     }
 }
 
-pub fn quit(app: &AppHandle) {
-    tracing::info!("quit requested");
+/// Quits, or asks first when something would be cut short (see the module docs).
+pub fn request_quit(app: &AppHandle) {
+    let cut_short = app.state::<Busy>().ends_with_app();
+    // Without `main` there is nobody to ask.
+    if cut_short.is_empty() || app.get_webview_window(MAIN_WINDOW).is_none() {
+        return quit(app);
+    }
+    tracing::info!(count = cut_short.len(), "quitting needs the user's confirmation");
+    if let Err(err) = show_main(app).and_then(|()| app.emit_to(MAIN_WINDOW, QUIT_BLOCKED_EVENT, cut_short)) {
+        tracing::warn!(error = %err, "could not ask before quitting");
+    }
+}
+
+fn quit(app: &AppHandle) {
+    tracing::info!("quitting");
     app.exit(0);
+}
+
+/// Whether a window can be seen now: neither hidden to the tray nor
+/// minimized. Asks the main thread, so never call it from there or from an
+/// async worker. What cannot be told counts as shown.
+pub fn any_window_shown(app: &AppHandle) -> bool {
+    app.webview_windows().values().any(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
@@ -126,8 +157,16 @@ pub fn hide_main_window(app: AppHandle) -> AppResult<()> {
     Ok(hide_main(&app)?)
 }
 
+/// Quits unless something would be cut short: then `main` asks.
 #[tauri::command]
 pub fn quit_app(app: AppHandle) -> AppResult<()> {
+    request_quit(&app);
+    Ok(())
+}
+
+/// The user was told what quitting cuts short, and quits anyway (`main` only).
+#[tauri::command]
+pub fn confirm_quit(app: AppHandle) -> AppResult<()> {
     quit(&app);
     Ok(())
 }

@@ -25,7 +25,7 @@ export function summarizeTorrents(rows: readonly TorrentRow[]): TorrentStatus {
   };
 }
 
-/** Live downloads status for the tray widget (list once, then `vanta://torrent-progress`). */
+/** Live downloads status for the tray widget (`vanta://torrent-progress`, and the list whenever it is shown). */
 export function useTorrentStatus(): TorrentStatus {
   const [rows, setRows] = useState<readonly TorrentRow[]>([]);
 
@@ -40,13 +40,19 @@ export function useTorrentStatus(): TorrentStatus {
         })
         .catch(() => {});
     };
-    load();
     // The webview stays alive while hidden: look again whenever the widget is shown.
     window.addEventListener("focus", load);
-    void events.onTorrentProgress((list) => setRows(list)).then((unlisten) => {
-      if (gone) unlisten();
-      else off = unlisten;
-    });
+    void events
+      .onTorrentProgress(({ rows }) => setRows(rows))
+      .then((unlisten) => {
+        if (gone) {
+          unlisten();
+          return;
+        }
+        off = unlisten;
+        // Listening first: an unchanged list is not sent again.
+        load();
+      });
     return () => {
       gone = true;
       window.removeEventListener("focus", load);

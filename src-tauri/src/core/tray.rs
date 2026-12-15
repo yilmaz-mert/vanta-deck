@@ -77,7 +77,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN_MAIN => log_err("show main window", shell::show_main(app)),
             MENU_TOGGLE_WIDGET => log_err("toggle tray widget", toggle_widget(app)),
-            MENU_QUIT => shell::quit(app),
+            MENU_QUIT => shell::request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -255,6 +255,7 @@ mod tests {
         assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
         assert!(!permissions.iter().any(|p| p.contains("catalog")), "no catalog command either");
         assert!(!permissions.iter().any(|p| p.starts_with("allow-library-")), "no game extras, links, screenshots or moving games");
+        assert!(permissions.contains(&"allow-quit-app") && !permissions.contains(&"allow-confirm-quit"), "the widget may ask to quit, not skip the question");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())
     }

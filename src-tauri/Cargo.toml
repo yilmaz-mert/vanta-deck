@@ -22,6 +22,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-store = "2"
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"                             # 7.2: a second start only brings the first one's window forward
 
 tokio = { version = "1", features = ["sync", "macros", "rt-multi-thread", "time", "net", "io-util"] }
 serde = { version = "1", features = ["derive"] }
@@ -58,6 +59,9 @@ sys-locale = "0.3"                                              # i18n: Windows 
 
 # Step 4.2 — storage: multi-core parallel directory walk (never follows links; see storage/walk.rs)
 jwalk = "0.8"
+
+[dev-dependencies]
+anyhow = "1"                                                   # already in the tree; librqbit's storage trait, which a test implements, is written in it
 
 [lints.rust]
 unsafe_code = "forbid"

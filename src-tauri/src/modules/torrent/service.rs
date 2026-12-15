@@ -35,24 +35,29 @@ use super::engine::{self, EngineArgs};
 use super::install_run::{self, EngineRun, Installs, Started};
 use super::installer::{self, VerifyProgress, VerifyReport};
 use super::model::{
-    CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, InspectSource, InspectState, InspectUpdate,
-    InstallEngine, InstallOptionsInput, InstallProgress, InstallTarget, PREVIEW_FILES, ProbeReport, Preview, PreviewFile, SetupInfo, TorrentRow,
-    TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
+    CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DestinationSpace, DownloadFailure, InspectSource, InspectState,
+    InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, PartialInstall,
+    ProbeReport, Preview, PreviewFile, SetupInfo, TorrentProgress, TorrentRow, TorrentSettings, TorrentSettingsInput, TorrentStatus,
+    VerifyUpdate, MAX_LIMIT_KBPS,
 };
 use super::pieces;
+use super::progress::Meter;
 use super::sidecar::{self, LockedBinary, RunDir, RunMeta};
+use super::space;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
+use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
-use crate::core::magnet;
+use crate::core::{magnet, shell};
 
 /// A preview step (`InspectUpdate`), to every window.
 pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
-/// The downloads list (`Vec<TorrentRow>`), about every second while any exist.
+/// The downloads (`TorrentProgress`): looked at every second, sent when they
+/// changed and a window is there to show them.
 pub const PROGRESS_EVENT: &str = "vanta://torrent-progress";
 /// Finished downloads out of the engine (`CompletedUpdate`), on every change.
 pub const COMPLETED_EVENT: &str = "vanta://torrent-completed";
@@ -73,8 +78,6 @@ const MAGNET_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_TORRENT_BYTES: usize = 10 * 1024 * 1024;
 const TICK: Duration = Duration::from_secs(1);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Shown instead of the engine's own text, which may name a tracker (and its passkey).
-const DOWNLOAD_FAILED: &str = "İndirme hata verdi; duraklatıp yeniden sürdürmeyi deneyin";
 const ALREADY_ADDED: &str = "Bu torrent zaten indirmeler listesinde";
 const BYTES_PER_MIB: f64 = 1_048_576.0;
 
@@ -111,6 +114,10 @@ struct Inner {
     completion: Mutex<Watch>,
     /// Torrents seen downloading this run: their archiving is "just finished".
     downloading_seen: Mutex<HashSet<usize>>,
+    /// The last figures of every download, the last minute and this session.
+    meter: Mutex<Meter>,
+    /// What the windows have.
+    sent: Mutex<Option<TorrentProgress>>,
     /// Completed records being verified (one run per record).
     verifying: Mutex<HashSet<i64>>,
     /// The installer run on screen: one at a time (`install_run`).
@@ -152,6 +159,8 @@ impl Torrents {
                 auto: Mutex::new(AutoHold::default()),
                 completion: Mutex::new(Watch::default()),
                 downloading_seen: Mutex::new(HashSet::new()),
+                meter: Mutex::new(Meter::default()),
+                sent: Mutex::new(None),
                 verifying: Mutex::new(HashSet::new()),
                 runs_root,
                 probes: Mutex::new(HashMap::new()),
@@ -382,8 +391,57 @@ impl Torrents {
         Ok(())
     }
 
+    /// The room on the drive a new download would go to (`None` = the folder
+    /// of the settings). Reads only.
+    pub async fn destination_space(&self, destination: Option<String>) -> AppResult<DestinationSpace> {
+        let path = match destination {
+            Some(raw) => {
+                let forbidden = self.inner.forbidden.clone();
+                blocking(move || paths::check_destination(&raw, &forbidden)).await?
+            }
+            None => self.preview_destination().await?,
+        };
+        let unfinished: Vec<(PathBuf, u64)> = match self.inner.session.get() {
+            Some(session) => {
+                let meter = lock(&self.inner.meter);
+                handles(session)
+                    .iter()
+                    .filter_map(|h| meter.left(h.id()).map(|left| (h.output_folder().to_path_buf(), left)))
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        blocking(move || Ok(space::for_download(&space::drives(), &path, &unfinished))).await
+    }
+
     pub fn list(&self) -> Vec<TorrentRow> {
-        self.inner.session.get().map(rows).unwrap_or_default()
+        self.inner.session.get().map(|session| self.rows(session)).unwrap_or_default()
+    }
+
+    /// Every download as the windows show it, by id.
+    fn rows(&self, session: &Arc<Session>) -> Vec<TorrentRow> {
+        let api = Api::new(session.clone(), None);
+        let mut rows: Vec<TorrentRow> = handles(session).iter().map(|h| row_of(&api, h)).collect();
+        rows.sort_by_key(|r| r.id);
+        lock(&self.inner.meter).fill(&mut rows);
+        rows
+    }
+
+    /// What this module is in the middle of (`core::busy`).
+    pub fn busy(&self) -> Vec<BusyItem> {
+        let install = self.inner.installs.status().filter(|run| run.phase == InstallPhase::Running).map(|run| BusyItem {
+            kind: match run.engine {
+                InstallEngine::Arc => BusyKind::Install,
+                InstallEngine::Wizard => BusyKind::SetupWizard,
+            },
+            title: run.name,
+        });
+        let all = self.inner.session.get().map(handles).unwrap_or_default();
+        let downloads = all.iter().filter(|h| {
+            let stats = h.stats();
+            matches!(stats.state, TorrentStatsState::Live) && !stats.finished
+        });
+        install.into_iter().chain(downloads.map(|h| BusyItem { kind: BusyKind::Download, title: name_of(h) })).collect()
     }
 
     fn handle(&self, id: usize) -> AppResult<(Arc<Session>, Arc<ManagedTorrent>)> {
@@ -400,10 +458,12 @@ impl Torrents {
         Ok(())
     }
 
+    /// Lets a paused download run on, or tries one again that stopped with an
+    /// error (see [`start`]).
     pub async fn resume(&self, id: usize) -> AppResult<()> {
         self.let_go(Some(id)).await;
         let (session, handle) = self.handle(id)?;
-        session.unpause(&handle).await.map_err(fixed_error("İndirme sürdürülemedi"))?;
+        start(&session, &handle).await?;
         self.publish_progress(&session);
         Ok(())
     }
@@ -455,15 +515,15 @@ impl Torrents {
         self.publish_progress(session);
     }
 
-    /// Resumes every paused download that is not complete (the user's choice:
-    /// automation lets go of them).
+    /// Resumes every paused download that is not complete and tries the
+    /// failed ones again (the user's choice: automation lets go of them).
     pub async fn resume_all(&self) {
         self.let_go(None).await;
         let Some(session) = self.inner.session.get() else { return };
         for handle in handles(session) {
-            if handle.is_paused()
-                && !handle.stats().finished
-                && let Err(err) = session.unpause(&handle).await
+            let stats = handle.stats();
+            if resumes_with_all(&stats.state, handle.is_paused(), stats.finished)
+                && let Err(err) = start(session, &handle).await
             {
                 tracing::debug!(error = %err, "could not resume a download");
             }
@@ -473,16 +533,36 @@ impl Torrents {
 
     // ── Progress ─────────────────────────────────────────────────────────
 
+    /// Right after a change the user made.
     fn publish_progress(&self, session: &Arc<Session>) {
-        if let Err(err) = self.inner.app.emit(PROGRESS_EVENT, rows(session)) {
-            tracing::warn!(error = %err, "could not emit torrent-progress");
+        let rows = self.rows(session);
+        let progress = lock(&self.inner.meter).report(rows);
+        self.send(progress);
+    }
+
+    /// Sends the downloads unless the windows have exactly this already.
+    fn send(&self, progress: TorrentProgress) {
+        // Held while sending, so two of them never overtake each other.
+        let mut sent = lock(&self.inner.sent);
+        if sent.as_ref() == Some(&progress) {
+            return;
         }
+        match self.inner.app.emit(PROGRESS_EVENT, &progress) {
+            Ok(()) => *sent = Some(progress),
+            Err(err) => tracing::warn!(error = %err, "could not emit torrent-progress"),
+        }
+    }
+
+    /// Whether a window is there to show them. One shown later gets what it
+    /// missed with the next tick (the tray widget also asks for the list).
+    async fn watched(&self) -> bool {
+        let app = self.inner.app.clone();
+        tauri::async_runtime::spawn_blocking(move || shell::any_window_shown(&app)).await.unwrap_or(true)
     }
 
     fn spawn_progress_loop(&self) {
         let torrents = self.clone();
         tauri::async_runtime::spawn(async move {
-            let mut was_empty = true;
             loop {
                 tokio::time::sleep(TICK).await;
                 let Some(session) = torrents.inner.session.get() else { continue };
@@ -490,7 +570,7 @@ impl Torrents {
                     break;
                 }
                 let archived = torrents.settle_finished(session).await;
-                let rows = rows(session);
+                let rows = torrents.rows(session);
                 {
                     // Seen downloading → announced when it leaves the engine. One
                     // that finished while seeding was announced by the list itself.
@@ -514,13 +594,16 @@ impl Torrents {
                 if let Some(completed) = all_done {
                     torrents.inner.bus.publish(DomainEvent::AllDownloadsCompleted { completed });
                 }
-                // An empty list is sent once, not every second.
-                if rows.is_empty() && was_empty {
-                    continue;
-                }
-                was_empty = rows.is_empty();
-                if let Err(err) = torrents.inner.app.emit(PROGRESS_EVENT, rows) {
-                    tracing::warn!(error = %err, "could not emit torrent-progress");
+                let progress = {
+                    let mut meter = lock(&torrents.inner.meter);
+                    meter.second(&rows);
+                    meter.report(rows)
+                };
+                // Nothing new (all paused, stalled, no downloads) or nobody
+                // looking (a game is played, the app is in the tray): no event.
+                let news = lock(&torrents.inner.sent).as_ref() != Some(&progress);
+                if news && torrents.watched().await {
+                    torrents.send(progress);
                 }
             }
         });
@@ -547,7 +630,7 @@ impl Torrents {
                 Ok(_) => {
                     archived.push(handle.id());
                     if lock(&self.inner.downloading_seen).remove(&handle.id()) {
-                        just_finished.push(handle.name().unwrap_or_else(|| handle.info_hash().as_string()));
+                        just_finished.push(name_of(&handle));
                     }
                 }
                 Err(err) => {
@@ -574,6 +657,7 @@ impl Torrents {
         let record = completed_record(handle, unix_now())?;
         let id = self.inner.db.run(move |c| repo::insert_completed(c, &record)).await?;
         let torrent_id = handle.id();
+        lock(&self.inner.meter).complete(torrent_id);
         if session.delete(TorrentIdOrHash::Id(torrent_id), false).await.is_err() {
             if let Err(err) = self.inner.db.run(move |c| repo::delete_completed(c, id)).await {
                 tracing::warn!(error = %err, "could not drop the record of a download still in the engine");
@@ -669,7 +753,7 @@ impl Torrents {
             let path = installer::check_target(&raw, &forbidden)?;
             Ok(InstallTarget {
                 exists: path.is_dir(),
-                free_bytes: installer::free_space(&path),
+                free_bytes: space::free_space(&path),
                 path: path.to_string_lossy().into_owned(),
             })
         })
@@ -821,6 +905,17 @@ impl Torrents {
     /// file); the result arrives as the run's last snapshot.
     pub fn install_cancel(&self, id: i64) -> AppResult<InstallProgress> {
         self.inner.installs.cancel(id)
+    }
+
+    /// What [`Self::install_clean_partial`] would delete: the folder, and all
+    /// that is in it now. Reads only.
+    pub async fn install_partial_info(&self, id: i64) -> AppResult<PartialInstall> {
+        let (_, target, _) = self.inner.installs.partial_target(id)?;
+        blocking(move || {
+            let (files, bytes) = installer::partial_size(&target);
+            Ok(PartialInstall { target: target.to_string_lossy().into_owned(), files, bytes })
+        })
+        .await
     }
 
     /// Removes the files an unfinished engine install of record `id` wrote,
@@ -1159,8 +1254,28 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
     tauri::async_runtime::spawn_blocking(f).await?
 }
 
-fn handles(session: &Session) -> Vec<Arc<ManagedTorrent>> {
+fn handles(session: &Arc<Session>) -> Vec<Arc<ManagedTorrent>> {
     session.with_torrents(|all| all.map(|(_, handle)| handle.clone()).collect())
+}
+
+fn name_of(handle: &ManagedTorrent) -> String {
+    handle.name().unwrap_or_else(|| handle.info_hash().as_string())
+}
+
+/// Lets a download run. One that stopped with an error starts over the same
+/// way — librqbit cannot pause it, only start it — by checking the files it
+/// has first, so it goes on from what is really on the disk.
+async fn start(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> AppResult<()> {
+    // The engine expects the metadata of a failed torrent and panics without it.
+    if handle.metadata.load().is_none() {
+        return Err(AppError::Remote("İndirmenin bilgileri henüz okunmadı".into()));
+    }
+    session.unpause(handle).await.map_err(fixed_error("İndirme sürdürülemedi"))
+}
+
+/// What "resume all" starts: what is paused and unfinished, and what failed.
+fn resumes_with_all(state: &TorrentStatsState, paused: bool, finished: bool) -> bool {
+    matches!(state, TorrentStatsState::Error) || (paused && !finished)
 }
 
 /// Whether the session file lists any download (`{"torrents":{…}}`).
@@ -1243,13 +1358,6 @@ fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Read
     Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash, file_indices, padding_indices })
 }
 
-fn rows(session: &Arc<Session>) -> Vec<TorrentRow> {
-    let api = Api::new(session.clone(), None);
-    let mut rows: Vec<TorrentRow> = handles(session).iter().map(|h| row_of(&api, h)).collect();
-    rows.sort_by_key(|r| r.id);
-    rows
-}
-
 /// The piece map of an unfinished torrent, folded into `pieces::BINS` bins,
 /// and its piece count.
 fn piece_map(api: &Api, handle: &ManagedTorrent) -> (Vec<u8>, u32) {
@@ -1280,7 +1388,7 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
         .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))?;
     Ok(CompletedRecord {
         info_hash: handle.info_hash().as_string(),
-        name: handle.name().unwrap_or_else(|| handle.info_hash().as_string()),
+        name: name_of(handle),
         total_bytes: files.iter().map(|f| f.bytes).sum(),
         output_folder: handle.output_folder().to_string_lossy().into_owned(),
         files,
@@ -1346,17 +1454,28 @@ fn row_of(api: &Api, handle: &ManagedTorrent) -> TorrentRow {
     let (pieces, piece_count) = if stats.finished { (Vec::new(), 0) } else { piece_map(api, handle) };
     TorrentRow {
         id: handle.id(),
-        name: handle.name().unwrap_or_else(|| handle.info_hash().as_string()),
+        name: name_of(handle),
         status,
         progress_bytes: shown_progress(stats.progress_bytes, stats.total_bytes, fetched, checked),
         total_bytes: stats.total_bytes,
+        progress_known: true,
         download_speed,
         upload_speed,
         uploaded_bytes: stats.uploaded_bytes,
         eta_secs: eta(status, stats.total_bytes.saturating_sub(stats.progress_bytes), download_speed),
         pieces,
         piece_count,
-        error: stats.error.map(|_| DOWNLOAD_FAILED.to_owned()),
+        error: stats.error.as_deref().map(failure_of),
+    }
+}
+
+/// Reads only whether the drive was full from the engine's error text: the
+/// Windows codes `ERROR_DISK_FULL` and `ERROR_HANDLE_DISK_FULL`.
+fn failure_of(text: &str) -> DownloadFailure {
+    if ["(os error 112)", "(os error 39)"].iter().any(|code| text.contains(code)) {
+        DownloadFailure::DiskFull
+    } else {
+        DownloadFailure::Other
     }
 }
 
@@ -1425,6 +1544,109 @@ mod tests {
         assert_eq!(status_of(&TorrentStatsState::Paused, true), TorrentStatus::Completed);
         assert_eq!(status_of(&TorrentStatsState::Initializing { paused: false }, true), TorrentStatus::Checking);
         assert_eq!(status_of(&TorrentStatsState::Error, true), TorrentStatus::Error);
+    }
+
+    #[test]
+    fn resume_all_takes_the_failed_ones_along() {
+        let live = TorrentStatsState::Live;
+        assert!(resumes_with_all(&TorrentStatsState::Paused, true, false));
+        assert!(resumes_with_all(&TorrentStatsState::Error, false, false), "a failed one is not `paused` in the engine");
+        assert!(resumes_with_all(&TorrentStatsState::Initializing { paused: true }, true, false), "paused while its files were checked");
+        assert!(!resumes_with_all(&TorrentStatsState::Paused, true, true), "complete");
+        assert!(!resumes_with_all(&live, false, false), "running already");
+    }
+
+    #[test]
+    fn a_full_drive_is_told_from_other_failures_without_passing_the_text_on() {
+        let full = "fatal error: error writing\n\nCaused by:\n    There is not enough space on the disk. (os error 112)";
+        assert_eq!(failure_of(full), DownloadFailure::DiskFull);
+        assert_eq!(failure_of("https://tracker.test/announce?passkey=abc (os error 5)"), DownloadFailure::Other);
+        assert_eq!(failure_of("1120 bytes (os error 1126)"), DownloadFailure::Other);
+    }
+
+    /// The whole way back from a failed download, with the real engine: a
+    /// second session on this computer (127.0.0.1, no DHT, no tracker)
+    /// uploads a file, the drive of the first one is "full" after a while.
+    /// librqbit refuses to pause the download then — the only button it used
+    /// to have — and starts it again, from what is on the disk.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_that_failed_on_a_full_drive_goes_on_after_a_retry() -> AppResult<()> {
+        use super::super::flaky_storage::FullDrive;
+        use librqbit::storage::StorageFactoryExt;
+        use librqbit::{CreateTorrentOptions, ListenerMode, ListenerOptions, create_torrent, spawn_utils::BlockingSpawner};
+
+        const PIECE: u32 = 64 * 1024;
+        let base = crate::core::test_support::scratch("torrent-retry")?;
+        let (seed_dir, get_dir) = (base.join("seed"), base.join("get"));
+        std::fs::create_dir_all(&seed_dir)?;
+        std::fs::create_dir_all(&get_dir)?;
+        let bytes: Vec<u8> = (0..PIECE * 40).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        std::fs::write(seed_dir.join("game.bin"), &bytes)?;
+        let failed = fixed_error::<anyhow::Error>("test");
+        let options = CreateTorrentOptions { piece_length: Some(PIECE), ..CreateTorrentOptions::default() };
+        let torrent = create_torrent(&seed_dir, options, &BlockingSpawner::new(2)).await.and_then(|t| t.as_bytes()).map_err(&failed)?;
+
+        let offline = || SessionOptions { disable_trackers: true, disable_local_service_discovery: true, ..SessionOptions::default() };
+        let offline = || SessionOptions { dht: None, persistence: None, ..offline() };
+        let listen = ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ..ListenerOptions::default() };
+        let seeder = Session::new_with_opts(seed_dir.clone(), SessionOptions { listen: Some(listen), ..offline() }).await.map_err(&failed)?;
+        let getter = Session::new_with_opts(get_dir.clone(), SessionOptions { listen: None, ..offline() }).await.map_err(&failed)?;
+        let add = |dir: &Path| AddTorrentOptions { output_folder: Some(dir.to_string_lossy().into_owned()), overwrite: true, ..AddTorrentOptions::default() };
+        seeder.add_torrent(AddTorrent::from_bytes(torrent.clone()), Some(add(&seed_dir))).await.map_err(&failed)?;
+        let port = seeder.listen_addr().map(|a| a.port()).ok_or_else(|| AppError::NotFound("port".into()))?;
+
+        // Room for a quarter of the file.
+        let drive = FullDrive::with_room(u64::from(PIECE) * 10);
+        let options = AddTorrentOptions {
+            initial_peers: Some(vec![([127, 0, 0, 1], port).into()]),
+            storage_factory: Some(drive.clone().boxed()),
+            ..add(&get_dir)
+        };
+        let added = getter.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await.map_err(&failed)?;
+        let AddTorrentResponse::Added(_, handle) = added else { return Err(AppError::Conflict("added".into())) };
+
+        let api = Api::new(getter.clone(), None);
+        let mut meter = Meter::default();
+        let mut look = || {
+            let mut rows = [row_of(&api, &handle)];
+            meter.fill(&mut rows);
+            let [row] = rows;
+            row
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let stopped = loop {
+            let row = look();
+            if row.status == TorrentStatus::Error {
+                break row;
+            }
+            assert!(std::time::Instant::now() < deadline, "never failed: {row:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(stopped.error, Some(DownloadFailure::DiskFull));
+        assert_eq!(handle.stats().progress_bytes, 0, "the engine itself forgot how far it was");
+        if stopped.progress_known {
+            assert_eq!(stopped.total_bytes, bytes.len() as u64);
+        }
+        assert!(getter.pause(&handle).await.is_err(), "pausing, as the old text said, is refused");
+
+        // The user makes room and presses "retry".
+        drive.make_room();
+        start(&getter, &handle).await?;
+        loop {
+            let row = look();
+            assert_ne!(row.status, TorrentStatus::Error, "{row:?}");
+            if handle.stats().finished {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "never finished: {row:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        getter.stop().await;
+        seeder.stop().await;
+        assert!(std::fs::read(get_dir.join("game.bin"))? == bytes, "every byte is there");
+        drop((api, handle, getter, seeder));
+        drop(std::fs::remove_dir_all(&base));
+        Ok(())
     }
 
     #[test]

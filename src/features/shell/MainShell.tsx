@@ -3,6 +3,7 @@ import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
+import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
@@ -21,6 +22,7 @@ import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { events } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { QuitHost } from "./QuitHost";
 import { Sidebar } from "./Sidebar";
 import { SleepHost } from "./SleepHost";
 import { TitleBar } from "./TitleBar";
@@ -57,6 +59,7 @@ export function MainShell() {
     ensureTorrents();
     ensureAutomation();
     ensureSleepCountdown();
+    ensureQuitQuestion();
     ensureCloudStatus(true);
     loadCloudGames();
     // The tray widget's "İndirmeler'i aç".
@@ -98,6 +101,7 @@ export function MainShell() {
       <PaletteHost />
       <ConfirmHost />
       <SleepHost />
+      <QuitHost />
       <Notices />
     </div>
   );
