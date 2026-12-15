@@ -5,9 +5,7 @@
  * - `pageCount` / `pageWindow`: the pager.
  * - `cardAction`: a magnet goes to the torrent dialog; without one, the card offers its links.
  * - `coversToAsk` / `withCover`: lazy covers for the cards on screen only.
- * - `initialMode`: the catalog leads once a JSON source exists.
  */
-import type { RepackMode } from "../../app/catalog.ts";
 import type { CatalogCover, CatalogItem, CatalogQuery, CatalogSort } from "../../lib/tauri.ts";
 
 /** Cards per page (6 × 4 on a wide window). */
@@ -84,9 +82,4 @@ export function coversToAsk(items: readonly CatalogItem[], asked: Set<string>): 
 export function withCover(items: CatalogItem[], cover: CatalogCover): CatalogItem[] {
   if (!items.some((i) => i.coverKey === cover.key)) return items;
   return items.map((i) => (i.coverKey === cover.key ? { ...i, coverPath: cover.imagePath, coverChecked: true } : i));
-}
-
-/** The catalog leads when it has a source, or when there is no RSS source either. */
-export function initialMode(catalogSources: number, rssSources: number): RepackMode {
-  return catalogSources > 0 || rssSources === 0 ? "catalog" : "rss";
 }

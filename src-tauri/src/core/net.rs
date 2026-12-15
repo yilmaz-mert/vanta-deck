@@ -9,8 +9,6 @@
 //!   ([`fetch_within`]: the same with a longer total time for big documents).
 //! - [`parse_https_url`] — the address check, usable before any request
 //!   (rejects IP literals that are not public).
-//! - [`host_client`] — the same, but a redirect may only stay on one host
-//!   (a search address tied to its source's site).
 //! - [`NetError`] — failures with a stable code the frontend words itself
 //!   (TR/EN); a Cloudflare challenge page is told apart from a plain `403`
 //!   ([`is_cloudflare_challenge`]) so a caller can fall back to a browser.
@@ -238,32 +236,6 @@ pub fn client(user_agent: &str) -> AppResult<reqwest::Client> {
             Err(err) => attempt.error(err.to_string()),
         }
     });
-    build_client(user_agent, redirects)
-}
-
-/// Like [`client`], but a redirect may only stay on `host`: a search address
-/// the user tied to one site cannot hand the request to another.
-pub fn host_client(user_agent: &str, host: &str) -> AppResult<reqwest::Client> {
-    let host = host.to_ascii_lowercase();
-    let redirects = Policy::custom(move |attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS {
-            return attempt.error("too many redirects");
-        }
-        if same_host_redirect(attempt.url(), &host) {
-            attempt.follow()
-        } else {
-            attempt.error("redirect leaves the configured host")
-        }
-    });
-    build_client(user_agent, redirects)
-}
-
-/// A redirect target that is public `https` and on exactly `host`.
-fn same_host_redirect(url: &Url, host: &str) -> bool {
-    check_url(url).is_ok() && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host))
-}
-
-fn build_client(user_agent: &str, redirects: Policy) -> AppResult<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(user_agent)
         .https_only(true)
@@ -293,18 +265,7 @@ pub struct Validators {
 
 /// GET `url`; the body is read in chunks and refused past `max_bytes`.
 pub async fn fetch(client: &reqwest::Client, url: &str, max_bytes: usize, validators: &Validators) -> AppResult<Fetched> {
-    fetch_accepting(client, url, max_bytes, validators, None).await
-}
-
-/// [`fetch`] that also says what it wants back (`Accept`), as a browser would.
-pub async fn fetch_accepting(
-    client: &reqwest::Client,
-    url: &str,
-    max_bytes: usize,
-    validators: &Validators,
-    accept: Option<&str>,
-) -> AppResult<Fetched> {
-    get(client, url, max_bytes, validators, accept, None).await
+    get(client, url, max_bytes, validators, None).await
 }
 
 /// [`fetch`] for a large document (a game catalog of many MB): the whole
@@ -316,7 +277,7 @@ pub async fn fetch_within(
     validators: &Validators,
     timeout: Duration,
 ) -> AppResult<Fetched> {
-    get(client, url, max_bytes, validators, None, Some(timeout)).await
+    get(client, url, max_bytes, validators, Some(timeout)).await
 }
 
 async fn get(
@@ -324,16 +285,12 @@ async fn get(
     url: &str,
     max_bytes: usize,
     validators: &Validators,
-    accept: Option<&str>,
     timeout: Option<Duration>,
 ) -> AppResult<Fetched> {
     let url = parse_https_url(url)?;
     let mut request = client.get(url);
     if let Some(timeout) = timeout {
         request = request.timeout(timeout);
-    }
-    if let Some(accept) = accept {
-        request = request.header(header::ACCEPT, accept);
     }
     if let Some(etag) = &validators.etag {
         request = request.header(header::IF_NONE_MATCH, etag);

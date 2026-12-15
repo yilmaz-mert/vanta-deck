@@ -2,13 +2,13 @@ import type { Messages } from "../tr/index.ts";
 
 export const settings: Messages["settings"] = {
   title: "Settings",
-  description: "Interface preferences, library sources, cloud backup, news sources, downloads, shortcuts and app data.",
+  description: "Interface preferences, library sources, cloud backup, catalog sources, downloads, shortcuts and app data.",
   categories: "Settings categories",
   tabs: {
     appearance: "Appearance",
     library: "Library",
     cloud: "Cloud Save",
-    feeds: "Repack Games",
+    catalog: "Repack Games",
     downloads: "Downloads",
     system: "Shortcuts & System",
   },
@@ -33,7 +33,7 @@ export const settings: Messages["settings"] = {
     scaleHint: "Enlarges or tightens the main window; the mini widget stays fixed.",
     scales: { compact: "Compact", default: "Default", comfortable: "Comfortable" },
     cardDensity: "Card density",
-    cardDensityHint: "Sets the card spacing in the Library and News feeds.",
+    cardDensityHint: "Sets the card spacing in the Library.",
     saveFailed: "Could not save the appearance",
   },
   interface: {

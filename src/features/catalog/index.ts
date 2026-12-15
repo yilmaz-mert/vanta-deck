@@ -1,8 +1,8 @@
 /**
- * The game catalog's public entry for other features: the Repack Oyunlar
- * page shows `CatalogView` next to the RSS view, Settings shows
- * `CatalogSourcesPanel`, and `initialMode` picks the page's first view.
+ * The game catalog's public entry for other features: Settings shows
+ * `CatalogSourcesPanel`, Overview lists the newest entries with
+ * `useCatalogCovers`. The page itself (`CatalogPage`) is loaded lazily by
+ * the shell.
  */
-export { CatalogView } from "./CatalogView";
 export { CatalogSourcesPanel } from "./CatalogSettings";
-export { initialMode } from "./catalog-view";
+export { useCatalogCovers } from "./useCatalogCovers";

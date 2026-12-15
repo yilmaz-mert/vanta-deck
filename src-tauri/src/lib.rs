@@ -12,11 +12,10 @@ use tracing_subscriber::EnvFilter;
 
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
-use crate::core::{app_info, appearance, secrets, shell, tray};
+use crate::core::{app_info, appearance, retired, secrets, shell, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
-use crate::modules::feeds::{self, commands as feeds_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::maintenance::{self, commands as maint_cmd};
 use crate::modules::storage::{self, commands as storage_cmd};
@@ -42,8 +41,8 @@ pub fn run() {
                 let data_dir = app.path().app_data_dir()?;
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
+                retired::spawn_cleanup(&data_dir);
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
-                feeds::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
@@ -122,18 +121,6 @@ pub fn run() {
             cloud_cmd::cloud_set_game_ignored,
             cloud_cmd::cloud_scan_disk,
             cloud_cmd::cloud_archives,
-            feeds_cmd::list_feeds,
-            feeds_cmd::add_feed,
-            feeds_cmd::set_feed_search_template,
-            feeds_cmd::search_remote_feeds,
-            feeds_cmd::fetch_feed_page,
-            feeds_cmd::remove_feed,
-            feeds_cmd::list_feed_items,
-            feeds_cmd::refresh_feeds,
-            feeds_cmd::get_feed_settings,
-            feeds_cmd::set_feed_settings,
-            feeds_cmd::open_feed_item,
-            feeds_cmd::download_feed_item,
             catalog_cmd::catalog_list_sources,
             catalog_cmd::catalog_add_source,
             catalog_cmd::catalog_remove_source,
@@ -199,7 +186,6 @@ pub fn run() {
                 storage::shutdown(app);
                 // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
                 tauri::async_runtime::block_on(torrent::shutdown(app));
-                feeds::shutdown(app);
             }
         }),
         Err(err) => {

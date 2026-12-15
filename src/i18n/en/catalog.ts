@@ -1,8 +1,6 @@
 import type { Messages } from "../tr/index.ts";
 
 export const catalog: Messages["catalog"] = {
-  modes: { catalog: "Catalog (JSON)", rss: "RSS Feed (Legacy)" },
-  modeLabel: "Repack Games view",
   page: {
     noSources: "No catalog sources yet",
     noSourcesBody: "Add the address of a Hydra-style JSON catalog and its games become instantly searchable here. The app ships no sources.",

@@ -13,6 +13,7 @@ pub mod magnet;
 pub mod markup;
 pub mod net;
 pub mod power;
+pub mod retired;
 pub mod secrets;
 pub mod shell;
 #[cfg(test)]

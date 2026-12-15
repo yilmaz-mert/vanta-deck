@@ -2,8 +2,8 @@ import { motion, type Variants } from "framer-motion";
 import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, Play, Activity } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
+import { useCatalog } from "@/app/catalog";
 import { backupAll, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
-import { useFeeds } from "@/app/feeds";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { formatEta, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -17,6 +17,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { StatusDot } from "@/components/ui/status-dot";
+import { useCatalogCovers } from "@/features/catalog";
 import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
 import {
   cleanableBytes,
@@ -26,7 +27,7 @@ import {
   MaintenanceSummaryCard,
   useSystem,
 } from "@/features/maintenance-hub";
-import { assetUrl, type CloudGame, type FeedItem, type Game, ipc } from "@/lib/tauri";
+import { assetUrl, type CatalogItem, type CloudGame, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { formatCount, getT, useT } from "@/i18n";
 
@@ -412,31 +413,46 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
 
 const REPACKS_SHOWN = 4;
 
-/** The newest downloadable releases of the local feed (nothing is fetched from the network here). */
+/** The newest entries of the JSON catalogs: a local query, plus the covers of just these. */
 function RepackLatestCard() {
-  const p = useT().overview.repacks;
-  const feeds = useFeeds((s) => s.feeds);
-  const revision = useFeeds((s) => s.revision);
+  const t = useT();
+  const p = t.overview.repacks;
+  const sources = useCatalog((s) => s.sources);
+  const revision = useCatalog((s) => s.revision);
   const navigate = useUiStore((s) => s.navigate);
   const openSettings = useUiStore((s) => s.openSettings);
-  const [page, setPage] = useState<{ items: FeedItem[]; total: number } | null>(null);
+  const [items, setItems] = useState<CatalogItem[]>([]);
+  // `null` until the first answer.
+  const [total, setTotal] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    ipc.feeds
-      .items({ feedId: null, query: "", downloadableOnly: true, showHidden: false, offset: 0, limit: REPACKS_SHOWN })
-      .then((p) => {
-        if (!cancelled) setPage({ items: p.items, total: p.total });
+    ipc.catalog
+      .query({ query: "", sourceId: null, onlyMagnet: false, sort: "newest", page: 1, limit: REPACKS_SHOWN })
+      .then((page) => {
+        if (cancelled) return;
+        setItems(page.items);
+        setTotal(page.total);
       })
       .catch(() => {
-        if (!cancelled) setPage((current) => current ?? { items: [], total: 0 });
+        if (!cancelled) setTotal((current) => current ?? 0);
       });
     return () => {
       cancelled = true;
     };
   }, [revision]);
 
-  const noSources = feeds !== null && feeds.length === 0;
+  useCatalogCovers(items, setItems, revision);
+
+  // What to do in Settings before anything can be listed.
+  const setup =
+    sources === null
+      ? null
+      : sources.length === 0
+        ? { text: p.noSources, action: p.addSource }
+        : sources.some((s) => s.enabled)
+          ? null
+          : { text: t.catalog.page.allOffBody, action: t.catalog.page.openSettings };
 
   return (
     <Panel className="flex-1">
@@ -444,48 +460,47 @@ function RepackLatestCard() {
         icon={Newspaper}
         title={p.title}
         aside={
-          <Button variant="ghost" size="sm" onClick={() => navigate("feeds")}>
+          <Button variant="ghost" size="sm" onClick={() => navigate("catalog")}>
             {p.seeAll}
             <ArrowRight />
           </Button>
         }
       />
-      {noSources ? (
+      {setup !== null ? (
         <div className="flex flex-1 flex-col items-start gap-3 px-5 pt-2 pb-5">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">{p.noSources}</p>
-          <Button size="sm" onClick={() => openSettings("feeds")}>
-            {p.addSource}
+          <p className="text-[13px] leading-relaxed text-muted-foreground">{setup.text}</p>
+          <Button size="sm" onClick={() => openSettings("catalog")}>
+            {setup.action}
           </Button>
         </div>
-      ) : page === null ? (
+      ) : total === null ? (
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{p.reading}</p>
-      ) : page.items.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{p.empty}</p>
       ) : (
         <div className="flex flex-1 flex-col px-3 pb-3">
           <ul className="flex flex-col">
-            {page.items.map((item) => (
-              <RepackRow key={item.id} item={item} onOpen={() => navigate("feeds")} />
+            {items.map((item) => (
+              <RepackRow key={item.id} item={item} onOpen={() => navigate("catalog")} />
             ))}
           </ul>
-          <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(page.total))}</p>
+          <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(total))}</p>
         </div>
       )}
     </Panel>
   );
 }
 
-/** `Boyut · Tür` from the item's own meta; without a genre the publish time, without both the source name. */
-function repackDetails(item: FeedItem): string {
-  const meta = (key: string) => item.meta.find((m) => m.key === key)?.value.trim() || null;
-  const size = item.downloadBytes !== null ? formatBytes(item.downloadBytes) : meta("Boyut");
-  const kind = meta("Tür") ?? (item.publishedAt !== null ? formatAgo(item.publishedAt) : null);
-  return [size, kind].filter((x) => x !== null).join(" · ") || item.feedTitle;
+/** Size and upload time; without both, the source's name. */
+function repackDetails(item: CatalogItem): string {
+  const size = item.fileSize ?? (item.fileSizeBytes !== null ? formatBytes(item.fileSizeBytes) : null);
+  const age = item.uploadTs !== null ? formatAgo(item.uploadTs) : null;
+  return [size, age].filter((x) => x !== null).join(" · ") || item.sourceName;
 }
 
-/** One release: 2:3 poster, the whole title, size and kind, and an open button. */
-function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
-  const src = assetUrl(item.imagePath);
+/** One entry: 2:3 poster, the game's name, size and age, and an open button. */
+function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) {
+  const src = assetUrl(item.coverPath);
   const details = repackDetails(item);
   const p = useT().overview.repacks;
   return (
@@ -500,14 +515,14 @@ function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
         </span>
         <span className="min-w-0">
           <span className="line-clamp-2 text-[13px] leading-snug font-medium text-foreground" title={item.title}>
-            {item.title}
+            {item.cleanTitle}
           </span>
           <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">
             {details}
           </span>
         </span>
       </button>
-      <Button size="icon" variant="ghost" aria-label={p.openIn(item.title)} title={p.open} onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
+      <Button size="icon" variant="ghost" aria-label={p.openIn(item.cleanTitle)} title={p.open} onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
         <ArrowRight aria-hidden />
       </Button>
     </li>

@@ -12,7 +12,7 @@ registerCommandProvider("catalog", () => {
     {
       id: "catalog:refresh",
       title: t.catalog.commands.refresh,
-      group: t.shell.pages.feeds,
+      group: t.shell.pages.catalog,
       icon: RefreshCw,
       keywords: t.catalog.commands.keywords,
       perform: () => refreshCatalog(),

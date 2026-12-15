@@ -5,17 +5,26 @@
 //! looked up once and the answer is shared by every entry with that name
 //! (`catalog_covers`); "no cover" is asked again after a week.
 //!
-//! A lookup (at most 3 at once, store searches spaced out): the Steam store
-//! search picks an app id by name (`core::title::match_score`), then the
-//! 2:3 library poster is downloaded (the header picture when the app has
-//! none), decoded, shrunk to ≤ 480 px wide and stored as JPEG under
-//! `$APPDATA/catalog-images/`. Both addresses are fixed Steam hosts fetched
-//! through `core::net`; nothing remote reaches the webview, which gets the
-//! local path in `vanta://catalog-covers-updated`.
+//! A lookup (at most 3 at once, Steam requests spaced out):
+//! 1. The store search picks an app id by name (`core::title::match_score`).
+//!    When no result fits — Steam answers an unknown edition with unrelated
+//!    best-sellers — it is asked once more for the shorter
+//!    `title_clean::fallback_cover_query`.
+//! 2. The 2:3 library poster is downloaded from its classic address. Newer
+//!    apps keep their pictures under a hashed path instead, which
+//!    `IStoreBrowseService` names. An app without a poster gets its header.
+//! 3. It is decoded, shrunk to ≤ 480 px wide and stored as JPEG under
+//!    `$APPDATA/catalog-images/`.
 //!
-//! Pure parts (search answer, choosing, shrinking) are tested here.
+//! Only an answer is remembered: a timeout, a refusal (`429`, `5xx`…) or an
+//! unreadable reply leaves no `not_found` behind ([`record`]).
+//!
+//! Every address is on a fixed Steam host, fetched through `core::net`;
+//! nothing remote reaches the webview, which gets the local path in
+//! `vanta://catalog-covers-updated`.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,6 +38,7 @@ use tokio::sync::Semaphore;
 
 use super::model::CoverResolved;
 use super::repo;
+use super::title_clean::fallback_cover_query;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -40,12 +50,17 @@ pub const COVERS_UPDATED_EVENT: &str = "vanta://catalog-covers-updated";
 
 const STORE_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
 const CDN: &str = "https://cdn.akamai.steamstatic.com/steam/apps";
-/// Tried in order: the 2:3 library poster (large, then normal), then the header.
-const PICTURES: [&str; 3] = ["library_600x900_2x.jpg", "library_600x900.jpg", "header.jpg"];
+/// The 2:3 library poster at its classic address: large, then normal.
+const POSTERS: [&str; 2] = ["library_600x900_2x.jpg", "library_600x900.jpg"];
+/// The wide store picture: better than nothing.
+const HEADER: &str = "header.jpg";
+/// Names an app's pictures (keyless); the hashed paths are relative to [`ASSETS`].
+const STORE_ITEMS: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
+const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
 const LOOKUPS_AT_ONCE: usize = 3;
-/// Least time between two store searches.
-const SEARCH_SPACING: Duration = Duration::from_millis(350);
-const MAX_SEARCH_BYTES: usize = 512 * 1024;
+/// Least time between two Steam API requests.
+const REQUEST_SPACING: Duration = Duration::from_millis(350);
+const MAX_ANSWER_BYTES: usize = 512 * 1024;
 const MAX_PICTURE_BYTES: usize = 4 * 1024 * 1024;
 /// Stored width (the card shows ~200 px; 2× for high-DPI screens).
 pub const MAX_WIDTH: u32 = 480;
@@ -66,12 +81,12 @@ struct Inner {
     http: reqwest::Client,
     dir: PathBuf,
     permits: Semaphore,
-    last_search: tokio::sync::Mutex<Option<Instant>>,
+    last_request: tokio::sync::Mutex<Option<Instant>>,
     /// Keys being looked up now: a second request for one waits for the first's event.
     in_flight: Mutex<HashSet<String>>,
 }
 
-/// How one lookup ended.
+/// How one lookup ended, once Steam answered.
 enum Outcome {
     Found { app_id: u32, path: String },
     /// Steam has no app by that name, or none with a picture.
@@ -87,7 +102,7 @@ impl Covers {
                 http,
                 dir,
                 permits: Semaphore::new(LOOKUPS_AT_ONCE),
-                last_search: tokio::sync::Mutex::new(None),
+                last_request: tokio::sync::Mutex::new(None),
                 in_flight: Mutex::new(HashSet::new()),
             }),
         }
@@ -132,37 +147,34 @@ impl Covers {
         self.inner.in_flight.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// One title, start to end. A network failure is not remembered (the
-    /// next page view asks again); an answer — found or not — is.
+    /// One title, start to end.
     async fn look_up(&self, key: &str, title: &str) -> CoverResolved {
         let Ok(_slot) = self.inner.permits.acquire().await else {
             return CoverResolved { key: key.to_owned(), image_path: None };
         };
-        let outcome = match self.find(key, title).await {
-            Ok(outcome) => outcome,
-            Err(err) => {
-                tracing::debug!(error = %err, "catalog cover lookup failed");
-                return CoverResolved { key: key.to_owned(), image_path: None };
-            }
-        };
-        let (app_id, path) = match outcome {
-            Outcome::Found { app_id, path } => (Some(app_id), Some(path)),
-            Outcome::NotFound { app_id } => (app_id, None),
-        };
-        let (stored_key, stored_path) = (key.to_owned(), path.clone());
-        if let Err(err) = self.inner.db.run(move |c| repo::set_cover(c, &stored_key, app_id, stored_path.as_deref(), unix_now())).await {
-            tracing::warn!(error = %err, "could not record a catalog cover");
-        }
-        CoverResolved { key: key.to_owned(), image_path: path }
+        let found = self.find(key, title).await;
+        CoverResolved { key: key.to_owned(), image_path: record(&self.inner.db, key, found).await }
     }
 
     async fn find(&self, key: &str, title: &str) -> AppResult<Outcome> {
-        let results = self.search(title).await?;
-        let Some(app_id) = pick_app(title, &results) else {
+        let Some(app_id) = find_app(title, |term| self.search(term)).await? else {
             return Ok(Outcome::NotFound { app_id: None });
         };
-        for picture in PICTURES {
-            let url = format!("{CDN}/{app_id}/{picture}");
+        let mut path = self.store_first(key, POSTERS.map(|file| format!("{CDN}/{app_id}/{file}")).into()).await?;
+        if path.is_none() {
+            let mut others = self.hashed_pictures(app_id).await?;
+            others.push(format!("{CDN}/{app_id}/{HEADER}"));
+            path = self.store_first(key, others).await?;
+        }
+        Ok(match path {
+            Some(path) => Outcome::Found { app_id, path },
+            None => Outcome::NotFound { app_id: Some(app_id) },
+        })
+    }
+
+    /// Stores the first of `urls` that exists and is a picture; its local path.
+    async fn store_first(&self, key: &str, urls: Vec<String>) -> AppResult<Option<String>> {
+        for url in urls {
             let bytes = match net::fetch(&self.inner.http, &url, MAX_PICTURE_BYTES, &Validators::default()).await {
                 Ok(fetched) => fetched.body.unwrap_or_default(),
                 Err(AppError::Net(NetError::Status(404))) => continue,
@@ -173,29 +185,78 @@ impl Covers {
             };
             let path = self.inner.dir.join(format!("{}.jpg", file_stem(key)));
             write_atomically(&path, &jpeg).await?;
-            return Ok(Outcome::Found { app_id, path: path.to_string_lossy().into_owned() });
+            return Ok(Some(path.to_string_lossy().into_owned()));
         }
-        Ok(Outcome::NotFound { app_id: Some(app_id) })
+        Ok(None)
     }
 
-    async fn search(&self, term: &str) -> AppResult<Vec<(u32, String)>> {
+    async fn search(&self, term: String) -> AppResult<Vec<(u32, String)>> {
+        parse_search(&self.ask(STORE_SEARCH, &[("term", &term), ("l", "english"), ("cc", "US")]).await?)
+    }
+
+    /// Addresses of the app's pictures that live under a hashed path.
+    async fn hashed_pictures(&self, app_id: u32) -> AppResult<Vec<String>> {
+        let input = serde_json::json!({
+            "ids": [{ "appid": app_id }],
+            "context": { "language": "english", "country_code": "US" },
+            "data_request": { "include_assets": true },
+        });
+        let body = self.ask(STORE_ITEMS, &[("input_json", &input.to_string())]).await?;
+        Ok(parse_assets(&body)?.into_iter().map(|file| format!("{ASSETS}/{app_id}/{file}")).collect())
+    }
+
+    /// The body of one spaced-out Steam API request.
+    async fn ask(&self, address: &str, params: &[(&str, &str)]) -> AppResult<Vec<u8>> {
         {
-            let mut last = self.inner.last_search.lock().await;
-            if let Some(wait) = last.map(|at| SEARCH_SPACING.saturating_sub(at.elapsed())).filter(|w| !w.is_zero()) {
+            let mut last = self.inner.last_request.lock().await;
+            if let Some(wait) = last.map(|at| REQUEST_SPACING.saturating_sub(at.elapsed())).filter(|w| !w.is_zero()) {
                 tokio::time::sleep(wait).await;
             }
             *last = Some(Instant::now());
         }
-        let url = reqwest::Url::parse_with_params(STORE_SEARCH, [("term", term), ("l", "english"), ("cc", "US")])
-            .map_err(|_| AppError::InvalidInput("Geçersiz arama".into()))?;
-        let fetched = net::fetch(&self.inner.http, url.as_str(), MAX_SEARCH_BYTES, &Validators::default()).await?;
-        Ok(parse_search(&fetched.body.unwrap_or_default()))
+        let url = reqwest::Url::parse_with_params(address, params).map_err(|_| AppError::InvalidInput("Geçersiz arama".into()))?;
+        let fetched = net::fetch(&self.inner.http, url.as_str(), MAX_ANSWER_BYTES, &Validators::default()).await?;
+        Ok(fetched.body.unwrap_or_default())
     }
+}
+
+/// Remembers how a lookup ended and gives the cover's local path. A failure
+/// is no answer: nothing is stored, so the next page view asks again.
+async fn record(db: &Db, key: &str, found: AppResult<Outcome>) -> Option<String> {
+    let (app_id, path) = match found {
+        Ok(Outcome::Found { app_id, path }) => (Some(app_id), Some(path)),
+        Ok(Outcome::NotFound { app_id }) => (app_id, None),
+        Err(err) => {
+            tracing::debug!(error = %err, "catalog cover lookup failed; not remembered");
+            return None;
+        }
+    };
+    let (stored_key, stored_path) = (key.to_owned(), path.clone());
+    if let Err(err) = db.run(move |c| repo::set_cover(c, &stored_key, app_id, stored_path.as_deref(), unix_now())).await {
+        tracing::warn!(error = %err, "could not record a catalog cover");
+    }
+    path
+}
+
+/// The app named `title`: from its own search, else from one more search for
+/// the shorter name. Both lists are compared with the full title, so a short
+/// name (`Castlevania`) cannot bring in another game of the series.
+async fn find_app<F, Fut>(title: &str, search: F) -> AppResult<Option<u32>>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = AppResult<Vec<(u32, String)>>>,
+{
+    if let Some(id) = pick_app(title, &search(title.to_owned()).await?) {
+        return Ok(Some(id));
+    }
+    let Some(shorter) = fallback_cover_query(title) else {
+        return Ok(None);
+    };
+    Ok(pick_app(title, &search(shorter).await?))
 }
 
 #[derive(Deserialize)]
 struct SearchAnswer {
-    #[serde(default)]
     items: Vec<SearchItem>,
 }
 
@@ -209,12 +270,58 @@ struct SearchItem {
     id: Option<u32>,
 }
 
-/// `(app id, name)` of the games in a store search answer.
-pub fn parse_search(body: &[u8]) -> Vec<(u32, String)> {
-    let Ok(answer) = serde_json::from_slice::<SearchAnswer>(body) else {
-        return Vec::new();
-    };
-    answer.items.into_iter().filter(|i| i.kind == "app").filter_map(|i| Some((i.id?, i.name))).collect()
+/// `(app id, name)` of the games in a store search answer. Anything but such
+/// an answer (a busy page, `null`) is an error, not "no results".
+pub fn parse_search(body: &[u8]) -> AppResult<Vec<(u32, String)>> {
+    let answer: SearchAnswer = serde_json::from_slice(body).map_err(|_| unreadable())?;
+    Ok(answer.items.into_iter().filter(|i| i.kind == "app").filter_map(|i| Some((i.id?, i.name))).collect())
+}
+
+fn unreadable() -> AppError {
+    AppError::Remote("Steam yanıtı okunamadı".into())
+}
+
+#[derive(Deserialize)]
+struct ItemsAnswer {
+    response: ItemsResponse,
+}
+
+#[derive(Deserialize)]
+struct ItemsResponse {
+    #[serde(default)]
+    store_items: Vec<StoreItem>,
+}
+
+#[derive(Deserialize)]
+struct StoreItem {
+    #[serde(default)]
+    assets: Option<Assets>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Assets {
+    library_capsule_2x: Option<String>,
+    library_capsule: Option<String>,
+    header: Option<String>,
+}
+
+/// The app's picture files (`<hash>/library_capsule.jpg`), best first.
+pub fn parse_assets(body: &[u8]) -> AppResult<Vec<String>> {
+    let answer: ItemsAnswer = serde_json::from_slice(body).map_err(|_| unreadable())?;
+    let assets = answer.response.store_items.into_iter().next().and_then(|item| item.assets).unwrap_or_default();
+    let files = [assets.library_capsule_2x, assets.library_capsule, assets.header];
+    Ok(files.into_iter().flatten().filter(|file| is_asset_file(file)).collect())
+}
+
+/// `<hex hash>/<name>.jpg`, or just the name: nothing that could lead the
+/// address out of the app's folder.
+fn is_asset_file(file: &str) -> bool {
+    let (hash, name) = file.split_once('/').unwrap_or(("0", file));
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    !hash.is_empty()
+        && hash.chars().all(|c| c.is_ascii_hexdigit())
+        && name.strip_suffix(".jpg").is_some_and(|stem| !stem.is_empty() && stem.chars().all(plain))
 }
 
 /// The best-named result, or `None` when none shares every word of `title`
@@ -265,16 +372,111 @@ async fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> AppResult<()>
 mod tests {
     use super::*;
 
+    const MIDNIGHT: &str = "Castlevania: Belmont's Curse – Midnight Edition";
+
+    type Results = Vec<(u32, String)>;
+
+    /// What Steam really answers an edition it does not know: best-sellers.
+    fn unrelated() -> Results {
+        vec![(730, "Counter-Strike 2".into()), (230_410, "Warframe".into())]
+    }
+
+    /// Runs `find_app` over `answer`, with the terms it asked for.
+    async fn ask(title: &str, answer: impl Fn(&str) -> AppResult<Results>) -> (AppResult<Option<u32>>, Vec<String>) {
+        let asked = Mutex::new(Vec::new());
+        let found = find_app(title, |term| {
+            let reply = answer(&term);
+            asked.lock().unwrap_or_else(PoisonError::into_inner).push(term);
+            async move { reply }
+        })
+        .await;
+        (found, asked.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    #[tokio::test]
+    async fn an_unknown_edition_is_searched_again_by_its_base_name() -> AppResult<()> {
+        let belmont = || vec![(5_000_760, "Castlevania: Belmont's Curse Demo".to_owned()), (4_231_820, "Castlevania: Belmont's Curse".to_owned())];
+        let (found, asked) = ask(MIDNIGHT, |term| Ok(if term.contains("Midnight") { unrelated() } else { belmont() })).await;
+        assert_eq!(found?, Some(4_231_820));
+        assert_eq!(asked, [MIDNIGHT, "Castlevania: Belmont's Curse"]);
+
+        let (found, asked) = ask("Castlevania: Belmont's Curse", |_| Ok(belmont())).await;
+        assert_eq!((found?, asked.len()), (Some(4_231_820), 1), "no second search when the first one fits");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_shorter_name_does_not_bring_in_another_game_of_the_series() -> AppResult<()> {
+        let series = || vec![(2_369_900, "Castlevania Dominus Collection".to_owned()), (4_231_820, "Castlevania: Belmont's Curse".to_owned())];
+        let (found, asked) = ask("Castlevania: Harmony of Despair", |_| Ok(series())).await;
+        assert_eq!((found?, asked.len()), (None, 2));
+        let (found, asked) = ask("Some Unknown Game", |_| Ok(unrelated())).await;
+        assert_eq!((found?, asked.len()), (None, 1), "nothing to shorten, no second search");
+        Ok(())
+    }
+
+    /// `Some(status)` of the stored row, `None` when there is none.
+    fn stored(db: &Db, key: &'static str) -> AppResult<Option<String>> {
+        use rusqlite::OptionalExtension;
+        db.run_blocking(|c| Ok(c.query_row("SELECT status FROM catalog_covers WHERE normalized_title = ?1", [key], |r| r.get(0)).optional()?))
+    }
+
+    #[tokio::test]
+    async fn a_temporary_failure_is_never_remembered_as_not_found() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        let outcome = |found: AppResult<Option<u32>>| found.map(|app_id| Outcome::NotFound { app_id });
+        for failure in [NetError::Timeout, NetError::Connect, NetError::Other, NetError::Status(429), NetError::Status(503), NetError::CloudflareChallenge] {
+            let (found, asked) = ask(MIDNIGHT, |_| Err(failure.into())).await;
+            assert_eq!(asked.len(), 1, "a failed search is not repeated with another name");
+            assert_eq!(record(&db, "k", outcome(found)).await, None);
+            assert_eq!(stored(&db, "k")?, None, "{failure:?} on the first search");
+
+            let (found, _) = ask(MIDNIGHT, |term| if term.contains("Midnight") { Ok(Vec::new()) } else { Err(failure.into()) }).await;
+            assert_eq!(record(&db, "k", outcome(found)).await, None);
+            assert_eq!(stored(&db, "k")?, None, "{failure:?} on the second search");
+        }
+        let (found, _) = ask(MIDNIGHT, |_| parse_search(b"<html>busy</html>")).await;
+        record(&db, "k", outcome(found)).await;
+        assert_eq!(stored(&db, "k")?, None, "a 200 that is no search answer");
+
+        let (found, _) = ask(MIDNIGHT, |_| parse_search(br#"{"total":0,"items":[]}"#)).await;
+        assert_eq!(record(&db, "k", outcome(found)).await, None);
+        assert_eq!(stored(&db, "k")?.as_deref(), Some("not_found"), "Steam answered: no such game");
+        let path = record(&db, "k", Ok(Outcome::Found { app_id: 1, path: "C:\\c.jpg".into() })).await;
+        assert_eq!((path.as_deref(), stored(&db, "k")?.as_deref()), (Some("C:\\c.jpg"), Some("found")));
+        Ok(())
+    }
+
     #[test]
-    fn store_answers_list_only_games() {
+    fn newer_apps_name_their_pictures_and_only_safe_paths_pass() -> AppResult<()> {
+        let body = br#"{"response":{"store_items":[{"appid":4231820,"assets":{
+            "asset_url_format":"steam/apps/4231820/${FILENAME}?t=1","header":"6b65ae/header.jpg",
+            "library_capsule":"a29647/library_capsule.jpg","library_capsule_2x":"a29647/library_capsule_2x.jpg"}}]}}"#;
+        assert_eq!(parse_assets(body)?, ["a29647/library_capsule_2x.jpg", "a29647/library_capsule.jpg", "6b65ae/header.jpg"]);
+        let odd = br#"{"response":{"store_items":[{"assets":{"library_capsule_2x":"../../x.jpg","library_capsule":"a/b/c.jpg","header":"header.jpg"}}]}}"#;
+        assert_eq!(parse_assets(odd)?, ["header.jpg"]);
+        for bad in ["//evil.test/a.jpg", "ab/..jpg", "ab/a.jpg?x=.jpg", "ab/a.png", "/a.jpg", "zz/a.jpg", ".jpg", "ab\\a.jpg"] {
+            assert!(!is_asset_file(bad), "{bad}");
+        }
+        assert!(parse_assets(br#"{"response":{"store_items":[{"appid":1}]}}"#)?.is_empty(), "an app without pictures");
+        assert!(parse_assets(br#"{"response":{}}"#)?.is_empty());
+        assert!(parse_assets(b"<html>busy</html>").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn store_answers_list_only_games() -> AppResult<()> {
         let body = br#"{"total":3,"items":[
             {"type":"app","name":"Hades II","id":1145350,"tiny_image":"x"},
             {"type":"sub","name":"Hades Bundle","id":9},
             {"type":"app","name":"Hades","id":1145360}
         ]}"#;
-        assert_eq!(parse_search(body), [(1_145_350, "Hades II".to_owned()), (1_145_360, "Hades".to_owned())]);
-        assert!(parse_search(b"<html>busy</html>").is_empty());
-        assert!(parse_search(br#"{"total":0}"#).is_empty());
+        assert_eq!(parse_search(body)?, [(1_145_350, "Hades II".to_owned()), (1_145_360, "Hades".to_owned())]);
+        assert!(parse_search(br#"{"total":0,"items":[]}"#)?.is_empty());
+        for no_answer in [&b"<html>busy</html>"[..], b"null", b"", br#"{"success":false}"#] {
+            assert!(parse_search(no_answer).is_err());
+        }
+        Ok(())
     }
 
     #[test]

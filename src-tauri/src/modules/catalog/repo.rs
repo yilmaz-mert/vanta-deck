@@ -2,7 +2,7 @@
 //! the connection; `service` runs them on the blocking pool.
 //!
 //! Reads `games` (title, install folder, added time) read-only for the
-//! library match — the same documented exception as `feeds`/`cloud_save`.
+//! library match — the same documented exception as `cloud_save`/`storage`.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 

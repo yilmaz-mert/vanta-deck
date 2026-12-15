@@ -76,15 +76,12 @@ pub enum TorrentAutomationCommand {
 pub enum DownloadSource {
     /// A normalized magnet link (`core::magnet`).
     Magnet(String),
-    /// An `https` `.torrent` address, fetched through `core::net`.
-    TorrentUrl(String),
 }
 
 impl DownloadSource {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Magnet(_) => "magnet",
-            Self::TorrentUrl(_) => "torrentUrl",
         }
     }
 }
@@ -187,12 +184,12 @@ mod tests {
 
     #[test]
     fn a_download_source_never_shows_its_address() -> Result<(), serde_json::Error> {
-        let secret = "https://tracker.test/dl/1.torrent?passkey=abc123";
-        let event = DomainEvent::DownloadRequested { source: DownloadSource::TorrentUrl(secret.into()), title: "T".into() };
+        let secret = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=https://tracker.test/announce?passkey=abc123";
+        let event = DomainEvent::DownloadRequested { source: DownloadSource::Magnet(secret.into()), title: "T".into() };
         let debug = format!("{event:?}");
         let json = serde_json::to_string(&event)?;
         assert!(!debug.contains("passkey") && !json.contains("passkey"), "{debug} {json}");
-        assert!(debug.contains("torrentUrl"));
+        assert!(debug.contains("DownloadSource::magnet"));
         Ok(())
     }
 

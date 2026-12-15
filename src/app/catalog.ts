@@ -1,15 +1,12 @@
 /**
- * Game catalog state shared by the shell: the JSON sources, the live
- * subscription to `vanta://catalog-changed` and the Repack Oyunlar view
- * mode. The entries themselves are queried by the catalog view. Read with
- * selectors.
+ * Game catalog state shared by the shell: the JSON sources and the live
+ * subscription to `vanta://catalog-changed`. The entries themselves are
+ * queried by the views that show them. Read with selectors.
  */
 import { create } from "zustand";
 import { getT } from "@/i18n";
 import { type CatalogSource, errorMessage, events, ipc } from "@/lib/tauri";
 import { notify } from "./notices";
-
-export type RepackMode = "catalog" | "rss";
 
 interface CatalogState {
   /** `null` until the first load. */
@@ -17,9 +14,6 @@ interface CatalogState {
   /** Bumps on every `vanta://catalog-changed`: views that query on their own query again. */
   revision: number;
   refreshing: boolean;
-  /** The Repack Oyunlar view the user picked this session; `null` = choose from the sources. */
-  mode: RepackMode | null;
-  setMode: (mode: RepackMode) => void;
   load: () => Promise<void>;
 }
 
@@ -29,8 +23,6 @@ export const useCatalog = create<CatalogState>()((set) => ({
   sources: null,
   revision: 0,
   refreshing: false,
-  mode: null,
-  setMode: (mode) => set({ mode }),
   load: async () => {
     const request = ++latest;
     try {

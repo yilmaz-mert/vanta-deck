@@ -7,6 +7,9 @@
 //! on (`v1.2`, `Build 123`, `+ DLC`, `MULTi14`, `RePack`, group tags…) and a
 //! trailing edition (`Deluxe Edition`, `GOTY`…). No site-specific rules: only
 //! words every release scene uses.
+//!
+//! [`fallback_cover_query`] shortens a base name further for a second Steam
+//! search; the base name itself (card title, cover key) stays as it is.
 
 use std::sync::LazyLock;
 
@@ -38,6 +41,20 @@ static EDITION: LazyLock<Option<Regex>> = LazyLock::new(|| {
     .ok()
 });
 
+/// ` – … Edition`: an edition of any name after the last spaced dash.
+static DASH_EDITION: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)^(.*\S)\s+[-–—]\s+[^:–—]*\b(?:edition|cut|bundle|goty|remaster|remastered)\s*$").ok());
+/// The same without a dash: a known phrase, or the one word before `Edition`.
+static ANY_EDITION: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)[\s:,\-–—]+(?:(?:the\s+)?(?:game\s+of\s+the\s+year|digital\s+deluxe|super\s+deluxe|day\s+one|[\w'’]+)\s+(?:edition|cut|bundle)|goty|remaster|remastered)\s*$",
+    )
+    .ok()
+});
+/// ` – Subtitle` / `: Subtitle`, the last one. A separator needs a space
+/// beside it: `NieR:Automata` and `Spider-Man` are one name.
+static SUBTITLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^(.*\S)(?:\s*:\s+|\s+[-–—]\s+)\S.*$").ok());
+
 /// Release groups and repackers: a word that is one of these ends the name.
 /// Only distinctive names; ordinary words some groups use go in [`DASH_GROUPS`].
 const GROUPS: &[&str] = &[
@@ -64,6 +81,37 @@ pub fn version_hint(raw: &str) -> Option<String> {
         .or_else(|| capture(&DOTTED, raw))?;
     let found = found.trim_end_matches(['.', '-', '_']);
     (found.chars().count() <= MAX_VERSION_CHARS).then(|| found.to_owned())
+}
+
+/// A shorter name to search Steam for when `clean_title` itself finds
+/// nothing: without its editions (`Game: Sub – Midnight Edition` →
+/// `Game: Sub`), or, when it names none, without its last subtitle (`Game:
+/// Sub` → `Game`). `None` when nothing can be dropped. Only a search term:
+/// the results are still compared with the full title.
+pub fn fallback_cover_query(clean_title: &str) -> Option<String> {
+    let full = clean_title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut name = full.clone();
+    while let Some(shorter) = without_edition(&name) {
+        name = shorter;
+    }
+    if name == full {
+        name = usable(&capture(&SUBTITLE, &full)?)?;
+    }
+    Some(name)
+}
+
+/// `name` without its last edition; always shorter than `name`.
+fn without_edition(name: &str) -> Option<String> {
+    capture(&DASH_EDITION, name).and_then(|rest| usable(&rest)).or_else(|| {
+        let found = ANY_EDITION.as_ref()?.find(name)?;
+        usable(&name[..found.start()])
+    })
+}
+
+/// `name` tidied, if it still has a letter or digit.
+fn usable(name: &str) -> Option<String> {
+    let name = trim_separators(name);
+    name.chars().any(char::is_alphanumeric).then_some(name)
 }
 
 fn capture(pattern: &LazyLock<Option<Regex>>, text: &str) -> Option<String> {
@@ -206,6 +254,33 @@ mod tests {
         check("God of War Ragnarök + Bonus (Build 13910445)", "God of War Ragnarök", Some("Build 13910445"));
         check("Sons of the Forest 1.0.28324 Early Access SteamRIP", "Sons of the Forest", Some("1.0.28324"));
         check("Red Dead Redemption 2: Ultimate Edition – v1491.50 + Bonus Content, MULTi13", "Red Dead Redemption 2", Some("v1491.50"));
+    }
+
+    #[test]
+    fn the_second_cover_search_drops_editions_first_then_the_subtitle() {
+        for (title, query) in [
+            ("Castlevania: Belmont's Curse – Midnight Edition", "Castlevania: Belmont's Curse"),
+            ("Castlevania: Belmont’s Curse Midnight Edition", "Castlevania: Belmont’s Curse"),
+            ("Need for Speed Unbound: Palace Edition", "Need for Speed Unbound"),
+            ("Assassin's Creed Valhalla - Dawn of Ragnarok Edition", "Assassin's Creed Valhalla"),
+            ("Frostpunk 2 – Digital Deluxe Edition", "Frostpunk 2"),
+            ("Dead Island 2: Ultimate Edition", "Dead Island 2"),
+            ("Mafia: Definitive Edition", "Mafia"),
+            ("Borderlands 2 Game of the Year Edition", "Borderlands 2"),
+            ("Borderlands: GOTY", "Borderlands"),
+            ("Dark Souls: Remastered", "Dark Souls"),
+            ("Grand Theft Auto: San Andreas – The Definitive Edition", "Grand Theft Auto: San Andreas"),
+            ("Death Stranding Director's Cut", "Death Stranding"),
+            ("Alan Wake Remastered - Complete Edition", "Alan Wake"),
+            // No edition: the last subtitle goes.
+            ("Cyberpunk 2077: Phantom Liberty", "Cyberpunk 2077"),
+            ("The Witcher 3: Wild Hunt – Blood and Wine", "The Witcher 3: Wild Hunt"),
+        ] {
+            assert_eq!(fallback_cover_query(title).as_deref(), Some(query), "{title}");
+        }
+        for title in ["Hades II", "Marvel's Spider-Man 2", "NieR:Automata", "Definitive Edition", "GOTY", "", " – "] {
+            assert_eq!(fallback_cover_query(title), None, "{title}");
+        }
     }
 
     #[test]

@@ -21,7 +21,7 @@ export type PageId =
   | "overview"
   | "library"
   | "cloud-save"
-  | "feeds"
+  | "catalog"
   | "downloads"
   | "maintenance"
   | "network-fan"
@@ -48,7 +48,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { id: "overview", icon: LayoutGrid },
       { id: "library", icon: Gamepad2 },
       { id: "cloud-save", icon: CloudUpload },
-      { id: "feeds", icon: Newspaper },
+      { id: "catalog", icon: Newspaper },
       { id: "downloads", icon: Download },
     ],
   },

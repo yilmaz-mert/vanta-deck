@@ -1,13 +1,13 @@
 /** Settings page: tabs, appearance, interface, shortcuts, window, data, core. */
 export const settings = {
   title: "Ayarlar",
-  description: "Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, haber kaynakları, indirmeler, kısayollar ve uygulama verisi.",
+  description: "Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, katalog kaynakları, indirmeler, kısayollar ve uygulama verisi.",
   categories: "Ayar kategorileri",
   tabs: {
     appearance: "Görünüm",
     library: "Kütüphane",
     cloud: "Cloud Save",
-    feeds: "Repack Oyunlar",
+    catalog: "Repack Oyunlar",
     downloads: "İndirmeler",
     system: "Kısayollar & Sistem",
   },
@@ -32,7 +32,7 @@ export const settings = {
     scaleHint: "Ana pencereyi büyütür ya da sıklaştırır; mini widget sabit kalır.",
     scales: { compact: "Kompakt", default: "Varsayılan", comfortable: "Rahat" },
     cardDensity: "Kart yoğunluğu",
-    cardDensityHint: "Kütüphane ve Haberler akışındaki kart aralığını ayarlar.",
+    cardDensityHint: "Kütüphanedeki kart aralığını ayarlar.",
     saveFailed: "Görünüm kaydedilemedi",
   },
   interface: {

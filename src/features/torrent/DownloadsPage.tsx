@@ -561,7 +561,7 @@ function EmptyDownloads() {
             {t.emptyBody}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => navigate("feeds")}>
+            <Button variant="primary" onClick={() => navigate("catalog")}>
               {t.browseRepacks}
               <ArrowRight aria-hidden />
             </Button>

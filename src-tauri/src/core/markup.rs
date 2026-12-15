@@ -1,4 +1,4 @@
-//! BBCode / HTML from remote feeds → plain text lines.
+//! Remote BBCode / HTML (Steam announcements) → plain text lines.
 //!
 //! # Interface
 //! - [`clean_body`] — readable lines; the result is text, never markup to be

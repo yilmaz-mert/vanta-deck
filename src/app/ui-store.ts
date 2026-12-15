@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { PageId } from "./navigation";
 
-export type SettingsTab = "appearance" | "library" | "cloud" | "feeds" | "downloads" | "system";
+export type SettingsTab = "appearance" | "library" | "cloud" | "catalog" | "downloads" | "system";
 export type CardDensity = "comfortable" | "compact";
 
 interface Prefs {

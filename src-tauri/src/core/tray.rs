@@ -253,9 +253,7 @@ mod tests {
             capability["permissions"].as_array().map(|p| p.iter().filter_map(serde_json::Value::as_str).collect()).unwrap_or_default();
         let torrent: Vec<&str> = permissions.iter().copied().filter(|p| p.contains("torrent")).collect();
         assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
-        for forbidden in ["allow-download-feed-item", "allow-open-feed-item", "allow-fetch-feed-page", "allow-search-remote-feeds"] {
-            assert!(!permissions.contains(&forbidden), "{forbidden}");
-        }
+        assert!(!permissions.iter().any(|p| p.contains("catalog")), "no catalog command either");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())
     }

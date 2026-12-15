@@ -1,18 +1,13 @@
-//! `magnet:` links: finding, validating and normalizing them. Pure.
+//! `magnet:` links: validating and normalizing them. Pure.
 //!
 //! # Interface
-//! - [`find`] — the first valid magnet in some texts (feed HTML, link targets).
-//! - [`parse`] — one magnet the user pasted, or an error saying why not.
-//! - [`strip`] — a text with every magnet removed (summaries never show one).
+//! - [`parse`] — one magnet (pasted by the user or listed in a catalog),
+//!   normalized, or an error saying why not.
 //!
 //! A normalized magnet keeps only the info hash (`xt=urn:btih:`, 40 hex or 32
 //! base32 characters), a short name (`dn`) and up to 10 `http(s)`/`udp`
 //! trackers (`tr`), so what is stored and handed to the torrent client is
-//! small and predictable. Used by `feeds` and `torrent`.
-
-use std::sync::LazyLock;
-
-use regex::Regex;
+//! small and predictable. Used by `catalog` and `torrent`.
 
 use super::error::{AppError, AppResult};
 
@@ -21,35 +16,13 @@ const MAX_TRACKERS: usize = 10;
 const MAX_TRACKER_BYTES: usize = 300;
 const MAX_NAME_BYTES: usize = 300;
 
-static MAGNET: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r#"(?i)magnet:\?[^\s"'<>]+"#).ok());
-
-/// `text` without any `magnet:` link.
-pub fn strip(text: &str) -> String {
-    match MAGNET.as_ref() {
-        Some(found) => found.replace_all(text, "").into_owned(),
-        None => text.to_owned(),
-    }
-}
-
-/// One magnet link as the user pasted it.
+/// One magnet link, normalized.
 pub fn parse(raw: &str) -> AppResult<String> {
     let raw = raw.trim();
     if !raw.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("magnet:?")) {
         return Err(AppError::InvalidInput("Bu bir magnet bağlantısı değil (magnet:? ile başlamalı)".into()));
     }
     clean(raw).ok_or_else(|| AppError::InvalidInput("Magnet bağlantısında geçerli bir bilgi özeti (btih) yok".into()))
-}
-
-/// The first valid magnet link in `texts` (HTML, plain text or link targets),
-/// normalized: only the info hash, a short name and a few tracker addresses
-/// survive, so what is stored and later handed to the torrent client is small
-/// and predictable.
-pub fn find<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let found = MAGNET.as_ref()?;
-    texts.into_iter().find_map(|text| {
-        let text = text.replace("&amp;", "&");
-        found.find_iter(&text).find_map(|m| clean(m.as_str()))
-    })
 }
 
 fn clean(raw: &str) -> Option<String> {
@@ -101,35 +74,19 @@ mod tests {
     const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 
     #[test]
-    fn a_valid_magnet_is_normalized() {
-        let html = format!(
-            r#"<a href="magnet:?xt=urn:btih:{HASH}&amp;dn=Some%20Game&amp;tr=udp%3A%2F%2Ft.test%3A80&amp;tr=ftp://bad.test&amp;x.pe=1.2.3.4:5">get</a>"#
-        );
-        assert_eq!(
-            find([html.as_str()]).as_deref(),
-            Some(format!("magnet:?xt=urn:btih:{HASH}&dn=Some%20Game&tr=udp%3A%2F%2Ft.test%3A80").as_str())
-        );
+    fn a_valid_magnet_is_normalized() -> AppResult<()> {
+        let raw = format!("magnet:?xt=urn:btih:{HASH}&dn=Some%20Game&tr=udp%3A%2F%2Ft.test%3A80&tr=ftp://bad.test&x.pe=1.2.3.4:5");
+        assert_eq!(parse(&raw)?, format!("magnet:?xt=urn:btih:{HASH}&dn=Some%20Game&tr=udp%3A%2F%2Ft.test%3A80"));
+        Ok(())
     }
 
     #[test]
-    fn broken_or_oversized_magnets_are_ignored() {
-        assert_eq!(find(["magnet:?xt=urn:btih:xyz"]), None);
-        assert_eq!(find(["magnet:?dn=No+hash"]), None);
-        assert_eq!(find(["magnet:?xt=urn:sha1:0123456789abcdef0123456789abcdef01234567"]), None);
-        let huge = format!("magnet:?xt=urn:btih:{HASH}&dn={}", "a".repeat(3_000));
-        assert_eq!(find([huge.as_str()]), None);
+    fn broken_or_oversized_magnets_are_refused() {
+        assert!(parse("magnet:?xt=urn:btih:xyz").is_err());
+        assert!(parse("magnet:?xt=urn:sha1:0123456789abcdef0123456789abcdef01234567").is_err());
+        assert!(parse(&format!("magnet:?xt=urn:btih:{HASH}&dn={}", "a".repeat(3_000))).is_err());
         // Base32 hashes are accepted.
-        let base32 = "magnet:?xt=urn:btih:abcdefghijklmnopqrstuvwxyz234567";
-        assert!(find([base32]).is_some());
-        // The first text with a good magnet wins.
-        assert!(find(["nothing", &format!("magnet:?xt=urn:btih:{HASH}")]).is_some());
-    }
-
-    #[test]
-    fn strip_removes_every_magnet() {
-        let line = format!("Download: magnet:?xt=urn:btih:{HASH}&dn=Game and more");
-        assert_eq!(strip(&line), "Download:  and more");
-        assert_eq!(strip("plain text"), "plain text");
+        assert!(parse("magnet:?xt=urn:btih:abcdefghijklmnopqrstuvwxyz234567").is_ok());
     }
 
     #[test]

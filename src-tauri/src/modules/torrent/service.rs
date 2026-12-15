@@ -49,7 +49,6 @@ use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
 use crate::core::magnet;
-use crate::core::net::{self, Validators};
 
 /// A preview step (`InspectUpdate`), to every window.
 pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
@@ -82,7 +81,6 @@ const BYTES_PER_MIB: f64 = 1_048_576.0;
 /// A source checked on the Rust side, ready to be read.
 enum Source {
     Magnet(String),
-    TorrentUrl(String),
     File(PathBuf),
 }
 
@@ -96,7 +94,6 @@ struct Inner {
     app: AppHandle,
     db: Db,
     bus: EventBus,
-    http: reqwest::Client,
     session_dir: PathBuf,
     forbidden: Forbidden,
     /// Started on first use (or at launch when there are downloads to resume).
@@ -137,7 +134,6 @@ fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
 
 impl Torrents {
     pub fn new(app: AppHandle, db: Db, bus: EventBus, session_dir: PathBuf) -> AppResult<Self> {
-        let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
         let runs_root = app.path().app_local_data_dir()?.join(sidecar::RUNS_DIR);
         Ok(Self {
@@ -146,7 +142,6 @@ impl Torrents {
                 app,
                 db,
                 bus,
-                http,
                 session_dir,
                 forbidden: Forbidden::of_this_system(),
                 session: OnceCell::new(),
@@ -322,10 +317,6 @@ impl Torrents {
     async fn resolve(&self, source: Source) -> AppResult<Ready> {
         let add = match source {
             Source::Magnet(link) => AddTorrent::from_url(link),
-            Source::TorrentUrl(url) => {
-                let fetched = net::fetch(&self.inner.http, &url, MAX_TORRENT_BYTES, &Validators::default()).await?;
-                AddTorrent::from_bytes(fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?)
-            }
             Source::File(path) => AddTorrent::from_bytes(read_torrent_file(path).await?),
         };
         let session = self.session().await?;
@@ -1064,11 +1055,8 @@ impl Torrents {
     }
 
     fn requested(&self, source: DownloadSource, title: String) {
-        let source = match source {
-            DownloadSource::Magnet(link) => magnet::parse(&link).map(Source::Magnet),
-            DownloadSource::TorrentUrl(url) => net::parse_https_url(&url).map(|u| Source::TorrentUrl(u.to_string())),
-        };
-        if let Err(err) = source.and_then(|source| self.begin(source, title.clone())) {
+        let DownloadSource::Magnet(link) = source;
+        if let Err(err) = magnet::parse(&link).and_then(|link| self.begin(Source::Magnet(link), title.clone())) {
             // No preview id exists yet; `0` is never issued and only shows the error.
             self.confirm(InspectUpdate { id: 0, title, state: InspectState::failed(&err) });
         }

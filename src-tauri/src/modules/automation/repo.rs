@@ -1,5 +1,5 @@
 //! SQL of the automation module (migration 13). Reads game titles from the
-//! `games` table read-only, like `cloud_save` and `feeds` do.
+//! `games` table read-only, like `cloud_save` and `catalog` do.
 
 use rusqlite::{Connection, OptionalExtension, params};
 

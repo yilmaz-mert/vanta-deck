@@ -5,7 +5,6 @@ import { catalog } from "./catalog.ts";
 import { cloud } from "./cloud.ts";
 import { common } from "./common.ts";
 import { errors } from "./errors.ts";
-import { feeds } from "./feeds.ts";
 import { library } from "./library.ts";
 import { maintenance } from "./maintenance.ts";
 import { overview } from "./overview.ts";
@@ -14,4 +13,4 @@ import { shell } from "./shell.ts";
 import { torrent } from "./torrent.ts";
 import { tray } from "./tray.ts";
 
-export const en: Messages = { common, settings, shell, torrent, library, feeds, catalog, cloud, overview, tray, automation, maintenance, errors };
+export const en: Messages = { common, settings, shell, torrent, library, catalog, cloud, overview, tray, automation, maintenance, errors };

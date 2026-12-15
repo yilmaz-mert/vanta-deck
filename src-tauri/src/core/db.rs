@@ -324,6 +324,13 @@ const MIGRATIONS: &[&str] = &[
     // frontend words it in the interface language. `last_error` keeps the
     // Turkish text for errors without a code. NULL with `last_error`.
     "ALTER TABLE catalog_sources ADD COLUMN last_error_code TEXT;",
+    // 19 — Step 5.3: the RSS feed module (migrations 6, 7, 10) was removed;
+    // the JSON catalog replaced it. Covers recorded as missing are forgotten
+    // once, so the improved Steam lookup gets to try them.
+    "DROP TABLE IF EXISTS feed_items;
+    DROP TABLE IF EXISTS feeds;
+    DROP TABLE IF EXISTS feed_settings;
+    DELETE FROM catalog_covers WHERE status = 'not_found';",
 ];
 
 #[derive(Clone)]
@@ -445,39 +452,39 @@ mod tests {
         Ok(())
     }
 
+    /// A step 5.2 database whose feed tables are in use: they go with their
+    /// rows, "no cover" answers are forgotten, everything else stays.
     #[test]
-    fn migration_6_adds_feeds_next_to_existing_data() -> AppResult<()> {
+    fn migration_19_drops_the_feed_tables_and_forgets_missing_covers() -> AppResult<()> {
         let conn = Connection::open_in_memory()?;
-        for sql in &MIGRATIONS[..5] {
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..18] {
             conn.execute_batch(sql)?;
         }
-        conn.pragma_update(None, "user_version", 5)?;
+        conn.pragma_update(None, "user_version", 18)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
         conn.execute_batch(
-            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES ('g', 'G', 'a.exe', 'C:\\G', 0, 0);",
+            "INSERT INTO feeds (id, url, title, search_url_template, added_at) VALUES (1, 'https://a.test/f', 'A', 'https://a.test/?s={query}', 0);
+             INSERT INTO feed_items (feed_id, guid, title, fetched_at, magnet) VALUES (1, 'g', 'T', 0, 'magnet:?xt=urn:btih:x');
+             UPDATE feed_settings SET interval_mins = 60;
+             INSERT INTO catalog_sources (id, url, name, created_at) VALUES (1, 'https://a.test/c.json', 'A', 0);
+             INSERT INTO catalog_items (source_id, item_key, title, clean_title, cover_key) VALUES (1, 'k', 'Hades II', 'Hades II', 'hades 2');
+             INSERT INTO catalog_covers (normalized_title, steam_app_id, image_path, status, checked_at) VALUES
+                 ('hades 2', 1145350, 'C:\\c.jpg', 'found', 5), ('gone', NULL, NULL, 'not_found', 5), ('no poster', 7, NULL, 'not_found', 5);",
         )?;
         let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
         db.run_blocking(|c| {
-            let games: i64 = c.query_row("SELECT count(*) FROM games", [], |r| r.get(0))?;
-            let interval: i64 = c.query_row("SELECT interval_mins FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
-            let feeds: i64 = c.query_row("SELECT count(*) FROM feeds", [], |r| r.get(0))?;
-            assert_eq!((games, interval, feeds), (1, 30, 0));
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn migration_10_adds_an_optional_search_address_to_feeds() -> AppResult<()> {
-        let conn = Connection::open_in_memory()?;
-        for sql in &MIGRATIONS[..9] {
-            conn.execute_batch(sql)?;
-        }
-        conn.pragma_update(None, "user_version", 9)?;
-        conn.execute_batch("INSERT INTO feeds (id, url, title, added_at) VALUES (1, 'https://a.test/f', 'A', 0);")?;
-        let db = Db::configure(conn)?;
-        db.run_blocking(|c| {
-            let existing: Option<String> = c.query_row("SELECT search_url_template FROM feeds WHERE id = 1", [], |r| r.get(0))?;
-            assert_eq!(existing, None, "old sources have no search address");
-            c.execute("UPDATE feeds SET search_url_template = 'https://a.test/?s={query}' WHERE id = 1", [])?;
+            let left: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%feed%'", [], |r| r.get(0))?;
+            assert_eq!(left, 0, "the feed tables and their index are gone");
+            let covers: String = c.query_row("SELECT group_concat(normalized_title) FROM catalog_covers", [], |r| r.get(0))?;
+            assert_eq!(covers, "hades 2", "found covers stay, missing ones are looked up again");
+            let kept: (i64, i64, i64) = c.query_row(
+                "SELECT (SELECT COUNT(*) FROM games), (SELECT COUNT(*) FROM catalog_sources), (SELECT COUNT(*) FROM catalog_items)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(kept, (1, 1, 1), "library and catalog untouched");
             Ok(())
         })
     }
@@ -689,42 +696,14 @@ mod tests {
             conn.execute_batch(sql)?;
         }
         conn.pragma_update(None, "user_version", 7)?;
-        conn.execute_batch(
-            "INSERT INTO feeds (id, url, title, added_at) VALUES (1, 'https://a.test/f', 'A', 0);
-             INSERT INTO feed_items (feed_id, guid, title, fetched_at, magnet) VALUES (1, 'g', 'T', 0, 'magnet:?xt=urn:btih:x');",
-        )?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
         let db = Db::configure(conn)?;
         db.run_blocking(|c| {
-            let magnet: Option<String> = c.query_row("SELECT magnet FROM feed_items", [], |r| r.get(0))?;
-            assert_eq!(magnet.as_deref(), Some("magnet:?xt=urn:btih:x"));
+            let games: i64 = c.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?;
+            assert_eq!(games, 1, "earlier data kept");
             let (dir, seed): (Option<String>, i64) =
                 c.query_row("SELECT download_dir, seed_on_complete FROM torrent_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!((dir, seed), (None, 0), "default folder, seeding off");
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn migration_7_enriches_feeds_and_clears_validators() -> AppResult<()> {
-        let conn = Connection::open_in_memory()?;
-        for sql in &MIGRATIONS[..6] {
-            conn.execute_batch(sql)?;
-        }
-        conn.pragma_update(None, "user_version", 6)?;
-        conn.execute_batch(
-            "INSERT INTO feeds (id, url, title, etag, last_modified, added_at) VALUES (1, 'https://a.test/f', 'A', 'W/\"x\"', 'Sat', 0);
-             INSERT INTO feed_items (feed_id, guid, title, fetched_at, read_at) VALUES (1, 'g', 'T', 0, 5);",
-        )?;
-        let db = Db::configure(conn)?;
-        db.run_blocking(|c| {
-            let (etag, modified): (Option<String>, Option<String>) =
-                c.query_row("SELECT etag, last_modified FROM feeds WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            assert_eq!((etag, modified), (None, None));
-            let (meta, magnet, read): (String, Option<String>, Option<i64>) =
-                c.query_row("SELECT meta_json, magnet, read_at FROM feed_items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-            assert_eq!((meta.as_str(), magnet, read), ("[]", None, Some(5)));
-            let blocked: String = c.query_row("SELECT blocked_json FROM feed_settings WHERE id = 1", [], |r| r.get(0))?;
-            assert_eq!(blocked, "[]");
             Ok(())
         })
     }

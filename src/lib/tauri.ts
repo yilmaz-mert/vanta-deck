@@ -378,78 +378,6 @@ export interface SyncProgress {
   message: string | null;
 }
 
-/** `core::error::AppError::kind()` — extend in lockstep with Rust. */
-/** `modules::feeds::model` — a subscribed RSS / Atom / JSON Feed source. */
-export interface Feed {
-  id: number;
-  url: string;
-  title: string;
-  lastError: string | null;
-  lastFetchedAt: number | null;
-  itemCount: number;
-  /** `https://site/?s={query}&feed=rss2` — searches the source's own site. */
-  searchUrlTemplate: string | null;
-}
-
-/** One `Label: value` detail of an item (Tür, Boyut, Sürüm, Dil…). */
-export interface FeedMeta {
-  key: string;
-  value: string;
-}
-
-/** What an item can send to the torrent client; the address itself stays in Rust. */
-export type FeedDownload = "magnet" | "torrentFile";
-
-/** One news entry; the page link stays in Rust (open it with `ipc.feeds.openItem`). */
-export interface FeedItem {
-  id: number;
-  feedId: number;
-  feedTitle: string;
-  title: string;
-  summary: string;
-  hasLink: boolean;
-  meta: FeedMeta[];
-  download: FeedDownload | null;
-  /** Size the source announced for the download, in bytes. */
-  downloadBytes: number | null;
-  /** Local copy served by the asset protocol; never a remote address. */
-  imagePath: string | null;
-  publishedAt: number | null;
-  /** Library games this item mentions. */
-  matches: string[];
-}
-
-export interface FeedItemFilter {
-  feedId: number | null;
-  /** Words the item must all contain (title, summary, details, source name). */
-  query: string;
-  downloadableOnly: boolean;
-  /** Also list items the hidden-title rules cover. */
-  showHidden: boolean;
-  offset: number;
-  limit: number;
-}
-
-export interface FeedItemPage {
-  items: FeedItem[];
-  total: number;
-  /** Items (otherwise matching) the hidden-title rules cover. */
-  hidden: number;
-}
-
-export interface FeedSettings {
-  /** Minutes between refreshes: 0 (only on request), 15, 30, 60 or 360. */
-  intervalMins: number;
-  /** Titles that mention any of these are hidden. */
-  blocked: string[];
-}
-
-export interface FeedRefreshReport {
-  feeds: number;
-  newItems: number;
-  failed: number;
-}
-
 // ── Game catalog (Step 5.1) ───────────────────────────────────────────────
 
 /** `modules::catalog::model::CatalogSource` — a Hydra-style JSON catalog the user added. */
@@ -1150,18 +1078,6 @@ interface Commands {
   cloud_set_game_ignored: { args: { gameId: string; ignored: boolean }; result: CloudGame };
   cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
   cloud_archives: { args: NoArgs; result: CloudGame[] };
-  list_feeds: { args: NoArgs; result: Feed[] };
-  add_feed: { args: { url: string; searchUrlTemplate: string | null }; result: Feed };
-  set_feed_search_template: { args: { id: number; template: string }; result: Feed };
-  search_remote_feeds: { args: { query: string; feedId: number | null }; result: FeedItem[] };
-  fetch_feed_page: { args: { feedId: number | null; page: number }; result: FeedItem[] };
-  remove_feed: { args: { id: number }; result: null };
-  list_feed_items: { args: { filter: FeedItemFilter }; result: FeedItemPage };
-  refresh_feeds: { args: NoArgs; result: FeedRefreshReport };
-  get_feed_settings: { args: NoArgs; result: FeedSettings };
-  set_feed_settings: { args: { settings: FeedSettings }; result: FeedSettings };
-  open_feed_item: { args: { id: number }; result: null };
-  download_feed_item: { args: { id: number }; result: null };
   catalog_list_sources: { args: NoArgs; result: CatalogSource[] };
   catalog_add_source: { args: { url: string }; result: CatalogSource };
   catalog_remove_source: { args: { id: number }; result: null };
@@ -1366,26 +1282,6 @@ export const ipc = {
     archives: () => call("cloud_archives", {}),
   },
 
-  /** News sources. Addresses are fetched by Rust (https, public hosts only). */
-  feeds: {
-    list: () => call("list_feeds", {}),
-    add: (url: string, searchUrlTemplate: string | null = null) => call("add_feed", { url, searchUrlTemplate }),
-    /** Blank clears. Must be https, contain {query} and stay on the source's own host. */
-    setSearchTemplate: (id: number, template: string) => call("set_feed_search_template", { id, template }),
-    /** Searches the source's own site (never stored). Cards carry negative ids; addresses stay in Rust. */
-    searchRemote: (query: string, feedId: number | null) => call("search_remote_feeds", { query, feedId }),
-    /** Page `page` (2–50) of the source's own listing, fetched live and never stored: exactly 8 cards none of which page 1 or an earlier page showed (fewer only where the listing ends); covers follow as `onFeedCoverReady` events. */
-    fetchPage: (feedId: number | null, page: number) => call("fetch_feed_page", { feedId, page }),
-    remove: (id: number) => call("remove_feed", { id }),
-    items: (filter: FeedItemFilter) => call("list_feed_items", { filter }),
-    refresh: () => call("refresh_feeds", {}),
-    settings: () => call("get_feed_settings", {}),
-    setSettings: (settings: FeedSettings) => call("set_feed_settings", { settings }),
-    /** Opens the item's page in the browser (Rust picks the address). */
-    openItem: (id: number) => call("open_feed_item", { id }),
-    /** Sends the item's magnet / .torrent to the torrent confirmation dialog (Rust reads the address). */
-    download: (id: number) => call("download_feed_item", { id }),
-  },
   /** Game catalogs (Hydra-style JSON). Rust fetches the addresses; links never reach the webview. */
   catalog: {
     sources: () => call("catalog_list_sources", {}),
@@ -1500,18 +1396,6 @@ const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
 const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
-
-/** Mirrors `feeds::service::FEEDS_CHANGED_EVENT`; broadcast to every window. */
-const FEEDS_CHANGED_EVENT = "vanta://feeds-changed";
-
-/** Mirrors `feeds::service::COVER_READY_EVENT`. */
-const FEED_COVER_READY_EVENT = "vanta://feed-cover-ready";
-
-/** Payload of `vanta://feed-cover-ready`: a search or page card's cover is now a local file. */
-export interface FeedCoverReady {
-  id: number;
-  imagePath: string;
-}
 
 /** Mirrors `catalog::service::CATALOG_CHANGED_EVENT`; broadcast to every window. */
 const CATALOG_CHANGED_EVENT = "vanta://catalog-changed";
@@ -1738,17 +1622,6 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onCloudChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
-  onFeedsChanged: (handler: () => void): Promise<UnlistenFn> =>
-    isTauri() ? listen(FEEDS_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
-  onFeedCoverReady: (handler: (cover: FeedCoverReady) => void): Promise<UnlistenFn> =>
-    isTauri()
-      ? listen<unknown>(FEED_COVER_READY_EVENT, (e) => {
-          const p = e.payload;
-          if (typeof p === "object" && p !== null && "id" in p && "imagePath" in p && typeof p.id === "number" && typeof p.imagePath === "string") {
-            handler({ id: p.id, imagePath: p.imagePath });
-          }
-        })
-      : Promise.resolve(noopUnlisten),
   onCatalogChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(CATALOG_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onCatalogCoversUpdated: (handler: (cover: CatalogCover) => void): Promise<UnlistenFn> =>

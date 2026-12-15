@@ -4,14 +4,12 @@ import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
 import { ensureSleepCountdown } from "@/app/sleep";
-import { ensureFeeds } from "@/app/feeds";
 import { ensureLibrary } from "@/app/library";
 import { isPlannedPage, type PageId } from "@/app/navigation";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
-import "@/features/feeds/feedsCommands";
 import "@/features/catalog/catalogCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
@@ -29,7 +27,7 @@ import { TitleBar } from "./TitleBar";
 
 const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
-const FeedsPage = lazy(() => import("@/features/feeds/FeedsPage").then((m) => ({ default: m.FeedsPage })));
+const CatalogPage = lazy(() => import("@/features/catalog/CatalogPage").then((m) => ({ default: m.CatalogPage })));
 const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
 const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
 const MaintenancePage = lazy(() =>
@@ -38,7 +36,7 @@ const MaintenancePage = lazy(() =>
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 /** Pages that fill a wide screen like Repack Oyunlar does; the rest keep the reading width. */
-const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "feeds", "downloads", "maintenance"]);
+const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance"]);
 
 /** Consistent max-width standard across pages; only the cover grid widens further. */
 function pageWidth(page: PageId, inDetail: boolean): string {
@@ -55,7 +53,6 @@ export function MainShell() {
   useEffect(() => {
     ensureCoreStatus();
     ensureLibrary();
-    ensureFeeds();
     ensureCatalog();
     ensureTorrents();
     ensureAutomation();
@@ -115,8 +112,8 @@ function PageView({ page }: { page: PageId }) {
       return <LibraryPage />;
     case "cloud-save":
       return <CloudSavePage />;
-    case "feeds":
-      return <FeedsPage />;
+    case "catalog":
+      return <CatalogPage />;
     case "downloads":
       return <DownloadsPage />;
     case "maintenance":

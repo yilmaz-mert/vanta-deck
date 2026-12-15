@@ -1,5 +1,5 @@
 //! What the storage page reads from other modules' tables, read-only (like
-//! `cloud_save` and `feeds` do): the library's games and the torrent
+//! `cloud_save` and `catalog` do): the library's games and the torrent
 //! module's download folder. Nothing is written.
 
 use rusqlite::Connection;

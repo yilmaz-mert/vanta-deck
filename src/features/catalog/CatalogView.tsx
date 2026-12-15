@@ -11,25 +11,24 @@ import { Switch } from "@/components/ui/switch";
 import { dateFormat, formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { formatBytes } from "@/lib/format";
-import { assetUrl, type CatalogItem, type CatalogSort, errorMessage, events, ipc, type LibraryMatch } from "@/lib/tauri";
+import { assetUrl, type CatalogItem, type CatalogSort, errorMessage, ipc, type LibraryMatch } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import {
   buildQuery,
   cardAction,
   changeFilter,
-  coversToAsk,
   DEFAULT_FILTER,
   pageCount,
   pageWindow,
   SEARCH_DELAY_MS,
   SORTS,
-  withCover,
 } from "./catalog-view";
+import { useCatalogCovers } from "./useCatalogCovers";
 
 /** At most this many hoster links on a card without a magnet. */
 const MAX_LINKS_SHOWN = 3;
 
-/** Repack Oyunlar › Katalog (JSON): instant local search over the user's JSON catalogs. */
+/** The Repack Oyunlar list: instant local search over the user's JSON catalogs. */
 export function CatalogView() {
   const t = useT();
   const p = t.catalog.page;
@@ -44,8 +43,6 @@ export function CatalogView() {
   const [total, setTotal] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const listTop = useRef<HTMLDivElement>(null);
-  // Cover keys already asked for: a card is looked up once per catalog change.
-  const asked = useRef(new Set<string>());
 
   const enabled = (sources ?? []).filter((s) => s.enabled);
 
@@ -65,10 +62,6 @@ export function CatalogView() {
   }, [sources, filter.sourceId]);
 
   useEffect(() => {
-    asked.current = new Set();
-  }, [revision]);
-
-  useEffect(() => {
     let cancelled = false;
     ipc.catalog
       .query(buildQuery(filter))
@@ -86,30 +79,7 @@ export function CatalogView() {
     };
   }, [filter, revision]);
 
-  // Covers: only the cards on screen, and only those not looked up yet.
-  useEffect(() => {
-    const titles = coversToAsk(items, asked.current);
-    if (titles.length === 0) return;
-    ipc.catalog
-      .resolveCovers(titles)
-      .then((known) => setItems((list) => known.reduce(withCover, list)))
-      .catch(() => {}); // a failed lookup leaves the placeholder; the next visit asks again
-  }, [items]);
-
-  useEffect(() => {
-    let off: (() => void) | undefined;
-    let gone = false;
-    void events
-      .onCatalogCoversUpdated((cover) => setItems((list) => withCover(list, cover)))
-      .then((unlisten) => {
-        if (gone) unlisten();
-        else off = unlisten;
-      });
-    return () => {
-      gone = true;
-      off?.();
-    };
-  }, []);
+  useCatalogCovers(items, setItems, revision);
 
   const goToPage = (page: number) => {
     setFilter((f) => ({ ...f, page }));
@@ -123,7 +93,7 @@ export function CatalogView() {
   if (sources.length === 0) {
     return (
       <EmptyState className="mt-7" icon={Boxes} title={p.noSources} description={p.noSourcesBody}>
-        <Button className="mt-5" onClick={() => openSettings("feeds")}>
+        <Button className="mt-5" onClick={() => openSettings("catalog")}>
           <Settings2 aria-hidden />
           {p.addSource}
         </Button>
@@ -133,7 +103,7 @@ export function CatalogView() {
   if (enabled.length === 0) {
     return (
       <EmptyState className="mt-7" icon={Boxes} title={p.allOff} description={p.allOffBody}>
-        <Button className="mt-5" onClick={() => openSettings("feeds")}>
+        <Button className="mt-5" onClick={() => openSettings("catalog")}>
           <Settings2 aria-hidden />
           {p.openSettings}
         </Button>

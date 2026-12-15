@@ -12,7 +12,6 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
 import { CatalogSourcesPanel } from "@/features/catalog";
-import { FeedsSettingsSection } from "@/features/feeds";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -24,7 +23,7 @@ const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
   { id: "appearance", icon: Palette },
   { id: "library", icon: Gamepad2 },
   { id: "cloud", icon: CloudUpload },
-  { id: "feeds", icon: Newspaper },
+  { id: "catalog", icon: Newspaper },
   { id: "downloads", icon: Download },
   { id: "system", icon: Keyboard },
 ];
@@ -106,13 +105,8 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       );
     case "cloud":
       return <CloudSettingsSection />;
-    case "feeds":
-      return (
-        <>
-          <CatalogSourcesPanel />
-          <FeedsSettingsSection />
-        </>
-      );
+    case "catalog":
+      return <CatalogSourcesPanel />;
     case "downloads":
       return <DownloadsSettingsSection />;
     case "system":

@@ -1,7 +1,5 @@
 /** Game catalog (Hydra-style JSON): the Repack Oyunlar view, its settings and palette command. */
 export const catalog = {
-  modes: { catalog: "Katalog (JSON)", rss: "RSS Akışı (Eski)" },
-  modeLabel: "Repack Oyunlar görünümü",
   page: {
     noSources: "Henüz katalog kaynağı yok",
     noSourcesBody: "Hydra biçiminde bir JSON katalog adresi ekle; oyunlar burada anında aranabilir olur. Uygulama hazır kaynak getirmez.",

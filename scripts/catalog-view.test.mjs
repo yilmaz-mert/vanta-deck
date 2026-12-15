@@ -7,7 +7,6 @@ import {
   changeFilter,
   coversToAsk,
   DEFAULT_FILTER,
-  initialMode,
   MAX_COVER_TITLES,
   PAGE_SIZE,
   pageCount,
@@ -91,10 +90,4 @@ test("a finished cover reaches every card of that title", () => {
   );
   assert.equal(withCover(list, { key: "nope", imagePath: null }), list, "same list when nothing matches");
   assert.deepEqual(withCover(list, { key: "game 3", imagePath: null })[2].coverChecked, true, "looked up, none");
-});
-
-test("the catalog leads once it has a source", () => {
-  assert.equal(initialMode(1, 3), "catalog");
-  assert.equal(initialMode(0, 0), "catalog", "empty state points to Settings");
-  assert.equal(initialMode(0, 2), "rss", "only RSS sources so far");
 });
