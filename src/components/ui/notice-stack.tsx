@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 type NoticeTone = "success" | "error" | "info";
@@ -28,6 +29,7 @@ export function NoticeStack({
   onDismiss: (id: number) => void;
   className?: string;
 }) {
+  const t = useT();
   return (
     <div
       aria-live="polite"
@@ -56,7 +58,7 @@ export function NoticeStack({
               </div>
               <button
                 type="button"
-                aria-label="Bildirimi kapat"
+                aria-label={t.common.dismissNotice}
                 onClick={() => onDismiss(notice.id)}
                 className="-mt-1 -mr-1 grid size-7 shrink-0 place-items-center rounded-md text-faint outline-none hover:bg-highlight hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >

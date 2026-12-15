@@ -6,36 +6,39 @@ import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useT } from "@/i18n";
 import { dialogs } from "@/lib/tauri";
 
 /** Settings tab "İndirmeler": download folder, seeding and speed limits. */
 export function DownloadsSettingsSection() {
+  const t = useT();
+  const s = t.torrent.settings;
   const settings = useTorrents((s) => s.settings);
 
   useEffect(() => loadTorrentSettings(), []);
 
   const pick = async () => {
-    const dir = await dialogs.pickFolder("İndirme klasörünü seç");
+    const dir = await dialogs.pickFolder(t.torrent.disk.pickFolder);
     if (dir) await updateTorrentSettings({ downloadDir: dir });
   };
 
   return (
     <Panel>
-      <PanelHeader icon={Download} title="İndirmeler" />
+      <PanelHeader icon={Download} title={s.title} />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
         <div>
-          <p className="text-[13px] font-medium text-foreground">İndirme klasörü</p>
+          <p className="text-[13px] font-medium text-foreground">{s.folder}</p>
           <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
-            Her torrent bu klasörde kendi adını taşıyan yeni bir klasöre iner. Sistem klasörleri seçilemez.
+            {s.folderHint}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="numeric min-w-0 flex-1 truncate text-[13px] text-foreground select-text" title={settings?.downloadDir}>
               {settings?.downloadDir ?? "…"}
-              {settings?.isDefault ? <span className="ml-2 text-faint">(varsayılan)</span> : null}
+              {settings?.isDefault ? <span className="ml-2 text-faint">{s.isDefault}</span> : null}
             </span>
             <Button size="sm" onClick={() => void pick()} disabled={!settings}>
               <FolderInput />
-              Değiştir
+              {t.common.change}
             </Button>
             <Button
               size="sm"
@@ -44,18 +47,17 @@ export function DownloadsSettingsSection() {
               onClick={() => void updateTorrentSettings({ downloadDir: null })}
             >
               <RotateCcw />
-              Varsayılana dön
+              {s.resetDefault}
             </Button>
           </div>
         </div>
         <div className="flex items-center gap-6 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
             <p id="torrent-seed-title" className="text-[13px] font-medium text-foreground">
-              Tamamlanınca paylaşmaya devam et
+              {s.seed}
             </p>
             <p id="torrent-seed-desc" className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
-              Kapalıyken biten indirme duraklatılır ve başkalarına gönderilmez. Bir indirmeyi elle sürdürürsen o
-              indirme paylaşmaya devam eder.
+              {s.seedHint}
             </p>
           </div>
           <Switch
@@ -69,22 +71,22 @@ export function DownloadsSettingsSection() {
         <div className="border-t border-hairline pt-4">
           <p className="flex items-center gap-2 text-[13px] font-medium text-foreground">
             <Gauge className="size-4 text-faint" aria-hidden />
-            Hız sınırı
+            {s.speedLimit}
           </p>
           <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
-            Tüm indirmelerin toplamına uygulanır ve çalışırken değişir. Boş ya da 0 = sınırsız.
+            {s.speedLimitHint}
           </p>
           <div className="mt-3 flex flex-wrap gap-4">
             <LimitField
               id="torrent-down-limit"
-              label="İndirme"
+              label={s.download}
               kbps={settings?.downloadLimitKbps ?? null}
               disabled={!settings}
               onSave={(kbps) => updateTorrentSettings({ downloadLimitKbps: kbps })}
             />
             <LimitField
               id="torrent-up-limit"
-              label="Gönderme"
+              label={s.upload}
               kbps={settings?.uploadLimitKbps ?? null}
               disabled={!settings}
               onSave={(kbps) => updateTorrentSettings({ uploadLimitKbps: kbps })}
@@ -117,6 +119,7 @@ function LimitField({
   disabled: boolean;
   onSave: (kbps: number | null) => Promise<boolean>;
 }) {
+  const t = useT();
   const saved = split(kbps);
   const [amount, setAmount] = useState(saved.amount);
   const [unit, setUnit] = useState<LimitUnit>(saved.unit);
@@ -141,14 +144,14 @@ function LimitField({
         if (changed) void onSave(next);
       }}
     >
-      <Field id={id} label={label} error={valid ? null : "Geçerli bir sayı gir."} className="w-[130px]">
+      <Field id={id} label={label} error={valid ? null : t.torrent.settings.invalidNumber} className="w-[130px]">
         <Input
           id={id}
           type="number"
           inputMode="decimal"
           min={0}
           step="any"
-          placeholder="Sınırsız"
+          placeholder={t.torrent.unlimited}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           disabled={disabled}
@@ -156,18 +159,18 @@ function LimitField({
         />
       </Field>
       <Select
-        aria-label={`${label} birimi`}
+        aria-label={t.torrent.settings.unitOf(label)}
         value={unit}
         onValueChange={(v) => setUnit(v as LimitUnit)}
         disabled={disabled}
         className="w-[104px]"
         options={[
-          { value: "MB", label: "MB/sn" },
-          { value: "KB", label: "KB/sn" },
+          { value: "MB", label: `MB/${t.common.perSecond}` },
+          { value: "KB", label: `KB/${t.common.perSecond}` },
         ]}
       />
       <Button type="submit" size="sm" disabled={disabled || !changed}>
-        Uygula
+        {t.common.apply}
       </Button>
     </form>
   );

@@ -6,27 +6,30 @@ import { FilePlus2, FolderSearch, Gamepad2, Play } from "lucide-react";
 import { compareRecent, launchGame, pickAndScan, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { registerCommandProvider } from "@/features/command-palette/commandRegistry";
+import { getT } from "@/i18n";
 import { useLibraryView } from "./library-view";
 
 registerCommandProvider("library", () => {
   const { games, running, load } = useLibrary.getState();
   if (load === "offline") return [];
+  const t = getT().library;
+  const c = t.commands;
 
   const actions = [
     {
       id: "library:scan",
-      title: "Klasör tara",
-      group: "Kütüphane",
+      title: t.scanFolder,
+      group: c.group,
       icon: FolderSearch,
-      keywords: ["oyun", "tara", "scan", "ekle"],
+      keywords: c.scanKeywords,
       perform: pickAndScan,
     },
     {
       id: "library:add",
-      title: "Oyun ekle",
-      group: "Kütüphane",
+      title: t.addGame,
+      group: c.group,
       icon: FilePlus2,
-      keywords: ["exe", "manuel", "add"],
+      keywords: c.addKeywords,
       perform: () => {
         useUiStore.getState().navigate("library");
         useLibraryView.getState().setAddOpen(true);
@@ -42,19 +45,19 @@ registerCommandProvider("library", () => {
       : [
           {
             id: `game:play:${game.id}`,
-            title: `Oyna: ${game.title}`,
-            group: "Oyunlar",
+            title: c.play(game.title),
+            group: c.games,
             icon: Play,
-            keywords: ["oyna", "başlat", "play"],
+            keywords: c.playKeywords,
             perform: () => launchGame(game),
           },
         ]),
     {
       id: `game:detail:${game.id}`,
-      title: `Detay: ${game.title}`,
-      group: "Oyunlar",
+      title: c.detail(game.title),
+      group: c.games,
       icon: Gamepad2,
-      keywords: ["detay", "aç", "sayfa"],
+      keywords: c.detailKeywords,
       perform: () => useUiStore.getState().openGame(game.id),
     },
   ]);

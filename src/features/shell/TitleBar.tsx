@@ -3,6 +3,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { useUiStore } from "@/app/ui-store";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { KeyCombo } from "@/components/ui/kbd";
+import { useT } from "@/i18n";
 import { appWindow, ipc } from "@/lib/tauri";
 import { useSubscription } from "@/lib/use-subscription";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,7 @@ import { cn } from "@/lib/utils";
 export function TitleBar() {
   const isMaximized = useIsMaximized();
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
+  const t = useT().shell;
 
   return (
     <header
@@ -30,7 +32,7 @@ export function TitleBar() {
       <button
         type="button"
         onClick={() => setPaletteOpen(true)}
-        aria-label="Komut paletini aç"
+        aria-label={t.openPalette}
         className={cn(
           "group flex h-8 w-[clamp(260px,34vw,440px)] items-center gap-2.5 rounded-lg border border-hairline bg-surface px-3",
           "text-[13px] text-faint transition-colors duration-150 hover:border-hairline-strong hover:bg-elevated hover:text-muted-foreground",
@@ -38,22 +40,22 @@ export function TitleBar() {
         )}
       >
         <Search className="size-3.5 shrink-0" aria-hidden />
-        <span className="truncate">Komut veya oyun ara…</span>
+        <span className="truncate">{t.searchHint}</span>
         <KeyCombo keys={["Ctrl", "K"]} className="ml-auto" />
       </button>
 
-      <nav className="flex h-full justify-self-end" aria-label="Pencere kontrolleri">
-        <WindowButton label="Küçült" onClick={appWindow.minimize}>
+      <nav className="flex h-full justify-self-end" aria-label={t.windowControls}>
+        <WindowButton label={t.minimize} onClick={appWindow.minimize}>
           <Minus className="size-4" strokeWidth={1.5} />
         </WindowButton>
-        <WindowButton label={isMaximized ? "Önceki boyuta getir" : "Ekranı kapla"} onClick={appWindow.toggleMaximize}>
+        <WindowButton label={isMaximized ? t.restore : t.maximize} onClick={appWindow.toggleMaximize}>
           {isMaximized ? (
             <Copy className="size-3.5 -scale-x-100" strokeWidth={1.5} />
           ) : (
             <Square className="size-3.5" strokeWidth={1.5} />
           )}
         </WindowButton>
-        <WindowButton label="Tepsiye gizle" onClick={ipc.hideMainWindow}>
+        <WindowButton label={t.hideToTray} onClick={ipc.hideMainWindow}>
           <X className="size-4" strokeWidth={1.5} />
         </WindowButton>
       </nav>

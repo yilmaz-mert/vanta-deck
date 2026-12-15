@@ -5,6 +5,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
@@ -29,6 +30,7 @@ export function DialogContent({
   className?: string;
   children: ReactNode;
 }) {
+  const t = useT();
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-50 bg-scrim" />
@@ -53,7 +55,7 @@ export function DialogContent({
             ) : null}
           </div>
           <DialogPrimitive.Close
-            aria-label="Kapat"
+            aria-label={t.common.close}
             className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="size-4" aria-hidden />

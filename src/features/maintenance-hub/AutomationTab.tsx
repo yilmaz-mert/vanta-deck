@@ -22,10 +22,12 @@ import {
   engineBand,
   removeRule,
   revertsOnExit,
+  ruleDisplayName,
+  TEMPLATE_RULE_NAMES,
   ruleFlow,
   setRuleEnabled,
   testRule,
-  TRIGGER_LABELS,
+  triggerLabel,
   describeAction,
   useAutomation,
 } from "@/app/automation";
@@ -39,86 +41,69 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { AutomationAction, AutomationLog, AutomationRule, AutomationTemplate, AutomationTrigger, DryRun } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 import { useHub } from "./hub-store";
 import { RuleDialog } from "./RuleDialog";
 
 interface TemplateCard {
   id: AutomationTemplate;
-  name: string;
   icon: LucideIcon;
-  text: string;
   trigger: AutomationTrigger;
   action: AutomationAction;
   /** "required": a game must be picked; "optional": it narrows the rule; none: any game / no game. */
   game?: "required" | "optional";
 }
 
-// Names mirror `Template::input` in Rust (a template counts as added when a rule has its name).
+// Display copy lives in the dictionary; the stored rule names are `TEMPLATE_RULE_NAMES`.
 const TEMPLATES: readonly TemplateCard[] = [
   {
     id: "pauseDownloads",
-    name: "Oyun Modu: İndirmeleri Duraklat",
     icon: PauseCircle,
-    text: "Oyun açılınca çalışan indirmeler durur, kapanınca yalnızca onlar sürer.",
     trigger: "gameLaunched",
     action: { kind: "pauseDownloads" },
   },
   {
     id: "highPerformance",
-    name: "Oyun Modu: Yüksek Performans Güç Planı",
     icon: Zap,
-    text: "Oyun boyunca Yüksek Performans planı; kapanınca önceki plan geri gelir.",
     trigger: "gameLaunched",
     action: { kind: "powerPlan", plan: "highPerformance" },
   },
   {
     id: "limitDownloads",
-    name: "Düşük Ping: İndirmeleri 1 MB/sn Sınırla",
     icon: Gauge,
-    text: "İndirmeler sürer ama bağlantıyı boğmaz; oyun kapanınca kayıtlı sınır döner.",
     trigger: "gameLaunched",
     action: { kind: "limitDownloads", kbps: 1024 },
   },
   {
     id: "competitivePause",
-    name: "Rekabetçi Mod: İndirmeleri Duraklat",
     icon: Swords,
-    text: "Yalnızca seçtiğin oyun için: açılınca indirmeler durur, kapanınca sürer.",
     trigger: "gameLaunched",
     action: { kind: "pauseDownloads" },
     game: "required",
   },
   {
     id: "competitiveLimit",
-    name: "Rekabetçi Mod: İndirmeleri Sınırla",
     icon: Swords,
-    text: "Yalnızca seçtiğin oyun için: indirmeler 512 KB/sn ile sınırlanır, ping düşük kalır.",
     trigger: "gameLaunched",
     action: { kind: "limitDownloads", kbps: 512 },
     game: "required",
   },
   {
     id: "cloudSaveOnExit",
-    name: "Oyun Kapanınca Cloud Save Yedekle",
     icon: CloudUpload,
-    text: "Oyun kapanınca kayıtlar Google Drive'a yedeklenir; tüm oyunlar ya da seçtiğin oyun.",
     trigger: "gameExited",
     action: { kind: "cloudBackup" },
     game: "optional",
   },
   {
     id: "notifyWhenDownloadsDone",
-    name: "İndirmeler Bitince Bildir",
     icon: BellRing,
-    text: "Kuyruktaki tüm indirmeler tamamlanınca bildirim gelir.",
     trigger: "allDownloadsCompleted",
     action: { kind: "notify" },
   },
   {
     id: "sleepWhenDownloadsDone",
-    name: "İndirmeler Bitince Sistemi Uyut",
     icon: Moon,
-    text: "Tüm indirmeler bitince 60 sn'lik iptal edilebilir geri sayımdan sonra PC uyur.",
     trigger: "allDownloadsCompleted",
     action: { kind: "systemSleep" },
   },
@@ -127,6 +112,7 @@ const TEMPLATES: readonly TemplateCard[] = [
 const LOGS_SHOWN = 30;
 
 export function AutomationTab() {
+  const a = useT().automation.tab;
   const rules = useAutomation((s) => s.rules);
   const logs = useAutomation((s) => s.logs);
   const creating = useHub((s) => s.ruleDialog);
@@ -137,9 +123,9 @@ export function AutomationTab() {
     <div className="mt-6 flex flex-col gap-3">
       <EngineBand />
 
-      <section aria-label="Hazır kurallar" className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @5xl:grid-cols-4">
+      <section aria-label={a.readyRules} className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @5xl:grid-cols-4">
         {TEMPLATES.map((t) => (
-          <TemplateTile key={t.id} template={t} added={t.game !== "required" && names.has(t.name)} />
+          <TemplateTile key={t.id} template={t} added={t.game !== "required" && names.has(TEMPLATE_RULE_NAMES[t.id])} />
         ))}
       </section>
 
@@ -147,19 +133,19 @@ export function AutomationTab() {
         <Panel className="col-span-12 @4xl:col-span-7">
           <PanelHeader
             icon={ListChecks}
-            title="Kurallar"
+            title={a.rules}
             aside={
               <Button size="sm" variant="ghost" onClick={() => setCreating(true)}>
                 <Plus aria-hidden />
-                Yeni kural
+                {a.newRule}
               </Button>
             }
           />
           {rules === null ? (
-            <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Kurallar okunuyor…</p>
+            <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{a.loadingRules}</p>
           ) : rules.length === 0 ? (
             <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">
-              Henüz kural yok. Yukarıdaki hazır kurallardan birini ekle ya da kendi kuralını oluştur.
+              {a.noRules}
             </p>
           ) : (
             <ul className="flex flex-col gap-2 px-3 pt-1 pb-3">
@@ -171,10 +157,10 @@ export function AutomationTab() {
         </Panel>
 
         <Panel className="col-span-12 @4xl:col-span-5">
-          <PanelHeader icon={History} title="Son çalışanlar" />
+          <PanelHeader icon={History} title={a.recentRuns} />
           {logs.length === 0 ? (
             <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">
-              Bir kural çalıştığında burada görünür: ne oldu, ne yapıldı, sonuç.
+              {a.noLogs}
             </p>
           ) : (
             <ol className="px-5 pt-1 pb-4">
@@ -197,6 +183,7 @@ export function AutomationTab() {
  * the engine did. The dot breathes (opacity only) while a rule is in force.
  */
 function EngineBand() {
+  const a = useT().automation.tab;
   const rules = useAutomation((s) => s.rules);
   const status = useAutomation((s) => s.status);
   const last = useAutomation((s) => s.logs[0] ?? null);
@@ -210,12 +197,12 @@ function EngineBand() {
         {engineBand({ activeRules: enabled, powerPlan: status?.powerPlan ?? null, torrent: torrentStateText(rows) })}
       </p>
       {inForce > 0 ? (
-        <span className="numeric shrink-0 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[12px] font-medium text-foreground">{inForce} kural devrede</span>
+        <span className="numeric shrink-0 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[12px] font-medium text-foreground">{a.inForce(inForce)}</span>
       ) : null}
       {last ? (
         <p className="ml-auto hidden min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground @4xl:flex" title={last.message}>
-          <span className="shrink-0 text-faint">Son:</span>
-          <span className="min-w-0 truncate">{last.ruleName ?? last.event}</span>
+          <span className="shrink-0 text-faint">{a.last}</span>
+          <span className="min-w-0 truncate">{last.ruleName !== null ? ruleDisplayName(last.ruleName) : last.event}</span>
           <span className="numeric shrink-0 text-faint">{formatAgo(last.at)}</span>
         </p>
       ) : null}
@@ -225,16 +212,17 @@ function EngineBand() {
 
 /** `Tetikleyici [Oyun açılınca] → Aksiyon [Güç: Yüksek Performans] → Geri alma [Kapanınca geri al]`. */
 function FlowChips({ trigger, action }: { trigger: AutomationTrigger; action: AutomationAction }) {
+  const a = useT().automation.tab;
   const flow = ruleFlow(trigger, action);
   return (
-    <p className="flex flex-wrap items-end gap-x-1.5 gap-y-2" aria-label={`Tetikleyici: ${flow.trigger}, aksiyon: ${flow.action}${flow.undo ? `, geri alma: ${flow.undo}` : ""}`}>
-      <FlowBadge label="Tetikleyici" text={flow.trigger} />
+    <p className="flex flex-wrap items-end gap-x-1.5 gap-y-2" aria-label={a.flowLabel(flow.trigger, flow.action, flow.undo)}>
+      <FlowBadge label={a.trigger} text={flow.trigger} />
       <ArrowRight className="mb-1 size-3.5 shrink-0 text-faint" aria-hidden />
-      <FlowBadge label="Aksiyon" text={flow.action} accent />
+      <FlowBadge label={a.action} text={flow.action} accent />
       {flow.undo ? (
         <>
           <ArrowRight className="mb-1 size-3.5 shrink-0 text-faint" aria-hidden />
-          <FlowBadge label="Geri alma" text={flow.undo} muted />
+          <FlowBadge label={a.undo} text={flow.undo} muted />
         </>
       ) : null}
     </p>
@@ -259,6 +247,9 @@ function FlowBadge({ label, text, accent = false, muted = false }: { label: stri
 }
 
 function TemplateTile({ template: t, added }: { template: TemplateCard; added: boolean }) {
+  const automation = useT().automation;
+  const a = automation.tab;
+  const copy = automation.templates[t.id];
   const games = useLibrary((s) => s.games);
   const [gameId, setGameId] = useState("");
   const Icon = t.icon;
@@ -266,19 +257,19 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
   return (
     <div className="card-edge flex flex-col rounded-[14px] border border-card-border bg-surface p-4">
       <Icon className="size-5 text-brand" strokeWidth={1.75} aria-hidden />
-      <h3 className="mt-3 text-[14px] leading-snug font-medium text-foreground">{t.name}</h3>
-      <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t.text}</p>
+      <h3 className="mt-3 text-[14px] leading-snug font-medium text-foreground">{copy.name}</h3>
+      <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{copy.text}</p>
       <div className="mt-3">
         <FlowChips trigger={t.trigger} action={t.action} />
       </div>
       {t.game ? (
         <div className="mt-3">
           <Select
-            aria-label={`${t.name}: oyun`}
+            aria-label={a.gameFor(copy.name)}
             value={gameId}
             onValueChange={setGameId}
-            placeholder="Oyun seç"
-            options={[...(t.game === "optional" ? [{ value: "", label: "Tüm oyunlar" }] : []), ...(games ?? []).map((g) => ({ value: g.id, label: g.title }))]}
+            placeholder={a.pickGame}
+            options={[...(t.game === "optional" ? [{ value: "", label: a.allGames }] : []), ...(games ?? []).map((g) => ({ value: g.id, label: g.title }))]}
           />
         </div>
       ) : null}
@@ -289,7 +280,7 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
           disabled={added || needsPick}
           onClick={() => void addTemplate(t.id, t.game && gameId !== "" ? gameId : null)}
         >
-          {added ? "Eklendi" : needsPick ? "Önce oyun seç" : "Tek tıkla ekle"}
+          {added ? a.added : needsPick ? a.pickGameFirst : a.addOneClick}
         </Button>
       </div>
     </div>
@@ -297,6 +288,9 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
 }
 
 function RuleRow({ rule }: { rule: AutomationRule }) {
+  const t = useT();
+  const a = t.automation.tab;
+  const name = ruleDisplayName(rule.name);
   const [confirm, setConfirm] = useState(false);
   const [testing, setTesting] = useState(false);
   const [dry, setDry] = useState<DryRun | null>(null);
@@ -315,44 +309,44 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
           className="mt-0.5"
           checked={rule.enabled}
           onCheckedChange={(on) => void setRuleEnabled(rule.id, on)}
-          aria-label={`${rule.name} ${rule.enabled ? "kapat" : "aç"}`}
+          aria-label={a.toggle(name, rule.enabled)}
         />
         <div className={cn("min-w-0 flex-1", !rule.enabled && "opacity-60")}>
           <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
-            {rule.name}
+            {name}
             {live ? (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                 <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand-alt" />
-                Devrede
+                {a.live}
               </span>
             ) : null}
           </p>
           <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-            {TRIGGER_LABELS[rule.trigger]}
-            {rule.trigger === "allDownloadsCompleted" ? "" : ` (${rule.gameId === null ? "tüm oyunlar" : (rule.gameTitle ?? "silinmiş oyun")})`}:{" "}
+            {triggerLabel(rule.trigger)}
+            {rule.trigger === "allDownloadsCompleted" ? "" : ` (${rule.gameId === null ? a.anyGame : (rule.gameTitle ?? a.deletedGame)})`}:{" "}
             {describeAction(rule.action)}
-            {revertsOnExit(rule.action) ? <span className="text-faint">. Oyun kapanınca geri alınır.</span> : null}
+            {revertsOnExit(rule.action) ? <span className="text-faint">{a.revertsNote}</span> : null}
           </p>
           <div className="mt-2.5">
             <FlowChips trigger={rule.trigger} action={rule.action} />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title="Kuralı hiçbir şeyi değiştirmeden dene">
+          <Button size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title={a.testTitle}>
             {testing ? <VantaLoader tone="mono" /> : <FlaskConical aria-hidden />}
-            {testing ? "Deneniyor…" : "Test Et"}
+            {testing ? a.testing : a.test}
           </Button>
           {confirm ? (
             <>
               <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-                Vazgeç
+                {t.common.cancel}
               </Button>
               <Button size="sm" variant="secondary" onClick={() => void removeRule(rule.id)}>
-                Sil
+                {a.delete}
               </Button>
             </>
           ) : (
-            <Button size="icon" variant="ghost" aria-label={`${rule.name} kuralını sil`} title="Sil" onClick={() => setConfirm(true)}>
+            <Button size="icon" variant="ghost" aria-label={a.deleteRule(name)} title={a.delete} onClick={() => setConfirm(true)}>
               <Trash2 aria-hidden />
             </Button>
           )}
@@ -365,12 +359,13 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
 
 /** What a test found: nothing was changed. */
 function DryRunNote({ dry, onClose }: { dry: DryRun; onClose: () => void }) {
+  const a = useT().automation.tab;
   return (
     <div className={cn("mt-3 ml-12 rounded-lg border px-3 py-2.5", dry.ok ? "border-card-border" : "border-warning/35")}>
       <p className="flex items-center gap-2 text-[12px] font-medium text-foreground">
         <FlaskConical className="size-3.5 text-brand" aria-hidden />
-        Test (hiçbir şey değişmedi): {dry.ok ? "çalışmaya hazır" : "dikkat edilmeli"}
-        <button type="button" aria-label="Test sonucunu kapat" onClick={onClose} className="ml-auto grid size-5 place-items-center rounded text-faint hover:text-foreground">
+        {a.dryTitle(dry.ok)}
+        <button type="button" aria-label={a.closeDry} onClick={onClose} className="ml-auto grid size-5 place-items-center rounded text-faint hover:text-foreground">
           <X className="size-3.5" aria-hidden />
         </button>
       </p>
@@ -386,25 +381,25 @@ function DryRunNote({ dry, onClose }: { dry: DryRun; onClose: () => void }) {
   );
 }
 
-const OUTCOME: Record<AutomationLog["outcome"], { label: string; dot: string }> = {
-  ok: { label: "Yapıldı", dot: "bg-brand-alt" },
-  skipped: { label: "Atlandı", dot: "bg-faint" },
-  failed: { label: "Başarısız", dot: "bg-destructive" },
+const OUTCOME_DOT: Record<AutomationLog["outcome"], string> = {
+  ok: "bg-brand-alt",
+  skipped: "bg-faint",
+  failed: "bg-destructive",
 };
 
 function LogRow({ log }: { log: AutomationLog }) {
-  const outcome = OUTCOME[log.outcome];
+  const outcomes = useT().automation.tab.outcomes;
   return (
     <li className="flex gap-3 border-t border-hairline py-2.5 first:border-t-0">
-      <span aria-hidden className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", outcome.dot)} />
+      <span aria-hidden className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", OUTCOME_DOT[log.outcome])} />
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2 text-[13px]">
           <span className="min-w-0 truncate text-foreground">{log.event}</span>
           <span className="numeric ml-auto shrink-0 text-[12px] text-faint">{formatAgo(log.at)}</span>
         </p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-          <span className="sr-only">{outcome.label}: </span>
-          {log.ruleName ? <span className="text-foreground/80">{log.ruleName}: </span> : null}
+          <span className="sr-only">{outcomes[log.outcome]}: </span>
+          {log.ruleName ? <span className="text-foreground/80">{ruleDisplayName(log.ruleName)}: </span> : null}
           {log.message}
         </p>
       </div>

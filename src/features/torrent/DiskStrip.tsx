@@ -4,6 +4,7 @@ import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
 import { dialogs, type Drive, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { isCrowded } from "@/features/maintenance-hub/disk";
@@ -13,6 +14,7 @@ const REFRESH_MS = 20_000;
 
 /** The folder new downloads go into and how much room its drive has left — live. */
 export function DiskStrip({ aside }: { aside?: ReactNode }) {
+  const t = useT().torrent;
   const settings = useTorrents((s) => s.settings);
   const [drives, setDrives] = useState<Drive[] | null>(null);
 
@@ -44,9 +46,9 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
   const open = () =>
     ipc.storage
       .openFolder(settings.downloadDir)
-      .catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: `${errorMessage(e)} (klasör ilk indirmede oluşturulur)` }));
+      .catch((e: unknown) => notify({ tone: "error", title: t.notices.folderOpenFailed, message: t.notices.folderCreatedOnFirst(errorMessage(e)) }));
   const change = async () => {
-    const picked = await dialogs.pickFolder("İndirme klasörünü seç");
+    const picked = await dialogs.pickFolder(t.disk.pickFolder);
     if (picked) await updateTorrentSettings({ downloadDir: picked });
   };
 
@@ -62,21 +64,21 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
         </span>
         {drive ? (
           <span className={cn("numeric", low ? "text-warning" : "text-muted-foreground")}>
-            <span className="font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> boş
-            {low ? " — sürücü neredeyse dolu" : ""}
+            <span className="font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> {t.disk.free}
+            {low ? t.disk.almostFull : ""}
           </span>
         ) : (
-          <span className="text-faint">boş alan okunuyor…</span>
+          <span className="text-faint">{t.disk.readingFree}</span>
         )}
       </p>
       <div className="flex shrink-0 items-center gap-1">
         <Button size="sm" variant="ghost" onClick={() => void open()}>
           <FolderOpen aria-hidden />
-          Klasörü aç
+          {t.disk.openFolder}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => void change()}>
           <FolderSync aria-hidden />
-          Değiştir
+          {t.disk.change}
         </Button>
       </div>
       {aside ? <div className="flex shrink-0 items-center gap-2 border-l border-card-border pl-3">{aside}</div> : null}

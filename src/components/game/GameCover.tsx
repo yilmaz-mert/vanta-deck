@@ -2,6 +2,7 @@
  * 2:3 cover art. With no cached cover, a monochrome geometric plate derived
  * from the game id stands in — the same game always gets the same plate.
  */
+import { upper } from "@/i18n";
 import type { Game } from "@/lib/tauri";
 import { assetUrl } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -43,7 +44,7 @@ function seedOf(text: string): number {
 export function initialsOf(title: string): string {
   const words = title.split(/[\s:_\-–—.]+/u).filter((w) => /\p{L}|\p{N}/u.test(w));
   const letters = words.length > 1 ? words.slice(0, 2).map((w) => w[0] ?? "") : [title.slice(0, 2)];
-  return letters.join("").toLocaleUpperCase("tr");
+  return upper(letters.join(""));
 }
 
 /** Four line-drawn motifs on a 200×300 plate; stroke = currentColor. */

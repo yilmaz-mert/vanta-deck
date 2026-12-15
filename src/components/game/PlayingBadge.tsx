@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /** Live "Oynanıyor" marker: pulsing cyan dot + label (+ optional live clock). */
@@ -12,6 +13,7 @@ export function PlayingBadge({
   /** Extra content after the label, e.g. a `SessionClock`. */
   children?: ReactNode;
 }) {
+  const t = useT().library;
   return (
     <span
       className={cn(
@@ -21,7 +23,7 @@ export function PlayingBadge({
       )}
     >
       <span aria-hidden className={cn("live-dot rounded-full bg-brand-alt", size === "sm" ? "size-1.5" : "size-2")} />
-      {size === "sm" ? "Oynanıyor" : "Oynanıyor…"}
+      {size === "sm" ? t.playing : t.playingLong}
       {children}
     </span>
   );

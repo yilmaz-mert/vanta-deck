@@ -1,5 +1,5 @@
-//! Appearance preferences (theme, palette, accent, font, UI scale): the one
-//! source of truth, stored as `$APPDATA/appearance.json`.
+//! Appearance preferences (theme, palette, accent, font, UI scale, interface
+//! language): the one source of truth, stored as `$APPDATA/appearance.json`.
 //!
 //! # Interface
 //! - [`create_windows`] — call once from `setup` (windows are `create: false`
@@ -9,6 +9,11 @@
 //!   native windows and broadcast as `vanta://appearance-changed`.
 //! - A missing or unreadable file means the defaults; an invalid value is
 //!   rejected on save.
+//! - Language: `system` (default, also for files from before it existed)
+//!   follows Windows' first preferred display language when it is in the
+//!   pool ([`Locale`]), English otherwise ([`system_locale`]). The init
+//!   script hands the webview that system locale and sets `<html lang>`
+//!   before the first paint.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -79,6 +84,55 @@ pub enum UiScale {
     Comfortable,
 }
 
+/// The interface language the user picked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    Tr,
+    En,
+}
+
+/// A language the interface is translated into (the pool).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Locale {
+    Tr,
+    En,
+}
+
+impl Locale {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Tr => "tr",
+            Self::En => "en",
+        }
+    }
+
+    /// The pool's language for a BCP 47 tag (`tr-TR`, `en_US`, `TR`); `None`
+    /// when it is not translated.
+    fn from_tag(tag: &str) -> Option<Self> {
+        let primary = tag.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
+        match primary.as_str() {
+            "tr" => Some(Self::Tr),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+}
+
+/// Windows' first preferred display language, if it is in the pool;
+/// English otherwise (also when it cannot be read).
+fn locale_of_first(mut preferred: impl Iterator<Item = String>) -> Locale {
+    preferred.next().and_then(|tag| Locale::from_tag(&tag)).unwrap_or(Locale::En)
+}
+
+/// The interface language "System" stands for on this PC.
+pub fn system_locale() -> Locale {
+    locale_of_first(sys_locale::get_locales())
+}
+
 /// Mirrored by `Appearance` in `src/lib/tauri.ts`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -90,6 +144,7 @@ pub struct Appearance {
     pub accent: Option<String>,
     pub font: UiFont,
     pub scale: UiScale,
+    pub language: Language,
 }
 
 impl Appearance {
@@ -103,6 +158,15 @@ impl Appearance {
             self.accent = Some(accent);
         }
         Ok(self)
+    }
+
+    /// The language the interface shows, with `system` resolved.
+    pub fn locale(&self, system: Locale) -> Locale {
+        match self.language {
+            Language::System => system,
+            Language::Tr => Locale::Tr,
+            Language::En => Locale::En,
+        }
     }
 
     /// Webview zoom of the main window. The tray widget has a fixed size and
@@ -154,15 +218,20 @@ impl Appearance {
         }
     }
 
-    /// Hands the preferences to the webview before any of its scripts run.
-    fn init_script(&self) -> AppResult<String> {
+    /// Hands the preferences (and the system's language) to the webview
+    /// before any of its scripts run.
+    fn init_script(&self, system: Locale) -> AppResult<String> {
         let json = serde_json::to_string(self).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        let system_tag = system.tag();
+        let lang = self.locale(system).tag();
         // The attributes `src/index.css` themes by must be on <html> before the
         // first paint, i.e. before the app's own module scripts run.
         Ok(format!(
             r#"(() => {{
   const a = (window.__VANTA_APPEARANCE__ = {json});
+  window.__VANTA_SYSTEM_LOCALE__ = "{system_tag}";
   const apply = () => {{
+    document.documentElement.lang = "{lang}";
     const dark = a.mode === "dark" || (a.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     const root = document.documentElement;
     root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
@@ -235,7 +304,7 @@ fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
 pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
     let store = AppearanceStore::open(data_dir);
     let appearance = store.get();
-    let script = appearance.init_script()?;
+    let script = appearance.init_script(system_locale())?;
     app.manage(store);
     for config in &app.config().app.windows {
         let window = WebviewWindowBuilder::from_config(app.handle(), config)?
@@ -302,6 +371,33 @@ mod tests {
         assert_eq!(reopened.light_palette, LightPalette::WarmPaper);
         assert_eq!(reopened.accent.as_deref(), Some("#ff8800"));
         assert_eq!(reopened.scale, UiScale::Compact);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_language_follows_windows_only_when_it_is_translated() {
+        let first = |tags: &[&str]| locale_of_first(tags.iter().map(|t| (*t).to_owned()));
+        assert_eq!(first(&["tr-TR", "en-US"]), Locale::Tr);
+        assert_eq!(first(&["TR"]), Locale::Tr);
+        assert_eq!(first(&["en_GB"]), Locale::En);
+        assert_eq!(first(&["de-DE", "tr-TR"]), Locale::En, "only the first preference counts");
+        assert_eq!(first(&[]), Locale::En, "unreadable means English");
+        let system = Appearance::default();
+        assert_eq!(system.language, Language::System);
+        assert_eq!(system.locale(Locale::Tr), Locale::Tr);
+        let english = Appearance { language: Language::En, ..Appearance::default() };
+        assert_eq!(english.locale(Locale::Tr), Locale::En);
+    }
+
+    #[test]
+    fn a_file_from_before_languages_follows_the_system() -> AppResult<()> {
+        let dir = temp_dir()?;
+        std::fs::write(dir.join(FILE), br#"{"mode":"light","darkPalette":"vanta","lightPalette":"daylight","accent":null,"font":"inter","scale":"default"}"#)?;
+        let got = AppearanceStore::open(&dir).get();
+        assert_eq!((got.mode, got.font, got.language), (ThemeMode::Light, UiFont::Inter, Language::System));
+        AppearanceStore::open(&dir).save(Appearance { language: Language::En, ..got })?;
+        assert_eq!(AppearanceStore::open(&dir).get().language, Language::En);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

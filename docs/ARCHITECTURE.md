@@ -51,7 +51,7 @@
 src-tauri/src/
 ├── lib.rs                # Sadece kablolama: plugin'ler, state, pencere olayı yönlendirme, generate_handler!
 ├── core/                 # Modüllerden bağımsız ortak yapı taşları
-│   ├── appearance.rs     # görünüm tercihleri (appearance.json) + pencereleri boyalı kurma
+│   ├── appearance.rs     # görünüm tercihleri (appearance.json) + pencereleri boyalı kurma + dil tercihi (system|tr|en) ve Windows UI dili (`sys-locale`)
 │   ├── title.rs          # başlık normalizasyonu + arama sonucu puanlama
 │   ├── markup.rs         # uzak BBCode/HTML → düz metin satırları
 │   ├── magnet.rs         # magnet bulma/doğrulama/normalleştirme (feeds ve torrent ortak kullanır)
@@ -216,6 +216,7 @@ src-tauri/src/
 src/
 ├── main.tsx / App.tsx    # Kök; App pencere etiketine göre MainShell ya da TrayWidget'ı lazy yükler
 ├── index.css             # Tailwind v4 + Obsidian Bento tokenları (tek kaynak)
+├── i18n/                 # Sözlükler (tr = kaynak, en = Messages), useT/getT, Intl biçimleyicileri, <Rich> (§3.6.1)
 ├── app/                  # Uygulama geneli durum ve metadata (feature'lardan bağımsız)
 │   ├── navigation.ts     # PageId, nav grupları (Faz 1–3), planlı modül metinleri — saf veri
 │   ├── ui-store.ts       # zustand: sayfa, oyun detayı (detailGameId), sol menü, palet, kalıcı tercihler
@@ -258,6 +259,15 @@ src/
 - Her pencere yalnızca kendi UI chunk'ını yükler (`React.lazy`); palet ilk açılıştan önce boşta önceden yüklenir. Kütüphane sayfası, detay görünümü ve diyaloglar ayrı chunk'lardır.
 - Kütüphane ızgarası satır bazında sanallaştırılır (`useVirtualGrid`, kaydırma kökü `<main data-scroll-root>`); yalnızca görünen satırlar (± 2) render edilir ve hook yalnızca satır penceresi değişince yeniden render eder.
 - `components/ui` primitive'leri shadcn/ui kalıbını izler (`cva` varyantları + `cn`), `components.json` ile CLI uyumludur.
+
+### 3.6.1 Dil Desteği (i18n)
+- **Havuz:** Türkçe + İngilizce. `src/i18n/tr/` kaynak sözlüktür ve şekli `Messages` tipidir; `src/i18n/en/` her alanı `Messages[...]` olarak uygular, eksik ya da fazla anahtar **tip hatasıdır**. Alan başına bir dosya (`common`, `shell`, `settings`, `library`, `torrent`, `feeds`, `cloud`, `overview`, `tray`, `automation`, `maintenance`). Bağımlılık yok (i18next vb. değil): ~bin metin, iki dil, tip güvenliği yeterli.
+- **Seçim:** Ayarlar › Görünüm › Dil: `Sistem` (varsayılan) · `Türkçe` · `English`. Tercih `core::appearance` (`appearance.json`, `language`) içinde Rust'ta saklanır; eski dosyada alan yoksa `system`.
+- **Sistem dili:** Rust `sys-locale` ile Windows'un ilk tercih edilen UI dilini okur; havuzda yoksa **İngilizce**. Sonuç ilk boyamadan önce `window.__VANTA_SYSTEM_LOCALE__` olarak enjekte edilir ve `<html lang>` hemen ayarlanır (yanlış dilde parlama yok). Dil değişimi her iki pencereye (`main`, `tray-widget`) mevcut appearance olayıyla yayılır.
+- **Kullanım:** bileşenler `useT()` (dil değişince yeniden render), React dışı kod (`app/` store bildirimleri, palet sağlayıcıları, saf yardımcılar) çağrı anında `getT()`. Parametreli metin fonksiyondur (`(n) => …`), İngilizce çoğullar orada çözülür. Cümle içinde biçimli (`numeric`) parça gereken yerde `{ad}` yer tutuculu metin + `<Rich text values>`.
+- **Biçim:** tarih/göreli zaman/sayı/sıralama `Intl` üzerinden aktif dile göre (`dateFormat`, `relativeFormat`, `formatCount`, `collator`, `lower`/`upper`); yüzde `common.percent` (`%42` / `42%`). Ham `"tr"` locale etiketi feature kodunda kullanılmaz.
+- **Kimlik ≠ metin:** Rust'ın sakladığı değerler çevrilmez, yalnızca gösterilirken eşlenir: şablon kural adları (`TEMPLATE_RULE_NAMES` → `ruleDisplayName`), haber meta anahtarları (`Boyut`, `Tür`…). Node testli saf dosyalar (`care.ts`, `automation-copy.ts`, `drop.ts`…) sözlüğü göreli `.ts` yoluyla import eder.
+- **Kapsam dışı (i18n 2. aşama):** Rust kaynaklı metinler — `AppError` mesajları, tepsi menüsü, Windows bildirimleri, otomasyon log/test satırları, bakım hedef adları/açıklamaları, haber meta anahtarları. Bunlar `Appearance` dil tercihi + `system_locale()` ile Rust'ta yerelleştirilecek; o zamana kadar Türkçe gelir.
 
 ### 3.7 Sayfa Yerleşimi ve Genel Bakış (Adım 4.1)
 - **Geniş yerleşim standardı:** `MainShell.pageWidth` — Genel Bakış, Repack Oyunlar, İndirmeler ve Bakım & Otomasyon `max-w-[1600px]`, Kütüphane ızgarası `1800px`, diğerleri `1440px`. Sayfa kökü `@container`'dır; kırılımlar viewport değil **container query**'dir (`@3xl/@4xl/@5xl`), çünkü sol menü içerik genişliğini değiştirir. Dar pencerede her şey tek kolona düşer.
@@ -415,3 +425,6 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-15 | Adım 4.5: kurulum hedefi indirme klasörüyle örtüşemez; "Kurulum dosyalarını temizle" yalnızca kayıttaki torrent dosyalarını siler | Temizlik kurulu oyuna hiçbir yoldan dokunamaz; kullanıcının klasöre eklediği dosyalar da korunur |
 | 2026-12-15 | Adım 4.5.1: kurulum sonucu çıkış kodundan + hedefteki taze `unins*.dat`'tan sınıflandırılır; UAC yolunda yükseltilmemiş bir PowerShell `WaitForExit` + `ExitCode` bildirir | FitGirl `setup.exe` `requireAdministrator` (her kurulum UAC yolundan); eski yardımcı pid verip kapanıyordu, çıkış kodu hiç okunmuyordu ve Cancel "kurulum sonucu" gibi görünüyordu. Tanıtıcıyı orta bütünlük düzeyindeki süreç tutar: hiçbir Vanta kodu yükselmez |
 | 2026-12-15 | Adım 4.5.1: Sessiz mod kaldırıldı; yükseltilmiş gözetmen, QuickSFV kapatma ve ses susturma reddedildi | Sessiz modda Inno varsayılan bileşenleri kurar (FitGirl'de DirectX işaretli), `use2gb` özel kutusu ayarlanamaz, ISDone/unarc hataları bastırılamayan `MsgBox`'tır. QuickSFV yükseltilmiş kurulumun çocuğudur: kapatmak/gizlemek Vanta kodunu yükseltmeyi (§3.1), ses COM'u `unsafe`'i ya da gizli PowerShell `Add-Type`'ı (AV sezgisi) gerektirir. Yerine: görünür sihirbaz + kontrol listesi + kayıt defterinden bileşen denetimi + Vanta içi MD5 |
+| 2026-12-15 | i18n 1. aşama: arayüz Türkçe + İngilizce; bağımlılıksız, tipli sözlük (`tr` kaynak, `en: Messages`) | İki dil ve ~bin metin için i18next gereksiz yük; eksik çeviri derleme anında yakalanır, parametreli metinler düz fonksiyon |
+| 2026-12-15 | i18n 1. aşama: "Sistem" dili Rust'ta `sys-locale` ile okunur, havuzda yoksa İngilizce; ilk boyamadan önce enjekte edilir | `navigator.language` WebView2'nin dilidir, Windows'unki değil; ilk karede yanlış dil parlamaz. Tercih `appearance.json`'da, iki pencere aynı olayla eşitlenir |
+| 2026-12-15 | i18n 1. aşama: Rust'ın sakladığı kimlikler (şablon kural adları, meta anahtarları) çevrilmez, gösterimde eşlenir | Dil değişince "eklendi" eşleşmesi ve mevcut kurallar bozulmaz; Rust tarafı metinleri i18n 2. aşamada yerelleşir |

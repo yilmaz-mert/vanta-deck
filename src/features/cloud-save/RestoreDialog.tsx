@@ -5,6 +5,7 @@ import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { useT } from "@/i18n";
 
 export interface RestoreRequest {
   /** The library game the files are written for. */
@@ -22,6 +23,8 @@ export interface RestoreRequest {
 
 /** Confirmation before overwriting local saves. Closing is blocked while it runs. */
 export function RestoreDialog({ request, onClose }: { request: RestoreRequest | null; onClose: () => void }) {
+  const t = useT();
+  const r = t.cloud.restore;
   const [running, setRunning] = useState(false);
 
   const run = async () => {
@@ -37,32 +40,31 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
       {request ? (
         <DialogContent
           size="sm"
-          title={`${request.title} bu sürüme geri dönsün mü?`}
-          description="Yedekteki dosyalar kayıt klasörlerine yazılır. Üzerine yazılacak her dosya önce bu bilgisayarda yedeklenir; hiçbir dosya silinmez."
+          title={r.title(request.title)}
+          description={r.body}
         >
           <DialogBody className="flex flex-col gap-4 pb-2">
             <dl className="grid grid-cols-3 gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3">
               <div className="min-w-0">
-                <dt className="text-[12px] text-faint">Tarih</dt>
+                <dt className="text-[12px] text-faint">{r.date}</dt>
                 <dd className="numeric mt-1 truncate text-[13px] text-foreground">{formatDateTime(request.createdAt)}</dd>
               </div>
               <div>
-                <dt className="text-[12px] text-faint">Boyut</dt>
+                <dt className="text-[12px] text-faint">{r.size}</dt>
                 <dd className="numeric mt-1 text-[13px] text-foreground">{formatBytes(request.sizeBytes)}</dd>
               </div>
               <div>
-                <dt className="text-[12px] text-faint">Dosya</dt>
+                <dt className="text-[12px] text-faint">{r.files}</dt>
                 <dd className="numeric mt-1 text-[13px] text-foreground">{request.fileCount ?? "—"}</dd>
               </div>
             </dl>
             {request.fromOtherRecord ? (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                Bu yedek "{request.fromOtherRecord}" kaydına ait. Geri yükleyince Drive'daki klasörü bu oyuna bağlanır ve sonraki
-                yedekler oraya gider.
+                {r.otherRecord(request.fromOtherRecord)}
               </p>
             ) : null}
             <div>
-              <p className="text-[12px] text-faint">Yazılacak konumlar</p>
+              <p className="text-[12px] text-faint">{r.targets}</p>
               {request.targets.length > 0 ? (
                 <ul className="mt-1.5 flex flex-col gap-1">
                   {request.targets.map((t) => (
@@ -72,17 +74,17 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
                   ))}
                 </ul>
               ) : (
-                <p className="mt-1.5 text-[13px] text-muted-foreground">Yedeğin içindeki konumlar, bu bilgisayardaki karşılıklarına çevrilir.</p>
+                <p className="mt-1.5 text-[13px] text-muted-foreground">{r.mapped}</p>
               )}
             </div>
           </DialogBody>
           <DialogFooter className="justify-end">
             <Button onClick={onClose} disabled={running}>
-              Vazgeç
+              {t.common.cancel}
             </Button>
             <Button variant="primary" onClick={() => void run()} disabled={running}>
               {running ? <VantaLoader tone="mono" /> : <History />}
-              Geri yükle
+              {r.restore}
             </Button>
           </DialogFooter>
         </DialogContent>

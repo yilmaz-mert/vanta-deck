@@ -7,6 +7,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
+import { getT, useT } from "@/i18n";
 import { dialogs, ipc } from "@/lib/tauri";
 import { useLibraryView } from "./library-view";
 
@@ -18,13 +19,15 @@ function titleFromExe(path: string): string {
 
 /** Adds a single game from an .exe the user picks. */
 export function AddGameDialog() {
+  const t = useT();
+  const a = t.library.add;
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
   const [exePath, setExePath] = useState("");
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
 
   const pickExe = async () => {
-    const picked = await dialogs.pickExe("Oyunun başlatma dosyasını seç");
+    const picked = await dialogs.pickExe(a.pickExe);
     if (!picked) return;
     setExePath(picked);
     if (!title.trim()) setTitle(titleFromExe(picked));
@@ -34,10 +37,10 @@ export function AddGameDialog() {
     e.preventDefault();
     if (!exePath) return;
     setSaving(true);
-    const game = await mutateGame("Oyun eklenemedi", () => ipc.library.addManual(title, exePath));
+    const game = await mutateGame(getT().library.add.failed, () => ipc.library.addManual(title, exePath));
     setSaving(false);
     if (!game) return;
-    notify({ tone: "success", title: `${game.title} kütüphaneye eklendi` });
+    notify({ tone: "success", title: getT().library.add.added(game.title) });
     setAddOpen(false);
     useUiStore.getState().openGame(game.id);
   };
@@ -46,38 +49,38 @@ export function AddGameDialog() {
     <Dialog open onOpenChange={(open) => !open && !saving && setAddOpen(false)}>
       <DialogContent
         size="sm"
-        title="Oyun ekle"
-        description="Tek bir oyunu başlatma dosyasıyla ekle. Kapak görseli SteamGridDB anahtarın varsa otomatik gelir."
+        title={a.title}
+        description={a.description}
       >
         <form onSubmit={(e) => void submit(e)} className="contents">
           <DialogBody className="flex flex-col gap-4">
-            <Field id="add-exe" label="Başlatma dosyası (.exe)">
+            <Field id="add-exe" label={a.exe}>
               <div className="flex gap-2">
                 <Input
                   id="add-exe"
                   readOnly
                   value={exePath}
-                  placeholder="Dosya seçilmedi"
+                  placeholder={a.noFile}
                   className="numeric text-[12px]"
                   onClick={() => void pickExe()}
                 />
                 <Button onClick={() => void pickExe()}>
                   <FileSearch />
-                  Seç
+                  {a.pick}
                 </Button>
               </div>
             </Field>
-            <Field id="add-title" label="Oyun adı" hint="Boş bırakırsan dosya adından üretilir.">
+            <Field id="add-title" label={a.name} hint={a.nameHint}>
               <Input id="add-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
             </Field>
           </DialogBody>
           <DialogFooter className="justify-end">
             <Button onClick={() => setAddOpen(false)} disabled={saving}>
-              Vazgeç
+              {t.common.cancel}
             </Button>
             <Button type="submit" variant="primary" disabled={!exePath || saving}>
               {saving ? <VantaLoader tone="mono" /> : null}
-              Kütüphaneye ekle
+              {a.submit}
             </Button>
           </DialogFooter>
         </form>

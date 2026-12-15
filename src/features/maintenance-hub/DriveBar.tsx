@@ -6,6 +6,8 @@ import { ScanBeam } from "@/components/ui/scan-beam";
 import { SegmentedStorageBar, type StorageSegment, StorageLegend } from "@/components/ui/segmented-storage-bar";
 import type { Drive } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { isCrowded, usedPercent } from "./disk";
 
 /** `C:\` → `C:` */
@@ -15,10 +17,10 @@ export function mountLabel(mount: string): string {
 
 /** Accent, cyan, neutral grey (Cloud Save is not a warning), hatched; the free space is the track. */
 const SEGMENTS = [
-  { key: "gamesBytes", label: "Oyunlar", tone: "brand" },
-  { key: "downloadsBytes", label: "Vanta Deck indirmeleri", tone: "brand-alt" },
-  { key: "appDataBytes", label: "Cloud Save & uygulama", tone: "neutral" },
-  { key: "otherBytes", label: "Diğer", tone: "hatched" },
+  { key: "gamesBytes", tone: "brand" },
+  { key: "downloadsBytes", tone: "brand-alt" },
+  { key: "appDataBytes", tone: "neutral" },
+  { key: "otherBytes", tone: "hatched" },
 ] as const;
 
 function driveName(drive: Drive): string {
@@ -27,31 +29,39 @@ function driveName(drive: Drive): string {
 
 /** The used part of a drive in segments (all four once measured; one neutral "used" before). */
 function segmentsOf(drive: Drive): StorageSegment[] {
-  if (!drive.breakdown) return [{ key: "used", label: "Kullanılan", value: drive.totalBytes - drive.freeBytes, tone: "neutral" }];
-  return SEGMENTS.map((s) => ({ key: s.key, label: s.label, value: drive.breakdown?.[s.key] ?? 0, tone: s.tone }));
+  const d = getT().maintenance.drive;
+  if (!drive.breakdown) return [{ key: "used", label: d.used, value: drive.totalBytes - drive.freeBytes, tone: "neutral" }];
+  return SEGMENTS.map((s) => ({ key: s.key, label: d.segments[s.key], value: drive.breakdown?.[s.key] ?? 0, tone: s.tone }));
 }
 
 function barLabel(drive: Drive): string {
-  return `${driveName(drive)}: ${formatBytes(drive.totalBytes - drive.freeBytes)} kullanılıyor, ${formatBytes(drive.freeBytes)} boş`;
+  return getT().maintenance.drive.barLabel(driveName(drive), formatBytes(drive.totalBytes - drive.freeBytes), formatBytes(drive.freeBytes));
 }
 
 /** One drive as a slim row: its name, free space and a usage strip. For the overview. */
 export function DriveBar({ drive }: { drive: Drive }) {
+  const d = useT().maintenance.drive;
   const crowded = isCrowded(drive);
   return (
     <div className="min-w-0">
       <div className="flex items-baseline gap-2">
         <HardDrive className="size-4 shrink-0 self-center text-muted-foreground" aria-hidden />
         <span className="truncate text-[13px] font-medium text-foreground">{driveName(drive)}</span>
-        {drive.isSystem ? <span className="text-[12px] text-faint">sistem</span> : null}
+        {drive.isSystem ? <span className="text-[12px] text-faint">{d.system}</span> : null}
         {crowded ? (
           <span className="numeric inline-flex items-center gap-1 text-[12px] text-warning">
-            <TriangleAlert className="size-3.5 self-center" aria-hidden />%{usedPercent(drive)} dolu
+            <TriangleAlert className="size-3.5 self-center" aria-hidden />
+            {d.full(usedPercent(drive))}
           </span>
         ) : null}
         <span className="ml-auto shrink-0 text-[12px] text-muted-foreground">
-          <span className={cn("numeric", crowded ? "text-warning" : "text-foreground")}>{formatBytes(drive.freeBytes)}</span> boş /{" "}
-          <span className="numeric">{formatBytes(drive.totalBytes)}</span>
+          <Rich
+            text={d.freeOfTotal}
+            values={{
+              free: <span className={cn("numeric", crowded ? "text-warning" : "text-foreground")}>{formatBytes(drive.freeBytes)}</span>,
+              total: <span className="numeric">{formatBytes(drive.totalBytes)}</span>,
+            }}
+          />
         </span>
       </div>
       <SegmentedStorageBar segments={segmentsOf(drive)} total={drive.totalBytes} label={barLabel(drive)} className="mt-2" />
@@ -80,6 +90,7 @@ export function DriveCard({
   onSelect?: () => void;
   action?: ReactNode;
 }) {
+  const d = useT().maintenance.drive;
   const crowded = isCrowded(drive);
   const selectable = onSelect !== undefined;
   const pending = drive.breakdown === null;
@@ -99,7 +110,7 @@ export function DriveCard({
               role: "button" as const,
               tabIndex: 0,
               "aria-pressed": selected,
-              "aria-label": `${driveName(drive)} sürücüsünün klasörlerini göster`,
+              "aria-label": d.showFolders(driveName(drive)),
               onClick: onSelect,
               onKeyDown: (e: React.KeyboardEvent) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -117,17 +128,18 @@ export function DriveCard({
         <header className="flex items-center gap-2">
           <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{driveName(drive)}</h3>
-          {drive.isSystem ? <span className="shrink-0 text-[12px] text-faint">sistem</span> : null}
+          {drive.isSystem ? <span className="shrink-0 text-[12px] text-faint">{d.system}</span> : null}
           {crowded ? (
             <span className="numeric ml-auto inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-1.5 text-[12px] font-medium text-warning">
-              <TriangleAlert className="size-3.5" aria-hidden />%{usedPercent(drive)} dolu
+              <TriangleAlert className="size-3.5" aria-hidden />
+              {d.full(usedPercent(drive))}
             </span>
           ) : (
-            <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">%{usedPercent(drive)} dolu</span>
+            <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">{d.full(usedPercent(drive))}</span>
           )}
         </header>
 
-        <p className="mt-4 text-[12px] text-faint">Boş alan</p>
+        <p className="mt-4 text-[12px] text-faint">{d.freeSpace}</p>
         <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
           <span className={cn("numeric text-[28px] leading-none font-semibold tracking-[-0.025em]", crowded ? "text-warning" : "text-foreground")}>
             {formatBytes(drive.freeBytes)}
@@ -140,7 +152,7 @@ export function DriveCard({
         {pending ? (
           <p className="mt-3.5 flex items-center gap-2 text-[12px] text-muted-foreground" aria-live="polite">
             {measuring ? <VantaLoader size={16} /> : null}
-            {measuring ? "Dağılım ölçülüyor…" : "Dağılım için Yeniden ölç"}
+            {measuring ? d.measuringBreakdown : d.remeasureForBreakdown}
           </p>
         ) : (
           <StorageLegend segments={segmentsOf(drive)} format={formatBytes} className="mt-3.5" />

@@ -1,6 +1,7 @@
 /** Small cloud-save visuals shared by the page, the game panel and the overview. */
-import { isActivePhase, PHASE_COPY, STATE_COPY } from "@/app/cloud";
+import { isActivePhase, STATE_TONE } from "@/app/cloud";
 import { StatusDot } from "@/components/ui/status-dot";
+import { useT } from "@/i18n";
 import type { SaveState, SyncProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -32,11 +33,12 @@ export function SnapshotSlots({
   size?: "sm" | "lg";
   className?: string;
 }) {
+  const t = useT().cloud;
   const filled = Math.min(count, keep);
   return (
     <span
       role="img"
-      aria-label={`${keep} sürümlük alanın ${filled} tanesi dolu`}
+      aria-label={t.slots(keep, filled)}
       className={cn("inline-flex shrink-0 items-center", size === "lg" ? "gap-1.5" : "gap-1", className)}
     >
       {Array.from({ length: keep }, (_, i) => (
@@ -77,24 +79,24 @@ export function ProgressBar({ value, className }: { value: number | null; classN
 
 /** A live job wins over the stored state. */
 export function SaveStateLabel({ state, job, className }: { state: SaveState; job?: SyncProgress | undefined; className?: string }) {
+  const t = useT();
   if (job) {
     const active = isActivePhase(job.phase);
     const tone = job.phase === "failed" ? "warn" : active ? "idle" : "ok";
     return (
       <span className={cn("inline-flex items-center gap-1.5 text-[12px]", active ? "text-brand" : "text-muted-foreground", className)}>
         {active ? <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" /> : <StatusDot tone={tone} />}
-        {PHASE_COPY[job.phase]}
+        {t.cloud.phases[job.phase]}
         {job.phase === "uploading" || job.phase === "downloading" ? (
-          job.progress !== null ? <span className="numeric">{Math.round(job.progress * 100)}%</span> : null
+          job.progress !== null ? <span className="numeric">{t.common.percent(Math.round(job.progress * 100))}</span> : null
         ) : null}
       </span>
     );
   }
-  const copy = STATE_COPY[state];
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-[12px] text-muted-foreground", className)}>
-      <StatusDot tone={copy.tone} />
-      {copy.label}
+      <StatusDot tone={STATE_TONE[state]} />
+      {t.cloud.states[state]}
     </span>
   );
 }

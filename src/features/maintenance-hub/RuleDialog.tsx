@@ -3,13 +3,14 @@ import { type FormEvent, useState } from "react";
 import {
   ACTION_TRIGGER,
   actionFits,
+  AUTOMATION_TRIGGERS,
   addRule,
   formatRate,
   LASTING_ACTIONS,
   parseProgramNames,
   PROTECTED_HINT,
-  TRIGGER_LABELS,
   triggerHasGame,
+  triggerLabel,
 } from "@/app/automation";
 import { useLibrary } from "@/app/library";
 import { Button } from "@/components/ui/button";
@@ -17,20 +18,21 @@ import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import type { AutomationAction, AutomationTrigger, PowerPlan } from "@/lib/tauri";
+import { useT } from "@/i18n";
 
 type ActionKind = AutomationAction["kind"];
 
-const ACTION_LABELS: Record<ActionKind, string> = {
-  pauseDownloads: "İndirmeleri duraklat",
-  limitDownloads: "İndirme hızını sınırla",
-  powerPlan: "Güç planını değiştir",
-  notify: "Bildirim göster",
-  cloudBackup: "Cloud Save yedeği al",
-  systemSleep: "Sistemi uyut (60 sn geri sayım)",
-  closeProcesses: "Odak Modu: programları kapat",
-  fanProfile: "Fan profili (Faz 3)",
-  dpiProfile: "DPI profili (Faz 3)",
-};
+const ACTION_KINDS: readonly ActionKind[] = [
+  "pauseDownloads",
+  "limitDownloads",
+  "powerPlan",
+  "notify",
+  "cloudBackup",
+  "systemSleep",
+  "closeProcesses",
+  "fanProfile",
+  "dpiProfile",
+];
 
 const RATES = [512, 1024, 2048, 5120] as const;
 
@@ -44,6 +46,8 @@ export function RuleDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 }
 
 function RuleForm({ onDone }: { onDone: () => void }) {
+  const t = useT();
+  const d = t.automation.dialog;
   const games = useLibrary((s) => s.games);
   const [name, setName] = useState("");
   const [trigger, setTrigger] = useState<AutomationTrigger>("gameLaunched");
@@ -92,42 +96,42 @@ function RuleForm({ onDone }: { onDone: () => void }) {
   const field = "flex flex-col gap-1.5 text-[13px] text-muted-foreground";
 
   return (
-    <DialogContent size="sm" title="Yeni kural" description="Bir olay olduğunda Vanta Deck'in ne yapacağını seç.">
+    <DialogContent size="sm" title={t.automation.tab.newRule} description={d.description}>
       <form onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col">
         <DialogBody className="flex flex-col gap-4">
           <label className={field}>
-            Ad
-            <Input value={name} maxLength={60} placeholder="Örn. Akşam oyunu" onChange={(e) => setName(e.target.value)} autoFocus />
+            {d.name}
+            <Input value={name} maxLength={60} placeholder={d.namePlaceholder} onChange={(e) => setName(e.target.value)} autoFocus />
           </label>
           <div className={field}>
-            <span>Ne zaman</span>
+            <span>{d.when}</span>
             <Select
-              aria-label="Ne zaman"
+              aria-label={d.when}
               value={trigger}
               onValueChange={(v) => changeTrigger(v as AutomationTrigger)}
-              options={(Object.keys(TRIGGER_LABELS) as AutomationTrigger[]).map((t) => ({ value: t, label: TRIGGER_LABELS[t] }))}
+              options={AUTOMATION_TRIGGERS.map((tr) => ({ value: tr, label: triggerLabel(tr) }))}
             />
           </div>
           {hasGame ? (
             <div className={field}>
-              <span>Hangi oyun</span>
+              <span>{d.whichGame}</span>
               <Select
-                aria-label="Hangi oyun"
+                aria-label={d.whichGame}
                 value={gameId}
                 onValueChange={setGameId}
-                options={[{ value: "", label: "Tüm oyunlar" }, ...(games ?? []).map((g) => ({ value: g.id, label: g.title }))]}
+                options={[{ value: "", label: t.automation.tab.allGames }, ...(games ?? []).map((g) => ({ value: g.id, label: g.title }))]}
               />
             </div>
           ) : null}
           <div className={field}>
-            <span>Ne yapılsın</span>
+            <span>{d.what}</span>
             <Select
-              aria-label="Ne yapılsın"
+              aria-label={d.what}
               value={kind}
               onValueChange={(v) => changeAction(v as ActionKind)}
-              options={(Object.keys(ACTION_LABELS) as ActionKind[]).map((k) => ({
+              options={ACTION_KINDS.map((k) => ({
                 value: k,
-                label: ACTION_LABELS[k],
+                label: d.actionLabels[k],
                 // A one-off action switches the trigger itself; only the lasting ones and Phase 3 stay locked.
                 disabled: k === "fanProfile" || k === "dpiProfile" || (LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched"),
               }))}
@@ -135,9 +139,9 @@ function RuleForm({ onDone }: { onDone: () => void }) {
           </div>
           {kind === "limitDownloads" ? (
             <div className={field}>
-              <span>Hız sınırı</span>
+              <span>{d.rateLimit}</span>
               <Select
-                aria-label="Hız sınırı"
+                aria-label={d.rateLimit}
                 value={String(kbps)}
                 onValueChange={(v) => setKbps(Number(v))}
                 options={RATES.map((r) => ({ value: String(r), label: formatRate(r) }))}
@@ -146,21 +150,21 @@ function RuleForm({ onDone }: { onDone: () => void }) {
           ) : null}
           {kind === "powerPlan" ? (
             <div className={field}>
-              <span>Güç planı</span>
+              <span>{d.powerPlan}</span>
               <Select
-                aria-label="Güç planı"
+                aria-label={d.powerPlan}
                 value={plan}
                 onValueChange={(v) => setPlan(v as PowerPlan)}
                 options={[
-                  { value: "highPerformance", label: "Yüksek Performans" },
-                  { value: "balanced", label: "Dengeli" },
+                  { value: "highPerformance", label: t.automation.plans.highPerformance },
+                  { value: "balanced", label: t.automation.plans.balanced },
                 ]}
               />
             </div>
           ) : null}
           {kind === "closeProcesses" ? (
             <div className={field}>
-              <label htmlFor="focus-programs">Kapatılacak programlar</label>
+              <label htmlFor="focus-programs">{d.programs}</label>
               <Input
                 id="focus-programs"
                 value={programs}
@@ -170,29 +174,26 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               />
               <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-faint">
                 <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
-                <span>
-                  Yalnızca adını yazdığın programlar, oyun açılırken kapatılır; kaydedilmemiş işler kaybolabilir ve program geri açılmaz. Sistem ve
-                  anti-hile süreçleri hiçbir zaman kapatılmaz ({PROTECTED_HINT}).
-                </span>
+                <span>{d.protectedWarning(PROTECTED_HINT)}</span>
               </p>
             </div>
           ) : null}
           {LASTING_ACTIONS.includes(kind) ? (
-            <p className="text-[12px] leading-relaxed text-faint">Oyun kapanınca geri alınır. Kullanıcının elle duraklattığı indirmelere dokunulmaz.</p>
+            <p className="text-[12px] leading-relaxed text-faint">{d.lastingNote}</p>
           ) : null}
           {kind === "cloudBackup" ? (
-            <p className="text-[12px] leading-relaxed text-faint">Oyun kapanınca kayıtlar yedeklenir (Google Drive bağlı olmalı; yedekleme kapalı olsa da bu kural çalışır).</p>
+            <p className="text-[12px] leading-relaxed text-faint">{d.cloudNote}</p>
           ) : null}
           {kind === "systemSleep" ? (
-            <p className="text-[12px] leading-relaxed text-faint">Tüm indirmeler bitince 60 saniyelik bir geri sayım başlar; iptal edebilirsin, yoksa bilgisayar uyur.</p>
+            <p className="text-[12px] leading-relaxed text-faint">{d.sleepNote}</p>
           ) : null}
         </DialogBody>
         <DialogFooter className="justify-end">
           <DialogClose asChild>
-            <Button variant="ghost">Vazgeç</Button>
+            <Button variant="ghost">{t.common.cancel}</Button>
           </DialogClose>
           <Button type="submit" variant="primary" disabled={incomplete || saving}>
-            {saving ? "Ekleniyor…" : "Kuralı ekle"}
+            {saving ? d.adding : d.add}
           </Button>
         </DialogFooter>
       </form>

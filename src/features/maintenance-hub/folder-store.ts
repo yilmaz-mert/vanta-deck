@@ -6,6 +6,7 @@
  */
 import { create } from "zustand";
 import { notify } from "@/app/notices";
+import { getT } from "@/i18n";
 import { errorMessage, events, type FolderScan, ipc, type StorageScanProgress } from "@/lib/tauri";
 import { defaultDrive, driveKey } from "./folders";
 import { loadDrives, loadGameStorage, useSystem } from "./system-store";
@@ -73,7 +74,7 @@ export function analyseFolder(path: string, { fresh = false }: { fresh?: boolean
     .catch((e: unknown) => {
       if (id !== request) return;
       useFolders.setState({ busy: false });
-      notify({ tone: "error", title: "Klasör analiz edilemedi", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().maintenance.notices.folderAnalyseFailed, message: errorMessage(e) });
     });
 }
 

@@ -1,10 +1,12 @@
 import { ArrowRight, HardDrive, TriangleAlert, Wrench, Zap } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
-import { useAutomation } from "@/app/automation";
+import { ruleDisplayName, useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { cleanableSplit, runtimeReadiness } from "./care";
 import { DriveBar } from "./DriveBar";
 import { isCrowded } from "./disk";
@@ -13,6 +15,7 @@ import { ensureDriveTotals, ensureSystemScan, loadMaintenanceStats, useSystem } 
 
 /** Overview card: every fixed drive as a compact bar, with a warning from 85 % in use. */
 export function DrivesSummaryCard() {
+  const m = useT().maintenance;
   const drives = useSystem((s) => s.drives);
   useEffect(() => ensureDriveTotals(), []);
   const crowded = drives?.filter(isCrowded).length ?? 0;
@@ -21,19 +24,19 @@ export function DrivesSummaryCard() {
     <Panel className="flex-1">
       <PanelHeader
         icon={HardDrive}
-        title="Tüm sürücüler"
+        title={m.summary.allDrives}
         aside={
           <Button size="sm" variant="ghost" onClick={() => openHub("storage")}>
-            Depolama
+            {m.summary.storage}
             <ArrowRight aria-hidden />
           </Button>
         }
       />
       <div className="flex flex-col gap-4 px-5 pt-3 pb-5">
         {drives === null ? (
-          <p className="text-[13px] text-muted-foreground">Sürücüler okunuyor…</p>
+          <p className="text-[13px] text-muted-foreground">{m.storage.drivesReading}</p>
         ) : drives.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">Sabit sürücü bulunamadı.</p>
+          <p className="text-[13px] text-muted-foreground">{m.storage.noDrives}</p>
         ) : (
           drives.map((d) => <DriveBar key={d.mount} drive={d} />)
         )}
@@ -42,7 +45,7 @@ export function DrivesSummaryCard() {
         <p className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3 text-[12px] text-warning">
           <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
           <span>
-            <span className="numeric">{crowded}</span> sürücü %85'in üzerinde dolu
+            <Rich text={m.summary.crowded(crowded)} values={{ count: <span className="numeric">{crowded}</span> }} />
           </span>
         </p>
       ) : null}
@@ -52,6 +55,8 @@ export function DrivesSummaryCard() {
 
 /** Overview card: system health (runtimes, what could be cleaned) and the automation rules. */
 export function MaintenanceSummaryCard() {
+  const t = useT();
+  const m = t.maintenance;
   const rules = useAutomation((s) => s.rules);
   const lastLog = useAutomation((s) => s.logs[0] ?? null);
   const care = useSystem((s) => s.care);
@@ -74,10 +79,10 @@ export function MaintenanceSummaryCard() {
     <Panel className="flex-1">
       <PanelHeader
         icon={Wrench}
-        title="Bakım & Otomasyon"
+        title={m.title}
         aside={
           <Button size="sm" variant="ghost" onClick={() => openHub("care")}>
-            Aç
+            {m.summary.open}
             <ArrowRight aria-hidden />
           </Button>
         }
@@ -85,32 +90,32 @@ export function MaintenanceSummaryCard() {
       <div className="flex flex-1 flex-col gap-4 px-5 pt-3 pb-4">
         <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
           <Zap className="size-4 shrink-0 text-brand" aria-hidden />
-          Güç planı:
-          <span className="truncate text-foreground">{powerPlan ?? "okunuyor…"}</span>
+          {m.summary.powerPlan}
+          <span className="truncate text-foreground">{powerPlan ?? m.summary.reading}</span>
         </p>
         <dl className="grid grid-cols-1 gap-x-6 gap-y-4 @md:grid-cols-2">
-          <Fact term="Çalışma zamanları" onOpen={() => openHub("care")}>
+          <Fact term={m.care.runtimes} onOpen={() => openHub("care")}>
             {runtimes ? (
               <>
                 <span className="numeric">
                   {runtimes.ready}/{runtimes.total}
                 </span>{" "}
-                <span className="text-muted-foreground">Hazır</span>
-                {runtimes.missing > 0 ? <span className="numeric ml-2 text-[12px] text-warning">{runtimes.missing} eksik</span> : null}
+                <span className="text-muted-foreground">{m.care.ready}</span>
+                {runtimes.missing > 0 ? <span className="numeric ml-2 text-[12px] text-warning">{m.care.missingCount(runtimes.missing)}</span> : null}
               </>
             ) : (
-              <span className="text-muted-foreground">Taranıyor…</span>
+              <span className="text-muted-foreground">{m.scanning}</span>
             )}
           </Fact>
-          <Fact term="Temizlenebilir alan" onOpen={() => openHub("care")}>
-            {split ? <span className="numeric">{formatBytes(split.safe + split.shader)}</span> : <span className="text-muted-foreground">Taranıyor…</span>}
+          <Fact term={m.care.cleanable} onOpen={() => openHub("care")}>
+            {split ? <span className="numeric">{formatBytes(split.safe + split.shader)}</span> : <span className="text-muted-foreground">{m.scanning}</span>}
           </Fact>
         </dl>
         {split ? (
           <p className="text-[12px] text-muted-foreground">
-            Geçici: <span className="numeric text-foreground">{formatBytes(split.safe)}</span>
+            {m.summary.temp} <span className="numeric text-foreground">{formatBytes(split.safe)}</span>
             <span className="mx-2 text-faint">·</span>
-            Gölgelendirici: <span className="numeric text-foreground">{formatBytes(split.shader)}</span>
+            {m.summary.shader} <span className="numeric text-foreground">{formatBytes(split.shader)}</span>
           </p>
         ) : null}
       </div>
@@ -119,14 +124,14 @@ export function MaintenanceSummaryCard() {
         <button
           type="button"
           onClick={() => openHub("automation")}
-          title="Otomasyon kuralları"
+          title={m.commands.automation}
           className="min-w-0 truncate rounded text-left outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {ruleStatus(enabled.map((r) => r.name), inForce.map((r) => r.name), lastLog ? `${lastLog.event}, ${formatAgo(lastLog.at)}` : null)}
+          {ruleStatus(enabled.map((r) => ruleDisplayName(r.name)), inForce.map((r) => ruleDisplayName(r.name)), lastLog ? `${lastLog.event}, ${formatAgo(lastLog.at)}` : null)}
         </button>
         {stats && stats.totalFreedBytes > 0 ? (
           <span className="ml-auto shrink-0">
-            Kurtarılan: <span className="numeric text-foreground">{formatBytes(stats.totalFreedBytes)}</span>
+            {m.summary.freed} <span className="numeric text-foreground">{formatBytes(stats.totalFreedBytes)}</span>
           </span>
         ) : null}
       </p>
@@ -136,10 +141,11 @@ export function MaintenanceSummaryCard() {
 
 /** The card's single rules line. */
 function ruleStatus(enabled: readonly string[], inForce: readonly string[], lastRun: string | null): string {
-  if (inForce.length > 0) return `Devrede: ${inForce.join(", ")}`;
-  if (lastRun !== null) return `Son kural: ${lastRun}`;
-  if (enabled.length > 0) return `${enabled.length} kural tetik bekliyor`;
-  return "Etkin kural yok";
+  const s = getT().maintenance.summary;
+  if (inForce.length > 0) return s.inForce(inForce.join(", "));
+  if (lastRun !== null) return s.lastRule(lastRun);
+  if (enabled.length > 0) return s.waiting(enabled.length);
+  return s.noRules;
 }
 
 function Fact({ term, onOpen, children }: { term: string; onOpen: () => void; children: ReactNode }) {

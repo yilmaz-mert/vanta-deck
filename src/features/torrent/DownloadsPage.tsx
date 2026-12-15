@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
+import { getT, useT } from "@/i18n";
 import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
 import { formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
@@ -21,15 +22,6 @@ import { classifyDrop, rejectionMessage } from "./drop";
 import { DiskStrip } from "./DiskStrip";
 import { InstallDialog } from "./InstallDialog";
 import { PieceMapBar } from "./PieceMapBar";
-
-const STATUS_LABELS: Record<TorrentStatus, string> = {
-  checking: "Denetleniyor",
-  downloading: "İniyor",
-  seeding: "Paylaşılıyor",
-  paused: "Duraklatıldı",
-  completed: "Tamamlandı",
-  error: "Hata",
-};
 
 /**
  * A `.torrent` file dropped on the page opens the same confirmation dialog as
@@ -49,9 +41,9 @@ function useTorrentDrop(): boolean {
           setDragging(false);
           const { torrent, rejected, extra } = classifyDrop(e.paths);
           if (rejected.length > 0) {
-            notify({ tone: "error", title: "Yalnızca .torrent dosyaları bırakılabilir", message: rejectionMessage(rejected) });
+            notify({ tone: "error", title: getT().torrent.notices.onlyTorrents, message: rejectionMessage(rejected) });
           }
-          if (extra > 0) notify({ tone: "info", title: "Birden fazla .torrent bırakıldı", message: "İlki önizleniyor; diğerlerini sırayla bırakabilirsin." });
+          if (extra > 0) notify({ tone: "info", title: getT().torrent.notices.manyDropped, message: getT().torrent.notices.manyDroppedHint });
           if (torrent) void previewTorrent({ kind: "file", path: torrent });
         }
       })
@@ -68,6 +60,7 @@ function useTorrentDrop(): boolean {
 }
 
 export function DownloadsPage() {
+  const t = useT().torrent;
   const rows = useTorrents((s) => s.rows);
   const completed = useTorrents((s) => s.completed);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
@@ -86,13 +79,13 @@ export function DownloadsPage() {
         >
           <p className="flex items-center gap-3 text-[15px] font-medium text-foreground">
             <FileDown className="size-5 text-brand" aria-hidden />
-            .torrent dosyasını bırak — önizleme açılır, onaylamadan indirme başlamaz
+            {t.page.dropHere}
           </p>
         </div>
       ) : null}
       <PageHeader
-        title="İndirmeler"
-        description="Magnet bağlantıları ve .torrent dosyaları. Dosya listesini ve hedef klasörü onaylamadan hiçbir indirme başlamaz."
+        title={t.title}
+        description={t.description}
       />
 
       <AddPanel />
@@ -105,7 +98,7 @@ export function DownloadsPage() {
       ) : (
         <>
           <AggregateCard rows={rows} />
-          <ul className="mt-3 grid grid-cols-1 items-stretch gap-3 @4xl:grid-cols-2" aria-label="İndirmeler">
+          <ul className="mt-3 grid grid-cols-1 items-stretch gap-3 @4xl:grid-cols-2" aria-label={t.page.listLabel}>
             {rows.map((row) => (
               <DownloadRow key={row.id} row={row} onRemove={() => setRemoving(row)} />
             ))}
@@ -117,7 +110,7 @@ export function DownloadsPage() {
 
       <p className="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-faint">
         <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
-        İlk indirmede Windows Güvenlik Duvarı izin sorabilir; gelen bağlantı açılmaz, reddetmek indirmeyi durdurmaz.
+        {t.page.firewall}
       </p>
 
       <RemoveDialog row={removing} onClose={() => setRemoving(null)} />
@@ -138,7 +131,7 @@ function typing(target: EventTarget | null): boolean {
 }
 
 async function pickTorrentFile(): Promise<void> {
-  const path = await dialogs.pickTorrent(".torrent dosyası seç");
+  const path = await dialogs.pickTorrent(getT().torrent.page.pickTorrent);
   if (path) await previewTorrent({ kind: "file", path });
 }
 
@@ -162,7 +155,7 @@ function useDownloadShortcuts(): void {
       if (text === "") return;
       e.preventDefault();
       if (MAGNET.test(text)) void previewTorrent({ kind: "magnet", value: text });
-      else notify({ tone: "info", title: "Panoda magnet bağlantısı yok", message: "Ctrl+V yalnızca magnet:? ile başlayan bağlantıları önizler." });
+      else notify({ tone: "info", title: getT().torrent.notices.noMagnet, message: getT().torrent.notices.noMagnetHint });
     };
     window.addEventListener("keydown", onKey);
     document.addEventListener("paste", onPaste);
@@ -175,6 +168,7 @@ function useDownloadShortcuts(): void {
 
 /** The quick download limit: a label and a select (also used compactly inside the disk strip). */
 function LimitControl() {
+  const t = useT().torrent.page;
   const settings = useTorrents((s) => s.settings);
   useEffect(() => loadTorrentSettings(), []);
 
@@ -186,7 +180,7 @@ function LimitControl() {
     <div className="flex items-center gap-2">
       <label htmlFor="torrent-quick-limit" className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
         <Gauge className="size-4" aria-hidden />
-        İndirme sınırı
+        {t.downloadLimit}
       </label>
       <Select
         id="torrent-quick-limit"
@@ -197,8 +191,8 @@ function LimitControl() {
         options={presets.map((p) => ({ value: String(p ?? 0), label: formatLimit(p) }))}
       />
       {upload !== null ? (
-        <span className="numeric text-[12px] text-faint" title="Gönderme sınırı, Ayarlar > İndirmeler'den değişir">
-          Gönderme: {formatLimit(upload)}
+        <span className="numeric text-[12px] text-faint" title={t.uploadLimitHint}>
+          {t.uploadValue(formatLimit(upload))}
         </span>
       ) : null}
     </div>
@@ -214,6 +208,7 @@ function byLimit(a: number | null, b: number | null): number {
 }
 
 function AddPanel() {
+  const t = useT().torrent.page;
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -228,7 +223,7 @@ function AddPanel() {
   return (
     <Panel className="mt-6 px-5 py-4">
       <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
-        <Field id="torrent-magnet" label="Magnet bağlantısı" className="min-w-[260px] flex-1">
+        <Field id="torrent-magnet" label={t.magnet} className="min-w-[260px] flex-1">
           <Input
             id="torrent-magnet"
             value={link}
@@ -240,11 +235,11 @@ function AddPanel() {
         </Field>
         <Button type="submit" variant="primary" disabled={busy || link.trim() === ""}>
           {busy ? <VantaLoader size={16} tone="mono" /> : <Magnet />}
-          Önizle
+          {t.preview}
         </Button>
         <Button onClick={() => void pickTorrentFile()} title="Ctrl+O">
           <FileDown />
-          .torrent dosyası seç
+          {t.pickTorrent}
         </Button>
       </form>
     </Panel>
@@ -261,6 +256,7 @@ function ratioOf(row: TorrentRow): number {
 }
 
 function StatusChip({ status }: { status: TorrentStatus }) {
+  const t = useT().torrent;
   return (
     <span
       className={cn(
@@ -275,12 +271,13 @@ function StatusChip({ status }: { status: TorrentStatus }) {
       )}
     >
       {status === "checking" ? <VantaLoader size={14} /> : null}
-      {STATUS_LABELS[status]}
+      {t.status[status]}
     </span>
   );
 }
 
 function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
+  const t = useT().torrent;
   const [releasing, setReleasing] = useState(false);
   const finished = row.status === "seeding" || row.status === "completed";
   const paused = row.status === "paused";
@@ -291,20 +288,20 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
       void releaseTorrent(row.id).then((done) => {
         if (!done) setReleasing(false);
       });
-    } else if (paused) ipc.torrents.resume(row.id).catch(fail("İndirme sürdürülemedi"));
-    else ipc.torrents.pause(row.id).catch(fail("İndirme duraklatılamadı"));
+    } else if (paused) ipc.torrents.resume(row.id).catch(fail(t.notices.resumeFailed));
+    else ipc.torrents.pause(row.id).catch(fail(t.notices.pauseFailed));
   };
-  const label = finished ? "Dosya kilidini bırak / Durdur" : paused ? "Sürdür" : "Duraklat";
+  const label = finished ? t.page.releaseOrStop : paused ? t.page.resume : t.page.pause;
   return (
     // Always the same three buttons in the same places (checking only disables the first).
     <div className="flex shrink-0 items-center gap-1">
       <Button size="icon" variant="ghost" disabled={row.status === "checking" || releasing} aria-label={label} title={label} onClick={first}>
         {releasing ? <VantaLoader size={14} /> : finished ? <Unlock /> : paused ? <Play /> : <Pause />}
       </Button>
-      <Button size="icon" variant="ghost" aria-label="Klasörü aç" title="Klasörü aç" onClick={() => void ipc.torrents.openFolder(row.id).catch(fail("Klasör açılamadı"))}>
+      <Button size="icon" variant="ghost" aria-label={t.page.openFolder} title={t.page.openFolder} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(t.notices.folderOpenFailed))}>
         <FolderOpen />
       </Button>
-      <Button size="icon" variant="ghost" aria-label="Kaldır" title="Kaldır" onClick={onRemove}>
+      <Button size="icon" variant="ghost" aria-label={t.page.remove} title={t.page.remove} onClick={onRemove}>
         <Trash2 />
       </Button>
     </div>
@@ -312,12 +309,13 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
 }
 
 function ProgressBar({ row, className }: { row: TorrentRow; className?: string }) {
+  const t = useT().torrent.page;
   const ratio = ratioOf(row);
   const paused = row.status === "paused" || row.status === "completed";
   return (
     <div
       role="progressbar"
-      aria-label={`${row.name} ilerlemesi`}
+      aria-label={t.progressOf(row.name)}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.floor(ratio * 1000) / 10}
@@ -356,23 +354,26 @@ function Stat({ label, children, className }: { label: string; children: ReactNo
 }
 
 function Axis() {
+  const t = useT().torrent.page;
   const history = useTorrents((s) => s.history);
   const filling = history.length < HISTORY_SECONDS;
   return (
     <div aria-hidden className="numeric mt-1.5 flex justify-between text-[11px] text-faint">
-      <span>{filling ? "0 sn" : `−${HISTORY_SECONDS} sn`}</span>
-      <span>{filling ? `${HISTORY_SECONDS} sn` : "şimdi"}</span>
+      <span>{filling ? t.seconds(0) : `−${t.seconds(HISTORY_SECONDS)}`}</span>
+      <span>{filling ? t.seconds(HISTORY_SECONDS) : t.now}</span>
     </div>
   );
 }
 
 function chartLabel(down: number, up: number, peak: number): string {
-  return `Son ${HISTORY_SECONDS} saniye: indirme ${formatSpeed(down)}, gönderme ${formatSpeed(up)}, tepe indirme ${formatSpeed(peak)}`;
+  return getT().torrent.page.chart(HISTORY_SECONDS, formatSpeed(down), formatSpeed(up), formatSpeed(peak));
 }
 
 // ── One download: header, numbers, live chart and progress in one card ──
 
 function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
+  const t = useT();
+  const p = t.torrent.page;
   const history = useTorrents((s) => s.history);
   const session = useTorrents((s) => s.session);
   const peak = peaks(history);
@@ -380,7 +381,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
   const ratio = ratioOf(row);
 
   return (
-    <Panel className="mt-5 px-5 pt-4 pb-5" aria-label="İndirme">
+    <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={p.download}>
       <header className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5">
@@ -391,7 +392,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
           </div>
           <p className="numeric mt-1.5 text-[12px] text-muted-foreground">
             {formatSize(row.progressBytes)} / {formatSize(row.totalBytes)}
-            {row.etaSecs !== null ? ` · ${formatEta(row.etaSecs)} kaldı` : ""}
+            {row.etaSecs !== null ? ` · ${t.torrent.eta.left(formatEta(row.etaSecs))}` : ""}
           </p>
         </div>
         <RowActions row={row} onRemove={onRemove} />
@@ -401,19 +402,19 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-[12px] text-faint">
             <ArrowDown className="size-3.5 text-brand" aria-hidden />
-            İndirme
+            {p.download}
           </p>
           <p className="numeric mt-1 text-[26px] leading-none font-semibold tracking-[-0.025em] whitespace-nowrap text-foreground">{formatSpeed(live ? row.downloadSpeed : 0)}</p>
         </div>
-        <Stat label="Gönderme">
+        <Stat label={p.upload}>
           <span className="inline-flex items-center gap-1">
             <ArrowUp className="size-3.5 text-brand-alt" aria-hidden />
             {formatSpeed(live ? row.uploadSpeed : 0)}
           </span>
         </Stat>
-        <Stat label="Tepe">{formatSpeed(peak.down)}</Stat>
-        <Stat label="İlerleme">%{(Math.floor(ratio * 1000) / 10).toFixed(1)}</Stat>
-        <Stat label="Bu oturum">{formatSize(session.bytes)}</Stat>
+        <Stat label={p.peak}>{formatSpeed(peak.down)}</Stat>
+        <Stat label={p.progress}>{t.common.percent((Math.floor(ratio * 1000) / 10).toFixed(1))}</Stat>
+        <Stat label={p.thisSession}>{formatSize(session.bytes)}</Stat>
       </div>
 
       <SpeedSparkline
@@ -439,6 +440,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
  * (never split between value and unit), then the chart at full width.
  */
 function AggregateCard({ rows }: { rows: TorrentRow[] }) {
+  const t = useT().torrent;
   const history = useTorrents((s) => s.history);
   const session = useTorrents((s) => s.session);
   const now = history[history.length - 1] ?? { down: 0, up: 0 };
@@ -447,20 +449,21 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
   const paused = rows.filter((r) => r.status === "paused").length;
 
   return (
-    <Panel className="mt-5 px-5 pt-4 pb-5" aria-label="Toplam hız">
+    <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={t.page.totalSpeed}>
       <div className="flex items-center justify-between gap-3">
         <p className="numeric min-w-0 truncate text-[13px] whitespace-nowrap text-muted-foreground">
-          <span className="font-medium text-foreground">İndirmeler</span> · {running} etkin · {paused} duraklatıldı
+          <span className="font-medium text-foreground">{t.title}</span>
+          {t.page.summary(running, paused)}
         </p>
         {/* Always both, side by side: the group never changes width; what cannot apply is disabled. */}
         <div className="flex shrink-0 items-center gap-2">
-          <Button size="sm" disabled={running === 0} onClick={() => void ipc.torrents.pauseAll().catch(fail("İndirmeler duraklatılamadı"))}>
+          <Button size="sm" disabled={running === 0} onClick={() => void ipc.torrents.pauseAll().catch(fail(t.notices.pauseAllFailed))}>
             <Pause />
-            Tümünü duraklat
+            {t.page.pauseAll}
           </Button>
-          <Button size="sm" disabled={paused === 0} onClick={() => void ipc.torrents.resumeAll().catch(fail("İndirmeler sürdürülemedi"))}>
+          <Button size="sm" disabled={paused === 0} onClick={() => void ipc.torrents.resumeAll().catch(fail(t.notices.resumeAllFailed))}>
             <Play />
-            Tümünü sürdür
+            {t.page.resumeAll}
           </Button>
         </div>
       </div>
@@ -468,19 +471,19 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
       <div className="mt-3.5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
         <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
           <span className="numeric inline-flex items-center gap-1.5 text-[22px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
-            <ArrowDown className="size-4 text-brand" aria-label="İndirme" />
+            <ArrowDown className="size-4 text-brand" aria-label={t.page.download} />
             {formatSpeed(now.down)}
           </span>
           <span className="numeric inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-foreground">
-            <ArrowUp className="size-3.5 text-brand-alt" aria-label="Gönderme" />
+            <ArrowUp className="size-3.5 text-brand-alt" aria-label={t.page.upload} />
             {formatSpeed(now.up)}
           </span>
           <span className="numeric text-[13px] whitespace-nowrap text-muted-foreground">
-            tepe <span className="text-foreground">{formatSpeed(peak.down)}</span>
+            {t.page.peakInline} <span className="text-foreground">{formatSpeed(peak.down)}</span>
           </span>
         </div>
         <span className="numeric text-[13px] whitespace-nowrap text-muted-foreground">
-          oturum <span className="text-foreground">{formatSize(session.bytes)}</span>
+          {t.page.sessionInline} <span className="text-foreground">{formatSize(session.bytes)}</span>
         </span>
       </div>
 
@@ -495,6 +498,8 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
  * exactly as tall side by side.
  */
 function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
+  const t = useT();
+  const p = t.torrent.page;
   const live = row.status === "downloading" || row.status === "seeding";
   return (
     <li className="card-edge flex h-full min-w-0 flex-col rounded-[14px] border border-card-border bg-surface px-5 py-4">
@@ -514,42 +519,34 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
       </div>
       <div className="mt-3 flex items-center gap-3">
         <RowProgress row={row} className="flex-1" />
-        <span className="numeric w-11 shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">%{Math.floor(ratioOf(row) * 100)}</span>
+        <span className="numeric w-11 shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">{t.common.percent(Math.floor(ratioOf(row) * 100))}</span>
       </div>
       <p className="numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground">
         {live ? (
           <>
-            <span className="inline-flex items-center gap-1" title="İndirme hızı">
-              <ArrowDown className="size-3.5 text-brand" aria-label="İndirme" />
+            <span className="inline-flex items-center gap-1" title={p.downloadSpeed}>
+              <ArrowDown className="size-3.5 text-brand" aria-label={p.download} />
               {formatSpeed(row.downloadSpeed)}
             </span>
-            <span className="inline-flex items-center gap-1" title="Gönderme hızı">
-              <ArrowUp className="size-3.5 text-brand-alt" aria-label="Gönderme" />
+            <span className="inline-flex items-center gap-1" title={p.uploadSpeed}>
+              <ArrowUp className="size-3.5 text-brand-alt" aria-label={p.upload} />
               {formatSpeed(row.uploadSpeed)}
             </span>
           </>
         ) : (
-          <span className="text-faint">{FOOTER_IDLE[row.status]}</span>
+          <span className="text-faint">{t.torrent.footerIdle[row.status]}</span>
         )}
-        {row.etaSecs !== null && live ? <span className="ml-auto">{formatEta(row.etaSecs)} kaldı</span> : null}
+        {row.etaSecs !== null && live ? <span className="ml-auto">{t.torrent.eta.left(formatEta(row.etaSecs))}</span> : null}
       </p>
       {row.error ? <p className="mt-2 line-clamp-2 text-[12px] text-destructive select-text">{row.error}</p> : null}
     </li>
   );
 }
 
-const FOOTER_IDLE: Record<TorrentStatus, string> = {
-  checking: "Dosyalar denetleniyor…",
-  downloading: "",
-  seeding: "",
-  paused: "Duraklatıldı · aktarım yok",
-  completed: "Tamamlandı",
-  error: "Durdu",
-};
-
 // ── Empty ─────────────────────────────────────────────────────────────────
 
 function EmptyDownloads() {
+  const t = useT().torrent.page;
   const session = useTorrents((s) => s.session);
   const navigate = useUiStore((s) => s.navigate);
   return (
@@ -559,39 +556,39 @@ function EmptyDownloads() {
           <Download className="size-5 text-brand" aria-hidden />
         </span>
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold text-foreground">Henüz indirme yok</h2>
+          <h2 className="text-[15px] font-semibold text-foreground">{t.emptyTitle}</h2>
           <p className="mt-1.5 max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">
-            Bir magnet bağlantısı yapıştır, bir .torrent dosyası seç ya da dosyayı buraya sürükle. Repack Oyunlar'daki Torrent'e gönder düğmesi de buraya gelir.
+            {t.emptyBody}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => navigate("feeds")}>
-              Repack Oyunlar'a Göz At
+              {t.browseRepacks}
               <ArrowRight aria-hidden />
             </Button>
             <Button onClick={() => void pickTorrentFile()}>
               <FileDown />
-              .torrent dosyası seç
+              {t.pickTorrent}
             </Button>
           </div>
         </div>
       </div>
       <dl className="grid grid-cols-1 content-center gap-3 border-t border-card-border p-6 text-[13px] @3xl:border-t-0 @3xl:border-l">
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Bu oturumda indirilen</dt>
+          <dt className="text-muted-foreground">{t.downloadedThisSession}</dt>
           <dd className="numeric font-medium text-foreground">{session.bytes > 0 ? formatSize(session.bytes) : "—"}</dd>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Tamamlanan</dt>
+          <dt className="text-muted-foreground">{t.completedCount}</dt>
           <dd className="numeric font-medium text-foreground">{session.completed}</dd>
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-hairline pt-3">
-          <dt className="text-muted-foreground">Magnet'i panodan önizle</dt>
+          <dt className="text-muted-foreground">{t.previewClipboard}</dt>
           <dd>
             <KeyCombo keys={["Ctrl", "V"]} />
           </dd>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">.torrent dosyası seç</dt>
+          <dt className="text-muted-foreground">{t.pickTorrent}</dt>
           <dd>
             <KeyCombo keys={["Ctrl", "O"]} />
           </dd>
@@ -602,6 +599,8 @@ function EmptyDownloads() {
 }
 
 function RemoveDialog({ row, onClose }: { row: TorrentRow | null; onClose: () => void }) {
+  const t = useT();
+  const p = t.torrent.page;
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -615,10 +614,10 @@ function RemoveDialog({ row, onClose }: { row: TorrentRow | null; onClose: () =>
     setBusy(true);
     try {
       await ipc.torrents.remove(row.id, deleteFiles);
-      notify({ tone: "success", title: deleteFiles ? "İndirme ve dosyaları silindi" : "İndirme listeden kaldırıldı", message: row.name });
+      notify({ tone: "success", title: deleteFiles ? getT().torrent.notices.removedWithFiles : getT().torrent.notices.removed, message: row.name });
       close();
     } catch (e) {
-      notify({ tone: "error", title: "İndirme kaldırılamadı", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().torrent.notices.removeFailed, message: errorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -627,7 +626,7 @@ function RemoveDialog({ row, onClose }: { row: TorrentRow | null; onClose: () =>
   return (
     <Dialog open={row !== null} onOpenChange={(open) => (open ? undefined : close())}>
       {row ? (
-        <DialogContent title="İndirme kaldırılsın mı?" description={row.name} size="sm">
+        <DialogContent title={p.removeTitle} description={row.name} size="sm">
           <DialogBody>
             <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
               <input
@@ -637,20 +636,18 @@ function RemoveDialog({ row, onClose }: { row: TorrentRow | null; onClose: () =>
                 className="mt-0.5 size-4 shrink-0 accent-destructive"
               />
               <span>
-                İndirilen dosyaları da sil
-                <span className="block text-[12px] text-muted-foreground">
-                  Kapalıysa dosyalar diskte kalır, yalnızca listeden çıkar.
-                </span>
+                {p.deleteDownloaded}
+                <span className="block text-[12px] text-muted-foreground">{p.keepOnDisk}</span>
               </span>
             </label>
           </DialogBody>
           <DialogFooter className="justify-end">
             <Button variant="ghost" onClick={close} disabled={busy}>
-              Vazgeç
+              {t.common.cancel}
             </Button>
             <Button variant={deleteFiles ? "primary" : "secondary"} onClick={() => void remove()} disabled={busy}>
               <Trash2 />
-              {deleteFiles ? "Kaldır ve dosyaları sil" : "Listeden kaldır"}
+              {deleteFiles ? p.removeAndDelete : p.removeFromList}
             </Button>
           </DialogFooter>
         </DialogContent>

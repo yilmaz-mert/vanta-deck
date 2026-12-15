@@ -7,11 +7,12 @@ import {
   FONT_LABELS,
   isHexColor,
   LIGHT_PALETTES,
-  MODE_LABELS,
-  SCALE_LABELS,
+  systemLocale,
   useAppearance,
 } from "@/app/appearance";
-import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
+import { useUiStore } from "@/app/ui-store";
+import { LOCALE_NAMES, useT } from "@/i18n";
+import type { Language } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -22,18 +23,29 @@ export function AppearanceSection() {
   const a = useAppearance((s) => s.appearance);
   const cardDensity = useUiStore((s) => s.prefs.cardDensity);
   const setCardDensity = useUiStore((s) => s.setCardDensity);
+  const m = useT();
+  const t = m.settings.appearance;
+  const density = m.common.density;
+  const languages: Record<Language, string> = {
+    system: t.systemLanguage(LOCALE_NAMES[systemLocale]),
+    tr: LOCALE_NAMES.tr,
+    en: LOCALE_NAMES.en,
+  };
 
   return (
     <Panel>
-      <PanelHeader icon={Palette} title="Görünüm" />
+      <PanelHeader icon={Palette} title={t.title} />
       <div className="flex flex-col px-5 pt-1 pb-3">
-        <Row label="Tema modu" hint="Sistem, Windows'un açık/koyu ayarını izler.">
-          <Segmented label="Tema modu" options={MODE_LABELS} value={a.mode} onChange={(mode) => void changeAppearance({ mode })} />
+        <Row label={t.language} hint={t.languageHint}>
+          <Segmented label={t.language} options={languages} value={a.language} onChange={(language) => void changeAppearance({ language })} />
+        </Row>
+        <Row label={t.themeMode} hint={t.themeModeHint}>
+          <Segmented label={t.themeMode} options={t.modes} value={a.mode} onChange={(mode) => void changeAppearance({ mode })} />
         </Row>
         {a.mode === "light" ? null : (
-          <Row label="Koyu palet">
+          <Row label={t.darkPalette}>
             <Swatches
-              label="Koyu palet"
+              label={t.darkPalette}
               palettes={DARK_PALETTES}
               value={a.darkPalette}
               onChange={(darkPalette) => void changeAppearance({ darkPalette })}
@@ -41,26 +53,26 @@ export function AppearanceSection() {
           </Row>
         )}
         {a.mode === "dark" ? null : (
-          <Row label="Açık palet">
+          <Row label={t.lightPalette}>
             <Swatches
-              label="Açık palet"
+              label={t.lightPalette}
               palettes={LIGHT_PALETTES}
               value={a.lightPalette}
               onChange={(lightPalette) => void changeAppearance({ lightPalette })}
             />
           </Row>
         )}
-        <Row label="Vurgu rengi" hint="Butonlar, seçim ve odak halkası.">
+        <Row label={t.accent} hint={t.accentHint}>
           <AccentPicker key={a.accent ?? ""} accent={a.accent} />
         </Row>
-        <Row label="Yazı tipi">
-          <Segmented label="Yazı tipi" options={FONT_LABELS} value={a.font} onChange={(font) => void changeAppearance({ font })} />
+        <Row label={t.font}>
+          <Segmented label={t.font} options={FONT_LABELS} value={a.font} onChange={(font) => void changeAppearance({ font })} />
         </Row>
-        <Row label="Arayüz ölçeği" hint="Ana pencereyi büyütür ya da sıklaştırır; mini widget sabit kalır.">
-          <Segmented label="Arayüz ölçeği" options={SCALE_LABELS} value={a.scale} onChange={(scale) => void changeAppearance({ scale })} />
+        <Row label={t.scale} hint={t.scaleHint}>
+          <Segmented label={t.scale} options={t.scales} value={a.scale} onChange={(scale) => void changeAppearance({ scale })} />
         </Row>
-        <Row label="Kart yoğunluğu" hint="Kütüphane ve Haberler akışındaki kart aralığını ayarlar.">
-          <Segmented label="Kart yoğunluğu" options={CARD_DENSITY_LABELS} value={cardDensity} onChange={setCardDensity} />
+        <Row label={t.cardDensity} hint={t.cardDensityHint}>
+          <Segmented label={t.cardDensity} options={density} value={cardDensity} onChange={setCardDensity} />
         </Row>
       </div>
     </Panel>
@@ -123,6 +135,7 @@ function Swatches<T extends string>({
 }
 
 function AccentPicker({ accent }: { accent: string | null }) {
+  const t = useT().settings.appearance;
   const [hex, setHex] = useState(accent ?? "");
   const value = hex.trim().startsWith("#") ? hex.trim() : `#${hex.trim()}`;
   const valid = isHexColor(value);
@@ -134,14 +147,14 @@ function AccentPicker({ accent }: { accent: string | null }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant={accent === null ? "secondary" : "ghost"} aria-pressed={accent === null} onClick={() => void changeAppearance({ accent: null })}>
-        Paletin rengi
+        {t.paletteAccent}
       </Button>
       {ACCENT_PRESETS.map((preset) => (
         <button
           key={preset.hex}
           type="button"
-          aria-label={preset.name}
-          title={preset.name}
+          aria-label={t.accents[preset.id]}
+          title={t.accents[preset.id]}
           aria-pressed={accent === preset.hex}
           onClick={() => void changeAppearance({ accent: preset.hex })}
           style={{ backgroundColor: preset.hex }}
@@ -153,7 +166,7 @@ function AccentPicker({ accent }: { accent: string | null }) {
       ))}
       <form onSubmit={submit} className="ml-1 flex items-center gap-2">
         <label className="sr-only" htmlFor="accent-hex">
-          Özel renk (hex)
+          {t.customAccent}
         </label>
         <Input
           id="accent-hex"
@@ -167,7 +180,7 @@ function AccentPicker({ accent }: { accent: string | null }) {
           className="numeric h-8 w-[104px]"
         />
         <Button size="sm" type="submit" disabled={!valid}>
-          Uygula
+          {t.apply}
         </Button>
       </form>
     </div>

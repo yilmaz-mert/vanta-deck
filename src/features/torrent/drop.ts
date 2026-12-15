@@ -1,9 +1,10 @@
 /**
  * What to do with files dropped on the downloads page. Only a `.torrent`
  * file is ever offered to the preview dialog (which still asks for
- * confirmation); anything else is refused politely. No imports: also run by
- * Node's test runner (`pnpm test`).
+ * confirmation); anything else is refused politely. Relative `.ts` imports
+ * only: also run by Node's test runner (`pnpm test`).
  */
+import { getT } from "../../i18n/index.ts";
 
 export interface DropOutcome {
   /** The `.torrent` file to preview; the first one when several were dropped. */
@@ -37,7 +38,8 @@ export function rejectionMessage(rejected: readonly string[]): string {
   const [first] = rejected;
   if (!first) return "";
   const name = fileName(first);
-  return rejected.length === 1 ? `"${name}" bir .torrent dosyası değil.` : `"${name}" ve ${rejected.length - 1} dosya daha .torrent değil.`;
+  const t = getT().torrent.notices;
+  return rejected.length === 1 ? t.notTorrent(name) : t.notTorrents(name, rejected.length - 1);
 }
 
 /**

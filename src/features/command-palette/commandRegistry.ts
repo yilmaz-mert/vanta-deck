@@ -3,7 +3,7 @@
  *
  * A module adds commands by registering a *provider*: a function returning its
  * current commands. Providers run every time the palette opens, so titles can
- * reflect live state ("Sol menüyü daralt" vs "genişlet"). Modules never touch
+ * reflect live state and the interface language. Modules never touch
  * the palette UI.
  *
  * ```ts
@@ -11,6 +11,7 @@
  * ```
  */
 import type { LucideIcon } from "lucide-react";
+import { getT } from "@/i18n";
 
 export interface PaletteCommand {
   /** Unique across all providers, e.g. `nav:library`. */
@@ -28,7 +29,6 @@ export interface PaletteCommand {
 
 export type CommandProvider = () => readonly PaletteCommand[];
 
-const GROUP_ORDER: readonly string[] = ["Navigasyon", "Pencere & Sistem"];
 
 const providers = new Map<string, CommandProvider>();
 
@@ -37,7 +37,7 @@ export function registerCommandProvider(id: string, provider: CommandProvider): 
   providers.set(id, provider);
 }
 
-/** Current commands grouped and ordered for display. */
+/** Current commands grouped and ordered for display (navigation and window groups first). */
 export function collectCommandGroups(): Array<{ group: string; commands: PaletteCommand[] }> {
   const byGroup = new Map<string, PaletteCommand[]>();
   for (const provider of providers.values()) {
@@ -47,9 +47,11 @@ export function collectCommandGroups(): Array<{ group: string; commands: Palette
       else byGroup.set(command.group, [command]);
     }
   }
+  const { groups } = getT().shell.palette;
+  const order: readonly string[] = [groups.navigation, groups.window];
   const rank = (group: string) => {
-    const i = GROUP_ORDER.indexOf(group);
-    return i === -1 ? GROUP_ORDER.length : i;
+    const i = order.indexOf(group);
+    return i === -1 ? order.length : i;
   };
   return [...byGroup.entries()]
     .map(([group, commands]) => ({ group, commands }))

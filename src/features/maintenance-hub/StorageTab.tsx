@@ -10,6 +10,8 @@ import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageScanProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { formatCount, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { cleanableBytes } from "./care";
 import { breadcrumbs, crowdedSystemDrive } from "./disk";
 import { DriveCard, mountLabel } from "./DriveBar";
@@ -61,7 +63,8 @@ export function StorageTab() {
  * cleanable.
  */
 function CleanupAction({ cleanable }: { cleanable: number }) {
-  const setTab = useHub((s) => s.setTab);
+  const s = useT().maintenance.storage;
+  const setTab = useHub((state) => state.setTab);
   return (
     <button
       type="button"
@@ -69,10 +72,10 @@ function CleanupAction({ cleanable }: { cleanable: number }) {
       className="flex w-full items-center gap-2.5 rounded-lg border border-warning/35 bg-warning/[0.07] px-3 py-2 text-left text-[12px] outline-none transition-colors hover:bg-warning/[0.12] focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="min-w-0 flex-1 truncate text-muted-foreground">
-        Bakım Merkezi'nde <span className="numeric font-medium text-foreground">{formatBytes(cleanable)}</span> temizlenebilir
+        <Rich text={s.cleanupHint} values={{ size: <span className="numeric font-medium text-foreground">{formatBytes(cleanable)}</span> }} />
       </span>
       <span className="inline-flex shrink-0 items-center gap-1 font-medium text-warning">
-        Temizle
+        {s.clean}
         <ArrowRight className="size-3.5" aria-hidden />
       </span>
     </button>
@@ -82,6 +85,7 @@ function CleanupAction({ cleanable }: { cleanable: number }) {
 // ── Drives ────────────────────────────────────────────────────────────────
 
 function DrivesSection() {
+  const t = useT().maintenance.storage;
   const drives = useSystem((s) => s.drives);
   const measuring = useSystem((s) => s.measuring);
   const caches = useSystem((s) => s.care?.caches);
@@ -90,16 +94,16 @@ function DrivesSection() {
   const cleanable = caches ? cleanableBytes(caches) : 0;
 
   return (
-    <section aria-label="Sürücüler">
+    <section aria-label={t.drives}>
       <div className="mb-3 flex items-center gap-2.5">
         <HardDrive className="size-4 text-muted-foreground" aria-hidden />
-        <h2 className="text-[13px] font-medium text-foreground">Sürücüler</h2>
-        <p className="text-[12px] text-faint">Bir sürücüye tıkla: klasörleri sağda listelenir.</p>
+        <h2 className="text-[13px] font-medium text-foreground">{t.drives}</h2>
+        <p className="text-[12px] text-faint">{t.drivesHint}</p>
       </div>
       {drives === null ? (
-        <p className="text-[13px] text-muted-foreground">Sürücüler okunuyor…</p>
+        <p className="text-[13px] text-muted-foreground">{t.drivesReading}</p>
       ) : drives.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">Sabit sürücü bulunamadı.</p>
+        <p className="text-[13px] text-muted-foreground">{t.noDrives}</p>
       ) : (
         <div className={cn("grid grid-cols-1 gap-3", drives.length === 2 ? "@3xl:grid-cols-2" : drives.length > 2 && "@3xl:grid-cols-2 @5xl:grid-cols-3")}>
           {drives.map((d) => (
@@ -121,7 +125,6 @@ function DrivesSection() {
 // ── Games by size × last played ───────────────────────────────────────────
 
 type GameSort = "smart" | "size" | "played";
-const GAME_SORTS: Record<GameSort, string> = { smart: "Büyük ve unutulmuş", size: "Boyut", played: "Son oynanma" };
 const SHOWN_AT_FIRST = 10;
 
 function sortGames(games: GameStorage[], sort: GameSort): GameStorage[] {
@@ -146,6 +149,8 @@ function MiniCover({ path, title }: { path: string | null; title: string }) {
 }
 
 function GamesPanel({ className }: { className?: string }) {
+  const t = useT();
+  const st = t.maintenance.storage;
   const games = useSystem((s) => s.games);
   const cloudGames = useCloud((s) => s.games);
   const [sort, setSort] = useState<GameSort>("smart");
@@ -156,28 +161,28 @@ function GamesPanel({ className }: { className?: string }) {
   const shown = all ? sorted : sorted.slice(0, SHOWN_AT_FIRST);
   const largest = Math.max(1, ...sorted.map((g) => g.sizeBytes ?? 0));
   const openFolder = (id: string) =>
-    ipc.library.openFolder(id).catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: errorMessage(e) }));
+    ipc.library.openFolder(id).catch((e: unknown) => notify({ tone: "error", title: t.maintenance.notices.folderOpenFailed, message: errorMessage(e) }));
 
   return (
     <Panel className={className}>
       <PanelHeader
         icon={Gamepad2}
-        title="Oyunların kapladığı alan"
-        aside={<Segmented label="Sıralama" options={GAME_SORTS} value={sort} onChange={setSort} />}
+        title={st.gamesTitle}
+        aside={<Segmented label={t.library.sorting} options={st.sorts} value={sort} onChange={setSort} />}
       />
       {games === null ? (
-        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Oyun klasörleri ölçülüyor…</p>
+        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{st.gamesMeasuring}</p>
       ) : games.length === 0 ? (
-        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Kütüphanede oyun yok.</p>
+        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{st.noGames}</p>
       ) : (
         <div className="px-2 pt-2 pb-3 @5xl:tall:min-h-0 @5xl:tall:flex-1 @5xl:tall:overflow-y-auto">
           <table className="w-full table-fixed text-[13px]">
             <thead>
               <tr className="text-left text-[12px] text-faint">
-                <th className="px-3 pb-2 font-normal">Oyun</th>
-                <th className="w-[56px] px-2 pb-2 font-normal">Sürücü</th>
-                <th className="w-[148px] px-2 pb-2 font-normal">Boyut</th>
-                <th className="w-[44px] px-1 pb-2" aria-label="Eylem" />
+                <th className="px-3 pb-2 font-normal">{st.colGame}</th>
+                <th className="w-[56px] px-2 pb-2 font-normal">{st.colDrive}</th>
+                <th className="w-[148px] px-2 pb-2 font-normal">{st.colSize}</th>
+                <th className="w-[44px] px-1 pb-2" aria-label={st.colAction} />
               </tr>
             </thead>
             <tbody>
@@ -194,7 +199,7 @@ function GamesPanel({ className }: { className?: string }) {
                             {backedUp.has(g.gameId) ? (
                               <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-brand-alt/25 bg-brand-alt/[0.07] px-1.5 text-[11px] text-foreground">
                                 <CloudCheck className="size-3 text-brand-alt" aria-hidden />
-                                Yedekli
+                                {st.backedUp}
                               </span>
                             ) : null}
                           </p>
@@ -213,7 +218,7 @@ function GamesPanel({ className }: { className?: string }) {
                     <td className="numeric px-2 py-2 text-muted-foreground">{g.drive ? mountLabel(g.drive) : "—"}</td>
                     <td className="px-2 py-2">
                       {g.sizeBytes === null ? (
-                        <span className="text-faint">klasör yok</span>
+                        <span className="text-faint">{st.noFolder}</span>
                       ) : (
                         <div className="flex items-center gap-2">
                           <span className="numeric w-[64px] shrink-0 text-foreground">{formatBytes(g.sizeBytes)}</span>
@@ -227,7 +232,7 @@ function GamesPanel({ className }: { className?: string }) {
                       )}
                     </td>
                     <td className="px-1 py-1 text-right">
-                      <Button size="icon" variant="ghost" aria-label={`${g.title} klasörünü aç`} title="Klasörü aç" onClick={() => void openFolder(g.gameId)}>
+                      <Button size="icon" variant="ghost" aria-label={st.openGameFolder(g.title)} title={st.openFolder} onClick={() => void openFolder(g.gameId)}>
                         <FolderOpen aria-hidden />
                       </Button>
                     </td>
@@ -239,7 +244,7 @@ function GamesPanel({ className }: { className?: string }) {
           {sorted.length > SHOWN_AT_FIRST ? (
             <div className="mt-2 flex justify-center">
               <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)}>
-                {all ? "Daha az göster" : `Tümünü göster (${sorted.length})`}
+                {all ? st.showLess : st.showAll(sorted.length)}
               </Button>
             </div>
           ) : null}
@@ -252,6 +257,8 @@ function GamesPanel({ className }: { className?: string }) {
 // ── Folder analyser ───────────────────────────────────────────────────────
 
 function FolderPanel({ className }: { className?: string }) {
+  const t = useT();
+  const st = t.maintenance.storage;
   const scan = useFolders((s) => s.scan);
   const busy = useFolders((s) => s.busy);
   const progress = useFolders((s) => s.progress);
@@ -259,12 +266,12 @@ function FolderPanel({ className }: { className?: string }) {
   const [showHidden, setShowHidden] = useState(false);
 
   const pick = async () => {
-    const path = await dialogs.pickFolder("Analiz edilecek klasörü seç");
+    const path = await dialogs.pickFolder(st.pickFolder);
     if (path) analyseFolder(path);
   };
 
   const open = (path: string) =>
-    ipc.storage.openFolder(path).catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: errorMessage(e) }));
+    ipc.storage.openFolder(path).catch((e: unknown) => notify({ tone: "error", title: t.maintenance.notices.folderOpenFailed, message: errorMessage(e) }));
 
   const { shown, hiddenCount } = visibleEntries(scan?.entries ?? [], showHidden);
   const largest = Math.max(1, ...shown.map((e) => e.bytes));
@@ -275,10 +282,10 @@ function FolderPanel({ className }: { className?: string }) {
       <ScanBeam active={busy} />
       <PanelHeader
         icon={FolderSearch}
-        title="Klasör analizi"
+        title={st.folderTitle}
         aside={
           <Button size="sm" disabled={busy} onClick={() => void pick()}>
-            Klasör seç
+            {st.chooseFolder}
           </Button>
         }
       />
@@ -287,20 +294,18 @@ function FolderPanel({ className }: { className?: string }) {
           <ScanProgressLine progress={progress} onCancel={cancelFolderScan} />
         ) : scan === null ? (
           <p className="max-w-[52ch] text-[13px] leading-relaxed text-muted-foreground">
-            {selected === null
-              ? "Sürücüler okunuyor…"
-              : "Üstten bir sürücü kartına tıkla; alt klasörleri boyutuna göre sıralanır ve tıklayarak içine inebilirsin. Analiz yalnızca okur: hiçbir dosya silinmez, bağlantılar ve junction'lar izlenmez."}
+            {selected === null ? st.drivesReading : st.folderIntro}
           </p>
         ) : null}
 
         {scan !== null ? (
           <div className={cn("flex min-h-0 flex-1 flex-col", busy ? "mt-4 opacity-50 transition-opacity" : "transition-opacity")}>
             <div className="flex items-center gap-1.5">
-              <Button size="icon" variant="ghost" aria-label="Üst klasör" title="Üst klasör" disabled={busy || scan.parent === null} onClick={() => scan.parent && analyseFolder(scan.parent)}>
+              <Button size="icon" variant="ghost" aria-label={st.parent} title={st.parent} disabled={busy || scan.parent === null} onClick={() => scan.parent && analyseFolder(scan.parent)}>
                 <ArrowUp aria-hidden />
               </Button>
               {crumbs.length > 0 ? (
-                <nav aria-label="Klasör yolu" className="min-w-0 flex-1">
+                <nav aria-label={st.path} className="min-w-0 flex-1">
                   <ol className="flex flex-wrap items-center gap-x-0.5 text-[13px] select-text">
                     {crumbs.map((c, i) => {
                       const last = i === crumbs.length - 1;
@@ -331,17 +336,22 @@ function FolderPanel({ className }: { className?: string }) {
                   {scan.path}
                 </p>
               )}
-              <Button size="icon" variant="ghost" aria-label="Bu klasörü Explorer'da aç" title="Explorer'da aç" onClick={() => void open(scan.path)}>
+              <Button size="icon" variant="ghost" aria-label={st.openThisInExplorer} title={st.openInExplorer} onClick={() => void open(scan.path)}>
                 <FolderOpen aria-hidden />
               </Button>
             </div>
             <p className="mt-1 pl-1 text-[12px] text-muted-foreground">
-              <span className="numeric text-foreground">{formatBytes(scan.totalBytes)}</span> ·{" "}
-              <span className="numeric">{scan.totalFiles.toLocaleString("tr")}</span> dosya
+              <Rich
+                text={st.filesLine}
+                values={{
+                  size: <span className="numeric text-foreground">{formatBytes(scan.totalBytes)}</span>,
+                  count: <span className="numeric">{formatCount(scan.totalFiles)}</span>,
+                }}
+              />
             </p>
-            {scan.cancelled ? <p className="mt-2 text-[12px] text-warning">Analiz durduruldu; boyutlar eksik olabilir.</p> : null}
+            {scan.cancelled ? <p className="mt-2 text-[12px] text-warning">{st.cancelled}</p> : null}
             {shown.length === 0 && hiddenCount === 0 ? (
-              <p className="mt-4 text-[13px] text-muted-foreground">Bu klasör boş ya da okunamadı.</p>
+              <p className="mt-4 text-[13px] text-muted-foreground">{st.emptyFolder}</p>
             ) : (
               <ul className="mt-3 flex max-h-[560px] flex-col gap-1 overflow-y-auto @5xl:tall:max-h-none @5xl:tall:min-h-0 @5xl:tall:flex-1">
                 {shown.map((entry) => (
@@ -358,7 +368,7 @@ function FolderPanel({ className }: { className?: string }) {
                           disabled={busy}
                           onClick={() => analyseFolder(entry.path)}
                           className="min-w-0 flex-1 truncate rounded text-left text-[13px] text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:no-underline"
-                          title={`${entry.name} içine in · ${entry.files.toLocaleString("tr")} dosya`}
+                          title={st.drillIn(entry.name, formatCount(entry.files))}
                         >
                           {entry.name}
                         </button>
@@ -370,7 +380,7 @@ function FolderPanel({ className }: { className?: string }) {
                       </span>
                       <span className="numeric w-[68px] shrink-0 text-right text-[13px] text-foreground">{formatBytes(entry.bytes)}</span>
                       {entry.isDir ? (
-                        <Button size="icon" variant="ghost" aria-label={`${entry.name} klasörünü Explorer'da aç`} title="Explorer'da aç" className="size-7" onClick={() => void open(entry.path)}>
+                        <Button size="icon" variant="ghost" aria-label={st.openEntry(entry.name)} title={st.openInExplorer} className="size-7" onClick={() => void open(entry.path)}>
                           <FolderOpen aria-hidden />
                         </Button>
                       ) : (
@@ -388,7 +398,7 @@ function FolderPanel({ className }: { className?: string }) {
                       className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[12px] text-faint outline-none hover:bg-elevated/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", showHidden && "rotate-180")} aria-hidden />
-                      {showHidden ? "Gizli/boş klasörleri gizle" : `Gizli/boş ${hiddenCount} klasörü göster`}
+                      {showHidden ? st.hideHidden : st.showHidden(hiddenCount)}
                     </button>
                   </li>
                 ) : null}
@@ -396,8 +406,8 @@ function FolderPanel({ className }: { className?: string }) {
             )}
             {scan.more > 0 || scan.skipped > 0 ? (
               <p className="mt-3 text-[12px] text-faint">
-                {scan.more > 0 ? `${scan.more} küçük öğe listede yok (boyutları toplama dahil). ` : ""}
-                {scan.skipped > 0 ? `${scan.skipped} öğe atlandı (erişim izni yok ya da bağlantı).` : ""}
+                {scan.more > 0 ? st.more(scan.more) : ""}
+                {scan.skipped > 0 ? st.skipped(scan.skipped) : ""}
               </p>
             ) : null}
           </div>
@@ -408,13 +418,14 @@ function FolderPanel({ className }: { className?: string }) {
 }
 
 function ScanProgressLine({ progress, onCancel }: { progress: StorageScanProgress | null; onCancel: () => void }) {
+  const st = useT().maintenance.storage;
   const ratio = progress && progress.total > 0 ? progress.done / progress.total : 0;
   return (
     <div className="flex items-center gap-3" aria-live="polite">
       <VantaLoader size={16} className="shrink-0" />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2 text-[12px] text-muted-foreground">
-          <span className="truncate">{progress ? progress.current : "Klasörler listeleniyor…"}</span>
+          <span className="truncate">{progress ? progress.current : st.listing}</span>
           {progress ? (
             <span className="numeric ml-auto shrink-0">
               {progress.done}/{progress.total}
@@ -427,7 +438,7 @@ function ScanProgressLine({ progress, onCancel }: { progress: StorageScanProgres
       </div>
       <Button size="sm" variant="ghost" onClick={onCancel}>
         <X aria-hidden />
-        Durdur
+        {st.stop}
       </Button>
     </div>
   );

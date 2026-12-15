@@ -17,6 +17,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { FetchArtworkButton } from "@/features/library";
+import { getT, useT } from "@/i18n";
 import { errorMessage, ipc, type LibrarySettings, type ScanRoot } from "@/lib/tauri";
 
 /**
@@ -31,6 +32,7 @@ export function SteamGridDbSection() {
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const t = useT().settings.library;
   const showForm = configured === false || editing;
 
   const save = async (e: FormEvent) => {
@@ -43,7 +45,7 @@ export function SteamGridDbSection() {
       setKey("");
       setEditing(false);
       await refreshKeyStatus();
-      notify({ tone: "success", title: "SteamGridDB anahtarı kaydedildi", message: "Eksik ve yeni eklenen oyun görselleri otomatik indirilir." });
+      notify({ tone: "success", title: getT().settings.library.sgdbSaved, message: getT().settings.library.sgdbSavedHint });
       // The first key: fill what is empty right away. Chosen images stay.
       if (firstKey && useLibrary.getState().games.some(hasMissingArtwork)) void fetchMissingArtwork();
     } catch (err) {
@@ -55,11 +57,11 @@ export function SteamGridDbSection() {
 
   const remove = async () => {
     setBusy(true);
-    const done = await attempt("Anahtar silinemedi", () => ipc.steamGridDb.deleteKey());
+    const done = await attempt(t.keyDeleteFailed, () => ipc.steamGridDb.deleteKey());
     setBusy(false);
     if (done === null) return;
     await refreshKeyStatus();
-    notify({ tone: "info", title: "SteamGridDB anahtarı silindi" });
+    notify({ tone: "info", title: t.sgdbDeleted });
   };
 
   return (
@@ -71,20 +73,17 @@ export function SteamGridDbSection() {
           configured === null ? null : (
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
               <StatusDot tone={configured ? "ok" : "idle"} />
-              {configured ? "Anahtar kayıtlı" : "Anahtar yok"}
+              {configured ? t.keyStored : t.noKey}
             </span>
           )
         }
       />
       <div className="px-5 pt-2 pb-5">
-        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">
-          Kapak, hero ve logo görselleri için isteğe bağlı. Anahtarı SteamGridDB hesabının Preferences → API sayfasından
-          alabilirsin. Anahtar Windows Kimlik Bilgisi Yöneticisi'nde saklanır; uygulama dosyalarına ya da arayüze yazılmaz.
-        </p>
+        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.sgdbBody}</p>
 
         {showForm ? (
           <form onSubmit={(e) => void save(e)} className="mt-4 flex max-w-[560px] items-end gap-2">
-            <Field id="sgdb-key" label="API anahtarı" error={error} className="flex-1">
+            <Field id="sgdb-key" label={t.apiKey} error={error} className="flex-1">
               <Input
                 id="sgdb-key"
                 type="password"
@@ -92,7 +91,7 @@ export function SteamGridDbSection() {
                 spellCheck={false}
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                placeholder="32 karakterlik anahtar"
+                placeholder={t.keyPlaceholder}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? "sgdb-key-error" : undefined}
                 className="numeric"
@@ -100,28 +99,28 @@ export function SteamGridDbSection() {
             </Field>
             <Button type="submit" variant="primary" disabled={busy || key.trim() === ""} className={error ? "mb-[22px]" : undefined}>
               {busy ? <VantaLoader tone="mono" /> : <ShieldCheck />}
-              Doğrula ve kaydet
+              {t.verifyAndSave}
             </Button>
             {editing ? (
               <Button onClick={() => setEditing(false)} disabled={busy} className={error ? "mb-[22px]" : undefined}>
-                Vazgeç
+                {getT().common.cancel}
               </Button>
             ) : null}
           </form>
         ) : configured ? (
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <span
-              aria-label="Kayıtlı anahtar gizli"
+              aria-label={t.keyHidden}
               className="numeric inline-flex h-9 items-center rounded-lg border border-hairline bg-canvas px-3 text-[13px] tracking-[0.2em] text-muted-foreground"
             >
               ••••••••••••••••
             </span>
             <Button onClick={() => setEditing(true)} disabled={busy}>
-              Değiştir
+              {t.change}
             </Button>
             <Button variant="ghost" onClick={() => void remove()} disabled={busy} className="hover:text-destructive">
               <Trash2 />
-              Sil
+              {t.delete}
             </Button>
             <FetchArtworkButton />
           </div>
@@ -139,6 +138,7 @@ export function SteamGridDbSection() {
 export function ExternalCaptureSection() {
   const [settings, setSettings] = useState<LibrarySettings | null>(null);
   const [busy, setBusy] = useState(false);
+  const t = useT().settings.library;
 
   useEffect(() => {
     let cancelled = false;
@@ -154,23 +154,21 @@ export function ExternalCaptureSection() {
   const toggle = async (captureExternal: boolean) => {
     if (!settings) return;
     setBusy(true);
-    const saved = await attempt("Ayar kaydedilemedi", () => ipc.library.setSettings({ ...settings, captureExternal }));
+    const saved = await attempt(t.settingSaveFailed, () => ipc.library.setSettings({ ...settings, captureExternal }));
     setBusy(false);
     if (saved) setSettings(saved);
   };
 
   return (
     <Panel>
-      <PanelHeader icon={Radar} title="Oyun takibi" />
+      <PanelHeader icon={Radar} title={t.tracking} />
       <div className="flex items-center gap-6 px-5 pt-2 pb-5">
         <div className="min-w-0 flex-1">
           <p id="capture-external-title" className="text-[13px] font-medium text-foreground">
-            Harici başlatılan oyunları arka planda yakala (Steam vb.)
+            {t.captureExternal}
           </p>
           <p id="capture-external-desc" className="mt-0.5 max-w-[72ch] text-[13px] leading-relaxed text-muted-foreground">
-            Kütüphanendeki bir oyunu Steam'den, Epic'ten ya da masaüstü kısayolundan açtığında Vanta Deck birkaç saniye
-            içinde fark eder: oynama süresi, otomasyon kuralları, mini widget ve otomatik Cloud Save aynı şekilde çalışır.
-            Steam, tarayıcılar ve çökme raporlayıcıları asla oyun sayılmaz.
+            {t.captureExternalHint}
           </p>
         </div>
         <Switch
@@ -189,6 +187,7 @@ export function ExternalCaptureSection() {
 export function ScanRootsSection() {
   const [roots, setRoots] = useState<ScanRoot[] | null>(null);
   const [version, setVersion] = useState(0);
+  const t = useT().settings.library;
 
   useEffect(() => {
     let cancelled = false;
@@ -202,7 +201,7 @@ export function ScanRootsSection() {
   }, [version]);
 
   const remove = async (root: ScanRoot) => {
-    const done = await attempt("Klasör kaldırılamadı", () => ipc.library.removeScanRoot(root.id));
+    const done = await attempt(t.removeRootFailed, () => ipc.library.removeScanRoot(root.id));
     if (done !== null) setVersion((v) => v + 1);
   };
 
@@ -210,17 +209,17 @@ export function ScanRootsSection() {
     <Panel>
       <PanelHeader
         icon={FolderSearch}
-        title="Taranan klasörler"
+        title={t.scannedFolders}
         aside={
           <Button size="sm" onClick={() => void pickAndScan()}>
             <FolderPlus />
-            Klasör ekle
+            {t.addFolder}
           </Button>
         }
       />
       {roots === null ? null : roots.length === 0 ? (
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">
-          Henüz klasör taranmadı. Taradığın klasörler burada listelenir; yeni oyun kurduğunda tek tıkla yeniden tarayabilirsin.
+          {t.noRoots}
         </p>
       ) : (
         <ul className="px-5 pb-2">
@@ -231,18 +230,18 @@ export function ScanRootsSection() {
                   {root.path}
                 </p>
                 <p className="mt-0.5 text-[12px] text-faint">
-                  Eklendi <span className="numeric">{formatDate(root.addedAt)}</span>
+                  {t.added} <span className="numeric">{formatDate(root.addedAt)}</span>
                 </p>
               </div>
               <Button size="sm" onClick={() => requestScan(root.path)}>
                 <RefreshCw />
-                Yeniden tara
+                {t.rescan}
               </Button>
               <Button
                 size="icon"
                 variant="ghost"
-                aria-label={`${root.path} listeden kaldır`}
-                title="Listeden kaldır (klasöre dokunulmaz)"
+                aria-label={t.removeRoot(root.path)}
+                title={t.removeRootHint}
                 onClick={() => void remove(root)}
               >
                 <Trash2 />

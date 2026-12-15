@@ -4,6 +4,7 @@
  * also run by Node's test runner (`pnpm test`).
  */
 import type { CacheId, CacheTarget, FeatureState, Readiness, RuntimeStatus } from "@/lib/tauri";
+import { getT } from "../../i18n/index.ts";
 
 /** GPU/driver shader caches: harmless to delete, but games rebuild them on the next launch. */
 export function isShaderCache(target: Pick<CacheTarget, "group">): boolean {
@@ -12,12 +13,9 @@ export function isShaderCache(target: Pick<CacheTarget, "group">): boolean {
 
 export type CacheCategory = "shader" | "temp" | "apps" | "backups";
 
-export const CATEGORY_LABELS: Record<CacheCategory, string> = {
-  shader: "Gölgelendirici önbellekleri",
-  temp: "Geçici dosyalar",
-  apps: "Uygulama önbellekleri",
-  backups: "Eski yedekler",
-};
+export function categoryLabel(category: CacheCategory): string {
+  return getT().maintenance.categories[category];
+}
 
 export function categoryOf(target: Pick<CacheTarget, "id" | "group">): CacheCategory {
   if (isShaderCache(target)) return "shader";
@@ -105,27 +103,29 @@ export interface ReadinessLine {
 
 /** Game Mode: on is good; off deserves a look; no value = the Windows default. */
 export function gameModeLine(state: FeatureState): ReadinessLine {
-  const hint = "Windows Ayarları › Oyun › Oyun Modu";
-  const base = { label: "Windows Oyun Modu", short: "Game Mode", hint };
-  if (state === "on") return { ...base, value: "Açık", tone: "good" };
-  if (state === "off") return { ...base, value: "Kapalı", tone: "attention" };
-  return { ...base, value: "Varsayılan", tone: "unknown" };
+  const r = getT().maintenance.readiness;
+  const base = { label: r.gameModeLabel, short: "Game Mode", hint: r.gameModeHint };
+  if (state === "on") return { ...base, value: r.on, tone: "good" };
+  if (state === "off") return { ...base, value: r.off, tone: "attention" };
+  return { ...base, value: r.default, tone: "unknown" };
 }
 
 /** HAGS: the registry value `HwSchMode = 2` is on; no value = unsupported or never set. */
 export function hagsLine(state: FeatureState): ReadinessLine {
-  const hint = "Windows Ayarları › Ekran › Grafik › Varsayılan grafik ayarları";
-  const base = { label: "Donanım hızlandırmalı GPU zamanlama", short: "HAGS", hint };
-  if (state === "on") return { ...base, value: "Açık", tone: "good" };
-  if (state === "off") return { ...base, value: "Kapalı", tone: "unknown" };
-  return { ...base, value: "Ayarlanmamış", tone: "unknown" };
+  const r = getT().maintenance.readiness;
+  const base = { label: r.hagsLabel, short: "HAGS", hint: r.hagsHint };
+  if (state === "on") return { ...base, value: r.on, tone: "good" };
+  if (state === "off") return { ...base, value: r.off, tone: "unknown" };
+  return { ...base, value: r.notSet, tone: "unknown" };
 }
 
 /** A power-saving plan throttles the CPU while playing; any other readable plan is fine. */
 export function powerPlanLine(plan: string | null): ReadinessLine {
-  const base = { label: "Aktif güç planı", short: "Güç Planı" };
-  if (plan === null) return { ...base, value: "Okunamadı", tone: "unknown", hint: "powercfg /getactivescheme" };
-  if (/tasarruf|saver/i.test(plan)) return { ...base, value: plan, tone: "attention", hint: "Oyun sırasında Dengeli ya da Yüksek Performans önerilir" };
+  const r = getT().maintenance.readiness;
+  const base = { label: r.powerLabel, short: r.powerShort };
+  if (plan === null) return { ...base, value: r.unreadable, tone: "unknown", hint: "powercfg /getactivescheme" };
+  // Windows names the plan in its own display language.
+  if (/tasarruf|saver/i.test(plan)) return { ...base, value: plan, tone: "attention", hint: r.powerSaverHint };
   return { ...base, value: plan, tone: "good", hint: "powercfg /getactivescheme" };
 }
 

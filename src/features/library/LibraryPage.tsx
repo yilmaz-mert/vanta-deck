@@ -1,11 +1,12 @@
 import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star } from "lucide-react";
 import { lazy, Suspense, useDeferredValue } from "react";
-import { type LibrarySort, pickAndScan, selectGames, SORT_LABELS, useLibrary } from "@/app/library";
-import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
+import { LIBRARY_SORTS, pickAndScan, selectGames, useLibrary } from "@/app/library";
+import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
@@ -13,8 +14,6 @@ import { useLibraryView } from "./library-view";
 const GameDetailView = lazy(() => import("./GameDetailView").then((m) => ({ default: m.GameDetailView })));
 const ScanPreviewDialog = lazy(() => import("./ScanPreviewDialog").then((m) => ({ default: m.ScanPreviewDialog })));
 const AddGameDialog = lazy(() => import("./AddGameDialog").then((m) => ({ default: m.AddGameDialog })));
-
-const SORTS = Object.keys(SORT_LABELS) as LibrarySort[];
 
 export function LibraryPage() {
   const detailId = useUiStore((s) => s.detailGameId);
@@ -39,6 +38,8 @@ export function LibraryPage() {
 }
 
 function LibraryGridView() {
+  const t = useT();
+  const l = t.library;
   const load = useLibrary((s) => s.load);
   const games = useLibrary((s) => s.games);
   const query = useLibraryView((s) => s.query);
@@ -56,8 +57,8 @@ function LibraryGridView() {
   return (
     <>
       <PageHeader
-        title="Oyun kütüphanesi"
-        description="Bilgisayarındaki oyunlar, kapak görselleri ve oynama süreleri tek yerde."
+        title={l.title}
+        description={l.description}
         meta={
           games.length > 0 ? (
             <span className="numeric rounded-md border border-hairline px-1.5 py-0.5 text-[12px] text-muted-foreground">
@@ -69,11 +70,11 @@ function LibraryGridView() {
           <>
             <Button disabled={!desktop} onClick={() => setAddOpen(true)}>
               <FilePlus2 />
-              Oyun ekle
+              {l.addGame}
             </Button>
             <Button variant="primary" disabled={!desktop} onClick={() => void pickAndScan()}>
               <FolderSearch />
-              Klasör tara
+              {l.scanFolder}
             </Button>
           </>
         }
@@ -81,21 +82,21 @@ function LibraryGridView() {
 
       <div className="mt-6 mb-5 flex flex-wrap items-center gap-3">
         <label className="relative w-full max-w-sm">
-          <span className="sr-only">Kütüphanede ara</span>
+          <span className="sr-only">{l.search}</span>
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             disabled={games.length === 0}
-            placeholder="Kütüphanede ara"
+            placeholder={l.search}
             className="h-9 w-full rounded-lg border border-hairline bg-surface pr-3 pl-9 text-[13px] text-foreground outline-none select-text placeholder:text-faint hover:border-hairline-strong focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60"
           />
         </label>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Segmented label="Kart yoğunluğu" options={CARD_DENSITY_LABELS} value={cardDensity} onChange={setCardDensity} />
-          <div role="radiogroup" aria-label="Sıralama" className="flex rounded-lg border border-hairline bg-surface p-0.5">
-            {SORTS.map((option) => (
+          <Segmented label={l.cardDensity} options={t.common.density} value={cardDensity} onChange={setCardDensity} />
+          <div role="radiogroup" aria-label={l.sorting} className="flex rounded-lg border border-hairline bg-surface p-0.5">
+            {LIBRARY_SORTS.map((option) => (
               <button
                 key={option}
                 type="button"
@@ -109,7 +110,7 @@ function LibraryGridView() {
                 )}
               >
                 {option === "favorites" ? <Star className="size-3" aria-hidden /> : null}
-                {SORT_LABELS[option]}
+                {l.sorts[option]}
               </button>
             ))}
           </div>
@@ -119,22 +120,22 @@ function LibraryGridView() {
       {load === "loading" ? null : games.length === 0 ? (
         <EmptyState
           icon={Gamepad2}
-          title={desktop ? "Henüz oyun yok" : "Kütüphane masaüstü uygulamasında açılır"}
+          title={desktop ? l.emptyTitle : l.offlineTitle}
           description={
             desktop
-              ? "Oyunlarının bulunduğu klasörü tara; her alt klasördeki oyunu ve başlatma dosyasını bulup eklemeden önce sana gösteririz. Tek bir oyunu .exe dosyasıyla da ekleyebilirsin."
-              : "Tarayıcı önizlemesinde yerel dosyalara erişilemez. Uygulamayı pnpm tauri dev ile başlat."
+              ? l.emptyBody
+              : l.offlineBody
           }
         >
           {desktop ? (
             <div className="mt-5 flex gap-3">
               <Button variant="primary" onClick={() => void pickAndScan()}>
                 <FolderSearch />
-                Klasör tara
+                {l.scanFolder}
               </Button>
               <Button onClick={() => setAddOpen(true)}>
                 <FilePlus2 />
-                Oyun ekle
+                {l.addGame}
               </Button>
             </div>
           ) : null}
@@ -142,16 +143,16 @@ function LibraryGridView() {
       ) : visible.length === 0 ? (
         <EmptyState
           icon={sort === "favorites" && !deferredQuery ? Star : SearchX}
-          title={sort === "favorites" && !deferredQuery ? "Henüz favori yok" : "Eşleşen oyun yok"}
+          title={sort === "favorites" && !deferredQuery ? l.noFavorites : l.noMatch}
           description={
             sort === "favorites" && !deferredQuery
-              ? "Bir kapağın üzerindeki yıldıza tıklayarak oyunu favorilerine ekle."
-              : `"${deferredQuery.trim()}" adında bir oyun bulunamadı. Aramayı değiştir ya da temizle.`
+              ? l.noFavoritesBody
+              : l.noMatchBody(deferredQuery.trim())
           }
         >
           {deferredQuery ? (
             <Button className="mt-5" onClick={() => setQuery("")}>
-              Aramayı temizle
+              {l.clearSearch}
             </Button>
           ) : null}
         </EmptyState>

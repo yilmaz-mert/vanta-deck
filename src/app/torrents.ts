@@ -21,6 +21,7 @@ import {
   type TorrentSettingsInput,
   type VerifyUpdate,
 } from "@/lib/tauri";
+import { getT } from "@/i18n";
 import { formatSpeed } from "@/lib/format";
 import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
 import { formatBytes } from "./library";
@@ -64,7 +65,7 @@ export function loadTorrentSettings(): void {
   ipc.torrents
     .settings()
     .then((settings) => useTorrents.setState((s) => ({ settings: s.settings ?? settings })))
-    .catch((e: unknown) => notify({ tone: "error", title: "İndirme ayarları okunamadı", message: errorMessage(e) }));
+    .catch((e: unknown) => notify({ tone: "error", title: getT().torrent.notices.settingsReadFailed, message: errorMessage(e) }));
 }
 
 /** Saves the given fields on top of the current settings; `false` (and a notice) on failure. */
@@ -82,15 +83,16 @@ export async function updateTorrentSettings(patch: Partial<TorrentSettingsInput>
     useTorrents.setState({ settings });
     return true;
   } catch (e) {
-    notify({ tone: "error", title: "Ayar kaydedilemedi", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().torrent.notices.settingSaveFailed, message: errorMessage(e) });
     return false;
   }
 }
 
-/** `Sınırsız`, `512 KB/sn` or `5 MB/sn`. */
+/** `Sınırsız`, `512 KB/sn` or `5 MB/sn` (in the interface language). */
 export function formatLimit(kbps: number | null): string {
-  if (kbps === null || kbps === 0) return "Sınırsız";
-  return kbps % 1024 === 0 ? `${kbps / 1024} MB/sn` : `${kbps} KB/sn`;
+  const t = getT();
+  if (kbps === null || kbps === 0) return t.torrent.unlimited;
+  return kbps % 1024 === 0 ? `${kbps / 1024} MB/${t.common.perSecond}` : `${kbps} KB/${t.common.perSecond}`;
 }
 
 /** Cancels a preview Rust still holds (id `0` only reports an error; a failed one is gone). */
@@ -121,7 +123,7 @@ function announceFinished(before: TorrentRow[] | null, after: TorrentRow[]): voi
   const running = new Map(before.filter(isDownloading).map((r) => [r.id, r]));
   for (const row of after) {
     if (!running.has(row.id) || row.status === "error" || row.totalBytes === 0) continue;
-    if (row.progressBytes >= row.totalBytes) notify({ tone: "success", title: `İndirme tamamlandı: ${row.name}` });
+    if (row.progressBytes >= row.totalBytes) notify({ tone: "success", title: getT().torrent.notices.finished(row.name) });
   }
 }
 
@@ -174,7 +176,8 @@ export function ensureTorrents(): void {
 
 /** A finished download left the engine: the list is replaced; ones the app watched finish are announced once. */
 function applyCompleted(update: CompletedUpdate): void {
-  for (const name of update.justFinished) notify({ tone: "success", title: `İndirme tamamlandı: ${name}`, message: "Dosyalar serbest; klasörü açabilir ya da kurabilirsin." });
+  const n = getT().torrent.notices;
+  for (const name of update.justFinished) notify({ tone: "success", title: n.finished(name), message: n.finishedHint });
   useTorrents.setState((s) => ({
     completed: update.items,
     session: { ...s.session, completed: s.session.completed + update.justFinished.length },
@@ -191,15 +194,16 @@ function applyInstall(progress: InstallProgress): void {
 
 /** The notice for an installer run that just ended, by how it ended. */
 function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
+  const n = getT().torrent.notices;
   switch (progress.phase) {
     case "completed":
-      return { tone: "success", title: "Kurulum tamamlandı", message: `${progress.name} — kütüphaneye ekleyebilirsin.` };
+      return { tone: "success", title: n.installCompleted, message: n.installCompletedHint(progress.name) };
     case "cancelled":
-      return { tone: "info", title: "Kurulum iptal edildi", message: `${progress.name} kurulmadı.` };
+      return { tone: "info", title: n.installCancelled, message: n.installCancelledHint(progress.name) };
     case "failed":
-      return { tone: "error", title: "Kurulum hata verdi", message: `${progress.name} · çıkış kodu ${progress.exitCode ?? "?"}` };
+      return { tone: "error", title: n.installFailed, message: n.installFailedHint(progress.name, String(progress.exitCode ?? "?")) };
     default:
-      return { tone: "info", title: "Kurulum penceresi kapandı", message: `${progress.name} — sonuç doğrulanamadı; klasörü kontrol et.` };
+      return { tone: "info", title: n.installClosed, message: n.installClosedHint(progress.name) };
   }
 }
 
@@ -207,10 +211,10 @@ function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
 export async function releaseTorrent(id: number): Promise<CompletedDownload | null> {
   try {
     const done = await ipc.torrents.release(id);
-    notify({ tone: "success", title: "Dosya kilidi bırakıldı", message: `${done.name} artık paylaşılmıyor; dosyalar serbest.` });
+    notify({ tone: "success", title: getT().torrent.notices.released, message: getT().torrent.notices.releasedHint(done.name) });
     return done;
   } catch (e) {
-    notify({ tone: "error", title: "Dosya kilidi bırakılamadı", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().torrent.notices.releaseFailed, message: errorMessage(e) });
     return null;
   }
 }
@@ -221,7 +225,7 @@ export async function previewTorrent(source: TorrentInspectSource): Promise<bool
     await ipc.torrents.inspect(source);
     return true;
   } catch (e) {
-    notify({ tone: "error", title: "Torrent önizlenemedi", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().torrent.notices.previewFailed, message: errorMessage(e) });
     return false;
   }
 }
@@ -240,7 +244,7 @@ export async function confirmDownload(destination: string | null, selectedFiles:
   try {
     await ipc.torrents.add(current.id, destination, selectedFiles);
     useTorrents.setState({ confirm: null, adding: false });
-    notify({ tone: "success", title: "İndirme başladı", message: current.preview.name });
+    notify({ tone: "success", title: getT().torrent.notices.started, message: current.preview.name });
   } catch (e) {
     // The preview is used up either way; the dialog shows why.
     useTorrents.setState({
@@ -255,20 +259,22 @@ export function formatSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : formatBytes(bytes);
 }
 
-/** `45 sn`, `12 dk`, `3 sa 5 dk`, `2 gün`. */
+/** `45 sn`, `12 dk`, `3 sa 5 dk`, `2 gün` (in the interface language). */
 export function formatEta(secs: number): string {
-  if (secs < 60) return `${Math.max(1, Math.round(secs))} sn`;
+  const t = getT().torrent.eta;
+  if (secs < 60) return t.seconds(Math.max(1, Math.round(secs)));
   const mins = Math.round(secs / 60);
-  if (mins < 60) return `${mins} dk`;
+  if (mins < 60) return t.minutes(mins);
   const hours = Math.floor(mins / 60);
-  if (hours < 48) return mins % 60 === 0 ? `${hours} sa` : `${hours} sa ${mins % 60} dk`;
-  return `${Math.round(hours / 24)} gün`;
+  if (hours < 48) return mins % 60 === 0 ? t.hours(hours) : t.hoursMinutes(hours, mins % 60);
+  return t.days(Math.round(hours / 24));
 }
 
 /** One word for the engine band and the tray: what the torrent client is doing. */
 export function torrentStateText(rows: TorrentRow[] | null): string {
   const { active, speed } = summarize(rows);
-  if (active > 0) return `${active} indiriyor · ${formatSpeed(speed)}`;
-  if ((rows ?? []).some((r) => r.status === "paused")) return "duraklatıldı";
-  return "boşta";
+  const t = getT().torrent.engine;
+  if (active > 0) return t.downloading(active, formatSpeed(speed));
+  if ((rows ?? []).some((r) => r.status === "paused")) return t.paused;
+  return t.idle;
 }

@@ -18,6 +18,7 @@ import {
   IpcCallError,
   ipc,
 } from "@/lib/tauri";
+import { collator, dateFormat, getT, lower, relativeFormat } from "@/i18n";
 import { notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -117,7 +118,7 @@ export async function launchGame(game: Pick<Game, "id" | "title">): Promise<void
     const declined = e instanceof IpcCallError && e.kind === "elevationCancelled";
     notify({
       tone: declined ? "info" : "error",
-      title: declined ? `${game.title} başlatılmadı` : `${game.title} başlatılamadı`,
+      title: declined ? getT().library.notices.notLaunched(game.title) : getT().library.notices.launchFailed(game.title),
       message: errorMessage(e),
     });
   }
@@ -148,7 +149,7 @@ export function requestScan(path: string): void {
 
 /** Folder picker → scan preview. */
 export async function pickAndScan(): Promise<void> {
-  const path = await dialogs.pickFolder("Taranacak oyun klasörünü seç");
+  const path = await dialogs.pickFolder(getT().library.notices.pickScanFolder);
   if (path) requestScan(path);
 }
 
@@ -159,13 +160,14 @@ export async function fetchMissingArtwork(): Promise<void> {
   if (useLibrary.getState().artwork) return;
   // Claim the slot at once so a second click cannot start another run.
   useLibrary.setState({ artwork: { done: 0, total: useLibrary.getState().games.filter(hasMissingArtwork).length, title: "", finished: false } });
-  const report = await attempt("Görseller indirilemedi", () => ipc.artwork.fetchMissing());
+  const t = getT().library.notices;
+  const report = await attempt(t.artworkFailed, () => ipc.artwork.fetchMissing());
   useLibrary.setState({ artwork: null });
   if (!report) return;
   notify({
     tone: report.failed > 0 ? "error" : "success",
-    title: report.updated > 0 ? `${report.updated} oyunun görseli güncellendi` : "Yeni görsel bulunamadı",
-    message: report.failed > 0 ? `${report.failed} oyun için indirme başarısız oldu.` : undefined,
+    title: report.updated > 0 ? t.artworkUpdated(report.updated) : t.noNewArtwork,
+    message: report.failed > 0 ? t.artworkSomeFailed(report.failed) : undefined,
   });
 }
 
@@ -173,16 +175,9 @@ export async function fetchMissingArtwork(): Promise<void> {
 
 export type LibrarySort = "recent" | "title" | "playtime" | "favorites";
 
-export const SORT_LABELS: Record<LibrarySort, string> = {
-  recent: "Son oynanan",
-  title: "A–Z",
-  playtime: "En çok oynanan",
-  favorites: "Favoriler",
-};
+export const LIBRARY_SORTS: readonly LibrarySort[] = ["recent", "title", "playtime", "favorites"];
 
-const collator = new Intl.Collator("tr", { sensitivity: "base", numeric: true });
-
-const byTitle = (a: Game, b: Game) => collator.compare(a.title, b.title);
+const byTitle = (a: Game, b: Game) => collator({ sensitivity: "base", numeric: true }).compare(a.title, b.title);
 
 /** Most recently played first; never-played games last, newest additions first among them. */
 export const compareRecent = (a: Game, b: Game) =>
@@ -190,8 +185,8 @@ export const compareRecent = (a: Game, b: Game) =>
 
 /** Filters by `query` (title, case/diacritic-insensitive) and orders by `sort`. */
 export function selectGames(games: readonly Game[], query: string, sort: LibrarySort): Game[] {
-  const needle = query.trim().toLocaleLowerCase("tr");
-  const matched = needle ? games.filter((g) => g.title.toLocaleLowerCase("tr").includes(needle)) : [...games];
+  const needle = lower(query.trim());
+  const matched = needle ? games.filter((g) => lower(g.title).includes(needle)) : [...games];
   switch (sort) {
     case "title":
       return matched.sort(byTitle);
@@ -215,13 +210,14 @@ export function featuredGames(games: readonly Game[], limit: number): { games: G
 
 // ── Formatting ────────────────────────────────────────────────────────────
 
-/** `"12 sa 05 dk"`, `"42 dk"`, or `null` when never played. */
+/** `"12 sa 05 dk"`, `"42 dk"` (in the interface language), or `null` when never played. */
 export function formatPlaytime(secs: number): string | null {
-  if (secs < 60) return secs > 0 ? "1 dk'dan az" : null;
+  const t = getT().library.time;
+  if (secs < 60) return secs > 0 ? t.lessThanMinute : null;
   const totalMinutes = Math.floor(secs / 60);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return hours > 0 ? `${hours} sa ${String(minutes).padStart(2, "0")} dk` : `${minutes} dk`;
+  return hours > 0 ? t.hoursMinutes(hours, String(minutes).padStart(2, "0")) : t.minutes(minutes);
 }
 
 /** `"01:02:03"` for a live session timer. */
@@ -231,21 +227,20 @@ export function formatClock(secs: number): string {
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
 }
 
-const relative = new Intl.RelativeTimeFormat("tr", { numeric: "auto" });
-const shortDate = new Intl.DateTimeFormat("tr", { day: "numeric", month: "short", year: "numeric" });
+const SHORT_DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
 
-/** `"bugün"`, `"dün"`, `"3 gün önce"`, then a short date. */
+/** `"bugün"`, `"dün"`, `"3 gün önce"`, then a short date (in the interface language). */
 export function formatLastPlayed(unixSecs: number | null): string {
-  if (unixSecs === null) return "Hiç oynanmadı";
+  if (unixSecs === null) return getT().library.neverPlayed;
   const then = new Date(unixSecs * 1000);
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOfDay(new Date()) - startOfDay(then)) / 86_400_000);
-  if (days >= 0 && days < 7) return relative.format(-days, "day");
-  return shortDate.format(then);
+  if (days >= 0 && days < 7) return relativeFormat().format(-days, "day");
+  return dateFormat(SHORT_DATE).format(then);
 }
 
 export function formatDate(unixSecs: number): string {
-  return shortDate.format(new Date(unixSecs * 1000));
+  return dateFormat(SHORT_DATE).format(new Date(unixSecs * 1000));
 }
 
 export { formatBytes } from "@/lib/format";

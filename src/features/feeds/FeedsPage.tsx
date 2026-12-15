@@ -3,13 +3,15 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
 import { notify } from "@/app/notices";
-import { CARD_DENSITY_LABELS, useUiStore } from "@/app/ui-store";
+import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { assetUrl, errorMessage, events, type FeedItem, type FeedMeta, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -20,10 +22,12 @@ const FILTER_STEP = 30;
 const SEARCH_DELAY_MS = 250;
 /** Deepest page the source can be asked for (mirrors `search::MAX_PAGE`). */
 const MAX_PAGE = 50;
-/** Details shown in digits: sizes and versions line up in `numeric`. */
-const NUMERIC_DETAILS = new Set(["Boyut", "Sürüm", "Tarih"]);
+/** Details shown in digits: sizes and versions line up in `numeric`. Keys come from Rust (Turkish until it is translated too). */
+const NUMERIC_DETAILS = new Set(["Boyut", "Sürüm", "Tarih", "Size", "Version", "Date"]);
 
 export function FeedsPage() {
+  const t = useT();
+  const p = t.feeds.page;
   const feeds = useFeeds((s) => s.feeds);
   const revision = useFeeds((s) => s.revision);
   const refreshing = useFeeds((s) => s.refreshing);
@@ -79,7 +83,7 @@ export function FeedsPage() {
         setLoaded(true);
       })
       .catch((e: unknown) => {
-        if (!cancelled) notify({ tone: "error", title: "Haberler okunamadı", message: errorMessage(e) });
+        if (!cancelled) notify({ tone: "error", title: getT().feeds.notices.readFailed, message: errorMessage(e) });
       });
     return () => {
       cancelled = true;
@@ -144,7 +148,7 @@ export function FeedsPage() {
         scrollUp();
       })
       .catch((err: unknown) => {
-        if (request === pageRequest.current) notify({ tone: "error", title: "Sayfa alınamadı", message: errorMessage(err) });
+        if (request === pageRequest.current) notify({ tone: "error", title: getT().feeds.notices.pageFailed, message: errorMessage(err) });
       })
       .finally(() => {
         if (request === pageRequest.current) setPageBusy(false);
@@ -163,7 +167,7 @@ export function FeedsPage() {
         backToFirstPage(); // the search replaced the cards a fetched page held
         setRemote({ query: text, items: found });
       })
-      .catch((err: unknown) => notify({ tone: "error", title: "Kaynakta aranamadı", message: errorMessage(err) }))
+      .catch((err: unknown) => notify({ tone: "error", title: getT().feeds.notices.searchFailed, message: errorMessage(err) }))
       .finally(() => setRemoteBusy(false));
   };
 
@@ -171,18 +175,18 @@ export function FeedsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1600px]">
-      <PageHeader title="Repack Oyunlar" />
+      <PageHeader title={t.shell.pages.feeds} />
 
       {noSources ? (
         <EmptyState
           className="mt-7"
           icon={Newspaper}
-          title="Henüz haber kaynağı yok"
-          description="Takip etmek istediğin sitenin RSS, Atom ya da JSON Feed adresini ekle; haberler burada toplanır."
+          title={t.feeds.notices.noSources}
+          description={p.noSourcesBody}
         >
           <Button className="mt-5" onClick={() => openSettings("feeds")}>
             <SettingsIcon />
-            Kaynak ekle
+            {p.addSource}
           </Button>
         </EmptyState>
       ) : (
@@ -193,8 +197,8 @@ export function FeedsPage() {
                 <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
                 <Input
                   type="search"
-                  aria-label="Repack oyunlarda ara"
-                  placeholder="Başlık, özet, tür, boyut ara…"
+                  aria-label={p.searchLabel}
+                  placeholder={p.searchPlaceholder}
                   value={searchText}
                   onChange={(e) => {
                     setSearchText(e.target.value);
@@ -204,24 +208,24 @@ export function FeedsPage() {
                 />
               </div>
               {canSearchSource && searchText.trim() !== "" ? (
-                <Button type="submit" size="sm" variant="secondary" disabled={remoteBusy} title="Kaynağın kendi sitesinde ara (Enter)">
-                  {remoteBusy ? "Aranıyor…" : "Kaynakta ara"}
+                <Button type="submit" size="sm" variant="secondary" disabled={remoteBusy} title={p.searchSourceTitle}>
+                  {remoteBusy ? p.searching : p.searchSource}
                 </Button>
               ) : null}
             </form>
             <Select
-              aria-label="Kaynak"
+              aria-label={p.source}
               className="w-auto max-w-[240px]"
               value={feedId === null ? "" : String(feedId)}
               onValueChange={(v) => changeFilter(setFeedId)(v === "" ? null : Number(v))}
-              options={[{ value: "", label: "Tüm kaynaklar" }, ...(feeds ?? []).map((f) => ({ value: String(f.id), label: f.title }))]}
+              options={[{ value: "", label: p.allSources }, ...(feeds ?? []).map((f) => ({ value: String(f.id), label: f.title }))]}
             />
             <Button size="sm" disabled={refreshing} onClick={() => void refreshFeeds()}>
               <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />
-              Yenile
+              {p.refresh}
             </Button>
             <div className="ml-auto">
-              <Segmented label="Kart yoğunluğu" options={CARD_DENSITY_LABELS} value={cardDensity} onChange={setCardDensity} />
+              <Segmented label={p.cardDensity} options={t.common.density} value={cardDensity} onChange={setCardDensity} />
             </div>
           </div>
 
@@ -229,7 +233,7 @@ export function FeedsPage() {
           {remote !== null ? (
             <p aria-live="polite" className="mt-4 flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
               <span>
-                “{remote.query}” için kaynakta <span className="numeric">{remote.items.length}</span> sonuç
+                <Rich text={p.remoteResults} values={{ query: remote.query, count: <span className="numeric">{remote.items.length}</span> }} />
               </span>
               <button
                 type="button"
@@ -239,14 +243,14 @@ export function FeedsPage() {
                 }}
                 className="rounded text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                Listeye dön
+                {p.backToList}
               </button>
             </p>
           ) : null}
 
           {remote !== null ? (
             remote.items.length === 0 ? (
-              <EmptyState className="mt-6" icon={Newspaper} title="Kaynakta sonuç yok" description="Bu aramaya uyan, indirilebilir bir sürüm bulunamadı." />
+              <EmptyState className="mt-6" icon={Newspaper} title={p.noRemote} description={p.noRemoteBody} />
             ) : (
               <ul className={cn("mt-4 grid grid-cols-1 xl:grid-cols-2", compact ? "gap-2" : "gap-3")}>
                 {remote.items.map((item) => (
@@ -256,7 +260,7 @@ export function FeedsPage() {
             )
           ) : pageNo >= 2 ? (
             pageItems.length === 0 ? (
-              <EmptyState className="mt-6" icon={Newspaper} title="Bu sayfada sürüm yok" description="Kaynak bu sayfa için bir şey vermedi; önceki sayfaya dönebilirsin." />
+              <EmptyState className="mt-6" icon={Newspaper} title={p.emptyPage} description={p.emptyPageBody} />
             ) : (
               <ul className={cn("mt-5 grid grid-cols-1 transition-opacity xl:grid-cols-2", compact ? "gap-2" : "gap-3", pageBusy && "opacity-60")}>
                 {pageItems.map((item) => (
@@ -268,11 +272,11 @@ export function FeedsPage() {
             <EmptyState
               className="mt-6"
               icon={Newspaper}
-              title="Gösterilecek sürüm yok"
+              title={p.nothing}
               description={
                 query === "" && feedId === null
-                  ? "İndirme bağlantısı olan bir sürüm yok; kaynaklar henüz bir şey vermedi ya da Yenile'yi dene."
-                  : "Bu aramaya ya da kaynağa uyan, indirilebilir bir sürüm yok."
+                  ? p.nothingBody
+                  : p.nothingFiltered
               }
             />
           ) : (
@@ -285,7 +289,7 @@ export function FeedsPage() {
 
           {remote === null && query !== "" && items.length < total ? (
             <div className="mt-5 flex justify-center">
-              <Button onClick={() => setCount((c) => c + FILTER_STEP)}>Daha fazla ({total - items.length})</Button>
+              <Button onClick={() => setCount((c) => c + FILTER_STEP)}>{p.more(total - items.length)}</Button>
             </div>
           ) : null}
           {remote === null && query === "" && !noSources ? (
@@ -301,11 +305,12 @@ export function FeedsPage() {
 function Pager({ page, busy, atEnd, onGo }: { page: number; busy: boolean; atEnd: boolean; onGo: (page: number) => void }) {
   const first = Math.max(1, Math.min(page - 1, MAX_PAGE - 2));
   const numbers = [first, first + 1, first + 2];
+  const p = useT().feeds.page;
   return (
-    <nav aria-label="Sayfalar" className="mt-6 flex flex-wrap items-center justify-center gap-1.5 pb-2">
+    <nav aria-label={p.pages} className="mt-6 flex flex-wrap items-center justify-center gap-1.5 pb-2">
       <Button size="sm" variant="ghost" disabled={busy || page <= 1} onClick={() => onGo(page - 1)}>
         <ChevronLeft aria-hidden />
-        Önceki
+        {p.previous}
       </Button>
       {numbers.map((n) => (
         <Button
@@ -317,11 +322,11 @@ function Pager({ page, busy, atEnd, onGo }: { page: number; busy: boolean; atEnd
           onClick={() => onGo(n)}
           className="numeric min-w-9"
         >
-          {n === page ? `Sayfa ${n}` : n}
+          {n === page ? p.pageN(n) : n}
         </Button>
       ))}
       <Button size="sm" variant="ghost" disabled={busy || page >= MAX_PAGE || atEnd} onClick={() => onGo(page + 1)}>
-        Sonraki
+        {p.next}
         <ChevronRight aria-hidden />
       </Button>
     </nav>
@@ -329,14 +334,15 @@ function Pager({ page, busy, atEnd, onGo }: { page: number; busy: boolean; atEnd
 }
 
 function ItemCard({ item, compact }: { item: FeedItem; compact: boolean }) {
+  const p = useT().feeds.page;
   const [broken, setBroken] = useState(false);
   const image = broken ? null : assetUrl(item.imagePath);
   const open = () => {
-    ipc.feeds.openItem(item.id).catch((e: unknown) => notify({ tone: "error", title: "Sayfa açılamadı", message: errorMessage(e) }));
+    ipc.feeds.openItem(item.id).catch((e: unknown) => notify({ tone: "error", title: getT().feeds.notices.openFailed, message: errorMessage(e) }));
   };
   // Only the id leaves the webview; the confirmation dialog opens from the Rust event.
   const sendToTorrent = () => {
-    ipc.feeds.download(item.id).catch((e: unknown) => notify({ tone: "error", title: "Torrent'e gönderilemedi", message: errorMessage(e) }));
+    ipc.feeds.download(item.id).catch((e: unknown) => notify({ tone: "error", title: getT().feeds.notices.sendFailed, message: errorMessage(e) }));
   };
 
   return (
@@ -362,7 +368,7 @@ function ItemCard({ item, compact }: { item: FeedItem; compact: boolean }) {
           {item.title}
         </h2>
         {item.meta.length > 0 ? (
-          <ul className={cn("flex flex-wrap gap-1.5", compact ? "mt-1.5" : "mt-2")} aria-label="Ayrıntılar">
+          <ul className={cn("flex flex-wrap gap-1.5", compact ? "mt-1.5" : "mt-2")} aria-label={p.details}>
             {item.meta.map((m) => (
               <MetaChip key={m.key} meta={m} />
             ))}
@@ -377,13 +383,13 @@ function ItemCard({ item, compact }: { item: FeedItem; compact: boolean }) {
           {item.download ? (
             <Button size="sm" variant="primary" onClick={sendToTorrent}>
               <Download aria-hidden />
-              Torrent'e gönder
+              {p.sendToTorrent}
             </Button>
           ) : null}
           {item.hasLink ? (
             <Button size="sm" variant="secondary" onClick={open}>
               <ExternalLink aria-hidden />
-              Kaynağa git
+              {p.goToSource}
             </Button>
           ) : null}
           {item.matches.map((m) => (

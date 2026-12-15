@@ -4,12 +4,14 @@ import { Search } from "lucide-react";
 import { useMemo } from "react";
 import { useUiStore } from "@/app/ui-store";
 import { Kbd, KeyCombo } from "@/components/ui/kbd";
+import { useT } from "@/i18n";
 import "./builtinCommands";
 import { collectCommandGroups, type PaletteCommand } from "./commandRegistry";
 
 export function CommandPalette() {
   const open = useUiStore((s) => s.paletteOpen);
   const setOpen = useUiStore((s) => s.setPaletteOpen);
+  const t = useT().shell.palette;
   // Re-collect on every open so provider titles reflect current state.
   const groups = useMemo(() => (open ? collectCommandGroups() : []), [open]);
 
@@ -24,7 +26,7 @@ export function CommandPalette() {
     <Command.Dialog
       open={open}
       onOpenChange={setOpen}
-      label="Komut paleti"
+      label={t.label}
       loop
       overlayClassName="palette-overlay fixed inset-0 z-50 bg-scrim backdrop-blur-[2px]"
       contentClassName="palette-content fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-48px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-hairline-strong bg-elevated shadow-2xl shadow-black/60 outline-none"
@@ -32,7 +34,7 @@ export function CommandPalette() {
       <div className="flex items-center gap-3 border-b border-hairline px-4">
         <Search className="size-4 shrink-0 text-faint" aria-hidden />
         <Command.Input
-          placeholder="Komut veya sayfa ara…"
+          placeholder={t.placeholder}
           className="h-12 min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-faint"
         />
         <Kbd>Esc</Kbd>
@@ -40,7 +42,7 @@ export function CommandPalette() {
 
       <Command.List className="max-h-[min(380px,52vh)] scroll-py-2 overflow-y-auto overscroll-contain p-2">
         <Command.Empty className="py-10 text-center text-[13px] text-muted-foreground">
-          Eşleşen komut yok. Başka bir kelimeyle dene.
+          {t.empty}
         </Command.Empty>
         {groups.map(({ group, commands }) => (
           <Command.Group
@@ -67,13 +69,13 @@ export function CommandPalette() {
 
       <footer className="flex items-center gap-4 border-t border-hairline px-4 py-2.5 text-[12px] text-faint">
         <span className="flex items-center gap-1.5">
-          <KeyCombo keys={["↑", "↓"]} /> gezin
+          <KeyCombo keys={["↑", "↓"]} /> {t.navigate}
         </span>
         <span className="flex items-center gap-1.5">
-          <Kbd aria-label="Enter">↵</Kbd> çalıştır
+          <Kbd aria-label="Enter">↵</Kbd> {t.run}
         </span>
         <span className="ml-auto flex items-center gap-1.5">
-          Her yerden aç <KeyCombo keys={PALETTE_GLOBAL_KEYS} />
+          {t.openAnywhere} <KeyCombo keys={PALETTE_GLOBAL_KEYS} />
         </span>
       </footer>
     </Command.Dialog>

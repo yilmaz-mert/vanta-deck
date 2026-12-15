@@ -2,53 +2,57 @@
 import { AppWindow, EyeOff, PanelLeftClose, PanelLeftOpen, Power } from "lucide-react";
 import { ALL_NAV_ITEMS } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
+import { getT } from "@/i18n";
 import { ipc } from "@/lib/tauri";
 import { registerCommandProvider } from "./commandRegistry";
 
-registerCommandProvider("navigation", () =>
-  ALL_NAV_ITEMS.map((item) => ({
+registerCommandProvider("navigation", () => {
+  const t = getT().shell;
+  return ALL_NAV_ITEMS.map((item) => ({
     id: `nav:${item.id}`,
-    title: item.label,
-    group: "Navigasyon",
+    title: t.pages[item.id],
+    group: t.palette.groups.navigation,
     icon: item.icon,
-    keywords: item.keywords,
+    keywords: t.keywords[item.id],
     perform: () => useUiStore.getState().navigate(item.id),
-  })),
-);
+  }));
+});
 
 registerCommandProvider("window", () => {
   const { sidebarCollapsed, toggleSidebar } = useUiStore.getState();
+  const t = getT().shell;
+  const group = t.palette.groups.window;
   return [
     {
       id: "window:tray-widget",
-      title: "Mini widget'ı aç veya kapat",
-      group: "Pencere & Sistem",
+      title: t.palette.toggleWidget,
+      group,
       icon: AppWindow,
-      keywords: ["tepsi", "tray", "widget"],
+      keywords: t.palette.keywords.widget,
       perform: ipc.toggleTrayWidget,
     },
     {
       id: "window:hide-to-tray",
-      title: "Tepsiye gizle",
-      group: "Pencere & Sistem",
+      title: t.hideToTray,
+      group,
       icon: EyeOff,
-      keywords: ["gizle", "küçült", "tray"],
+      keywords: t.palette.keywords.hide,
       perform: ipc.hideMainWindow,
     },
     {
       id: "window:toggle-sidebar",
-      title: sidebarCollapsed ? "Sol menüyü genişlet" : "Sol menüyü daralt",
-      group: "Pencere & Sistem",
+      title: sidebarCollapsed ? t.expandSidebar : t.collapseSidebar,
+      group,
       icon: sidebarCollapsed ? PanelLeftOpen : PanelLeftClose,
-      keywords: ["sidebar", "menü", "kenar çubuğu"],
+      keywords: t.palette.keywords.sidebar,
       perform: toggleSidebar,
     },
     {
       id: "app:quit",
-      title: "Vanta Deck'ten çık",
-      group: "Pencere & Sistem",
+      title: t.palette.quit,
+      group,
       icon: Power,
-      keywords: ["kapat", "quit", "exit", "çıkış"],
+      keywords: t.palette.keywords.quit,
       perform: ipc.quitApp,
     },
   ];

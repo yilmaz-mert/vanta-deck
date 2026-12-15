@@ -8,6 +8,7 @@ import { KeyCombo } from "@/components/ui/kbd";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { PathActions } from "@/components/ui/path-actions";
 import { StatusDot } from "@/components/ui/status-dot";
+import { type Messages, useT } from "@/i18n";
 import { ipc } from "@/lib/tauri";
 
 /** "Komut ve tepsi" and "Çekirdek ve yol haritası": developer/diagnostic cards that used to sit on the overview. */
@@ -17,25 +18,26 @@ import { ipc } from "@/lib/tauri";
 export function ControlsSection() {
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
   const snapshot = useCoreStatus((s) => s.snapshot);
+  const t = useT().settings.controls;
   const shortcut = describeGlobalShortcut(snapshot);
 
   return (
     <Panel>
-      <PanelHeader icon={Command} title="Komut ve tepsi" />
+      <PanelHeader icon={Command} title={t.title} />
       <ul className="flex flex-col px-5 pb-2">
         <ControlRow
-          title="Komut paleti"
-          description="Sayfalara ve pencere eylemlerine klavyeden ulaş."
+          title={t.palette}
+          description={t.paletteHint}
           control={
             <Button size="sm" onClick={() => setPaletteOpen(true)}>
-              Aç
+              {t.open}
               <KeyCombo keys={["Ctrl", "K"]} />
             </Button>
           }
         />
         <ControlRow
-          title="Mini widget"
-          description="Tepsi panelini ekranın sağ altında aç."
+          title={t.widget}
+          description={t.widgetHint}
           control={
             <Button
               size="sm"
@@ -43,12 +45,12 @@ export function ControlsSection() {
                 ipc.toggleTrayWidget().catch((err: unknown) => console.error("toggle widget failed", err));
               }}
             >
-              Göster
+              {t.show}
             </Button>
           }
         />
         <ControlRow
-          title="Global kısayol"
+          title={t.globalShortcut}
           description={shortcut.description}
           control={
             <span className="flex flex-col items-end gap-1.5">
@@ -81,33 +83,35 @@ function ControlRow({ title, description, control }: { title: string; descriptio
 
 type RoadmapStatus = "done" | "next" | "planned";
 
-const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ label: string; status: RoadmapStatus }> }> = [
+type RoadmapItem = keyof Messages["settings"]["core"]["roadmap"];
+
+const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ id: RoadmapItem; status: RoadmapStatus }> }> = [
   {
     phase: 1,
     items: [
-      { label: "Uygulama kabuğu", status: "done" },
-      { label: "Komut paleti", status: "done" },
-      { label: "Sistem tepsisi", status: "done" },
-      { label: "Oyun kütüphanesi", status: "done" },
-      { label: "Cloud Save", status: "done" },
-      { label: "Repack oyunlar", status: "done" },
-      { label: "Torrent", status: "done" },
+      { id: "shell", status: "done" },
+      { id: "palette", status: "done" },
+      { id: "tray", status: "done" },
+      { id: "library", status: "done" },
+      { id: "cloud", status: "done" },
+      { id: "repacks", status: "done" },
+      { id: "torrent", status: "done" },
     ],
   },
   {
     phase: 2,
     items: [
-      { label: "Depolama analizi", status: "done" },
-      { label: "Bakım merkezi", status: "done" },
-      { label: "Otomasyon", status: "done" },
+      { id: "storage", status: "done" },
+      { id: "maintenance", status: "done" },
+      { id: "automation", status: "done" },
     ],
   },
   {
     phase: 3,
     items: [
-      { label: "Windows servisi", status: "next" },
-      { label: "DPI ve DNS", status: "planned" },
-      { label: "Fan kontrolü", status: "planned" },
+      { id: "service", status: "next" },
+      { id: "dpi", status: "planned" },
+      { id: "fans", status: "planned" },
     ],
   },
 ];
@@ -116,28 +120,31 @@ export function CoreSection() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const ready = snapshot.state === "ready" ? snapshot : null;
   const placeholder = snapshot.state === "loading" ? "…" : "—";
+  const m = useT();
+  const t = m.settings.core;
+  const desktopOnly = m.settings.data.desktopOnly;
 
   return (
     <Panel>
-      <PanelHeader icon={Cpu} title="Çekirdek ve yol haritası" />
+      <PanelHeader icon={Cpu} title={t.title} />
       <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-8 px-5 pt-3 pb-4">
-        <Stat term="Sürüm">{ready ? `v${ready.info.version}` : placeholder}</Stat>
-        <Stat term="Event bus">
+        <Stat term={t.version}>{ready ? `v${ready.info.version}` : placeholder}</Stat>
+        <Stat term={t.eventBus}>
           {ready ? (
             <>
               {ready.core.eventBus.subscribers}
-              <span className="font-sans text-muted-foreground"> abone, kapasite </span>
+              <span className="font-sans text-muted-foreground">{t.subscribersCapacity}</span>
               {ready.core.eventBus.capacity}
             </>
           ) : (
             placeholder
           )}
         </Stat>
-        <Stat term="Veri klasörü">
+        <Stat term={t.dataFolder}>
           {ready ? (
             <PathActions path={ready.info.dataDir} onOpen={openDataDir} />
           ) : snapshot.state === "offline" ? (
-            "Masaüstü uygulamasında görünür"
+            desktopOnly
           ) : (
             placeholder
           )}
@@ -146,14 +153,14 @@ export function CoreSection() {
       <div className="mt-auto flex flex-col gap-3 border-t border-hairline px-5 py-4">
         {ROADMAP.map((row) => (
           <div key={row.phase} className="flex items-start gap-4">
-            <span className="w-11 shrink-0 pt-[3px] text-[12px] text-faint">Faz {row.phase}</span>
+            <span className="w-14 shrink-0 pt-[3px] text-[12px] text-faint">{t.phase(row.phase)}</span>
             <ul className="flex flex-wrap gap-1.5">
               {row.items.map((item) => (
-                <li key={item.label}>
+                <li key={item.id}>
                   <Badge tone={item.status}>
                     {item.status === "done" ? <Check aria-hidden /> : null}
-                    {item.label}
-                    {item.status === "next" ? <span className="text-faint">sırada</span> : null}
+                    {t.roadmap[item.id]}
+                    {item.status === "next" ? <span className="text-faint">{t.next}</span> : null}
                   </Badge>
                 </li>
               ))}

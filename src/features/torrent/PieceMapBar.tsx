@@ -1,4 +1,5 @@
 import { type PointerEvent, useState } from "react";
+import { formatCount, type Messages, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /** Mirrors `torrent::pieces::BINS`. */
@@ -28,6 +29,7 @@ export function PieceMapBar({
   muted?: boolean;
   className?: string;
 }) {
+  const t = useT();
   const [hover, setHover] = useState<number | null>(null);
   const count = bins.length;
   if (count === 0) return null;
@@ -45,7 +47,7 @@ export function PieceMapBar({
     <div className={cn("relative", className)}>
       <svg
         role="img"
-        aria-label={`Parça haritası: ${count} bölümün ${full} tanesi tam, ${partial} tanesi kısmen indi`}
+        aria-label={t.torrent.pieces.map(count, full, partial)}
         viewBox={`0 0 ${count} 1`}
         preserveAspectRatio="none"
         shapeRendering="crispEdges"
@@ -76,16 +78,15 @@ export function PieceMapBar({
           className="numeric pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 rounded-md border border-card-border bg-surface px-1.5 py-0.5 text-[11px] whitespace-nowrap text-foreground shadow-[inset_0_1px_0_var(--card-rim)]"
           style={{ left: `${Math.min(92, Math.max(8, ((hover + 0.5) / count) * 100))}%` }}
         >
-          {rangeText(hover, pieceCount)} · %{hovered}
+          {rangeText(t.torrent.pieces, hover, pieceCount)} · {t.common.percent(hovered)}
         </span>
       ) : null}
     </div>
   );
 }
 
-function rangeText(bin: number, total: number): string {
-  if (total <= 0) return `Bölüm ${bin + 1}`;
+function rangeText(t: Messages["torrent"]["pieces"], bin: number, total: number): string {
+  if (total <= 0) return t.bin(bin + 1);
   const [start, end] = pieceRange(bin, total);
-  const fmt = (n: number) => n.toLocaleString("tr-TR");
-  return end - start === 1 ? `Parça ${fmt(start + 1)}` : `Parça ${fmt(start + 1)}–${fmt(end)}`;
+  return end - start === 1 ? t.piece(formatCount(start + 1)) : t.pieces(formatCount(start + 1), formatCount(end));
 }

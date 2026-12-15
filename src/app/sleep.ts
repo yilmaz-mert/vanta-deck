@@ -5,6 +5,7 @@
  */
 import { create } from "zustand";
 import { errorMessage, events, ipc, type SleepNotice } from "@/lib/tauri";
+import { getT } from "@/i18n";
 import { notify } from "./notices";
 
 interface SleepState {
@@ -34,7 +35,7 @@ export function cancelSleep(): void {
   useSleep.setState({ countdown: null });
   // A failed cancel must not look like a success: the PC would still sleep.
   ipc.automation.cancelSleep().catch((e) => {
-    notify({ tone: "error", title: "Uyku iptal edilemedi", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().automation.notices.sleepCancelFailed, message: errorMessage(e) });
     void ipc.automation
       .status()
       .then((status) => useSleep.setState({ countdown: status.sleep }))

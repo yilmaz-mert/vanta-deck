@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { attempt, formatDate } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { getT, relativeFormat, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { errorMessage, ipc, type PatchBlock, type PatchNote, type PatchNotes } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { Lightbox, VideoModal } from "./MediaViewer";
@@ -10,9 +12,8 @@ import { Lightbox, VideoModal } from "./MediaViewer";
 /** Lines shown before an entry is expanded. */
 const PREVIEW_LINES = 3;
 
-const relative = new Intl.RelativeTimeFormat("tr", { numeric: "auto" });
-
 function formatRelative(unixSecs: number): string {
+  const relative = relativeFormat();
   const days = Math.floor((Date.now() / 1000 - unixSecs) / 86_400);
   if (days < 30) return relative.format(-Math.max(0, days), "day");
   if (days < 365) return relative.format(-Math.floor(days / 30), "month");
@@ -49,6 +50,7 @@ function usePatchNotes(gameId: string, title: string) {
 
 /** Steam patch notes under the game detail; spans its 12-column grid. */
 export function PatchNotesSection({ gameId, title }: { gameId: string; title: string }) {
+  const p = useT().library.patches;
   const { notes, error, loading, refresh } = usePatchNotes(gameId, title);
   const items = notes?.items ?? [];
 
@@ -56,11 +58,11 @@ export function PatchNotesSection({ gameId, title }: { gameId: string; title: st
     <Panel className="col-span-12">
       <PanelHeader
         icon={Newspaper}
-        title="Güncelleme ve yama notları"
+        title={p.title}
         aside={
           <Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
             <RefreshCw className={cn(loading && "animate-spin")} aria-hidden />
-            Yenile
+            {p.refresh}
           </Button>
         }
       />
@@ -72,14 +74,13 @@ export function PatchNotesSection({ gameId, title }: { gameId: string; title: st
         ) : null}
         {notes?.stale && notes.fetchedAt !== null ? (
           <p role="status" className="mb-3 text-[12px] text-muted-foreground">
-            Steam'e ulaşılamadı; <span className="numeric">{formatDate(notes.fetchedAt)}</span> tarihinde alınan notlar
-            gösteriliyor.
+            <Rich text={p.stale} values={{ date: <span className="numeric">{formatDate(notes.fetchedAt)}</span> }} />
           </p>
         ) : null}
         {notes === null ? (
-          loading ? <p className="text-[13px] text-muted-foreground">Yama notları alınıyor…</p> : null
+          loading ? <p className="text-[13px] text-muted-foreground">{p.loading}</p> : null
         ) : items.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">Bu oyun için Steam yama akışı bulunamadı.</p>
+          <p className="text-[13px] text-muted-foreground">{p.none}</p>
         ) : (
           // One column: cards of different heights leave no holes.
           <ul className="mx-auto flex max-w-[880px] flex-col gap-3">
@@ -99,10 +100,10 @@ function isText(block: PatchBlock): block is TextBlock {
   return block.type !== "image" && block.type !== "youtube";
 }
 
-function kindOf(title: string): "Yama" | "Güncelleme" | "Duyuru" {
-  if (/patch|hot-?fix|yama/i.test(title)) return "Yama";
-  if (/update|güncelleme|version|\bv?\d+\.\d+/i.test(title)) return "Güncelleme";
-  return "Duyuru";
+function kindOf(title: string): "patch" | "update" | "news" {
+  if (/patch|hot-?fix|yama/i.test(title)) return "patch";
+  if (/update|güncelleme|version|\bv?\d+\.\d+/i.test(title)) return "update";
+  return "news";
 }
 
 /** The first `PREVIEW_LINES` lines of a note; a bullet counts as a line. */
@@ -123,6 +124,7 @@ function preview(blocks: ReadonlyArray<{ block: TextBlock; index: number }>) {
 }
 
 function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
+  const p = useT().library.patches;
   const [open, setOpen] = useState(false);
   /** Index of the picture shown large, or `"video"`; `null` = no viewer. */
   const [viewing, setViewing] = useState<number | "video" | null>(null);
@@ -137,12 +139,12 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
   const long = text.some(({ block }) => (block.type === "paragraph" ? block.text.length > 160 : false));
   const expandable = lineCount > PREVIEW_LINES || long;
   const openLink = (index: number) =>
-    void attempt("Sayfa açılamadı", () => ipc.library.openPatchLink(gameId, note.id, index));
+    void attempt(getT().library.notices.pageOpenFailed, () => ipc.library.openPatchLink(gameId, note.id, index));
 
   return (
     <li className="rounded-xl border border-hairline bg-canvas px-4 py-3">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-faint">
-        <span className="rounded-md bg-brand/12 px-1.5 py-0.5 font-medium text-brand">{kindOf(note.title)}</span>
+        <span className="rounded-md bg-brand/12 px-1.5 py-0.5 font-medium text-brand">{p.kinds[kindOf(note.title)]}</span>
         <span>
           {formatRelative(note.publishedAt)}, <span className="numeric">{formatDate(note.publishedAt)}</span>
         </span>
@@ -187,17 +189,17 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
         {expandable ? (
           <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
             <ChevronDown className={cn("transition-transform", open && "rotate-180")} aria-hidden />
-            {open ? "Daralt" : "Devamını göster"}
+            {open ? p.collapse : p.more}
           </Button>
         ) : null}
         {note.url ? (
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void attempt("Sayfa açılamadı", () => ipc.library.openPatchNote(gameId, note.id))}
+            onClick={() => void attempt(getT().library.notices.pageOpenFailed, () => ipc.library.openPatchNote(gameId, note.id))}
           >
             <ExternalLink aria-hidden />
-            Tarayıcıda aç
+            {p.openInBrowser}
           </Button>
         ) : null}
       </div>
@@ -240,13 +242,14 @@ function Block({ block, clamp, onOpen }: { block: TextBlock; clamp: boolean; onO
 
 /** A picture that cannot be loaded disappears without a trace. */
 function PreviewImage({ url, more, onOpen }: { url: string; more: number; onOpen: () => void }) {
+  const p = useT().library.patches;
   const [broken, setBroken] = useState(false);
   if (broken) return null;
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={more > 0 ? `Görseli büyüt, ${more} görsel daha var` : "Görseli büyüt"}
+      aria-label={more > 0 ? p.enlargeMore(more) : p.enlarge}
       className="relative aspect-video cursor-zoom-in overflow-hidden rounded-lg border border-hairline bg-elevated outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <img
@@ -265,12 +268,13 @@ function PreviewImage({ url, more, onOpen }: { url: string; more: number; onOpen
 }
 
 function VideoCard({ thumbnailUrl, title, onOpen }: { thumbnailUrl: string; title: string; onOpen: () => void }) {
+  const p = useT().library.patches;
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`${title}: videoyu oynat`}
-      title="Videoyu oynat"
+      aria-label={p.playVideoOf(title)}
+      title={p.playVideo}
       className="group relative aspect-video overflow-hidden rounded-lg border border-hairline bg-elevated outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <img

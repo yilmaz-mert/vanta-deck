@@ -5,6 +5,7 @@ import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
 import { summarize, useTorrents } from "@/app/torrents";
 import { formatSpeed } from "@/lib/format";
 import { useUiStore } from "@/app/ui-store";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /** Longer than the width transition below. */
@@ -31,6 +32,7 @@ export function Sidebar() {
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const page = useUiStore((s) => s.page);
   const tooltips = useCollapseSettled(collapsed);
+  const t = useT().shell;
 
   return (
     <aside
@@ -40,17 +42,17 @@ export function Sidebar() {
         collapsed ? "w-[60px]" : "w-[232px]",
       )}
     >
-      <nav aria-label="Ana gezinme" className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
+      <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
         {NAV_GROUPS.map((group) => (
-          <div key={group.phase} role="group" aria-label={`Faz ${group.phase}, ${group.status.toLowerCase()}`}>
+          <div key={group.phase} role="group" aria-label={t.phaseGroup(group.phase, t.groupStatus[group.status])}>
             {/* One height in both states, so the icons below do not jump. */}
             <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
               {collapsed ? (
                 <span className="h-px w-full bg-hairline" />
               ) : (
                 <>
-                  <span className="text-faint">Faz {group.phase}</span>
-                  {group.status === "Planlı" ? <span className="text-faint/80">Planlı</span> : null}
+                  <span className="text-faint">{t.phase(group.phase)}</span>
+                  {group.status === "planned" ? <span className="text-faint/80">{t.plannedBadge}</span> : null}
                 </>
               )}
             </div>
@@ -62,7 +64,7 @@ export function Sidebar() {
                     active={page === item.id}
                     collapsed={collapsed}
                     tooltip={tooltips}
-                    planned={group.status === "Planlı"}
+                    planned={group.status === "planned"}
                   />
                 </li>
               ))}
@@ -78,9 +80,9 @@ export function Sidebar() {
           <button
             type="button"
             onClick={toggleSidebar}
-            aria-label={collapsed ? "Sol menüyü genişlet" : "Sol menüyü daralt"}
+            aria-label={collapsed ? t.expandSidebar : t.collapseSidebar}
             aria-expanded={!collapsed}
-            title={collapsed ? "Sol menüyü genişlet" : "Sol menüyü daralt"}
+            title={collapsed ? t.expandSidebar : t.collapseSidebar}
             className="grid size-8 place-items-center rounded-lg text-faint transition-colors duration-150 hover:bg-elevated hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {collapsed ? <PanelLeftOpen className="size-4" aria-hidden /> : <PanelLeftClose className="size-4" aria-hidden />}
@@ -105,6 +107,7 @@ function NavButton({
   planned: boolean;
 }) {
   const navigate = useUiStore((s) => s.navigate);
+  const label = useT().shell.pages[item.id];
   const Icon = item.icon;
 
   // The highlight is static per item: a shared one sliding between buttons is
@@ -122,7 +125,7 @@ function NavButton({
         type="button"
         onClick={() => navigate(item.id)}
         aria-current={active ? "page" : undefined}
-        aria-label={collapsed ? item.label : undefined}
+        aria-label={collapsed ? label : undefined}
         className={cn(
           "relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
@@ -136,7 +139,7 @@ function NavButton({
         <Icon className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
         {/* Gone as soon as the collapse starts; back once there is room. */}
         <span className={cn("min-w-0 overflow-hidden", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
-          {item.label}
+          {label}
         </span>
         {item.id === "downloads" ? <DownloadsActivity collapsed={collapsed} /> : null}
       </button>
@@ -149,7 +152,7 @@ function NavButton({
             "group-hover:opacity-100 group-hover:delay-150 group-has-[:focus-visible]:opacity-100",
           )}
         >
-          {item.label}
+          {label}
         </span>
       ) : null}
     </div>
@@ -160,19 +163,20 @@ function NavButton({
 function DownloadsActivity({ collapsed }: { collapsed: boolean }) {
   const active = useTorrents((s) => summarize(s.rows).active);
   const speed = useTorrents((s) => summarize(s.rows).speed);
+  const t = useT().shell;
   if (active === 0) return null;
   if (collapsed) {
     return <span aria-hidden className="absolute top-2 left-[22px] size-2 rounded-full bg-brand ring-2 ring-canvas" />;
   }
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2">
-      <span className="numeric text-[12px] tabular-nums text-faint" title="Toplam indirme hızı">
+      <span className="numeric text-[12px] tabular-nums text-faint" title={t.totalSpeed}>
         {formatSpeed(speed)}
       </span>
       <span
         className="numeric grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand/15 px-1 text-[11px] text-brand"
-        title={`${active} aktif indirme`}
-        aria-label={`${active} aktif indirme`}
+        title={t.activeDownloads(active)}
+        aria-label={t.activeDownloads(active)}
       >
         {active}
       </span>
@@ -182,9 +186,10 @@ function DownloadsActivity({ collapsed }: { collapsed: boolean }) {
 
 function VersionLabel() {
   const snapshot = useCoreStatus((s) => s.snapshot);
-  const label = snapshot.state === "ready" ? `v${snapshot.info.version}` : snapshot.state === "loading" ? "…" : "önizleme";
+  const t = useT().shell;
+  const label = snapshot.state === "ready" ? `v${snapshot.info.version}` : snapshot.state === "loading" ? "…" : t.preview;
   return (
-    <span className="numeric min-w-0 truncate text-[12px] text-faint" title="Uygulama sürümü">
+    <span className="numeric min-w-0 truncate text-[12px] text-faint" title={t.appVersion}>
       {label}
     </span>
   );

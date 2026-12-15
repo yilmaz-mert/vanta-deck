@@ -22,6 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { ScanBeam } from "@/components/ui/scan-beam";
+import { getT, type Messages, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import {
   type CompletedDownload,
   type ComponentAudit,
@@ -44,11 +46,12 @@ import { cn } from "@/lib/utils";
  * untick DirectX / Visual C++, and Vanta audits the result afterwards.
  */
 export function InstallDialog({ item, onClose }: { item: CompletedDownload | null; onClose: () => void }) {
+  const t = useT().torrent.install;
   const setup = item?.setup ?? null;
   return (
     <Dialog open={item !== null && setup !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       {item && setup ? (
-        <DialogContent title="Kurulum yardımcısı" description={item.name} size="md">
+        <DialogContent title={t.title} description={item.name} size="md">
           <InstallFlow key={item.id} item={item} setup={setup} onClose={onClose} />
         </DialogContent>
       ) : null}
@@ -70,6 +73,8 @@ type TargetCheck = { state: "idle" } | { state: "checking" } | { state: "ok"; ta
 const joinPath = (base: string, name: string) => `${base.replace(/[\\/]+$/, "")}\\${name}`;
 
 function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: SetupInfo; onClose: () => void }) {
+  const t = useT();
+  const i = t.torrent.install;
   const [target, setTarget] = useState("");
   const [check, setCheck] = useState<TargetCheck>({ state: "idle" });
   const [report, setReport] = useState<VerifyReport | null>(null);
@@ -113,7 +118,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   }, [target]);
 
   const pick = async () => {
-    const picked = await dialogs.pickFolder("Oyunun kurulacağı klasörü seç");
+    const picked = await dialogs.pickFolder(i.pickFolder);
     if (!picked) return;
     const named = picked.replace(/[\\/]+$/, "").toLowerCase().endsWith(`\\${setup.suggestedName.toLowerCase()}`);
     setTarget(named ? picked : joinPath(picked, setup.suggestedName));
@@ -126,7 +131,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     try {
       setReport(await ipc.torrents.verifySetup(item.id));
     } catch (e) {
-      notify({ tone: "error", title: "Doğrulama yapılamadı", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().torrent.install.verifyFailed, message: errorMessage(e) });
     } finally {
       setVerifying(false);
     }
@@ -140,9 +145,9 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
       useTorrents.setState({ install: progress });
     } catch (e) {
       if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
-        notify({ tone: "info", title: "Yönetici izni verilmedi", message: "Kurulum başlatılmadı; hiçbir şey çalışmadı." });
+        notify({ tone: "info", title: getT().torrent.install.elevationDenied, message: getT().torrent.install.elevationDeniedHint });
       } else {
-        notify({ tone: "error", title: "Kurulum başlatılamadı", message: errorMessage(e) });
+        notify({ tone: "error", title: getT().torrent.install.startFailed, message: errorMessage(e) });
       }
     } finally {
       setStarting(false);
@@ -164,12 +169,12 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
 
         <div>
           <div className="flex items-end gap-2">
-            <Field id="install-target" label="Kurulum klasörü" className="min-w-0 flex-1">
+            <Field id="install-target" label={i.target} className="min-w-0 flex-1">
               <Input
                 id="install-target"
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                placeholder="D:\Oyunlar\Oyun"
+                placeholder={i.targetPlaceholder}
                 spellCheck={false}
                 autoComplete="off"
                 className="numeric"
@@ -177,7 +182,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
             </Field>
             <Button onClick={() => void pick()}>
               <FolderSearch />
-              Seç
+              {i.pick}
             </Button>
           </div>
           <TargetLine check={check} need={item.totalBytes} />
@@ -188,28 +193,28 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
         {setup.hasMd5 ? (
           <VerifySection
             completedId={item.id}
-            title="Dosyaları Doğrula (MD5)"
-            hint="İsteğe bağlı. Yalnızca okunur; repack'in kendi MD5 listesiyle karşılaştırılır."
+            title={i.verifyTitle}
+            hint={i.verifyHint}
             verifying={verifying}
             report={report}
             onVerify={() => void verify()}
           />
         ) : (
-          <p className="text-[12px] text-faint">Bu indirmede MD5 listesi yok; dosyalar doğrulanamıyor.</p>
+          <p className="text-[12px] text-faint">{i.noMd5}</p>
         )}
 
         <p className="flex items-start gap-2 border-t border-hairline pt-4 text-[12px] leading-relaxed text-muted-foreground">
           <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
-          setup.exe yalnızca «Kurulumu Başlat»a bastığında çalışır. Windows yönetici izni isteyebilir; reddedersen hiçbir şey çalışmaz.
+          {i.safety}
         </p>
       </DialogBody>
       <DialogFooter className="justify-end">
         <Button variant="ghost" onClick={onClose} disabled={starting}>
-          Vazgeç
+          {t.common.cancel}
         </Button>
         <Button variant="primary" onClick={() => void start()} disabled={check.state !== "ok" || starting || verifying}>
           {starting ? <VantaLoader size={16} tone="mono" /> : <PackageOpen />}
-          {badReport ? "Yine de kur" : "Kurulumu Başlat"}
+          {badReport ? i.installAnyway : i.start}
         </Button>
       </DialogFooter>
     </>
@@ -218,19 +223,26 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
 
 /** What to do in the repack's own wizard; Vanta cannot untick these for you. */
 function WizardChecklist() {
+  const i = useT().torrent.install;
   return (
     <div className="rounded-xl border border-card-border px-4 py-3.5">
-      <p className="text-[13px] font-medium text-foreground">Kurulum sihirbazında</p>
+      <p className="text-[13px] font-medium text-foreground">{i.wizard}</p>
       <ul className="mt-2.5 space-y-2 text-[12px] leading-relaxed text-muted-foreground">
         <ChecklistRow icon={<PackageMinus />}>
-          Bileşen listesinde <span className="text-foreground">DirectX</span>, <span className="text-foreground">Visual C++</span> ve{" "}
-          <span className="text-foreground">PhysX</span> işaretlerini kaldır; bunları Bakım Merkezi yönetir. Vanta kurulumdan sonra seçilenleri denetler.
+          <Rich
+            text={i.untickRedist}
+            values={{
+              directx: <span className="text-foreground">DirectX</span>,
+              vc: <span className="text-foreground">Visual C++</span>,
+              physx: <span className="text-foreground">PhysX</span>,
+            }}
+          />
         </ChecklistRow>
         <ChecklistRow icon={<Link2Off />}>
-          Başlat menüsü ve masaüstü kısayolları kapalı gelir (<span className="numeric">/NOICONS /TASKS=""</span>).
+          <Rich text={i.shortcutsOff} values={{ switches: <span className="numeric">/NOICONS /TASKS=""</span> }} />
         </ChecklistRow>
-        <ChecklistRow icon={<MemoryStick />}>Bilgisayarında 8 GB'tan az RAM varsa «2 GB RAM sınırı» kutusunu işaretle.</ChecklistRow>
-        <ChecklistRow icon={<FileCheck />}>Sonda açılan dosya kontrolünü (QuickSFV) kapatabilirsin; aynı MD5 kontrolünü Vanta burada yapar.</ChecklistRow>
+        <ChecklistRow icon={<MemoryStick />}>{i.ramLimit}</ChecklistRow>
+        <ChecklistRow icon={<FileCheck />}>{i.quickSfv}</ChecklistRow>
       </ul>
     </div>
   );
@@ -248,11 +260,12 @@ function ChecklistRow({ icon, children }: { icon: ReactNode; children: ReactNode
 }
 
 function TargetLine({ check, need }: { check: TargetCheck; need: number }) {
-  if (check.state === "idle") return <p className="mt-2 text-[12px] text-faint">Bir klasör yaz ya da seç; sürücü kökü ve sistem klasörleri kabul edilmez.</p>;
+  const i = useT().torrent.install;
+  if (check.state === "idle") return <p className="mt-2 text-[12px] text-faint">{i.targetIdle}</p>;
   if (check.state === "checking")
     return (
       <p className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
-        <VantaLoader size={12} /> Denetleniyor…
+        <VantaLoader size={12} /> {i.checking}
       </p>
     );
   if (check.state === "error")
@@ -266,9 +279,9 @@ function TargetLine({ check, need }: { check: TargetCheck; need: number }) {
   const tight = free !== null && free < need;
   return (
     <p className={cn("numeric mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]", tight ? "text-warning" : "text-muted-foreground")}>
-      <span>Boş alan: {free === null ? "bilinmiyor" : formatSize(free)}</span>
-      <span className="text-faint">{check.target.exists ? "Klasör var; içine kurulur" : "Yeni klasör açılır"}</span>
-      {tight ? <span>Yer az: kurulum genelde indirmeden ({formatSize(need)}) büyüktür</span> : null}
+      <span>{i.freeSpace(free === null ? i.unknown : formatSize(free))}</span>
+      <span className="text-faint">{check.target.exists ? i.folderExists : i.folderNew}</span>
+      {tight ? <span>{i.tight(formatSize(need))}</span> : null}
     </p>
   );
 }
@@ -288,6 +301,8 @@ function VerifySection({
   report: VerifyReport | null;
   onVerify: () => void;
 }) {
+  const t = useT();
+  const i = t.torrent.install;
   const progress = useTorrents((s) => (s.verify?.completedId === completedId ? s.verify : null));
   const ratio = progress && progress.bytesTotal > 0 ? progress.bytesDone / progress.bytesTotal : 0;
   return (
@@ -300,14 +315,14 @@ function VerifySection({
         </div>
         <Button size="sm" onClick={onVerify} disabled={verifying}>
           {verifying ? <VantaLoader size={14} value={ratio} /> : <ShieldCheck />}
-          {verifying ? "Doğrulanıyor" : report ? "Yeniden doğrula" : "Doğrula"}
+          {verifying ? i.verifying : report ? i.reverify : i.verify}
         </Button>
       </div>
       {verifying && progress ? (
         <p className="numeric mt-3 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
-          <span className="shrink-0 text-foreground">%{Math.floor(ratio * 100)}</span>
+          <span className="shrink-0 text-foreground">{t.common.percent(Math.floor(ratio * 100))}</span>
           <span className="shrink-0">
-            {progress.filesDone}/{progress.filesTotal} dosya · {formatSize(progress.bytesDone)} / {formatSize(progress.bytesTotal)}
+            {i.filesProgress(progress.filesDone, progress.filesTotal, formatSize(progress.bytesDone), formatSize(progress.bytesTotal))}
           </span>
           <span className="min-w-0 truncate text-faint" title={progress.current}>
             {progress.current}
@@ -320,21 +335,22 @@ function VerifySection({
 }
 
 function VerifyResult({ report }: { report: VerifyReport }) {
-  if (report.noManifest) return <p className="mt-3 text-[12px] text-warning">MD5 listesi okunamadı; doğrulama yapılmadı.</p>;
+  const i = useT().torrent.install;
+  if (report.noManifest) return <p className="mt-3 text-[12px] text-warning">{i.manifestUnreadable}</p>;
   const clean = report.corrupt === 0 && report.missing === 0 && report.rejected === 0;
   return (
     <div className="mt-3">
       <dl className="numeric flex flex-wrap gap-2 text-[12px]">
-        <Count label="Sağlam" value={report.ok} />
-        <Count label="Bozuk" value={report.corrupt} bad />
-        <Count label="Eksik" value={report.missing} bad />
-        {report.rejected > 0 ? <Count label="Reddedilen yol" value={report.rejected} bad /> : null}
+        <Count label={i.ok} value={report.ok} />
+        <Count label={i.corrupt} value={report.corrupt} bad />
+        <Count label={i.missing} value={report.missing} bad />
+        {report.rejected > 0 ? <Count label={i.rejected} value={report.rejected} bad /> : null}
       </dl>
       {clean ? (
-        <p className="mt-2 text-[12px] text-muted-foreground">Bütün dosyalar listedeki MD5 değerleriyle eşleşiyor.</p>
+        <p className="mt-2 text-[12px] text-muted-foreground">{i.allMatch}</p>
       ) : (
         <div className="mt-2 text-[12px] text-warning">
-          <p>Bozuk ya da eksik dosyalarla kurulum hata verebilir. İndirmeyi yeniden denetlemek için torrent'i tekrar ekleyebilirsin.</p>
+          <p>{i.badFiles}</p>
           {report.problems.length > 0 ? (
             <ul className="numeric mt-1.5 max-h-24 overflow-y-auto text-faint select-text">
               {report.problems.slice(0, 12).map((p) => (
@@ -375,29 +391,30 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function elapsed(since: number): string {
+function elapsed(i: Messages["torrent"]["install"], since: number): string {
   const secs = Math.max(0, Math.floor(Date.now() / 1000 - since));
   const m = Math.floor(secs / 60);
-  return m > 0 ? `${m} dk ${secs % 60} sn` : `${secs} sn`;
+  return m > 0 ? i.elapsedMinutes(m, secs % 60) : i.elapsedSeconds(secs);
 }
 
 function RunningView({ install, onClose }: { install: InstallProgress; onClose: () => void }) {
+  const i = useT().torrent.install;
   return (
     <>
       <DialogBody>
         <div className="relative rounded-xl border border-card-border px-5 py-4">
           <ScanBeam active />
           <div className="flex items-center gap-4">
-            <VantaLoader size={36} label="Kurulum sürüyor" />
+            <VantaLoader size={36} label={i.running} />
             <div className="min-w-0">
-              <p className="text-[14px] font-medium text-foreground">Kurulum sihirbazı açık</p>
-              <p className="mt-0.5 text-[12px] text-muted-foreground">Adımları onun penceresinde tamamla; kapandığında burada sonuç görünür.</p>
+              <p className="text-[14px] font-medium text-foreground">{i.wizardOpen}</p>
+              <p className="mt-0.5 text-[12px] text-muted-foreground">{i.wizardOpenHint}</p>
             </div>
           </div>
           <div className="mt-4 grid grid-cols-3 gap-4">
-            <Stat label="Yazılan">{formatSize(install.writtenBytes)}</Stat>
-            <Stat label="Süre">{elapsed(install.startedAt)}</Stat>
-            <Stat label="İşlem">{install.elevated ? "Yönetici (UAC)" : install.pid !== null ? `setup.exe · ${install.pid}` : "setup.exe"}</Stat>
+            <Stat label={i.written}>{formatSize(install.writtenBytes)}</Stat>
+            <Stat label={i.duration}>{elapsed(i, install.startedAt)}</Stat>
+            <Stat label={i.process}>{install.elevated ? i.elevated : install.pid !== null ? `setup.exe · ${install.pid}` : "setup.exe"}</Stat>
           </div>
           <p className="numeric mt-4 truncate text-[12px] text-faint select-text" title={install.target}>
             {install.target}
@@ -405,19 +422,19 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
           {install.redistRunning ? (
             <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
               <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-              Bir redistributable kurulumu çalışıyor (DirectX / Visual C++). İstemiyorsan onun penceresinden iptal et.
+              {i.redistRunning}
             </p>
           ) : null}
           {install.fileCheckOpen ? (
             <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-relaxed text-muted-foreground">
               <FileCheck className="mt-px size-3.5 shrink-0" aria-hidden />
-              Dosya kontrolü (QuickSFV) açık. Kapatabilirsin; kurulum bitince aynı kontrolü burada yapabilirsin.
+              {i.fileCheckOpen}
             </p>
           ) : null}
         </div>
       </DialogBody>
       <DialogFooter className="justify-end">
-        <Button onClick={onClose}>Kapat · kurulum sürer</Button>
+        <Button onClick={onClose}>{i.closeKeepsRunning}</Button>
       </DialogFooter>
     </>
   );
@@ -426,36 +443,29 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
 // ── After: how it ended; add to library, verify, free the setup files ──
 
 /** Inno Setup's documented exit codes, for a failed run. */
-function failureText(code: number | null): string {
+function failureText(i: Messages["torrent"]["install"], code: number | null): string {
   switch (code) {
     case 1:
-      return "Kurulum başlatılamadı.";
     case 3:
-      return "Kurulum hazırlanırken ölümcül bir hata oluştu.";
     case 4:
-      return "Kurulum sırasında ölümcül bir hata oluştu; çoğunlukla bozuk ya da eksik bir BIN dosyası veya yetersiz bellek (unarc).";
     case 7:
+      return i.failure[code];
     case 8:
-      return "Kurulumun ön denetimi devam etmeye izin vermedi.";
+      return i.failure[7];
     default:
-      return "Kurulum beklenmedik bir kodla kapandı.";
+      return i.failure.other;
   }
 }
 
-function cancelText(code: number | null): string {
-  if (code === 2) return "Sihirbazda iptal edildi; kurulum başlamadan kapandı.";
-  if (code === 5) return "Kurulum sürerken iptal edildi.";
-  return "Kurulum geri alındı; hedef klasörde kurulu bir oyun yok.";
+function cancelText(i: Messages["torrent"]["install"], code: number | null): string {
+  if (code === 2) return i.cancelledWizard;
+  if (code === 5) return i.cancelledRunning;
+  return i.rolledBack;
 }
 
-const TITLES: Record<Exclude<InstallProgress["phase"], "running">, string> = {
-  completed: "Kurulum tamamlandı",
-  cancelled: "Kurulum iptal edildi",
-  failed: "Kurulum hata verdi",
-  uncertain: "Kurulum penceresi kapandı",
-};
-
 function FinishedView({ item, install, onClose }: { item: CompletedDownload; install: InstallProgress; onClose: () => void }) {
+  const t = useT();
+  const i = t.torrent.install;
   const [confirmClean, setConfirmClean] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [report, setReport] = useState<VerifyReport | null>(null);
@@ -476,7 +486,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     try {
       setReport(await ipc.torrents.verifyInstalled(item.id));
     } catch (e) {
-      notify({ tone: "error", title: "Doğrulama yapılamadı", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().torrent.install.verifyFailed, message: errorMessage(e) });
     } finally {
       setVerifying(false);
     }
@@ -487,10 +497,10 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     setCleaning(true);
     try {
       const freed = await ipc.torrents.removeCompleted(item.id, true);
-      notify({ tone: "success", title: `Kurulum dosyaları silindi · ${formatSize(freed)} yer açıldı`, message: "Kurulu oyuna dokunulmadı." });
+      notify({ tone: "success", title: getT().torrent.install.cleaned(formatSize(freed)), message: getT().torrent.install.gameUntouched });
       onClose();
     } catch (e) {
-      notify({ tone: "error", title: "Kurulum dosyaları silinemedi", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().torrent.install.cleanFailed, message: errorMessage(e) });
       setCleaning(false);
     }
   };
@@ -504,41 +514,42 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
-            {TITLES[phase]}
+            {i.titles[phase]}
             {install.exitCode !== null && phase !== "completed" ? (
-              <span className="numeric ml-auto text-[12px] font-normal text-faint">çıkış kodu {install.exitCode}</span>
+              <span className="numeric ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
             ) : null}
           </p>
           <p className="numeric mt-1 truncate text-[12px] text-muted-foreground select-text" title={install.target}>
-            {formatSize(install.writtenBytes)} yazıldı · {install.target}
+            {i.writtenTo(formatSize(install.writtenBytes), install.target)}
           </p>
           {phase === "cancelled" ? (
             <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
-              {cancelText(install.exitCode)}
-              {!empty ? " Hedef klasörde kalanları istersen elle silebilirsin." : ""}
+              {cancelText(i, install.exitCode)}
+              {!empty ? i.leftovers : ""}
             </p>
           ) : null}
           {phase === "failed" ? (
             <p className="mt-2 text-[12px] leading-relaxed text-warning">
-              {failureText(install.exitCode)} İndirmeyi «Dosyaları Doğrula» ile denetleyip yeniden kurabilirsin.
+              {failureText(i, install.exitCode)}
+              {i.failedHint}
             </p>
           ) : null}
           {phase === "uncertain" ? (
             <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
               <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-              Sonuç doğrulanamadı: klasöre dosya yazıldı ama kaldırma kaydı oluşmadı. Kurulum yarım kalmış olabilir.
+              {i.uncertainHint}
             </p>
           ) : null}
           {phase === "completed" ? (
-            <p className="mt-2 text-[12px] text-muted-foreground">Kütüphaneye eklerken klasör taranır, oyunun .exe'si önerilir ve kapak görselleri getirilir.</p>
+            <p className="mt-2 text-[12px] text-muted-foreground">{i.completedHint}</p>
           ) : null}
           {installed && install.components ? <ComponentLine audit={install.components} /> : null}
         </div>
         {installed && install.hasInstalledManifest ? (
           <VerifySection
             completedId={item.id}
-            title="Kurulu Dosyaları Doğrula (MD5)"
-            hint="Repack'in oyunla bıraktığı MD5 listesiyle karşılaştırılır (QuickSFV'nin yaptığı kontrol). Yalnızca okunur."
+            title={i.verifyInstalledTitle}
+            hint={i.verifyInstalledHint}
             verifying={verifying}
             report={report}
             onVerify={() => void verify()}
@@ -546,9 +557,14 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         ) : null}
         {confirmClean ? (
           <div className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4 text-[13px] leading-relaxed text-foreground">
-            İndirme klasöründeki kurulum dosyaları (<span className="numeric">{item.fileCount}</span> dosya,{" "}
-            <span className="numeric">{formatSize(item.totalBytes)}</span>) silinecek ve indirme listeden çıkacak. Kurulu oyun (
-            <span className="numeric">{install.target}</span>) yerinde kalır. Geri alınamaz.
+            <Rich
+              text={i.cleanBody}
+              values={{
+                files: <span className="numeric">{item.fileCount}</span>,
+                size: <span className="numeric">{formatSize(item.totalBytes)}</span>,
+                target: <span className="numeric">{install.target}</span>,
+              }}
+            />
           </div>
         ) : null}
       </DialogBody>
@@ -556,39 +572,39 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         {confirmClean ? (
           <>
             <Button variant="ghost" onClick={() => setConfirmClean(false)} disabled={cleaning}>
-              Geri
+              {t.common.back}
             </Button>
             <Button variant="primary" onClick={() => void clean()} disabled={cleaning}>
               {cleaning ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
-              Evet, kurulum dosyalarını sil
+              {i.yesClean}
             </Button>
           </>
         ) : installed ? (
           <>
             <Button variant="ghost" className="mr-auto" onClick={retry} disabled={verifying}>
               <RotateCcw />
-              Yeniden kur
+              {i.reinstall}
             </Button>
-            <Button onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(() => {})} aria-label="İndirme klasörünü aç" size="icon" title="İndirme klasörünü aç">
+            <Button onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(() => {})} aria-label={i.openDownloadFolder} size="icon" title={i.openDownloadFolder}>
               <FolderOpen />
             </Button>
             <Button onClick={() => setConfirmClean(true)} disabled={!item.present || verifying}>
               <Trash2 />
-              Kurulum Dosyalarını Temizle ({formatSize(item.totalBytes)} yer aç)
+              {i.clean(formatSize(item.totalBytes))}
             </Button>
             <Button variant="primary" onClick={addToLibrary} disabled={empty || verifying}>
               <LibraryBig />
-              Kütüphaneye Ekle
+              {i.addToLibrary}
             </Button>
           </>
         ) : (
           <>
             <Button variant="ghost" className="mr-auto" onClick={onClose}>
-              Kapat
+              {t.common.close}
             </Button>
             <Button variant="primary" onClick={retry}>
               <RotateCcw />
-              Yeniden kur
+              {i.reinstall}
             </Button>
           </>
         )}
@@ -599,13 +615,13 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
 
 /** What the installer's uninstall record says about redistributables. */
 function ComponentLine({ audit }: { audit: ComponentAudit }) {
+  const i = useT().torrent.install;
   if (audit.redistSelected.length > 0) {
     return (
       <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
         <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
         <span>
-          Redistributable bileşenleri seçili kurulmuş: <span className="numeric">{audit.redistSelected.join(", ")}</span>. Bir sonraki kurulumda bileşen listesinde
-          işaretlerini kaldır.
+          <Rich text={i.redistSelected} values={{ names: <span className="numeric">{audit.redistSelected.join(", ")}</span> }} />
         </span>
       </p>
     );
@@ -615,11 +631,11 @@ function ComponentLine({ audit }: { audit: ComponentAudit }) {
     <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-muted-foreground">
       <CircleCheck className="mt-px size-3.5 shrink-0 text-brand" aria-hidden />
       <span>
-        Redistributable kurulmadı.
+        {i.noRedist}
         {audit.deselected.length > 0 ? (
           <>
             {" "}
-            Atlanan bileşenler: <span className="numeric text-foreground">{audit.deselected.join(", ")}</span>
+            <Rich text={i.skipped} values={{ names: <span className="numeric text-foreground">{audit.deselected.join(", ")}</span> }} />
           </>
         ) : null}
       </span>

@@ -2,7 +2,7 @@ import { motion, type Variants } from "framer-motion";
 import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, Play, Activity } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
-import { backupAll, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
+import { backupAll, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { useFeeds } from "@/app/feeds";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { formatEta, useTorrents } from "@/app/torrents";
@@ -28,6 +28,7 @@ import {
 } from "@/features/maintenance-hub";
 import { assetUrl, type CloudGame, type FeedItem, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { formatCount, getT, useT } from "@/i18n";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -41,6 +42,7 @@ const cell: Variants = {
 };
 
 export function OverviewPage() {
+  const t = useT();
   const [playIntro] = useState(() => !introPlayed);
   useEffect(() => {
     introPlayed = true;
@@ -48,7 +50,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageHeader title="Genel bakış" description="Oyunların, indirmelerin, yedeklerin ve sistemin tek bakışta." />
+      <PageHeader title={t.overview.title} description={t.overview.description} />
       <motion.div className="mt-6 grid grid-cols-12 gap-3" variants={grid} initial={playIntro ? "hidden" : false} animate="show">
         {/* Top row: last played hero + live activity */}
         <Cell className="@4xl:col-span-8">
@@ -93,16 +95,19 @@ function Cell({ className, children }: { className?: string; children: ReactNode
 
 /** What the cloud module knows about one game, in a few words. */
 function cloudLine(games: CloudGame[] | null, id: string, connected: boolean): { text: string; tone: "ok" | "warn" | "idle" } {
-  if (!connected) return { text: "Google Drive bağlı değil", tone: "idle" };
-  if (games === null) return { text: "Okunuyor…", tone: "idle" };
+  const c = getT().overview.cloud;
+  if (!connected) return { text: c.disconnected, tone: "idle" };
+  if (games === null) return { text: c.reading, tone: "idle" };
   const game = games.find((g) => g.gameId === id);
-  if (!game || game.ignored || game.paths.length === 0) return { text: "Kayıt konumu yok", tone: "idle" };
-  if (game.state === "changed") return { text: "Yeni kayıt, yedek bekliyor", tone: "warn" };
-  if (game.lastBackupAt === null) return { text: "Henüz yedeklenmedi", tone: "warn" };
-  return { text: `Yedekli, ${formatAgo(game.lastBackupAt)}`, tone: "ok" };
+  if (!game || game.ignored || game.paths.length === 0) return { text: c.noLocation, tone: "idle" };
+  if (game.state === "changed") return { text: c.pending, tone: "warn" };
+  if (game.lastBackupAt === null) return { text: c.never, tone: "warn" };
+  return { text: c.backedUp(formatAgo(game.lastBackupAt)), tone: "ok" };
 }
 
 function LastPlayedHero() {
+  const t = useT();
+  const h = t.overview.hero;
   const games = useLibrary((s) => s.games);
   const running = useLibrary((s) => s.running);
   const openGame = useUiStore((s) => s.openGame);
@@ -119,13 +124,13 @@ function LastPlayedHero() {
         <div className="flex flex-1 flex-wrap items-center gap-8 px-6 py-6">
           <EmptyCovers />
           <div className="min-w-0 max-w-[44ch]">
-            <h2 className="text-[18px] font-semibold tracking-[-0.01em] text-foreground">Kütüphanen henüz boş</h2>
+            <h2 className="text-[18px] font-semibold tracking-[-0.01em] text-foreground">{h.emptyTitle}</h2>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-              Bir oyun klasörü eklediğinde son oynadığın oyun burada, oynama süresi ve yedek durumuyla birlikte tek tıkla başlatılabilir halde görünür.
+              {h.emptyBody}
             </p>
             <Button size="sm" className="mt-4" onClick={() => navigate("library")}>
               <Gamepad2 />
-              Kütüphaneyi aç
+              {h.openLibrary}
             </Button>
           </div>
         </div>
@@ -160,7 +165,7 @@ function LastPlayedHero() {
         <button
           type="button"
           onClick={() => openGame(game.id)}
-          aria-label={`${game.title} ayrıntıları`}
+          aria-label={t.library.details(game.title)}
           className="shrink-0 overflow-hidden rounded-xl border border-card-border outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring"
         >
           <GameCover game={game} eager className="w-[96px] @2xl:w-[116px]" />
@@ -168,18 +173,18 @@ function LastPlayedHero() {
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            {isRunning ? <PlayingBadge /> : <Badge tone="next">{played ? "Son oynanan" : "Öne çıkan"}</Badge>}
-            <span className="numeric text-[12px] text-muted-foreground">{isRunning ? "Şu an çalışıyor" : formatLastPlayed(game.lastPlayedAt)}</span>
+            {isRunning ? <PlayingBadge /> : <Badge tone="next">{played ? h.lastPlayed : h.featured}</Badge>}
+            <span className="numeric text-[12px] text-muted-foreground">{isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
           </div>
           <h2 className="mt-2 truncate text-[24px] font-semibold tracking-[-0.02em] text-foreground @2xl:text-[28px]">{game.title}</h2>
 
           <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
             <div>
-              <dt className="text-[12px] text-faint">Toplam süre</dt>
-              <dd className="numeric mt-0.5 text-[13px] text-foreground">{playtime ?? "Henüz oynanmadı"}</dd>
+              <dt className="text-[12px] text-faint">{h.totalTime}</dt>
+              <dd className="numeric mt-0.5 text-[13px] text-foreground">{playtime ?? h.notPlayed}</dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-[12px] text-faint">Cloud Save</dt>
+              <dt className="text-[12px] text-faint">{t.cloud.title}</dt>
               <dd className="mt-0.5 flex items-center gap-1.5 text-[13px] text-foreground">
                 <StatusDot tone={cloud.tone === "ok" ? "ok" : "idle"} />
                 <span className={cn("numeric truncate", cloud.tone === "warn" && "text-warning")}>{cloud.text}</span>
@@ -191,11 +196,11 @@ function LastPlayedHero() {
             {isRunning ? null : (
               <Button variant="primary" onClick={() => void launchGame(game)} className="h-10 px-5 text-[14px]">
                 <Play className="fill-primary-foreground stroke-primary-foreground" />
-                Oyna
+                {t.library.play}
               </Button>
             )}
             <Button variant="secondary" onClick={() => openGame(game.id)} className="h-10">
-              Ayrıntılar
+              {h.details}
               <ArrowRight />
             </Button>
           </div>
@@ -218,6 +223,8 @@ const EmptyCovers = () => (
 // ── Live activity & summary ───────────────────────────────────────────────
 
 function ActivityCard() {
+  const t = useT();
+  const a = t.overview.activity;
   const rows = useTorrents((s) => s.rows);
   const history = useTorrents((s) => s.history);
   const navigate = useUiStore((s) => s.navigate);
@@ -237,7 +244,7 @@ function ActivityCard() {
     <Panel className="flex-1">
       <PanelHeader
         icon={Activity}
-        title="Canlı aktivite"
+        title={a.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <span aria-hidden className="live-dot size-2 rounded-full bg-brand-alt" />
@@ -245,7 +252,7 @@ function ActivityCard() {
           </span>
         }
       />
-      <SpeedSparkline className="mx-5 mt-2" samples={history} height={44} label={`Son 60 saniyenin indirme hızı, şu an ${formatSpeed(speed)}`} />
+      <SpeedSparkline className="mx-5 mt-2" samples={history} height={44} label={a.sparkline(formatSpeed(speed))} />
       <ul className="flex flex-col gap-4 px-5 pt-4 pb-4" aria-live="polite">
         {shown.map((r) => {
           const ratio = r.totalBytes > 0 ? Math.min(1, r.progressBytes / r.totalBytes) : 0;
@@ -254,23 +261,23 @@ function ActivityCard() {
               <p className="truncate text-[13px] font-medium text-foreground" title={r.name}>
                 {r.name}
               </p>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-elevated" role="progressbar" aria-label={`${r.name} ilerlemesi`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(ratio * 100)}>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-elevated" role="progressbar" aria-label={a.progress(r.name)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(ratio * 100)}>
                 <div className="h-full origin-left rounded-full bg-brand transition-transform duration-700 ease-out" style={{ transform: `scaleX(${ratio})` }} />
               </div>
               <p className="numeric mt-1.5 flex gap-3 text-[12px] text-muted-foreground">
-                <span className="text-foreground">%{Math.floor(ratio * 100)}</span>
+                <span className="text-foreground">{t.common.percent(Math.floor(ratio * 100))}</span>
                 <span>{formatSpeed(r.downloadSpeed)}</span>
-                {r.etaSecs !== null ? <span>{formatEta(r.etaSecs)} kaldı</span> : null}
+                {r.etaSecs !== null ? <span>{t.torrent.eta.left(formatEta(r.etaSecs))}</span> : null}
               </p>
             </li>
           );
         })}
-        {live.length > shown.length ? <p className="text-[12px] text-faint">+{live.length - shown.length} indirme daha</p> : null}
+        {live.length > shown.length ? <p className="text-[12px] text-faint">{a.more(live.length - shown.length)}</p> : null}
       </ul>
       <div className="mt-auto border-t border-hairline px-5 py-3">
         <Button size="sm" variant="secondary" onClick={() => navigate("downloads")}>
           <Download />
-          İndirmeler'e git
+          {a.goDownloads}
           <ArrowRight />
         </Button>
       </div>
@@ -280,6 +287,7 @@ function ActivityCard() {
 
 /** With nothing downloading: four numbers about the library, the disk and the rules. */
 function SummaryCard() {
+  const s = useT().overview.summary;
   const games = useLibrary((s) => s.games);
   const sizes = useSystem((s) => s.games);
   const care = useSystem((s) => s.care);
@@ -293,23 +301,23 @@ function SummaryCard() {
     <Panel className="flex-1">
       <PanelHeader
         icon={Activity}
-        title="Özet"
+        title={s.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <StatusDot tone="idle" />
-            İndirme yok
+            {s.noDownloads}
           </span>
         }
       />
       <dl className="grid flex-1 grid-cols-2 content-center gap-x-6 gap-y-5 px-5 pt-3 pb-5">
-        <Kpi term="Oyun sayısı" value={String(games.length)} />
-        <Kpi term="Toplam boyut" value={totalBytes === null ? "…" : formatBytes(totalBytes)} />
-        <Kpi term="Temizlenebilir alan" value={care ? formatBytes(cleanableBytes(care.caches)) : "…"} />
-        <Kpi term="Aktif kural" value={active === undefined ? "…" : String(active)} />
+        <Kpi term={s.games} value={String(games.length)} />
+        <Kpi term={s.totalSize} value={totalBytes === null ? "…" : formatBytes(totalBytes)} />
+        <Kpi term={s.cleanable} value={care ? formatBytes(cleanableBytes(care.caches)) : "…"} />
+        <Kpi term={s.activeRules} value={active === undefined ? "…" : String(active)} />
       </dl>
       <div className="mt-auto border-t border-hairline px-5 py-3">
         <Button size="sm" variant="ghost" onClick={() => navigate("downloads")}>
-          İndirmeler
+          {s.downloads}
           <ArrowRight />
         </Button>
       </div>
@@ -329,6 +337,7 @@ function Kpi({ term, value }: { term: string; value: string }) {
 // ── Recent games ──────────────────────────────────────────────────────────
 
 function RecentGamesCard() {
+  const r = useT().overview.recent;
   const games = useLibrary((s) => s.games);
   const running = useLibrary((s) => s.running);
   const navigate = useUiStore((s) => s.navigate);
@@ -340,16 +349,16 @@ function RecentGamesCard() {
     <Panel className="flex-1">
       <PanelHeader
         icon={Gamepad2}
-        title={featured.played || games.length === 0 ? "Son oynananlar" : "Son eklenenler"}
+        title={featured.played || games.length === 0 ? r.played : r.added}
         aside={
           <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
-            Kütüphane
+            {r.library}
             <ArrowRight />
           </Button>
         }
       />
       {games.length === 0 ? (
-        <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">Oyun eklediğinde burada, tek tıkla başlatılabilir halde görünür.</p>
+        <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{r.empty}</p>
       ) : (
         <ul className="flex flex-col px-3 pb-3">
           {featured.games.map((game) => (
@@ -362,6 +371,7 @@ function RecentGamesCard() {
 }
 
 function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean; onOpen: () => void }) {
+  const t = useT();
   const playtime = formatPlaytime(game.totalPlaytimeSecs);
   return (
     <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
@@ -370,10 +380,10 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-            {running ? <span className="text-brand-alt">Oynanıyor</span> : <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>}
+            {running ? <span className="text-brand-alt">{t.library.playing}</span> : <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>}
             {playtime ? (
               <>
-                <span className="text-faint">, toplam </span>
+                <span className="text-faint">{t.overview.recent.totalPrefix}</span>
                 <span className="numeric">{playtime}</span>
               </>
             ) : null}
@@ -386,12 +396,12 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
         <Button
           size="sm"
           variant="ghost"
-          aria-label={`${game.title} oyna`}
+          aria-label={t.library.playTitle(game.title)}
           onClick={() => void launchGame(game)}
           className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100"
         >
           <Play fill="currentColor" />
-          Oyna
+          {t.library.play}
         </Button>
       )}
     </li>
@@ -404,6 +414,7 @@ const REPACKS_SHOWN = 4;
 
 /** The newest downloadable releases of the local feed (nothing is fetched from the network here). */
 function RepackLatestCard() {
+  const p = useT().overview.repacks;
   const feeds = useFeeds((s) => s.feeds);
   const revision = useFeeds((s) => s.revision);
   const navigate = useUiStore((s) => s.navigate);
@@ -431,25 +442,25 @@ function RepackLatestCard() {
     <Panel className="flex-1">
       <PanelHeader
         icon={Newspaper}
-        title="Repack Oyunlar'dan son düşenler"
+        title={p.title}
         aside={
           <Button variant="ghost" size="sm" onClick={() => navigate("feeds")}>
-            Tümünü gör
+            {p.seeAll}
             <ArrowRight />
           </Button>
         }
       />
       {noSources ? (
         <div className="flex flex-1 flex-col items-start gap-3 px-5 pt-2 pb-5">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">Henüz haber kaynağı yok. Bir RSS adresi eklediğinde son sürümler burada görünür.</p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">{p.noSources}</p>
           <Button size="sm" onClick={() => openSettings("feeds")}>
-            Kaynak ekle
+            {p.addSource}
           </Button>
         </div>
       ) : page === null ? (
-        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Okunuyor…</p>
+        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{p.reading}</p>
       ) : page.items.length === 0 ? (
-        <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">İndirilebilir sürüm yok. Kaynaklar yenilendiğinde burada listelenir.</p>
+        <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{p.empty}</p>
       ) : (
         <div className="flex flex-1 flex-col px-3 pb-3">
           <ul className="flex flex-col">
@@ -457,7 +468,7 @@ function RepackLatestCard() {
               <RepackRow key={item.id} item={item} onOpen={() => navigate("feeds")} />
             ))}
           </ul>
-          <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{page.total.toLocaleString("tr")} indirilebilir sürüm</p>
+          <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(page.total))}</p>
         </div>
       )}
     </Panel>
@@ -476,6 +487,7 @@ function repackDetails(item: FeedItem): string {
 function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
   const src = assetUrl(item.imagePath);
   const details = repackDetails(item);
+  const p = useT().overview.repacks;
   return (
     <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -495,7 +507,7 @@ function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
           </span>
         </span>
       </button>
-      <Button size="icon" variant="ghost" aria-label={`${item.title}, Repack Oyunlar'da aç`} title="Aç" onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
+      <Button size="icon" variant="ghost" aria-label={p.openIn(item.title)} title={p.open} onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
         <ArrowRight aria-hidden />
       </Button>
     </li>
@@ -505,6 +517,7 @@ function RepackRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
 // ── Cloud Save ────────────────────────────────────────────────────────────
 
 function CloudSaveCard() {
+  const c = useT().overview.cloudCard;
   const load = useCloud((s) => s.load);
   const status = useCloud((s) => s.status);
   const navigate = useUiStore((s) => s.navigate);
@@ -514,21 +527,21 @@ function CloudSaveCard() {
       <Panel className="flex-1">
         <PanelHeader
           icon={CloudUpload}
-          title="Google Drive Cloud Save"
+          title={c.title}
           aside={
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
               <StatusDot tone="idle" />
-              {load === "offline" ? "Masaüstünde çalışır" : "Bağlı değil"}
+              {load === "offline" ? c.desktopOnly : c.notConnected}
             </span>
           }
         />
         <p className="px-5 pt-2 text-[13px] leading-relaxed text-muted-foreground">
-          Oyun kapanınca kayıtların zstd ile sıkıştırılıp kendi Google Drive'ına yüklenir; her yükleme SHA-256 ile doğrulanır ve oyun başına son sürümler saklanır.
+          {c.body}
         </p>
         <div className="mt-auto flex items-center gap-3 px-5 pt-4 pb-5">
           <Button size="sm" disabled={load !== "ready"} onClick={() => navigate("cloud-save")}>
             <CloudUpload />
-            Google Drive'ı bağla
+            {c.connect}
           </Button>
         </div>
       </Panel>
@@ -538,6 +551,8 @@ function CloudSaveCard() {
 }
 
 function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyncAt: number | null; email: string | null }) {
+  const t = useT();
+  const c = t.overview.cloudCard;
   const games = useCloud((s) => s.games);
   const jobs = useCloud((s) => s.jobs);
   const navigate = useUiStore((s) => s.navigate);
@@ -556,44 +571,44 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
     <Panel className="flex-1">
       <PanelHeader
         icon={CloudUpload}
-        title="Google Drive Cloud Save"
+        title={c.title}
         aside={
           <span className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
             <StatusDot tone="ok" />
-            <span className="truncate">{email ?? "Bağlı"}</span>
+            <span className="truncate">{email ?? c.connected}</span>
           </span>
         }
       />
       {/* Top-aligned like the neighbouring cards: the totals first, then what happened last. */}
       <div className="flex flex-1 flex-col gap-4 px-5 pt-2 pb-4">
         <dl className="grid grid-cols-3 gap-x-4 border-b border-hairline pb-3">
-          <Spec term="Takip edilen" value={<span className="numeric">{tracked.length}</span>} />
-          <Spec term="Yedek bekleyen" value={<span className={cn("numeric", pending > 0 && "text-warning")}>{pending}</span>} />
-          <Spec term="Son eşitleme" value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
+          <Spec term={c.tracked} value={<span className="numeric">{tracked.length}</span>} />
+          <Spec term={c.pending} value={<span className={cn("numeric", pending > 0 && "text-warning")}>{pending}</span>} />
+          <Spec term={c.lastSync} value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
         </dl>
         {active ? (
           <div aria-live="polite">
             <p className="truncate text-[13px] text-foreground">
-              {PHASE_COPY[active.phase]}: <span className="font-medium">{active.title}</span>
+              {t.cloud.phases[active.phase]}: <span className="font-medium">{active.title}</span>
             </p>
             <ProgressBar value={active.progress} className="mt-2" />
           </div>
         ) : latest ? (
-          <ul aria-label="Son yedekler" className="flex flex-col gap-2.5">
+          <ul aria-label={c.recentBackups} className="flex flex-col gap-2.5">
             {recent.map((g) => (
               <li key={g.gameId} className="flex items-center gap-3">
                 <StatusDot tone={g.state === "changed" ? "idle" : "ok"} />
                 <span className="min-w-0 flex-1 truncate text-[13px] text-foreground" title={g.title}>
                   {g.title}
                 </span>
-                {g.state === "changed" ? <span className="shrink-0 text-[12px] text-warning">Yeni kayıt</span> : null}
+                {g.state === "changed" ? <span className="shrink-0 text-[12px] text-warning">{c.newSave}</span> : null}
                 <SnapshotSlots count={g.snapshotCount} keep={keep} />
                 <span className="numeric w-24 shrink-0 text-right text-[12px] text-muted-foreground">{formatAgo(g.lastBackupAt)}</span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-muted-foreground">Henüz yedek yok. Kayıt konumu bilinen oyunları tek seferde yedekleyebilirsin.</p>
+          <p className="text-[13px] text-muted-foreground">{c.empty}</p>
         )}
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3">
@@ -607,10 +622,10 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
           }}
         >
           {backingUp ? <VantaLoader tone="mono" /> : <CloudUpload />}
-          Tümünü yedekle
+          {c.backupAll}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => navigate("cloud-save")}>
-          Cloud Save
+          {t.cloud.title}
           <ArrowRight />
         </Button>
       </div>

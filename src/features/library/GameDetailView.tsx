@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { GameCloudSection } from "@/features/cloud-save";
+import { getT, useT } from "@/i18n";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +32,8 @@ const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ defa
 const HEX = /^#[0-9a-f]{6}$/i;
 
 export function GameDetailView({ id }: { id: string }) {
+  const t = useT().library;
+  const d = t.detail;
   const game = useLibrary((s) => s.games.find((g) => g.id === id));
   const load = useLibrary((s) => s.load);
   const startedAt = useLibrary((s) => s.running[id]);
@@ -40,10 +43,10 @@ export function GameDetailView({ id }: { id: string }) {
 
   if (!game) {
     return load === "loading" ? null : (
-      <EmptyState icon={HardDrive} title="Oyun bulunamadı" description="Bu oyun kütüphaneden kaldırılmış olabilir.">
+      <EmptyState icon={HardDrive} title={d.notFound} description={d.notFoundBody}>
         <Button className="mt-5" onClick={closeGame}>
           <ArrowLeft />
-          Kütüphaneye dön
+          {d.backToLibrary}
         </Button>
       </EmptyState>
     );
@@ -60,7 +63,7 @@ export function GameDetailView({ id }: { id: string }) {
         className="-ml-2 mb-4 inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground outline-none hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowLeft className="size-4" aria-hidden />
-        Kütüphane
+        {d.library}
       </button>
 
       <Hero game={game} />
@@ -76,21 +79,21 @@ export function GameDetailView({ id }: { id: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <PlayControl game={game} startedAt={startedAt} />
             <Button
-              onClick={() => void attempt("Klasör açılamadı", () => ipc.library.openFolder(game.id))}
+              onClick={() => void attempt(t.notices.folderOpenFailed, () => ipc.library.openFolder(game.id))}
             >
               <FolderOpen />
-              Klasörü aç
+              {d.openFolder}
             </Button>
             <Button onClick={() => setEditing(true)}>
               <Pencil />
-              Düzenle
+              {d.edit}
             </Button>
             <FavoriteButton game={game} />
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Kütüphaneden kaldır"
-              title="Kütüphaneden kaldır"
+              aria-label={d.remove}
+              title={d.remove}
               onClick={() => setConfirmRemove(true)}
               className="hover:text-destructive"
             >
@@ -103,22 +106,22 @@ export function GameDetailView({ id }: { id: string }) {
       <div className="mt-8 grid grid-cols-12 gap-3">
         {/* An excluded game has only a status strip for Cloud Save: playtime takes the row. */}
         <Panel className="col-span-12 @3xl:col-span-7 [:has(>[data-cloud-ignored])>&]:col-span-12">
-          <PanelHeader icon={Clock} title="Oynama" />
+          <PanelHeader icon={Clock} title={d.playSection} />
           <dl className="grid grid-cols-2 gap-x-8 gap-y-5 px-5 pt-3 pb-5">
-            <Stat term="Toplam süre" large>
-              {formatPlaytime(game.totalPlaytimeSecs) ?? <span className="font-sans text-muted-foreground">Henüz yok</span>}
+            <Stat term={d.totalTime} large>
+              {formatPlaytime(game.totalPlaytimeSecs) ?? <span className="font-sans text-muted-foreground">{d.notYet}</span>}
             </Stat>
-            <Stat term="Son oynanma" large>
+            <Stat term={d.lastPlayed} large>
               {startedAt !== undefined ? (
-                <span className="font-sans text-brand-alt">Şu an</span>
+                <span className="font-sans text-brand-alt">{d.now}</span>
               ) : (
                 <span className={game.lastPlayedAt === null ? "font-sans text-muted-foreground" : undefined}>
                   {formatLastPlayed(game.lastPlayedAt)}
                 </span>
               )}
             </Stat>
-            <Stat term="Eklendi">{formatDate(game.addedAt)}</Stat>
-            <Stat term="Bu oturum">
+            <Stat term={d.added}>{formatDate(game.addedAt)}</Stat>
+            <Stat term={d.thisSession}>
               {startedAt !== undefined ? <SessionClock startedAt={startedAt} /> : <span className="text-faint">—</span>}
             </Stat>
           </dl>
@@ -127,11 +130,11 @@ export function GameDetailView({ id }: { id: string }) {
         <GameCloudSection gameId={game.id} running={startedAt !== undefined} />
 
         <Panel className="col-span-12">
-          <PanelHeader icon={HardDrive} title="Kurulum" />
+          <PanelHeader icon={HardDrive} title={d.install} />
           <dl className="grid gap-4 px-5 pt-3 pb-5 @3xl:grid-cols-2">
-            <PathStat term="Başlatma dosyası" value={game.exePath} />
-            <PathStat term="Oyun klasörü" value={game.installDir} />
-            <PathStat term="Başlatma parametreleri" value={game.launchArgs || "Yok"} muted={!game.launchArgs} />
+            <PathStat term={d.exe} value={game.exePath} />
+            <PathStat term={d.folder} value={game.installDir} />
+            <PathStat term={d.args} value={game.launchArgs || d.none} muted={!game.launchArgs} />
           </dl>
           <RunAsAdminRow game={game} />
         </Panel>
@@ -184,6 +187,7 @@ function Title({ game }: { game: Game }) {
 }
 
 function PlayControl({ game, startedAt }: { game: Game; startedAt: number | undefined }) {
+  const t = useT().library;
   const [starting, setStarting] = useState(false);
   if (startedAt !== undefined) {
     return (
@@ -205,20 +209,21 @@ function PlayControl({ game, startedAt }: { game: Game; startedAt: number | unde
       }}
     >
       {starting ? <VantaLoader tone="mono" /> : <Play className="fill-primary-foreground stroke-primary-foreground" aria-hidden />}
-      Oyna
+      {t.play}
     </Button>
   );
 }
 
 function FavoriteButton({ game }: { game: Game }) {
+  const t = useT().library;
   return (
     <Button
       size="icon"
       aria-pressed={game.isFavorite}
-      aria-label={game.isFavorite ? "Favorilerden çıkar" : "Favorilere ekle"}
-      title={game.isFavorite ? "Favorilerden çıkar" : "Favorilere ekle"}
+      aria-label={game.isFavorite ? t.favoriteRemove : t.favoriteAdd}
+      title={game.isFavorite ? t.favoriteRemove : t.favoriteAdd}
       className={cn("size-9", game.isFavorite && "text-brand-alt")}
-      onClick={() => void mutateGame("Favori güncellenemedi", () => ipc.library.setFavorite(game.id, !game.isFavorite))}
+      onClick={() => void mutateGame(t.notices.favoriteFailed, () => ipc.library.setFavorite(game.id, !game.isFavorite))}
     >
       <Star fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />
     </Button>
@@ -230,23 +235,23 @@ function FavoriteButton({ game }: { game: Game }) {
  * Games whose exe demands it are elevated anyway; this skips the failed try.
  */
 function RunAsAdminRow({ game }: { game: Game }) {
+  const d = useT().library.detail;
   const [saving, setSaving] = useState(false);
   const viaSteam = game.launchViaSteam && game.steamAppId !== null;
   const toggle = async (enabled: boolean) => {
     setSaving(true);
-    await mutateGame("Ayar kaydedilemedi", () => ipc.library.setRunAsAdmin(game.id, enabled));
+    await mutateGame(getT().library.notices.settingFailed, () => ipc.library.setRunAsAdmin(game.id, enabled));
     setSaving(false);
   };
   return (
     <div className="flex items-start gap-6 border-t border-hairline px-5 py-4">
       <div className="min-w-0 flex-1">
         <p id="run-as-admin-title" className="text-[13px] font-medium text-foreground">
-          Yönetici olarak başlat
+          {d.runAsAdmin}
         </p>
         <p id="run-as-admin-desc" className="mt-0.5 max-w-[72ch] text-[12px] leading-relaxed text-faint">
-          Oyun her açılışta Windows'un kendi onay penceresiyle (UAC) yönetici olarak başlatılır; Vanta Deck yetki
-          kazanmaz. Yönetici izni isteyen oyunlarda bu kapalıyken de onay penceresi kendiliğinden açılır.
-          {viaSteam ? " Steam üzerinden başlatma açıkken uygulanmaz." : null}
+          {d.runAsAdminHint}
+          {viaSteam ? d.runAsAdminSteam : null}
         </p>
       </div>
       <Switch
@@ -286,23 +291,25 @@ function PathStat({ term, value, muted = false }: { term: string; value: string;
 }
 
 function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const t = useT();
+  const d = t.library.detail;
   const [removing, setRemoving] = useState(false);
   const remove = async () => {
     setRemoving(true);
-    const done = await attempt("Oyun kaldırılamadı", () => ipc.library.remove(game.id));
+    const done = await attempt(getT().library.detail.removeFailed, () => ipc.library.remove(game.id));
     setRemoving(false);
     if (done === null) return;
     onOpenChange(false);
     useUiStore.getState().closeGame();
-    notify({ tone: "success", title: `${game.title} kütüphaneden kaldırıldı` });
+    notify({ tone: "success", title: getT().library.detail.removed(game.title) });
   };
 
   return (
     <Dialog open={open} onOpenChange={(next) => !removing && onOpenChange(next)}>
       <DialogContent
         size="sm"
-        title={`${game.title} kaldırılsın mı?`}
-        description="Yalnızca Vanta Deck kaydı, oynama geçmişi ve önbellekteki kapak görselleri silinir. Oyun dosyalarına dokunulmaz."
+        title={d.removeTitle(game.title)}
+        description={d.removeBody}
       >
         <DialogBody className="pb-1">
           <p className="numeric truncate rounded-lg border border-hairline bg-canvas px-3 py-2 text-[12px] text-muted-foreground" title={game.installDir}>
@@ -311,7 +318,7 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
         </DialogBody>
         <DialogFooter className="justify-end">
           <Button onClick={() => onOpenChange(false)} disabled={removing}>
-            Vazgeç
+            {t.common.cancel}
           </Button>
           <Button
             className="border-destructive/40 text-destructive hover:border-destructive/60"
@@ -319,7 +326,7 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
             onClick={() => void remove()}
           >
             {removing ? <VantaLoader tone="mono" /> : <Trash2 />}
-            Kütüphaneden kaldır
+            {d.remove}
           </Button>
         </DialogFooter>
       </DialogContent>

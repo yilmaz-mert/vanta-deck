@@ -340,3 +340,32 @@ test("a determinate loader paints exactly its share of the stroke", () => {
   const half = guideOffset(g, 0.5);
   assert.ok(half > 0 && half < 1 && guideOffset(g, 0.75) < half);
 });
+
+// ── Language ──────────────────────────────────────────────────────────────
+
+const { getT, resolveLocale, setLocale } = await import("../src/i18n/index.ts");
+
+test("the Windows language applies until the user picks one", () => {
+  // Rust has already narrowed Windows' language to the pool (English outside it).
+  assert.equal(resolveLocale("system", "tr"), "tr");
+  assert.equal(resolveLocale("system", "en"), "en");
+  assert.equal(resolveLocale("tr", "en"), "tr");
+  assert.equal(resolveLocale("en", "tr"), "en");
+});
+
+test("switching to English changes the wording, not the shape", () => {
+  setLocale("en");
+  try {
+    assert.deepEqual(ruleFlow("gameLaunched", { kind: "powerPlan", plan: "highPerformance" }), {
+      trigger: "Game starts",
+      action: "Power: High Performance",
+      undo: "Undo on close",
+    });
+    assert.equal(engineBand({ activeRules: 1, powerPlan: null, torrent: "idle" }), "Engine on · 1 active rule · Power plan: unreadable · Torrent: idle");
+    assert.equal(gameModeLine("on").value, "On");
+    assert.equal(getT().common.percent(42), "42%");
+  } finally {
+    setLocale("tr");
+  }
+  assert.equal(getT().common.percent(42), "%42");
+});

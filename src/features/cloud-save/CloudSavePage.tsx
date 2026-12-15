@@ -23,6 +23,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
@@ -30,6 +32,7 @@ import { CELL, ProgressBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./pa
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 export function CloudSavePage() {
+  const t = useT().cloud;
   const status = useCloud((s) => s.status);
   const load = useCloud((s) => s.load);
 
@@ -44,8 +47,8 @@ export function CloudSavePage() {
         <EmptyState
           className="mt-7"
           icon={CloudUpload}
-          title="Cloud Save masaüstü uygulamasında çalışır"
-          description="Bu önizleme tarayıcıda açıldı; Google Drive bağlantısı yalnızca Vanta Deck içinde kurulabilir."
+          title={t.offlineTitle}
+          description={t.offlineBody}
         />
       </>
     );
@@ -73,16 +76,18 @@ export function CloudSavePage() {
 }
 
 function Header({ actions }: { actions?: ReactNode }) {
+  const t = useT().cloud;
   return (
     <PageHeader
-      title="Cloud Save"
-      description="Oyun kayıtlarını Google Drive'a sıkıştırılmış ve sürümlü olarak yedekler; oyun kapanınca kendiliğinden."
+      title={t.title}
+      description={t.description}
       actions={actions}
     />
   );
 }
 
 function HeaderActions() {
+  const p = useT().cloud.page;
   const [running, setRunning] = useState<"all" | "scan" | null>(null);
   const run = async (kind: "all" | "scan") => {
     setRunning(kind);
@@ -93,47 +98,46 @@ function HeaderActions() {
     <>
       <Button onClick={() => void run("scan")} disabled={running !== null}>
         {running === "scan" ? <VantaLoader tone="mono" /> : <CloudDownload />}
-        Buluttan tara
+        {p.scanRemote}
       </Button>
       <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
         {running === "all" ? <VantaLoader tone="mono" /> : <CloudUpload />}
-        Tümünü yedekle
+        {p.backupAll}
       </Button>
     </>
   );
 }
 
 function AccountStrip() {
+  const p = useT().cloud.page;
   const status = useCloud((s) => s.status);
   const openSettings = useUiStore((s) => s.openSettings);
   if (!status) return null;
   const { settings } = status;
   return (
     <Panel className="mt-7 flex-row flex-wrap items-center gap-x-10 gap-y-4 px-5 py-4">
-      <Fact term="Hesap">
+      <Fact term={p.account}>
         <span className="flex items-center gap-2">
           <StatusDot tone="ok" />
           <span className="truncate">{status.accountEmail}</span>
         </span>
       </Fact>
-      <Fact term="Son yedekleme">
+      <Fact term={p.lastBackup}>
         <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
       </Fact>
-      <Fact term="Oyun kapanınca">
+      <Fact term={p.onExit}>
         {settings.autoBackup ? (
-          <>
-            <span className="numeric">{settings.backupDelaySecs}</span> sn sonra yedekle
-          </>
+          <Rich text={p.backupAfter} values={{ secs: <span className="numeric">{settings.backupDelaySecs}</span> }} />
         ) : (
-          "Otomatik yedekleme kapalı"
+          p.autoOff
         )}
       </Fact>
-      <Fact term="Saklanan sürüm">
-        <span className="numeric">{settings.keepCount}</span> oyun başına
+      <Fact term={p.kept}>
+        <Rich text={p.perGame} values={{ count: <span className="numeric">{settings.keepCount}</span> }} />
       </Fact>
       <Button variant="ghost" size="sm" className="ml-auto" onClick={() => openSettings("cloud")}>
         <Settings2 />
-        Ayarlar
+        {p.settings}
       </Button>
     </Panel>
   );
@@ -151,6 +155,7 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 // ── Games ─────────────────────────────────────────────────────────────────
 
 function GamesPanel() {
+  const p = useT().cloud.page;
   const games = useCloud((s) => s.games);
   const libraryCount = useLibrary((s) => s.games.length);
   const navigate = useUiStore((s) => s.navigate);
@@ -161,11 +166,11 @@ function GamesPanel() {
       <EmptyState
         className="mt-3"
         icon={History}
-        title="Yedeklenecek oyun yok"
-        description="Kütüphaneye oyun eklediğinde kayıt konumları PCGamingWiki verisinden bulunur ve burada listelenir."
+        title={p.noGames}
+        description={p.noGamesBody}
       >
         <Button className="mt-5" onClick={() => navigate("library")}>
-          Kütüphaneyi aç
+          {p.openLibrary}
         </Button>
       </EmptyState>
     );
@@ -179,17 +184,16 @@ function GamesPanel() {
       <Panel className="mt-3">
         <PanelHeader
           icon={CloudUpload}
-          title="Yedeklenen oyunlar"
+          title={p.backedUpGames}
           aside={
             <span className="text-[12px] text-muted-foreground">
-              <span className="numeric text-foreground">{located.length}</span> oyunun kayıt konumu biliniyor
+              <Rich text={p.located(located.length)} values={{ count: <span className="numeric text-foreground">{located.length}</span> }} />
             </span>
           }
         />
         {located.length === 0 ? (
           <p className="max-w-[68ch] px-5 pt-1 pb-5 text-[13px] leading-relaxed text-muted-foreground">
-            Henüz hiçbir oyunun kayıt konumu yok. Aşağıdaki listeden "Konum bul" ile PCGamingWiki verisini kullanabilir ya da oyun
-            detayından klasörü elle ekleyebilirsin.
+            {p.noneLocated}
           </p>
         ) : (
           <ul className="px-3 pb-3">
@@ -207,6 +211,7 @@ function GamesPanel() {
 const MAX_SLOTS = 12;
 
 function GameRow({ game }: { game: CloudGame }) {
+  const p = useT().cloud.page;
   const cover = useLibrary((s) => s.games.find((g) => g.id === game.gameId));
   const job = useCloud((s) => s.jobs[game.gameId]);
   const keep = useCloud((s) => s.status?.settings.keepCount ?? 5);
@@ -226,11 +231,15 @@ function GameRow({ game }: { game: CloudGame }) {
           <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
             {game.localFiles > 0 ? (
-              <>
-                <span className="numeric">{game.localFiles}</span> dosya, <span className="numeric">{formatBytes(game.localBytes)}</span>
-              </>
+              <Rich
+                text={p.filesSize(game.localFiles)}
+                values={{
+                  files: <span className="numeric">{game.localFiles}</span>,
+                  size: <span className="numeric">{formatBytes(game.localBytes)}</span>,
+                }}
+              />
             ) : (
-              "Bu bilgisayarda kayıt dosyası yok"
+              p.noLocalSaves
             )}
           </span>
         </span>
@@ -250,33 +259,34 @@ function GameRow({ game }: { game: CloudGame }) {
           <SnapshotSlots count={game.snapshotCount} keep={keep} />
         ) : (
           <span className="numeric text-[12px] text-muted-foreground">
-            {Math.min(game.snapshotCount, keep)} / {keep} sürüm
+            {p.versionsOf(Math.min(game.snapshotCount, keep), keep)}
           </span>
         )}
-        <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : "Yedek yok"}</span>
+        <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : p.noBackup}</span>
       </div>
       <Button
         size="sm"
         className={CELL.action}
         disabled={!canBackup}
-        aria-label={`${game.title} yedekle`}
+        aria-label={p.backupOf(game.title)}
         onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
       >
         {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
-        Yedekle
+        {p.backup}
       </Button>
     </li>
   );
 }
 
 function UnlocatedPanel({ games }: { games: CloudGame[] }) {
+  const p = useT().cloud.page;
   const [finding, setFinding] = useState<string | null>(null);
   const find = async (game: CloudGame) => {
     setFinding(game.gameId);
-    const updated = await mutateCloudGame(`${game.title} için kayıt konumu bulunamadı`, () =>
+    const updated = await mutateCloudGame(getT().cloud.page.notLocated(game.title), () =>
       ipc.cloud.detectPaths(game.gameId, null),
     );
-    if (updated?.ignored) notify({ tone: "info", title: `${game.title}: çevrimiçi oyun, yedekleme dışı bırakıldı` });
+    if (updated?.ignored) notify({ tone: "info", title: getT().cloud.page.onlineIgnored(game.title) });
     setFinding(null);
   };
   const openGame = useUiStore((s) => s.openGame);
@@ -284,12 +294,11 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
     <Panel className="mt-3">
       <PanelHeader
         icon={FolderSearch}
-        title="Kayıt konumu bilinmeyen oyunlar"
+        title={p.unlocatedTitle}
         aside={<span className="numeric text-[12px] text-muted-foreground">{games.length}</span>}
       />
       <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
-        Konum PCGamingWiki verisinde (Ludusavi manifesti) oyun adıyla ya da kurulum klasörünün adıyla aranır. Bulunamazsa oyun
-        detayından klasörü elle ekle.
+        {p.unlocatedBody}
       </p>
       <ul className="px-5 pt-2 pb-3">
         {games.map((g) => (
@@ -298,18 +307,18 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
             <Button
               size="sm"
               variant="ghost"
-              title="Online ya da kayıt tutmayan oyunlar için: listeden çıkarır, yedeklemez"
+              title={p.ignoreTitle}
               onClick={() => void setIgnored(g, true)}
             >
               <EyeOff />
-              Yoksay
+              {p.ignore}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => openGame(g.gameId)}>
-              Elle ekle
+              {p.addManually}
             </Button>
             <Button size="sm" onClick={() => void find(g)} disabled={finding !== null}>
               {finding === g.gameId ? <VantaLoader tone="mono" /> : <FolderSearch />}
-              Konum bul
+              {p.findLocation}
             </Button>
           </li>
         ))}
@@ -319,12 +328,13 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
 }
 
 function setIgnored(game: CloudGame, ignored: boolean) {
-  return mutateCloudGame(`${game.title} güncellenemedi`, () => ipc.cloud.setGameIgnored(game.gameId, ignored));
+  return mutateCloudGame(getT().cloud.page.updateFailed(game.title), () => ipc.cloud.setGameIgnored(game.gameId, ignored));
 }
 
 /** Ignored games, collapsed at the bottom of the page. */
 function IgnoredPanel() {
   const games = useCloud((s) => s.games);
+  const p = useT().cloud.page;
   const ignored = games?.filter((g) => g.ignored) ?? [];
   if (ignored.length === 0) return null;
   return (
@@ -332,7 +342,7 @@ function IgnoredPanel() {
       <details className="group">
         <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-5 py-4 text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <ChevronDown className="size-4 text-faint transition-transform group-open:rotate-180" aria-hidden />
-          Yoksayılan oyunlar (<span className="numeric">{ignored.length}</span>)
+          <Rich text={p.ignoredGames} values={{ count: <span className="numeric">{ignored.length}</span> }} />
         </summary>
         <ul className="px-5 pb-3">
           {ignored.map((g) => (
@@ -340,7 +350,7 @@ function IgnoredPanel() {
               <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{g.title}</span>
               <Button size="sm" variant="ghost" onClick={() => void setIgnored(g, false)}>
                 <Undo2 />
-                Geri al
+                {p.undo}
               </Button>
             </li>
           ))}
@@ -353,15 +363,15 @@ function IgnoredPanel() {
 // ── Unmatched cloud backups ───────────────────────────────────────────────
 
 function UnmatchedPanel() {
+  const p = useT().cloud.page;
   const unmatched = useCloud((s) => s.unmatched);
   const [request, setRequest] = useState<RestoreRequest | null>(null);
   if (unmatched.length === 0) return null;
   return (
     <Panel className="mt-3">
-      <PanelHeader icon={Unlink} title="Eşleşmeyen bulut yedekleri" />
+      <PanelHeader icon={Unlink} title={p.unmatchedTitle} />
       <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
-        Drive'da olup bu kütüphanedeki hiçbir oyuna ait olmayan yedekler; genellikle Windows yeniden kurulduktan sonra görülür.
-        Bir oyuna geri yüklediğinde yedek klasörü o oyuna bağlanır.
+        {p.unmatchedBody}
       </p>
       <ul className="px-5 pt-2 pb-3">
         {unmatched.map((u) => (
@@ -374,6 +384,7 @@ function UnmatchedPanel() {
 }
 
 function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestore: (r: RestoreRequest) => void }) {
+  const p = useT().cloud.page;
   const games = useLibrary((s) => s.games);
   const [target, setTarget] = useState(backup.suggestedGameId ?? "");
   const targetGame = games.find((g) => g.id === target);
@@ -383,20 +394,25 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] font-medium text-foreground">{backup.title}</p>
         <p className="mt-0.5 text-[12px] text-muted-foreground">
-          <span className="numeric">{backup.snapshotCount}</span> sürüm, en yenisi{" "}
-          <span className="numeric">{formatDateTime(backup.latestAt)}</span>,{" "}
-          <span className="numeric">{formatBytes(backup.latestSizeBytes)}</span>
+          <Rich
+            text={p.unmatchedMeta(backup.snapshotCount)}
+            values={{
+              count: <span className="numeric">{backup.snapshotCount}</span>,
+              date: <span className="numeric">{formatDateTime(backup.latestAt)}</span>,
+              size: <span className="numeric">{formatBytes(backup.latestSizeBytes)}</span>,
+            }}
+          />
         </p>
       </div>
       <label htmlFor={selectId} className="sr-only">
-        {backup.title} yedeğini geri yüklenecek oyun
+        {p.restoreTarget(backup.title)}
       </label>
       <Select
         id={selectId}
         value={target}
         onValueChange={setTarget}
         className="w-[220px]"
-        options={[{ value: "", label: "Oyun seç…" }, ...games.map((g) => ({ value: g.id, label: g.title }))]}
+        options={[{ value: "", label: p.pickGame }, ...games.map((g) => ({ value: g.id, label: g.title }))]}
       />
       <Button
         size="sm"
@@ -416,7 +432,7 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
         }
       >
         <HardDriveDownload />
-        Geri yükle
+        {p.restore}
       </Button>
     </li>
   );

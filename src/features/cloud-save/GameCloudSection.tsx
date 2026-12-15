@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { ProgressBar, SaveStateLabel, SnapshotSlots } from "./parts";
@@ -48,6 +50,7 @@ function useCloudDetail(gameId: string) {
  * detail view's 12-column grid.
  */
 export function GameCloudSection({ gameId, running }: { gameId: string; running: boolean }) {
+  const t = useT().cloud;
   const status = useCloud((s) => s.status);
   const { detail, failed, apply } = useCloudDetail(gameId);
 
@@ -57,8 +60,8 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
   if (!detail || !status) {
     return (
       <Panel className="col-span-12 @3xl:col-span-5">
-        <PanelHeader icon={CloudUpload} title="Cloud Save" />
-        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{failed ? "Yedek bilgisi okunamadı." : "Yükleniyor…"}</p>
+        <PanelHeader icon={CloudUpload} title={t.title} />
+        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{failed ? t.game.unreadable : t.game.loading}</p>
       </Panel>
     );
   }
@@ -71,10 +74,11 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
 }
 
 function IgnoredRow({ gameId, onChange }: { gameId: string; onChange: (g: CloudGame) => void }) {
+  const g = useT().cloud.game;
   const [busy, setBusy] = useState(false);
   const enable = async () => {
     setBusy(true);
-    const updated = await mutateCloudGame("Yeniden etkinleştirilemedi", () => ipc.cloud.setGameIgnored(gameId, false));
+    const updated = await mutateCloudGame(getT().cloud.game.enableFailed, () => ipc.cloud.setGameIgnored(gameId, false));
     setBusy(false);
     if (updated) onChange(updated);
   };
@@ -83,9 +87,9 @@ function IgnoredRow({ gameId, onChange }: { gameId: string; onChange: (g: CloudG
     <Panel data-cloud-ignored className="col-span-12">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
         <StatusDot tone="idle" />
-        <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">Çevrimiçi / Bulut yedekleme dışı</p>
+        <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">{g.ignoredLine}</p>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void enable()}>
-          Yeniden etkinleştir
+          {g.enable}
         </Button>
       </div>
     </Panel>
@@ -94,10 +98,11 @@ function IgnoredRow({ gameId, onChange }: { gameId: string; onChange: (g: CloudG
 
 /** For online games: no save to back up, so leave the lists in one click. */
 function IgnoreButton({ gameId, onChange }: { gameId: string; onChange: (g: CloudGame) => void }) {
+  const g = useT().cloud.game;
   const [busy, setBusy] = useState(false);
   const ignore = async () => {
     setBusy(true);
-    const updated = await mutateCloudGame("Yoksayılamadı", () => ipc.cloud.setGameIgnored(gameId, true));
+    const updated = await mutateCloudGame(getT().cloud.game.ignoreFailed, () => ipc.cloud.setGameIgnored(gameId, true));
     setBusy(false);
     if (updated) onChange(updated);
   };
@@ -107,37 +112,38 @@ function IgnoreButton({ gameId, onChange }: { gameId: string; onChange: (g: Clou
       size="sm"
       variant="ghost"
       disabled={busy}
-      title="Yedekleme listelerinden çıkarır; istediğin zaman geri alabilirsin"
+      title={g.ignoreTitle}
       onClick={() => void ignore()}
     >
       <EyeOff />
-      Yoksay (Çevrimiçi / Kayıt Yok)
+      {g.ignore}
     </Button>
   );
 }
 
 function NotConnectedPanel({ game, onChange }: { game: CloudGame | undefined; onChange: (g: CloudGame) => void }) {
+  const t = useT().cloud;
   const navigate = useUiStore((s) => s.navigate);
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
       <PanelHeader
         icon={CloudUpload}
-        title="Cloud Save"
+        title={t.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <StatusDot tone="idle" />
-            Bağlı değil
+            {t.game.notConnected}
           </span>
         }
       />
       <div className="flex flex-1 flex-col px-5 pt-2 pb-5">
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Google Drive'ı bağladığında bu oyunun kayıtları oyun kapanınca sıkıştırılıp yedeklenir; son sürümler saklanır.
+          {t.game.notConnectedBody}
         </p>
         <div className="mt-auto flex flex-wrap gap-2 pt-4">
           <Button size="sm" onClick={() => navigate("cloud-save")}>
             <CloudUpload />
-            Google Drive'ı bağla
+            {t.game.connect}
           </Button>
           {game && game.paths.length === 0 ? <IgnoreButton gameId={game.gameId} onChange={onChange} /> : null}
         </div>
@@ -157,24 +163,30 @@ function SummaryPanel({
   keep: number;
   onChange: (g: CloudGame) => void;
 }) {
+  const t = useT().cloud;
   const job = useCloud((s) => s.jobs[game.gameId]);
   const active = job ? isActivePhase(job.phase) : game.busy;
   const latest = snapshots[0];
 
   const toggleAuto = async (enabled: boolean) => {
-    const updated = await mutateCloudGame("Ayar kaydedilemedi", () => ipc.cloud.setGameAuto(game.gameId, enabled));
+    const updated = await mutateCloudGame(getT().cloud.notices.settingFailed, () => ipc.cloud.setGameAuto(game.gameId, enabled));
     if (updated) onChange(updated);
   };
 
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
-      <PanelHeader icon={CloudUpload} title="Cloud Save" aside={<SaveStateLabel state={game.state} job={job} />} />
+      <PanelHeader icon={CloudUpload} title={t.title} aside={<SaveStateLabel state={game.state} job={job} />} />
       <div className="flex flex-1 flex-col gap-4 px-5 pt-3 pb-5">
         <div className="flex items-end gap-4">
           <SnapshotSlots count={snapshots.length} keep={keep} size="lg" />
           <p className="pb-0.5 text-[12px] text-muted-foreground">
-            <span className="numeric text-[15px] text-foreground">{Math.min(snapshots.length, keep)}</span>
-            <span className="numeric"> / {keep}</span> sürüm Drive'da
+            <Rich
+              text={t.game.onDrive(Math.min(snapshots.length, keep))}
+              values={{
+                count: <span className="numeric text-[15px] text-foreground">{Math.min(snapshots.length, keep)}</span>,
+                keep: <span className="numeric">{keep}</span>,
+              }}
+            />
           </p>
         </div>
         {active ? (
@@ -182,12 +194,15 @@ function SummaryPanel({
         ) : (
           <p className="text-[12px] text-muted-foreground">
             {latest ? (
-              <>
-                Son yedek <span className="numeric text-foreground">{formatAgo(latest.createdAt)}</span>,{" "}
-                <span className="numeric">{formatBytes(latest.sizeBytes)}</span>
-              </>
+              <Rich
+                text={t.game.lastBackup}
+                values={{
+                  ago: <span className="numeric text-foreground">{formatAgo(latest.createdAt)}</span>,
+                  size: <span className="numeric">{formatBytes(latest.sizeBytes)}</span>,
+                }}
+              />
             ) : (
-              "Henüz yedek yok"
+              t.game.noBackupYet
             )}
           </p>
         )}
@@ -204,11 +219,11 @@ function SummaryPanel({
             onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
           >
             {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
-            Şimdi yedekle
+            {t.game.backupNow}
           </Button>
           <label className="flex items-center gap-2.5 text-[12px] text-muted-foreground">
-            <Switch checked={game.autoBackup} onCheckedChange={(v) => void toggleAuto(v)} aria-label="Oyun kapanınca otomatik yedekle" />
-            Oyun kapanınca yedekle
+            <Switch checked={game.autoBackup} onCheckedChange={(v) => void toggleAuto(v)} aria-label={t.game.autoLabel} />
+            {t.game.auto}
           </label>
           {game.paths.length === 0 ? <IgnoreButton gameId={game.gameId} onChange={onChange} /> : null}
         </div>
@@ -228,6 +243,8 @@ function LocationsPanel({
   running: boolean;
   onChange: (g: CloudGame) => void;
 }) {
+  const t = useT();
+  const g = t.cloud.game;
   const [busy, setBusy] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [restore, setRestore] = useState<RestoreRequest | null>(null);
@@ -241,30 +258,31 @@ function LocationsPanel({
   };
 
   const detect = async () => {
-    const updated = await mutate("detect", "Kayıt konumu bulunamadı", () => ipc.cloud.detectPaths(game.gameId, null));
-    if (updated?.ignored) notify({ tone: "info", title: "Çevrimiçi oyun: bulut yedekleme dışı bırakıldı" });
-    else if (updated?.manifestName) notify({ tone: "success", title: `"${updated.manifestName}" kaydı kullanıldı` });
+    const n = getT().cloud.game;
+    const updated = await mutate("detect", n.notFound, () => ipc.cloud.detectPaths(game.gameId, null));
+    if (updated?.ignored) notify({ tone: "info", title: n.onlineIgnored });
+    else if (updated?.manifestName) notify({ tone: "success", title: n.recordUsed(updated.manifestName) });
   };
 
   const add = async (kind: "folder" | "file") => {
     const path =
-      kind === "folder" ? await dialogs.pickFolder("Kayıt klasörünü seç") : await dialogs.pickFile("Kayıt dosyasını seç");
-    if (path) await mutate("add", "Konum eklenemedi", () => ipc.cloud.addPath(game.gameId, path));
+      kind === "folder" ? await dialogs.pickFolder(g.pickFolder) : await dialogs.pickFile(g.pickFile);
+    if (path) await mutate("add", g.addFailed, () => ipc.cloud.addPath(game.gameId, path));
   };
 
   const targets = game.paths.flatMap((p) => (p.resolved ? [p.resolved] : []));
 
   return (
     <Panel className="col-span-12">
-      <PanelHeader icon={FolderSearch} title="Kayıt konumları ve sürümler" />
+      <PanelHeader icon={FolderSearch} title={g.locationsTitle} />
       <div className="grid gap-x-8 gap-y-6 px-5 pt-2 pb-5 @3xl:grid-cols-2">
-        <section aria-label="Kayıt konumları" className="min-w-0">
+        <section aria-label={g.locations} className="min-w-0">
           <p className="text-[12px] text-faint">
-            {game.manifestName ? <>PCGamingWiki kaydı: <span className="text-muted-foreground">{game.manifestName}</span></> : "Konumlar"}
+            {game.manifestName ? <>{g.record} <span className="text-muted-foreground">{game.manifestName}</span></> : g.locationsHeading}
           </p>
           {game.paths.length === 0 ? (
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              Bu oyunun kayıt konumu henüz bilinmiyor. PCGamingWiki verisinden bulabilir ya da klasörü kendin seçebilirsin.
+              {g.unknown}
             </p>
           ) : (
             <ul className="mt-1.5">
@@ -276,17 +294,17 @@ function LocationsPanel({
                       {p.template}
                     </p>
                     <p className="mt-0.5 text-[12px] text-faint">
-                      {p.found ? "Bulundu" : "Bu bilgisayarda yok"}
-                      {p.source === "manual" ? ", elle eklendi" : null}
+                      {p.found ? g.found : g.missing}
+                      {p.source === "manual" ? g.manual : null}
                     </p>
                   </div>
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label={`${p.template} konumunu kaldır`}
-                    title="Konumu kaldır (dosyalara dokunulmaz)"
+                    aria-label={g.removeOf(p.template)}
+                    title={g.removeTitle}
                     disabled={busy !== null}
-                    onClick={() => void mutate("remove", "Konum kaldırılamadı", () => ipc.cloud.removePath(game.gameId, p.template))}
+                    onClick={() => void mutate("remove", g.removeFailed, () => ipc.cloud.removePath(game.gameId, p.template))}
                     className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
                   >
                     <Trash2 />
@@ -298,28 +316,28 @@ function LocationsPanel({
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => void detect()} disabled={busy !== null}>
               {busy === "detect" ? <VantaLoader tone="mono" /> : <FolderSearch />}
-              Otomatik bul
+              {g.detect}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSearching(true)} disabled={busy !== null}>
               <Search />
-              Manifestte ara
+              {g.searchManifest}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void add("folder")} disabled={busy !== null}>
               <FolderPlus />
-              Klasör ekle
+              {g.addFolder}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void add("file")} disabled={busy !== null}>
               <FilePlus2 />
-              Dosya ekle
+              {g.addFile}
             </Button>
           </div>
         </section>
 
-        <section aria-label="Drive'daki sürümler" className="min-w-0">
-          <p className="text-[12px] text-faint">Drive'daki sürümler, en yenisi üstte</p>
+        <section aria-label={g.driveVersions} className="min-w-0">
+          <p className="text-[12px] text-faint">{g.driveVersionsHeading}</p>
           {snapshots.length === 0 ? (
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              İlk yedekten sonra sürümler burada listelenir; istediğine tek tıkla dönebilirsin.
+              {g.noVersions}
             </p>
           ) : (
             <ul className="mt-1.5">
@@ -329,14 +347,14 @@ function LocationsPanel({
                   <div className="min-w-0 flex-1">
                     <p className="numeric text-[13px] text-foreground">{formatDateTime(s.createdAt)}</p>
                     <p className="numeric mt-0.5 text-[12px] text-faint">
-                      {formatBytes(s.sizeBytes)}, {s.fileCount} dosya
+                      {g.sizeFiles(formatBytes(s.sizeBytes), s.fileCount)}
                     </p>
                   </div>
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={running}
-                    title={running ? "Oyun çalışırken geri yükleme yapılamaz" : undefined}
+                    title={running ? g.runningNoRestore : undefined}
                     onClick={() =>
                       setRestore({
                         gameId: game.gameId,
@@ -350,7 +368,7 @@ function LocationsPanel({
                     }
                   >
                     <HardDriveDownload />
-                    Geri yükle
+                    {g.restore}
                   </Button>
                 </li>
               ))}
@@ -364,7 +382,7 @@ function LocationsPanel({
         initialQuery={game.manifestName ?? game.title}
         onClose={() => setSearching(false)}
         onPick={async (name) => {
-          const updated = await mutate("detect", "Manifest kaydı uygulanamadı", () => ipc.cloud.detectPaths(game.gameId, name));
+          const updated = await mutate("detect", g.applyFailed, () => ipc.cloud.detectPaths(game.gameId, name));
           if (updated) setSearching(false);
         }}
       />
@@ -384,6 +402,7 @@ function ManifestSearchDialog({
   onClose: () => void;
   onPick: (name: string) => Promise<void>;
 }) {
+  const g = useT().cloud.game;
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<string[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -406,18 +425,18 @@ function ManifestSearchDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
         size="sm"
-        title="PCGamingWiki kaydını seç"
-        description="Ludusavi manifestindeki oyun adlarında ara. İlk aramada manifest indirilir (yaklaşık 18 MB)."
+        title={g.pickRecord}
+        description={g.pickRecordHint}
       >
         <DialogBody className="flex flex-col gap-3">
           <form onSubmit={(e) => void search(e)} className="flex gap-2">
             <label htmlFor="manifest-query" className="sr-only">
-              Oyun adı
+              {g.gameName}
             </label>
             <Input id="manifest-query" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
             <Button type="submit" disabled={searching || query.trim() === ""}>
               {searching ? <VantaLoader tone="mono" /> : <Search />}
-              Ara
+              {g.search}
             </Button>
           </form>
           {error ? (
@@ -426,7 +445,7 @@ function ManifestSearchDialog({
             </p>
           ) : null}
           {results === null ? null : results.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">Eşleşen oyun yok. Daha kısa bir ad dene.</p>
+            <p className="text-[13px] text-muted-foreground">{g.noMatch}</p>
           ) : (
             <ul className="flex flex-col">
               {results.map((name) => (

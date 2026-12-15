@@ -3,24 +3,37 @@
  * `trigger → action → undo` flow shown on rule cards. Type-only imports: also
  * run by Node's test runner (`pnpm test`).
  */
-import type { AutomationAction, AutomationTrigger } from "@/lib/tauri";
+import type { AutomationAction, AutomationTemplate, AutomationTrigger } from "@/lib/tauri";
+import { getT } from "../i18n/index.ts";
 
-export const TRIGGER_LABELS: Record<AutomationTrigger, string> = {
-  gameLaunched: "Oyun açıldığında",
-  gameExited: "Oyun kapandığında",
-  saveSynced: "Kayıt yedeklendiğinde",
-  saveSyncFailed: "Kayıt yedeklenemediğinde",
-  allDownloadsCompleted: "Tüm indirmeler bitince",
+/**
+ * The rule names Rust stores for template rules (`Template::input`). They are
+ * the template's identity (a template counts as added when a rule has its
+ * name), not display copy: shown through `ruleDisplayName` in the UI language.
+ */
+export const TEMPLATE_RULE_NAMES: Record<AutomationTemplate, string> = {
+  pauseDownloads: "Oyun Modu: İndirmeleri Duraklat",
+  highPerformance: "Oyun Modu: Yüksek Performans Güç Planı",
+  limitDownloads: "Düşük Ping: İndirmeleri 1 MB/sn Sınırla",
+  competitivePause: "Rekabetçi Mod: İndirmeleri Duraklat",
+  competitiveLimit: "Rekabetçi Mod: İndirmeleri Sınırla",
+  cloudSaveOnExit: "Oyun Kapanınca Cloud Save Yedekle",
+  notifyWhenDownloadsDone: "İndirmeler Bitince Bildir",
+  sleepWhenDownloadsDone: "İndirmeler Bitince Sistemi Uyut",
 };
 
-/** Short forms for the flow chips. */
-const TRIGGER_CHIPS: Record<AutomationTrigger, string> = {
-  gameLaunched: "Oyun açılınca",
-  gameExited: "Oyun kapanınca",
-  saveSynced: "Yedek alınınca",
-  saveSyncFailed: "Yedek başarısız olunca",
-  allDownloadsCompleted: "İndirmeler bitince",
-};
+/** A template rule shows the template's name in the current language; a user's own name stays as typed. */
+export function ruleDisplayName(name: string): string {
+  const template = (Object.keys(TEMPLATE_RULE_NAMES) as AutomationTemplate[]).find((id) => TEMPLATE_RULE_NAMES[id] === name);
+  return template ? getT().automation.templates[template].name : name;
+}
+
+/** Every trigger, in the order the rule dialog offers them. */
+export const AUTOMATION_TRIGGERS: readonly AutomationTrigger[] = ["gameLaunched", "gameExited", "saveSynced", "saveSyncFailed", "allDownloadsCompleted"];
+
+export function triggerLabel(trigger: AutomationTrigger): string {
+  return getT().automation.triggers[trigger];
+}
 
 /** Triggers that belong to a game (a rule may be limited to one). */
 export function triggerHasGame(trigger: AutomationTrigger): boolean {
@@ -28,31 +41,31 @@ export function triggerHasGame(trigger: AutomationTrigger): boolean {
 }
 
 export function formatRate(kbps: number): string {
-  return kbps >= 1024 && kbps % 1024 === 0 ? `${kbps / 1024} MB/sn` : `${kbps} KB/sn`;
+  const s = getT().common.perSecond;
+  return kbps >= 1024 && kbps % 1024 === 0 ? `${kbps / 1024} MB/${s}` : `${kbps} KB/${s}`;
 }
 
-const PLAN_NAMES = { highPerformance: "Yüksek Performans", balanced: "Dengeli" } as const;
-
 export function describeAction(action: AutomationAction): string {
+  const { actions, plans } = getT().automation;
   switch (action.kind) {
     case "pauseDownloads":
-      return "İndirmeleri duraklat";
+      return actions.pauseDownloads;
     case "limitDownloads":
-      return `İndirmeyi ${formatRate(action.kbps)} ile sınırla`;
+      return actions.limitDownloads(formatRate(action.kbps));
     case "powerPlan":
-      return `${PLAN_NAMES[action.plan]} güç planı`;
+      return actions.powerPlan(plans[action.plan]);
     case "notify":
-      return "Bildirim göster";
+      return actions.notify;
     case "cloudBackup":
-      return "Cloud Save yedeği al";
+      return actions.cloudBackup;
     case "systemSleep":
-      return "Sistemi uyut (60 sn iptal edilebilir geri sayımla)";
+      return actions.systemSleep;
     case "closeProcesses":
-      return `Programları kapat: ${action.names.join(", ")}`;
+      return actions.closeProcesses(action.names.join(", "));
     case "fanProfile":
-      return `Fan profili: ${action.profile}`;
+      return actions.fanProfile(action.profile);
     case "dpiProfile":
-      return `DPI profili: ${action.profile}`;
+      return actions.dpiProfile(action.profile);
   }
 }
 
@@ -102,45 +115,43 @@ export interface RuleFlow {
 }
 
 function actionChip(action: AutomationAction): string {
+  const { chips, plans } = getT().automation;
   switch (action.kind) {
     case "pauseDownloads":
-      return "İndirmeleri duraklat";
+      return chips.pauseDownloads;
     case "limitDownloads":
-      return `İndirme: ${formatRate(action.kbps)} sınır`;
+      return chips.limitDownloads(formatRate(action.kbps));
     case "powerPlan":
-      return `Güç: ${PLAN_NAMES[action.plan]}`;
+      return chips.powerPlan(plans[action.plan]);
     case "notify":
-      return "Bildirim göster";
+      return chips.notify;
     case "cloudBackup":
-      return "Cloud Save yedeği";
+      return chips.cloudBackup;
     case "systemSleep":
-      return "Sistemi uyut";
+      return chips.systemSleep;
     case "closeProcesses": {
       const [first, ...rest] = action.names;
-      return rest.length === 0 ? `Kapat: ${first ?? "—"}` : `Kapat: ${first ?? "—"} +${rest.length}`;
+      return rest.length === 0 ? chips.close(first ?? "—") : chips.closeMore(first ?? "—", rest.length);
     }
     case "fanProfile":
-      return "Fan profili";
+      return chips.fanProfile;
     case "dpiProfile":
-      return "DPI profili";
+      return chips.dpiProfile;
   }
 }
 
 /** `[Oyun açılınca] → [Güç: Yüksek Performans] → [Kapanınca geri al]`. */
 export function ruleFlow(trigger: AutomationTrigger, action: AutomationAction): RuleFlow {
+  const a = getT().automation;
   let undo: string | null = null;
-  if (revertsOnExit(action)) undo = "Kapanınca geri al";
-  else if (action.kind === "systemSleep") undo = "60 sn içinde iptal edilebilir";
-  else if (action.kind === "closeProcesses") undo = "Geri açılmaz";
-  return { trigger: TRIGGER_CHIPS[trigger], action: actionChip(action), undo };
+  if (revertsOnExit(action)) undo = a.undo.onExit;
+  else if (action.kind === "systemSleep") undo = a.undo.sleep;
+  else if (action.kind === "closeProcesses") undo = a.undo.close;
+  return { trigger: a.triggerChips[trigger], action: actionChip(action), undo };
 }
 
 /** `Motor Etkin · 3 Aktif Kural · Güç Planı: Dengeli · Torrent: 2 indiriyor`. */
 export function engineBand(parts: { activeRules: number; powerPlan: string | null; torrent: string }): string {
-  return [
-    "Motor Etkin",
-    `${parts.activeRules} Aktif Kural`,
-    `Güç Planı: ${parts.powerPlan ?? "okunamadı"}`,
-    `Torrent: ${parts.torrent}`,
-  ].join(" · ");
+  const b = getT().automation.band;
+  return [b.engine, b.activeRules(parts.activeRules), b.powerPlan(parts.powerPlan ?? b.unreadable), b.torrent(parts.torrent)].join(" · ");
 }

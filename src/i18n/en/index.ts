@@ -1,0 +1,15 @@
+/** English. Same shape as the Turkish source (`Messages`). */
+import type { Messages } from "../tr/index.ts";
+import { automation } from "./automation.ts";
+import { cloud } from "./cloud.ts";
+import { common } from "./common.ts";
+import { feeds } from "./feeds.ts";
+import { library } from "./library.ts";
+import { maintenance } from "./maintenance.ts";
+import { overview } from "./overview.ts";
+import { settings } from "./settings.ts";
+import { shell } from "./shell.ts";
+import { torrent } from "./torrent.ts";
+import { tray } from "./tray.ts";
+
+export const en: Messages = { common, settings, shell, torrent, library, feeds, cloud, overview, tray, automation, maintenance };

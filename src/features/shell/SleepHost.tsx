@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { cancelSleep, secondsLeft, useSleep } from "@/app/sleep";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { useT } from "@/i18n";
 
 /**
  * The 60 second countdown before an automation rule puts the PC to sleep.
@@ -20,26 +21,27 @@ export function SleepHost() {
     return () => window.clearInterval(timer);
   }, [countdown]);
 
+  const t = useT().shell.sleep;
   const left = countdown ? secondsLeft(countdown.deadlineAt, now) : 0;
   const ratio = countdown && countdown.totalSecs > 0 ? Math.min(1, left / countdown.totalSecs) : 0;
 
   return (
     <Dialog open={countdown !== null} onOpenChange={(open) => (open ? undefined : cancelSleep())}>
       {countdown ? (
-        <DialogContent size="sm" title="Sistem uyutulacak" description={`"${countdown.ruleName}" kuralı: tüm indirmeler bitti.`}>
+        <DialogContent size="sm" title={t.title} description={t.description(countdown.ruleName)}>
           <DialogBody>
             <div className="flex items-center gap-4" aria-live="polite">
               <span className="grid size-12 shrink-0 place-items-center rounded-xl border border-hairline bg-elevated">
                 <Moon className="size-5 text-brand" aria-hidden />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="numeric text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{left} sn</p>
-                <p className="mt-1 text-[13px] text-muted-foreground">sonra bilgisayar uyku moduna geçecek.</p>
+                <p className="numeric text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{t.seconds(left)}</p>
+                <p className="mt-1 text-[13px] text-muted-foreground">{t.after}</p>
               </div>
             </div>
             <div
               role="progressbar"
-              aria-label="Uykuya kalan süre"
+              aria-label={t.remaining}
               aria-valuemin={0}
               aria-valuemax={countdown.totalSecs}
               aria-valuenow={left}
@@ -50,7 +52,7 @@ export function SleepHost() {
           </DialogBody>
           <DialogFooter className="justify-end">
             <Button variant="primary" autoFocus onClick={cancelSleep}>
-              Uykuyu iptal et
+              {t.cancel}
             </Button>
           </DialogFooter>
         </DialogContent>

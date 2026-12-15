@@ -12,11 +12,6 @@ import type { PageId } from "./navigation";
 export type SettingsTab = "appearance" | "library" | "cloud" | "feeds" | "downloads" | "system";
 export type CardDensity = "comfortable" | "compact";
 
-export const CARD_DENSITY_LABELS: Record<CardDensity, string> = {
-  comfortable: "Rahat",
-  compact: "Kompakt",
-};
-
 interface Prefs {
   sidebarStartsCollapsed: boolean;
   cardDensity: CardDensity;

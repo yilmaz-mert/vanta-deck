@@ -53,6 +53,7 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 
 # Step 4 — maintenance: read-only runtime audit (VC++ redistributable keys); safe API over the registry
 winreg = "0.56"
+sys-locale = "0.3"                                              # i18n: Windows preferred UI language (safe API)
 
 # Step 4.2 — storage: multi-core parallel directory walk (never follows links; see storage/walk.rs)
 jwalk = "0.8"

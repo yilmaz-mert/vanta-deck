@@ -2,6 +2,7 @@ import { AppWindow, CloudUpload, Download, EyeOff, Gamepad2, HardDrive, Keyboard
 import type { KeyboardEvent, ReactNode } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
+import { lower, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { PathActions } from "@/components/ui/path-actions";
 import { KeyCombo } from "@/components/ui/kbd";
@@ -18,13 +19,13 @@ import { AppearanceSection } from "./AppearanceSection";
 import { ExternalCaptureSection, ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
 import { ControlsSection, CoreSection } from "./SystemAboutSection";
 
-const TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: LucideIcon }> = [
-  { id: "appearance", label: "Görünüm", icon: Palette },
-  { id: "library", label: "Kütüphane", icon: Gamepad2 },
-  { id: "cloud", label: "Cloud Save", icon: CloudUpload },
-  { id: "feeds", label: "Repack Oyunlar", icon: Newspaper },
-  { id: "downloads", label: "İndirmeler", icon: Download },
-  { id: "system", label: "Kısayollar & Sistem", icon: Keyboard },
+const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
+  { id: "appearance", icon: Palette },
+  { id: "library", icon: Gamepad2 },
+  { id: "cloud", icon: CloudUpload },
+  { id: "feeds", icon: Newspaper },
+  { id: "downloads", icon: Download },
+  { id: "system", icon: Keyboard },
 ];
 
 const STEPS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
@@ -32,6 +33,7 @@ const STEPS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowLeft: -1, Arr
 export function SettingsPage() {
   const tab = useUiStore((s) => s.settingsTab);
   const setTab = useUiStore((s) => s.setSettingsTab);
+  const t = useT().settings;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = STEPS[event.key];
@@ -47,15 +49,15 @@ export function SettingsPage() {
   return (
     // A flex item with auto margins shrinks to its content: `w-full` pins every tab to the same 1040 px frame.
     <div className="mx-auto w-full max-w-[1040px] min-w-0">
-      <PageHeader title="Ayarlar" description="Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, haber kaynakları, indirmeler, kısayollar ve uygulama verisi." />
+      <PageHeader title={t.title} description={t.description} />
       <div className="mt-7 grid items-start gap-x-6 gap-y-4 @3xl:grid-cols-[200px_minmax(0,1fr)]">
         <div
           role="tablist"
-          aria-label="Ayar kategorileri"
+          aria-label={t.categories}
           onKeyDown={onKeyDown}
           className="flex flex-wrap gap-1 @3xl:sticky @3xl:top-0 @3xl:flex-col"
         >
-          {TABS.map(({ id, label, icon: Icon }) => (
+          {TABS.map(({ id, icon: Icon }) => (
             <button
               key={id}
               id={`settings-tab-${id}`}
@@ -72,7 +74,7 @@ export function SettingsPage() {
               )}
             >
               <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-              {label}
+              {t.tabs[id]}
             </button>
           ))}
         </div>
@@ -123,18 +125,18 @@ function TabContent({ tab }: { tab: SettingsTab }) {
 function InterfaceSection() {
   const startsCollapsed = useUiStore((s) => s.prefs.sidebarStartsCollapsed);
   const setStartsCollapsed = useUiStore((s) => s.setSidebarStartsCollapsed);
+  const t = useT().settings.interface;
 
   return (
     <Panel>
-      <PanelHeader icon={PanelLeft} title="Arayüz" />
+      <PanelHeader icon={PanelLeft} title={t.title} />
       <div className="flex items-center gap-6 px-5 pt-2 pb-5">
         <div className="min-w-0 flex-1">
           <p id="pref-sidebar-title" className="text-[13px] font-medium text-foreground">
-            Sol menü daraltılmış başlasın
+            {t.sidebarCollapsed}
           </p>
           <p id="pref-sidebar-desc" className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
-            Uygulama açılırken sol menünün durumu. O anki durumu menünün altındaki düğmeyle ya da komut paletinden
-            değiştirebilirsin.
+            {t.sidebarCollapsedHint}
           </p>
         </div>
         <Switch
@@ -151,32 +153,33 @@ function InterfaceSection() {
 function ShortcutsSection() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const global = describeGlobalShortcut(snapshot);
+  const t = useT().settings.shortcuts;
 
   const rows: ReadonlyArray<{ keys: readonly string[]; action: string; scope: ReactNode }> = [
-    { keys: ["Ctrl", "K"], action: "Komut paletini aç veya kapat", scope: "Uygulama içinde" },
+    { keys: ["Ctrl", "K"], action: t.togglePalette, scope: t.inApp },
     {
       keys: PALETTE_GLOBAL_KEYS,
-      action: "Komut paletini her yerden aç",
+      action: t.paletteAnywhere,
       scope: (
         <span className="inline-flex items-center gap-1.5">
           <StatusDot tone={global.tone} />
-          Sistem genelinde, {global.label.toLocaleLowerCase("tr")}
+          {t.systemWide(lower(global.label))}
         </span>
       ),
     },
-    { keys: ["Esc"], action: "Paleti ya da mini widget'ı kapat", scope: "Açık panelde" },
-    { keys: ["↑", "↓", "↵"], action: "Palette gezin ve komutu çalıştır", scope: "Komut paletinde" },
+    { keys: ["Esc"], action: t.closePanel, scope: t.inOpenPanel },
+    { keys: ["↑", "↓", "↵"], action: t.navigatePalette, scope: t.inPalette },
   ];
 
   return (
     <Panel>
-      <PanelHeader icon={Keyboard} title="Klavye kısayolları" />
+      <PanelHeader icon={Keyboard} title={t.title} />
       <table className="mx-5 mb-3 text-left text-[13px]">
         <thead>
           <tr className="text-[12px] text-faint">
-            <th className="py-2 pr-4 font-normal">Kısayol</th>
-            <th className="py-2 pr-4 font-normal">Eylem</th>
-            <th className="py-2 font-normal">Kapsam</th>
+            <th className="py-2 pr-4 font-normal">{t.shortcut}</th>
+            <th className="py-2 pr-4 font-normal">{t.action}</th>
+            <th className="py-2 font-normal">{t.scope}</th>
           </tr>
         </thead>
         <tbody>
@@ -196,15 +199,12 @@ function ShortcutsSection() {
 }
 
 function WindowSection() {
+  const t = useT().settings.window;
   return (
     <Panel>
-      <PanelHeader icon={AppWindow} title="Pencere davranışı" />
+      <PanelHeader icon={AppWindow} title={t.title} />
       <div className="px-5 pt-2 pb-5">
-        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">
-          Başlık çubuğundaki kapat düğmesi ve Alt+F4 Vanta Deck'i kapatmaz; uygulama sistem tepsisinde çalışmaya devam
-          eder. Tamamen çıkmak için tepsi menüsündeki Çıkış'ı ya da komut paletindeki "Vanta Deck'ten çık" komutunu
-          kullan.
-        </p>
+        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.body}</p>
         <Button
           size="sm"
           className="mt-4"
@@ -213,7 +213,7 @@ function WindowSection() {
           }}
         >
           <EyeOff />
-          Şimdi tepsiye gizle
+          {t.hideNow}
         </Button>
       </div>
     </Panel>
@@ -223,20 +223,21 @@ function WindowSection() {
 function DataSection() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const ready = snapshot.state === "ready" ? snapshot : null;
-  const fallback = snapshot.state === "offline" ? "Masaüstü uygulamasında görünür" : "…";
+  const t = useT().settings.data;
+  const fallback = snapshot.state === "offline" ? t.desktopOnly : "…";
 
   return (
     <Panel>
-      <PanelHeader icon={HardDrive} title="Uygulama verisi" />
+      <PanelHeader icon={HardDrive} title={t.title} />
       <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-8 px-5 pt-2 pb-5">
         <div className="min-w-0">
-          <dt className="text-[12px] text-faint">Veri klasörü</dt>
+          <dt className="text-[12px] text-faint">{t.folder}</dt>
           <dd className="numeric mt-1 min-w-0 text-[13px] text-foreground">
             {ready ? <PathActions path={ready.info.dataDir} onOpen={openDataDir} /> : fallback}
           </dd>
         </div>
         <div>
-          <dt className="text-[12px] text-faint">Sürüm</dt>
+          <dt className="text-[12px] text-faint">{t.version}</dt>
           <dd className="numeric mt-1 text-[13px] text-foreground">{ready ? `v${ready.info.version}` : "—"}</dd>
         </div>
       </dl>

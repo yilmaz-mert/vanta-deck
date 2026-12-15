@@ -4,6 +4,8 @@ import { closeConfirm, confirmDownload, formatSize, useTorrents } from "@/app/to
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { dialogs, type TorrentInspectUpdate, type TorrentPreview } from "@/lib/tauri";
 
 /**
@@ -20,25 +22,25 @@ export function ConfirmDialog() {
 }
 
 function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
+  const t = useT();
   switch (update.state) {
     case "resolving":
       return (
-        <DialogContent title="Torrent önizleniyor" description={update.title} size="sm">
+        <DialogContent title={t.torrent.confirm.resolving} description={update.title} size="sm">
           <DialogBody>
             <p className="flex items-start gap-3 text-[13px] leading-relaxed text-muted-foreground" role="status">
               <VantaLoader size={16} className="mt-0.5 shrink-0" />
-              Meta veri alınıyor… Henüz hiçbir şey indirilmiyor; magnet bağlantılarında bu 25 saniyeye kadar
-              sürebilir.
+              {t.torrent.confirm.resolvingBody}
             </p>
           </DialogBody>
           <DialogFooter className="justify-end">
-            <Button onClick={closeConfirm}>İptal</Button>
+            <Button onClick={closeConfirm}>{t.torrent.confirm.cancel}</Button>
           </DialogFooter>
         </DialogContent>
       );
     case "failed":
       return (
-        <DialogContent title="Torrent önizlenemedi" description={update.title} size="sm">
+        <DialogContent title={t.torrent.confirm.failed} description={update.title} size="sm">
           <DialogBody>
             <p className="flex items-start gap-3 text-[13px] leading-relaxed text-foreground" role="alert">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
@@ -46,7 +48,7 @@ function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
             </p>
           </DialogBody>
           <DialogFooter className="justify-end">
-            <Button onClick={closeConfirm}>Kapat</Button>
+            <Button onClick={closeConfirm}>{t.common.close}</Button>
           </DialogFooter>
         </DialogContent>
       );
@@ -56,6 +58,8 @@ function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
 }
 
 function ReadyContent({ preview }: { preview: TorrentPreview }) {
+  const t = useT();
+  const c = t.torrent.confirm;
   const adding = useTorrents((s) => s.adding);
   const [destination, setDestination] = useState<string | null>(null);
   const more = preview.fileCount - preview.files.length;
@@ -75,7 +79,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(preview.files.keys()));
 
   const pick = async () => {
-    const picked = await dialogs.pickFolder("İndirme klasörünü seç");
+    const picked = await dialogs.pickFolder(t.torrent.disk.pickFolder);
     if (picked) setDestination(picked);
   };
 
@@ -84,7 +88,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
       title={preview.name}
       description={
         <span className="numeric">
-          {preview.fileCount} dosya, toplam {formatSize(preview.totalBytes)}
+          {c.fileCount(preview.fileCount, formatSize(preview.totalBytes))}
         </span>
       }
       size="md"
@@ -93,20 +97,18 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
         <div className="flex items-center justify-between gap-3">
           <p className="numeric text-[12px] text-muted-foreground" role="status">
             {selectable ? (
-              <>
-                {selectedCount}/{preview.fileCount} dosya seçili, {formatSize(selectedBytes)}
-              </>
+              c.selected(selectedCount, preview.fileCount, formatSize(selectedBytes))
             ) : (
-              <>Tüm dosyalar indirilecek, {formatSize(preview.totalBytes)}</>
+              c.all(formatSize(preview.totalBytes))
             )}
           </p>
           {selectable ? (
             <Button size="sm" variant="ghost" onClick={toggleAll} disabled={adding}>
-              {allSelected ? "Seçimi temizle" : "Tümünü seç"}
+              {allSelected ? c.clearSelection : c.selectAll}
             </Button>
           ) : null}
         </div>
-        <ul aria-label="Torrentteki dosyalar" className="-mt-2 max-h-[260px] overflow-y-auto rounded-lg border border-hairline bg-canvas">
+        <ul aria-label={c.filesLabel} className="-mt-2 max-h-[260px] overflow-y-auto rounded-lg border border-hairline bg-canvas">
           {preview.files.map((f, i) => (
             <li key={f.path} className="border-b border-hairline last:border-b-0">
               <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-[13px]">
@@ -131,36 +133,35 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
           ))}
           {more > 0 ? (
             <li className="px-3 py-2 text-[12px] text-faint">
-              ve <span className="numeric">{more}</span> dosya daha
+              <Rich text={c.more(more)} values={{ count: <span className="numeric">{more}</span> }} />
             </li>
           ) : null}
         </ul>
         {!selectable ? (
           <p className="-mt-2 text-[12px] leading-relaxed text-faint">
-            Çok dosyalı torrentte dosya seçimi yapılamaz; hepsi indirilir.
+            {c.noSelection}
           </p>
         ) : null}
 
         <div>
-          <p className="text-[12px] font-medium text-muted-foreground">Hedef klasör</p>
+          <p className="text-[12px] font-medium text-muted-foreground">{c.destination}</p>
           <div className="mt-1.5 flex items-center gap-2">
             <span className="numeric min-w-0 flex-1 truncate text-[13px] text-foreground select-text" title={destination ?? preview.destination}>
               {destination ?? preview.destination}
             </span>
             <Button size="sm" variant="ghost" onClick={() => void pick()} disabled={adding}>
               <FolderInput />
-              Değiştir
+              {t.common.change}
             </Button>
           </div>
           <p className="mt-1 text-[12px] leading-relaxed text-faint">
-            Dosyalar bu klasörün içinde torrentin adını taşıyan yeni bir klasöre iner; indirilen hiçbir dosya
-            çalıştırılmaz.
+            {c.destinationHint}
           </p>
         </div>
       </DialogBody>
       <DialogFooter className="justify-end">
         <Button variant="ghost" onClick={closeConfirm} disabled={adding}>
-          Vazgeç
+          {t.common.cancel}
         </Button>
         <Button
           variant="primary"
@@ -168,7 +169,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
           disabled={adding || selectedCount === 0}
         >
           {adding ? <VantaLoader tone="mono" /> : null}
-          İndir
+          {c.download}
         </Button>
       </DialogFooter>
     </DialogContent>

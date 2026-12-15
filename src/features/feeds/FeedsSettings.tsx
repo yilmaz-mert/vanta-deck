@@ -7,18 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { errorMessage, type Feed, type FeedSettings, ipc } from "@/lib/tauri";
 
-const TEMPLATE_HINT = "İsteğe bağlı: kaynağın kendi sitesinde arama. https:// ile başlar, {query} içerir, kaynakla aynı alan adında olur.";
-const TEMPLATE_PLACEHOLDER = "https://ornek.com/?s={query}&feed=rss2";
-
-const INTERVALS: ReadonlyArray<{ mins: number; label: string }> = [
-  { mins: 15, label: "15 dakikada bir" },
-  { mins: 30, label: "30 dakikada bir" },
-  { mins: 60, label: "Saatte bir" },
-  { mins: 360, label: "6 saatte bir" },
-  { mins: 0, label: "Yalnızca ben yenileyince" },
-];
+const INTERVALS = [15, 30, 60, 360, 0] as const;
 
 /** Settings tab "Repack Oyunlar": sources, refresh interval and hidden titles. */
 export function FeedsSettingsSection() {
@@ -31,6 +24,7 @@ export function FeedsSettingsSection() {
 }
 
 function SourcesPanel() {
+  const s = useT().feeds.settings;
   const feeds = useFeeds((s) => s.feeds);
   const [url, setUrl] = useState("");
   const [template, setTemplate] = useState("");
@@ -46,7 +40,7 @@ function SourcesPanel() {
       const feed = await ipc.feeds.add(url.trim(), template.trim() === "" ? null : template.trim());
       setUrl("");
       setTemplate("");
-      notify({ tone: "success", title: `${feed.title} eklendi`, message: `${feed.itemCount} haber okundu.` });
+      notify({ tone: "success", title: getT().feeds.settings.added(feed.title), message: getT().feeds.settings.itemsRead(feed.itemCount) });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -55,30 +49,30 @@ function SourcesPanel() {
   };
 
   const remove = (id: number, title: string) => {
-    ipc.feeds.remove(id).catch((err: unknown) => notify({ tone: "error", title: `${title} kaldırılamadı`, message: errorMessage(err) }));
+    ipc.feeds.remove(id).catch((err: unknown) => notify({ tone: "error", title: getT().feeds.settings.removeFailed(title), message: errorMessage(err) }));
   };
 
   return (
     <Panel>
-      <PanelHeader icon={Rss} title="Haber kaynakları" />
+      <PanelHeader icon={Rss} title={s.sources} />
       <form onSubmit={(e) => void add(e)} className="flex flex-col gap-3 px-5 pt-2">
-        <Field id="feed-url" label="RSS / Atom / JSON Feed adresi" error={error} hint="Yalnızca https:// adresleri; yerel ağ adresleri reddedilir.">
+        <Field id="feed-url" label={s.url} error={error} hint={s.urlHint}>
           <Input
             id="feed-url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://ornek.com/feed.xml"
+            placeholder={s.urlPlaceholder}
             inputMode="url"
             aria-describedby={error ? "feed-url-error" : "feed-url-hint"}
             disabled={adding}
           />
         </Field>
-        <Field id="feed-search" label="Arama adresi" hint={TEMPLATE_HINT}>
+        <Field id="feed-search" label={s.searchUrl} hint={s.templateHint}>
           <Input
             id="feed-search"
             value={template}
             onChange={(e) => setTemplate(e.target.value)}
-            placeholder={TEMPLATE_PLACEHOLDER}
+            placeholder={s.templatePlaceholder}
             inputMode="url"
             aria-describedby="feed-search-hint"
             disabled={adding}
@@ -87,15 +81,15 @@ function SourcesPanel() {
         <div>
           <Button type="submit" variant="primary" disabled={adding || url.trim() === ""}>
             <Plus />
-            {adding ? "Ekleniyor…" : "Ekle"}
+            {adding ? s.adding : s.add}
           </Button>
         </div>
       </form>
       <ul className="mt-4 flex flex-col px-5 pb-4">
         {feeds === null ? (
-          <li className="py-3 text-[13px] text-muted-foreground">Yükleniyor…</li>
+          <li className="py-3 text-[13px] text-muted-foreground">{s.loading}</li>
         ) : feeds.length === 0 ? (
-          <li className="py-3 text-[13px] text-muted-foreground">Henüz kaynak eklenmedi.</li>
+          <li className="py-3 text-[13px] text-muted-foreground">{s.noSources}</li>
         ) : (
           feeds.map((f) => (
             <li key={f.id} className="flex items-center gap-3 border-t border-hairline py-3">
@@ -106,16 +100,17 @@ function SourcesPanel() {
                 </p>
                 {f.lastError ? (
                   <p role="alert" className="mt-0.5 text-[12px] text-destructive">
-                    Son yenileme başarısız: {f.lastError}
+                    {s.lastFailed(f.lastError)}
                   </p>
                 ) : (
                   <p className="mt-0.5 text-[12px] text-muted-foreground">
-                    <span className="numeric">{f.itemCount}</span> haber · {f.lastFetchedAt === null ? "henüz yenilenmedi" : `${formatAgo(f.lastFetchedAt)} yenilendi`}
+                    <Rich text={s.items} values={{ count: <span className="numeric">{f.itemCount}</span> }} /> ·{" "}
+                    {f.lastFetchedAt === null ? s.neverRefreshed : s.refreshedAgo(formatAgo(f.lastFetchedAt))}
                   </p>
                 )}
                 <SearchTemplateEditor feed={f} />
               </div>
-              <Button size="icon" variant="ghost" aria-label={`${f.title} kaynağını kaldır`} title="Kaynağı kaldır" className="hover:text-destructive" onClick={() => remove(f.id, f.title)}>
+              <Button size="icon" variant="ghost" aria-label={s.removeSourceOf(f.title)} title={s.removeSource} className="hover:text-destructive" onClick={() => remove(f.id, f.title)}>
                 <Trash2 />
               </Button>
             </li>
@@ -128,6 +123,8 @@ function SourcesPanel() {
 
 /** The source's own-site search address: shown, edited and cleared here. */
 function SearchTemplateEditor({ feed }: { feed: Feed }) {
+  const t = useT();
+  const s = t.feeds.settings;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(feed.searchUrlTemplate ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -152,12 +149,12 @@ function SearchTemplateEditor({ feed }: { feed: Feed }) {
     return (
       <p className="mt-1 flex items-center gap-1.5 text-[12px] text-muted-foreground">
         <span className="min-w-0 truncate" title={feed.searchUrlTemplate ?? undefined}>
-          {feed.searchUrlTemplate ? `Arama: ${feed.searchUrlTemplate}` : "Kaynakta arama kapalı"}
+          {feed.searchUrlTemplate ? s.searchOn(feed.searchUrlTemplate) : s.searchOff}
         </span>
         <button
           type="button"
-          aria-label={`${feed.title} arama adresini düzenle`}
-          title="Arama adresini düzenle"
+          aria-label={s.editSearchOf(feed.title)}
+          title={s.editSearch}
           onClick={() => {
             setValue(feed.searchUrlTemplate ?? "");
             setEditing(true);
@@ -171,22 +168,22 @@ function SearchTemplateEditor({ feed }: { feed: Feed }) {
   }
   return (
     <form onSubmit={(e) => void save(e)} className="mt-2 flex flex-col gap-2">
-      <Field id={`feed-search-${feed.id}`} label="Arama adresi" error={error} hint={`${TEMPLATE_HINT} Boş bırakırsan arama kapanır.`}>
+      <Field id={`feed-search-${feed.id}`} label={s.searchUrl} error={error} hint={s.templateHint + s.templateClearHint}>
         <Input
           id={`feed-search-${feed.id}`}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder={TEMPLATE_PLACEHOLDER}
+          placeholder={s.templatePlaceholder}
           inputMode="url"
           disabled={saving}
         />
       </Field>
       <div className="flex gap-2">
         <Button size="sm" type="submit" variant="primary" disabled={saving}>
-          Kaydet
+          {t.common.save}
         </Button>
         <Button size="sm" type="button" variant="ghost" onClick={() => setEditing(false)} disabled={saving}>
-          Vazgeç
+          {t.common.cancel}
         </Button>
       </div>
     </form>
@@ -194,6 +191,7 @@ function SearchTemplateEditor({ feed }: { feed: Feed }) {
 }
 
 function PreferencesPanel() {
+  const s = useT().feeds.settings;
   const [settings, setSettings] = useState<FeedSettings | null>(null);
 
   useEffect(() => {
@@ -211,7 +209,7 @@ function PreferencesPanel() {
     try {
       setSettings(await ipc.feeds.setSettings(next));
     } catch (err) {
-      notify({ tone: "error", title: "Ayar kaydedilemedi", message: errorMessage(err) });
+      notify({ tone: "error", title: getT().feeds.settings.settingFailed, message: errorMessage(err) });
     }
   };
 
@@ -219,23 +217,23 @@ function PreferencesPanel() {
 
   return (
     <Panel>
-      <PanelHeader icon={Rss} title="Yenileme ve gizleme" />
+      <PanelHeader icon={Rss} title={s.refreshAndHide} />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
-        <Field id="feed-interval" label="Otomatik yenileme">
+        <Field id="feed-interval" label={s.autoRefresh}>
           <Select
             id="feed-interval"
             className="max-w-[260px]"
             value={String(settings.intervalMins)}
             onValueChange={(v) => void save({ ...settings, intervalMins: Number(v) })}
-            options={INTERVALS.map((i) => ({ value: String(i.mins), label: i.label }))}
+            options={INTERVALS.map((mins) => ({ value: String(mins), label: s.intervals[mins] }))}
           />
         </Field>
         <TermEditor
           id="feed-blocked"
-          label="Gizlenecek başlıklar"
-          hint="Başlığında bu ifade (tam sözcük olarak) geçen kayıtlar Repack Oyunlar'dan sessizce çıkar. Kuralı silince geri gelirler."
-          placeholder="ör. haftalık fırsatlar"
-          noun="gizleme kuralını"
+          label={s.hidden}
+          hint={s.hiddenHint}
+          placeholder={s.hiddenPlaceholder}
+          removeLabel={s.removeRule}
           terms={settings.blocked}
           onChange={(blocked) => void save({ ...settings, blocked })}
         />
@@ -250,7 +248,7 @@ function TermEditor({
   label,
   hint,
   placeholder,
-  noun,
+  removeLabel,
   terms,
   onChange,
 }: {
@@ -258,10 +256,11 @@ function TermEditor({
   label: string;
   hint: string;
   placeholder: string;
-  noun: string;
+  removeLabel: (term: string) => string;
   terms: string[];
   onChange: (terms: string[]) => void;
 }) {
+  const s = useT().feeds.settings;
   const [draft, setDraft] = useState("");
   const add = (e: FormEvent) => {
     e.preventDefault();
@@ -277,7 +276,7 @@ function TermEditor({
           <Input id={id} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={placeholder} maxLength={60} />
         </Field>
         <Button type="submit" disabled={draft.trim() === ""} className="mb-[26px]">
-          Ekle
+          {s.add}
         </Button>
       </form>
       {terms.length > 0 ? (
@@ -287,7 +286,7 @@ function TermEditor({
               {term}
               <button
                 type="button"
-                aria-label={`${term} ${noun} kaldır`}
+                aria-label={removeLabel(term)}
                 onClick={() => onChange(terms.filter((w) => w !== term))}
                 className="grid size-5 place-items-center rounded text-faint outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >

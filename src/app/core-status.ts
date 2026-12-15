@@ -4,6 +4,7 @@
  * when the data may have changed (e.g. the tray widget regaining focus).
  */
 import { create } from "zustand";
+import { getT } from "@/i18n";
 import type { StatusTone } from "@/components/ui/status-dot";
 import { type AppInfo, type CoreStatus, errorMessage, ipc } from "@/lib/tauri";
 import { notify } from "./notices";
@@ -48,19 +49,16 @@ export interface StatusCopy {
 
 /** User-facing state of the global `Alt+Shift+V` shortcut. */
 export function describeGlobalShortcut(snapshot: CoreSnapshot): StatusCopy {
+  const t = getT().settings.globalShortcut;
   switch (snapshot.state) {
     case "ready":
       return snapshot.core.globalShortcut.registered
-        ? { tone: "ok", label: "Etkin", description: "Vanta Deck gizliyken bile komut paletini açar." }
-        : {
-            tone: "warn",
-            label: "Kullanılamıyor",
-            description: "Bu tuş birleşimini başka bir uygulama kullanıyor. O uygulamayı kapatıp Vanta Deck'i yeniden başlat.",
-          };
+        ? { tone: "ok", label: t.active, description: t.activeHint }
+        : { tone: "warn", label: t.unavailable, description: t.unavailableHint };
     case "loading":
-      return { tone: "idle", label: "Denetleniyor", description: "Kısayolun durumu alınıyor." };
+      return { tone: "idle", label: t.checking, description: t.checkingHint };
     case "offline":
-      return { tone: "idle", label: "Önizlemede yok", description: "Global kısayol yalnızca masaüstü uygulamasında çalışır." };
+      return { tone: "idle", label: t.preview, description: t.previewHint };
   }
 }
 
@@ -75,5 +73,5 @@ export function ensureCoreStatus(): void {
 
 /** Opens the app data folder in Explorer. */
 export function openDataDir(): void {
-  ipc.openDataDir().catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: errorMessage(e) }));
+  ipc.openDataDir().catch((e: unknown) => notify({ tone: "error", title: getT().settings.data.openFailed, message: errorMessage(e) }));
 }

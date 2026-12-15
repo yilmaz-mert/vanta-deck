@@ -1,7 +1,8 @@
 /**
- * Pure formatting shared by every page. No imports: also run by Node's test
- * runner (`pnpm test`).
+ * Pure formatting shared by every page. Relative `.ts` imports only: also
+ * run by Node's test runner (`pnpm test`).
  */
+import { getT } from "../i18n/index.ts";
 
 const UNITS = ["B", "KB", "MB", "GB"] as const;
 
@@ -20,7 +21,7 @@ export function formatBytes(bytes: number): string {
   return `${shown} ${UNITS[unit]}`;
 }
 
-/** A transfer rate in Turkish units: `0 B/sn`, `512 B/sn`, `640 KB/sn`, `1.2 MB/sn`. */
+/** A transfer rate in the interface language: `640 KB/sn` (tr), `640 KB/s` (en). */
 export function formatSpeed(bytesPerSec: number): string {
-  return `${formatBytes(bytesPerSec)}/sn`;
+  return `${formatBytes(bytesPerSec)}/${getT().common.perSecond}`;
 }

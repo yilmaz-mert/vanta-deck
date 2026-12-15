@@ -220,6 +220,8 @@ export type LightPalette =
   | "catppuccin-latte";
 export type UiFont = "geist" | "inter" | "system";
 export type UiScale = "compact" | "default" | "comfortable";
+/** Interface language: `system` follows Windows (English when not translated). */
+export type Language = "system" | "tr" | "en";
 
 export interface Appearance {
   mode: ThemeMode;
@@ -229,6 +231,7 @@ export interface Appearance {
   accent: string | null;
   font: UiFont;
   scale: UiScale;
+  language: Language;
 }
 
 // ── Cloud save (mirror `modules::cloud_save::model`) ───────────────────────
@@ -1597,12 +1600,13 @@ export const dialogs = {
     const picked = await open({ multiple: false, title, filters: [{ name: "Torrent", extensions: ["torrent"] }] });
     return typeof picked === "string" ? picked : null;
   },
-  pickImage: async (title: string): Promise<string | null> => {
+  /** `filterName` labels the image filter in the dialog (localized by the caller). */
+  pickImage: async (title: string, filterName: string): Promise<string | null> => {
     if (!isTauri()) return null;
     const picked = await open({
       multiple: false,
       title,
-      filters: [{ name: "Görsel", extensions: ["png", "jpg", "jpeg", "webp"] }],
+      filters: [{ name: filterName, extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
     return typeof picked === "string" ? picked : null;
   },

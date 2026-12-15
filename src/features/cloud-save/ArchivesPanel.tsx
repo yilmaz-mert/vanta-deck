@@ -5,6 +5,8 @@ import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { CELL, ProgressBar, ROW_GRID, SaveStateLabel } from "./parts";
@@ -12,6 +14,7 @@ import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Save folders of games that are not in the library: find, back up, restore. */
 export function ArchivesPanel() {
+  const a = useT().cloud.archives;
   const archives = useCloud((s) => s.archives);
   const connected = useCloud((s) => s.status?.connected ?? false);
   const [scanning, setScanning] = useState(false);
@@ -27,18 +30,17 @@ export function ArchivesPanel() {
     <Panel className="mt-3">
       <PanelHeader
         icon={Archive}
-        title="Yüklü olmayan oyun kayıtları"
+        title={a.title}
         aside={
           <Button size="sm" onClick={() => void scan()} disabled={scanning}>
             {scanning ? <VantaLoader tone="mono" /> : <ScanSearch />}
-            {scanning ? "Disk taranıyor…" : "Diskteki diğer kayıtları tara"}
+            {scanning ? a.scanning : a.scan}
           </Button>
         }
       />
       {archives.length === 0 ? (
         <p className="max-w-[72ch] px-5 pt-1 pb-5 text-[13px] leading-relaxed text-muted-foreground">
-          Kaldırdığın oyunların geride kalan kayıtlarını Saved Games, AppData ve Belgeler klasörlerinde arar. Bulunanları
-          oyunu yeniden kurmadan yedekleyip geri yükleyebilirsin.
+          {a.body}
         </p>
       ) : (
         <ul className="px-3 pb-3">
@@ -61,6 +63,7 @@ function ArchiveRow({
   connected: boolean;
   onRestore: (request: RestoreRequest) => void;
 }) {
+  const t = useT().cloud;
   const job = useCloud((s) => s.jobs[archive.gameId]);
   const [open, setOpen] = useState(false);
   const active = job ? isActivePhase(job.phase) : archive.busy;
@@ -73,12 +76,15 @@ function ArchiveRow({
           <p className="truncate text-[13px] font-medium text-foreground">{archive.title}</p>
           <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={folder}>
             {archive.localFiles > 0 ? (
-              <>
-                <span className="numeric">{archive.localFiles}</span> dosya,{" "}
-                <span className="numeric">{formatBytes(archive.localBytes)}</span>
-              </>
+              <Rich
+                text={t.page.filesSize(archive.localFiles)}
+                values={{
+                  files: <span className="numeric">{archive.localFiles}</span>,
+                  size: <span className="numeric">{formatBytes(archive.localBytes)}</span>,
+                }}
+              />
             ) : (
-              "Bu bilgisayarda dosya yok"
+              t.archives.noFiles
             )}
             {folder ? <span className="numeric text-faint">, {folder}</span> : null}
           </p>
@@ -97,7 +103,7 @@ function ArchiveRow({
           {archive.snapshotCount > 0 ? (
             <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
               <History />
-              <span className="numeric">{archive.snapshotCount}</span> sürüm
+              <Rich text={t.archives.versions(archive.snapshotCount)} values={{ count: <span className="numeric">{archive.snapshotCount}</span> }} />
               <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
             </Button>
           ) : null}
@@ -106,12 +112,12 @@ function ArchiveRow({
           size="sm"
           className={CELL.action}
           disabled={!connected || active || archive.localFiles === 0}
-          title={connected ? undefined : "Yedeklemek için Google Drive'ı bağla"}
-          aria-label={`${archive.title} yedekle`}
+          title={connected ? undefined : t.archives.connectToBackup}
+          aria-label={t.page.backupOf(archive.title)}
           onClick={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
         >
           {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
-          Yedekle
+          {t.page.backup}
         </Button>
       </div>
       {open ? <Versions archive={archive} disabled={!connected || active} onRestore={onRestore} /> : null}
@@ -128,6 +134,7 @@ function Versions({
   disabled: boolean;
   onRestore: (request: RestoreRequest) => void;
 }) {
+  const t = useT().cloud;
   const revision = useCloud((s) => s.revision);
   const [snapshots, setSnapshots] = useState<Snapshot[] | string>([]);
 
@@ -169,7 +176,7 @@ function Versions({
             }
           >
             <HardDriveDownload />
-            Geri yükle
+            {t.page.restore}
           </Button>
         </li>
       ))}

@@ -15,6 +15,7 @@ import {
   events,
   ipc,
 } from "@/lib/tauri";
+import { getT } from "@/i18n";
 import { notify } from "./notices";
 
 interface AutomationState {
@@ -66,8 +67,8 @@ async function attempt(failure: string, action: () => Promise<unknown>): Promise
 
 /** `gameId` narrows the templates that take a game (competitive mode, Cloud Save on exit). */
 export async function addTemplate(template: AutomationTemplate, gameId: string | null = null): Promise<void> {
-  const ok = await attempt("Şablon eklenemedi", () => ipc.automation.addTemplate(template, gameId));
-  if (ok) notify({ tone: "success", title: "Kural eklendi" });
+  const ok = await attempt(getT().automation.notices.templateFailed, () => ipc.automation.addTemplate(template, gameId));
+  if (ok) notify({ tone: "success", title: getT().automation.notices.ruleAdded });
 }
 
 /** "Test": previews what the rule would do on this PC (nothing is changed); `null` after an error notice. */
@@ -75,26 +76,26 @@ export async function testRule(id: string): Promise<DryRun | null> {
   try {
     return await ipc.automation.testRule(id);
   } catch (e) {
-    notify({ tone: "error", title: "Kural test edilemedi", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().automation.notices.testFailed, message: errorMessage(e) });
     return null;
   }
 }
 
 export async function addRule(rule: AutomationRuleInput): Promise<boolean> {
-  return attempt("Kural eklenemedi", () => ipc.automation.addRule(rule));
+  return attempt(getT().automation.notices.addFailed, () => ipc.automation.addRule(rule));
 }
 
 export async function setRuleEnabled(id: string, enabled: boolean): Promise<void> {
   // Optimistic: the switch moves at once, the event reload confirms it.
   useAutomation.setState((s) => ({ rules: s.rules?.map((r) => (r.id === id ? { ...r, enabled } : r)) ?? null }));
-  const ok = await attempt("Kural güncellenemedi", () => ipc.automation.setEnabled(id, enabled));
+  const ok = await attempt(getT().automation.notices.updateFailed, () => ipc.automation.setEnabled(id, enabled));
   if (!ok) void loadAutomation();
 }
 
 export async function removeRule(id: string): Promise<void> {
-  await attempt("Kural silinemedi", () => ipc.automation.remove(id));
+  await attempt(getT().automation.notices.removeFailed, () => ipc.automation.remove(id));
 }
 
 // ── Copy (pure; lives in `automation-copy.ts` so Node's test runner can load it) ──
 
-export { ACTION_TRIGGER, actionFits, describeAction, engineBand, parseProgramNames, PROTECTED_HINT, formatRate, LASTING_ACTIONS, revertsOnExit, ruleFlow, TRIGGER_LABELS, triggerHasGame } from "./automation-copy";
+export { ACTION_TRIGGER, actionFits, describeAction, engineBand, parseProgramNames, PROTECTED_HINT, formatRate, LASTING_ACTIONS, revertsOnExit, ruleDisplayName, ruleFlow, TEMPLATE_RULE_NAMES, AUTOMATION_TRIGGERS, triggerLabel, triggerHasGame } from "./automation-copy";

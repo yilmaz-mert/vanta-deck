@@ -5,7 +5,7 @@
  */
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { type LibrarySort, SORT_LABELS } from "@/app/library";
+import { LIBRARY_SORTS, type LibrarySort } from "@/app/library";
 
 interface LibraryViewState {
   query: string;
@@ -17,7 +17,7 @@ interface LibraryViewState {
 }
 
 function isSort(value: unknown): value is LibrarySort {
-  return typeof value === "string" && value in SORT_LABELS;
+  return LIBRARY_SORTS.some((s) => s === value);
 }
 
 export const useLibraryView = create<LibraryViewState>()(

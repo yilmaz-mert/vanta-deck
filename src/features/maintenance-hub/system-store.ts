@@ -7,6 +7,7 @@
  */
 import { create } from "zustand";
 import { notify } from "@/app/notices";
+import { getT } from "@/i18n";
 import { type CacheTarget, type Drive, errorMessage, type GameStorage, ipc, type MaintenanceStats, type Readiness, type RuntimeStatus } from "@/lib/tauri";
 
 export interface CareScan {
@@ -71,7 +72,7 @@ export function loadDrives({ detailed, refresh = false }: { detailed: boolean; r
       if (id === drivesRequest) useSystem.setState({ drives: d });
     })
     .catch((e: unknown) => {
-      if (id === drivesRequest) notify({ tone: "error", title: "Sürücüler okunamadı", message: errorMessage(e) });
+      if (id === drivesRequest) notify({ tone: "error", title: getT().maintenance.notices.drivesFailed, message: errorMessage(e) });
     })
     .finally(() => {
       if (id === drivesRequest) useSystem.setState({ measuring: false });
@@ -95,7 +96,7 @@ export function loadGameStorage(refresh = false): void {
       if (id === gamesRequest) useSystem.setState({ games });
     })
     .catch((e: unknown) => {
-      if (id === gamesRequest) notify({ tone: "error", title: "Oyun boyutları okunamadı", message: errorMessage(e) });
+      if (id === gamesRequest) notify({ tone: "error", title: getT().maintenance.notices.gameSizesFailed, message: errorMessage(e) });
     });
 }
 
@@ -132,7 +133,7 @@ export async function scanSystem(): Promise<boolean> {
     useSystem.setState((s) => ({ care: { runtimes, caches, scannedAt: Math.floor(Date.now() / 1000) }, readiness: readiness ?? s.readiness }));
     return true;
   } catch (e) {
-    if (id === scanRequest) notify({ tone: "error", title: "Sistem taranamadı", message: errorMessage(e) });
+    if (id === scanRequest) notify({ tone: "error", title: getT().maintenance.notices.scanFailed, message: errorMessage(e) });
     return false;
   } finally {
     if (id === scanRequest) useSystem.setState({ scanning: false, scanSteps: null });

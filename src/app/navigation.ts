@@ -1,7 +1,9 @@
 /**
- * App-wide navigation metadata: page ids, labels, icons, roadmap phase and
- * the copy for planned modules. Pure data — no components — so the sidebar,
- * the command palette and pages can all import it without cycles.
+ * App-wide navigation metadata: page ids, icons and roadmap phase. Pure
+ * data — no components — so the sidebar, the command palette and pages can
+ * all import it without cycles. Labels, search terms and the planned
+ * modules' copy live in the dictionary (`shell.pages`, `shell.keywords`,
+ * `shell.planned`).
  */
 import {
   CloudUpload,
@@ -29,55 +31,32 @@ export type Phase = 1 | 2 | 3;
 
 export interface NavItem {
   id: PageId;
-  label: string;
   icon: LucideIcon;
-  /** Extra search terms for the command palette. */
-  keywords: readonly string[];
 }
 
 export interface NavGroup {
   phase: Phase;
-  status: "Aktif" | "Planlı";
+  status: "active" | "planned";
   items: readonly NavItem[];
 }
 
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     phase: 1,
-    status: "Aktif",
+    status: "active",
     items: [
-      { id: "overview", label: "Genel Bakış", icon: LayoutGrid, keywords: ["dashboard", "ana sayfa", "overview"] },
-      { id: "library", label: "Oyun Kütüphanesi", icon: Gamepad2, keywords: ["oyunlar", "games", "library"] },
-      { id: "cloud-save", label: "Cloud Save", icon: CloudUpload, keywords: ["yedek", "google drive", "kayıt"] },
-      { id: "feeds", label: "Repack Oyunlar", icon: Newspaper, keywords: ["rss", "atom", "feed", "haber", "yama", "sürüm"] },
-      { id: "downloads", label: "İndirmeler", icon: Download, keywords: ["torrent", "magnet", "indir", "download"] },
+      { id: "overview", icon: LayoutGrid },
+      { id: "library", icon: Gamepad2 },
+      { id: "cloud-save", icon: CloudUpload },
+      { id: "feeds", icon: Newspaper },
+      { id: "downloads", icon: Download },
     ],
   },
-  {
-    phase: 2,
-    status: "Aktif",
-    items: [
-      {
-        id: "maintenance",
-        label: "Bakım & Otomasyon",
-        icon: Wrench,
-        keywords: ["depolama", "disk", "bağımlılık", "önbellek", "temizlik", "otomasyon", "güç planı", "oyun modu"],
-      },
-    ],
-  },
-  {
-    phase: 3,
-    status: "Planlı",
-    items: [{ id: "network-fan", label: "Ağ (DPI/DNS) & Fan", icon: Radar, keywords: ["goodbyedpi", "dns", "fan", "sıcaklık"] }],
-  },
+  { phase: 2, status: "active", items: [{ id: "maintenance", icon: Wrench }] },
+  { phase: 3, status: "planned", items: [{ id: "network-fan", icon: Radar }] },
 ];
 
-export const SETTINGS_ITEM: NavItem = {
-  id: "settings",
-  label: "Ayarlar",
-  icon: Settings,
-  keywords: ["tercihler", "kısayollar", "settings"],
-};
+export const SETTINGS_ITEM: NavItem = { id: "settings", icon: Settings };
 
 export const ALL_NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((g) => g.items), SETTINGS_ITEM];
 
@@ -87,28 +66,5 @@ export function isPlannedPage(id: PageId): id is PlannedPageId {
   return id === "network-fan";
 }
 
-export interface PlannedModule {
-  title: string;
-  phase: Phase;
-  summary: string;
-  capabilities: readonly string[];
-  architecture: readonly string[];
-}
-
-export const PLANNED_MODULES: Record<PlannedPageId, PlannedModule> = {
-  "network-fan": {
-    title: "Ağ (DPI/DNS) & Fan",
-    phase: 3,
-    summary: "Yönetici yetkisi isteyen ağ ve donanım ayarlarını güvenli bir ayrımla yönetir.",
-    capabilities: [
-      "GoodbyeDPI ile DPI atlatma profilleri.",
-      "Sistem DNS sunucusunu tek adımda değiştirme.",
-      "LibreHardwareMonitorLib ile sıcaklık okuma ve fan eğrileri.",
-    ],
-    architecture: [
-      "Yönetici yetkisi gereken her şey ayrı bir Windows servisinde çalışır; arayüz hiçbir zaman yönetici olmaz.",
-      "Arayüz ile servis Named Pipe üzerinden dar ve sürümlü bir protokolle konuşur.",
-      "Fan kontrolü, LibreHardwareMonitorLib kullanan bir C# sidecar olarak gelir.",
-    ],
-  },
-};
+/** The roadmap phase of each planned module (its copy: `shell.planned.modules`). */
+export const PLANNED_PHASES: Record<PlannedPageId, Phase> = { "network-fan": 3 };

@@ -10,18 +10,17 @@ import { Select } from "@/components/ui/select";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
+import { formatCount, getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { type CloudSettings, errorMessage, ipc } from "@/lib/tauri";
 
-const DELAYS: ReadonlyArray<{ secs: number; label: string }> = [
-  { secs: 0, label: "Hemen" },
-  { secs: 15, label: "15 saniye sonra" },
-  { secs: 60, label: "1 dakika sonra" },
-  { secs: 300, label: "5 dakika sonra" },
-];
+const DELAYS = [0, 15, 60, 300] as const;
 const KEEPS: readonly number[] = [3, 5, 10, 20];
 
 /** Settings → Cloud Save: automatic backup, retention, manifest data and the account. */
 export function CloudSettingsSection() {
+  const t = useT().cloud;
+  const s = t.settings;
   const status = useCloud((s) => s.status);
   const setStatus = useCloud((s) => s.setStatus);
   const navigate = useUiStore((s) => s.navigate);
@@ -32,8 +31,8 @@ export function CloudSettingsSection() {
   if (!status) {
     return (
       <Panel>
-        <PanelHeader icon={CloudUpload} title="Cloud Save" />
-        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">Bulut yedekleme ayarları henüz okunamadı.</p>
+        <PanelHeader icon={CloudUpload} title={t.title} />
+        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{s.unreadable}</p>
       </Panel>
     );
   }
@@ -44,7 +43,7 @@ export function CloudSettingsSection() {
     try {
       setStatus(await ipc.cloud.updateSettings({ ...settings, ...patch }));
     } catch (e) {
-      notify({ tone: "error", title: "Ayar kaydedilemedi", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().cloud.notices.settingFailed, message: errorMessage(e) });
     } finally {
       setSaving(false);
     }
@@ -55,9 +54,9 @@ export function CloudSettingsSection() {
     try {
       const next = await ipc.cloud.refreshManifest();
       setStatus(next);
-      notify({ tone: "success", title: "Kayıt konumu verisi güncel", message: `${next.manifest.games.toLocaleString("tr")} oyun tanınıyor.` });
+      notify({ tone: "success", title: getT().cloud.settings.manifestCurrent, message: getT().cloud.settings.gamesKnown(formatCount(next.manifest.games)) });
     } catch (e) {
-      notify({ tone: "error", title: "Manifest indirilemedi", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().cloud.settings.manifestFailed, message: errorMessage(e) });
     } finally {
       setRefreshing(false);
     }
@@ -67,11 +66,11 @@ export function CloudSettingsSection() {
     <Panel>
       <PanelHeader
         icon={CloudUpload}
-        title="Cloud Save"
+        title={t.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <StatusDot tone={status.connected ? "ok" : "idle"} />
-            {status.connected ? "Google Drive bağlı" : "Bağlı değil"}
+            {status.connected ? s.connected : s.notConnected}
           </span>
         }
       />
@@ -79,10 +78,10 @@ export function CloudSettingsSection() {
         <div className="flex items-center gap-6">
           <div className="min-w-0 flex-1">
             <p id="cloud-auto-title" className="text-[13px] font-medium text-foreground">
-              Oyun kapanınca otomatik yedekle
+              {s.auto}
             </p>
             <p id="cloud-auto-desc" className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
-              Kayıtlar değiştiyse yeni bir sürüm yüklenir. Oyun bazında oyunun detay sayfasından kapatılabilir.
+              {s.autoHint}
             </p>
           </div>
           <Switch
@@ -96,70 +95,73 @@ export function CloudSettingsSection() {
 
         <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
           <label className="flex flex-col gap-1.5">
-            <span className="text-[12px] text-faint">Yedekleme zamanı</span>
+            <span className="text-[12px] text-faint">{s.delay}</span>
             <Select
               value={String(settings.backupDelaySecs)}
               disabled={saving || !settings.autoBackup}
               onValueChange={(v) => void update({ backupDelaySecs: Number(v) })}
-              options={withCurrent(DELAYS, settings.backupDelaySecs, (secs) => ({ secs, label: `${secs} saniye sonra` })).map((d) => ({
-                value: String(d.secs),
-                label: d.label,
+              options={withCurrent(DELAYS, settings.backupDelaySecs).map((secs) => ({
+                value: String(secs),
+                label: secs in s.delays ? s.delays[secs as keyof typeof s.delays] : s.secondsLater(secs),
               }))}
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className="text-[12px] text-faint">Oyun başına saklanan sürüm</span>
+            <span className="text-[12px] text-faint">{s.keep}</span>
             <Select
               value={String(settings.keepCount)}
               disabled={saving}
               onValueChange={(v) => void update({ keepCount: Number(v) })}
               options={(KEEPS.includes(settings.keepCount) ? KEEPS : [...KEEPS, settings.keepCount].sort((a, b) => a - b)).map((n) => ({
                 value: String(n),
-                label: `${n} sürüm`,
+                label: s.versions(n),
               }))}
             />
           </label>
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-faint">
-          Yeni yedek Drive'da doğrulandıktan sonra en eski sürümler silinir; bir adım başarısız olursa eski yedeklere dokunulmaz.
+          {s.rotationHint}
         </p>
 
         <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium text-foreground">Kayıt konumu verisi</p>
+            <p className="text-[13px] font-medium text-foreground">{s.manifest}</p>
             <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
               {manifest.available ? (
-                <>
-                  PCGamingWiki/Ludusavi, <span className="numeric">{manifest.games.toLocaleString("tr")}</span> oyun, güncelleme{" "}
-                  <span className="numeric">{formatAgo(manifest.fetchedAt)}</span>
-                </>
+                <Rich
+                  text={s.manifestInfo}
+                  values={{
+                    count: <span className="numeric">{formatCount(manifest.games)}</span>,
+                    ago: <span className="numeric">{formatAgo(manifest.fetchedAt)}</span>,
+                  }}
+                />
               ) : (
-                "Henüz indirilmedi; ilk otomatik bulmada indirilir (yaklaşık 18 MB)."
+                s.manifestMissing
               )}
             </p>
           </div>
           <Button size="sm" onClick={() => void refreshManifest()} disabled={refreshing}>
             {refreshing ? <VantaLoader tone="mono" /> : <RefreshCw />}
-            Şimdi güncelle
+            {s.updateNow}
           </Button>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium text-foreground">Google hesabı</p>
+            <p className="text-[13px] font-medium text-foreground">{s.account}</p>
             <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
-              {status.connected ? (status.accountEmail ?? "Bağlı") : status.clientConfigured ? "Kayıtlı istemci var, bağlı değil" : "Bağlı değil"}
+              {status.connected ? (status.accountEmail ?? s.accountConnected) : status.clientConfigured ? s.clientStored : s.notConnected}
             </p>
           </div>
           {status.connected || status.clientConfigured ? (
             <Button size="sm" onClick={() => setDisconnecting(true)}>
               <LogOut />
-              Bağlantıyı kaldır
+              {s.disconnect}
             </Button>
           ) : (
             <Button size="sm" onClick={() => navigate("cloud-save")}>
               <CloudUpload />
-              Bağlan
+              {s.connect}
             </Button>
           )}
         </div>
@@ -169,11 +171,13 @@ export function CloudSettingsSection() {
   );
 }
 
-function withCurrent<T extends { secs: number }>(list: readonly T[], current: number, make: (secs: number) => T): T[] {
-  return list.some((d) => d.secs === current) ? [...list] : [...list, make(current)].sort((a, b) => a.secs - b.secs);
+function withCurrent(list: readonly number[], current: number): number[] {
+  return list.includes(current) ? [...list] : [...list, current].sort((a, b) => a - b);
 }
 
 function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT();
+  const s = t.cloud.settings;
   const setStatus = useCloud((s) => s.setStatus);
   const [forget, setForget] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,10 +186,10 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
     setBusy(true);
     try {
       setStatus(await ipc.cloud.disconnect(forget));
-      notify({ tone: "info", title: "Google Drive bağlantısı kaldırıldı", message: "Drive'daki yedekler yerinde duruyor." });
+      notify({ tone: "info", title: getT().cloud.settings.disconnected, message: getT().cloud.settings.disconnectedHint });
       onClose();
     } catch (e) {
-      notify({ tone: "error", title: "Bağlantı kaldırılamadı", message: errorMessage(e) });
+      notify({ tone: "error", title: getT().cloud.settings.disconnectFailed, message: errorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -195,29 +199,29 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent
         size="sm"
-        title="Google Drive bağlantısı kaldırılsın mı?"
-        description="Erişim izni Google'da iptal edilir ve anahtarlar bu bilgisayardan silinir. Drive'daki yedekler silinmez; aynı istemciyle yeniden bağlanınca tekrar bulunur."
+        title={s.disconnectTitle}
+        description={s.disconnectBody}
       >
         <DialogBody className="pb-1">
           <label className="flex items-start gap-3 rounded-lg border border-hairline bg-canvas px-3 py-2.5">
             <Switch checked={forget} onCheckedChange={setForget} aria-labelledby="cloud-forget-title" className="mt-0.5" />
             <span>
               <span id="cloud-forget-title" className="block text-[13px] text-foreground">
-                Client ID ve Secret'ı da sil
+                {s.forget}
               </span>
               <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">
-                Kapalıysa yeniden bağlanırken bilgileri tekrar girmen gerekmez.
+                {s.forgetHint}
               </span>
             </span>
           </label>
         </DialogBody>
         <DialogFooter className="justify-end">
           <Button onClick={onClose} disabled={busy}>
-            Vazgeç
+            {t.common.cancel}
           </Button>
           <Button className="border-destructive/40 text-destructive hover:border-destructive/60" disabled={busy} onClick={() => void disconnect()}>
             {busy ? <VantaLoader tone="mono" /> : <LogOut />}
-            Bağlantıyı kaldır
+            {s.disconnect}
           </Button>
         </DialogFooter>
       </DialogContent>

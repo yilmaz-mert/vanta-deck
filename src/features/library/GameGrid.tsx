@@ -1,5 +1,6 @@
 import { Play, Star } from "lucide-react";
 import { formatPlaytime, launchGame, mutateGame, useLibrary } from "@/app/library";
+import { getT, useT } from "@/i18n";
 import { type CardDensity, useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
@@ -22,6 +23,7 @@ const DENSITY_METRICS: Record<CardDensity, { gap: number; bodyHeight: number; mi
 
 /** Virtualized 2:3 cover grid. */
 export function GameGrid({ games }: { games: readonly Game[] }) {
+  const t = useT();
   const density = useUiStore((s) => s.prefs.cardDensity);
   const { gap, bodyHeight, minWidth } = DENSITY_METRICS[density];
   const grid = useVirtualGrid({ count: games.length, minColumnWidth: minWidth, gap, ratio: 1.5, bodyHeight });
@@ -30,7 +32,7 @@ export function GameGrid({ games }: { games: readonly Game[] }) {
   for (let r = grid.firstRow; r <= grid.lastRow; r++) rows.push(r);
 
   return (
-    <div ref={grid.ref} role="list" aria-label="Oyunlar" className="relative" style={{ height: grid.totalHeight }}>
+    <div ref={grid.ref} role="list" aria-label={t.library.games} className="relative" style={{ height: grid.totalHeight }}>
       {rows.map((row) => (
         <div
           key={row}
@@ -55,10 +57,11 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
   const openGame = useUiStore((s) => s.openGame);
   // Per-card boolean: a status change re-renders only the card it concerns.
   const running = useLibrary((s) => game.id in s.running);
+  const l = useT().library;
   const playtime = formatPlaytime(game.totalPlaytimeSecs);
 
   const toggleFavorite = () =>
-    void mutateGame("Favori güncellenemedi", () => ipc.library.setFavorite(game.id, !game.isFavorite));
+    void mutateGame(getT().library.notices.favoriteFailed, () => ipc.library.setFavorite(game.id, !game.isFavorite));
 
   return (
     <article role="listitem" className="group min-w-0">
@@ -66,7 +69,7 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
         <button
           type="button"
           onClick={() => openGame(game.id)}
-          aria-label={`${game.title} ayrıntıları`}
+          aria-label={l.details(game.title)}
           className={cn(
             "block w-full overflow-hidden rounded-[12px] border border-hairline outline-none",
             "group-hover:border-hairline-strong",
@@ -87,7 +90,7 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
           type="button"
           onClick={toggleFavorite}
           aria-pressed={game.isFavorite}
-          aria-label={game.isFavorite ? `${game.title} favorilerden çıkar` : `${game.title} favorilere ekle`}
+          aria-label={game.isFavorite ? l.favoriteRemoveTitle(game.title) : l.favoriteAddTitle(game.title)}
           className={cn(
             "absolute top-2 right-2 grid size-7 place-items-center rounded-lg border outline-none transition-opacity duration-150",
             "focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
@@ -103,7 +106,7 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
           <button
             type="button"
             onClick={() => void launchGame(game)}
-            aria-label={`${game.title} oyna`}
+            aria-label={l.playTitle(game.title)}
             className={cn(
               "absolute bottom-2.5 left-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-strong px-3 text-[12px] font-medium text-primary-foreground outline-none",
               "opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
@@ -111,7 +114,7 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
             )}
           >
             <Play className="size-3.5" fill="currentColor" aria-hidden />
-            Oyna
+            {l.play}
           </button>
         )}
       </div>
@@ -121,7 +124,7 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
           {game.title}
         </h3>
         <p className={cn("truncate text-faint", compact ? "text-[11px]" : "mt-0.5 text-[12px]")}>
-          {playtime ? <span className="numeric">{playtime}</span> : "Hiç oynanmadı"}
+          {playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}
         </p>
       </div>
     </article>

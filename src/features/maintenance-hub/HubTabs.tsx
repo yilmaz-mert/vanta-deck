@@ -6,12 +6,13 @@ import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 import { cleanableBytes } from "./care";
 import { remeasureStorage } from "./folder-store";
 import { HUB_TABS, type HubTab, useHub } from "./hub-store";
 import { scanSystem, useSystem } from "./system-store";
 
-const ORDER = Object.keys(HUB_TABS) as HubTab[];
+const ORDER = HUB_TABS;
 
 /**
  * Underline tabs under the page title (Linear / Vercel style): the three
@@ -19,6 +20,7 @@ const ORDER = Object.keys(HUB_TABS) as HubTab[];
  * actions on the right end of the same strip.
  */
 export function HubTabs() {
+  const m = useT().maintenance;
   const tab = useHub((s) => s.tab);
   const setTab = useHub((s) => s.setTab);
   const refs = useRef<Record<HubTab, HTMLButtonElement | null>>({ storage: null, care: null, automation: null });
@@ -36,7 +38,7 @@ export function HubTabs() {
 
   return (
     <div className="mt-6 flex flex-wrap items-end justify-between gap-x-4 border-b border-hairline">
-      <div role="tablist" aria-label="Bakım & Otomasyon bölümleri" className="-mb-px flex items-end gap-1">
+      <div role="tablist" aria-label={m.tabsLabel} className="-mb-px flex items-end gap-1">
         {ORDER.map((id) => {
           const active = tab === id;
           return (
@@ -58,7 +60,7 @@ export function HubTabs() {
                 active ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
-              {HUB_TABS[id]}
+              {m.tabs[id]}
               <TabBadge id={id} />
             </button>
           );
@@ -74,6 +76,7 @@ export function HubTabs() {
 const BADGE = "numeric inline-flex h-5 items-center rounded-md px-1.5 text-[11px] font-medium";
 
 function TabBadge({ id }: { id: HubTab }) {
+  const m = useT().maintenance;
   const caches = useSystem((s) => s.care?.caches);
   const rules = useAutomation((s) => s.rules);
   if (id === "care") {
@@ -82,12 +85,14 @@ function TabBadge({ id }: { id: HubTab }) {
   }
   if (id === "automation") {
     const active = rules?.filter((r) => r.enabled).length ?? 0;
-    return active > 0 ? <span className={cn(BADGE, "border border-hairline bg-elevated text-foreground")}>{active} aktif</span> : null;
+    return active > 0 ? <span className={cn(BADGE, "border border-hairline bg-elevated text-foreground")}>{m.activeCount(active)}</span> : null;
   }
   return null;
 }
 
 function TabActions({ tab }: { tab: HubTab }) {
+  const t = useT();
+  const m = t.maintenance;
   const measuring = useSystem((s) => s.measuring);
   const scanning = useSystem((s) => s.scanning);
   const scannedAt = useSystem((s) => s.care?.scannedAt ?? null);
@@ -97,7 +102,7 @@ function TabActions({ tab }: { tab: HubTab }) {
     return (
       <Button size="sm" variant="ghost" disabled={measuring} onClick={remeasureStorage}>
         {measuring ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
-        {measuring ? "Ölçülüyor…" : "Yeniden ölç"}
+        {measuring ? m.measuring : m.remeasure}
       </Button>
     );
   }
@@ -106,12 +111,12 @@ function TabActions({ tab }: { tab: HubTab }) {
       <>
         {scannedAt !== null ? (
           <span className="mr-1 hidden text-[12px] text-muted-foreground @2xl:inline">
-            Son tarama: <span className="numeric text-foreground">{formatAgo(scannedAt)}</span>
+            {m.lastScan} <span className="numeric text-foreground">{formatAgo(scannedAt)}</span>
           </span>
         ) : null}
         <Button size="sm" variant="ghost" disabled={scanning} onClick={() => void scanSystem()}>
           {scanning ? <VantaLoader tone="mono" /> : <ScanSearch aria-hidden />}
-          {scanning ? "Taranıyor…" : "Yeniden tara"}
+          {scanning ? m.scanning : m.rescan}
         </Button>
       </>
     );
@@ -119,7 +124,7 @@ function TabActions({ tab }: { tab: HubTab }) {
   return (
     <Button size="sm" variant="secondary" onClick={() => setRuleDialog(true)}>
       <Plus aria-hidden />
-      Yeni kural
+      {t.automation.tab.newRule}
     </Button>
   );
 }

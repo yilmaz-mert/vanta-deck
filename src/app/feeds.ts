@@ -5,6 +5,7 @@
  */
 import { create } from "zustand";
 import { errorMessage, events, type Feed, ipc } from "@/lib/tauri";
+import { getT } from "@/i18n";
 import { notify } from "./notices";
 
 interface FeedsState {
@@ -56,15 +57,16 @@ export async function refreshFeeds(): Promise<void> {
   useFeeds.setState({ refreshing: true });
   try {
     const r = await ipc.feeds.refresh();
+    const t = getT().feeds.notices;
     if (r.feeds === 0) {
-      notify({ tone: "info", title: "Henüz haber kaynağı yok", message: "Ayarlar > Repack Oyunlar'dan bir adres ekle." });
+      notify({ tone: "info", title: t.noSources, message: t.noSourcesHint });
     } else if (r.failed > 0) {
-      notify({ tone: "error", title: `${r.failed} kaynak yenilenemedi`, message: "Ayrıntı Ayarlar > Repack Oyunlar'da." });
+      notify({ tone: "error", title: t.someFailed(r.failed), message: t.someFailedHint });
     } else {
-      notify({ tone: "success", title: "Haberler yenilendi", message: r.newItems > 0 ? `${r.newItems} yeni haber.` : "Yeni haber yok." });
+      notify({ tone: "success", title: t.refreshed, message: r.newItems > 0 ? t.newItems(r.newItems) : t.noNewItems });
     }
   } catch (e) {
-    notify({ tone: "error", title: "Haberler yenilenemedi", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().feeds.notices.refreshFailed, message: errorMessage(e) });
   } finally {
     useFeeds.setState({ refreshing: false });
   }

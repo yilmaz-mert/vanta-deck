@@ -6,12 +6,14 @@
  * `initAppearance()` once per window, before the first render.
  */
 import { create } from "zustand";
+import { getT, isLocale, type Locale, resolveLocale, setLocale } from "@/i18n";
 import {
   type Appearance,
   type DarkPalette,
   errorMessage,
   events,
   ipc,
+  type Language,
   type LightPalette,
   type ThemeMode,
   type UiFont,
@@ -19,7 +21,10 @@ import {
 } from "@/lib/tauri";
 import { notify } from "./notices";
 
-export const MODE_LABELS: Record<ThemeMode, string> = { system: "Sistem", dark: "Koyu", light: "Açık" };
+export const THEME_MODES: readonly ThemeMode[] = ["system", "dark", "light"];
+export const UI_SCALES: readonly UiScale[] = ["compact", "default", "comfortable"];
+export const LANGUAGES: readonly Language[] = ["system", "tr", "en"];
+/** Palette names are proper names: the same in every language. */
 export const DARK_PALETTES: Record<DarkPalette, string> = {
   vanta: "Vanta",
   "abyssal-aqua": "Abyssal Aqua",
@@ -39,17 +44,16 @@ export const LIGHT_PALETTES: Record<LightPalette, string> = {
   "catppuccin-latte": "Catppuccin Latte",
 };
 export const FONT_LABELS: Record<UiFont, string> = { geist: "Geist", inter: "Inter", system: "System UI" };
-export const SCALE_LABELS: Record<UiScale, string> = { compact: "Kompakt", default: "Varsayılan", comfortable: "Rahat" };
 
-/** Ready-made accent dots. These are user data (stored as hex), not tokens. */
-export const ACCENT_PRESETS: ReadonlyArray<{ name: string; hex: string }> = [
-  { name: "İndigo", hex: "#7c6cff" },
-  { name: "Mavi", hex: "#3b82f6" },
-  { name: "Turkuaz", hex: "#14b8a6" },
-  { name: "Yeşil", hex: "#22c55e" },
-  { name: "Kehribar", hex: "#f59e0b" },
-  { name: "Gül", hex: "#f43f5e" },
-];
+/** Ready-made accent dots. These are user data (stored as hex), not tokens; names in `settings.appearance.accents`. */
+export const ACCENT_PRESETS = [
+  { id: "indigo", hex: "#7c6cff" },
+  { id: "blue", hex: "#3b82f6" },
+  { id: "teal", hex: "#14b8a6" },
+  { id: "green", hex: "#22c55e" },
+  { id: "amber", hex: "#f59e0b" },
+  { id: "rose", hex: "#f43f5e" },
+] as const;
 
 export const DEFAULT_APPEARANCE: Appearance = {
   mode: "dark",
@@ -58,12 +62,15 @@ export const DEFAULT_APPEARANCE: Appearance = {
   accent: null,
   font: "geist",
   scale: "default",
+  language: "system",
 };
 
 export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
 
-function pick<K extends string>(labels: Record<K, string>, value: unknown, fallback: K): K {
-  return typeof value === "string" && Object.hasOwn(labels, value) ? (value as K) : fallback;
+function pick<K extends string>(allowed: Record<K, string> | readonly K[], value: unknown, fallback: K): K {
+  if (typeof value !== "string") return fallback;
+  const ok = Array.isArray(allowed) ? allowed.includes(value) : Object.hasOwn(allowed, value);
+  return ok ? (value as K) : fallback;
 }
 
 /** Narrows data from outside the type system, field by field. */
@@ -71,12 +78,13 @@ export function parseAppearance(value: unknown): Appearance {
   const v: Record<string, unknown> = typeof value === "object" && value !== null ? { ...value } : {};
   const d = DEFAULT_APPEARANCE;
   return {
-    mode: pick(MODE_LABELS, v.mode, d.mode),
+    mode: pick(THEME_MODES, v.mode, d.mode),
     darkPalette: pick(DARK_PALETTES, v.darkPalette, d.darkPalette),
     lightPalette: pick(LIGHT_PALETTES, v.lightPalette, d.lightPalette),
     accent: typeof v.accent === "string" && isHexColor(v.accent) ? v.accent : null,
     font: pick(FONT_LABELS, v.font, d.font),
-    scale: pick(SCALE_LABELS, v.scale, d.scale),
+    scale: pick(UI_SCALES, v.scale, d.scale),
+    language: pick(LANGUAGES, v.language, d.language),
   };
 }
 
@@ -92,7 +100,15 @@ function readableOn(hex: string): string {
 
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
+/** The language "System" stands for: Rust reads Windows' (`core::appearance`). */
+export const systemLocale: Locale = isLocale(window.__VANTA_SYSTEM_LOCALE__)
+  ? window.__VANTA_SYSTEM_LOCALE__
+  : navigator.language.toLowerCase().startsWith("tr")
+    ? "tr"
+    : "en";
+
 function apply(a: Appearance): void {
+  setLocale(resolveLocale(a.language, systemLocale));
   const root = document.documentElement;
   const dark = a.mode === "dark" || (a.mode === "system" && systemDark.matches);
   root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
@@ -117,6 +133,8 @@ declare global {
   interface Window {
     /** Set by the window's initialization script (`core::appearance`). */
     __VANTA_APPEARANCE__?: unknown;
+    /** Windows' display language if translated, else `en` (same script). */
+    __VANTA_SYSTEM_LOCALE__?: unknown;
   }
 }
 
@@ -158,6 +176,6 @@ export async function changeAppearance(patch: Partial<Appearance>): Promise<void
     await ipc.appearance.set(next);
   } catch (e) {
     set(previous);
-    notify({ tone: "error", title: "Görünüm kaydedilemedi", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().settings.appearance.saveFailed, message: errorMessage(e) });
   }
 }

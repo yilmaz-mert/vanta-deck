@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /** A YouTube video id and nothing else: it is put into a frame's address. */
@@ -19,6 +20,7 @@ export function Lightbox({
   title: string;
   onClose: () => void;
 }) {
+  const m = useT().library.media;
   const [index, setIndex] = useState(start);
   const [zoomed, setZoomed] = useState(false);
   const many = images.length > 1;
@@ -41,14 +43,14 @@ export function Lightbox({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="xl" title={title} description={many ? <span className="numeric">{`Görsel ${index + 1} / ${images.length}`}</span> : undefined}>
+      <DialogContent size="xl" title={title} description={many ? <span className="numeric">{m.counter(index + 1, images.length)}</span> : undefined}>
         <DialogBody className="flex flex-col gap-3">
           {/* Zoomed: the picture at its own size, scrolled. */}
           <div className={cn("h-[min(520px,calc(100vh-260px))] rounded-lg bg-canvas", zoomed ? "overflow-auto" : "overflow-hidden")}>
             <button
               type="button"
               onClick={() => setZoomed((z) => !z)}
-              aria-label={zoomed ? "Sığdır" : "Gerçek boyutta göster"}
+              aria-label={zoomed ? m.fit : m.actualSize}
               className={cn(
                 "block outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 zoomed ? "w-max cursor-zoom-out" : "size-full cursor-zoom-in",
@@ -65,16 +67,16 @@ export function Lightbox({
           </div>
           <div className="flex items-center justify-center gap-2">
             {many ? (
-              <Button size="icon" variant="ghost" aria-label="Önceki görsel" onClick={() => step(-1)}>
+              <Button size="icon" variant="ghost" aria-label={m.previous} onClick={() => step(-1)}>
                 <ChevronLeft />
               </Button>
             ) : null}
             <Button size="sm" variant="ghost" onClick={() => setZoomed((z) => !z)}>
               {zoomed ? <Minimize2 /> : <Maximize2 />}
-              {zoomed ? "Sığdır" : "Gerçek boyut"}
+              {zoomed ? m.fit : m.actual}
             </Button>
             {many ? (
-              <Button size="icon" variant="ghost" aria-label="Sonraki görsel" onClick={() => step(1)}>
+              <Button size="icon" variant="ghost" aria-label={m.next} onClick={() => step(1)}>
                 <ChevronRight />
               </Button>
             ) : null}
@@ -94,6 +96,7 @@ export function VideoModal({
   title: string;
   onClose: () => void;
 }) {
+  const m = useT().library.media;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="xl" title={title}>
@@ -109,7 +112,7 @@ export function VideoModal({
               className="aspect-video w-full rounded-lg border-0 bg-canvas"
             />
           ) : (
-            <p className="text-[13px] text-muted-foreground">Bu video burada oynatılamıyor.</p>
+            <p className="text-[13px] text-muted-foreground">{m.videoUnavailable}</p>
           )}
         </DialogBody>
       </DialogContent>

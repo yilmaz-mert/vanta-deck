@@ -19,6 +19,7 @@ import {
   type SyncProgress,
   type UnmatchedBackup,
 } from "@/lib/tauri";
+import { dateFormat, getT, relativeFormat } from "@/i18n";
 import { notify } from "./notices";
 
 type LoadState = "loading" | "ready" | "offline";
@@ -107,9 +108,10 @@ function onSync(progress: SyncProgress, withNotices: boolean) {
   }, LINGER_MS);
   // Automatic backups (game exit) speak for themselves; manual ones via their action.
   if (!withNotices || ownJobs.has(progress.gameId)) return;
-  if (progress.phase === "done") notify({ tone: "success", title: `${progress.title} kayıtları yedeklendi` });
+  const t = getT().cloud.notices;
+  if (progress.phase === "done") notify({ tone: "success", title: t.savesBackedUp(progress.title) });
   if (progress.phase === "failed") {
-    notify({ tone: "error", title: `${progress.title} yedeklenemedi`, message: progress.message ?? undefined });
+    notify({ tone: "error", title: t.backupFailed(progress.title), message: progress.message ?? undefined });
   }
 }
 
@@ -150,36 +152,38 @@ async function ownJob<T>(gameId: string, action: () => Promise<T>): Promise<T> {
 export async function backupGame(game: { gameId: string; title: string }, force = false): Promise<void> {
   try {
     const result = await ownJob(game.gameId, () => ipc.cloud.backupGame(game.gameId, force));
+    const t = getT().cloud.notices;
     if (result.uploaded) {
       notify({
         tone: "success",
-        title: `${game.title} yedeklendi`,
-        message: result.pruned > 0 ? `${result.pruned} eski sürüm silindi.` : undefined,
+        title: t.backedUp(game.title),
+        message: result.pruned > 0 ? t.pruned(result.pruned) : undefined,
       });
     } else {
-      notify({ tone: "info", title: `${game.title} zaten güncel`, message: "Kayıtlar son yedekten beri değişmedi; yükleme yapılmadı." });
+      notify({ tone: "info", title: t.upToDate(game.title), message: t.upToDateHint });
     }
   } catch (e) {
-    notify({ tone: "error", title: `${game.title} yedeklenemedi`, message: errorMessage(e) });
+    notify({ tone: "error", title: getT().cloud.notices.backupFailed(game.title), message: errorMessage(e) });
   }
 }
 
 export async function backupAll(): Promise<void> {
   try {
     const r = await ipc.cloud.backupAll();
+    const t = getT().cloud.notices;
     const parts = [
-      r.uploaded ? `${r.uploaded} yüklendi` : null,
-      r.unchanged ? `${r.unchanged} güncel` : null,
-      r.skipped ? `${r.skipped} atlandı` : null,
-      r.failed ? `${r.failed} başarısız` : null,
+      r.uploaded ? t.uploaded(r.uploaded) : null,
+      r.unchanged ? t.unchanged(r.unchanged) : null,
+      r.skipped ? t.skipped(r.skipped) : null,
+      r.failed ? t.failed(r.failed) : null,
     ].filter((p): p is string => p !== null);
     notify({
       tone: r.failed > 0 ? "error" : "success",
-      title: r.failed > 0 ? "Bazı oyunlar yedeklenemedi" : "Tüm oyunlar yedeklendi",
-      message: parts.length > 0 ? parts.join(", ") : "Yedeklenecek kayıt bulunamadı.",
+      title: r.failed > 0 ? t.someFailed : t.allDone,
+      message: parts.length > 0 ? parts.join(", ") : t.nothing,
     });
   } catch (e) {
-    notify({ tone: "error", title: "Toplu yedekleme başlatılamadı", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().cloud.notices.bulkFailed, message: errorMessage(e) });
   }
 }
 
@@ -187,13 +191,14 @@ export async function scanDisk(): Promise<void> {
   try {
     const archives = await ipc.cloud.scanDisk();
     useCloud.setState({ archives });
+    const t = getT().cloud.notices;
     notify({
       tone: "success",
-      title: "Disk tarandı",
-      message: archives.length > 0 ? `${archives.length} yüklü olmayan oyunun kaydı bulundu.` : "Başka kayıt bulunamadı.",
+      title: t.diskScanned,
+      message: archives.length > 0 ? t.archivesFound(archives.length) : t.noArchives,
     });
   } catch (e) {
-    notify({ tone: "error", title: "Disk taranamadı", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().cloud.notices.diskScanFailed, message: errorMessage(e) });
   }
 }
 
@@ -201,35 +206,36 @@ export async function scanRemote(): Promise<void> {
   try {
     const r = await ipc.cloud.scanRemote();
     useCloud.setState({ unmatched: r.unmatched });
+    const t = getT().cloud.notices;
     notify({
       tone: "success",
-      title: "Drive tarandı",
+      title: t.driveScanned,
       message:
         r.snapshots === 0
-          ? "Bu OAuth istemcisiyle oluşturulmuş yedek bulunamadı."
-          : `${r.folders} oyun klasöründe ${r.snapshots} yedek bulundu${r.unmatched.length ? `; ${r.unmatched.length} tanesi kütüphanedeki bir oyunla eşleşmedi` : ""}.`,
+          ? t.noSnapshots
+          : `${t.snapshotsFound(r.folders, r.snapshots)}${r.unmatched.length ? t.unmatched(r.unmatched.length) : ""}.`,
     });
   } catch (e) {
-    notify({ tone: "error", title: "Drive taranamadı", message: errorMessage(e) });
+    notify({ tone: "error", title: getT().cloud.notices.driveScanFailed, message: errorMessage(e) });
   }
 }
 
 export async function restoreSnapshot(game: { gameId: string; title: string }, snapshotId: string): Promise<boolean> {
   try {
     const r = await ownJob(game.gameId, () => ipc.cloud.restore(game.gameId, snapshotId));
+    const t = getT().cloud.notices;
     notify({
       tone: "success",
-      title: `${game.title} geri yüklendi`,
-      message: r.safetyBackup
-        ? `${r.filesRestored} dosya yazıldı. Üzerine yazılan dosyaların yedeği: ${r.safetyBackup}`
-        : `${r.filesRestored} dosya yazıldı.`,
+      title: t.restored(game.title),
+      message: t.filesWritten(r.filesRestored) + (r.safetyBackup ? t.safetyBackup(r.safetyBackup) : ""),
     });
     return true;
   } catch (e) {
+    const t = getT().cloud.notices;
     notify({
       tone: "error",
-      title: `${game.title} geri yüklenemedi`,
-      message: isKind(e, "integrity") ? `${errorMessage(e)} Yerel kayıtlar değiştirilmedi.` : errorMessage(e),
+      title: t.restoreFailed(game.title),
+      message: isKind(e, "integrity") ? `${errorMessage(e)}${t.localUnchanged}` : errorMessage(e),
     });
     return false;
   }
@@ -249,47 +255,36 @@ export async function mutateCloudGame(failureTitle: string, action: () => Promis
 
 // ── Copy ──────────────────────────────────────────────────────────────────
 
-export const STATE_COPY: Record<SaveState, { label: string; tone: "ok" | "warn" | "idle" }> = {
-  upToDate: { label: "Güncel", tone: "ok" },
-  changed: { label: "Değişiklik var", tone: "warn" },
-  neverBackedUp: { label: "Hiç yedeklenmedi", tone: "warn" },
-  noFiles: { label: "Kayıt dosyası yok", tone: "idle" },
-  noPaths: { label: "Kayıt konumu yok", tone: "idle" },
-};
-
-export const PHASE_COPY: Record<SyncPhase, string> = {
-  queued: "Sırada",
-  scanning: "Kayıtlar taranıyor",
-  packing: "Sıkıştırılıyor",
-  uploading: "Yükleniyor",
-  unchanged: "Değişiklik yok",
-  done: "Yedeklendi",
-  failed: "Başarısız",
-  downloading: "İndiriliyor",
-  restoring: "Geri yükleniyor",
-  restored: "Geri yüklendi",
+/** The dot beside a save state; its words are `t.cloud.states`. */
+export const STATE_TONE: Record<SaveState, "ok" | "warn" | "idle"> = {
+  upToDate: "ok",
+  changed: "warn",
+  neverBackedUp: "warn",
+  noFiles: "idle",
+  noPaths: "idle",
 };
 
 export function isActivePhase(phase: SyncPhase): boolean {
   return !TERMINAL.has(phase);
 }
 
-const relative = new Intl.RelativeTimeFormat("tr", { numeric: "auto" });
-const dateTime = new Intl.DateTimeFormat("tr", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const DATE_TIME: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
 
-/** `"az önce"`, `"12 dakika önce"`, `"3 saat önce"`, then a short date-time. */
+/** `"az önce"`, `"12 dakika önce"`, `"3 saat önce"`, then a short date-time (in the interface language). */
 export function formatAgo(unixSecs: number | null): string {
-  if (unixSecs === null) return "Hiç";
+  const t = getT().cloud.time;
+  if (unixSecs === null) return t.never;
   const diff = Math.floor(Date.now() / 1000) - unixSecs;
-  if (diff < 60) return "az önce";
+  if (diff < 60) return t.justNow;
+  const relative = relativeFormat();
   // Intl puts no-break / narrow spaces in its output; one plain space reads (and truncates) cleanly.
   const clean = (text: string) => text.replace(/\s+/g, " ").trim();
   if (diff < 3600) return clean(relative.format(-Math.floor(diff / 60), "minute"));
   if (diff < 86_400) return clean(relative.format(-Math.floor(diff / 3600), "hour"));
-  return clean(dateTime.format(new Date(unixSecs * 1000)));
+  return clean(dateFormat(DATE_TIME).format(new Date(unixSecs * 1000)));
 }
 
 export function formatDateTime(unixSecs: number): string {
-  return dateTime.format(new Date(unixSecs * 1000));
+  return dateFormat(DATE_TIME).format(new Date(unixSecs * 1000));
 }
 

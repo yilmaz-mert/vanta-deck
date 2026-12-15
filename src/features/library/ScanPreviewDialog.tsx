@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { errorMessage, ipc, type ScanCandidate, type ScanReport } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useLibraryView } from "./library-view";
@@ -39,6 +41,8 @@ function relativeTo(root: string, path: string): string {
 
 /** Preview of a folder scan: nothing is added until the user confirms. */
 export function ScanPreviewDialog({ path }: { path: string }) {
+  const t = useT();
+  const s = t.library.scan;
   const closeScan = useLibrary((s) => s.closeScan);
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
   const [state, setState] = useState<ScanState>({ phase: "scanning" });
@@ -82,7 +86,8 @@ export function ScanPreviewDialog({ path }: { path: string }) {
 
   const confirm = async () => {
     setImporting(true);
-    const report = await attempt("Oyunlar eklenemedi", () =>
+    const n = getT().library.scan;
+    const report = await attempt(n.importFailed, () =>
       ipc.library.import(
         selected.map((r) => ({ title: r.title.trim(), exePath: r.exePath, installDir: r.candidate.installDir })),
       ),
@@ -91,8 +96,8 @@ export function ScanPreviewDialog({ path }: { path: string }) {
     if (!report) return;
     notify({
       tone: "success",
-      title: `${report.added} oyun kütüphaneye eklendi`,
-      message: report.skipped > 0 ? `${report.skipped} oyun zaten ekli olduğu ya da dosyası bulunamadığı için atlandı.` : undefined,
+      title: n.added(report.added),
+      message: report.skipped > 0 ? n.skipped(report.skipped) : undefined,
     });
     closeScan();
   };
@@ -101,7 +106,7 @@ export function ScanPreviewDialog({ path }: { path: string }) {
     <Dialog open onOpenChange={(open) => !open && !importing && closeScan()}>
       <DialogContent
         size="lg"
-        title="Tarama sonuçları"
+        title={s.title}
         description={
           <span className="flex min-w-0 items-center gap-1.5">
             <FolderOpen className="size-3.5 shrink-0" aria-hidden />
@@ -115,11 +120,11 @@ export function ScanPreviewDialog({ path }: { path: string }) {
           {state.phase === "scanning" ? (
             <div role="status" className="flex flex-col items-center gap-3 px-6 py-16 text-[13px] text-muted-foreground">
               <VantaLoader size={20} />
-              Klasör taranıyor…
+              {s.scanning}
             </div>
           ) : state.phase === "error" ? (
             <p role="alert" className="mx-6 mb-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-[13px] text-foreground">
-              Tarama tamamlanamadı: {state.message}
+              {s.failed(state.message)}
             </p>
           ) : rows.length === 0 ? (
             <EmptyScan stats={state.stats} onAddSingle={addSingleGame} />
@@ -135,19 +140,22 @@ export function ScanPreviewDialog({ path }: { path: string }) {
                   className="size-4 accent-brand-strong"
                 />
                 <label htmlFor="scan-select-all" className="flex-1">
-                  <span className="numeric text-foreground">{rows.length}</span> oyun bulundu,{" "}
-                  <span className="numeric text-foreground">{selected.length}</span> seçili
+                  <Rich
+                    text={s.found(rows.length)}
+                    values={{
+                      found: <span className="numeric text-foreground">{rows.length}</span>,
+                      selected: <span className="numeric text-foreground">{selected.length}</span>,
+                    }}
+                  />
                   {alreadyAdded > 0 ? (
-                    <>
-                      , <span className="numeric text-foreground">{alreadyAdded}</span> zaten ekli
-                    </>
+                    <Rich text={s.alreadyCount} values={{ count: <span className="numeric text-foreground">{alreadyAdded}</span> }} />
                   ) : null}
                 </label>
-                <span className="w-[42%] shrink-0 text-faint">Başlatılacak dosya</span>
+                <span className="w-[42%] shrink-0 text-faint">{s.exeColumn}</span>
               </div>
               {state.stats.limitReached ? (
                 <p className="border-b border-hairline bg-elevated px-6 py-2 text-[12px] text-muted-foreground">
-                  Klasör çok büyük olduğu için bir kısmı taranmadı. Eksik oyunlar için daha alt bir klasör seç.
+                  {s.limit}
                 </p>
               ) : null}
               <ul>
@@ -164,13 +172,13 @@ export function ScanPreviewDialog({ path }: { path: string }) {
           )}
         </DialogBody>
         <DialogFooter>
-          <p className="mr-auto text-[12px] text-faint">Oyun dosyalarına dokunulmaz; yalnızca kayıt eklenir.</p>
+          <p className="mr-auto text-[12px] text-faint">{s.untouched}</p>
           <Button onClick={closeScan} disabled={importing}>
-            Vazgeç
+            {t.common.cancel}
           </Button>
           <Button variant="primary" disabled={selected.length === 0 || importing} onClick={() => void confirm()}>
             {importing ? <VantaLoader tone="mono" /> : null}
-            {selected.length > 0 ? `${selected.length} oyunu ekle` : "Oyun seç"}
+            {selected.length > 0 ? s.addN(selected.length) : s.pickGames}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -180,31 +188,29 @@ export function ScanPreviewDialog({ path }: { path: string }) {
 
 /** Why nothing was found, and the two ways forward. */
 function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () => void }) {
-  const reason =
-    stats.exesIgnored > 0
-      ? `${stats.exesIgnored} çalıştırılabilir dosya bulundu ama hepsi kurulum, güncelleyici, çökme raporu ya da sunucu aracı olduğu için elendi.`
-      : "İncelenen klasörlerde başlatılabilir bir oyun dosyası (.exe) yok.";
+  const s = useT().library.scan;
+  const reason = stats.exesIgnored > 0 ? s.ignored(stats.exesIgnored) : s.noExe;
 
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
       <SearchX className="size-5 text-faint" aria-hidden />
-      <p className="text-[14px] font-medium text-foreground">Bu klasörde oyun bulunamadı</p>
+      <p className="text-[14px] font-medium text-foreground">{s.noneFound}</p>
       <p className="max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">
-        <span className="numeric text-foreground">{stats.foldersChecked}</span> klasör incelendi. {reason}
-        {stats.limitReached ? " Klasör çok büyük olduğu için bir kısmı taranmadı; daha alt bir klasör seç." : null}
+        <Rich text={s.checked(stats.foldersChecked)} values={{ count: <span className="numeric text-foreground">{stats.foldersChecked}</span> }} />{" "}
+        {reason}
+        {stats.limitReached ? s.limitShort : null}
       </p>
       <p className="max-w-[56ch] text-[12px] leading-relaxed text-faint">
-        Oyunların kurulu olduğu klasörü (ör. <span className="numeric">D:\Games</span> ya da Steam kütüphanen) seç veya
-        oyunun .exe dosyasını doğrudan ekle.
+        <Rich text={s.advice} values={{ example: <span className="numeric">D:\Games</span> }} />
       </p>
       <div className="mt-3 flex gap-2">
         <Button onClick={() => void pickAndScan()}>
           <FolderSearch aria-hidden />
-          Başka klasör seç
+          {s.otherFolder}
         </Button>
         <Button variant="primary" onClick={onAddSingle}>
           <FilePlus2 aria-hidden />
-          Tek oyun (.exe) ekle
+          {s.addSingle}
         </Button>
       </div>
     </div>
@@ -212,6 +218,7 @@ function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () =
 }
 
 function ScanRow({ row, folder, onChange }: { row: Row; folder: string; onChange: (patch: Partial<Row>) => void }) {
+  const s = useT().library.scan;
   const { candidate } = row;
   const disabled = candidate.alreadyAdded;
   const chosen = candidate.exeOptions.find((o) => o.path === row.exePath) ?? candidate.exeOptions[0];
@@ -228,12 +235,12 @@ function ScanRow({ row, folder, onChange }: { row: Row; folder: string; onChange
         checked={row.include && !disabled}
         disabled={disabled}
         onChange={(e) => onChange({ include: e.target.checked })}
-        aria-label={`${row.title} ekle`}
+        aria-label={s.include(row.title)}
         className="mt-2 size-4 shrink-0 accent-brand-strong"
       />
       <div className="min-w-0 flex-1">
         <Input
-          aria-label="Oyun adı"
+          aria-label={s.name}
           value={row.title}
           disabled={disabled}
           onChange={(e) => onChange({ title: e.target.value })}
@@ -241,28 +248,28 @@ function ScanRow({ row, folder, onChange }: { row: Row; folder: string; onChange
         />
         <p className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-faint" title={candidate.installDir}>
           <FolderOpen className="size-3 shrink-0" aria-hidden />
-          <span className="sr-only">Oyun klasörü:</span>
+          <span className="sr-only">{s.folder}</span>
           <span className="numeric truncate">{folder}</span>
         </p>
       </div>
       <div className="w-[42%] shrink-0">
         {disabled ? (
           <span className="inline-flex h-8 items-center rounded-md border border-hairline px-2.5 text-[12px] text-muted-foreground">
-            Zaten ekli
+            {s.already}
           </span>
         ) : candidate.exeOptions.length > 1 ? (
           <Select
-            aria-label={`${row.title} için başlatılacak dosya`}
+            aria-label={s.exeFor(row.title)}
             value={row.exePath}
             onValueChange={(v) => onChange({ exePath: v })}
             className="numeric h-8 text-[12px]"
             options={candidate.exeOptions.map((option, i) => ({
               value: option.path,
-              label: `${option.relative} · ${formatBytes(option.sizeBytes)}${i === 0 ? " · önerilen" : ""}`,
+              label: `${option.relative} · ${formatBytes(option.sizeBytes)}${i === 0 ? s.recommended : ""}`,
             }))}
           />
         ) : (
-          <span className="flex h-8 items-center text-[12px] text-muted-foreground">Tek seçenek</span>
+          <span className="flex h-8 items-center text-[12px] text-muted-foreground">{s.single}</span>
         )}
         {chosen ? (
           <p className="numeric mt-1 truncate text-[11px] text-faint" title={chosen.path}>

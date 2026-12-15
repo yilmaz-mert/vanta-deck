@@ -1,6 +1,6 @@
 import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, Maximize2, Pause, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, PHASE_COPY, useCloud } from "@/app/cloud";
+import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
 import { useNotices } from "@/app/notices";
@@ -16,6 +16,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { errorMessage, ipc } from "@/lib/tauri";
 import { type TorrentStatus, useTorrentStatus } from "./useTorrentStatus";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 function openMain() {
   ipc.showMainWindow().catch((err: unknown) => console.error("show main failed", err));
@@ -31,6 +32,7 @@ function quit() {
 
 /** 360×470 Windows 11–style flyout. Fixed layout: never scrolls. Hides on blur (Rust) or Esc. */
 export function TrayWidget() {
+  const w = useT().tray;
   const snapshot = useCoreStatus((s) => s.snapshot);
   const running = snapshot.state === "ready";
   const downloads = useTorrentStatus();
@@ -67,10 +69,10 @@ export function TrayWidget() {
           <p className="text-[13px] font-semibold leading-tight text-foreground">Vanta Deck</p>
           <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted-foreground">
             <StatusDot tone={running ? "ok" : "idle"} />
-            {running ? "Arka planda çalışıyor" : snapshot.state === "loading" ? "Bağlanıyor…" : "Önizleme"}
+            {running ? w.runningInBackground : snapshot.state === "loading" ? w.connecting : w.preview}
           </p>
         </div>
-        <Button variant="ghost" size="icon" className="ml-auto" aria-label="Ana pencereyi aç" title="Ana pencereyi aç" onClick={openMain}>
+        <Button variant="ghost" size="icon" className="ml-auto" aria-label={w.openMain} title={w.openMain} onClick={openMain}>
           <Maximize2 />
         </Button>
       </header>
@@ -84,11 +86,11 @@ export function TrayWidget() {
       <footer className="relative grid shrink-0 grid-cols-[1fr_auto] gap-2 border-t border-hairline p-3">
         <Button variant="primary" onClick={openMain}>
           <AppWindow />
-          Ana pencereyi aç
+          {w.openMain}
         </Button>
         <Button variant="ghost" onClick={quit}>
           <Power />
-          Çıkış
+          {w.quit}
         </Button>
       </footer>
       <WidgetNotices />
@@ -98,6 +100,8 @@ export function TrayWidget() {
 
 /** Live Cloud Save line: the job in flight, else the last sync. */
 function CloudCard() {
+  const t = useT();
+  const w = t.tray;
   const status = useCloud((s) => s.status);
   const jobs = useCloud((s) => s.jobs);
   const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
@@ -113,18 +117,14 @@ function CloudCard() {
   if (active) {
     line = (
       <>
-        {PHASE_COPY[active.phase]}: {active.title}
-        {active.progress !== null ? <span className="numeric">, {Math.round(active.progress * 100)}%</span> : null}
+        {t.cloud.phases[active.phase]}: {active.title}
+        {active.progress !== null ? <span className="numeric">, {t.common.percent(Math.round(active.progress * 100))}</span> : null}
       </>
     );
   } else if (connected) {
-    line = status?.lastSyncAt ? (
-      `Son yedek ${formatAgo(status.lastSyncAt)}`
-    ) : (
-      "Google Drive bağlı, henüz yedek yok"
-    );
+    line = status?.lastSyncAt ? w.lastBackup(formatAgo(status.lastSyncAt)) : w.noBackupYet;
   } else {
-    line = status === null ? "…" : "Google Drive bağlı değil";
+    line = status === null ? "…" : w.disconnected;
   }
 
   return (
@@ -133,24 +133,24 @@ function CloudCard() {
         <CloudUpload />
       </IconTile>
       <div className="min-w-0 flex-1" aria-live="polite">
-        <p className="text-[13px] font-medium text-foreground">Cloud Save</p>
+        <p className="text-[13px] font-medium text-foreground">{t.cloud.title}</p>
         <p className={cn("mt-0.5 truncate text-[12px]", active ? "text-brand" : "text-muted-foreground")}>{line}</p>
       </div>
       {connected ? (
         <Button
           size="sm"
           className="h-7 gap-1.5 px-2.5 text-[12px]"
-          title="Tüm oyunların kayıtlarını yedekle"
-          aria-label="Tümünü yedekle"
+          title={w.backupAllTitle}
+          aria-label={w.backupAll}
           onClick={() => void runBackupAll()}
           disabled={uploading || active !== undefined}
         >
           {uploading ? <VantaLoader tone="mono" /> : null}
-          Yedekle
+          {w.backup}
         </Button>
       ) : (
         <Button size="sm" className="h-7 px-2.5 text-[12px]" onClick={openMain}>
-          Bağla
+          {w.connect}
         </Button>
       )}
     </WidgetCard>
@@ -160,6 +160,7 @@ function CloudCard() {
 /** Only while something is downloading or paused: count, the lead download, total speed, one-tap pause/resume. */
 function DownloadsCard({ status }: { status: TorrentStatus }) {
   const { lead, active, paused, speed } = status;
+  const w = useT().tray;
   const [busy, setBusy] = useState(false);
   if (lead === null) return null;
   const ratio = lead.totalBytes > 0 ? Math.min(1, lead.progressBytes / lead.totalBytes) : 0;
@@ -183,12 +184,12 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
       </IconTile>
       <div className="min-w-0 flex-1" aria-live="polite">
         <p className="flex items-baseline gap-2 text-[13px] font-medium text-foreground">
-          İndirmeler
+          {w.downloads}
           <span className="numeric text-[12px] font-normal text-muted-foreground">
-            {active > 0 ? `${active} aktif` : `${paused} duraklatıldı`}
+            {active > 0 ? w.activeCount(active) : w.pausedCount(paused)}
           </span>
           {active > 0 ? (
-            <span className="numeric ml-auto inline-flex items-center gap-0.5 text-[12px] font-normal text-muted-foreground tabular-nums" title="Toplam indirme hızı">
+            <span className="numeric ml-auto inline-flex items-center gap-0.5 text-[12px] font-normal text-muted-foreground tabular-nums" title={w.totalSpeed}>
               <ArrowDown className="size-3" aria-hidden />
               {formatSpeed(speed)}
             </span>
@@ -199,7 +200,7 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
         </p>
         <div
           role="progressbar"
-          aria-label={`${lead.name} ilerlemesi`}
+          aria-label={w.progress(lead.name)}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.floor(ratio * 100)}
@@ -212,7 +213,7 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
           onClick={openDownloads}
           className="group mt-1.5 inline-flex items-center gap-1 rounded text-[12px] font-medium text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
-          İndirmeler'i aç
+          {w.openDownloads}
           <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
         </button>
       </div>
@@ -220,8 +221,8 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
         size="icon"
         variant="secondary"
         disabled={busy}
-        aria-label={pausing ? "Tüm indirmeleri duraklat" : "Tüm indirmeleri sürdür"}
-        title={pausing ? "Duraklat" : "Sürdür"}
+        aria-label={pausing ? w.pauseAll : w.resumeAll}
+        title={pausing ? w.pause : w.resume}
         onClick={() => void toggle()}
       >
         {pausing ? <Pause /> : <Play />}
@@ -232,6 +233,7 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
 
 /** Running games first (live timer), then the last played / newest: three rows (two beside the downloads card). */
 function QuickLaunch({ rowCount }: { rowCount: number }) {
+  const t = useT();
   const games = useLibrary((s) => s.games);
   const running = useLibrary((s) => s.running);
   const live = games.filter((g) => g.id in running);
@@ -244,10 +246,10 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
   return (
     <section aria-labelledby="quick-launch" className="card-edge flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-card-border bg-surface p-1">
       <h2 id="quick-launch" className="px-1.5 pt-0.5 pb-1 text-[12px] text-faint">
-        {live.length > 0 || played ? "Son oynanan" : "Son eklenen"}
+        {live.length > 0 || played ? t.tray.lastPlayed : t.tray.lastAdded}
       </h2>
       {rows.length === 0 ? (
-        <p className="px-1.5 pb-2 text-[13px] text-muted-foreground">Kütüphanede henüz oyun yok</p>
+        <p className="px-1.5 pb-2 text-[13px] text-muted-foreground">{t.tray.empty}</p>
       ) : (
         <ul>
           {rows.map((game) => {
@@ -272,7 +274,7 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
                 {startedAt !== undefined ? (
                   <PlayingBadge />
                 ) : (
-                  <Button size="icon" variant="primary" aria-label={`${game.title} oyna`} onClick={() => void launchGame(game)}>
+                  <Button size="icon" variant="primary" aria-label={t.library.playTitle(game.title)} onClick={() => void launchGame(game)}>
                     <Play className="fill-primary-foreground stroke-primary-foreground" />
                   </Button>
                 )}

@@ -2,6 +2,7 @@ import { type PointerEvent, useId, useState } from "react";
 import { formatSpeed } from "@/lib/format";
 import { chartPoints, HISTORY_SECONDS, monotoneAreaPath, monotonePath, niceMax, peaks, type SpeedSample } from "@/lib/speed-history";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 const WIDTH = 600;
 
@@ -30,6 +31,7 @@ export function SpeedSparkline({
   label: string;
   className?: string;
 }) {
+  const t = useT();
   const fillId = `sp${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [hover, setHover] = useState<number | null>(null);
 
@@ -139,7 +141,7 @@ export function SpeedSparkline({
             )}
             style={{ left: `${xPercent}%` }}
           >
-            <span className="block text-faint">{ago === 0 ? "şimdi" : `−${ago} sn`}</span>
+            <span className="block text-faint">{ago === 0 ? t.common.now : `−${t.common.seconds(ago)}`}</span>
             <span className="block text-foreground">↓ {formatSpeed(sample.down)}</span>
             <span className="block text-muted-foreground">↑ {formatSpeed(sample.up)}</span>
           </div>

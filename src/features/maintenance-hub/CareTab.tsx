@@ -11,9 +11,11 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { type CacheId, type CacheTarget, type CleanReport, errorMessage, ipc, type RuntimeState, type RuntimeStatus } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { formatCount, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import {
-  CATEGORY_LABELS,
   type CacheCategory,
+  categoryLabel,
   cleanableBytes,
   cleanableByCategory,
   defaultSelection,
@@ -29,15 +31,17 @@ import {
 import { useHub } from "./hub-store";
 import { loadMaintenanceStats, rescanCaches, type ScanStep, scanSystem, useSystem } from "./system-store";
 
-const STATE_COPY: Record<RuntimeState, { label: string; icon: typeof CheckCircle2; tone: string }> = {
-  installed: { label: "Kurulu", icon: CheckCircle2, tone: "text-brand-alt" },
-  partial: { label: "Güncellenmeli", icon: CircleAlert, tone: "text-warning" },
-  missing: { label: "Eksik", icon: CircleX, tone: "text-destructive" },
+const STATE_LOOK: Record<RuntimeState, { icon: typeof CheckCircle2; tone: string }> = {
+  installed: { icon: CheckCircle2, tone: "text-brand-alt" },
+  partial: { icon: CircleAlert, tone: "text-warning" },
+  missing: { icon: CircleX, tone: "text-destructive" },
 };
 
 const CATEGORY_SWATCH: Record<CacheCategory, string> = { shader: "bg-brand", temp: "bg-brand-alt", apps: "bg-warning", backups: "bg-faint/55" };
 
 export function CareTab() {
+  const t = useT();
+  const c = t.maintenance.care;
   const care = useSystem((s) => s.care);
   const scanning = useSystem((s) => s.scanning);
   const scanRequest = useHub((s) => s.scanRequest);
@@ -59,12 +63,12 @@ export function CareTab() {
       <EmptyState
         className="mt-6"
         icon={ScanSearch}
-        title="Tarama tamamlanamadı"
-        description="Oyunların istediği Visual C++, .NET ve DirectX bileşenleri denetlenir, güvenle silinebilecek önbellekler ölçülür. Hiçbir şey kendiliğinden değişmez."
+        title={c.scanFailedTitle}
+        description={c.scanFailedBody}
       >
         <Button className="mt-5" variant="primary" onClick={() => void scanSystem()}>
           <ScanSearch aria-hidden />
-          Yeniden dene
+          {t.common.retry}
         </Button>
       </EmptyState>
     );
@@ -78,7 +82,7 @@ export function CareTab() {
       {/* Only when something is missing: every runtime with its official download. */}
       {runtimesOpenByDefault(care.runtimes) ? (
         <Panel className="border-warning/35">
-          <PanelHeader icon={PackageCheck} title={`Çalışma zamanları · ${missing.length} eksik`} />
+          <PanelHeader icon={PackageCheck} title={c.runtimesMissing(missing.length)} />
           <ul className="grid grid-cols-1 gap-2 px-5 pt-2 pb-5 @2xl:grid-cols-2">
             {care.runtimes.map((r) => (
               <RuntimeRow key={r.id} runtime={r} />
@@ -100,13 +104,10 @@ export function CareTab() {
 
 // ── First scan: the three parts and where each is ─────────────────────────
 
-const STEP_COPY: Record<ScanStep, string> = {
-  runtimes: "Çalışma zamanları denetleniyor",
-  caches: "Önbellek boyutları ölçülüyor",
-  readiness: "Oyun ayarları okunuyor",
-};
+const SCAN_STEPS: readonly ScanStep[] = ["runtimes", "caches", "readiness"];
 
 function FirstScan() {
+  const c = useT().maintenance.care;
   const steps = useSystem((s) => s.scanSteps);
   return (
     <Panel className="mt-6" aria-live="polite">
@@ -114,16 +115,16 @@ function FirstScan() {
       <div className="flex items-start gap-4 px-6 py-6">
         <VantaLoader size={24} className="shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-medium text-foreground">Sistem taranıyor…</p>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">Hiçbir şey değiştirilmiyor; yalnızca okunur.</p>
+          <p className="text-[14px] font-medium text-foreground">{c.scanningTitle}</p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">{c.readOnlyNote}</p>
           <ul className="mt-4 flex flex-col gap-2 text-[13px]">
-            {(Object.keys(STEP_COPY) as ScanStep[]).map((step) => {
+            {SCAN_STEPS.map((step) => {
               const done = steps?.[step] === "done";
               return (
                 <li key={step} className="flex items-center gap-2.5">
                   {done ? <CheckCircle2 className="size-4 shrink-0 text-brand-alt" aria-hidden /> : <VantaLoader size={16} className="shrink-0" />}
-                  <span className={done ? "text-muted-foreground" : "text-foreground"}>{STEP_COPY[step]}</span>
-                  <span className="ml-auto text-[12px] text-faint">{done ? "Tamam" : "Sürüyor"}</span>
+                  <span className={done ? "text-muted-foreground" : "text-foreground"}>{c.steps[step]}</span>
+                  <span className="ml-auto text-[12px] text-faint">{done ? c.stepDone : c.stepRunning}</span>
                 </li>
               );
             })}
@@ -149,6 +150,7 @@ function HeroCard({ icon: Icon, label, children }: { icon: typeof PackageCheck; 
 }
 
 function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: CacheTarget[] }) {
+  const c = useT().maintenance.care;
   const stats = useSystem((s) => s.stats);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const { ready, total, missing } = runtimeReadiness(runtimes);
@@ -156,22 +158,22 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
   const categories = cleanableByCategory(caches);
 
   return (
-    <section aria-label="Sistem sağlığı" className="grid grid-cols-1 gap-3 @3xl:grid-cols-3">
-      <HeroCard icon={PackageCheck} label="Çalışma zamanları">
+    <section aria-label={c.health} className="grid grid-cols-1 gap-3 @3xl:grid-cols-3">
+      <HeroCard icon={PackageCheck} label={c.runtimes}>
         <p className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="numeric text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">
             {ready}/{total}
           </span>
-          <span className="text-[13px] text-muted-foreground">Hazır</span>
+          <span className="text-[13px] text-muted-foreground">{c.ready}</span>
           {missing > 0 ? (
             <span className="numeric inline-flex h-6 items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 text-[12px] font-medium text-warning">
               <TriangleAlert className="size-3.5" aria-hidden />
-              {missing} eksik
+              {c.missingCount(missing)}
             </span>
           ) : (
             <span className="numeric inline-flex h-6 items-center gap-1.5 rounded-md border border-brand-alt/30 bg-brand-alt/10 px-2 text-[12px] font-medium text-brand-alt">
               <CheckCircle2 className="size-3.5" aria-hidden />
-              {ready}/{total} Hazır
+              {ready}/{total} {c.ready}
             </span>
           )}
         </p>
@@ -184,7 +186,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
               className="mt-auto flex items-center gap-1.5 self-start rounded pt-4 text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronDown className={cn("size-3.5 transition-transform", versionsOpen && "rotate-180")} aria-hidden />
-              {versionsOpen ? "Sürümleri gizle" : "Sürümleri gör"}
+              {versionsOpen ? c.hideVersions : c.showVersions}
             </button>
             {versionsOpen ? (
               <ul className="mt-2 flex flex-col gap-1.5 border-t border-hairline pt-2.5 text-[12px]">
@@ -198,46 +200,49 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
             ) : null}
           </>
         ) : (
-          <p className="mt-auto pt-4 text-[12px] leading-relaxed text-muted-foreground">Eksik olanların resmî indirme sayfası aşağıda.</p>
+          <p className="mt-auto pt-4 text-[12px] leading-relaxed text-muted-foreground">{c.missingHint}</p>
         )}
       </HeroCard>
 
-      <HeroCard icon={Eraser} label="Temizlenebilir alan">
+      <HeroCard icon={Eraser} label={c.cleanable}>
         <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{formatBytes(cleanable)}</p>
         <div
           role="img"
-          aria-label={`Temizlenebilir alan dağılımı: ${categories.map((c) => `${CATEGORY_LABELS[c.category]} ${formatBytes(c.bytes)}`).join(", ") || "yok"}`}
+          aria-label={c.breakdown(categories.map((x) => `${categoryLabel(x.category)} ${formatBytes(x.bytes)}`).join(", ") || c.none)}
           className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-elevated ring-1 ring-hairline ring-inset"
         >
-          {categories.map((c) => (
-            <span key={c.category} className={cn("h-full border-r border-canvas/70 last:border-r-0", CATEGORY_SWATCH[c.category])} style={{ width: `${(c.bytes / cleanable) * 100}%` }} />
+          {categories.map((x) => (
+            <span key={x.category} className={cn("h-full border-r border-canvas/70 last:border-r-0", CATEGORY_SWATCH[x.category])} style={{ width: `${(x.bytes / cleanable) * 100}%` }} />
           ))}
         </div>
         {categories.length > 0 ? (
           <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
-            {categories.map((c) => (
-              <li key={c.category} className="flex items-center gap-1.5">
-                <span aria-hidden className={cn("size-2 rounded-[3px]", CATEGORY_SWATCH[c.category])} />
-                {CATEGORY_LABELS[c.category]}
-                <span className="numeric text-foreground">{formatBytes(c.bytes)}</span>
+            {categories.map((x) => (
+              <li key={x.category} className="flex items-center gap-1.5">
+                <span aria-hidden className={cn("size-2 rounded-[3px]", CATEGORY_SWATCH[x.category])} />
+                {categoryLabel(x.category)}
+                <span className="numeric text-foreground">{formatBytes(x.bytes)}</span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-[12px] text-muted-foreground">Şu an temizlenecek bir şey yok.</p>
+          <p className="mt-3 text-[12px] text-muted-foreground">{c.nothingToClean}</p>
         )}
       </HeroCard>
 
-      <HeroCard icon={Sparkles} label="Toplam kurtarılan">
+      <HeroCard icon={Sparkles} label={c.totalFreed}>
         <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{stats ? formatBytes(stats.totalFreedBytes) : "…"}</p>
         <p className="mt-auto pt-4 text-[12px] leading-relaxed text-muted-foreground">
           {stats && stats.cleanRuns > 0 ? (
-            <>
-              <span className="numeric text-foreground">{stats.cleanRuns}</span> temizlikte, son temizlik{" "}
-              <span className="numeric">{formatAgo(stats.lastCleanedAt)}</span>
-            </>
+            <Rich
+              text={c.freedRuns}
+              values={{
+                runs: <span className="numeric text-foreground">{stats.cleanRuns}</span>,
+                ago: <span className="numeric">{formatAgo(stats.lastCleanedAt)}</span>,
+              }}
+            />
           ) : (
-            "Vanta Deck ile temizlediğin alan burada birikir."
+            c.freedEmpty
           )}
         </p>
       </HeroCard>
@@ -248,26 +253,27 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
 // ── Runtimes ──────────────────────────────────────────────────────────────
 
 function RuntimeRow({ runtime }: { runtime: RuntimeStatus }) {
-  const state = STATE_COPY[runtime.state];
+  const m = useT().maintenance;
+  const state = STATE_LOOK[runtime.state];
   const Icon = state.icon;
   const openDownload = () =>
     ipc.maintenance
       .openRuntimeDownload(runtime.id)
-      .catch((e: unknown) => notify({ tone: "error", title: "İndirme sayfası açılamadı", message: errorMessage(e) }));
+      .catch((e: unknown) => notify({ tone: "error", title: m.notices.downloadPageFailed, message: errorMessage(e) }));
   return (
     <li className="flex items-start gap-3 rounded-xl border border-card-border px-4 py-3">
       <Icon className={cn("mt-0.5 size-4 shrink-0", state.tone)} aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
           <span className="font-medium text-foreground">{runtime.name}</span>
-          <span className={cn("text-[12px]", state.tone)}>{state.label}</span>
+          <span className={cn("text-[12px]", state.tone)}>{m.care.states[runtime.state]}</span>
         </p>
         <p className="numeric mt-0.5 text-[12px] break-words text-muted-foreground">{runtime.detail}</p>
       </div>
       {runtime.state !== "installed" ? (
-        <Button size="sm" variant="secondary" onClick={() => void openDownload()} title="Microsoft'un resmi indirme sayfasını açar">
+        <Button size="sm" variant="secondary" onClick={() => void openDownload()} title={m.care.downloadTitle}>
           <Download aria-hidden />
-          İndir
+          {m.care.download}
         </Button>
       ) : null}
     </li>
@@ -284,18 +290,19 @@ const TONE_DOT: Record<ReadinessTone, string> = {
 
 /** One line: Game Mode · HAGS · Güç Planı, each with its state. Read-only. */
 function ReadinessStrip() {
+  const c = useT().maintenance.care;
   const readiness = useSystem((s) => s.readiness);
   const step = useSystem((s) => s.scanSteps?.readiness);
   return (
-    <Panel aria-label="Sistem ve oyun hazırlığı" className="flex-row flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3">
-      <span className="flex shrink-0 items-center gap-2 text-[13px] font-medium text-foreground" title="Yalnızca okunur: hiçbir şey değiştirilmez, yönetici izni gerekmez.">
+    <Panel aria-label={c.readinessLabel} className="flex-row flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3">
+      <span className="flex shrink-0 items-center gap-2 text-[13px] font-medium text-foreground" title={c.readinessTitle}>
         <Gamepad2 className="size-4 text-muted-foreground" aria-hidden />
-        Oyun hazırlığı
+        {c.gameReadiness}
       </span>
       {readiness === null ? (
         <span className="flex items-center gap-2 text-[13px] text-muted-foreground">
           {step === "running" ? <VantaLoader size={14} /> : null}
-          {step === "running" ? "Okunuyor…" : "Okunamadı"}
+          {step === "running" ? c.reading : c.unreadable}
         </span>
       ) : (
         <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5">
@@ -308,7 +315,7 @@ function ReadinessStrip() {
           ))}
         </ul>
       )}
-      <span className="ml-auto hidden shrink-0 text-[12px] text-faint @4xl:inline">Salt okunur</span>
+      <span className="ml-auto hidden shrink-0 text-[12px] text-faint @4xl:inline">{c.readOnly}</span>
     </Panel>
   );
 }
@@ -319,6 +326,7 @@ function ReadinessStrip() {
  * band below, so rows never run under it.
  */
 function StartupPanel({ className }: { className?: string }) {
+  const c = useT().maintenance.care;
   const readiness = useSystem((s) => s.readiness);
   const items = readiness?.startup ?? [];
   return (
@@ -326,8 +334,8 @@ function StartupPanel({ className }: { className?: string }) {
       <PanelHeader
         className="shrink-0"
         icon={Rocket}
-        title="Başlangıç uygulamaları"
-        aside={<span className="numeric text-[12px] text-muted-foreground">{readiness === null ? "…" : items.length === 0 ? "Yok" : `${items.length} kayıt`}</span>}
+        title={c.startup}
+        aside={<span className="numeric text-[12px] text-muted-foreground">{readiness === null ? "…" : items.length === 0 ? c.startupNone : c.startupCount(items.length)}</span>}
       />
       {items.length > 0 ? (
         <ul className="mt-1 max-h-[320px] min-h-0 flex-1 overflow-y-auto px-2 pb-2 @5xl:max-h-none">
@@ -343,11 +351,11 @@ function StartupPanel({ className }: { className?: string }) {
           ))}
         </ul>
       ) : (
-        <p className="min-h-0 flex-1 px-5 pt-1 pb-4 text-[13px] text-muted-foreground">{readiness === null ? "Okunuyor…" : "Windows ile başlayan kayıt yok."}</p>
+        <p className="min-h-0 flex-1 px-5 pt-1 pb-4 text-[13px] text-muted-foreground">{readiness === null ? c.reading : c.startupEmpty}</p>
       )}
       <p className="flex shrink-0 items-start gap-1.5 border-t border-hairline px-5 py-3 text-[12px] leading-relaxed text-faint">
         <Power className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        Salt okunur: kullanıcı kayıt defteri `Run` anahtarı. Kaldırmak için Görev Yöneticisi › Başlangıç.
+        {c.startupNote}
       </p>
     </Panel>
   );
@@ -365,6 +373,9 @@ function programName(command: string): string {
 // ── Caches ────────────────────────────────────────────────────────────────
 
 function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: string }) {
+  const t = useT();
+  const m = t.maintenance;
+  const c = m.care;
   const [selected, setSelected] = useState<Set<CacheId>>(() => defaultSelection(caches));
   const [showAbsent, setShowAbsent] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -372,12 +383,12 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
   const [report, setReport] = useState<CleanReport | null>(null);
   const scanning = useSystem((s) => s.scanning);
 
-  const present = caches.filter((c) => c.path !== null);
-  const absent = caches.filter((c) => c.path === null);
+  const present = caches.filter((x) => x.path !== null);
+  const absent = caches.filter((x) => x.path === null);
   const groups = groupCaches(present);
-  const largest = Math.max(1, ...present.map((c) => c.bytes));
-  const chosen = caches.filter((c) => isCleanable(c) && selected.has(c.id));
-  const chosenBytes = chosen.reduce((sum, c) => sum + c.bytes, 0);
+  const largest = Math.max(1, ...present.map((x) => x.bytes));
+  const chosen = caches.filter((x) => isCleanable(x) && selected.has(x.id));
+  const chosenBytes = chosen.reduce((sum, x) => sum + x.bytes, 0);
   const toggle = (id: CacheId, on: boolean) =>
     setSelected((s) => {
       const next = new Set(s);
@@ -389,21 +400,21 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
   const clean = () => {
     setCleaning(true);
     ipc.maintenance
-      .cleanCaches(chosen.map((c) => c.id))
+      .cleanCaches(chosen.map((x) => x.id))
       .then((r) => {
         setReport(r);
         setConfirming(false);
-        notify({ tone: "success", title: `${formatBytes(r.total.freedBytes)} boşaltıldı`, message: `${r.total.removedFiles} dosya silindi.` });
+        notify({ tone: "success", title: m.notices.cleaned(formatBytes(r.total.freedBytes)), message: m.notices.filesRemoved(r.total.removedFiles) });
         void rescanCaches();
         loadMaintenanceStats();
       })
-      .catch((e: unknown) => notify({ tone: "error", title: "Temizlik yapılamadı", message: errorMessage(e) }))
+      .catch((e: unknown) => notify({ tone: "error", title: m.notices.cleanFailed, message: errorMessage(e) }))
       .finally(() => setCleaning(false));
   };
 
   const rows = (list: CacheTarget[]) =>
-    list.map((c) => (
-      <CacheRow key={c.id} cache={c} largest={largest} scanning={scanning} checked={selected.has(c.id)} onToggle={(on) => toggle(c.id, on)} />
+    list.map((x) => (
+      <CacheRow key={x.id} cache={x} largest={largest} scanning={scanning} checked={selected.has(x.id)} onToggle={(on) => toggle(x.id, on)} />
     ));
 
   return (
@@ -411,29 +422,29 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
       <ScanBeam active={scanning} />
       <PanelHeader
         icon={Eraser}
-        title="Önbellek temizliği"
+        title={c.cacheTitle}
         aside={
           scanning ? (
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground" aria-live="polite">
               <VantaLoader size={14} />
-              Ölçülüyor…
+              {m.measuring}
             </span>
           ) : null
         }
       />
       <p className="max-w-[72ch] px-5 text-[12px] leading-relaxed text-muted-foreground">
-        Yalnızca yeniden oluşturulabilen önbellekler. Oyun kayıtlarına ve sistem dosyalarına dokunulmaz; kullanımdaki dosyalar atlanır.
+        {c.cacheIntro}
       </p>
 
       {groups.safe.length > 0 ? (
-        <section aria-label="Güvenli Temizlik" className="mt-3">
-          <GroupHeading title="Güvenli Temizlik" note="Geçici dosyalar, launcher önbellekleri, eski yedekler" bytes={sumBytes(groups.safe)} />
+        <section aria-label={c.safeGroup} className="mt-3">
+          <GroupHeading title={c.safeGroup} note={c.safeNote} bytes={sumBytes(groups.safe)} />
           <ul className="flex flex-col px-2">{rows(groups.safe)}</ul>
         </section>
       ) : null}
       {groups.shader.length > 0 ? (
-        <section aria-label="Gölgelendirici Önbelleği" className="mt-3 border-t border-hairline pt-3">
-          <GroupHeading title="Gölgelendirici Önbelleği" note="Varsayılan işaretsiz" warn="İlk açılışta yeniden derlenir" bytes={sumBytes(groups.shader)} />
+        <section aria-label={c.shaderGroup} className="mt-3 border-t border-hairline pt-3">
+          <GroupHeading title={c.shaderGroup} note={c.shaderNote} warn={c.shaderWarn} bytes={sumBytes(groups.shader)} />
           <ul className="flex flex-col px-2">{rows(groups.shader)}</ul>
         </section>
       ) : null}
@@ -447,13 +458,13 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
             className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[12px] text-faint outline-none hover:bg-elevated/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ChevronDown className={cn("size-3.5 transition-transform", showAbsent && "rotate-180")} aria-hidden />
-            {showAbsent ? "Bulunmayan hedefleri gizle" : `Bulunmayan ${absent.length} hedefi göster`}
-            <span className="ml-auto">Bu bilgisayarda yok</span>
+            {showAbsent ? c.hideAbsent : c.showAbsent(absent.length)}
+            <span className="ml-auto">{c.notOnPc}</span>
           </button>
           {showAbsent ? (
             <ul className="pb-1">
-              {absent.map((c) => (
-                <CacheRow key={c.id} cache={c} largest={largest} scanning={false} checked={false} onToggle={() => {}} />
+              {absent.map((x) => (
+                <CacheRow key={x.id} cache={x} largest={largest} scanning={false} checked={false} onToggle={() => {}} />
               ))}
             </ul>
           ) : null}
@@ -464,66 +475,66 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
         {report ? (
           <p className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
             <Sparkles className="size-4 text-brand-alt" aria-hidden />
-            Son temizlik: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> kazanıldı
-            {report.total.skippedFiles > 0 ? (
-              <span>
-                , <span className="numeric">{report.total.skippedFiles}</span> dosya kullanımda olduğu için atlandı
-              </span>
-            ) : null}
+            <span>
+              <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
+              {report.total.skippedFiles > 0 ? (
+                <Rich text={c.skippedInUse} values={{ count: <span className="numeric">{formatCount(report.total.skippedFiles)}</span> }} />
+              ) : null}
+            </span>
           </p>
         ) : (
           <p className="text-[13px] text-muted-foreground">
-            Seçilen: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span>
+            <Rich text={c.selected} values={{ size: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span> }} />
           </p>
         )}
         <Button
           className="ml-auto"
           variant="primary"
           disabled={scanning || chosen.length === 0}
-          title={scanning ? "Tarama bitince temizlenebilir" : undefined}
+          title={scanning ? c.cleanAfterScan : undefined}
           onClick={() => setConfirming(true)}
         >
           <Eraser aria-hidden />
-          Seçilenleri temizle
+          {c.cleanSelected}
         </Button>
       </footer>
 
       <Dialog open={confirming} onOpenChange={(open) => !cleaning && setConfirming(open)}>
-        <DialogContent size="sm" title="Önbellekler temizlensin mi?" description="Bu dosyalar silinir; oyunlar ve sürücüler gerektiğinde yeniden oluşturur.">
+        <DialogContent size="sm" title={c.confirmTitle} description={c.confirmBody}>
           <DialogBody>
             <ul className="flex flex-col gap-1.5 text-[13px]">
-              {chosen.map((c) => (
-                <li key={c.id} className="flex items-baseline gap-3">
-                  <span className="min-w-0 flex-1 truncate text-foreground">{c.label}</span>
-                  <span className="numeric text-muted-foreground">{formatBytes(c.bytes)}</span>
+              {chosen.map((x) => (
+                <li key={x.id} className="flex items-baseline gap-3">
+                  <span className="min-w-0 flex-1 truncate text-foreground">{x.label}</span>
+                  <span className="numeric text-muted-foreground">{formatBytes(x.bytes)}</span>
                 </li>
               ))}
             </ul>
             {chosen.some(isShaderCache) ? (
               <p className="mt-3 flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
                 <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                Gölgelendirici önbellekleri seçili: oyunlar ilk açılışta biraz yavaş başlayıp bunları yeniden derler.
+                {c.shaderSelected}
               </p>
             ) : null}
-            {chosen.some((c) => c.id === "discordCache" || c.id === "steamHtml" || c.id === "epicWeb") ? (
+            {chosen.some((x) => x.id === "discordCache" || x.id === "steamHtml" || x.id === "epicWeb") ? (
               <p className="mt-3 flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
                 <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                Açık olan Steam, Epic ya da Discord'un kullandığı dosyalar atlanır; hesap oturumlarına dokunulmaz.
+                {c.launchersOpen}
               </p>
             ) : null}
             <p className="mt-3 border-t border-hairline pt-3 text-[13px] text-muted-foreground">
-              Toplam <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span>. Kullanımdaki dosyalar atlanır.
+              <Rich text={c.total} values={{ size: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span> }} />
             </p>
           </DialogBody>
           <DialogFooter className="justify-end">
             <DialogClose asChild>
               <Button variant="ghost" disabled={cleaning}>
-                Vazgeç
+                {t.common.cancel}
               </Button>
             </DialogClose>
             <Button variant="primary" disabled={cleaning || scanning} onClick={clean}>
               {cleaning ? <VantaLoader tone="mono" /> : <Eraser aria-hidden />}
-              {cleaning ? "Temizleniyor…" : "Temizle"}
+              {cleaning ? c.cleaning : c.clean}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -571,9 +582,10 @@ function CacheRow({
   checked: boolean;
   onToggle: (on: boolean) => void;
 }) {
+  const m = useT().maintenance;
   const available = isCleanable(c);
   const openFolder = () => {
-    if (c.path) ipc.storage.openFolder(c.path).catch((e: unknown) => notify({ tone: "error", title: "Klasör açılamadı", message: errorMessage(e) }));
+    if (c.path) ipc.storage.openFolder(c.path).catch((e: unknown) => notify({ tone: "error", title: m.notices.folderOpenFailed, message: errorMessage(e) }));
   };
   return (
     <li className="flex items-center gap-1 rounded-lg hover:bg-elevated/40">
@@ -593,20 +605,20 @@ function CacheRow({
       <div className="flex shrink-0 items-center gap-2.5 pr-1">
         <span className="numeric flex w-[68px] justify-end text-right text-[13px] text-foreground">
           {scanning ? (
-            <VantaLoader size={14} label="Ölçülüyor" />
+            <VantaLoader size={14} label={m.care.measuringShort} />
           ) : c.path === null ? (
-            <span className="text-faint">yok</span>
+            <span className="text-faint">{m.care.absent}</span>
           ) : c.bytes > 0 ? (
             formatBytes(c.bytes)
           ) : (
-            <span className="text-faint">boş</span>
+            <span className="text-faint">{m.care.empty}</span>
           )}
         </span>
         <span aria-hidden className={cn("h-1 w-[92px] shrink-0 overflow-hidden rounded-full bg-elevated transition-opacity", scanning && "opacity-40")}>
           <span className="block h-full origin-left rounded-full bg-brand/80 transition-transform duration-300" style={{ transform: `scaleX(${available ? c.bytes / largest : 0})` }} />
         </span>
         {c.path ? (
-          <Button size="icon" variant="ghost" className="size-7" aria-label={`${c.label} klasörünü aç`} title={c.path} onClick={openFolder}>
+          <Button size="icon" variant="ghost" className="size-7" aria-label={m.care.openFolder(c.label)} title={c.path} onClick={openFolder}>
             <FolderOpen aria-hidden />
           </Button>
         ) : (

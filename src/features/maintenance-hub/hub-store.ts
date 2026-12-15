@@ -4,11 +4,7 @@ import { useUiStore } from "@/app/ui-store";
 
 export type HubTab = "storage" | "care" | "automation";
 
-export const HUB_TABS: Record<HubTab, string> = {
-  storage: "Depolama & Disk",
-  care: "Bakım Merkezi",
-  automation: "Otomasyon",
-};
+export const HUB_TABS: readonly HubTab[] = ["storage", "care", "automation"];
 
 interface HubState {
   tab: HubTab;

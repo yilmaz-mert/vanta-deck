@@ -7,20 +7,22 @@ import { CloudDownload, CloudUpload, HardDriveUpload } from "lucide-react";
 import { backupAll, backupGame, scanRemote, useCloud } from "@/app/cloud";
 import { useUiStore } from "@/app/ui-store";
 import { registerCommandProvider } from "@/features/command-palette/commandRegistry";
-
-const GROUP = "Cloud Save";
+import { getT } from "@/i18n";
 
 registerCommandProvider("cloud-save", () => {
   const { status, games, jobs } = useCloud.getState();
   if (!status) return [];
+  const t = getT().cloud;
+  const GROUP = t.title;
+  const c = t.commands;
   if (!status.connected) {
     return [
       {
         id: "cloud:connect",
-        title: "Google Drive'ı bağla",
+        title: c.connect,
         group: GROUP,
         icon: CloudUpload,
-        keywords: ["bulut", "drive", "yedek", "google"],
+        keywords: c.connectKeywords,
         perform: () => useUiStore.getState().navigate("cloud-save"),
       },
     ];
@@ -30,28 +32,28 @@ registerCommandProvider("cloud-save", () => {
     .filter((g) => !g.ignored && g.paths.length > 0 && !(g.gameId in jobs))
     .map((g) => ({
       id: `cloud:backup:${g.gameId}`,
-      title: `Yedekle: ${g.title}`,
+      title: c.backup(g.title),
       group: GROUP,
       icon: HardDriveUpload,
-      keywords: ["yedek", "kayıt", "save", "drive"],
+      keywords: c.backupKeywords,
       perform: () => backupGame({ gameId: g.gameId, title: g.title }),
     }));
 
   return [
     {
       id: "cloud:backup-all",
-      title: "Tüm oyunları yedekle",
+      title: c.backupAll,
       group: GROUP,
       icon: CloudUpload,
-      keywords: ["yedek", "bulut", "drive", "save", "backup"],
+      keywords: c.backupAllKeywords,
       perform: backupAll,
     },
     {
       id: "cloud:scan",
-      title: "Buluttan tara",
+      title: c.scan,
       group: GROUP,
       icon: CloudDownload,
-      keywords: ["drive", "geri yükle", "format", "bul"],
+      keywords: c.scanKeywords,
       perform: scanRemote,
     },
     ...perGame,
