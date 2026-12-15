@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/maintenance-hub/disk.ts";
 import { formatBytes, formatSpeed } from "../src/lib/format.ts";
+import { isInstallProgress, justEnded, mergeInstall } from "../src/lib/install-progress.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
   assert.equal(formatBytes(0), "0 B");
@@ -368,4 +369,59 @@ test("switching to English changes the wording, not the shape", () => {
     setLocale("tr");
   }
   assert.equal(getT().common.percent(42), "%42");
+});
+
+// ── Installer snapshots (Step 4.6a) ─────────────────────────────────────
+
+const snap = (runId, seq, phase, extra = {}) => ({
+  runId,
+  seq,
+  dismissed: false,
+  completedId: 7,
+  name: "Game",
+  target: "D:\\Games\\Game",
+  phase,
+  writtenBytes: 0,
+  pid: 4242,
+  elevated: true,
+  startedAt: 1000,
+  exitCode: null,
+  redistRunning: false,
+  fileCheckOpen: false,
+  components: null,
+  hasInstalledManifest: false,
+  ...extra,
+});
+
+test("every phase Rust sends passes the guard (the dropped-cancel regression)", () => {
+  for (const phase of ["running", "completed", "cancelled", "failed", "uncertain"]) {
+    assert.ok(isInstallProgress(snap(1, 1, phase, { exitCode: phase === "running" ? null : 2 })), phase);
+  }
+  assert.equal(isInstallProgress(snap(1, 1, "finished")), false, "an unknown phase is refused");
+  assert.equal(isInstallProgress({ ...snap(1, 1, "running"), runId: undefined }), false);
+  assert.equal(isInstallProgress(null), false);
+});
+
+test("an older snapshot never replaces a newer one", () => {
+  const running = snap(1, 2, "running");
+  const cancelled = snap(1, 3, "cancelled", { exitCode: 2 });
+  assert.equal(mergeInstall(null, running), running);
+  assert.equal(mergeInstall(running, cancelled), cancelled);
+  // The start command's late reply (seq 1) after the end arrived.
+  assert.equal(mergeInstall(cancelled, snap(1, 1, "running")), cancelled);
+  assert.equal(mergeInstall(cancelled, snap(1, 9, "running")), cancelled, "an ended run stays ended");
+  assert.equal(mergeInstall(cancelled, cancelled), cancelled);
+  // A new run replaces the old one; an old run's snapshot never comes back.
+  const next = snap(2, 4, "running");
+  assert.equal(mergeInstall(cancelled, next), next);
+  assert.equal(mergeInstall(next, snap(1, 10, "completed")), next);
+});
+
+test("the end of a run is announced once", () => {
+  const running = snap(1, 2, "running");
+  const done = snap(1, 3, "completed");
+  assert.equal(justEnded(running, done), true);
+  assert.equal(justEnded(done, snap(1, 4, "completed")), false);
+  assert.equal(justEnded(null, done), false, "seen first after it ended (app reopened)");
+  assert.equal(justEnded(running, snap(2, 5, "completed")), false, "another run");
 });

@@ -16,7 +16,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { requestScan } from "@/app/library";
 import { notify } from "@/app/notices";
-import { formatSize, useTorrents } from "@/app/torrents";
+import { formatSize, receiveInstall, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -141,8 +141,9 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     if (check.state !== "ok" || starting) return;
     setStarting(true);
     try {
-      const progress = await ipc.torrents.installStart(item.id, check.target.path);
-      useTorrents.setState({ install: progress });
+      // Through the same ordering as the events: a run that already ended
+      // (a fast cancel) is never put back to "running" by this late reply.
+      receiveInstall(await ipc.torrents.installStart(item.id, check.target.path));
     } catch (e) {
       if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
         notify({ tone: "info", title: getT().torrent.install.elevationDenied, message: getT().torrent.install.elevationDeniedHint });
@@ -391,14 +392,38 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function elapsed(i: Messages["torrent"]["install"], since: number): string {
-  const secs = Math.max(0, Math.floor(Date.now() / 1000 - since));
+/** After this long the user may stop following a run ("Takibi bırak"). */
+const DISMISS_AFTER_SECS = 10;
+
+function elapsed(i: Messages["torrent"]["install"], since: number, now: number): string {
+  const secs = Math.max(0, Math.floor(now / 1000 - since));
   const m = Math.floor(secs / 60);
   return m > 0 ? i.elapsedMinutes(m, secs % 60) : i.elapsedSeconds(secs);
 }
 
 function RunningView({ install, onClose }: { install: InstallProgress; onClose: () => void }) {
   const i = useT().torrent.install;
+  // Its own clock: the duration keeps counting and the escape appears even
+  // if no snapshot arrives any more.
+  const [now, setNow] = useState(() => Date.now());
+  const [dismissing, setDismissing] = useState(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const canDismiss = now / 1000 - install.startedAt >= DISMISS_AFTER_SECS;
+
+  const dismiss = async () => {
+    if (dismissing) return;
+    setDismissing(true);
+    try {
+      receiveInstall(await ipc.torrents.installDismiss(install.completedId));
+    } catch (e) {
+      notify({ tone: "error", title: getT().torrent.install.dismissFailed, message: errorMessage(e) });
+      setDismissing(false);
+    }
+  };
+
   return (
     <>
       <DialogBody>
@@ -413,7 +438,7 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
           </div>
           <div className="mt-4 grid grid-cols-3 gap-4">
             <Stat label={i.written}>{formatSize(install.writtenBytes)}</Stat>
-            <Stat label={i.duration}>{elapsed(i, install.startedAt)}</Stat>
+            <Stat label={i.duration}>{elapsed(i, install.startedAt, now)}</Stat>
             <Stat label={i.process}>{install.elevated ? i.elevated : install.pid !== null ? `setup.exe · ${install.pid}` : "setup.exe"}</Stat>
           </div>
           <p className="numeric mt-4 truncate text-[12px] text-faint select-text" title={install.target}>
@@ -434,6 +459,11 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
         </div>
       </DialogBody>
       <DialogFooter className="justify-end">
+        {canDismiss ? (
+          <Button variant="ghost" className="mr-auto" onClick={() => void dismiss()} disabled={dismissing} title={i.dismissHint}>
+            {i.dismiss}
+          </Button>
+        ) : null}
         <Button onClick={onClose}>{i.closeKeepsRunning}</Button>
       </DialogFooter>
     </>
@@ -514,7 +544,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
-            {i.titles[phase]}
+            {install.dismissed ? i.dismissedTitle : i.titles[phase]}
             {install.exitCode !== null && phase !== "completed" ? (
               <span className="numeric ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
             ) : null}
@@ -537,7 +567,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           {phase === "uncertain" ? (
             <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
               <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-              {i.uncertainHint}
+              {install.dismissed ? i.dismissedHint : i.uncertainHint}
             </p>
           ) : null}
           {phase === "completed" ? (

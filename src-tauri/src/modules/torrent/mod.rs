@@ -21,7 +21,7 @@
 //! opened or run on their own; a repack's `setup.exe` runs only from the
 //! user's confirmed install dialog (`installer`, UAC via `core::elevate`).
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules) · `install_run` (the run on screen: one slot, monitor, liveness, dismissal) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
@@ -29,6 +29,7 @@ mod automation;
 pub mod commands;
 mod completion;
 mod inspect;
+mod install_run;
 mod installer;
 mod model;
 mod paths;

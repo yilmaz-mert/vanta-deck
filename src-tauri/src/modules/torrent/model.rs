@@ -181,9 +181,17 @@ pub struct ComponentAudit {
 }
 
 /// Payload of `vanta://install-progress` (about every 2 s while running).
+/// `(run_id, seq)` orders the snapshots: a later run has a larger `run_id`,
+/// a later snapshot of the same run a larger `seq`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallProgress {
+    /// Numbers the installer runs of this app session, from 1.
+    pub run_id: u64,
+    /// Grows with every snapshot sent (never repeats within a session).
+    pub seq: u64,
+    /// The user stopped following the run ("Takibi bırak"); nothing was ended.
+    pub dismissed: bool,
     pub completed_id: i64,
     pub name: String,
     pub target: String,

@@ -17,6 +17,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { isInstallProgress } from "./install-progress";
 
 export type { UnlistenFn };
 
@@ -551,8 +552,17 @@ export interface ComponentAudit {
   redistSelected: string[];
 }
 
-/** `model::InstallProgress` — payload of `vanta://install-progress`. */
+/**
+ * `model::InstallProgress` — payload of `vanta://install-progress`.
+ * `(runId, seq)` orders snapshots (`lib/install-progress.ts` `mergeInstall`).
+ */
 export interface InstallProgress {
+  /** Numbers the installer runs of this app session, from 1. */
+  runId: number;
+  /** Grows with every snapshot sent. */
+  seq: number;
+  /** The user stopped following the run ("Takibi bırak"); nothing was ended. */
+  dismissed: boolean;
   completedId: number;
   name: string;
   target: string;
@@ -975,6 +985,7 @@ interface Commands {
   torrent_install_start: { args: { id: number; target: string }; result: InstallProgress };
   torrent_verify_installed: { args: { id: number }; result: VerifyReport };
   torrent_install_status: { args: NoArgs; result: InstallProgress | null };
+  torrent_install_dismiss: { args: { id: number }; result: InstallProgress };
   torrent_settings: { args: NoArgs; result: TorrentSettings };
   set_torrent_settings: { args: { settings: TorrentSettingsInput }; result: TorrentSettings };
   storage_drives: { args: { detailed: boolean; refresh: boolean }; result: Drive[] };
@@ -1189,6 +1200,8 @@ export const ipc = {
     /** Read-only MD5 check of the installed game; progress through `events.onInstallVerify`. */
     verifyInstalled: (id: number) => call("torrent_verify_installed", { id }),
     installStatus: () => call("torrent_install_status", {}),
+    /** "Takibi bırak": stop following the running installer; nothing is ended. */
+    installDismiss: (id: number) => call("torrent_install_dismiss", { id }),
     settings: () => call("torrent_settings", {}),
     setSettings: (settings: TorrentSettingsInput) => call("set_torrent_settings", { settings }),
   },
@@ -1409,20 +1422,6 @@ function isCompletedUpdate(p: unknown): p is CompletedUpdate {
     p.items.every(isCompletedDownload) &&
     Array.isArray(p.justFinished) &&
     p.justFinished.every((n: unknown) => typeof n === "string")
-  );
-}
-
-function isInstallProgress(p: unknown): p is InstallProgress {
-  return (
-    isRecord(p) &&
-    typeof p.completedId === "number" &&
-    typeof p.name === "string" &&
-    typeof p.target === "string" &&
-    (p.phase === "running" || p.phase === "finished") &&
-    typeof p.writtenBytes === "number" &&
-    (p.pid === null || typeof p.pid === "number") &&
-    typeof p.elevated === "boolean" &&
-    typeof p.startedAt === "number"
   );
 }
 

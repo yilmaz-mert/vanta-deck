@@ -10,7 +10,10 @@
 //! - [`spawn_elevated_waiting`] (blocking until the prompt is answered) is
 //!   the same start, but PowerShell stays — hidden and **not** elevated — to
 //!   hold the handle Windows gave it and report the program's exit code:
-//!   [`ElevatedProcess::wait`]. Nothing of ours runs elevated.
+//!   [`ElevatedProcess::wait`] returns as soon as that `exited <code>` line
+//!   arrives (never waiting on the pipe's end), then gives PowerShell 5 s to
+//!   close before ending it (it is our own, non-elevated child). Nothing of
+//!   ours runs elevated.
 //! - A declined prompt is [`AppError::ElevationCancelled`]; nothing runs.
 //! - [`needs_elevation`] recognises CreateProcess refusing an exe whose
 //!   manifest demands admin (Win32 740): the caller's cue to come here.
@@ -18,9 +21,10 @@
 //! Used by the library (games that need admin) and the torrent installer
 //! assistant (repack `setup.exe`), always after an explicit user action.
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::error::{AppError, AppResult};
 
@@ -31,6 +35,12 @@ const ERROR_ELEVATION_REQUIRED: i32 = 740;
 const ERROR_CANCELLED: i32 = 1223;
 /// `CREATE_NO_WINDOW`: PowerShell gets no console of its own.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The waiter writes a handful of short lines; anything longer is not ours.
+const MAX_LINE_BYTES: u64 = 256;
+/// …and never more than a few of them.
+const MAX_LINES: usize = 64;
+/// How long PowerShell may take to close after reporting the exit code.
+const REAP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The start both scripts share: asks Windows to start `$env:VANTA_EXE`
 /// elevated into `$p`, or exits with the Win32 error of the attempt.
@@ -126,20 +136,62 @@ impl ElevatedProcess {
 
     /// Blocks until the program closed. Its exit code, or `None` when it
     /// could not be read (no handle from Windows, or the waiter died).
+    /// Returns on the `exited` line itself, not on the pipe's end: a pipe
+    /// held open elsewhere cannot keep the result back.
     pub fn wait(mut self) -> Option<i32> {
-        let mut code = None;
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match self.lines.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => code = parse_exited(&line).or(code),
+        let code = read_until_exited(&mut self.lines);
+        match code {
+            Some(code) => tracing::debug!(code, pid = ?self.pid, "elevated program exited"),
+            None => tracing::debug!(pid = ?self.pid, "elevation waiter closed without an exit code"),
+        }
+        reap(&mut self.waiter);
+        code
+    }
+}
+
+/// Reads the waiter's lines until `exited <code>`; `None` at the end of the
+/// stream, on a read error or after [`MAX_LINES`] lines without it. Lines
+/// are read [`MAX_LINE_BYTES`] at most.
+fn read_until_exited(lines: &mut impl BufRead) -> Option<i32> {
+    let mut line = String::new();
+    for _ in 0..MAX_LINES {
+        line.clear();
+        match lines.by_ref().take(MAX_LINE_BYTES).read_line(&mut line) {
+            Ok(0) | Err(_) => return None,
+            Ok(_) => {
+                if let Some(code) = parse_exited(&line) {
+                    return Some(code);
+                }
             }
         }
-        if let Err(err) = self.waiter.wait() {
-            tracing::debug!(error = %err, "could not reap the elevation waiter");
+    }
+    None
+}
+
+/// Lets the (non-elevated) waiter close on its own for up to
+/// [`REAP_TIMEOUT`], then ends it: it is our own child, never the program.
+fn reap(waiter: &mut Child) {
+    let deadline = Instant::now() + REAP_TIMEOUT;
+    loop {
+        match waiter.try_wait() {
+            Ok(Some(status)) => {
+                tracing::debug!(code = ?status.code(), "elevation waiter closed");
+                return;
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => break,
+            Err(err) => {
+                tracing::debug!(error = %err, "could not check the elevation waiter");
+                break;
+            }
         }
-        code
+    }
+    tracing::warn!("the elevation waiter did not close; ending it");
+    if let Err(err) = waiter.kill() {
+        tracing::debug!(error = %err, "could not end the elevation waiter");
+    }
+    if let Err(err) = waiter.wait() {
+        tracing::debug!(error = %err, "could not reap the elevation waiter");
     }
 }
 
@@ -153,12 +205,13 @@ pub fn spawn_elevated_waiting(exe: &Path, working_dir: &Path, args: &str) -> App
     };
     let mut lines = BufReader::new(stdout);
     let mut line = String::new();
-    loop {
+    for _ in 0..MAX_LINES {
         line.clear();
-        match lines.read_line(&mut line) {
+        match lines.by_ref().take(MAX_LINE_BYTES).read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 if let Some(pid) = parse_started(&line) {
+                    tracing::debug!(?pid, "elevated program started");
                     return Ok(ElevatedProcess { waiter, lines, pid });
                 }
             }
@@ -166,6 +219,7 @@ pub fn spawn_elevated_waiting(exe: &Path, working_dir: &Path, args: &str) -> App
     }
     // The script ended without starting anything: its exit code says why.
     let status = waiter.wait()?;
+    tracing::debug!(code = ?status.code(), "elevation script ended before starting anything");
     match elevated_outcome(status.code(), "") {
         Ok(_) => Err(AppError::Remote("Yönetici başlatıcısı beklenmedik biçimde kapandı".into())),
         Err(err) => Err(err),
@@ -240,6 +294,32 @@ mod tests {
         assert_eq!(parse_exited("exited "), None);
         assert_eq!(parse_exited("exited x"), None);
         assert_eq!(parse_exited("started 5"), None);
+    }
+
+    #[test]
+    fn the_exit_code_is_taken_from_its_line_not_the_end_of_the_pipe() {
+        // Whatever follows the `exited` line is never read: a pipe someone
+        // else keeps open cannot hold the result back.
+        let text = "started 4242\r\nexited 2\r\nnever read";
+        let mut reader = io::Cursor::new(text.as_bytes());
+        assert_eq!(read_until_exited(&mut reader), Some(2));
+        assert_eq!(reader.position(), "started 4242\r\nexited 2\r\n".len() as u64);
+
+        assert_eq!(read_until_exited(&mut io::Cursor::new("started 1\nexited -1073741510\n")), Some(-1_073_741_510));
+        assert_eq!(read_until_exited(&mut io::Cursor::new("started 1\n")), None, "the waiter died");
+        assert_eq!(read_until_exited(&mut io::Cursor::new("")), None);
+    }
+
+    #[test]
+    fn junk_from_the_waiter_is_bounded() {
+        // An endless line is read in short pieces; none of them is an exit.
+        let long = format!("{}exited 3\n", "x".repeat(10_000));
+        assert_eq!(read_until_exited(&mut io::Cursor::new(long)), None);
+        // Too many lines without an exit code end the reading.
+        let many = "noise\n".repeat(MAX_LINES + 1) + "exited 0\n";
+        assert_eq!(read_until_exited(&mut io::Cursor::new(many)), None);
+        let few = "noise\n".repeat(MAX_LINES - 1) + "exited 0\n";
+        assert_eq!(read_until_exited(&mut io::Cursor::new(few)), Some(0));
     }
 
     #[test]

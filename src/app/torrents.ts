@@ -23,6 +23,7 @@ import {
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
 import { formatSpeed } from "@/lib/format";
+import { justEnded, mergeInstall } from "@/lib/install-progress";
 import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
 import { formatBytes } from "./library";
 import { type Notice, notify } from "./notices";
@@ -168,9 +169,11 @@ export function ensureTorrents(): void {
   void events.onTorrentCompleted(applyCompleted);
   ipc.torrents
     .installStatus()
-    .then((install) => useTorrents.setState((s) => ({ install: s.install ?? install })))
+    .then((install) => {
+      if (install) useTorrents.setState((s) => ({ install: mergeInstall(s.install, install) }));
+    })
     .catch(() => {});
-  void events.onInstallProgress(applyInstall);
+  void events.onInstallProgress(receiveInstall);
   void events.onInstallVerify((verify) => useTorrents.setState({ verify }));
 }
 
@@ -184,12 +187,17 @@ function applyCompleted(update: CompletedUpdate): void {
   }));
 }
 
-function applyInstall(progress: InstallProgress): void {
+/**
+ * Every installer snapshot (event, command reply or status read) goes through
+ * here: an older one never replaces a newer one, and the end of a run is
+ * announced once.
+ */
+export function receiveInstall(progress: InstallProgress): void {
   const before = useTorrents.getState().install;
-  if (before?.phase === "running" && progress.phase !== "running" && before.completedId === progress.completedId) {
-    notify(installEnded(progress));
-  }
-  useTorrents.setState({ install: progress });
+  const kept = mergeInstall(before, progress);
+  if (kept === before) return;
+  if (justEnded(before, kept) && !kept.dismissed) notify(installEnded(kept));
+  useTorrents.setState({ install: kept });
 }
 
 /** The notice for an installer run that just ended, by how it ended. */

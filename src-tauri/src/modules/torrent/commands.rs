@@ -119,6 +119,12 @@ pub fn torrent_install_status(torrents: State<'_, Torrents>) -> Option<InstallPr
     torrents.install_status()
 }
 
+/// "Takibi bırak": stops following the running installer; nothing is ended.
+#[tauri::command]
+pub fn torrent_install_dismiss(torrents: State<'_, Torrents>, id: i64) -> AppResult<InstallProgress> {
+    torrents.install_dismiss(id)
+}
+
 #[tauri::command]
 pub async fn torrent_settings(torrents: State<'_, Torrents>) -> AppResult<TorrentSettings> {
     torrents.settings().await

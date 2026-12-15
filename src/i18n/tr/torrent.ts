@@ -220,6 +220,11 @@ export const torrent = {
     redistRunning: "Bir redistributable kurulumu çalışıyor (DirectX / Visual C++). İstemiyorsan onun penceresinden iptal et.",
     fileCheckOpen: "Dosya kontrolü (QuickSFV) açık. Kapatabilirsin; kurulum bitince aynı kontrolü burada yapabilirsin.",
     closeKeepsRunning: "Kapat · kurulum sürer",
+    dismiss: "Takibi bırak",
+    dismissHint: "Vanta bu kurulumu izlemeyi bırakır; hiçbir pencere ya da işlem kapatılmaz.",
+    dismissFailed: "Takip bırakılamadı",
+    dismissedTitle: "Kurulum takibi bırakıldı",
+    dismissedHint: "Vanta bu kurulumu izlemeyi bıraktı; kurulum penceresi hâlâ açıksa orada sürer. Sonucu kurulum klasöründen denetleyebilirsin.",
     failure: {
       1: "Kurulum başlatılamadı.",
       3: "Kurulum hazırlanırken ölümcül bir hata oluştu.",

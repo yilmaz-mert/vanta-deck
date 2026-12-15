@@ -223,6 +223,11 @@ export const torrent: Messages["torrent"] = {
     redistRunning: "A redistributable installer is running (DirectX / Visual C++). If you don't want it, cancel it in its window.",
     fileCheckOpen: "The file check (QuickSFV) is open. You can close it; run the same check here once setup finishes.",
     closeKeepsRunning: "Close · setup keeps running",
+    dismiss: "Stop following",
+    dismissHint: "Vanta stops following this setup; no window or process is closed.",
+    dismissFailed: "Couldn't stop following the setup",
+    dismissedTitle: "Stopped following the setup",
+    dismissedHint: "Vanta stopped following this setup; if its window is still open, it carries on there. Check the result in the install folder.",
     failure: {
       1: "Setup couldn't start.",
       3: "A fatal error occurred while setup was preparing.",
