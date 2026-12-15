@@ -18,11 +18,15 @@ cd src-tauri && cargo clippy --all-targets
 ```
 `pnpm tauri …` doğrudan CLI değil `scripts/tauri.mjs` sarmalayıcısıdır: Windows'ta MSVC ortamı yoksa x64 C++ araç seti tam olan VS kurulumunun `vcvars64.bat`'ını yükler (bu makinede VS Community 2026'nın C++ araç seti eksik; çıplak `cargo` `LNK1104: msvcrt.lib` verir). Çıplak `cargo` komutlarını "x64 Native Tools Command Prompt" (BuildTools 2026) içinden çalıştır.
 
+**Taze klonlamada** (ve `src-tauri/sidecars/arc-unpack.lock.json` değiştiğinde) `cargo check` / `cargo test` / `cargo clippy` öncesi **`pnpm sidecar:fetch`** çalıştırılmalıdır: `build.rs` sidecar'ın SHA-256'sını kilit dosyasından derlemeye gömer ve `src-tauri/binaries/arc-unpack-vanta-x86_64-pc-windows-msvc.exe` yoksa ya da hash'i uyuşmuyorsa **derleme** (`cargo check` dahil) hata verir. İkili git-ignore'dur, commit edilmez; `pnpm tauri …` sarmalayıcısı eksikse kendisi çeker, çıplak `cargo` çekmez.
+
 Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo test` ve `cargo clippy` hatasız geçmelidir.
+`pnpm test`, Node'un yerleşik runner'ıyla saf mantığı sınar (`scripts/*.test.mjs`); sınanacak mantık Tauri/React import etmeyen `.ts` dosyalarında tutulur (ör. `src/lib/install-progress.ts`, `src/features/torrent/install-options.ts`).
 
 ## Klasör yapısı
 - `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`, `db`, `secrets`, `shell`, `tray`). Modüllere bağımlı olamaz.
 - `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` (ince) + iç dosyalar. Örnek: `library/` (`service.rs` davranış, `repo.rs` SQL, saf `scanner`/`tracker` mantığı testli).
+- `arc-unpack-vanta` (sessiz kurulum motoru, `modules/torrent/{sidecar,engine,install_run}.rs`): ayrı süreç; `sidecars/arc-unpack.lock.json` ikilinin URL + SHA-256 + boyutunu sabitler, ikili `FILE_SHARE_READ` ile yalnızca okuma için açılıp hash'i doğrulanarak **kilitli** çalıştırılır (uyuşmazlık = `AppError::Integrity`, UAC yok). İlerleme/sonuç çalışma klasöründeki `events.jsonl` ile gelir, iptal `cancel` dosyasıyla; yükseltilmiş yolda `VANTA_PARENT_PID` ortam değişkeni betiğe `--parent-pid` + `--parent-start-time` eklettirir, böylece Vanta ölünce motor sonlanır ve yeniden kullanılan pid onun yerine geçemez. `remove_partial` yalnızca taze/boş klasörde başlamış çalışmanın hedefinde çalışır; bağlantıları izlemez. Kaynak: `JoeyKhd/arc-unpacker` (MIT / Apache-2.0) fork'u; lisans atfı korunur. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.3 (Adım 4.6c).
 - Şema değişikliği = `core/db.rs` `MIGRATIONS` dizisine yeni giriş; yayımlanmış migration düzenlenmez.
 - `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`).
 - `src/lib/tauri.ts` — tipli IPC seam'i. `src/app/` — uygulama geneli store'lar ve navigasyon metadatası. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.

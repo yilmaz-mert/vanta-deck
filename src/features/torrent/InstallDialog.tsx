@@ -13,10 +13,11 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { requestScan } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatSize, receiveInstall, useTorrents } from "@/app/torrents";
+import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -29,14 +30,41 @@ import {
   type ComponentAudit,
   dialogs,
   errorMessage,
+  type InstallEngine,
+  type InstallOptionsInput,
   type InstallProgress,
   type InstallTarget,
   IpcCallError,
   ipc,
+  type ProbeReport,
   type SetupInfo,
   type VerifyReport,
 } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import {
+  AdvancedDrawer,
+  CleanPartialButton,
+  ComponentList,
+  durationText,
+  EngineLog,
+  EngineProgress,
+  FallbackStrip,
+  ProbeSkeleton,
+  RuntimeBadge,
+} from "./InstallEngineParts";
+import {
+  buildOptions,
+  canCleanPartial,
+  canRetryWithWizard,
+  chooseEngine,
+  endKind,
+  fallbackReason,
+  initialSelection,
+  type MemoryMode,
+  type ProbeState,
+  runButtons,
+  toggleComponent,
+} from "./install-options";
 
 /**
  * The repack installer assistant. Nothing runs until "Kurulumu Başlat":
@@ -61,7 +89,8 @@ export function InstallDialog({ item, onClose }: { item: CompletedDownload | nul
 
 function InstallFlow({ item, setup, onClose }: { item: CompletedDownload; setup: SetupInfo; onClose: () => void }) {
   const install = useTorrents((s) => (s.install?.completedId === item.id ? s.install : null));
-  if (install?.phase === "running") return <RunningView install={install} onClose={onClose} />;
+  if (install?.phase === "running")
+    return install.engine === "arc" ? <EngineRunningView install={install} /> : <RunningView install={install} onClose={onClose} />;
   if (install) return <FinishedView item={item} install={install} onClose={onClose} />;
   return <SetupView item={item} setup={setup} onClose={onClose} />;
 }
@@ -72,6 +101,23 @@ type TargetCheck = { state: "idle" } | { state: "checking" } | { state: "ok"; ta
 
 const joinPath = (base: string, name: string) => `${base.replace(/[\\/]+$/, "")}\\${name}`;
 
+/** Starts an install; a denied UAC prompt is a calm notice, anything else an error. */
+async function startInstall(id: number, target: string, options: InstallOptionsInput): Promise<boolean> {
+  try {
+    // Through the same ordering as the events: a run that already ended
+    // (a fast cancel) is never put back to "running" by this late reply.
+    receiveInstall(await ipc.torrents.installStart(id, target, options));
+    return true;
+  } catch (e) {
+    if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
+      notify({ tone: "info", title: getT().torrent.install.elevationDenied, message: getT().torrent.install.elevationDeniedHint });
+    } else {
+      notify({ tone: "error", title: getT().torrent.install.startFailed, message: errorMessage(e) });
+    }
+    return false;
+  }
+}
+
 function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: SetupInfo; onClose: () => void }) {
   const t = useT();
   const i = t.torrent.install;
@@ -80,6 +126,13 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   const [report, setReport] = useState<VerifyReport | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [probe, setProbe] = useState<ProbeState>({ state: "loading" });
+  const [engineChoice, setEngineChoice] = useState<InstallEngine | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [memoryMode, setMemoryMode] = useState<MemoryMode>("auto");
+  const [memoryGb, setMemoryGb] = useState(8);
+  const navigate = useUiStore((s) => s.navigate);
+  const probedFor = useRef<string | null>(null);
 
   // Default: the library folder scanned last, plus a clean game name.
   useEffect(() => {
@@ -117,6 +170,38 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     };
   }, [target]);
 
+  // The probe is read-only and runs once for the first valid folder, held for
+  // a moment so the skeleton does not flash.
+  const validTarget = check.state === "ok" ? check.target.path : null;
+  useEffect(() => {
+    if (validTarget === null || probedFor.current !== null) return;
+    probedFor.current = validTarget;
+    let gone = false;
+    let answered = false;
+    const hold = new Promise((resolve) => window.setTimeout(resolve, 600 + Math.random() * 300));
+    Promise.all([ipc.torrents.installProbe(item.id, validTarget), hold])
+      .then(([report]) => {
+        answered = true;
+        if (gone) return;
+        setSelected(initialSelection(report));
+        if (report.memory.autoLimitGb !== null) setMemoryGb(report.memory.autoLimitGb);
+        setProbe({ state: "ready", report });
+      })
+      .catch((e: unknown) => {
+        answered = true;
+        if (!gone) setProbe({ state: "error", message: errorMessage(e) });
+      });
+    return () => {
+      gone = true;
+      // Cancelled before it answered (folder edited, strict mode): probe again.
+      if (!answered) probedFor.current = null;
+    };
+  }, [validTarget, item.id]);
+
+  const engine: InstallEngine = engineChoice ?? chooseEngine(probe);
+  const probeReport: ProbeReport | null = probe.state === "ready" ? probe.report : null;
+  const fallback = fallbackReason(probe);
+
   const pick = async () => {
     const picked = await dialogs.pickFolder(i.pickFolder);
     if (!picked) return;
@@ -141,15 +226,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     if (check.state !== "ok" || starting) return;
     setStarting(true);
     try {
-      // Through the same ordering as the events: a run that already ended
-      // (a fast cancel) is never put back to "running" by this late reply.
-      receiveInstall(await ipc.torrents.installStart(item.id, check.target.path, { engine: "wizard" }));
-    } catch (e) {
-      if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
-        notify({ tone: "info", title: getT().torrent.install.elevationDenied, message: getT().torrent.install.elevationDeniedHint });
-      } else {
-        notify({ tone: "error", title: getT().torrent.install.startFailed, message: errorMessage(e) });
-      }
+      await startInstall(item.id, check.target.path, buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }));
     } finally {
       setStarting(false);
     }
@@ -189,7 +266,36 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
           <TargetLine check={check} need={item.totalBytes} />
         </div>
 
-        <WizardChecklist />
+        {probe.state === "loading" && check.state === "ok" ? <ProbeSkeleton /> : null}
+        {fallback !== null ? <FallbackStrip reason={fallback} /> : null}
+        {engine === "arc" && probeReport ? (
+          <>
+            <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
+              <PackageOpen className="mt-px size-3.5 shrink-0 text-brand" aria-hidden />
+              {i.engine.vantaHint}
+            </p>
+            <ComponentList report={probeReport} selected={selected} onToggle={(name) => setSelected((cur) => toggleComponent(probeReport, cur, name))} />
+            <RuntimeBadge
+              report={probeReport}
+              onMaintenance={() => {
+                navigate("maintenance");
+                onClose();
+              }}
+            />
+          </>
+        ) : null}
+        {probeReport && fallback === null ? (
+          <AdvancedDrawer
+            report={probeReport}
+            memoryMode={memoryMode}
+            memoryGb={memoryGb}
+            onMemoryMode={setMemoryMode}
+            onMemoryGb={setMemoryGb}
+            wizard={engine === "wizard"}
+            onWizard={(w) => setEngineChoice(w ? "wizard" : "arc")}
+          />
+        ) : null}
+        {engine === "wizard" && probe.state !== "loading" ? <WizardChecklist /> : null}
 
         {setup.hasMd5 ? (
           <VerifySection
@@ -213,9 +319,9 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
         <Button variant="ghost" onClick={onClose} disabled={starting}>
           {t.common.cancel}
         </Button>
-        <Button variant="primary" onClick={() => void start()} disabled={check.state !== "ok" || starting || verifying}>
+        <Button variant="primary" onClick={() => void start()} disabled={check.state !== "ok" || probe.state === "loading" || starting || verifying}>
           {starting ? <VantaLoader size={16} tone="mono" /> : <PackageOpen />}
-          {badReport ? i.installAnyway : i.start}
+          {badReport ? i.installAnyway : engine === "arc" ? i.engine.start : i.start}
         </Button>
       </DialogFooter>
     </>
@@ -392,6 +498,39 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** The engine run: progress, and only "İptal Et" (the 4.6c contract). */
+function EngineRunningView({ install }: { install: InstallProgress }) {
+  const i = useT().torrent.install;
+  const [cancelling, setCancelling] = useState(false);
+  const buttons = runButtons(install);
+  const cancel = async () => {
+    if (cancelling || install.cancelRequested) return;
+    setCancelling(true);
+    try {
+      receiveInstall(await ipc.torrents.installCancel(install.completedId));
+    } catch (e) {
+      notify({ tone: "error", title: getT().torrent.install.engine.cancelFailed, message: errorMessage(e) });
+    } finally {
+      setCancelling(false);
+    }
+  };
+  return (
+    <>
+      <DialogBody>
+        <EngineProgress install={install} />
+      </DialogBody>
+      <DialogFooter className="justify-end">
+        {buttons.cancel ? (
+          <Button onClick={() => void cancel()} disabled={buttons.cancelDisabled || cancelling}>
+            {buttons.cancelDisabled ? <VantaLoader size={16} tone="mono" /> : null}
+            {buttons.cancelDisabled ? i.engine.stopping : i.engine.cancel}
+          </Button>
+        ) : null}
+      </DialogFooter>
+    </>
+  );
+}
+
 /** After this long the user may stop following a run ("Takibi bırak"). */
 const DISMISS_AFTER_SECS = 10;
 
@@ -501,6 +640,11 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
   const [report, setReport] = useState<VerifyReport | null>(null);
   const [verifying, setVerifying] = useState(false);
   const phase = install.phase === "running" ? "uncertain" : install.phase;
+  const kind = endKind(install);
+  const engineRun = install.engine === "arc";
+  const e = i.engine;
+  const [cleaningPartial, setCleaningPartial] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const installed = phase === "completed" || phase === "uncertain";
   const empty = install.writtenBytes === 0;
 
@@ -537,6 +681,30 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
 
   const retry = () => useTorrents.setState({ install: null });
 
+  const cleanPartial = async () => {
+    if (cleaningPartial) return;
+    setCleaningPartial(true);
+    try {
+      const freed = await ipc.torrents.installCleanPartial(install.completedId);
+      notify({ tone: "success", title: getT().torrent.install.engine.partialCleaned(formatSize(freed)), message: getT().torrent.install.gameUntouched });
+      // The cleaned run is over; the next open starts from the setup page.
+      useTorrents.setState({ install: null });
+    } catch (err) {
+      notify({ tone: "error", title: getT().torrent.install.engine.partialCleanFailed, message: errorMessage(err) });
+      setCleaningPartial(false);
+    }
+  };
+
+  const retryWithWizard = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      if (!(await startInstall(item.id, install.target, { engine: "wizard" }))) setRetrying(false);
+    } catch {
+      setRetrying(false);
+    }
+  };
+
   return (
     <>
       <DialogBody className="space-y-4">
@@ -544,34 +712,55 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
-            {install.dismissed ? i.dismissedTitle : i.titles[phase]}
-            {install.exitCode !== null && phase !== "completed" ? (
+            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : i.titles[phase]}
+            {kind === "interrupted" ? (
+              <span className="inline-flex h-[20px] items-center rounded-md border border-warning/40 bg-warning/10 px-1.5 text-[11px] font-medium text-warning">
+                {e.interrupted}
+              </span>
+            ) : null}
+            {install.exitCode !== null && phase !== "completed" && !engineRun ? (
               <span className="numeric ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
             ) : null}
           </p>
           <p className="numeric mt-1 truncate text-[12px] text-muted-foreground select-text" title={install.target}>
             {i.writtenTo(formatSize(install.writtenBytes), install.target)}
           </p>
-          {phase === "cancelled" ? (
-            <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
-              {cancelText(i, install.exitCode)}
-              {!empty ? i.leftovers : ""}
-            </p>
-          ) : null}
-          {phase === "failed" ? (
-            <p className="mt-2 text-[12px] leading-relaxed text-warning">
-              {failureText(i, install.exitCode)}
-              {i.failedHint}
-            </p>
-          ) : null}
-          {phase === "uncertain" ? (
+          {kind === "interrupted" ? (
             <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
               <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-              {install.dismissed ? i.dismissedHint : i.uncertainHint}
+              {e.interruptedHint}
+            </p>
+          ) : null}
+          {kind !== "interrupted" && phase === "cancelled" ? (
+            <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
+              {engineRun
+                ? `${install.percent !== null ? e.cancelledAt(String(Math.floor(install.percent))) : i.rolledBack} ${install.partialCleanable || !empty ? e.cancelledHint : ""}`.trim()
+                : `${cancelText(i, install.exitCode)}${!empty ? i.leftovers : ""}`}
+            </p>
+          ) : null}
+          {kind !== "interrupted" && phase === "failed" ? (
+            <p className="mt-2 text-[12px] leading-relaxed text-warning">
+              {engineRun ? `${e.failed} ${e.failedHint}` : `${failureText(i, install.exitCode)}${i.failedHint}`}
+            </p>
+          ) : null}
+          {kind !== "interrupted" && phase === "uncertain" ? (
+            <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
+              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+              {install.dismissed ? i.dismissedHint : engineRun ? e.uncertain : i.uncertainHint}
             </p>
           ) : null}
           {phase === "completed" ? (
             <p className="mt-2 text-[12px] text-muted-foreground">{i.completedHint}</p>
+          ) : null}
+          {engineRun && install.report ? (
+            <>
+              {phase === "completed" ? (
+                <p className="numeric mt-2 text-[12px] text-foreground">{e.completedSummary(install.report.filesOk, durationText(i, install.report.secs))}</p>
+              ) : null}
+              {install.report.error ? <p className="numeric mt-2 text-[12px] break-words text-warning select-text">{install.report.error}</p> : null}
+              {install.report.problemCount > 0 ? <p className="mt-2 text-[12px] text-warning">{e.problems(install.report.problemCount)}</p> : null}
+              <EngineLog report={install.report} />
+            </>
           ) : null}
           {installed && install.components ? <ComponentLine audit={install.components} /> : null}
         </div>
@@ -618,6 +807,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(() => {})} aria-label={i.openDownloadFolder} size="icon" title={i.openDownloadFolder}>
               <FolderOpen />
             </Button>
+            {phase === "uncertain" && canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void cleanPartial()} /> : null}
             <Button onClick={() => setConfirmClean(true)} disabled={!item.present || verifying}>
               <Trash2 />
               {i.clean(formatSize(item.totalBytes))}
@@ -632,7 +822,14 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button variant="ghost" className="mr-auto" onClick={onClose}>
               {t.common.close}
             </Button>
-            <Button variant="primary" onClick={retry}>
+            {canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void cleanPartial()} /> : null}
+            {canRetryWithWizard(install) ? (
+              <Button onClick={() => void retryWithWizard()} disabled={retrying}>
+                {retrying ? <VantaLoader size={16} tone="mono" /> : <PackageOpen />}
+                {e.retryWizard}
+              </Button>
+            ) : null}
+            <Button variant="primary" onClick={retry} disabled={cleaningPartial || retrying}>
               <RotateCcw />
               {i.reinstall}
             </Button>

@@ -96,6 +96,11 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             <VantaLoader size={14} />
             <span className="truncate">{t.completed.installing(formatSize(install.writtenBytes))}</span>
           </span>
+        ) : install?.interrupted ? (
+          <span className="flex min-w-0 items-center gap-1.5 text-warning">
+            <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{t.completed.interrupted}</span>
+          </span>
         ) : item.setup ? (
           <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={item.setup.relativePath}>
             <PackageOpen className="size-3.5 shrink-0 text-brand" aria-hidden />

@@ -1,0 +1,96 @@
+// Run with `pnpm test`: the install dialog's pure rules.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildOptions,
+  canCleanPartial,
+  canRetryWithWizard,
+  chooseEngine,
+  endKind,
+  fallbackReason,
+  initialSelection,
+  isMissing,
+  runButtons,
+  toggleComponent,
+} from "../src/features/torrent/install-options.ts";
+
+const comp = (name, over = {}) => ({ name, description: "", defaultOn: true, archivePresent: true, base: false, exclusive: false, ...over });
+const report = (over = {}) => ({
+  schema: 1,
+  engineVersion: "1",
+  supported: true,
+  reason: null,
+  game: "G",
+  innoVersion: null,
+  components: [
+    comp("base", { base: true }),
+    comp("english", { exclusive: true }),
+    comp("turkish", { exclusive: true, defaultOn: false }),
+    comp("extras", { defaultOn: false }),
+    comp("voice", { archivePresent: false }),
+  ],
+  runtimes: [],
+  outputBytes: null,
+  steps: 1,
+  missingArchives: [],
+  memory: { totalBytes: 0, autoLimitGb: null, autoHeavyJobs: null },
+  ...over,
+});
+
+test("probe supported starts with the engine; unsupported or failed falls back to the wizard", () => {
+  assert.equal(chooseEngine({ state: "ready", report: report() }), "arc");
+  assert.equal(chooseEngine({ state: "ready", report: report({ supported: false }) }), "wizard");
+  assert.equal(chooseEngine({ state: "error", message: "x" }), "wizard");
+  assert.equal(chooseEngine({ state: "loading" }), "wizard");
+  assert.equal(fallbackReason({ state: "error", message: "x" }), "failed");
+  assert.equal(fallbackReason({ state: "ready", report: report({ supported: false }) }), "unsupported");
+  assert.equal(fallbackReason({ state: "ready", report: report() }), null);
+});
+
+test("initial selection: base + defaults, never a missing archive", () => {
+  assert.deepEqual([...initialSelection(report())].sort(), ["base", "english"]);
+});
+
+test("exclusive groups behave like radios, locked and missing never change", () => {
+  const r = report();
+  let sel = initialSelection(r);
+  sel = toggleComponent(r, sel, "turkish");
+  assert.ok(sel.has("turkish") && !sel.has("english"));
+  assert.deepEqual([...toggleComponent(r, sel, "turkish")].sort(), [...sel].sort(), "exclusive cannot be unticked");
+  assert.ok(toggleComponent(r, sel, "base").has("base"), "base stays");
+  assert.ok(!toggleComponent(r, sel, "voice").has("voice"), "missing stays off");
+  assert.ok(toggleComponent(r, sel, "extras").has("extras"));
+});
+
+test("archives not downloaded are disabled, also through missingArchives", () => {
+  const r = report({ missingArchives: ["extras"] });
+  assert.ok(isMissing(r.components[4], r.missingArchives));
+  assert.ok(isMissing(r.components[3], r.missingArchives));
+  assert.ok(!toggleComponent(r, initialSelection(r), "extras").has("extras"));
+});
+
+test("options: wizard sends only the engine; default selection omits components", () => {
+  const r = report();
+  const sel = initialSelection(r);
+  assert.deepEqual(buildOptions("wizard", r, sel, { mode: "auto", limitGb: 4 }), { engine: "wizard" });
+  assert.deepEqual(buildOptions("arc", r, sel, { mode: "auto", limitGb: 4 }), { engine: "arc", components: null, memoryLimitGb: null });
+  const custom = buildOptions("arc", r, toggleComponent(r, sel, "extras"), { mode: "custom", limitGb: 6.7 });
+  assert.equal(custom.memoryLimitGb, 6);
+  assert.ok(custom.components?.includes("extras"));
+});
+
+test("engine run: only cancel (disabled once requested); wizard run: only dismiss", () => {
+  assert.deepEqual(runButtons({ engine: "arc", cancelRequested: false }), { cancel: true, cancelDisabled: false, dismiss: false });
+  assert.deepEqual(runButtons({ engine: "arc", cancelRequested: true }), { cancel: true, cancelDisabled: true, dismiss: false });
+  assert.deepEqual(runButtons({ engine: "wizard", cancelRequested: false }), { cancel: false, cancelDisabled: false, dismiss: true });
+});
+
+test("uncertain, interrupted and partialCleanable views", () => {
+  assert.equal(endKind({ phase: "uncertain", interrupted: false }), "uncertain");
+  assert.equal(endKind({ phase: "failed", interrupted: true }), "interrupted");
+  assert.equal(canCleanPartial({ partialCleanable: true, phase: "cancelled" }), true);
+  assert.equal(canCleanPartial({ partialCleanable: true, phase: "uncertain" }), true);
+  assert.equal(canCleanPartial({ partialCleanable: false, phase: "failed" }), false);
+  assert.equal(canRetryWithWizard({ engine: "arc", phase: "failed", interrupted: false }), true);
+  assert.equal(canRetryWithWizard({ engine: "wizard", phase: "failed", interrupted: false }), false);
+});

@@ -1,0 +1,131 @@
+/**
+ * Pure rules of the install dialog (no Tauri/React import, so `pnpm test`
+ * runs them under Node).
+ * - `chooseEngine`: the probe decides the starting engine; a probe that
+ *   fails or says `supported: false` means the repack's own wizard.
+ * - `initialSelection` / `toggleComponent`: base components are locked,
+ *   `exclusive` ones behave like radios, a component whose archive was not
+ *   downloaded can never be chosen.
+ * - `runButtons`: a running engine only offers "cancel"; a running wizard
+ *   only offers "stop following".
+ */
+import type { ComponentOption, InstallEngine, InstallOptionsInput, InstallProgress, ProbeReport } from "../../lib/tauri.ts";
+
+export type ProbeState =
+  | { state: "loading" }
+  | { state: "ready"; report: ProbeReport }
+  | { state: "error"; message: string };
+
+/** Why the wizard is used instead of the engine (`null` = the engine is available). */
+export type FallbackReason = "unsupported" | "failed" | null;
+
+export function fallbackReason(probe: ProbeState): FallbackReason {
+  if (probe.state === "error") return "failed";
+  if (probe.state === "ready" && !probe.report.supported) return "unsupported";
+  return null;
+}
+
+/** The engine a dialog starts with once the probe answered. */
+export function chooseEngine(probe: ProbeState): InstallEngine {
+  return probe.state === "ready" && probe.report.supported ? "arc" : "wizard";
+}
+
+/** Not selectable: its archive was not downloaded. */
+export const isMissing = (c: ComponentOption, missingArchives: readonly string[]): boolean =>
+  !c.archivePresent || missingArchives.includes(c.name);
+
+/** Locked on: part of the base game. */
+export const isLocked = (c: ComponentOption): boolean => c.base;
+
+/** Names selected at the start: base + defaults that exist; one pick per exclusive group. */
+export function initialSelection(report: ProbeReport): Set<string> {
+  const picked = new Set<string>();
+  let exclusiveTaken = false;
+  for (const c of report.components) {
+    if (isMissing(c, report.missingArchives)) continue;
+    if (c.base) picked.add(c.name);
+    else if (c.defaultOn) {
+      if (c.exclusive) {
+        if (exclusiveTaken) continue;
+        exclusiveTaken = true;
+      }
+      picked.add(c.name);
+    }
+  }
+  return picked;
+}
+
+/**
+ * The selection after the user clicked `name`. Locked and missing ones never
+ * change; ticking an exclusive one unticks the other exclusive ones, and
+ * an exclusive one cannot be unticked (exactly one stays chosen).
+ */
+export function toggleComponent(report: ProbeReport, selected: ReadonlySet<string>, name: string): Set<string> {
+  const target = report.components.find((c) => c.name === name);
+  const next = new Set(selected);
+  if (!target || isLocked(target) || isMissing(target, report.missingArchives)) return next;
+  if (target.exclusive) {
+    for (const c of report.components) if (c.exclusive) next.delete(c.name);
+    next.add(name);
+    return next;
+  }
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  return next;
+}
+
+/** True when the selection is the engine's own default (then `components` is omitted). */
+export function isDefaultSelection(report: ProbeReport, selected: ReadonlySet<string>): boolean {
+  const base = initialSelection(report);
+  return base.size === selected.size && [...base].every((n) => selected.has(n));
+}
+
+export type MemoryMode = "auto" | "custom";
+
+/** Everything the dialog hands to `torrent_install_start`. */
+export function buildOptions(
+  engine: InstallEngine,
+  report: ProbeReport | null,
+  selected: ReadonlySet<string>,
+  memory: { mode: MemoryMode; limitGb: number },
+): InstallOptionsInput {
+  if (engine === "wizard" || report === null) return { engine: "wizard" };
+  return {
+    engine: "arc",
+    components: isDefaultSelection(report, selected) ? null : [...selected],
+    memoryLimitGb: memory.mode === "custom" ? Math.max(1, Math.floor(memory.limitGb)) : null,
+  };
+}
+
+/** Runtimes the repack would install that this computer lacks. */
+export const missingRuntimes = (report: ProbeReport) => report.runtimes.filter((r) => !r.installed);
+
+export interface RunButtons {
+  /** "İptal Et" (`torrent_install_cancel`). */
+  cancel: boolean;
+  /** Disabled and shown as "Durduruluyor…". */
+  cancelDisabled: boolean;
+  /** "İzlemeyi Kapat" (`torrent_install_dismiss`). */
+  dismiss: boolean;
+}
+
+/** The 4.6c contract: an engine run is cancelled, a wizard run is only dismissed. */
+export function runButtons(install: Pick<InstallProgress, "engine" | "cancelRequested">): RunButtons {
+  if (install.engine === "arc") return { cancel: true, cancelDisabled: install.cancelRequested, dismiss: false };
+  return { cancel: false, cancelDisabled: false, dismiss: true };
+}
+
+export type EndKind = "completed" | "cancelled" | "failed" | "uncertain" | "interrupted";
+
+/** How the finished view names a run; an `interrupted` run is its own state. */
+export function endKind(install: Pick<InstallProgress, "phase" | "interrupted">): EndKind {
+  if (install.interrupted) return "interrupted";
+  return install.phase === "running" ? "uncertain" : install.phase;
+}
+
+/** Offered after an engine run that did not finish. */
+export const canRetryWithWizard = (install: Pick<InstallProgress, "engine" | "phase" | "interrupted">): boolean =>
+  install.engine === "arc" && (install.phase === "failed" || install.interrupted);
+
+export const canCleanPartial = (install: Pick<InstallProgress, "partialCleanable" | "phase">): boolean =>
+  install.partialCleanable && install.phase !== "running";
