@@ -55,7 +55,7 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
   return (
     <div className="card-edge mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-card-border bg-surface px-4 py-2.5 text-[13px]">
       <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+      <p className="flex min-w-0 grow basis-[320px] items-baseline gap-x-2 whitespace-nowrap">
         <span className="numeric min-w-0 truncate text-foreground select-text" title={settings.downloadDir}>
           {settings.downloadDir}
         </span>
@@ -63,12 +63,12 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
           ·
         </span>
         {drive ? (
-          <span className={cn("numeric", low ? "text-warning" : "text-muted-foreground")}>
+          <span className={cn("numeric shrink-0", low ? "text-warning" : "text-muted-foreground")}>
             <span className="font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> {t.disk.free}
             {low ? t.disk.almostFull : ""}
           </span>
         ) : (
-          <span className="text-faint">{t.disk.readingFree}</span>
+          <span className="shrink-0 text-faint">{t.disk.readingFree}</span>
         )}
       </p>
       <div className="flex shrink-0 items-center gap-1">

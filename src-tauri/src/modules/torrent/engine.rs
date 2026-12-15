@@ -7,9 +7,10 @@
 //!   partial last line waits for the rest, a line over 64 KiB is dropped,
 //!   junk and unknown `kind`s are skipped.
 //! - [`EngineState::apply`]: the lines in `seq` order → what the dialog
-//!   shows: stage, step, percent (`outDone / outTotal`: `inDone` fills early
-//!   because input is read ahead), speed over a 5 s window, time left, and
-//!   the `done` report.
+//!   shows: stage, step, percent, speed over a 5 s window, time left, and
+//!   the `done` report. A stage is measured by `outDone / outTotal` (`inDone`
+//!   fills early because input is read ahead).
+//! - [`overall_percent`]: the stages on one bar that never goes back.
 //! - [`classify_engine`]: how a run ended, from `done` and the exit code.
 //! - [`quote_arg`] + [`engine_args`]: the `install …` command line (MSVCRT
 //!   quoting; quotes and control characters are refused, never escaped).
@@ -189,6 +190,37 @@ fn step_kind(kind: Option<&str>) -> StepKind {
     }
 }
 
+/// Where a stage lies on the bar of the whole install: writing the game takes
+/// nearly all the time, checking it at the end a little. The last percent is
+/// left for the engine's `done`.
+fn stage_span(stage: EngineStage) -> Option<(f32, f32)> {
+    Some(match stage {
+        EngineStage::Scanning => (0.0, 2.0),
+        EngineStage::Preparing => (2.0, 4.0),
+        EngineStage::Verifying => (4.0, 14.0),
+        EngineStage::Installing => (14.0, 92.0),
+        EngineStage::Checking => (92.0, 99.0),
+        EngineStage::Other => return None,
+    })
+}
+
+/// How far the whole install is, with `done` of `total` of `stage` behind it.
+/// Never less than `before`: a stage that starts over (or an engine that
+/// skips one) leaves the bar where it was. `None` until a stage can be
+/// measured.
+pub fn overall_percent(before: Option<f32>, stage: EngineStage, done: u64, total: u64) -> Option<f32> {
+    let now = stage_span(stage).and_then(|(from, to)| {
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let measured = (total > 0).then(|| from + (to - from) * (done.min(total) as f64 / total as f64) as f32);
+        // Reaching a later stage is progress even when it cannot be measured.
+        measured.or(before.map(|_| from))
+    });
+    match (before, now) {
+        (Some(before), Some(now)) => Some(before.max(now)),
+        (before, now) => now.or(before),
+    }
+}
+
 /// What the dialog shows of an engine run, built from its lines.
 #[derive(Debug, Clone, Default)]
 pub struct EngineState {
@@ -198,8 +230,11 @@ pub struct EngineState {
     pub version: Option<String>,
     pub stage: Option<EngineStage>,
     pub step: Option<EngineStep>,
+    /// Of the whole install ([`overall_percent`]).
     pub percent: Option<f32>,
     pub bytes_per_sec: Option<u64>,
+    /// Of the stages that write and check the game; the ones before say
+    /// nothing about how long the install takes.
     pub eta_secs: Option<u64>,
     /// Bytes written into the target so far.
     pub written: u64,
@@ -281,9 +316,7 @@ impl EngineState {
         } else {
             (line.in_done.min(line.in_total), line.in_total)
         };
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-        let percent = (total > 0).then(|| (done as f64 / total as f64 * 100.0) as f32);
-        self.percent = percent;
+        self.percent = overall_percent(self.percent, stage, done, total);
         if self.window.back().is_some_and(|&(last_t, last)| done < last || t < last_t) {
             self.window.clear();
         }
@@ -297,7 +330,8 @@ impl EngineState {
             }
             _ => None,
         };
-        self.eta_secs = self.bytes_per_sec.filter(|&bps| bps > 0 && total > 0).map(|bps| (total - done).div_ceil(bps));
+        let writes = matches!(stage, EngineStage::Installing | EngineStage::Checking);
+        self.eta_secs = self.bytes_per_sec.filter(|&bps| writes && bps > 0 && total > 0).map(|bps| (total - done).div_ceil(bps));
     }
 
     /// The run's report, once its `done` line came.
@@ -556,14 +590,18 @@ mod tests {
         let mut state = EngineState::default();
         // Input is 90 % read while a quarter is decoded: the quarter counts.
         state.apply(progress(1, 0, "installing", 1000, 4000));
-        assert_eq!(state.percent, Some(25.0));
+        assert_eq!(state.percent, Some(33.5), "a quarter of the install stage (14–92)");
         assert_eq!(state.written, 1000);
-        // Over the total is held at 100.
+        // Over the total is held at the stage's end.
         state.apply(progress(2, 100, "installing", 5000, 4000));
-        assert_eq!(state.percent, Some(100.0));
+        assert_eq!(state.percent, Some(92.0));
         // A stage without decoded totals is measured by what it read.
+        let mut archives = EngineState::default();
+        archives.apply(progress(1, 0, "verifying", 0, 0));
+        assert_eq!(archives.percent, Some(13.0), "900 of 1000 read (4–14)");
+        // An earlier stage coming back does not pull the bar back.
         state.apply(progress(3, 200, "verifying", 0, 0));
-        assert_eq!((state.stage, state.percent), (Some(EngineStage::Verifying), Some(90.0)));
+        assert_eq!((state.stage, state.percent), (Some(EngineStage::Verifying), Some(92.0)));
         state.apply(progress(4, 300, "other", 0, 0));
         assert_eq!(state.stage, Some(EngineStage::Other));
         // The engine's closing line (zeroed totals) changes nothing shown.
@@ -573,13 +611,48 @@ mod tests {
             state.apply(closing);
         }
         assert_eq!((state.stage, state.percent, state.step.clone()), before);
-        // Nothing to measure: no percent.
+        // Nothing to measure: the bar stays where it is.
         let empty = parse_line(&line(10, 400, r#""kind":"progress","phaseId":"scanning""#));
         if let Some(empty) = empty {
             state.apply(empty);
         }
-        assert_eq!((state.stage, state.percent), (Some(EngineStage::Scanning), None));
+        assert_eq!((state.stage, state.percent), (Some(EngineStage::Scanning), Some(92.0)));
         assert_eq!(state.written, 4000, "written bytes only grow");
+    }
+
+    #[test]
+    fn the_whole_install_is_one_bar_that_never_goes_back() {
+        let mut state = EngineState::default();
+        if let Some(scanning) = parse_line(&line(1, 0, r#""kind":"progress","phaseId":"scanning""#)) {
+            state.apply(scanning);
+        }
+        assert_eq!(state.percent, None, "nothing measured yet: the bar sweeps");
+        // Every stage counts from 0 again, as the engine sends it.
+        let stages = ["scanning", "preparing", "verifying", "installing", "other", "checking"];
+        let steps = stages.iter().flat_map(|stage| [1, 500, 1000].map(|done| (*stage, done)));
+        let mut seen: Vec<f32> = Vec::new();
+        for (seq, (stage, done)) in (2..).zip(steps) {
+            state.apply(progress(seq, seq * 100, stage, done, 1000));
+            seen.extend(state.percent);
+        }
+        assert_eq!(seen.len(), 18);
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+        assert_eq!(seen.last(), Some(&99.0), "the rest is the engine's `done`");
+        state.apply(Line { seq: 90, t: 9_000, body: Body::Done(DoneLine { ok: true, ..DoneLine::default() }) });
+        assert_eq!(state.percent, Some(100.0));
+
+        // A later stage that cannot be measured still moves the bar to its start.
+        assert_eq!(overall_percent(Some(50.0), EngineStage::Checking, 0, 0), Some(92.0));
+        assert_eq!(overall_percent(None, EngineStage::Installing, 0, 0), None);
+        assert_eq!(overall_percent(None, EngineStage::Other, 5, 10), None);
+    }
+
+    #[test]
+    fn time_left_is_not_given_before_the_game_is_written() {
+        let mut state = EngineState::default();
+        state.apply(progress(1, 0, "verifying", 0, 100_000));
+        state.apply(progress(2, 2_000, "verifying", 20_000, 100_000));
+        assert_eq!((state.bytes_per_sec, state.eta_secs), (Some(10_000), None));
     }
 
     #[test]
@@ -607,11 +680,11 @@ mod tests {
         assert!(state.apply(progress(5, 0, "installing", 10, 100)));
         assert!(!state.apply(progress(4, 1, "installing", 90, 100)), "an older line");
         assert!(!state.apply(progress(5, 2, "installing", 90, 100)), "the same line again");
-        assert_eq!(state.percent, Some(10.0));
+        assert_eq!(state.percent, Some(21.8));
         let done = Line { seq: 6, t: 3, body: Body::Done(DoneLine { cancelled: true, exit_code: 4, ..DoneLine::default() }) };
         assert!(state.apply(done));
         assert!(!state.apply(progress(7, 4, "installing", 99, 100)), "nothing after done");
-        assert_eq!(state.percent, Some(10.0), "a cancelled run keeps where it stopped");
+        assert_eq!(state.percent, Some(21.8), "a cancelled run keeps where it stopped");
     }
 
     #[test]

@@ -15,6 +15,8 @@ export const tray = {
   downloads: "İndirmeler",
   activeCount: (n: number) => `${n} aktif`,
   pausedCount: (n: number) => `${n} duraklatıldı`,
+  failedCount: (n: number) => `${n} hatalı`,
+  installing: "Kuruluyor",
   totalSpeed: "Toplam indirme hızı",
   progress: (name: string) => `${name} ilerlemesi`,
   openDownloads: "İndirmeler'i aç",

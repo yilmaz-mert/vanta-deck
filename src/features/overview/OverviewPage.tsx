@@ -1,24 +1,27 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, Play, Activity } from "lucide-react";
+import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, PackageOpen, Play, Activity } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
 import { useCatalog } from "@/app/catalog";
 import { backupAll, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
-import { formatEta, useTorrents } from "@/app/torrents";
+import { formatEta, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
-import { formatSpeed } from "@/lib/format";
+import { formatPercent, formatSpeed } from "@/lib/format";
+import { isInstalling, rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
+import { InstallLine } from "@/components/game/InstallLine";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useCatalogCovers } from "@/features/catalog";
-import { ProgressBar, SnapshotSlots } from "@/features/cloud-save";
+import { JobBar, SnapshotSlots } from "@/features/cloud-save";
 import {
   cleanableBytes,
   DrivesSummaryCard,
@@ -229,6 +232,8 @@ function ActivityCard() {
   const rows = useTorrents((s) => s.rows);
   const history = useTorrents((s) => s.history);
   const navigate = useUiStore((s) => s.navigate);
+  const { active, speed } = useDownloadSummary();
+  const install = useTorrents((s) => (isInstalling(s.install) ? s.install : null));
   const live = rows?.filter((r) => r.status === "downloading" || r.status === "checking") ?? [];
 
   useEffect(() => {
@@ -236,10 +241,9 @@ function ActivityCard() {
     ensureSystemScan();
   }, []);
 
-  if (live.length === 0) return <SummaryCard />;
+  if (live.length === 0 && install === null) return <SummaryCard />;
 
-  const speed = live.reduce((sum, r) => sum + r.downloadSpeed, 0);
-  const shown = live.slice(0, 2);
+  const shown = live.slice(0, install ? 1 : 2);
 
   return (
     <Panel className="flex-1">
@@ -249,25 +253,35 @@ function ActivityCard() {
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <span aria-hidden className="live-dot size-2 rounded-full bg-brand-alt" />
-            <span className="numeric text-foreground">{formatSpeed(speed)}</span>
+            {active > 0 ? <span className="numeric text-foreground">{formatSpeed(speed)}</span> : a.installing}
           </span>
         }
       />
-      <SpeedSparkline className="mx-5 mt-2" samples={history} height={44} label={a.sparkline(formatSpeed(speed))} />
-      <ul className="flex flex-col gap-4 px-5 pt-4 pb-4" aria-live="polite">
+      {/* Spoken when something starts or ends; the numbers below change every second. */}
+      <p role="status" className="sr-only">
+        {a.status(active, install?.name ?? null)}
+      </p>
+      {active > 0 ? <SpeedSparkline className="mx-5 mt-2" samples={history} height={44} label={a.sparkline(formatSpeed(speed))} /> : null}
+      <ul className="flex flex-col gap-4 px-5 pt-4 pb-4">
+        {install ? (
+          <li className="min-w-0">
+            <p className="mb-1.5 flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground" title={install.name}>
+              <PackageOpen className="size-4 shrink-0 text-brand" aria-label={a.installing} />
+              <span className="truncate">{install.name}</span>
+            </p>
+            <InstallLine install={install} />
+          </li>
+        ) : null}
         {shown.map((r) => {
-          const ratio = r.totalBytes > 0 ? Math.min(1, r.progressBytes / r.totalBytes) : 0;
           return (
             <li key={r.id} className="min-w-0">
               <p className="truncate text-[13px] font-medium text-foreground" title={r.name}>
                 {r.name}
               </p>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-elevated" role="progressbar" aria-label={a.progress(r.name)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(ratio * 100)}>
-                <div className="h-full origin-left rounded-full bg-brand transition-transform duration-700 ease-out" style={{ transform: `scaleX(${ratio})` }} />
-              </div>
+              <ProgressBar className="mt-1.5" label={a.progress(r.name)} value={rowRatio(r)} state={rowBarState(r)} />
               <p className="numeric mt-1.5 flex gap-3 text-[12px] text-muted-foreground">
-                <span className="text-foreground">{t.common.percent(Math.floor(ratio * 100))}</span>
-                <span>{formatSpeed(r.downloadSpeed)}</span>
+                <span className="min-w-[6ch] text-foreground">{formatPercent(rowRatio(r) ?? 0)}</span>
+                <span className="min-w-[12ch]">{r.status === "checking" ? t.torrent.status.checking : formatSpeed(r.downloadSpeed)}</span>
                 {r.etaSecs !== null ? <span>{t.torrent.eta.left(formatEta(r.etaSecs))}</span> : null}
               </p>
             </li>
@@ -606,7 +620,7 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
             <p className="truncate text-[13px] text-foreground">
               {t.cloud.phases[active.phase]}: <span className="font-medium">{active.title}</span>
             </p>
-            <ProgressBar value={active.progress} className="mt-2" />
+            <JobBar job={active} className="mt-2" />
           </div>
         ) : latest ? (
           <ul aria-label={c.recentBackups} className="flex flex-col gap-2.5">

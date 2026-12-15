@@ -17,6 +17,7 @@ pub mod power;
 pub mod retired;
 pub mod secrets;
 pub mod shell;
+pub mod taskbar;
 #[cfg(test)]
 pub mod test_support;
 pub mod title;

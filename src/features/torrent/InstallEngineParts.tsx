@@ -4,12 +4,14 @@ import { formatEta, formatSize } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { type Messages, useT } from "@/i18n";
-import { formatSpeed } from "@/lib/format";
+import { formatPercent, formatSpeed } from "@/lib/format";
 import type { ComponentOption, EngineReport, InstallEngine, InstallPriority, InstallProgress, ProbeReport } from "@/lib/tauri";
+import { installBarState, installRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
 import { isLocked, isMissing, type MemoryMode, missingRuntimes } from "./install-options";
 
@@ -258,19 +260,20 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Big percentage, bar, stage/step, live speed and time left. */
+/** Big percentage and bar of the whole install, stage/step, live speed and time left. */
 export function EngineProgress({ install }: { install: InstallProgress }) {
   const t = useT();
   const e = t.torrent.install.engine;
-  const percent = install.percent;
+  const ratio = installRatio(install);
+  const stopping = install.cancelRequested;
   const stage = install.stage ? e.stages[install.stage] : e.stages.preparing;
   return (
     <div className="relative rounded-xl border border-card-border px-5 py-4">
-      <ScanBeam active={!install.cancelRequested} />
+      <ScanBeam active={!stopping} />
       <div className="flex items-end justify-between gap-4">
-        <p className="numeric text-[34px] leading-none font-medium text-foreground">{percent === null ? "—" : t.common.percent(Math.floor(percent))}</p>
+        <p className="numeric text-[34px] leading-none font-medium text-foreground">{ratio === null ? "—" : formatPercent(ratio)}</p>
         <div className="min-w-0 text-right">
-          <p className="text-[13px] font-medium text-foreground">{install.cancelRequested ? e.stopping : stage}</p>
+          <p className="text-[13px] font-medium text-foreground">{stopping ? e.stopping : stage}</p>
           {install.step ? (
             <p className="numeric mt-0.5 flex min-w-0 justify-end gap-2 text-[12px] text-muted-foreground">
               <span className="shrink-0">{e.stepOf(install.step.index, install.step.total)}</span>
@@ -283,28 +286,16 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
           ) : null}
         </div>
       </div>
-      <div
-        role="progressbar"
-        aria-label={e.progressLabel}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent === null ? undefined : Math.floor(percent)}
-        className="mt-3 h-1.5 overflow-hidden rounded-full bg-elevated"
-      >
-        <div
-          className="h-full origin-left rounded-full bg-brand-strong transition-transform duration-300 ease-out"
-          style={{ transform: `scaleX(${(percent ?? 0) / 100})`, width: "100%" }}
-        />
-      </div>
+      <ProgressBar className="mt-3" label={e.progressLabel} value={ratio} state={installBarState(install)} />
       <div className="mt-4 grid grid-cols-3 gap-4">
         <Stat label={e.unpacked}>{formatSize(install.writtenBytes)}</Stat>
-        <Stat label={e.speed}>{install.bytesPerSec === null ? "—" : formatSpeed(install.bytesPerSec)}</Stat>
-        <Stat label={e.eta}>{install.etaSecs === null ? e.etaUnknown : formatEta(install.etaSecs)}</Stat>
+        <Stat label={e.speed}>{install.bytesPerSec === null || stopping ? "—" : formatSpeed(install.bytesPerSec)}</Stat>
+        <Stat label={e.eta}>{stopping ? "—" : install.etaSecs === null ? e.etaUnknown : formatEta(install.etaSecs)}</Stat>
       </div>
       <p className="numeric mt-4 truncate text-[12px] text-faint select-text" title={install.target}>
         {install.target}
       </p>
-      {install.cancelRequested ? (
+      {stopping ? (
         <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-relaxed text-muted-foreground">
           <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
           {e.stoppingHint}

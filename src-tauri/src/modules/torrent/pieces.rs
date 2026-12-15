@@ -5,6 +5,11 @@
 //! Bin `b` covers pieces `[b·n/BINS, (b+1)·n/BINS)`; with fewer pieces than
 //! bins, neighbouring bins show the same piece. A bin is `0` only when none
 //! of its pieces is here, `100` only when all are — partial is `1..=99`.
+//!
+//! With only some files chosen, the map is of *their* pieces ([`chosen`]):
+//! the others are never fetched and would stay holes for good.
+
+use std::ops::Range;
 
 /// Bins on the map.
 pub const BINS: usize = 96;
@@ -23,6 +28,20 @@ pub fn bins(total: usize, have: impl Fn(usize) -> bool) -> Vec<u8> {
             fill(done, end - start)
         })
         .collect()
+}
+
+/// The pieces the chosen files touch, in order, each once. `ranges`: the
+/// pieces of every chosen file, in the torrent's order; a piece two files
+/// share belongs to both.
+pub fn chosen(ranges: impl IntoIterator<Item = Range<usize>>, total: usize) -> Vec<usize> {
+    let mut pieces = Vec::new();
+    let mut next = 0;
+    for range in ranges {
+        let end = range.end.min(total);
+        pieces.extend(range.start.max(next)..end);
+        next = next.max(end);
+    }
+    pieces
 }
 
 /// The pieces `[start, end)` bin `bin` covers (never empty while `total > 0`).
@@ -110,6 +129,23 @@ mod tests {
         // 999 of 1000 is partial too.
         let map = bins(96_000, |p| p != 0);
         assert_eq!(map[0], 99);
+    }
+
+    #[test]
+    fn a_selection_maps_only_the_pieces_of_its_files() {
+        // The second file shares piece 3 with the first; the third is empty.
+        assert_eq!(chosen([0..4, 3..5, 5..5], 1000), [0, 1, 2, 3, 4]);
+        assert_eq!(chosen([0..2, 899..1000], 900), [0, 1, 899], "never past the last piece");
+        assert!(chosen([], 1000).is_empty());
+
+        // 200 of 10 000 pieces are wanted and all here: a full map, not holes.
+        let wanted = chosen([100..200, 9_900..10_000], 10_000);
+        assert_eq!(wanted.len(), 200);
+        let have = |piece: usize| (100..200).contains(&piece) || piece >= 9_900;
+        assert!(bins(10_000, have).contains(&0), "the whole torrent's map would never fill");
+        assert!(bins(wanted.len(), |i| have(wanted[i])).iter().all(|&b| b == 100));
+        // A piece of a file left out does not count.
+        assert!(bins(wanted.len(), |i| wanted[i] == 5_000).iter().all(|&b| b == 0));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! - [`toggle_widget`] — hide the widget if visible; otherwise place it in the
 //!   bottom-right corner of the work area of the monitor under the mouse
 //!   cursor (the "active" monitor), DPI-aware, then show + focus.
+//! - [`relabel`] — the context menu in another interface language.
 //! - Command `toggle_tray_widget` — the same, for the frontend.
 //! - [`on_window_event`] — route every window event here; only the widget's
 //!   are handled. The widget hides when it loses focus (including when `main`
@@ -23,8 +24,9 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
 
+use super::appearance::{AppearanceStore, Locale, system_locale};
 use super::error::AppResult;
 use super::shell;
 
@@ -61,14 +63,46 @@ impl WidgetState {
     }
 }
 
+/// The context menu's words (the frontend's dictionaries stay in the webview).
+struct MenuText {
+    open: &'static str,
+    widget: &'static str,
+    quit: &'static str,
+}
+
+fn menu_text(locale: Locale) -> MenuText {
+    match locale {
+        Locale::Tr => MenuText { open: "Vanta Deck'i Aç", widget: "Mini Widget", quit: "Çıkış" },
+        Locale::En => MenuText { open: "Open Vanta Deck", widget: "Mini Widget", quit: "Quit" },
+    }
+}
+
+/// The items [`relabel`] changes.
+struct TrayMenu {
+    open: MenuItem<Wry>,
+    widget: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
+
+/// Puts the context menu into `locale`.
+pub fn relabel(app: &AppHandle, locale: Locale) {
+    let Some(menu) = app.try_state::<TrayMenu>() else { return };
+    let text = menu_text(locale);
+    for (item, label) in [(&menu.open, text.open), (&menu.widget, text.widget), (&menu.quit, text.quit)] {
+        log_err("translate the tray menu", item.set_text(label));
+    }
+}
+
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     app.manage(WidgetState::default());
+    let text = menu_text(app.state::<AppearanceStore>().get().locale(system_locale()));
 
-    let open = MenuItem::with_id(app, MENU_OPEN_MAIN, "Vanta Deck'i Aç", true, None::<&str>)?;
-    let widget = MenuItem::with_id(app, MENU_TOGGLE_WIDGET, "Mini Widget", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, MENU_OPEN_MAIN, text.open, true, None::<&str>)?;
+    let widget = MenuItem::with_id(app, MENU_TOGGLE_WIDGET, text.widget, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, "Çıkış", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, text.quit, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &widget, &separator, &quit])?;
+    app.manage(TrayMenu { open, widget, quit });
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Vanta Deck")
@@ -258,6 +292,12 @@ mod tests {
         assert!(permissions.contains(&"allow-quit-app") && !permissions.contains(&"allow-confirm-quit"), "the widget may ask to quit, not skip the question");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())
+    }
+
+    #[test]
+    fn the_menu_speaks_the_interface_language() {
+        assert_eq!((menu_text(Locale::Tr).open, menu_text(Locale::Tr).quit), ("Vanta Deck'i Aç", "Çıkış"));
+        assert_eq!((menu_text(Locale::En).open, menu_text(Locale::En).quit), ("Open Vanta Deck", "Quit"));
     }
 
     const FHD: PxRect = PxRect { x: 0, y: 0, width: 1920, height: 1032 };

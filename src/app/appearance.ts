@@ -6,6 +6,7 @@
  * `initAppearance()` once per window, before the first render.
  */
 import { create } from "zustand";
+import { darkenedFor, readableOn } from "@/lib/contrast";
 import { getT, isLocale, type Locale, resolveLocale, setLocale } from "@/i18n";
 import {
   type Appearance,
@@ -88,16 +89,6 @@ export function parseAppearance(value: unknown): Appearance {
   };
 }
 
-/** Black or white, whichever reads better on `hex` (one of them is always ≥4.5:1). */
-function readableOn(hex: string): string {
-  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
-    const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05 ? "#ffffff" : "#000000";
-}
-
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 /** The language "System" stands for: Rust reads Windows' (`core::appearance`). */
@@ -107,6 +98,17 @@ export const systemLocale: Locale = isLocale(window.__VANTA_SYSTEM_LOCALE__)
     ? "tr"
     : "en";
 
+/**
+ * The picked accent as text, icons and the focus ring use it: on a light
+ * palette it is darkened until it reads on that palette's surfaces. Filled
+ * buttons keep the colour as picked (`--brand-strong`).
+ */
+function accentInk(accent: string, root: HTMLElement): string {
+  const style = getComputedStyle(root);
+  const behind = ["--canvas", "--surface", "--elevated"].map((token) => style.getPropertyValue(token).trim()).filter(isHexColor);
+  return darkenedFor(accent, behind);
+}
+
 function apply(a: Appearance): void {
   setLocale(resolveLocale(a.language, systemLocale));
   const root = document.documentElement;
@@ -114,7 +116,7 @@ function apply(a: Appearance): void {
   root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
   root.dataset.font = a.font;
   const overrides: Record<string, string | null> = {
-    "--brand": a.accent,
+    "--brand": a.accent && (dark ? a.accent : accentInk(a.accent, root)),
     "--brand-strong": a.accent,
     "--brand-strong-hover": a.accent && `color-mix(in srgb, ${a.accent} 86%, black)`,
     "--primary-foreground": a.accent && readableOn(a.accent),

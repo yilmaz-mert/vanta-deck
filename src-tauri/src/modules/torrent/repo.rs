@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::model::{CompletedFile, CompletedRecord};
+use super::model::{CompletedFile, CompletedRecord, Installed};
 use crate::core::error::{AppError, AppResult};
 
 /// `(download_dir, seed_on_complete)`; `None` = the default folder.
@@ -32,7 +32,8 @@ pub fn set_settings(c: &Connection, download_dir: Option<&str>, seed_on_complete
 }
 
 /// Records a finished download; recording the same torrent again replaces
-/// the old record (a re-download). Returns its id.
+/// the old record (a re-download; what was installed from it stays known).
+/// Returns its id.
 pub fn insert_completed(c: &Connection, record: &CompletedRecord) -> AppResult<i64> {
     let files = serde_json::to_string(&record.files).map_err(|e| AppError::Integrity(format!("Dosya listesi yazılamadı: {e}")))?;
     let total = i64::try_from(record.total_bytes).unwrap_or(i64::MAX);
@@ -59,11 +60,12 @@ fn record_from(row: &Row<'_>) -> rusqlite::Result<(i64, CompletedRecord)> {
             // A list that no longer parses only loses "delete files".
             files: serde_json::from_str::<Vec<CompletedFile>>(&files).unwrap_or_default(),
             completed_at: row.get(6)?,
+            installed: row.get::<_, Option<i64>>(7)?.zip(row.get::<_, Option<String>>(8)?).map(|(at, folder)| Installed { at, folder }),
         },
     ))
 }
 
-const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at";
+const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at, installed_at, install_dir";
 
 /// Newest first.
 pub fn list_completed(c: &Connection) -> AppResult<Vec<(i64, CompletedRecord)>> {
@@ -75,6 +77,12 @@ pub fn list_completed(c: &Connection) -> AppResult<Vec<(i64, CompletedRecord)>> 
 pub fn get_completed(c: &Connection, id: i64) -> AppResult<CompletedRecord> {
     let mut stmt = c.prepare_cached(&format!("SELECT {COMPLETED_COLUMNS} FROM completed_torrents WHERE id = ?1"))?;
     stmt.query_row([id], record_from).optional()?.map(|(_, r)| r).ok_or_else(|| AppError::NotFound("Tamamlanan indirme".into()))
+}
+
+/// Download `id` was installed into `folder`.
+pub fn set_installed(c: &Connection, id: i64, folder: &str, at: i64) -> AppResult<()> {
+    c.execute("UPDATE completed_torrents SET installed_at = ?2, install_dir = ?3 WHERE id = ?1", params![id, at, folder])?;
+    Ok(())
 }
 
 pub fn delete_completed(c: &Connection, id: i64) -> AppResult<()> {
@@ -95,6 +103,7 @@ mod tests {
             output_folder: format!("D:\\T\\{hash}"),
             files: vec![CompletedFile { path: "setup.exe".into(), bytes: 10 }, CompletedFile { path: "MD5/a.md5".into(), bytes: 20 }],
             completed_at: at,
+            installed: None,
         }
     }
 
@@ -111,6 +120,24 @@ mod tests {
             delete_completed(c, a)?;
             assert!(matches!(get_completed(c, a), Err(AppError::NotFound(_))));
             assert_eq!(list_completed(c)?.len(), 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn an_install_is_remembered_with_its_download_also_after_a_re_download() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let a = insert_completed(c, &record("aa", 1))?;
+            let b = insert_completed(c, &record("bb", 2))?;
+            set_installed(c, a, "D:\\Games\\A", 50)?;
+            let installed = Some(Installed { at: 50, folder: "D:\\Games\\A".into() });
+            assert_eq!(get_completed(c, a)?.installed, installed);
+            assert_eq!(get_completed(c, b)?.installed, None);
+            insert_completed(c, &record("aa", 3))?;
+            assert_eq!(get_completed(c, a)?.installed, installed);
+            set_installed(c, a, "E:\\A", 60)?;
+            assert_eq!(get_completed(c, a)?.installed, Some(Installed { at: 60, folder: "E:\\A".into() }), "the last one counts");
             Ok(())
         })
     }

@@ -5,4 +5,4 @@
 export { CloudSavePage } from "./CloudSavePage";
 export { CloudSettingsSection } from "./CloudSettingsSection";
 export { GameCloudSection } from "./GameCloudSection";
-export { ProgressBar, SnapshotSlots } from "./parts";
+export { JobBar, SnapshotSlots } from "./parts";

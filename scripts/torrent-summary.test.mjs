@@ -1,0 +1,63 @@
+// Run with `pnpm test`: the shared download counts, the progress bars' states and the accent's contrast.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { contrast, darkenedFor, readableOn } from "../src/lib/contrast.ts";
+import { installBarState, installRatio, isInstalling, rowBarState, rowRatio, summarizeDownloads } from "../src/lib/torrent-summary.ts";
+
+const row = (id, status, extra = {}) => ({ id, status, downloadSpeed: 0, progressBytes: 10, totalBytes: 100, progressKnown: true, ...extra });
+
+test("every screen counts the same: running, failed, paused and seeding apart", () => {
+  const rows = [
+    row(1, "paused"),
+    row(2, "checking"),
+    row(3, "downloading", { downloadSpeed: 300 }),
+    row(4, "downloading", { downloadSpeed: 50 }),
+    row(5, "error"),
+    row(6, "seeding", { downloadSpeed: 7 }),
+    row(7, "completed"),
+  ];
+  const s = summarizeDownloads(rows);
+  assert.deepEqual([s.active, s.failed, s.paused, s.seeding, s.speed], [3, 1, 1, 1, 350], "a checked one counts as active, a seeding one does not");
+  assert.equal(s.lead.id, 3, "one that downloads is named before one being checked");
+  assert.deepEqual(summarizeDownloads(null), { active: 0, seeding: 0, paused: 0, failed: 0, speed: 0, lead: null });
+});
+
+test("the download named is the one that needs eyes: running, failed, paused; never a finished one", () => {
+  const lead = (...rows) => summarizeDownloads(rows).lead?.id ?? null;
+  assert.equal(lead(row(1, "paused"), row(2, "error"), row(3, "checking")), 3);
+  assert.equal(lead(row(1, "paused"), row(2, "error")), 2);
+  assert.equal(lead(row(1, "paused")), 1);
+  assert.equal(lead(row(1, "seeding"), row(2, "completed")), null);
+});
+
+test("a download's bar: its share, or nothing when nobody knows", () => {
+  assert.equal(rowRatio(row(1, "downloading")), 0.1);
+  assert.equal(rowRatio(row(1, "downloading", { progressBytes: 200 })), 1);
+  assert.equal(rowRatio(row(1, "checking", { progressBytes: 0, totalBytes: 0 })), 0);
+  assert.equal(rowRatio(row(1, "error", { progressKnown: false })), null);
+  assert.deepEqual(["checking", "downloading", "paused", "error", "seeding"].map((status) => rowBarState({ status })), ["neutral", "normal", "muted", "error", "normal"]);
+});
+
+test("an install's bar is neutral while files are checked and muted once it is stopping", () => {
+  const run = (extra) => ({ phase: "running", percent: null, stage: "installing", cancelRequested: false, ...extra });
+  assert.equal(installRatio(run({})), null);
+  assert.equal(installRatio(run({ percent: 42.5 })), 0.425);
+  assert.equal(installBarState(run({})), "normal");
+  assert.equal(installBarState(run({ stage: "verifying" })), "neutral");
+  assert.equal(installBarState(run({ stage: "checking", cancelRequested: true })), "muted");
+  assert.equal(isInstalling(null), false);
+  assert.equal(isInstalling(run({})), true);
+  assert.equal(isInstalling(run({ phase: "completed" })), false);
+});
+
+test("a picked accent is darkened on light surfaces only as far as reading it takes", () => {
+  const latte = ["#e6e9ef", "#eff1f5", "#e1e5ec"];
+  for (const accent of ["#7c6cff", "#3b82f6", "#14b8a6", "#22c55e", "#f59e0b", "#f43f5e", "#ffffff"]) {
+    const ink = darkenedFor(accent, latte);
+    assert.ok(latte.every((b) => contrast(ink, b) >= 4.5), `${accent} → ${ink}`);
+  }
+  assert.equal(darkenedFor("#1d4ed8", latte), "#1d4ed8", "dark enough already: as picked");
+  assert.ok(latte.every((b) => contrast("#8f5200", b) >= 4.5), "Latte's warning text");
+  assert.equal(readableOn("#f59e0b"), "#000000");
+  assert.equal(readableOn("#4338ca"), "#ffffff");
+});

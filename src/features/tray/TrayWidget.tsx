@@ -1,4 +1,4 @@
-import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, Maximize2, Pause, Play, Power } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, Maximize2, PackageOpen, Pause, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
@@ -7,13 +7,16 @@ import { useNotices } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { formatSpeed } from "@/lib/format";
 import { GameCover } from "@/components/game/GameCover";
+import { InstallLine } from "@/components/game/InstallLine";
 import { SessionClock } from "@/components/game/SessionClock";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { Button } from "@/components/ui/button";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
-import { errorMessage, ipc } from "@/lib/tauri";
+import { errorMessage, type InstallProgress, ipc } from "@/lib/tauri";
+import { rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { type TorrentStatus, useTorrentStatus } from "./useTorrentStatus";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -32,11 +35,14 @@ function quit() {
 
 /** 360×470 Windows 11–style flyout. Fixed layout: never scrolls. Hides on blur (Rust) or Esc. */
 export function TrayWidget() {
-  const w = useT().tray;
+  const t = useT();
+  const w = t.tray;
   const snapshot = useCoreStatus((s) => s.snapshot);
   const running = snapshot.state === "ready";
   const downloads = useTorrentStatus();
   const showDownloads = downloads.lead !== null;
+  // The flyout never scrolls: each card takes the room of a game row.
+  const gameRows = 3 - (showDownloads ? 1 : 0) - (downloads.install ? 1 : 0);
 
   useEffect(() => {
     ensureCoreStatus();
@@ -79,8 +85,13 @@ export function TrayWidget() {
 
       <div className="relative flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-3 pb-2.5">
         <CloudCard />
-        {showDownloads ? <DownloadsCard status={downloads} /> : null}
-        <QuickLaunch rowCount={showDownloads ? 2 : 3} />
+        {/* Spoken when something starts or ends; the numbers change every second. */}
+        <p role="status" className="sr-only">
+          {t.overview.activity.status(downloads.active, downloads.install?.name ?? null)}
+        </p>
+        {downloads.install ? <InstallCard install={downloads.install} /> : null}
+        {showDownloads ? <DownloadsCard status={downloads} compact={downloads.install !== null} /> : null}
+        <QuickLaunch rowCount={gameRows} />
       </div>
 
       <footer className="relative grid shrink-0 grid-cols-[1fr_auto] gap-2 border-t border-hairline p-3">
@@ -157,13 +168,40 @@ function CloudCard() {
   );
 }
 
-/** Only while something is downloading or paused: count, the lead download, total speed, one-tap pause/resume. */
-function DownloadsCard({ status }: { status: TorrentStatus }) {
-  const { lead, active, paused, speed } = status;
+/** Only while a game is being installed: which one, and how far. */
+function InstallCard({ install }: { install: InstallProgress }) {
+  const w = useT().tray;
+  return (
+    <WidgetCard>
+      <IconTile>
+        <PackageOpen />
+      </IconTile>
+      <div className="min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={openDownloads}
+          title={install.name}
+          aria-label={`${w.installing}: ${install.name}. ${w.openDownloads}`}
+          className="block max-w-full truncate rounded text-left text-[13px] font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {install.name}
+        </button>
+        <InstallLine install={install} className="mt-1.5" />
+      </div>
+    </WidgetCard>
+  );
+}
+
+/**
+ * Only while something is downloading, stopped by an error or paused: count,
+ * the lead download, total speed, one-tap pause/resume. `compact` leaves the
+ * link out (the install card above has one).
+ */
+function DownloadsCard({ status, compact }: { status: TorrentStatus; compact: boolean }) {
+  const { lead, active, paused, failed, speed } = status;
   const w = useT().tray;
   const [busy, setBusy] = useState(false);
   if (lead === null) return null;
-  const ratio = lead.totalBytes > 0 ? Math.min(1, lead.progressBytes / lead.totalBytes) : 0;
   const pausing = active > 0;
 
   const toggle = async () => {
@@ -182,40 +220,35 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
       <IconTile>
         <Download />
       </IconTile>
-      <div className="min-w-0 flex-1" aria-live="polite">
-        <p className="flex items-baseline gap-2 text-[13px] font-medium text-foreground">
+      <div className="min-w-0 flex-1">
+        <p className="flex items-baseline gap-2 text-[13px] font-medium whitespace-nowrap text-foreground">
           {w.downloads}
-          <span className="numeric text-[12px] font-normal text-muted-foreground">
-            {active > 0 ? w.activeCount(active) : w.pausedCount(paused)}
+          <span className="min-w-0 truncate text-[12px] font-normal text-muted-foreground tabular-nums">
+            {[active > 0 ? w.activeCount(active) : "", failed > 0 ? w.failedCount(failed) : "", active + failed === 0 ? w.pausedCount(paused) : ""].filter(Boolean).join(" · ")}
+          </span>
+        </p>
+        <p className="mt-0.5 flex items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
+          <span className="min-w-0 truncate" title={lead.name}>
+            {lead.name}
           </span>
           {active > 0 ? (
-            <span className="numeric ml-auto inline-flex items-center gap-0.5 text-[12px] font-normal text-muted-foreground tabular-nums" title={w.totalSpeed}>
+            <span className="numeric ml-auto inline-flex shrink-0 items-center gap-0.5" title={w.totalSpeed}>
               <ArrowDown className="size-3" aria-hidden />
               {formatSpeed(speed)}
             </span>
           ) : null}
         </p>
-        <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={lead.name}>
-          {lead.name}
-        </p>
-        <div
-          role="progressbar"
-          aria-label={w.progress(lead.name)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(ratio * 100)}
-          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-elevated"
-        >
-          <div className="h-full origin-left rounded-full bg-brand transition-transform duration-700 ease-out" style={{ transform: `scaleX(${ratio})` }} />
-        </div>
-        <button
-          type="button"
-          onClick={openDownloads}
-          className="group mt-1.5 inline-flex items-center gap-1 rounded text-[12px] font-medium text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {w.openDownloads}
-          <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
-        </button>
+        <ProgressBar className="mt-1.5" label={w.progress(lead.name)} value={rowRatio(lead)} state={rowBarState(lead)} />
+        {compact ? null : (
+          <button
+            type="button"
+            onClick={openDownloads}
+            className="group mt-1.5 inline-flex items-center gap-1 rounded text-[12px] font-medium text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {w.openDownloads}
+            <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </button>
+        )}
       </div>
       <Button
         size="icon"
@@ -231,7 +264,7 @@ function DownloadsCard({ status }: { status: TorrentStatus }) {
   );
 }
 
-/** Running games first (live timer), then the last played / newest: three rows (two beside the downloads card). */
+/** Running games first (live timer), then the last played / newest: three rows, one less for each card above. */
 function QuickLaunch({ rowCount }: { rowCount: number }) {
   const t = useT();
   const games = useLibrary((s) => s.games);

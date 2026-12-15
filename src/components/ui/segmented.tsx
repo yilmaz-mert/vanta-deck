@@ -7,11 +7,13 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  disabled = false,
 }: {
   label: string;
   options: Record<T, string>;
   value: T;
   onChange: (value: T) => void;
+  disabled?: boolean;
 }) {
   const name = useId();
   return (
@@ -20,12 +22,13 @@ export function Segmented<T extends string>({
         <label
           key={key}
           className={cn(
-            "cursor-pointer rounded-md px-3 py-1.5 text-[13px] transition-colors duration-150",
+            "rounded-md px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors duration-150",
+            disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
             "has-focus-visible:ring-2 has-focus-visible:ring-ring",
             value === key ? "bg-brand-strong font-medium text-primary-foreground" : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <input type="radio" name={name} className="sr-only" checked={value === key} onChange={() => onChange(key)} />
+          <input type="radio" name={name} className="sr-only" disabled={disabled} checked={value === key} onChange={() => onChange(key)} />
           {options[key]}
         </label>
       ))}

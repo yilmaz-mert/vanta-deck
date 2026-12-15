@@ -1,0 +1,127 @@
+//! What the taskbar button shows of this module's work (`core::taskbar`).
+//!
+//! [`Feed`] keeps the two sources apart — the Vanta engine install and the
+//! downloads — and shows the install while one runs. The repack's own wizard
+//! is not shown: it has a window (and a taskbar button) of its own.
+
+use std::sync::{Mutex, PoisonError};
+
+use tauri::AppHandle;
+
+use super::model::{InstallEngine, InstallPhase, InstallProgress, TorrentRow, TorrentStatus};
+use crate::core::taskbar::{self, Work};
+
+#[derive(Default)]
+struct Parts {
+    install: Option<Work>,
+    downloads: Option<Work>,
+}
+
+pub struct Feed {
+    app: AppHandle,
+    parts: Mutex<Parts>,
+}
+
+impl Feed {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app, parts: Mutex::default() }
+    }
+
+    /// Every snapshot of an install.
+    pub fn install(&self, progress: &InstallProgress) {
+        self.update(|parts| parts.install = of_install(progress));
+        if progress.phase == InstallPhase::Failed && progress.engine == InstallEngine::Arc && !progress.interrupted {
+            taskbar::fail(&self.app);
+        }
+    }
+
+    pub fn downloads(&self, rows: &[TorrentRow]) {
+        self.update(|parts| parts.downloads = of_downloads(rows));
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Parts)) {
+        let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut parts);
+        taskbar::show(&self.app, parts.install.or(parts.downloads));
+    }
+}
+
+fn of_install(progress: &InstallProgress) -> Option<Work> {
+    let running = progress.phase == InstallPhase::Running && progress.engine == InstallEngine::Arc;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    running.then(|| Work::Running(progress.percent.map(|p| p.clamp(0.0, 100.0) as u8)))
+}
+
+/// What runs wins over what failed, and that over what is paused. Files being
+/// checked have no share of the download yet.
+fn of_downloads(rows: &[TorrentRow]) -> Option<Work> {
+    let with = |status: TorrentStatus| rows.iter().filter(move |r| r.status == status);
+    if with(TorrentStatus::Downloading).next().is_some() {
+        return Some(Work::Running(share(with(TorrentStatus::Downloading))));
+    }
+    if with(TorrentStatus::Checking).next().is_some() {
+        return Some(Work::Running(None));
+    }
+    if with(TorrentStatus::Error).next().is_some() {
+        return Some(Work::Failed(share(with(TorrentStatus::Error)).unwrap_or(100)));
+    }
+    share(with(TorrentStatus::Paused)).map(Work::Paused)
+}
+
+/// Bytes here of all bytes, in percent; `None` when nobody knows.
+fn share<'a>(rows: impl Iterator<Item = &'a TorrentRow>) -> Option<u8> {
+    let (done, total) = rows
+        .filter(|r| r.progress_known)
+        .fold((0_u128, 0_u128), |(done, total), r| (done + u128::from(r.progress_bytes), total + u128::from(r.total_bytes)));
+    (total > 0).then(|| u8::try_from((done * 100 / total).min(100)).unwrap_or(100))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::install_run::new_progress;
+    use super::*;
+
+    fn row(status: TorrentStatus, done: u64, total: u64) -> TorrentRow {
+        TorrentRow {
+            id: 1,
+            name: "x".into(),
+            status,
+            progress_bytes: done,
+            total_bytes: total,
+            progress_known: true,
+            download_speed: 0,
+            upload_speed: 0,
+            uploaded_bytes: 0,
+            eta_secs: None,
+            error: None,
+            pieces: Vec::new(),
+            piece_count: 0,
+        }
+    }
+
+    #[test]
+    fn running_downloads_are_one_share_of_all_their_bytes() {
+        use TorrentStatus::{Checking, Downloading, Error, Paused, Seeding};
+        let rows = [row(Downloading, 10, 100), row(Downloading, 290, 300), row(Paused, 0, 500), row(Error, 1, 9)];
+        assert_eq!(of_downloads(&rows), Some(Work::Running(Some(75))));
+        assert_eq!(of_downloads(&[row(Checking, 5, 10), row(Paused, 1, 2)]), Some(Work::Running(None)));
+        assert_eq!(of_downloads(&[row(Error, 30, 100), row(Paused, 1, 2)]), Some(Work::Failed(30)));
+        let unknown = TorrentRow { progress_known: false, ..row(Error, 0, 100) };
+        assert_eq!(of_downloads(&[unknown]), Some(Work::Failed(100)));
+        assert_eq!(of_downloads(&[row(Paused, 1, 4), row(Seeding, 9, 9)]), Some(Work::Paused(25)));
+        assert_eq!(of_downloads(&[row(Seeding, 9, 9)]), None, "done: the button is cleared");
+        assert_eq!(of_downloads(&[]), None);
+    }
+
+    #[test]
+    fn only_a_running_engine_install_is_shown() {
+        let mut run = new_progress(1, "G".into(), "D:\\G".into(), InstallEngine::Arc, None, true, 0);
+        assert_eq!(of_install(&run), Some(Work::Running(None)));
+        run.percent = Some(42.9);
+        assert_eq!(of_install(&run), Some(Work::Running(Some(42))));
+        run.phase = InstallPhase::Completed;
+        assert_eq!(of_install(&run), None);
+        let wizard = new_progress(1, "G".into(), "D:\\G".into(), InstallEngine::Wizard, None, true, 0);
+        assert_eq!(of_install(&wizard), None, "it has a window of its own");
+    }
+}

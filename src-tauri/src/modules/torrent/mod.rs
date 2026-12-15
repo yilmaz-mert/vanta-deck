@@ -9,6 +9,7 @@
 //!   download finishes and nothing unfinished is left (`completion`).
 //! - [`shutdown`] stops the session (at most 5 s) when the app exits.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
+//! - Shows downloads and a Vanta engine install on the taskbar button (`taskbar`).
 //! - Reports running downloads and the install on screen to `core::busy`.
 //! - Pushes `vanta://torrent-confirm` (preview steps),
 //!   `vanta://torrent-progress` (the list with 96-bin piece maps, the speed of
@@ -50,6 +51,7 @@ mod repo;
 mod service;
 mod sidecar;
 mod space;
+mod taskbar;
 
 use std::path::Path;
 

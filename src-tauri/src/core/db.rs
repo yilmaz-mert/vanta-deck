@@ -361,6 +361,11 @@ const MIGRATIONS: &[&str] = &[
         requested INTEGER NOT NULL DEFAULT 0,
         owed_at   INTEGER NOT NULL
     );",
+    // 22 — Step 7.3: when a finished download was last installed (a run that
+    // ended as `completed`) and into which folder, so its card still says so
+    // after a restart. Both NULL = never, as far as Vanta Deck knows.
+    "ALTER TABLE completed_torrents ADD COLUMN installed_at INTEGER;
+    ALTER TABLE completed_torrents ADD COLUMN install_dir TEXT;",
 ];
 
 #[derive(Clone)]
@@ -652,6 +657,28 @@ mod tests {
                 .is_err(),
                 "one record per torrent"
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_22_keeps_finished_downloads_and_knows_none_as_installed() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..21] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 21)?;
+        conn.execute("INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, completed_at) VALUES ('aa', 'G', 1, 'D:', 1)", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let read = |c: &Connection| -> AppResult<(String, Option<i64>, Option<String>)> {
+                Ok(c.query_row("SELECT name, installed_at, install_dir FROM completed_torrents", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
+            };
+            assert_eq!(read(c)?, ("G".into(), None, None));
+            c.execute("UPDATE completed_torrents SET installed_at = 7, install_dir = 'D:\\Games\\G'", [])?;
+            assert_eq!(read(c)?, ("G".into(), Some(7), Some("D:\\Games\\G".into())));
             Ok(())
         })
     }

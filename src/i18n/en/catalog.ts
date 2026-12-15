@@ -46,7 +46,7 @@ export const catalog: Messages["catalog"] = {
   },
   settings: {
     title: "Catalog sources (JSON)",
-    intro: "The https address of a Hydra-style game catalog ({\"name\", \"downloads\": […]}). Rust downloads and checks it; searching is fully local.",
+    intro: "The https address of a Hydra-style game catalog ({\"name\", \"downloads\": […]}). The catalog is downloaded and checked; searches run on this computer and never leave it.",
     url: "JSON catalog address",
     urlHint: "https:// addresses only, up to 32 MB. Local network addresses are refused.",
     urlPlaceholder: "https://example.com/catalog.json",

@@ -2,6 +2,8 @@
 //! closes, and never able to stay "running" for good.
 //!
 //! # Interface
+//! - [`Installs::with_emitter`]: every snapshot goes to the closure, in order
+//!   and with the state lock held: it must never wait for the main thread.
 //! - [`Installs::claim`] takes the single install slot. The [`InstallSlot`]
 //!   numbers the run and frees the slot when dropped, whichever way the start
 //!   or the run ends (error, close, dismissal).
@@ -44,8 +46,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-
-use tauri::{AppHandle, Emitter};
 
 use super::engine::{self, EngineState, LineBuffer};
 use super::installer::{self, Helper};
@@ -123,15 +123,7 @@ impl Drop for InstallSlot {
 }
 
 impl Installs {
-    pub fn new(app: AppHandle) -> Self {
-        Self::with_emitter(move |progress| {
-            if let Err(err) = app.emit(INSTALL_EVENT, progress) {
-                tracing::warn!(error = %err, "could not emit install-progress");
-            }
-        })
-    }
-
-    pub(super) fn with_emitter(emit: impl Fn(&InstallProgress) + Send + Sync + 'static) -> Self {
+    pub fn with_emitter(emit: impl Fn(&InstallProgress) + Send + Sync + 'static) -> Self {
         Self {
             inner: Arc::new(Shared {
                 emit: Box::new(emit),
@@ -901,7 +893,7 @@ mod tests {
         assert_eq!(restored_pid(events.as_bytes()), Some(77));
         let (shown, fresh) = restored_progress(&meta(true), events.as_bytes(), false);
         assert!(fresh);
-        assert_eq!((shown.phase, shown.percent, shown.exit_code), (InstallPhase::Cancelled, Some(50.0), Some(4)));
+        assert_eq!((shown.phase, shown.percent, shown.exit_code), (InstallPhase::Cancelled, Some(53.0), Some(4)));
         assert_eq!(shown.engine, InstallEngine::Arc);
         assert!(shown.partial_cleanable && shown.report.is_some());
 

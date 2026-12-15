@@ -5,6 +5,7 @@ import { useLibrary } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { formatPercent } from "@/lib/format";
 import type { Game } from "@/lib/tauri";
 import { moveBlock, moveRatio } from "./move-rules";
 
@@ -13,7 +14,6 @@ const MoveGameDialog = lazy(() => import("./MoveGameDialog").then((m) => ({ defa
 /** Whether (and why not) a game can be moved, and how far its own move is. */
 function useMove(game: Pick<Game, "id" | "installDir" | "steamAppId">, folderMissing: boolean) {
   const m = useT().library.move;
-  const percent = useT().common.percent;
   const running = useLibrary((s) => s.running[game.id] !== undefined);
   const movingId = useGameMove((s) => s.movingId);
   const ratio = useGameMove((s) => (s.movingId === game.id && s.progress ? moveRatio(s.progress) : 0));
@@ -23,7 +23,7 @@ function useMove(game: Pick<Game, "id" | "installDir" | "steamAppId">, folderMis
     block,
     moving,
     reason: block === null ? null : m.blocked[block],
-    status: moving ? m.inProgress(String(percent(Math.floor(ratio * 100)))) : null,
+    status: moving ? m.inProgress(formatPercent(ratio)) : null,
   };
 }
 

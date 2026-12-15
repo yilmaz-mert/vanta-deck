@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
-import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, releaseTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -10,12 +10,14 @@ import { Field, Input } from "@/components/ui/input";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { getT, useT } from "@/i18n";
 import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
-import { formatSpeed } from "@/lib/format";
+import { formatPercent, formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
+import { rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
 import { CompletedDownloads } from "./CompletedDownloads";
 import { classifyDrop, rejectionMessage } from "./drop";
@@ -97,7 +99,7 @@ export function DownloadsPage() {
         <FocusedDownload row={rows[0]} onRemove={() => rows[0] && setRemoving(rows[0])} />
       ) : (
         <>
-          <AggregateCard rows={rows} />
+          <AggregateCard />
           <ul className="mt-3 grid grid-cols-1 items-stretch gap-3 @4xl:grid-cols-2" aria-label={t.page.listLabel}>
             {rows.map((row) => (
               <DownloadRow key={row.id} row={row} onRemove={() => setRemoving(row)} />
@@ -248,13 +250,9 @@ function AddPanel() {
 
 // ── Shared bits ───────────────────────────────────────────────────────────
 
-const ACTIVE: readonly TorrentStatus[] = ["downloading", "checking", "seeding"];
+/** Room for the longest value, so a number growing or shrinking moves nothing beside it. */
+const SPEED = "numeric inline-block min-w-[12ch] whitespace-nowrap";
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
-
-/** `0` when nobody knows how far a failed download got. */
-function ratioOf(row: TorrentRow): number {
-  return row.progressKnown && row.totalBytes > 0 ? Math.min(1, row.progressBytes / row.totalBytes) : 0;
-}
 
 /** `12 GB / 50 GB` — or, for a download that failed unseen, that nobody knows. */
 function Sizes({ row }: { row: TorrentRow }) {
@@ -340,40 +338,27 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
   );
 }
 
-function ProgressBar({ row, className }: { row: TorrentRow; className?: string }) {
+/**
+ * How far a download is: always the same bar, and under it a thin map of
+ * where its pieces are. The map keeps its place while there is none, so a
+ * card is as tall checking, running, paused and done.
+ */
+function RowProgress({ row, className }: { row: TorrentRow; className?: string }) {
   const t = useT().torrent.page;
-  const ratio = ratioOf(row);
-  const paused = row.status === "paused" || row.status === "completed";
   return (
-    <div
-      role="progressbar"
-      aria-label={t.progressOf(row.name)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={row.progressKnown ? Math.floor(ratio * 1000) / 10 : undefined}
-      className={cn("h-1.5 overflow-hidden rounded-full bg-elevated", className)}
-    >
-      <div
-        className={cn(
-          "h-full origin-left rounded-full transition-transform duration-700 ease-out",
-          row.status === "error"
-            ? "bg-destructive"
-            : row.status === "completed" || row.status === "seeding"
-              ? "bg-brand-alt"
-              : paused
-                ? "bg-muted-foreground/60"
-                : "bg-brand",
-        )}
-        style={{ transform: `scaleX(${ratio})` }}
-      />
+    <div className={cn("min-w-0", className)}>
+      <ProgressBar label={t.progressOf(row.name)} value={rowRatio(row)} state={rowBarState(row)} />
+      <div className="mt-1 flow-root h-[3px]">
+        <PieceMapBar bins={row.pieces} pieceCount={row.pieceCount} muted={row.status !== "downloading"} />
+      </div>
     </div>
   );
 }
 
-/** The 96-bin piece map while one is known, else the plain progress bar. */
-function RowProgress({ row, className }: { row: TorrentRow; className: string }) {
-  if (row.pieces.length === 0) return <ProgressBar row={row} className={className} />;
-  return <PieceMapBar bins={row.pieces} pieceCount={row.pieceCount} muted={row.status === "paused" || row.status === "error"} className={className} />;
+/** `%42,3`, or a dash when nobody knows. */
+function percentOf(row: TorrentRow): string {
+  const ratio = rowRatio(row);
+  return ratio === null ? "—" : formatPercent(ratio);
 }
 
 function Stat({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -410,7 +395,6 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
   const session = useTorrents((s) => s.session);
   const peak = peaks(history);
   const live = row.status === "downloading" || row.status === "seeding";
-  const ratio = ratioOf(row);
 
   return (
     <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={p.download}>
@@ -445,7 +429,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
           </span>
         </Stat>
         <Stat label={p.peak}>{formatSpeed(peak.down)}</Stat>
-        <Stat label={p.progress}>{row.progressKnown ? t.common.percent((Math.floor(ratio * 1000) / 10).toFixed(1)) : "—"}</Stat>
+        <Stat label={p.progress}>{percentOf(row)}</Stat>
         <Stat label={p.thisSession}>{formatSize(session.bytes)}</Stat>
       </div>
 
@@ -471,22 +455,21 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
  * The total for 2+ downloads in three bands: counts + actions, the numbers
  * (never split between value and unit), then the chart at full width.
  */
-function AggregateCard({ rows }: { rows: TorrentRow[] }) {
+function AggregateCard() {
   const t = useT().torrent;
   const history = useTorrents((s) => s.history);
   const session = useTorrents((s) => s.session);
   const now = history[history.length - 1] ?? { down: 0, up: 0 };
   const peak = peaks(history);
-  const running = rows.filter((r) => ACTIVE.includes(r.status)).length;
-  const paused = rows.filter((r) => r.status === "paused").length;
-  const failed = rows.filter((r) => r.status === "error").length;
+  const { active, seeding, paused, failed } = useDownloadSummary();
+  const running = active + seeding;
 
   return (
     <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={t.page.totalSpeed}>
       <div className="flex items-center justify-between gap-3">
-        <p className="numeric min-w-0 truncate text-[13px] whitespace-nowrap text-muted-foreground">
+        <p className="min-w-0 truncate text-[13px] tabular-nums whitespace-nowrap text-muted-foreground">
           <span className="font-medium text-foreground">{t.title}</span>
-          {t.page.summary(running, paused, failed)}
+          {t.page.summary(active, paused, failed)}
         </p>
         {/* Always both, side by side: the group never changes width; what cannot apply is disabled. */}
         <div className="flex shrink-0 items-center gap-2">
@@ -506,15 +489,15 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
         </div>
       </div>
 
-      <div className="mt-3.5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <span className="numeric inline-flex items-center gap-1.5 text-[22px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
             <ArrowDown className="size-4 text-brand" aria-label={t.page.download} />
-            {formatSpeed(now.down)}
+            <span className="inline-block min-w-[12ch]">{formatSpeed(now.down)}</span>
           </span>
           <span className="numeric inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-foreground">
             <ArrowUp className="size-3.5 text-brand-alt" aria-label={t.page.upload} />
-            {formatSpeed(now.up)}
+            <span className={SPEED}>{formatSpeed(now.up)}</span>
           </span>
           <span className="numeric text-[13px] whitespace-nowrap text-muted-foreground">
             {t.page.peakInline} <span className="text-foreground">{formatSpeed(peak.down)}</span>
@@ -533,7 +516,7 @@ function AggregateCard({ rows }: { rows: TorrentRow[] }) {
 /**
  * A compact card for the 2-column grid. Same skeleton in every state (title
  * + status, progress, a footer line), so an active and a paused card stand
- * exactly as tall side by side.
+ * exactly as tall side by side; a failed one says why in the footer's place.
  */
 function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
   const t = useT();
@@ -555,22 +538,22 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         </div>
         <RowActions row={row} onRemove={onRemove} />
       </div>
-      <div className="mt-3 flex items-center gap-3">
-        <RowProgress row={row} className="flex-1" />
-        <span className="numeric w-11 shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">
-          {row.progressKnown ? t.common.percent(Math.floor(ratioOf(row) * 100)) : "—"}
-        </span>
+      <div className="mt-3 flex items-start gap-3">
+        {/* Level with the percentage's middle. */}
+        <RowProgress row={row} className="flex-1 pt-[6px]" />
+        <span className="numeric w-[6ch] shrink-0 text-right text-[12px] leading-[18px] whitespace-nowrap text-muted-foreground">{percentOf(row)}</span>
       </div>
-      <p className="numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground">
+      {row.error ? <Failure row={row} className="mt-auto pt-2" /> : null}
+      <p className={cn("numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground", row.error && "hidden")}>
         {live ? (
           <>
             <span className="inline-flex items-center gap-1" title={p.downloadSpeed}>
               <ArrowDown className="size-3.5 text-brand" aria-label={p.download} />
-              {formatSpeed(row.downloadSpeed)}
+              <span className={SPEED}>{formatSpeed(row.downloadSpeed)}</span>
             </span>
             <span className="inline-flex items-center gap-1" title={p.uploadSpeed}>
               <ArrowUp className="size-3.5 text-brand-alt" aria-label={p.upload} />
-              {formatSpeed(row.uploadSpeed)}
+              <span className={SPEED}>{formatSpeed(row.uploadSpeed)}</span>
             </span>
           </>
         ) : (
@@ -578,7 +561,6 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         )}
         {row.etaSecs !== null && live ? <span className="ml-auto">{t.torrent.eta.left(formatEta(row.etaSecs))}</span> : null}
       </p>
-      <Failure row={row} className="mt-2" />
     </li>
   );
 }

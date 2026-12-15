@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { en } from "../src/i18n/en/index.ts";
+import { setLocale } from "../src/i18n/index.ts";
 import { tr } from "../src/i18n/tr/index.ts";
 import { codedText, describeError, readErrorCode } from "../src/lib/error-text.ts";
 
@@ -67,8 +68,14 @@ test("moving a game: Steam's own way and the space it needs", () => {
   assert.equal(codedText({ code: "move.steam", params: {} }, en), "Move Steam games in Steam → Settings → Storage.");
   const gb = 1024 ** 3;
   const space = { code: "move.noSpace", params: { needed: 60.5 * gb, free: 12 * gb } };
-  assert.equal(codedText(space, tr), "Hedef sürücüde yeterli yer yok: 60.5 GB gerekiyor, 12.0 GB boş.");
-  assert.equal(codedText(space, en), "Not enough room on the destination drive: 60.5 GB needed, 12.0 GB free.");
+  assert.equal(codedText(space, tr), "Hedef sürücüde yeterli yer yok: 60,5 GB gerekiyor, 12,0 GB boş.");
+  // The numbers inside follow the language the interface is in.
+  setLocale("en");
+  try {
+    assert.equal(codedText(space, en), "Not enough room on the destination drive: 60.5 GB needed, 12.0 GB free.");
+  } finally {
+    setLocale("tr");
+  }
   assert.equal(codedText({ code: "move.noSpace", params: { needed: 1 } }, en), null, "half the values say nothing");
 });
 

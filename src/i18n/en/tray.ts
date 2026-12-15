@@ -16,6 +16,8 @@ export const tray: Messages["tray"] = {
   downloads: "Downloads",
   activeCount: (n: number) => `${n} active`,
   pausedCount: (n: number) => `${n} paused`,
+  failedCount: (n: number) => `${n} failed`,
+  installing: "Installing",
   totalSpeed: "Total download speed",
   progress: (name: string) => `${name} progress`,
   openDownloads: "Open Downloads",

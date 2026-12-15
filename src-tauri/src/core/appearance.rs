@@ -6,7 +6,7 @@
 //!   in `tauri.conf.json`): builds them already themed, so no wrong-colour
 //!   frame is ever painted.
 //! - Commands `get_appearance` / `set_appearance`. A change is applied to the
-//!   native windows and broadcast as `vanta://appearance-changed`.
+//!   native windows and the tray menu (language) and broadcast as `vanta://appearance-changed`.
 //! - A missing or unreadable file means the defaults; an invalid value is
 //!   rejected on save.
 //! - Language: `system` (default, also for files from before it existed)
@@ -25,6 +25,7 @@ use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, Webvi
 
 use super::error::{AppError, AppResult};
 use super::shell::MAIN_WINDOW;
+use super::tray;
 
 /// Payload: [`Appearance`]. Mirrored in `src/lib/tauri.ts`.
 pub const APPEARANCE_CHANGED_EVENT: &str = "vanta://appearance-changed";
@@ -341,6 +342,7 @@ pub async fn set_appearance(app: AppHandle, appearance: Appearance) -> AppResult
             tracing::warn!(error = %err, "could not repaint a window");
         }
     }
+    tray::relabel(&app, saved.locale(system_locale()));
     app.emit(APPEARANCE_CHANGED_EVENT, saved.clone())?;
     Ok(saved)
 }

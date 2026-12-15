@@ -68,13 +68,12 @@ impl CacheId {
     }
 }
 
+/// Its name and description are the frontend's (`maintenance.care.caches`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheTarget {
     pub id: CacheId,
     pub group: CacheGroup,
-    pub label: String,
-    pub description: String,
     /// The first existing folder (for display); `None` = nothing here on this PC.
     pub path: Option<String>,
     /// What a clean would remove now.
@@ -145,8 +144,6 @@ struct Folder {
 
 struct Target {
     id: CacheId,
-    label: &'static str,
-    description: &'static str,
     folders: Vec<Folder>,
     /// Only files at least this old are removed.
     min_age: Duration,
@@ -158,18 +155,18 @@ fn target(id: CacheId, roots: &Roots) -> Target {
     let local = |parts: &[&str]| Folder { path: parts.iter().fold(roots.local.clone(), |p, s| p.join(s)), within: roots.local.clone() };
     let low = |parts: &[&str]| Folder { path: parts.iter().fold(roots.local_low.clone(), |p, s| p.join(s)), within: roots.local_low.clone() };
     let roaming = |parts: &[&str]| Folder { path: parts.iter().fold(roots.roaming.clone(), |p, s| p.join(s)), within: roots.roaming.clone() };
-    let (label, description, folders, min_age) = match id {
-        CacheId::DirectXShader => ("DirectX gölgelendirici önbelleği", "Windows'un derlenmiş gölgelendiricileri; oyunlar ilk açılışta yeniden oluşturur.", vec![local(&["D3DSCache"])], Duration::ZERO),
-        CacheId::NvidiaDx => ("NVIDIA DXCache", "NVIDIA sürücüsünün DirectX gölgelendirici önbelleği.", vec![local(&["NVIDIA", "DXCache"]), low(&["NVIDIA", "PerDriverVersion", "DXCache"])], Duration::ZERO),
-        CacheId::NvidiaGl => ("NVIDIA GLCache", "NVIDIA sürücüsünün OpenGL/Vulkan gölgelendirici önbelleği.", vec![local(&["NVIDIA", "GLCache"]), low(&["NVIDIA", "PerDriverVersion", "GLCache"])], Duration::ZERO),
-        CacheId::AmdDx => ("AMD DxCache", "AMD sürücüsünün DirectX gölgelendirici önbelleği.", vec![local(&["AMD", "DxCache"]), local(&["AMD", "DxcCache"])], Duration::ZERO),
-        CacheId::UserTemp => ("Kullanıcı %TEMP% klasörü", "Bir günden eski geçici dosyalar; kullanımda olanlar atlanır.", vec![Folder { path: roots.temp.clone(), within: roots.local.clone() }], DAY),
-        CacheId::SteamHtml => ("Steam Web/HTML önbelleği", "Steam arayüzünün web sayfası önbelleği (htmlcache); Steam yeniden oluşturur, oyun kayıtlarına dokunulmaz.", vec![local(&["Steam", "htmlcache"])], Duration::ZERO),
-        CacheId::EpicWeb => ("Epic Games WebCache", "Epic Games Launcher'ın web önbellekleri (webcache*); launcher yeniden oluşturur.", epic_webcaches(roots), Duration::ZERO),
-        CacheId::DiscordCache => ("Discord önbelleği", "Discord'un Cache ve Code Cache klasörleri; açık Discord'un kullandığı dosyalar atlanır.", vec![roaming(&["discord", "Cache"]), roaming(&["discord", "Code Cache"])], Duration::ZERO),
-        CacheId::RestoreBackups => ("Eski geri yükleme yedekleri", "Vanta Deck'in geri yüklemeden önce aldığı, 7 günden eski yerel kopyalar.", vec![Folder { path: roots.data_dir.join("restore-backups"), within: roots.data_dir.clone() }], DAY * 7),
+    let (folders, min_age) = match id {
+        CacheId::DirectXShader => (vec![local(&["D3DSCache"])], Duration::ZERO),
+        CacheId::NvidiaDx => (vec![local(&["NVIDIA", "DXCache"]), low(&["NVIDIA", "PerDriverVersion", "DXCache"])], Duration::ZERO),
+        CacheId::NvidiaGl => (vec![local(&["NVIDIA", "GLCache"]), low(&["NVIDIA", "PerDriverVersion", "GLCache"])], Duration::ZERO),
+        CacheId::AmdDx => (vec![local(&["AMD", "DxCache"]), local(&["AMD", "DxcCache"])], Duration::ZERO),
+        CacheId::UserTemp => (vec![Folder { path: roots.temp.clone(), within: roots.local.clone() }], DAY),
+        CacheId::SteamHtml => (vec![local(&["Steam", "htmlcache"])], Duration::ZERO),
+        CacheId::EpicWeb => (epic_webcaches(roots), Duration::ZERO),
+        CacheId::DiscordCache => (vec![roaming(&["discord", "Cache"]), roaming(&["discord", "Code Cache"])], Duration::ZERO),
+        CacheId::RestoreBackups => (vec![Folder { path: roots.data_dir.join("restore-backups"), within: roots.data_dir.clone() }], DAY * 7),
     };
-    Target { id, label, description, folders, min_age }
+    Target { id, folders, min_age }
 }
 
 /// The Epic Games Launcher keeps one web cache per client build:
@@ -268,8 +265,6 @@ pub fn scan(roots: &Roots) -> Vec<CacheTarget> {
             CacheTarget {
                 id: t.id,
                 group: t.id.group(),
-                label: t.label.into(),
-                description: t.description.into(),
                 path: usable.first().map(|f| f.path.to_string_lossy().into_owned()),
                 bytes: found.freed_bytes,
                 files: found.removed_files,

@@ -88,6 +88,12 @@ export const collator = (options: Intl.CollatorOptions): Intl.Collator => cached
 /** `12.345` (tr) / `12,345` (en). */
 export const formatCount = (n: number): string => cached("number", {}, (tag) => new Intl.NumberFormat(tag)).format(n);
 
+/** A measured value with exactly `digits` decimals, ungrouped: `12,4` (tr) / `12.4` (en). */
+export const formatDecimal = (n: number, digits: number): string => {
+  const options = { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false };
+  return cached("decimal", options, (tag) => new Intl.NumberFormat(tag, options)).format(n);
+};
+
 /** Case folding that is right for Turkish dotted/dotless i in both languages. */
 export const lower = (text: string): string => text.toLocaleLowerCase(intlTag());
 export const upper = (text: string): string => text.toLocaleUpperCase(intlTag());

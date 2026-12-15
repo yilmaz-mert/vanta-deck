@@ -641,6 +641,8 @@ export interface CompletedDownload {
   /** Its folder is still there. */
   present: boolean;
   setup: SetupInfo | null;
+  /** Installed from here (Unix seconds, the game's folder), and that folder is still there. */
+  installed: { at: number; folder: string } | null;
 }
 
 /** `model::CompletedUpdate` — payload of `vanta://torrent-completed`. */
@@ -753,7 +755,7 @@ export interface InstallProgress {
   /** The installed game has an MD5 list to verify it against. */
   hasInstalledManifest: boolean;
   engine: InstallEngine;
-  /** Engine: how far the current stage is (0–100), when it can tell. */
+  /** Engine: how far the whole install is (0–100, never going back), once it can tell. */
   percent: number | null;
   stage: EngineStage | null;
   step: EngineStep | null;
@@ -977,8 +979,6 @@ export type CacheGroup = "safe" | "shader";
 export interface CacheTarget {
   id: CacheId;
   group: CacheGroup;
-  label: string;
-  description: string;
   /** `null` = not on this PC. */
   path: string | null;
   bytes: number;
@@ -1759,7 +1759,8 @@ function isCompletedDownload(p: unknown): p is CompletedDownload {
     typeof p.fileCount === "number" &&
     typeof p.completedAt === "number" &&
     typeof p.present === "boolean" &&
-    (p.setup === null || isSetupInfo(p.setup))
+    (p.setup === null || isSetupInfo(p.setup)) &&
+    (p.installed === null || (isRecord(p.installed) && typeof p.installed.at === "number" && typeof p.installed.folder === "string"))
   );
 }
 

@@ -37,7 +37,7 @@ const STATE_LOOK: Record<RuntimeState, { icon: typeof CheckCircle2; tone: string
   missing: { icon: CircleX, tone: "text-destructive" },
 };
 
-const CATEGORY_SWATCH: Record<CacheCategory, string> = { shader: "bg-brand", temp: "bg-brand-alt", apps: "bg-warning", backups: "bg-faint/55" };
+const CATEGORY_SWATCH: Record<CacheCategory, string> = { shader: "bg-brand", temp: "bg-brand-alt", apps: "bg-muted-foreground", backups: "bg-faint/45" };
 
 export function CareTab() {
   const t = useT();
@@ -505,7 +505,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
             <ul className="flex flex-col gap-1.5 text-[13px]">
               {chosen.map((x) => (
                 <li key={x.id} className="flex items-baseline gap-3">
-                  <span className="min-w-0 flex-1 truncate text-foreground">{x.label}</span>
+                  <span className="min-w-0 flex-1 truncate text-foreground">{c.caches[x.id].label}</span>
                   <span className="numeric text-muted-foreground">{formatBytes(x.bytes)}</span>
                 </li>
               ))}
@@ -583,6 +583,7 @@ function CacheRow({
   onToggle: (on: boolean) => void;
 }) {
   const m = useT().maintenance;
+  const text = m.care.caches[c.id];
   const available = isCleanable(c);
   const openFolder = () => {
     if (c.path) ipc.storage.openFolder(c.path).catch((e: unknown) => notify({ tone: "error", title: m.notices.folderOpenFailed, message: errorMessage(e) }));
@@ -598,8 +599,8 @@ function CacheRow({
           onChange={(e) => onToggle(e.target.checked)}
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-foreground">{c.label}</span>
-          <span className="block text-[12px] leading-relaxed text-muted-foreground">{c.description}</span>
+          <span className="block truncate text-[13px] text-foreground">{text.label}</span>
+          <span className="block text-[12px] leading-relaxed text-muted-foreground">{text.description}</span>
         </span>
       </label>
       <div className="flex shrink-0 items-center gap-2.5 pr-1">
@@ -614,11 +615,11 @@ function CacheRow({
             <span className="text-faint">{m.care.empty}</span>
           )}
         </span>
-        <span aria-hidden className={cn("h-1 w-[92px] shrink-0 overflow-hidden rounded-full bg-elevated transition-opacity", scanning && "opacity-40")}>
+        <span aria-hidden className={cn("h-1 w-[92px] shrink-0 overflow-hidden rounded-full bg-track transition-opacity", scanning && "opacity-40")}>
           <span className="block h-full origin-left rounded-full bg-brand/80 transition-transform duration-300" style={{ transform: `scaleX(${available ? c.bytes / largest : 0})` }} />
         </span>
         {c.path ? (
-          <Button size="icon" variant="ghost" className="size-7" aria-label={m.care.openFolder(c.label)} title={c.path} onClick={openFolder}>
+          <Button size="icon" variant="ghost" className="size-7" aria-label={m.care.openFolder(text.label)} title={c.path} onClick={openFolder}>
             <FolderOpen aria-hidden />
           </Button>
         ) : (

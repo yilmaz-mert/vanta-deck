@@ -56,6 +56,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 - Gereksiz `useMemo`/`useCallback` ekleme; ölçülmüş bir sorun yoksa sade kod.
 - Animasyon yalnızca `transform`/`opacity`; `MotionConfig reducedMotion="user"` kökte kalır.
 - Renk/yazı tipi için ham hex değil token utility'leri (`bg-surface`, `border-hairline`, `numeric`…). Sayısal telemetri her zaman `numeric` (JetBrains Mono + tabular-nums).
+- İlerleme çubuğu yalnızca `components/ui/progress-bar.tsx`; boyut/hız/yüzde/kalan süre yalnızca `lib/format.ts` (dile göre ondalık); indirme sayıları yalnızca `lib/torrent-summary.ts` (`useDownloadSummary`).
 
 ## Güvenlik — pazarlık yok
 - Gizli anahtar, client secret, token **asla** koda, config'e, `.env`'e veya store JSON'una gömülmez/commit edilmez.

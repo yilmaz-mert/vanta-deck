@@ -45,7 +45,7 @@ export const catalog = {
   },
   settings: {
     title: "Katalog kaynakları (JSON)",
-    intro: "Hydra biçiminde ({\"name\", \"downloads\": […]}) bir oyun kataloğunun https adresi. Rust indirip doğrular; arama tamamen yereldir.",
+    intro: "Hydra biçiminde ({\"name\", \"downloads\": […]}) bir oyun kataloğunun https adresi. Katalog indirilip denetlenir; arama bu bilgisayarda yapılır, aradıkların dışarı gitmez.",
     url: "JSON katalog adresi",
     urlHint: "Yalnızca https:// adresleri; en fazla 32 MB. Yerel ağ adresleri reddedilir.",
     urlPlaceholder: "https://ornek.com/katalog.json",

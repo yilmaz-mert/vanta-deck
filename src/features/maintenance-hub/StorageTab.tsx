@@ -6,9 +6,11 @@ import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageScanProgress } from "@/lib/tauri";
+import { formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -223,7 +225,7 @@ function GamesPanel({ className }: { className?: string }) {
                       ) : (
                         <div className="flex items-center gap-2">
                           <span className="numeric w-[64px] shrink-0 text-foreground">{formatBytes(g.sizeBytes)}</span>
-                          <span aria-hidden className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-elevated">
+                          <span aria-hidden className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-track">
                             <span
                               className="block h-full origin-left rounded-full bg-brand/80"
                               style={{ transform: `scaleX(${g.sizeBytes / largest})` }}
@@ -378,7 +380,7 @@ function FolderPanel({ className }: { className?: string }) {
                         <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{entry.name}</span>
                       )}
                       <span className="numeric w-[46px] shrink-0 text-right text-[12px] text-muted-foreground">
-                        {scan.totalBytes > 0 ? `${((entry.bytes / scan.totalBytes) * 100).toFixed(1)}%` : "—"}
+                        {scan.totalBytes > 0 ? formatPercent(entry.bytes / scan.totalBytes) : "—"}
                       </span>
                       <span className="numeric w-[68px] shrink-0 text-right text-[13px] text-foreground">{formatBytes(entry.bytes)}</span>
                       {entry.isDir ? (
@@ -421,7 +423,7 @@ function FolderPanel({ className }: { className?: string }) {
 
 function ScanProgressLine({ progress, onCancel }: { progress: StorageScanProgress | null; onCancel: () => void }) {
   const st = useT().maintenance.storage;
-  const ratio = progress && progress.total > 0 ? progress.done / progress.total : 0;
+  const ratio = progress && progress.total > 0 ? progress.done / progress.total : null;
   return (
     <div className="flex items-center gap-3" aria-live="polite">
       <VantaLoader size={16} className="shrink-0" />
@@ -434,9 +436,7 @@ function ScanProgressLine({ progress, onCancel }: { progress: StorageScanProgres
             </span>
           ) : null}
         </div>
-        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-elevated">
-          <div className="h-full origin-left rounded-full bg-brand transition-transform duration-150" style={{ transform: `scaleX(${ratio})` }} />
-        </div>
+        <ProgressBar className="mt-1.5" size="sm" label={st.folderTitle} value={ratio} />
       </div>
       <Button size="sm" variant="ghost" onClick={onCancel}>
         <X aria-hidden />

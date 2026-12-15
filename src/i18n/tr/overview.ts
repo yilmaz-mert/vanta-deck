@@ -28,6 +28,10 @@ export const overview = {
     progress: (name: string) => `${name} ilerlemesi`,
     more: (n: number) => `+${n} indirme daha`,
     goDownloads: "İndirmeler'e git",
+    installing: "Kuruluyor",
+    /** Read aloud when it changes; the running numbers are not. */
+    status: (downloads: number, installing: string | null) =>
+      [downloads > 0 ? `${downloads} indirme sürüyor` : "", installing === null ? "" : `${installing} kuruluyor`].filter(Boolean).join(", "),
   },
   summary: {
     title: "Özet",

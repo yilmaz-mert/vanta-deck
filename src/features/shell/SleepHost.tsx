@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { cancelSleep, secondsLeft, useSleep } from "@/app/sleep";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { useT } from "@/i18n";
 
 /**
@@ -39,16 +40,7 @@ export function SleepHost() {
                 <p className="mt-1 text-[13px] text-muted-foreground">{t.after}</p>
               </div>
             </div>
-            <div
-              role="progressbar"
-              aria-label={t.remaining}
-              aria-valuemin={0}
-              aria-valuemax={countdown.totalSecs}
-              aria-valuenow={left}
-              className="mt-4 h-1.5 overflow-hidden rounded-full bg-elevated"
-            >
-              <div className="h-full origin-left rounded-full bg-brand transition-transform duration-300 ease-linear" style={{ transform: `scaleX(${ratio})` }} />
-            </div>
+            <ProgressBar className="mt-4" label={t.remaining} value={ratio} valueText={t.seconds(left)} />
           </DialogBody>
           <DialogFooter className="justify-end">
             <Button variant="primary" autoFocus onClick={cancelSleep}>

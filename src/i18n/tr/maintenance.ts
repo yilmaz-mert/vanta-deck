@@ -134,6 +134,18 @@ export const maintenance = {
     absent: "yok",
     empty: "boş",
     openFolder: (label: string) => `${label} klasörünü aç`,
+    /** Name and description of every cache Rust measures (`CacheId`). */
+    caches: {
+      directXShader: { label: "DirectX gölgelendirici önbelleği", description: "Windows'un derlenmiş gölgelendiricileri; oyunlar ilk açılışta yeniden oluşturur." },
+      nvidiaDx: { label: "NVIDIA DXCache", description: "NVIDIA sürücüsünün DirectX gölgelendirici önbelleği." },
+      nvidiaGl: { label: "NVIDIA GLCache", description: "NVIDIA sürücüsünün OpenGL/Vulkan gölgelendirici önbelleği." },
+      amdDx: { label: "AMD DxCache", description: "AMD sürücüsünün DirectX gölgelendirici önbelleği." },
+      userTemp: { label: "Kullanıcı %TEMP% klasörü", description: "Bir günden eski geçici dosyalar; kullanımda olanlar atlanır." },
+      restoreBackups: { label: "Eski geri yükleme yedekleri", description: "Vanta Deck'in geri yüklemeden önce aldığı, 7 günden eski yerel kopyalar." },
+      steamHtml: { label: "Steam Web/HTML önbelleği", description: "Steam arayüzünün web sayfası önbelleği (htmlcache); Steam yeniden oluşturur, oyun kayıtlarına dokunulmaz." },
+      epicWeb: { label: "Epic Games WebCache", description: "Epic Games Launcher'ın web önbellekleri (webcache*); launcher yeniden oluşturur." },
+      discordCache: { label: "Discord önbelleği", description: "Discord'un Cache ve Code Cache klasörleri; açık Discord'un kullandığı dosyalar atlanır." },
+    },
   },
   storage: {
     cleanupHint: "Bakım Merkezi'nde {size} temizlenebilir",

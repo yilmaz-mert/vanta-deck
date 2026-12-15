@@ -13,10 +13,11 @@ export function pieceRange(bin: number, total: number): [number, number] {
 }
 
 /**
- * Where a download's pieces are: 96 sharp cells, each as bright as the share
- * of its pieces already here (0 = none, 100 = all, Rust never rounds into
- * either). Hover names the piece range and its fill. Paused or failed maps
- * keep their shape in a muted ink.
+ * Where a download's pieces are (of the files that were chosen): 96 sharp
+ * cells, each as bright as the share of its pieces already here (0 = none,
+ * 100 = all, Rust never rounds into either). A thin companion under the
+ * progress bar; hover names the piece range and its fill. Maps of a download
+ * that is not running keep their shape in a muted ink.
  */
 export function PieceMapBar({
   bins,
@@ -36,7 +37,7 @@ export function PieceMapBar({
 
   const full = bins.filter((b) => b === 100).length;
   const partial = bins.filter((b) => b > 0 && b < 100).length;
-  const onMove = (e: PointerEvent<SVGSVGElement>) => {
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const at = Math.floor(((e.clientX - box.left) / Math.max(1, box.width)) * count);
     setHover(Math.min(count - 1, Math.max(0, at)));
@@ -44,18 +45,17 @@ export function PieceMapBar({
   const hovered = hover === null ? undefined : bins[hover];
 
   return (
-    <div className={cn("relative", className)}>
+    // Three pixels are hard to point at: the hover area reaches past them.
+    <div className={cn("relative -my-1 cursor-crosshair py-1", className)} onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
       <svg
         role="img"
         aria-label={t.torrent.pieces.map(count, full, partial)}
         viewBox={`0 0 ${count} 1`}
         preserveAspectRatio="none"
         shapeRendering="crispEdges"
-        className="block h-[7px] w-full cursor-crosshair"
-        onPointerMove={onMove}
-        onPointerLeave={() => setHover(null)}
+        className="block h-[3px] w-full"
       >
-        <rect x={0} y={0} width={count} height={1} className="fill-elevated" />
+        <rect x={0} y={0} width={count} height={1} className="fill-track" />
         {bins.map((fill, i) =>
           fill === 0 ? null : (
             <rect

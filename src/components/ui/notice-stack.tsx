@@ -51,7 +51,7 @@ export function NoticeStack({
             >
               <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
               <div className="min-w-0 flex-1">
-                <p className="text-[13px] font-medium text-foreground">{notice.title}</p>
+                <p className="text-[13px] font-medium break-words text-foreground">{notice.title}</p>
                 {notice.message ? (
                   <p className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">{notice.message}</p>
                 ) : null}

@@ -1,13 +1,12 @@
 import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star } from "lucide-react";
 import { lazy, Suspense, useDeferredValue } from "react";
-import { LIBRARY_SORTS, pickAndScan, selectGames, useLibrary } from "@/app/library";
+import { pickAndScan, selectGames, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
 import { useT } from "@/i18n";
-import { cn } from "@/lib/utils";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
 
@@ -95,25 +94,7 @@ function LibraryGridView() {
         </label>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Segmented label={l.cardDensity} options={t.common.density} value={cardDensity} onChange={setCardDensity} />
-          <div role="radiogroup" aria-label={l.sorting} className="flex rounded-lg border border-hairline bg-surface p-0.5">
-            {LIBRARY_SORTS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="radio"
-                aria-checked={sort === option}
-                disabled={games.length === 0}
-                onClick={() => setSort(option)}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
-                  sort === option ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {option === "favorites" ? <Star className="size-3" aria-hidden /> : null}
-                {l.sorts[option]}
-              </button>
-            ))}
-          </div>
+          <Segmented label={l.sorting} options={l.sorts} value={sort} onChange={setSort} disabled={games.length === 0} />
         </div>
       </div>
 

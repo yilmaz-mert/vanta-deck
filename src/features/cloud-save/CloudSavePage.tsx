@@ -28,7 +28,7 @@ import { Rich } from "@/i18n/rich";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
-import { CELL, ProgressBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
+import { CELL, JobBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 export function CloudSavePage() {
@@ -246,7 +246,7 @@ function GameRow({ game }: { game: CloudGame }) {
       </button>
       <div className={CELL.status}>
         <SaveStateLabel state={game.state} job={job} />
-        {active ? <ProgressBar value={job?.progress ?? null} /> : null}
+        {active ? <JobBar job={job} /> : null}
         {!active && game.lastError ? (
           <span className="truncate text-[12px] text-destructive" title={game.lastError}>
             {game.lastError}

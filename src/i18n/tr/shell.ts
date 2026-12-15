@@ -30,6 +30,7 @@ export const shell = {
   collapseSidebar: "Sol menüyü daralt",
   totalSpeed: "Toplam indirme hızı",
   activeDownloads: (n: number) => `${n} aktif indirme`,
+  installing: (name: string) => `Kuruluyor: ${name}`,
   preview: "önizleme",
   appVersion: "Uygulama sürümü",
   openPalette: "Komut paletini aç",
@@ -81,7 +82,7 @@ export const shell = {
   planned: {
     whatsComing: "Neler gelecek",
     architecture: "Mimari notlar",
-    later: "Bu modül Faz 1 tamamlandıktan sonra geliştirilecek.",
+    later: "Bu bölüm henüz hazır değil; sonraki sürümlerden birinde gelecek.",
     modules: {
       "network-fan": {
         summary: "Yönetici yetkisi isteyen ağ ve donanım ayarlarını güvenli bir ayrımla yönetir.",

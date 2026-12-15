@@ -1,8 +1,9 @@
-import { CircleAlert, FolderOpen, PackageOpen, Trash2, Unlock } from "lucide-react";
+import { CircleAlert, CircleCheck, FolderOpen, PackageOpen, RotateCcw, Trash2, Unlock } from "lucide-react";
 import { useState } from "react";
 import { notify } from "@/app/notices";
 import { formatSize, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { InstallLine } from "@/components/game/InstallLine";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { ScanBeam } from "@/components/ui/scan-beam";
@@ -50,18 +51,27 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
   const verifying = useTorrents((s) => s.verify?.completedId === item.id && s.verify.filesDone < s.verify.filesTotal);
   const running = install?.phase === "running";
   const busy = running || verifying;
+  // Remembered with the download, so it is known after a restart too. A later
+  // run that did not finish has its own line.
+  const installed = item.installed;
 
   return (
     <li className="card-edge relative flex h-full min-w-0 flex-col rounded-[14px] border border-card-border bg-surface px-5 py-4">
-      <ScanBeam active={busy} />
+      <ScanBeam active={verifying} />
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-[14px] font-medium text-foreground select-text" title={item.name}>
             {item.name}
           </h3>
           <p className="numeric mt-1.5 flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
-            <span className="inline-flex h-[22px] shrink-0 items-center rounded-md border border-brand-alt/35 bg-brand-alt/10 px-1.5 font-sans font-medium text-foreground">
-              {t.completed.badge}
+            <span
+              className={cn(
+                "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 font-sans font-medium text-foreground",
+                running ? "border-brand/35 bg-brand/10" : "border-brand-alt/35 bg-brand-alt/10",
+              )}
+            >
+              {running ? <VantaLoader size={14} /> : installed ? <CircleCheck className="size-3.5 text-brand-alt" aria-hidden /> : null}
+              {running ? t.completed.installingBadge : installed ? t.completed.installedBadge : t.completed.badge}
             </span>
             <span className="truncate">
               {t.completed.meta(formatSize(item.totalBytes), item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))}
@@ -85,6 +95,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
         </div>
       </div>
 
+      {running && install ? <InstallLine install={install} className="mt-3" /> : null}
       <div className="mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px]">
         {!item.present ? (
           <span className="flex min-w-0 items-center gap-1.5 text-warning">
@@ -92,14 +103,18 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             <span className="truncate">{t.completed.folderMissing}</span>
           </span>
         ) : running && install ? (
-          <span className="numeric flex min-w-0 items-center gap-2 text-muted-foreground">
-            <VantaLoader size={14} />
-            <span className="truncate">{t.completed.installing(formatSize(install.writtenBytes))}</span>
+          <span className="numeric min-w-0 truncate text-faint" title={install.target}>
+            {install.target}
           </span>
         ) : install?.interrupted ? (
           <span className="flex min-w-0 items-center gap-1.5 text-warning">
             <CircleAlert className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">{t.completed.interrupted}</span>
+          </span>
+        ) : installed ? (
+          <span className="flex min-w-0 items-baseline gap-2 text-muted-foreground" title={installed.folder}>
+            <span className="numeric shrink-0">{t.completed.installedOn(dateFormat(DATE).format(new Date(installed.at * 1000)))}</span>
+            <span className="numeric min-w-0 truncate text-faint">{installed.folder}</span>
           </span>
         ) : item.setup ? (
           <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={item.setup.relativePath}>
@@ -113,9 +128,9 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
           <span className="text-faint">{t.completed.noSetup}</span>
         )}
         {item.present && item.setup ? (
-          <Button size="sm" variant={running || install ? "secondary" : "primary"} className={cn("ml-auto shrink-0")} onClick={onInstall}>
-            <PackageOpen />
-            {running ? t.completed.watchInstall : install ? t.completed.installResult : t.completed.startInstall}
+          <Button size="sm" variant={running || install ? "secondary" : installed ? "ghost" : "primary"} className="ml-auto shrink-0" onClick={onInstall}>
+            {installed && !install ? <RotateCcw /> : <PackageOpen />}
+            {running ? t.completed.watchInstall : install ? t.completed.installResult : installed ? t.completed.reinstall : t.completed.startInstall}
           </Button>
         ) : null}
       </div>

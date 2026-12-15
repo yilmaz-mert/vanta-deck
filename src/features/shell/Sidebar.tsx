@@ -1,9 +1,10 @@
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PackageOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
-import { summarize, useTorrents } from "@/app/torrents";
-import { formatSpeed } from "@/lib/format";
+import { useDownloadSummary, useTorrents } from "@/app/torrents";
+import { formatPercent, formatSpeed } from "@/lib/format";
+import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -39,7 +40,7 @@ export function Sidebar() {
       className={cn(
         "relative z-10 flex shrink-0 flex-col border-r border-hairline bg-canvas",
         "transition-[width] duration-200 ease-out motion-reduce:transition-none",
-        collapsed ? "w-[60px]" : "w-[232px]",
+        collapsed ? "w-[60px]" : "w-[240px]",
       )}
     >
       <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
@@ -138,7 +139,7 @@ function NavButton({
       >
         <Icon className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
         {/* Gone as soon as the collapse starts; back once there is room. */}
-        <span className={cn("min-w-0 overflow-hidden", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
+        <span className={cn("min-w-0 truncate", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
           {label}
         </span>
         {item.id === "downloads" ? <DownloadsActivity collapsed={collapsed} /> : null}
@@ -159,27 +160,25 @@ function NavButton({
   );
 }
 
-/** Live total download speed and active count next to "İndirmeler"; a dot only when collapsed. */
+/**
+ * What the downloads are doing, next to "İndirmeler": the total speed, or how
+ * far an install is; the counts and the game are in the tooltip, so the label
+ * keeps its room. Only a dot when collapsed.
+ */
 function DownloadsActivity({ collapsed }: { collapsed: boolean }) {
-  const active = useTorrents((s) => summarize(s.rows).active);
-  const speed = useTorrents((s) => summarize(s.rows).speed);
+  const { active, speed } = useDownloadSummary();
+  const installing = useTorrents((s) => (isInstalling(s.install) ? s.install.name : null));
+  const progress = useTorrents((s) => (isInstalling(s.install) ? installRatio(s.install) : null));
   const t = useT().shell;
-  if (active === 0) return null;
+  if (active === 0 && installing === null) return null;
   if (collapsed) {
     return <span aria-hidden className="absolute top-2 left-[22px] size-2 rounded-full bg-brand ring-2 ring-canvas" />;
   }
+  const about = [active > 0 ? `${t.activeDownloads(active)} · ${t.totalSpeed}` : "", installing === null ? "" : t.installing(installing)].filter(Boolean).join("\n");
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-2">
-      <span className="numeric text-[12px] tabular-nums text-faint" title={t.totalSpeed}>
-        {formatSpeed(speed)}
-      </span>
-      <span
-        className="numeric grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand/15 px-1 text-[11px] text-brand"
-        title={t.activeDownloads(active)}
-        aria-label={t.activeDownloads(active)}
-      >
-        {active}
-      </span>
+    <span className="numeric ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-faint" title={about}>
+      {installing !== null ? <PackageOpen className="size-3.5 text-brand" aria-label={t.installing(installing)} /> : null}
+      {active > 0 ? formatSpeed(speed) : progress !== null ? formatPercent(progress) : null}
     </span>
   );
 }

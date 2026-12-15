@@ -89,7 +89,7 @@ export const automation = {
     rules: "Kurallar",
     newRule: "Yeni kural",
     loadingRules: "Kurallar okunuyor…",
-    noRules: "Henüz kural yok. Yukarıdaki hazır kurallardan birini ekle ya da kendi kuralını oluştur.",
+    noRules: "Henüz kural yok. Aşağıdaki hazır kurallardan birini ekle ya da kendi kuralını oluştur.",
     recentRuns: "Son çalışanlar",
     noLogs: "Bir kural çalıştığında burada görünür: ne oldu, ne yapıldı, sonuç.",
     inForce: (n: number) => `${n} kural devrede`,

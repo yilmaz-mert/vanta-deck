@@ -22,6 +22,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { getT, type Messages, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -42,6 +43,7 @@ import {
   type SetupInfo,
   type VerifyReport,
 } from "@/lib/tauri";
+import { formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   AdvancedDrawer,
@@ -94,7 +96,7 @@ export function InstallDialog({ item, onClose }: { item: CompletedDownload | nul
 function InstallFlow({ item, setup, onClose }: { item: CompletedDownload; setup: SetupInfo; onClose: () => void }) {
   const install = useTorrents((s) => (s.install?.completedId === item.id ? s.install : null));
   if (install?.phase === "running")
-    return install.engine === "arc" ? <EngineRunningView install={install} /> : <RunningView install={install} onClose={onClose} />;
+    return install.engine === "arc" ? <EngineRunningView install={install} onClose={onClose} /> : <RunningView install={install} onClose={onClose} />;
   if (install) return <FinishedView item={item} install={install} onClose={onClose} />;
   return <SetupView item={item} setup={setup} onClose={onClose} />;
 }
@@ -431,9 +433,10 @@ function VerifySection({
           {verifying ? i.verifying : report ? i.reverify : i.verify}
         </Button>
       </div>
+      {verifying ? <ProgressBar className="mt-3" label={title} value={progress ? ratio : null} state="neutral" /> : null}
       {verifying && progress ? (
-        <p className="numeric mt-3 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
-          <span className="shrink-0 text-foreground">{t.common.percent(Math.floor(ratio * 100))}</span>
+        <p className="numeric mt-2 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
+          <span className="shrink-0 text-foreground">{formatPercent(ratio)}</span>
           <span className="shrink-0">
             {i.filesProgress(progress.filesDone, progress.filesTotal, formatSize(progress.bytesDone), formatSize(progress.bytesTotal))}
           </span>
@@ -504,9 +507,10 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The engine run: progress, and only "İptal Et" (the 4.6c contract). */
-function EngineRunningView({ install }: { install: InstallProgress }) {
-  const i = useT().torrent.install;
+/** The engine run: progress, "İptal Et", and leaving it to run (its card, the sidebar and the tray go on showing it). */
+function EngineRunningView({ install, onClose }: { install: InstallProgress; onClose: () => void }) {
+  const t = useT();
+  const i = t.torrent.install;
   const [cancelling, setCancelling] = useState(false);
   const buttons = runButtons(install);
   const cancel = async () => {
@@ -532,6 +536,9 @@ function EngineRunningView({ install }: { install: InstallProgress }) {
             {buttons.cancelDisabled ? i.engine.stopping : i.engine.cancel}
           </Button>
         ) : null}
+        <Button variant="primary" onClick={onClose}>
+          {install.cancelRequested ? t.common.close : i.closeKeepsRunning}
+        </Button>
       </DialogFooter>
     </>
   );
@@ -733,7 +740,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
-            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : i.titles[phase]}
+            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : i.titles[phase]}
             {kind === "interrupted" ? (
               <span className="inline-flex h-[20px] items-center rounded-md border border-warning/40 bg-warning/10 px-1.5 text-[11px] font-medium text-warning">
                 {e.interrupted}
@@ -755,7 +762,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           {kind !== "interrupted" && phase === "cancelled" ? (
             <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
               {engineRun
-                ? `${install.percent !== null ? e.cancelledAt(String(Math.floor(install.percent))) : i.rolledBack} ${install.partialCleanable || !empty ? e.cancelledHint : ""}`.trim()
+                ? `${install.percent !== null ? e.cancelledAt(formatPercent(install.percent / 100)) : i.rolledBack} ${install.partialCleanable || !empty ? e.cancelledHint : ""}`.trim()
                 : `${cancelText(i, install.exitCode)}${!empty ? i.leftovers : ""}`}
             </p>
           ) : null}

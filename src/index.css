@@ -297,7 +297,7 @@
   --text: #1c1917;
   --text-muted: #57534e;
   --text-faint: #6c665f;
-  --brand: #b45309;
+  --brand: #a64c08;
   --brand-strong: #9a3412;
   --brand-strong-hover: #7c2d12;
   --brand-alt: #0f766e;
@@ -378,12 +378,12 @@
   --text: #4c4f69;
   --text-muted: #52556d;
   --text-faint: #5c5f77;
-  --brand: #8839ef;
+  --brand: #8337e5;
   --brand-strong: #8839ef;
   --brand-strong-hover: #7a2fe0;
   --brand-alt: #126b73;
   --destructive: #d20f39;
-  --warning: #df8e1d;
+  --warning: #8f5200;
   --scrollbar: #bcc0cc;
   --hairline: rgb(15 23 42 / 0.09);
   --hairline-strong: rgb(15 23 42 / 0.18);
@@ -394,6 +394,15 @@
   --card-border: rgb(15 23 42 / 0.14);
   --card-rim: rgb(255 255 255 / 0);
   --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+}
+
+/*
+ * The unfilled part of every progress bar: visible on a card in all palettes
+ * (`--elevated` is not). Set per palette element, so previews mix their own.
+ */
+:root,
+[data-palette] {
+  --track: color-mix(in srgb, var(--text) 16%, var(--surface));
 }
 
 /* `data-font` is always set before the first paint; this is the preview default. */
@@ -441,6 +450,7 @@
   --color-scrim: var(--scrim);
   --color-faint: var(--text-faint);
   --color-brand: var(--brand);
+  --color-track: var(--track);
   --color-brand-strong: var(--brand-strong);
   --color-brand-strong-hover: var(--brand-strong-hover);
   --color-brand-alt: var(--brand-alt);
@@ -529,7 +539,7 @@
   }
 }
 
-/* Indeterminate progress (cloud sync phases without a byte count): transform only. */
+/* Indeterminate progress (`ProgressBar` without a value): transform only. */
 @keyframes progress-sweep {
   from { transform: translateX(-100%); }
   to { transform: translateX(250%); }

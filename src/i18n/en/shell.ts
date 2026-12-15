@@ -30,6 +30,7 @@ export const shell: Messages["shell"] = {
   collapseSidebar: "Collapse sidebar",
   totalSpeed: "Total download speed",
   activeDownloads: (n) => `${n} active ${n === 1 ? "download" : "downloads"}`,
+  installing: (name) => `Installing: ${name}`,
   preview: "preview",
   appVersion: "App version",
   openPalette: "Open the command palette",
@@ -80,7 +81,7 @@ export const shell: Messages["shell"] = {
   planned: {
     whatsComing: "What's coming",
     architecture: "Architecture notes",
-    later: "This module will be built after Phase 1 is complete.",
+    later: "This section isn't ready yet; it will come in a later version.",
     modules: {
       "network-fan": {
         summary: "Manages network and hardware settings that need administrator rights, behind a safe separation.",

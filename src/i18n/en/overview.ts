@@ -29,6 +29,9 @@ export const overview: Messages["overview"] = {
     progress: (name: string) => `${name} progress`,
     more: (n: number) => `+${n} more ${n === 1 ? "download" : "downloads"}`,
     goDownloads: "Go to Downloads",
+    installing: "Installing",
+    status: (downloads: number, installing: string | null) =>
+      [downloads > 0 ? `${downloads} ${downloads === 1 ? "download" : "downloads"} running` : "", installing === null ? "" : `installing ${installing}`].filter(Boolean).join(", "),
   },
   summary: {
     title: "Summary",

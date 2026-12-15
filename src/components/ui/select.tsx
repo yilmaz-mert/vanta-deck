@@ -39,8 +39,10 @@ export function Select({
   placeholder?: string;
   "aria-label"?: string;
 }) {
+  // Without a "none" choice, `""` means nothing is picked yet: Radix then shows the placeholder.
+  const current = options.some((option) => option.value === "") ? toRadix(value) : value;
   return (
-    <SelectPrimitive.Root value={toRadix(value)} onValueChange={(v) => onValueChange(fromRadix(v))} {...(disabled === undefined ? {} : { disabled })}>
+    <SelectPrimitive.Root value={current} onValueChange={(v) => onValueChange(fromRadix(v))} {...(disabled === undefined ? {} : { disabled })}>
       <SelectPrimitive.Trigger
         {...(id === undefined ? {} : { id })}
         {...(ariaLabel === undefined ? {} : { "aria-label": ariaLabel })}

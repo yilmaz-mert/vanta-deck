@@ -13,7 +13,7 @@ use tracing_subscriber::EnvFilter;
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
-use crate::core::{app_info, appearance, retired, secrets, shell, tray};
+use crate::core::{app_info, appearance, retired, secrets, shell, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -71,9 +71,11 @@ pub fn run() {
         })
         .manage(bus)
         .manage(busy)
+        .manage(taskbar::Taskbar::default())
         .on_window_event(|window, event| {
             shell::on_window_event(window, event);
             tray::on_window_event(window, event);
+            taskbar::on_window_event(window, event);
             appearance::on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![

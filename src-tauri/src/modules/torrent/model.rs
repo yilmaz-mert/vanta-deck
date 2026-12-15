@@ -176,6 +176,16 @@ pub struct CompletedRecord {
     pub output_folder: String,
     pub files: Vec<CompletedFile>,
     pub completed_at: i64,
+    /// The last install from it that finished (`repo::set_installed`).
+    pub installed: Option<Installed>,
+}
+
+/// A finished install of a download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    pub at: i64,
+    pub folder: String,
 }
 
 /// A repack installer found in a finished download.
@@ -203,6 +213,8 @@ pub struct CompletedDownload {
     /// The folder is still on disk.
     pub present: bool,
     pub setup: Option<SetupInfo>,
+    /// Installed from here, and the game's folder is still there.
+    pub installed: Option<Installed>,
 }
 
 /// Payload of `vanta://torrent-completed`: the whole list, and the names of
@@ -364,12 +376,14 @@ pub struct InstallProgress {
     pub components: Option<ComponentAudit>,
     /// The installed game keeps an MD5 list Vanta can verify it against.
     pub has_installed_manifest: bool,
-    /// Engine: how far the current stage is (`0..=100`), when it can tell.
+    /// Engine: how far the whole install is (`0..=100`, never going back;
+    /// `engine::overall_percent`), once it can tell.
     pub percent: Option<f32>,
     pub stage: Option<EngineStage>,
     pub step: Option<EngineStep>,
     /// Engine: over the last 5 s of the current stage.
     pub bytes_per_sec: Option<u64>,
+    /// Engine: of the stage that writes (or checks) the game; `None` before.
     pub eta_secs: Option<u64>,
     /// Engine: the user asked it to stop; it stops within 30 s.
     pub cancel_requested: bool,

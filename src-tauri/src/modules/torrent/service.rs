@@ -44,6 +44,7 @@ use super::pieces;
 use super::progress::Meter;
 use super::sidecar::{self, LockedBinary, RunDir, RunMeta};
 use super::space;
+use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
@@ -120,6 +121,8 @@ struct Inner {
     sent: Mutex<Option<TorrentProgress>>,
     /// Completed records being verified (one run per record).
     verifying: Mutex<HashSet<i64>>,
+    /// What the taskbar button shows of all this.
+    taskbar: Arc<Feed>,
     /// The installer run on screen: one at a time (`install_run`).
     installs: Installs,
     /// `$APPLOCALDATA/install-runs`: one folder per engine run.
@@ -143,9 +146,11 @@ impl Torrents {
     pub fn new(app: AppHandle, db: Db, bus: EventBus, session_dir: PathBuf) -> AppResult<Self> {
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
         let runs_root = app.path().app_local_data_dir()?.join(sidecar::RUNS_DIR);
+        let taskbar = Arc::new(Feed::new(app.clone()));
         Ok(Self {
             inner: Arc::new(Inner {
-                installs: Installs::new(app.clone()),
+                installs: Installs::with_emitter(install_emitter(app.clone(), db.clone(), taskbar.clone())),
+                taskbar,
                 app,
                 db,
                 bus,
@@ -536,6 +541,7 @@ impl Torrents {
     /// Right after a change the user made.
     fn publish_progress(&self, session: &Arc<Session>) {
         let rows = self.rows(session);
+        self.inner.taskbar.downloads(&rows);
         let progress = lock(&self.inner.meter).report(rows);
         self.send(progress);
     }
@@ -571,6 +577,7 @@ impl Torrents {
                 }
                 let archived = torrents.settle_finished(session).await;
                 let rows = torrents.rows(session);
+                torrents.inner.taskbar.downloads(&rows);
                 {
                     // Seen downloading → announced when it leaves the engine. One
                     // that finished while seeding was announced by the list itself.
@@ -1359,17 +1366,34 @@ fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Read
 }
 
 /// The piece map of an unfinished torrent, folded into `pieces::BINS` bins,
-/// and its piece count.
+/// and the count of pieces it stands for (those of the chosen files).
 fn piece_map(api: &Api, handle: &ManagedTorrent) -> (Vec<u8>, u32) {
     match api.api_dump_haves(TorrentIdOrHash::Id(handle.id())) {
         Ok((have, total)) => {
-            let map = pieces::bins(usize::try_from(total).unwrap_or(0), |piece| have.get(piece).is_some_and(|bit| *bit));
-            let count = if map.is_empty() { 0 } else { total };
-            (map, count)
+            let total = usize::try_from(total).unwrap_or(0);
+            let here = |piece: usize| have.get(piece).is_some_and(|bit| *bit);
+            let (map, count) = match chosen_pieces(handle, total) {
+                Some(chosen) => (pieces::bins(chosen.len(), |i| chosen.get(i).is_some_and(|&piece| here(piece))), chosen.len()),
+                None => (pieces::bins(total, here), total),
+            };
+            (map, u32::try_from(count).unwrap_or(u32::MAX))
         }
         // Still resolving or failed: no map yet.
         Err(_) => (Vec::new(), 0),
     }
+}
+
+/// The pieces of the files the user chose; `None` = the whole torrent.
+fn chosen_pieces(handle: &ManagedTorrent, total: usize) -> Option<Vec<usize>> {
+    let only = handle.only_files()?;
+    handle
+        .with_metadata(|meta| {
+            let files = meta.file_infos.iter().enumerate();
+            // Padding is in every selection, but it is no file of the user's.
+            let ranges = files.filter(|(i, file)| only.contains(i) && !file.attrs.padding).map(|(_, file)| file.piece_range_usize());
+            pieces::chosen(ranges, total)
+        })
+        .ok()
 }
 
 /// What a finished torrent downloaded: its files (padding and files left
@@ -1393,6 +1417,7 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
         output_folder: handle.output_folder().to_string_lossy().into_owned(),
         files,
         completed_at: now,
+        installed: None,
     })
 }
 
@@ -1425,7 +1450,37 @@ fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
             has_md5: !found.manifests.is_empty(),
             suggested_name: installer::suggested_name(&record.name),
         }),
+        // Uninstalled (or its drive is gone): it can be installed again.
+        installed: record.installed.clone().filter(|game| Path::new(&game.folder).is_dir()),
     }
+}
+
+/// Every install snapshot: to the windows, to the taskbar button, and a
+/// finished one into the download's record.
+fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>) -> impl Fn(&InstallProgress) + Send + Sync + 'static {
+    move |progress| {
+        if let Err(err) = app.emit(install_run::INSTALL_EVENT, progress) {
+            tracing::warn!(error = %err, "could not emit install-progress");
+        }
+        taskbar.install(progress);
+        if progress.phase == InstallPhase::Completed {
+            remember_install(app.clone(), db.clone(), progress.completed_id, progress.target.clone());
+        }
+    }
+}
+
+fn remember_install(app: AppHandle, db: Db, id: i64, folder: String) {
+    let at = unix_now();
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = db.run(move |c| repo::set_installed(c, id, &folder, at)).await {
+            tracing::warn!(error = %err, "could not record a finished install");
+            return;
+        }
+        let torrents = app.try_state::<Torrents>().map(|state| state.inner().clone());
+        if let Some(torrents) = torrents {
+            torrents.publish_completed(Vec::new()).await;
+        }
+    });
 }
 
 /// Sends a verification's progress as [`VERIFY_EVENT`], at most every
@@ -1518,6 +1573,7 @@ fn eta(status: TorrentStatus, left: u64, bytes_per_sec: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::Installed;
     use super::*;
 
     #[test]
@@ -1672,9 +1728,13 @@ mod tests {
             output_folder: r"Z:\definitely\missing\folder".into(),
             files: vec![CompletedFile { path: "setup.exe".into(), bytes: 3 }],
             completed_at: 9,
+            installed: Some(Installed { at: 10, folder: r"Z:\definitely\missing\game".into() }),
         };
         let shown = describe(4, &record);
+        assert_eq!(shown.installed, None, "the game's folder is gone: it can be installed again");
         assert_eq!((shown.id, shown.present, shown.file_count, shown.setup), (4, false, 1, None));
+        let installed = Some(Installed { at: 10, folder: std::env::temp_dir().to_string_lossy().into_owned() });
+        assert_eq!(describe(4, &CompletedRecord { installed: installed.clone(), ..record }).installed, installed, "known after a restart");
     }
 
     #[test]

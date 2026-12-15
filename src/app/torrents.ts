@@ -7,6 +7,7 @@
  * Read with selectors.
  */
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import {
   type CompletedDownload,
   type CompletedUpdate,
@@ -26,7 +27,7 @@ import { getT } from "@/i18n";
 import { formatSpeed } from "@/lib/format";
 import { justEnded, mergeInstall } from "@/lib/install-progress";
 import { finishedSince } from "@/lib/speed-history";
-import { formatBytes } from "./library";
+import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
 import { type Notice, notify } from "./notices";
 
 interface TorrentsState {
@@ -90,6 +91,8 @@ export async function updateTorrentSettings(patch: Partial<TorrentSettingsInput>
   }
 }
 
+export { formatEta, formatSize } from "@/lib/format";
+
 /** `Sınırsız`, `512 KB/sn` or `5 MB/sn` (in the interface language). */
 export function formatLimit(kbps: number | null): string {
   const t = getT();
@@ -111,17 +114,8 @@ function showUpdate(update: TorrentInspectUpdate): void {
   useTorrents.setState({ confirm: update, adding: false });
 }
 
-/** Number of downloads in progress and their combined speed (bytes/s). */
-export function summarize(rows: TorrentRow[] | null): { active: number; speed: number } {
-  let active = 0;
-  let speed = 0;
-  for (const row of rows ?? []) {
-    if (row.status !== "downloading") continue;
-    active += 1;
-    speed += row.downloadSpeed;
-  }
-  return { active, speed };
-}
+/** Counts, speed and lead download — the same ones everywhere (`lib/torrent-summary`). */
+export const useDownloadSummary = (): DownloadSummary => useTorrents(useShallow((s) => summarizeDownloads(s.rows)));
 
 let initialized = false;
 
@@ -195,7 +189,7 @@ function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
     case "failed":
       return { tone: "error", title: n.installFailed, message: n.installFailedHint(progress.name, String(progress.exitCode ?? "?")) };
     default:
-      return { tone: "info", title: n.installClosed, message: n.installClosedHint(progress.name) };
+      return { tone: "info", title: progress.engine === "arc" ? n.installUnsure : n.installClosed, message: n.installClosedHint(progress.name) };
   }
 }
 
@@ -246,27 +240,11 @@ export async function confirmDownload(destination: string | null, selectedFiles:
   }
 }
 
-/** `formatBytes`, except that sizes and speeds under 1 KB (also `0`) stay exact. */
-export function formatSize(bytes: number): string {
-  return bytes < 1024 ? `${bytes} B` : formatBytes(bytes);
-}
-
-/** `45 sn`, `12 dk`, `3 sa 5 dk`, `2 gün` (in the interface language). */
-export function formatEta(secs: number): string {
-  const t = getT().torrent.eta;
-  if (secs < 60) return t.seconds(Math.max(1, Math.round(secs)));
-  const mins = Math.round(secs / 60);
-  if (mins < 60) return t.minutes(mins);
-  const hours = Math.floor(mins / 60);
-  if (hours < 48) return mins % 60 === 0 ? t.hours(hours) : t.hoursMinutes(hours, mins % 60);
-  return t.days(Math.round(hours / 24));
-}
-
 /** One word for the engine band and the tray: what the torrent client is doing. */
 export function torrentStateText(rows: TorrentRow[] | null): string {
-  const { active, speed } = summarize(rows);
+  const { active, speed, paused } = summarizeDownloads(rows);
   const t = getT().torrent.engine;
   if (active > 0) return t.downloading(active, formatSpeed(speed));
-  if ((rows ?? []).some((r) => r.status === "paused")) return t.paused;
+  if (paused > 0) return t.paused;
   return t.idle;
 }

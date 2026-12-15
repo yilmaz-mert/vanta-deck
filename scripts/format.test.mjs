@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/maintenance-hub/disk.ts";
-import { formatBytes, formatSpeed } from "../src/lib/format.ts";
+import { formatBytes, formatEta, formatPercent, formatSize, formatSpeed } from "../src/lib/format.ts";
+import { getT, resolveLocale, setLocale } from "../src/i18n/index.ts";
 import { isInstallProgress, justEnded, mergeInstall } from "../src/lib/install-progress.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
@@ -21,11 +22,38 @@ test("units step up at their boundaries", () => {
   assert.equal(formatBytes(1023), "1023 B");
   assert.equal(formatBytes(1024), "1 KB");
   assert.equal(formatBytes(1536), "2 KB");
-  assert.equal(formatBytes(1024 ** 2), "1.0 MB");
-  assert.equal(formatBytes(1024 ** 2 - 100), "1.0 MB", "no `1024 KB`");
-  assert.equal(formatBytes(1024 ** 3 - 100), "1.0 GB", "no `1024.0 MB`");
-  assert.equal(formatBytes(1.5 * 1024 ** 3), "1.5 GB");
-  assert.equal(formatBytes(2 * 1024 ** 4), "2048.0 GB", "terabytes stay in GB");
+  assert.equal(formatBytes(1024 ** 2), "1,0 MB");
+  assert.equal(formatBytes(1024 ** 2 - 100), "1,0 MB", "no `1024 KB`");
+  assert.equal(formatBytes(1024 ** 3 - 100), "1,0 GB", "no `1024,0 MB`");
+  assert.equal(formatBytes(1.5 * 1024 ** 3), "1,5 GB");
+  assert.equal(formatBytes(2 * 1024 ** 4), "2048,0 GB", "terabytes stay in GB, without a thousands separator");
+  assert.equal(formatSize(1023), "1023 B");
+});
+
+test("decimals follow the interface language: a comma in Turkish, a point in English", () => {
+  const value = 12.44 * 1024 ** 2;
+  assert.equal(formatBytes(value), "12,4 MB");
+  assert.equal(formatSpeed(value), "12,4 MB/sn");
+  assert.equal(formatPercent(0.4239), "%42,3");
+  setLocale("en");
+  try {
+    assert.equal(formatBytes(value), "12.4 MB");
+    assert.equal(formatSpeed(value), "12.4 MB/s");
+    assert.equal(formatPercent(0.4239), "42.3%");
+    assert.equal(formatBytes(2 * 1024 ** 4), "2048.0 GB");
+    assert.equal(formatEta(3900), "1 h 5 min");
+  } finally {
+    setLocale("tr");
+  }
+  assert.equal(formatEta(3900), "1 sa 5 dk");
+});
+
+test("a percentage is rounded down: 100 only when it is done", () => {
+  assert.equal(formatPercent(0), "%0,0");
+  assert.equal(formatPercent(0.29), "%29,0", "no 28,9 from binary fractions");
+  assert.equal(formatPercent(0.99999), "%99,9");
+  assert.equal(formatPercent(1), "%100");
+  for (const [junk, shown] of [[Number.NaN, "%0,0"], [-1, "%0,0"], [7, "%100"]]) assert.equal(formatPercent(junk), shown);
 });
 
 const drive = (total, free, isSystem = false) => ({ totalBytes: total, freeBytes: free, isSystem });
@@ -201,7 +229,7 @@ test("speeds read B/sn, KB/sn, MB/sn", () => {
   assert.equal(formatSpeed(0), "0 B/sn");
   assert.equal(formatSpeed(512), "512 B/sn");
   assert.equal(formatSpeed(640 * 1024), "640 KB/sn");
-  assert.equal(formatSpeed(1.2 * 1024 ** 2), "1.2 MB/sn");
+  assert.equal(formatSpeed(1.2 * 1024 ** 2), "1,2 MB/sn");
   assert.equal(formatSpeed(Number.NaN), "0 B/sn");
   assert.doesNotMatch(formatSpeed(5 * 1024), /\/s\b/);
 });
@@ -352,8 +380,6 @@ test("a determinate loader paints exactly its share of the stroke", () => {
 });
 
 // ── Language ──────────────────────────────────────────────────────────────
-
-const { getT, resolveLocale, setLocale } = await import("../src/i18n/index.ts");
 
 test("the Windows language applies until the user picks one", () => {
   // Rust has already narrowed Windows' language to the pool (English outside it).

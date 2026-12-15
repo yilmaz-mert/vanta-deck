@@ -1,5 +1,5 @@
 import { Plus, RefreshCw, ScanSearch } from "lucide-react";
-import { type KeyboardEvent, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import { useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
@@ -17,7 +17,8 @@ const ORDER = HUB_TABS;
 /**
  * Underline tabs under the page title (Linear / Vercel style): the three
  * sections on the left with their live badges, the current section's
- * actions on the right end of the same strip.
+ * actions on the right end of the same strip. Always one line: where the
+ * strip is narrow the actions keep only their icon.
  */
 export function HubTabs() {
   const m = useT().maintenance;
@@ -37,7 +38,7 @@ export function HubTabs() {
   };
 
   return (
-    <div className="mt-6 flex flex-wrap items-end justify-between gap-x-4 border-b border-hairline">
+    <div className="mt-6 flex items-end justify-between gap-x-4 border-b border-hairline">
       <div role="tablist" aria-label={m.tabsLabel} className="-mb-px flex items-end gap-1">
         {ORDER.map((id) => {
           const active = tab === id;
@@ -56,7 +57,7 @@ export function HubTabs() {
               onClick={() => setTab(id)}
               onKeyDown={(e) => move(e, id)}
               className={cn(
-                "inline-flex h-10 items-center gap-2 border-b-2 px-3 text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex h-10 shrink-0 items-center gap-2 border-b-2 px-3 text-[13px] font-medium whitespace-nowrap outline-none transition-colors duration-150 focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-ring",
                 active ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
@@ -66,7 +67,7 @@ export function HubTabs() {
           );
         })}
       </div>
-      <div className="flex h-10 items-center gap-1 pb-1">
+      <div className="flex h-10 shrink-0 items-center gap-1 pb-1">
         <TabActions tab={tab} />
       </div>
     </div>
@@ -100,31 +101,50 @@ function TabActions({ tab }: { tab: HubTab }) {
 
   if (tab === "storage") {
     return (
-      <Button size="sm" variant="ghost" disabled={measuring} onClick={remeasureStorage}>
+      <StripAction variant="ghost" disabled={measuring} onClick={remeasureStorage} label={measuring ? m.measuring : m.remeasure}>
         {measuring ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
-        {measuring ? m.measuring : m.remeasure}
-      </Button>
+      </StripAction>
     );
   }
   if (tab === "care") {
     return (
       <>
         {scannedAt !== null ? (
-          <span className="mr-1 hidden text-[12px] text-muted-foreground @2xl:inline">
+          <span className="mr-1 hidden text-[12px] whitespace-nowrap text-muted-foreground @4xl:inline">
             {m.lastScan} <span className="numeric text-foreground">{formatAgo(scannedAt)}</span>
           </span>
         ) : null}
-        <Button size="sm" variant="ghost" disabled={scanning} onClick={() => void scanSystem()}>
+        <StripAction variant="ghost" disabled={scanning} onClick={() => void scanSystem()} label={scanning ? m.scanning : m.rescan}>
           {scanning ? <VantaLoader tone="mono" /> : <ScanSearch aria-hidden />}
-          {scanning ? m.scanning : m.rescan}
-        </Button>
+        </StripAction>
       </>
     );
   }
   return (
-    <Button size="sm" variant="secondary" onClick={() => setRuleDialog(true)}>
+    <StripAction variant="secondary" onClick={() => setRuleDialog(true)} label={t.automation.tab.newRule}>
       <Plus aria-hidden />
-      {t.automation.tab.newRule}
+    </StripAction>
+  );
+}
+
+/** A button of the strip: icon and label, only the icon (label on hover) where the strip is narrow. */
+function StripAction({
+  label,
+  variant,
+  disabled = false,
+  onClick,
+  children,
+}: {
+  label: string;
+  variant: "ghost" | "secondary";
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button size="sm" variant={variant} disabled={disabled} aria-label={label} title={label} onClick={onClick}>
+      {children}
+      <span className="hidden @3xl:inline">{label}</span>
     </Button>
   );
 }

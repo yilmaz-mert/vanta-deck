@@ -135,6 +135,17 @@ export const maintenance: Messages["maintenance"] = {
     absent: "none",
     empty: "empty",
     openFolder: (label) => `Open the ${label} folder`,
+    caches: {
+      directXShader: { label: "DirectX shader cache", description: "Shaders Windows has compiled; games build them again on their first launch." },
+      nvidiaDx: { label: "NVIDIA DXCache", description: "The NVIDIA driver's DirectX shader cache." },
+      nvidiaGl: { label: "NVIDIA GLCache", description: "The NVIDIA driver's OpenGL/Vulkan shader cache." },
+      amdDx: { label: "AMD DxCache", description: "The AMD driver's DirectX shader cache." },
+      userTemp: { label: "Your %TEMP% folder", description: "Temporary files older than a day; the ones in use are skipped." },
+      restoreBackups: { label: "Old restore backups", description: "Local copies Vanta Deck made before a restore, older than 7 days." },
+      steamHtml: { label: "Steam Web/HTML cache", description: "Web pages of the Steam interface (htmlcache); Steam builds them again, game saves are not touched." },
+      epicWeb: { label: "Epic Games WebCache", description: "The Epic Games Launcher's web caches (webcache*); the launcher builds them again." },
+      discordCache: { label: "Discord cache", description: "Discord's Cache and Code Cache folders; files a running Discord uses are skipped." },
+    },
   },
   storage: {
     cleanupHint: "{size} can be cleaned in the Care Center",

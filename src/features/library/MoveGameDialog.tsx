@@ -5,9 +5,10 @@ import { attempt, formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { formatCount, getT, useT } from "@/i18n";
-import { formatSpeed } from "@/lib/format";
+import { formatPercent, formatSpeed } from "@/lib/format";
 import { dialogs, type Drive, type Game, type GameMoveProgress, type GameMoveReport, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { canCancelMove, destinationOf, driveFor, missingSpace, moveRatio } from "./move-rules";
@@ -190,7 +191,6 @@ function MovingView() {
   const p = useGameMove((s) => s.progress) ?? WAITING;
   const cancelling = useGameMove((s) => s.cancelling);
   const ratio = moveRatio(p);
-  const percent = Math.floor(ratio * 100);
   const cancellable = canCancelMove(p.phase);
   const listed = p.phase !== "scanning";
 
@@ -200,25 +200,21 @@ function MovingView() {
         <div className="relative rounded-xl border border-card-border px-5 py-4">
           <ScanBeam active={!cancelling} />
           <div className="flex items-end justify-between gap-4">
-            <p className="numeric text-[34px] leading-none font-medium text-foreground">{listed ? t.common.percent(percent) : "—"}</p>
+            <p className="numeric text-[34px] leading-none font-medium text-foreground">{listed ? formatPercent(ratio) : "—"}</p>
             <p className="min-w-0 text-right text-[13px] font-medium text-foreground" aria-live="polite">
               {cancelling ? m.cancelling : m.phases[p.phase]}
             </p>
           </div>
-          <div
-            role="progressbar"
-            aria-label={m.progressLabel}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={listed ? percent : undefined}
-            className="mt-3 h-1.5 overflow-hidden rounded-full bg-elevated"
-          >
-            <div className="h-full w-full origin-left rounded-full bg-brand-strong transition-transform duration-300 ease-out" style={{ transform: `scaleX(${ratio})` }} />
-          </div>
+          <ProgressBar
+            className="mt-3"
+            label={m.progressLabel}
+            value={listed ? ratio : null}
+            state={cancelling ? "muted" : p.phase === "verifying" ? "neutral" : "normal"}
+          />
           <dl className="mt-4 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-4">
             <Fact term={m.copied}>{listed ? `${formatBytes(p.copiedBytes)} / ${formatBytes(p.totalBytes)}` : "—"}</Fact>
             <Fact term={m.files}>{listed ? `${formatCount(p.copiedFiles)} / ${formatCount(p.totalFiles)}` : "—"}</Fact>
-            <Fact term={m.speed}>{p.bytesPerSec === null ? "—" : formatSpeed(p.bytesPerSec)}</Fact>
+            <Fact term={m.speed}>{p.bytesPerSec === null || cancelling ? "—" : formatSpeed(p.bytesPerSec)}</Fact>
           </dl>
           <p className="mt-4 text-[12px] leading-relaxed text-faint">{cancellable ? m.cancelHint : m.noCancel}</p>
         </div>

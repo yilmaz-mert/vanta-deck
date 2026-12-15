@@ -15,7 +15,7 @@ import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { ProgressBar, SaveStateLabel, SnapshotSlots } from "./parts";
+import { JobBar, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Live detail of one game; refetches whenever Rust reports a cloud change. */
@@ -190,7 +190,7 @@ function SummaryPanel({
           </p>
         </div>
         {active ? (
-          <ProgressBar value={job?.progress ?? null} />
+          <JobBar job={job} />
         ) : (
           <p className="text-[12px] text-muted-foreground">
             {latest ? (

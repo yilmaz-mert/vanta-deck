@@ -1,5 +1,6 @@
 /** Small cloud-save visuals shared by the page, the game panel and the overview. */
 import { isActivePhase, STATE_TONE } from "@/app/cloud";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import type { SaveState, SyncProgress } from "@/lib/tauri";
@@ -55,25 +56,16 @@ export function SnapshotSlots({
   );
 }
 
-/** Determinate when `value` is known, a sweeping bar otherwise. */
-export function ProgressBar({ value, className }: { value: number | null; className?: string }) {
+/** How far a job is; sweeping through the phases without a byte count. */
+export function JobBar({ job, className }: { job: SyncProgress | undefined; className?: string }) {
+  const t = useT().cloud;
   return (
-    <span
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={value === null ? undefined : Math.round(value * 100)}
-      className={cn("relative block h-1 overflow-hidden rounded-full bg-elevated", className)}
-    >
-      {value === null ? (
-        <span className="progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full bg-brand" />
-      ) : (
-        <span
-          className="absolute inset-0 origin-left rounded-full bg-brand transition-transform duration-300 ease-out"
-          style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, value))})` }}
-        />
-      )}
-    </span>
+    <ProgressBar
+      size="sm"
+      label={job ? `${job.title}: ${t.phases[job.phase]}` : t.title}
+      value={job?.progress ?? null}
+      {...(className === undefined ? {} : { className })}
+    />
   );
 }
 

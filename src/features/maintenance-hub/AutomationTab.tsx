@@ -123,12 +123,6 @@ export function AutomationTab() {
     <div className="mt-6 flex flex-col gap-3">
       <EngineBand />
 
-      <section aria-label={a.readyRules} className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @5xl:grid-cols-4">
-        {TEMPLATES.map((t) => (
-          <TemplateTile key={t.id} template={t} added={t.game !== "required" && names.has(TEMPLATE_RULE_NAMES[t.id])} />
-        ))}
-      </section>
-
       <div className="grid grid-cols-12 gap-3">
         <Panel className="col-span-12 @4xl:col-span-7">
           <PanelHeader
@@ -171,6 +165,14 @@ export function AutomationTab() {
           )}
         </Panel>
       </div>
+
+      {/* The user's own rules come first; the ready-made ones are there to add from. */}
+      <h2 className="mt-3 text-[13px] font-medium text-foreground">{a.readyRules}</h2>
+      <section aria-label={a.readyRules} className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @5xl:grid-cols-4">
+        {TEMPLATES.map((t) => (
+          <TemplateTile key={t.id} template={t} added={t.game !== "required" && names.has(TEMPLATE_RULE_NAMES[t.id])} />
+        ))}
+      </section>
 
       <RuleDialog open={creating} onOpenChange={setCreating} />
     </div>

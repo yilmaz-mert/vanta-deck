@@ -89,7 +89,7 @@ export const automation: Messages["automation"] = {
     rules: "Rules",
     newRule: "New rule",
     loadingRules: "Reading rules…",
-    noRules: "No rules yet. Add one of the ready-made rules above or create your own.",
+    noRules: "No rules yet. Add one of the ready-made rules below or create your own.",
     recentRuns: "Recent runs",
     noLogs: "When a rule runs it shows up here: what happened, what was done, the result.",
     inForce: (n) => `${n} ${n === 1 ? "rule" : "rules"} in force`,

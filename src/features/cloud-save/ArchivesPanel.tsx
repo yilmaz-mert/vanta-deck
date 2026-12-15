@@ -9,7 +9,7 @@ import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { CELL, ProgressBar, ROW_GRID, SaveStateLabel } from "./parts";
+import { CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Save folders of games that are not in the library: find, back up, restore. */
@@ -91,7 +91,7 @@ function ArchiveRow({
         </div>
         <div className={CELL.status}>
           <SaveStateLabel state={archive.state} job={job} />
-          {active ? <ProgressBar value={job?.progress ?? null} /> : null}
+          {active ? <JobBar job={job} /> : null}
           {!active && archive.lastError ? (
             <span className="truncate text-[12px] text-destructive" title={archive.lastError}>
               {archive.lastError}
