@@ -114,7 +114,7 @@ fn bad_char(c: char) -> bool {
 
 /// One part of a path inside a torrent. Trailing dots and spaces are refused
 /// too: Windows drops them, so `".. "` would become `".."`.
-fn safe_part(part: &str) -> bool {
+pub fn is_safe_part(part: &str) -> bool {
     !part.is_empty()
         && part != "."
         && part != ".."
@@ -129,7 +129,7 @@ fn safe_part(part: &str) -> bool {
 pub fn check_file_paths<P: AsRef<[String]>>(files: &[P]) -> AppResult<()> {
     for file in files {
         let parts = file.as_ref();
-        if parts.is_empty() || !parts.iter().all(|p| safe_part(p)) {
+        if parts.is_empty() || !parts.iter().all(|p| is_safe_part(p)) {
             let shown: String = parts.join("/").chars().filter(|c| !c.is_control()).take(120).collect();
             return Err(AppError::InvalidInput(format!(
                 "Torrent güvenli olmayan ya da Windows'ta geçersiz bir dosya yolu içeriyor, eklenmedi: {shown}"

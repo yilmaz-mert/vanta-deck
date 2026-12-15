@@ -1,8 +1,9 @@
 //! SQL of the torrent module.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::core::error::AppResult;
+use super::model::{CompletedFile, CompletedRecord};
+use crate::core::error::{AppError, AppResult};
 
 /// `(download_dir, seed_on_complete)`; `None` = the default folder.
 pub fn settings(c: &Connection) -> AppResult<(Option<String>, bool)> {
@@ -30,10 +31,89 @@ pub fn set_settings(c: &Connection, download_dir: Option<&str>, seed_on_complete
     Ok(())
 }
 
+/// Records a finished download; recording the same torrent again replaces
+/// the old record (a re-download). Returns its id.
+pub fn insert_completed(c: &Connection, record: &CompletedRecord) -> AppResult<i64> {
+    let files = serde_json::to_string(&record.files).map_err(|e| AppError::Integrity(format!("Dosya listesi yazılamadı: {e}")))?;
+    let total = i64::try_from(record.total_bytes).unwrap_or(i64::MAX);
+    c.execute(
+        "INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, files_json, completed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(info_hash) DO UPDATE SET name = excluded.name, total_bytes = excluded.total_bytes,
+             output_folder = excluded.output_folder, files_json = excluded.files_json, completed_at = excluded.completed_at",
+        params![record.info_hash, record.name, total, record.output_folder, files, record.completed_at],
+    )?;
+    Ok(c.query_row("SELECT id FROM completed_torrents WHERE info_hash = ?1", [&record.info_hash], |r| r.get(0))?)
+}
+
+fn record_from(row: &Row<'_>) -> rusqlite::Result<(i64, CompletedRecord)> {
+    let files: String = row.get(5)?;
+    let total: i64 = row.get(3)?;
+    Ok((
+        row.get(0)?,
+        CompletedRecord {
+            info_hash: row.get(1)?,
+            name: row.get(2)?,
+            total_bytes: u64::try_from(total).unwrap_or(0),
+            output_folder: row.get(4)?,
+            // A list that no longer parses only loses "delete files".
+            files: serde_json::from_str::<Vec<CompletedFile>>(&files).unwrap_or_default(),
+            completed_at: row.get(6)?,
+        },
+    ))
+}
+
+const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at";
+
+/// Newest first.
+pub fn list_completed(c: &Connection) -> AppResult<Vec<(i64, CompletedRecord)>> {
+    let mut stmt = c.prepare_cached(&format!("SELECT {COMPLETED_COLUMNS} FROM completed_torrents ORDER BY completed_at DESC, id DESC"))?;
+    let rows = stmt.query_map([], record_from)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn get_completed(c: &Connection, id: i64) -> AppResult<CompletedRecord> {
+    let mut stmt = c.prepare_cached(&format!("SELECT {COMPLETED_COLUMNS} FROM completed_torrents WHERE id = ?1"))?;
+    stmt.query_row([id], record_from).optional()?.map(|(_, r)| r).ok_or_else(|| AppError::NotFound("Tamamlanan indirme".into()))
+}
+
+pub fn delete_completed(c: &Connection, id: i64) -> AppResult<()> {
+    c.execute("DELETE FROM completed_torrents WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::db::Db;
+
+    fn record(hash: &str, at: i64) -> CompletedRecord {
+        CompletedRecord {
+            info_hash: hash.into(),
+            name: format!("Game {hash}"),
+            total_bytes: 30,
+            output_folder: format!("D:\\T\\{hash}"),
+            files: vec![CompletedFile { path: "setup.exe".into(), bytes: 10 }, CompletedFile { path: "MD5/a.md5".into(), bytes: 20 }],
+            completed_at: at,
+        }
+    }
+
+    #[test]
+    fn completed_downloads_are_recorded_once_listed_newest_first_and_forgotten() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let a = insert_completed(c, &record("aa", 1))?;
+            let b = insert_completed(c, &record("bb", 2))?;
+            assert_eq!(insert_completed(c, &record("aa", 3))?, a, "the same torrent again keeps its record");
+            let listed = list_completed(c)?;
+            assert_eq!(listed.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [a, b]);
+            assert_eq!(get_completed(c, b)?, record("bb", 2));
+            delete_completed(c, a)?;
+            assert!(matches!(get_completed(c, a), Err(AppError::NotFound(_))));
+            assert_eq!(list_completed(c)?.len(), 1);
+            Ok(())
+        })
+    }
 
     #[test]
     fn settings_default_to_the_downloads_folder_without_seeding() -> AppResult<()> {

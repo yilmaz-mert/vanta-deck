@@ -1,19 +1,25 @@
 /**
  * Torrent client state shared by the shell: the downloads list (from
- * `vanta://torrent-progress`) and the preview waiting for the user's answer
- * (from `vanta://torrent-confirm`), which the global confirmation dialog shows.
+ * `vanta://torrent-progress`), finished downloads out of the engine (from
+ * `vanta://torrent-completed`), the repack installer (`vanta://install-*`)
+ * and the preview waiting for the user's answer (from
+ * `vanta://torrent-confirm`), which the global confirmation dialog shows.
  * Read with selectors.
  */
 import { create } from "zustand";
 import {
+  type CompletedDownload,
+  type CompletedUpdate,
   errorMessage,
   events,
+  type InstallProgress,
   ipc,
   type TorrentInspectSource,
   type TorrentInspectUpdate,
   type TorrentRow,
   type TorrentSettings,
   type TorrentSettingsInput,
+  type VerifyUpdate,
 } from "@/lib/tauri";
 import { formatSpeed } from "@/lib/format";
 import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
@@ -32,6 +38,12 @@ interface TorrentsState {
   history: SpeedSample[];
   /** Bytes downloaded and downloads completed since the app started. */
   session: { bytes: number; completed: number };
+  /** Finished downloads out of the engine, newest first; `null` until loaded. */
+  completed: CompletedDownload[] | null;
+  /** The repack installer started from the app (running or just closed). */
+  install: InstallProgress | null;
+  /** The MD5 check in progress, if any. */
+  verify: VerifyUpdate | null;
 }
 
 export const useTorrents = create<TorrentsState>()(() => ({
@@ -41,6 +53,9 @@ export const useTorrents = create<TorrentsState>()(() => ({
   settings: null,
   history: [],
   session: { bytes: 0, completed: 0 },
+  completed: null,
+  install: null,
+  verify: null,
 }));
 
 /** Loads the settings once per call site that needs them; failures are reported. */
@@ -144,6 +159,46 @@ export function ensureTorrents(): void {
     }));
   });
   void events.onTorrentConfirm(showUpdate);
+  ipc.torrents
+    .completed()
+    .then((completed) => useTorrents.setState((s) => ({ completed: s.completed ?? completed })))
+    .catch(() => useTorrents.setState((s) => ({ completed: s.completed ?? [] })));
+  void events.onTorrentCompleted(applyCompleted);
+  ipc.torrents
+    .installStatus()
+    .then((install) => useTorrents.setState((s) => ({ install: s.install ?? install })))
+    .catch(() => {});
+  void events.onInstallProgress(applyInstall);
+  void events.onInstallVerify((verify) => useTorrents.setState({ verify }));
+}
+
+/** A finished download left the engine: the list is replaced; ones the app watched finish are announced once. */
+function applyCompleted(update: CompletedUpdate): void {
+  for (const name of update.justFinished) notify({ tone: "success", title: `İndirme tamamlandı: ${name}`, message: "Dosyalar serbest; klasörü açabilir ya da kurabilirsin." });
+  useTorrents.setState((s) => ({
+    completed: update.items,
+    session: { ...s.session, completed: s.session.completed + update.justFinished.length },
+  }));
+}
+
+function applyInstall(progress: InstallProgress): void {
+  const before = useTorrents.getState().install;
+  if (before?.phase === "running" && progress.phase === "finished" && before.completedId === progress.completedId) {
+    notify({ tone: "info", title: "Kurulum penceresi kapandı", message: `${progress.name} — kütüphaneye ekleyebilirsin.` });
+  }
+  useTorrents.setState({ install: progress });
+}
+
+/** "Dosya kilidini bırak": a finished torrent leaves the engine (files kept). */
+export async function releaseTorrent(id: number): Promise<CompletedDownload | null> {
+  try {
+    const done = await ipc.torrents.release(id);
+    notify({ tone: "success", title: "Dosya kilidi bırakıldı", message: `${done.name} artık paylaşılmıyor; dosyalar serbest.` });
+    return done;
+  } catch (e) {
+    notify({ tone: "error", title: "Dosya kilidi bırakılamadı", message: errorMessage(e) });
+    return null;
+  }
 }
 
 /** Opens the confirmation dialog for a pasted magnet or a picked `.torrent`. */

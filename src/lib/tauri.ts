@@ -486,6 +486,96 @@ export interface TorrentRow {
   uploadedBytes: number;
   etaSecs: number | null;
   error: string | null;
+  /** Piece map in 96 bins, each 0–100 (% of its pieces present); empty once finished. */
+  pieces: number[];
+  /** Pieces the map stands for; `0` without a map. */
+  pieceCount: number;
+}
+
+// ── Finished downloads & repack installer (Step 4.5) ──────────────────────
+
+/** `model::SetupInfo` — a repack installer found in a finished download. */
+export interface SetupInfo {
+  /** `setup.exe` relative to the download's folder (display only). */
+  relativePath: string;
+  /** MD5 manifests are there to verify against. */
+  hasMd5: boolean;
+  /** Folder name proposed for the installed game. */
+  suggestedName: string;
+}
+
+/** `model::CompletedDownload` — a finished download out of the engine (its files are free). */
+export interface CompletedDownload {
+  id: number;
+  name: string;
+  totalBytes: number;
+  folder: string;
+  fileCount: number;
+  /** Unix seconds. */
+  completedAt: number;
+  /** Its folder is still there. */
+  present: boolean;
+  setup: SetupInfo | null;
+}
+
+/** `model::CompletedUpdate` — payload of `vanta://torrent-completed`. */
+export interface CompletedUpdate {
+  items: CompletedDownload[];
+  /** Names of downloads that finished while the app watched them (announce once). */
+  justFinished: string[];
+}
+
+/** `model::InstallTarget` — an install folder Rust checked. */
+export interface InstallTarget {
+  path: string;
+  /** Free bytes on its drive; `null` if unknown. */
+  freeBytes: number | null;
+  exists: boolean;
+}
+
+/** `installer::InstallMode` — Inno Setup arguments Rust builds. */
+export type InstallMode = "standard" | "silent";
+
+export type InstallPhase = "running" | "finished";
+
+/** `model::InstallProgress` — payload of `vanta://install-progress`. */
+export interface InstallProgress {
+  completedId: number;
+  name: string;
+  target: string;
+  phase: InstallPhase;
+  /** Size of the install folder so far. */
+  writtenBytes: number;
+  pid: number | null;
+  /** Started through the Windows UAC prompt. */
+  elevated: boolean;
+  startedAt: number;
+}
+
+/** `installer::VerifyProgress`. */
+export interface VerifyProgress {
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  /** The file being hashed. */
+  current: string;
+}
+
+/** `model::VerifyUpdate` — payload of `vanta://install-verify`. */
+export type VerifyUpdate = { completedId: number } & VerifyProgress;
+
+/** `installer::VerifyReport`. */
+export interface VerifyReport {
+  ok: number;
+  corrupt: number;
+  missing: number;
+  /** Manifest lines pointing outside the download (never read). */
+  rejected: number;
+  /** First problem files (at most 50). */
+  problems: string[];
+  /** No manifest line could be read. */
+  noManifest: boolean;
 }
 
 export interface TorrentSettings {
@@ -853,6 +943,14 @@ interface Commands {
   torrent_resume: { args: { id: number }; result: null };
   torrent_remove: { args: { id: number; deleteFiles: boolean }; result: null };
   torrent_open_folder: { args: { id: number }; result: null };
+  torrent_release: { args: { id: number }; result: CompletedDownload };
+  torrent_completed_list: { args: NoArgs; result: CompletedDownload[] };
+  torrent_completed_remove: { args: { id: number; deleteFiles: boolean }; result: number };
+  torrent_completed_open_folder: { args: { id: number }; result: null };
+  torrent_install_target: { args: { path: string }; result: InstallTarget };
+  torrent_verify_setup: { args: { id: number }; result: VerifyReport };
+  torrent_install_start: { args: { id: number; target: string; mode: InstallMode }; result: InstallProgress };
+  torrent_install_status: { args: NoArgs; result: InstallProgress | null };
   torrent_settings: { args: NoArgs; result: TorrentSettings };
   set_torrent_settings: { args: { settings: TorrentSettingsInput }; result: TorrentSettings };
   storage_drives: { args: { detailed: boolean; refresh: boolean }; result: Drive[] };
@@ -1052,6 +1150,19 @@ export const ipc = {
     resume: (id: number) => call("torrent_resume", { id }),
     remove: (id: number, deleteFiles: boolean) => call("torrent_remove", { id, deleteFiles }),
     openFolder: (id: number) => call("torrent_open_folder", { id }),
+    /** "Dosya kilidini bırak": a finished download leaves the engine, files kept. */
+    release: (id: number) => call("torrent_release", { id }),
+    completed: () => call("torrent_completed_list", {}),
+    /** Bytes freed; files are deleted only with `deleteFiles` (only the torrent's own). */
+    removeCompleted: (id: number, deleteFiles: boolean) => call("torrent_completed_remove", { id, deleteFiles }),
+    openCompletedFolder: (id: number) => call("torrent_completed_open_folder", { id }),
+    /** Checks an install folder in Rust and reads its drive's free space. */
+    installTarget: (path: string) => call("torrent_install_target", { path }),
+    /** Read-only MD5 check; progress through `events.onInstallVerify`. */
+    verifySetup: (id: number) => call("torrent_verify_setup", { id }),
+    /** Runs the repack's setup.exe — only from the user's confirmed install dialog. */
+    installStart: (id: number, target: string, mode: InstallMode) => call("torrent_install_start", { id, target, mode }),
+    installStatus: () => call("torrent_install_status", {}),
     settings: () => call("torrent_settings", {}),
     setSettings: (settings: TorrentSettingsInput) => call("set_torrent_settings", { settings }),
   },
@@ -1123,6 +1234,12 @@ export interface FeedCoverReady {
 const TORRENT_CONFIRM_EVENT = "vanta://torrent-confirm";
 /** Mirrors `torrent::service::PROGRESS_EVENT`. */
 const TORRENT_PROGRESS_EVENT = "vanta://torrent-progress";
+/** Mirrors `torrent::service::COMPLETED_EVENT`. */
+const TORRENT_COMPLETED_EVENT = "vanta://torrent-completed";
+/** Mirrors `torrent::service::VERIFY_EVENT`. */
+const INSTALL_VERIFY_EVENT = "vanta://install-verify";
+/** Mirrors `torrent::service::INSTALL_EVENT`. */
+const INSTALL_PROGRESS_EVENT = "vanta://install-progress";
 
 /** Mirrors `storage::service::SCAN_PROGRESS_EVENT`. */
 const STORAGE_SCAN_PROGRESS_EVENT = "vanta://storage-scan-progress";
@@ -1229,7 +1346,69 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     typeof p.uploadSpeed === "number" &&
     typeof p.uploadedBytes === "number" &&
     (p.etaSecs === null || typeof p.etaSecs === "number") &&
-    (p.error === null || typeof p.error === "string")
+    (p.error === null || typeof p.error === "string") &&
+    Array.isArray(p.pieces) &&
+    p.pieces.every((b: unknown) => typeof b === "number") &&
+    typeof p.pieceCount === "number"
+  );
+}
+
+function isSetupInfo(p: unknown): p is SetupInfo {
+  return (
+    isRecord(p) &&
+    typeof p.relativePath === "string" &&
+    typeof p.hasMd5 === "boolean" &&
+    typeof p.suggestedName === "string"
+  );
+}
+
+function isCompletedDownload(p: unknown): p is CompletedDownload {
+  return (
+    isRecord(p) &&
+    typeof p.id === "number" &&
+    typeof p.name === "string" &&
+    typeof p.totalBytes === "number" &&
+    typeof p.folder === "string" &&
+    typeof p.fileCount === "number" &&
+    typeof p.completedAt === "number" &&
+    typeof p.present === "boolean" &&
+    (p.setup === null || isSetupInfo(p.setup))
+  );
+}
+
+function isCompletedUpdate(p: unknown): p is CompletedUpdate {
+  return (
+    isRecord(p) &&
+    Array.isArray(p.items) &&
+    p.items.every(isCompletedDownload) &&
+    Array.isArray(p.justFinished) &&
+    p.justFinished.every((n: unknown) => typeof n === "string")
+  );
+}
+
+function isInstallProgress(p: unknown): p is InstallProgress {
+  return (
+    isRecord(p) &&
+    typeof p.completedId === "number" &&
+    typeof p.name === "string" &&
+    typeof p.target === "string" &&
+    (p.phase === "running" || p.phase === "finished") &&
+    typeof p.writtenBytes === "number" &&
+    (p.pid === null || typeof p.pid === "number") &&
+    typeof p.elevated === "boolean" &&
+    typeof p.startedAt === "number"
+  );
+}
+
+function isVerifyUpdate(p: unknown): p is VerifyUpdate {
+  return (
+    isRecord(p) &&
+    typeof p.completedId === "number" &&
+    typeof p.filesDone === "number" &&
+    typeof p.filesTotal === "number" &&
+    typeof p.bytesDone === "number" &&
+    typeof p.bytesTotal === "number" &&
+    typeof p.current === "string"
   );
 }
 
@@ -1348,6 +1527,25 @@ export const events = {
       ? listen<unknown>(TORRENT_PROGRESS_EVENT, (e) => {
           const rows: unknown = e.payload;
           if (Array.isArray(rows) && rows.every(isTorrentRow)) handler(rows);
+        })
+      : Promise.resolve(noopUnlisten),
+  /** Finished downloads changed (one left the engine, was removed…). */
+  onTorrentCompleted: (handler: (update: CompletedUpdate) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(TORRENT_COMPLETED_EVENT, (e) => {
+          if (isCompletedUpdate(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onInstallVerify: (handler: (update: VerifyUpdate) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(INSTALL_VERIFY_EVENT, (e) => {
+          if (isVerifyUpdate(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onInstallProgress: (handler: (progress: InstallProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(INSTALL_PROGRESS_EVENT, (e) => {
+          if (isInstallProgress(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
 } as const;

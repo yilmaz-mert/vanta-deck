@@ -3,15 +3,20 @@
 //!
 //! Nothing starts on its own: a source is first previewed (metadata only),
 //! and only a preview the user confirmed is added. Downloaded files are never
-//! opened or run; only their folder can be shown.
+//! opened or run on their own: the only exception is a repack's `setup.exe`,
+//! started after the user clicked "Kurulumu Başlat" and confirmed the folder.
+//!
+//! A finished download leaves the engine (`completed_torrents` keeps it):
+//! librqbit holds a torrent's files open even while paused, and Windows then
+//! refuses installers and deletes with "in use by another process".
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use librqbit::api::TorrentIdOrHash;
+use librqbit::api::{Api, TorrentIdOrHash};
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
@@ -26,15 +31,19 @@ use tokio::sync::broadcast::error::RecvError;
 use super::automation::AutoHold;
 use super::completion::{Phase, Watch};
 use super::inspect::{Inspections, Ready};
+use super::installer::{self, InstallMode, VerifyReport};
 use super::model::{
-    InspectSource, InspectState, InspectUpdate, PREVIEW_FILES, Preview, PreviewFile, TorrentRow, TorrentSettings,
-    TorrentSettingsInput, TorrentStatus, MAX_LIMIT_KBPS,
+    CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, InspectSource, InspectState, InspectUpdate,
+    InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, Preview, PreviewFile, SetupInfo, TorrentRow,
+    TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
 };
+use super::pieces;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
+use crate::core::elevate;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
 use crate::core::magnet;
@@ -44,6 +53,17 @@ use crate::core::net::{self, Validators};
 pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
 /// The downloads list (`Vec<TorrentRow>`), about every second while any exist.
 pub const PROGRESS_EVENT: &str = "vanta://torrent-progress";
+/// Finished downloads out of the engine (`CompletedUpdate`), on every change.
+pub const COMPLETED_EVENT: &str = "vanta://torrent-completed";
+/// MD5 verification progress (`VerifyUpdate`), a few times a second.
+pub const VERIFY_EVENT: &str = "vanta://install-verify";
+/// A running repack installer (`InstallProgress`), about every 2 s.
+pub const INSTALL_EVENT: &str = "vanta://install-progress";
+/// How often a running installer and its folder are looked at.
+const INSTALL_TICK: Duration = Duration::from_secs(2);
+/// Without a pid (elevated start that did not report one) the installer
+/// gets this long to show up in the process list.
+const INSTALL_APPEAR_SECS: u64 = 20;
 
 /// `$APPDATA/torrent-session/`: the session's own state (list, resume data, DHT).
 pub const SESSION_DIR: &str = "torrent-session";
@@ -97,6 +117,14 @@ struct Inner {
     auto: Mutex<AutoHold>,
     /// Knows when the last running download finished (`AllDownloadsCompleted`).
     completion: Mutex<Watch>,
+    /// Torrents seen downloading this run: their archiving is "just finished".
+    downloading_seen: Mutex<HashSet<usize>>,
+    /// Completed records being verified (one run per record).
+    verifying: Mutex<HashSet<i64>>,
+    /// Claimed while an installer is being started or runs (one at a time).
+    installing: AtomicBool,
+    /// The installer run on screen (also after it finished).
+    install: Mutex<Option<InstallProgress>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -128,6 +156,10 @@ impl Torrents {
                 settled: Mutex::new(HashSet::new()),
                 auto: Mutex::new(AutoHold::default()),
                 completion: Mutex::new(Watch::default()),
+                downloading_seen: Mutex::new(HashSet::new()),
+                verifying: Mutex::new(HashSet::new()),
+                installing: AtomicBool::new(false),
+                install: Mutex::new(None),
             }),
         })
     }
@@ -331,7 +363,7 @@ impl Torrents {
     }
 
     pub fn list(&self) -> Vec<TorrentRow> {
-        self.inner.session.get().map(|s| rows(s)).unwrap_or_default()
+        self.inner.session.get().map(rows).unwrap_or_default()
     }
 
     fn handle(&self, id: usize) -> AppResult<(Arc<Session>, Arc<ManagedTorrent>)> {
@@ -421,7 +453,7 @@ impl Torrents {
 
     // ── Progress ─────────────────────────────────────────────────────────
 
-    fn publish_progress(&self, session: &Session) {
+    fn publish_progress(&self, session: &Arc<Session>) {
         if let Err(err) = self.inner.app.emit(PROGRESS_EVENT, rows(session)) {
             tracing::warn!(error = %err, "could not emit torrent-progress");
         }
@@ -437,9 +469,27 @@ impl Torrents {
                 if session.cancellation_token().is_cancelled() {
                     break;
                 }
-                torrents.settle_finished(session).await;
+                let archived = torrents.settle_finished(session).await;
                 let rows = rows(session);
-                let phases: Vec<(usize, Phase)> = rows.iter().map(|r| (r.id, phase_of(r.status))).collect();
+                {
+                    // Seen downloading → announced when it leaves the engine. One
+                    // that finished while seeding was announced by the list itself.
+                    let mut seen = lock(&torrents.inner.downloading_seen);
+                    for row in &rows {
+                        match row.status {
+                            TorrentStatus::Downloading => {
+                                seen.insert(row.id);
+                            }
+                            TorrentStatus::Seeding | TorrentStatus::Completed => {
+                                seen.remove(&row.id);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let mut phases: Vec<(usize, Phase)> = rows.iter().map(|r| (r.id, phase_of(r.status))).collect();
+                // Archived this tick: gone from the list, but they did finish.
+                phases.extend(archived.iter().map(|id| (*id, Phase::Done)));
                 let all_done = lock(&torrents.inner.completion).observe(&phases);
                 if let Some(completed) = all_done {
                     torrents.inner.bus.publish(DomainEvent::AllDownloadsCompleted { completed });
@@ -456,32 +506,329 @@ impl Torrents {
         });
     }
 
-    /// Without "keep seeding", a completed torrent is paused once. One found
-    /// already paused counts as settled too: resuming it is the user's choice.
-    /// While seeding is on nothing is recorded, so turning it off later still
-    /// pauses what is seeding.
-    async fn settle_finished(&self, session: &Arc<Session>) {
+    /// Without "keep seeding", a finished download leaves the engine at once
+    /// and is kept in `completed_torrents`, so its files are free (also the
+    /// ones finished in an earlier run). While seeding is on nothing happens:
+    /// turning it off later archives what is seeding. Returns the engine ids
+    /// archived.
+    async fn settle_finished(&self, session: &Arc<Session>) -> Vec<usize> {
         if self.inner.seed_on_complete.load(Ordering::Relaxed) {
-            return;
+            return Vec::new();
         }
+        let mut archived = Vec::new();
+        let mut just_finished = Vec::new();
         for handle in handles(session) {
             let stats = handle.stats();
-            if !stats.finished || lock(&self.inner.settled).contains(&handle.id()) {
+            let settled = lock(&self.inner.settled).contains(&handle.id());
+            if !stats.finished || settled || !matches!(stats.state, TorrentStatsState::Live | TorrentStatsState::Paused) {
                 continue;
             }
-            match stats.state {
-                TorrentStatsState::Live => match session.pause(&handle).await {
-                    Ok(()) => {
-                        lock(&self.inner.settled).insert(handle.id());
+            match self.archive(session, &handle).await {
+                Ok(_) => {
+                    archived.push(handle.id());
+                    if lock(&self.inner.downloading_seen).remove(&handle.id()) {
+                        just_finished.push(handle.name().unwrap_or_else(|| handle.info_hash().as_string()));
                     }
-                    Err(err) => tracing::debug!(error = %err, "could not pause a completed download"),
-                },
-                TorrentStatsState::Paused => {
+                }
+                Err(err) => {
+                    // Not retried every second; seeding it stays possible.
+                    tracing::warn!(error = %err, "could not take a finished download out of the engine");
                     lock(&self.inner.settled).insert(handle.id());
                 }
-                TorrentStatsState::Initializing { .. } | TorrentStatsState::Error => {}
             }
         }
+        if !archived.is_empty() {
+            self.publish_completed(just_finished).await;
+        }
+        archived
+    }
+
+    // ── Finished downloads (out of the engine) ───────────────────────────
+
+    /// Records a finished download and removes it from the engine without
+    /// touching its files: every file handle librqbit held is closed.
+    async fn archive(&self, session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> AppResult<i64> {
+        if handle.metadata.load().is_none() {
+            return Err(AppError::Remote("İndirmenin bilgileri henüz okunmadı".into()));
+        }
+        let record = completed_record(handle, unix_now())?;
+        let id = self.inner.db.run(move |c| repo::insert_completed(c, &record)).await?;
+        let torrent_id = handle.id();
+        if session.delete(TorrentIdOrHash::Id(torrent_id), false).await.is_err() {
+            if let Err(err) = self.inner.db.run(move |c| repo::delete_completed(c, id)).await {
+                tracing::warn!(error = %err, "could not drop the record of a download still in the engine");
+            }
+            return Err(AppError::Remote("İndirme motoru dosyaları bırakamadı".into()));
+        }
+        lock(&self.inner.settled).remove(&torrent_id);
+        self.let_go(Some(torrent_id)).await;
+        tracing::info!(torrent_id, completed_id = id, "finished download left the engine; its files are free");
+        Ok(id)
+    }
+
+    /// "Dosya kilidini bırak": a finished (seeding or stopped) download leaves
+    /// the engine now.
+    pub async fn release(&self, id: usize) -> AppResult<CompletedDownload> {
+        let (session, handle) = self.handle(id)?;
+        if !handle.stats().finished {
+            return Err(AppError::Conflict("Yalnızca tamamlanmış indirmelerin dosya kilidi bırakılabilir".into()));
+        }
+        let completed_id = self.archive(&session, &handle).await?;
+        drop(handle);
+        self.publish_progress(&session);
+        self.publish_completed(Vec::new()).await;
+        self.completed()
+            .await?
+            .into_iter()
+            .find(|c| c.id == completed_id)
+            .ok_or_else(|| AppError::NotFound("Tamamlanan indirme".into()))
+    }
+
+    /// Every finished download out of the engine, newest first, with the
+    /// installer found in its folder.
+    pub async fn completed(&self) -> AppResult<Vec<CompletedDownload>> {
+        let records = self.inner.db.run(|c| repo::list_completed(c)).await?;
+        blocking(move || Ok(records.into_iter().map(|(id, record)| describe(id, &record)).collect())).await
+    }
+
+    async fn publish_completed(&self, just_finished: Vec<String>) {
+        match self.completed().await {
+            Ok(items) => {
+                if let Err(err) = self.inner.app.emit(COMPLETED_EVENT, CompletedUpdate { items, just_finished }) {
+                    tracing::warn!(error = %err, "could not emit torrent-completed");
+                }
+            }
+            Err(err) => tracing::warn!(error = %err, "could not list finished downloads"),
+        }
+    }
+
+    /// Refuses while this record is being verified or installed from.
+    fn ensure_idle(&self, id: i64) -> AppResult<()> {
+        let installing = lock(&self.inner.install)
+            .as_ref()
+            .is_some_and(|p| p.completed_id == id && p.phase == InstallPhase::Running);
+        if installing || lock(&self.inner.verifying).contains(&id) {
+            return Err(AppError::Conflict("Doğrulama ya da kurulum sürerken bu indirmeye dokunulamaz".into()));
+        }
+        Ok(())
+    }
+
+    /// Forgets a finished download; with `delete_files` the files it
+    /// downloaded go too (nothing else in its folder). Returns bytes freed.
+    pub async fn remove_completed(&self, id: i64, delete_files: bool) -> AppResult<u64> {
+        self.ensure_idle(id)?;
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        let freed = if delete_files {
+            blocking(move || installer::delete_listed(Path::new(&record.output_folder), &record.files)).await?
+        } else {
+            0
+        };
+        self.inner.db.run(move |c| repo::delete_completed(c, id)).await?;
+        if lock(&self.inner.install).as_ref().is_some_and(|p| p.completed_id == id) {
+            *lock(&self.inner.install) = None;
+        }
+        self.publish_completed(Vec::new()).await;
+        Ok(freed)
+    }
+
+    /// Shows a finished download's folder; the path comes from the record.
+    pub async fn open_completed_folder(&self, id: i64) -> AppResult<()> {
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        blocking(move || {
+            let folder = PathBuf::from(&record.output_folder);
+            if !folder.is_dir() {
+                return Err(AppError::NotFound("İndirme klasörü".into()));
+            }
+            tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|_| AppError::Remote("İndirme klasörü açılamadı".into()))
+        })
+        .await
+    }
+
+    // ── Repack installer assistant ───────────────────────────────────────
+
+    /// Checks an install folder the user typed or picked; reports the room
+    /// on its drive.
+    pub async fn install_target(&self, raw: String) -> AppResult<InstallTarget> {
+        let forbidden = self.inner.forbidden.clone();
+        blocking(move || {
+            let path = installer::check_target(&raw, &forbidden)?;
+            Ok(InstallTarget {
+                exists: path.is_dir(),
+                free_bytes: installer::free_space(&path),
+                path: path.to_string_lossy().into_owned(),
+            })
+        })
+        .await
+    }
+
+    /// Verifies the repack's files against its MD5 manifests; progress as
+    /// [`VERIFY_EVENT`]. Reads only: nothing is run or changed.
+    pub async fn verify_setup(&self, id: i64) -> AppResult<VerifyReport> {
+        if !lock(&self.inner.verifying).insert(id) {
+            return Err(AppError::Conflict("Bu indirme zaten doğrulanıyor".into()));
+        }
+        let result = self.run_verify(id).await;
+        lock(&self.inner.verifying).remove(&id);
+        result
+    }
+
+    async fn run_verify(&self, id: i64) -> AppResult<VerifyReport> {
+        if lock(&self.inner.install).as_ref().is_some_and(|p| p.completed_id == id && p.phase == InstallPhase::Running) {
+            return Err(AppError::Conflict("Kurulum sürerken doğrulanamaz".into()));
+        }
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        let app = self.inner.app.clone();
+        blocking(move || {
+            let folder = PathBuf::from(&record.output_folder);
+            let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
+            let mut last: Option<std::time::Instant> = None;
+            installer::verify(&folder, &setup.manifests, |progress| {
+                let done = progress.files_done == progress.files_total;
+                if done || last.is_none_or(|at| at.elapsed() >= Duration::from_millis(250)) {
+                    last = Some(std::time::Instant::now());
+                    let update = VerifyUpdate { completed_id: id, progress: progress.clone() };
+                    if let Err(err) = app.emit(VERIFY_EVENT, update) {
+                        tracing::debug!(error = %err, "could not emit install-verify");
+                    }
+                }
+            })
+        })
+        .await
+    }
+
+    pub fn install_status(&self) -> Option<InstallProgress> {
+        lock(&self.inner.install).clone()
+    }
+
+    /// Runs the repack's `setup.exe` into `target` — only ever from the
+    /// user's confirmed dialog. The download leaves the engine first if it
+    /// is still there (its files must not be locked). Elevation goes through
+    /// the Windows UAC prompt (`core::elevate`) when the installer asks.
+    pub async fn install_start(&self, id: i64, target: String, mode: InstallMode) -> AppResult<InstallProgress> {
+        if self.inner.installing.swap(true, Ordering::SeqCst) {
+            return Err(AppError::Conflict("Başka bir kurulum sürüyor".into()));
+        }
+        let started = self.start_installer(id, target, mode).await;
+        if started.is_err() {
+            self.inner.installing.store(false, Ordering::SeqCst);
+        }
+        started
+    }
+
+    async fn start_installer(&self, id: i64, target: String, mode: InstallMode) -> AppResult<InstallProgress> {
+        if lock(&self.inner.verifying).contains(&id) {
+            return Err(AppError::Conflict("Doğrulama bitmeden kurulum başlatılamaz".into()));
+        }
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        self.release_engine_lock(&record.info_hash).await;
+        let forbidden = self.inner.forbidden.clone();
+        let folder = PathBuf::from(&record.output_folder);
+        let (setup, target, pid, elevated) = blocking(move || {
+            let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
+            let target = installer::check_target(&target, &forbidden)?;
+            if installer::overlaps(&target, &folder) {
+                return Err(AppError::Conflict(
+                    "Oyun indirme klasörünün içine ya da onu kapsayan bir klasöre kurulamaz".into(),
+                ));
+            }
+            std::fs::create_dir_all(&target)?;
+            let args = installer::inno_args(&target, mode)?;
+            let dir = setup.setup.parent().map(Path::to_path_buf).unwrap_or_else(|| folder.clone());
+            let (pid, elevated) = start_setup(&setup.setup, &dir, &args)?;
+            Ok((setup.setup, target, pid, elevated))
+        })
+        .await?;
+        tracing::info!(completed_id = id, ?pid, elevated, ?mode, "repack installer started by the user");
+        let progress = InstallProgress {
+            completed_id: id,
+            name: record.name,
+            target: target.to_string_lossy().into_owned(),
+            phase: InstallPhase::Running,
+            written_bytes: 0,
+            pid,
+            elevated,
+            started_at: unix_now(),
+        };
+        *lock(&self.inner.install) = Some(progress.clone());
+        self.emit_install(&progress);
+        self.spawn_install_monitor(setup, target, pid);
+        Ok(progress)
+    }
+
+    /// A torrent with this info hash still in the engine leaves it (files kept).
+    async fn release_engine_lock(&self, info_hash: &str) {
+        let Some(session) = self.inner.session.get() else { return };
+        let held: Vec<usize> =
+            handles(session).iter().filter(|h| h.info_hash().as_string() == info_hash).map(|h| h.id()).collect();
+        for torrent_id in held {
+            match session.delete(TorrentIdOrHash::Id(torrent_id), false).await {
+                Ok(()) => tracing::info!(torrent_id, "released the files of a download before installing"),
+                Err(err) => tracing::warn!(error = %err, "could not release a download before installing"),
+            }
+            lock(&self.inner.settled).remove(&torrent_id);
+        }
+        self.publish_progress(session);
+    }
+
+    fn emit_install(&self, progress: &InstallProgress) {
+        if let Err(err) = self.inner.app.emit(INSTALL_EVENT, progress) {
+            tracing::warn!(error = %err, "could not emit install-progress");
+        }
+    }
+
+    /// Follows the installer process and the growing install folder until
+    /// the installer closes.
+    fn spawn_install_monitor(&self, setup: PathBuf, target: PathBuf, pid: Option<u32>) {
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let begun = std::time::Instant::now();
+            let mut watch = InstallerWatch::new(&setup, pid);
+            let mut misses = 0_u32;
+            loop {
+                tokio::time::sleep(INSTALL_TICK).await;
+                let folder = target.clone();
+                let looked = tauri::async_runtime::spawn_blocking(move || {
+                    let alive = watch.alive();
+                    (watch, alive, installer::dir_size(&folder))
+                })
+                .await;
+                let Ok((returned, alive, written)) = looked else {
+                    tracing::warn!("installer watch task failed");
+                    break;
+                };
+                watch = returned;
+                torrents.update_install(|p| p.written_bytes = written);
+                if alive {
+                    misses = 0;
+                } else if pid.is_none() && begun.elapsed().as_secs() < INSTALL_APPEAR_SECS {
+                    continue;
+                } else {
+                    misses += 1;
+                    if misses >= 2 {
+                        break;
+                    }
+                }
+            }
+            let folder = target.clone();
+            let written = tauri::async_runtime::spawn_blocking(move || installer::dir_size(&folder)).await.unwrap_or(0);
+            torrents.update_install(|p| {
+                p.written_bytes = written;
+                p.phase = InstallPhase::Finished;
+                p.pid = None;
+            });
+            torrents.inner.installing.store(false, Ordering::SeqCst);
+            tracing::info!(written, "repack installer closed");
+        });
+    }
+
+    fn update_install(&self, change: impl FnOnce(&mut InstallProgress)) {
+        let updated = {
+            let mut install = lock(&self.inner.install);
+            let Some(progress) = install.as_mut() else { return };
+            change(progress);
+            progress.clone()
+        };
+        self.emit_install(&updated);
     }
 
     // ── Settings ─────────────────────────────────────────────────────────
@@ -782,19 +1129,158 @@ fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Read
     Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash, file_indices, padding_indices })
 }
 
-fn rows(session: &Session) -> Vec<TorrentRow> {
-    let mut rows: Vec<TorrentRow> = handles(session).iter().map(|h| row_of(h)).collect();
+fn rows(session: &Arc<Session>) -> Vec<TorrentRow> {
+    let api = Api::new(session.clone(), None);
+    let mut rows: Vec<TorrentRow> = handles(session).iter().map(|h| row_of(&api, h)).collect();
     rows.sort_by_key(|r| r.id);
     rows
 }
 
-fn row_of(handle: &ManagedTorrent) -> TorrentRow {
+/// The piece map of an unfinished torrent, folded into `pieces::BINS` bins,
+/// and its piece count.
+fn piece_map(api: &Api, handle: &ManagedTorrent) -> (Vec<u8>, u32) {
+    match api.api_dump_haves(TorrentIdOrHash::Id(handle.id())) {
+        Ok((have, total)) => {
+            let map = pieces::bins(usize::try_from(total).unwrap_or(0), |piece| have.get(piece).is_some_and(|bit| *bit));
+            let count = if map.is_empty() { 0 } else { total };
+            (map, count)
+        }
+        // Still resolving or failed: no map yet.
+        Err(_) => (Vec::new(), 0),
+    }
+}
+
+/// What a finished torrent downloaded: its files (padding and files left
+/// out by the user's selection excluded), relative to its folder.
+fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRecord> {
+    let only = handle.only_files();
+    let files = handle
+        .with_metadata(|meta| {
+            meta.file_infos
+                .iter()
+                .enumerate()
+                .filter(|(index, file)| !file.attrs.padding && only.as_ref().is_none_or(|o| o.contains(index)))
+                .map(|(_, file)| CompletedFile { path: relative_path(&file.relative_filename), bytes: file.len })
+                .collect::<Vec<_>>()
+        })
+        .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))?;
+    Ok(CompletedRecord {
+        info_hash: handle.info_hash().as_string(),
+        name: handle.name().unwrap_or_else(|| handle.info_hash().as_string()),
+        total_bytes: files.iter().map(|f| f.bytes).sum(),
+        output_folder: handle.output_folder().to_string_lossy().into_owned(),
+        files,
+        completed_at: now,
+    })
+}
+
+/// `a\b\c.bin` → `a/b/c.bin` (only plain parts are kept).
+fn relative_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A record as the list shows it, with the installer found in its folder. Blocking.
+fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
+    let folder = PathBuf::from(&record.output_folder);
+    let present = folder.is_dir();
+    let setup = if present { installer::find_setup(&folder) } else { None };
+    CompletedDownload {
+        id,
+        name: record.name.clone(),
+        total_bytes: record.total_bytes,
+        folder: record.output_folder.clone(),
+        file_count: record.files.len(),
+        completed_at: record.completed_at,
+        present,
+        setup: setup.map(|found| SetupInfo {
+            relative_path: found.setup.strip_prefix(&folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            has_md5: !found.manifests.is_empty(),
+            suggested_name: installer::suggested_name(&record.name),
+        }),
+    }
+}
+
+/// Starts `setup` with the Inno arguments `args` (a raw command-line tail we
+/// built, never user text): as the user first, through the UAC prompt when
+/// its manifest demands admin. `(pid, elevated)`.
+fn start_setup(setup: &Path, dir: &Path, args: &str) -> AppResult<(Option<u32>, bool)> {
+    use std::os::windows::process::CommandExt;
+    let spawned = std::process::Command::new(setup)
+        .raw_arg(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(child) => Ok((Some(child.id()), false)),
+        Err(err) if elevate::needs_elevation(&err) => Ok((elevate::run_elevated(setup, dir, args)?, true)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Is the installer still running? By pid and start time when the pid is
+/// known; otherwise by its file name (path hidden when elevated, or this
+/// very `setup.exe`).
+struct InstallerWatch {
+    system: Option<sysinfo::System>,
+    pid: Option<u32>,
+    started: Option<u64>,
+    name: String,
+    path: String,
+}
+
+impl InstallerWatch {
+    fn new(setup: &Path, pid: Option<u32>) -> Self {
+        Self {
+            system: sysinfo::System::new().ok(),
+            pid,
+            started: None,
+            name: setup.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default(),
+            path: setup.to_string_lossy().to_lowercase(),
+        }
+    }
+
+    fn alive(&mut self) -> bool {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        let Some(system) = self.system.as_mut() else { return false };
+        match self.pid {
+            Some(pid) => {
+                let pid = Pid::from_u32(pid);
+                system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+                let Some(process) = system.process(pid) else { return false };
+                let started = process.start_time();
+                *self.started.get_or_insert(started) == started
+            }
+            None => {
+                system.refresh_processes_specifics(
+                    ProcessesToUpdate::All,
+                    true,
+                    ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+                );
+                system.processes().values().any(|p| {
+                    p.name().to_string_lossy().to_lowercase() == self.name
+                        && p.exe().is_none_or(|exe| exe.to_string_lossy().to_lowercase() == self.path)
+                })
+            }
+        }
+    }
+}
+
+fn row_of(api: &Api, handle: &ManagedTorrent) -> TorrentRow {
     let stats = handle.stats();
     let speed = |mib: f64| (mib * BYTES_PER_MIB).max(0.0).round() as u64;
     let (download_speed, upload_speed) =
         stats.live.as_ref().map_or((0, 0), |l| (speed(l.download_speed.mbps), speed(l.upload_speed.mbps)));
     let status = status_of(&stats.state, stats.finished);
     let (fetched, checked) = stats.live.as_ref().map_or((0, 0), |l| (l.snapshot.fetched_bytes, l.snapshot.downloaded_and_checked_bytes));
+    let (pieces, piece_count) = if stats.finished { (Vec::new(), 0) } else { piece_map(api, handle) };
     TorrentRow {
         id: handle.id(),
         name: handle.name().unwrap_or_else(|| handle.info_hash().as_string()),
@@ -805,6 +1291,8 @@ fn row_of(handle: &ManagedTorrent) -> TorrentRow {
         upload_speed,
         uploaded_bytes: stats.uploaded_bytes,
         eta_secs: eta(status, stats.total_bytes.saturating_sub(stats.progress_bytes), download_speed),
+        pieces,
+        piece_count,
         error: stats.error.map(|_| DOWNLOAD_FAILED.to_owned()),
     }
 }
@@ -882,6 +1370,26 @@ mod tests {
         assert_eq!(eta(TorrentStatus::Downloading, 10, 0), None);
         assert_eq!(eta(TorrentStatus::Paused, 10, 3), None);
         assert_eq!(eta(TorrentStatus::Downloading, 0, 3), None);
+    }
+
+    #[test]
+    fn torrent_file_paths_are_stored_with_forward_slashes() {
+        assert_eq!(relative_path(Path::new(r"Game\MD5\fitgirl-bins.md5")), "Game/MD5/fitgirl-bins.md5");
+        assert_eq!(relative_path(Path::new("setup.exe")), "setup.exe");
+    }
+
+    #[test]
+    fn a_record_without_its_folder_offers_no_installer() {
+        let record = CompletedRecord {
+            info_hash: "aa".into(),
+            name: "Hades II v0.9 [FitGirl Repack]".into(),
+            total_bytes: 3,
+            output_folder: r"Z:\definitely\missing\folder".into(),
+            files: vec![CompletedFile { path: "setup.exe".into(), bytes: 3 }],
+            completed_at: 9,
+        };
+        let shown = describe(4, &record);
+        assert_eq!((shown.id, shown.present, shown.file_count, shown.setup), (4, false, 1, None));
     }
 
     #[test]

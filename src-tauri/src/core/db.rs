@@ -246,6 +246,19 @@ const MIGRATIONS: &[&str] = &[
         capture_external INTEGER NOT NULL DEFAULT 1
     );
     INSERT INTO library_settings (id) VALUES (1);",
+    // 16 — Step 4.5: finished downloads taken out of the torrent engine so it
+    // lets go of their files (Windows file locks). `files_json` lists what was
+    // downloaded, as `[{"path":"a/b.bin","bytes":1}]` relative to
+    // `output_folder` (paths checked when the torrent was added).
+    "CREATE TABLE completed_torrents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        info_hash TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        output_folder TEXT NOT NULL,
+        files_json TEXT NOT NULL DEFAULT '[]',
+        completed_at INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -420,6 +433,39 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
             assert_eq!(row, ("D:\\T".to_owned(), 1, None, None), "settings kept, no limit");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_16_adds_completed_torrents_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..15] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 15)?;
+        conn.execute("UPDATE torrent_settings SET seed_on_complete = 1", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let seed: bool = c.query_row("SELECT seed_on_complete FROM torrent_settings", [], |r| r.get(0))?;
+            assert!(seed, "earlier settings kept");
+            c.execute(
+                "INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, completed_at)
+                 VALUES ('aa', 'Game', 10, 'D:\\T\\Game', 1)",
+                [],
+            )?;
+            let files: String = c.query_row("SELECT files_json FROM completed_torrents", [], |r| r.get(0))?;
+            assert_eq!(files, "[]");
+            assert!(
+                c.execute(
+                    "INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, completed_at) VALUES ('aa', 'X', 1, 'D:', 1)",
+                    []
+                )
+                .is_err(),
+                "one record per torrent"
+            );
             Ok(())
         })
     }

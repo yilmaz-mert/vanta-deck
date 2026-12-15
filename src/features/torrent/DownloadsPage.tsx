@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
-import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, releaseTorrent, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,11 @@ import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus
 import { formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { cn } from "@/lib/utils";
+import { CompletedDownloads } from "./CompletedDownloads";
 import { classifyDrop, rejectionMessage } from "./drop";
 import { DiskStrip } from "./DiskStrip";
+import { InstallDialog } from "./InstallDialog";
+import { PieceMapBar } from "./PieceMapBar";
 
 const STATUS_LABELS: Record<TorrentStatus, string> = {
   checking: "Denetleniyor",
@@ -66,7 +69,11 @@ function useTorrentDrop(): boolean {
 
 export function DownloadsPage() {
   const rows = useTorrents((s) => s.rows);
+  const completed = useTorrents((s) => s.completed);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
+  // By id: the dialog follows the list (and closes once the download is cleaned up).
+  const [installFor, setInstallFor] = useState<number | null>(null);
+  const installing = completed?.find((c) => c.id === installFor) ?? null;
   const dragging = useTorrentDrop();
   useDownloadShortcuts();
 
@@ -92,7 +99,7 @@ export function DownloadsPage() {
       <DiskStrip aside={<LimitControl />} />
 
       {rows === null ? null : rows.length === 0 ? (
-        <EmptyDownloads />
+        completed === null || completed.length === 0 ? <EmptyDownloads /> : null
       ) : rows.length === 1 && rows[0] ? (
         <FocusedDownload row={rows[0]} onRemove={() => rows[0] && setRemoving(rows[0])} />
       ) : (
@@ -106,12 +113,15 @@ export function DownloadsPage() {
         </>
       )}
 
+      <CompletedDownloads items={completed ?? []} onInstall={(item) => setInstallFor(item.id)} />
+
       <p className="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-faint">
         <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
         İlk indirmede Windows Güvenlik Duvarı izin sorabilir; gelen bağlantı açılmaz, reddetmek indirmeyi durdurmaz.
       </p>
 
       <RemoveDialog row={removing} onClose={() => setRemoving(null)} />
+      <InstallDialog item={installing} onClose={() => setInstallFor(null)} />
     </div>
   );
 }
@@ -271,23 +281,25 @@ function StatusChip({ status }: { status: TorrentStatus }) {
 }
 
 function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
-  const paused = row.status === "paused" || row.status === "completed";
-  const toggle = () => {
-    if (paused) ipc.torrents.resume(row.id).catch(fail("İndirme sürdürülemedi"));
+  const [releasing, setReleasing] = useState(false);
+  const finished = row.status === "seeding" || row.status === "completed";
+  const paused = row.status === "paused";
+  const first = () => {
+    if (finished) {
+      // Seeding keeps every file open; leaving the engine frees them (files kept).
+      setReleasing(true);
+      void releaseTorrent(row.id).then((done) => {
+        if (!done) setReleasing(false);
+      });
+    } else if (paused) ipc.torrents.resume(row.id).catch(fail("İndirme sürdürülemedi"));
     else ipc.torrents.pause(row.id).catch(fail("İndirme duraklatılamadı"));
   };
+  const label = finished ? "Dosya kilidini bırak / Durdur" : paused ? "Sürdür" : "Duraklat";
   return (
     // Always the same three buttons in the same places (checking only disables the first).
     <div className="flex shrink-0 items-center gap-1">
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={row.status === "checking"}
-        aria-label={paused ? "Sürdür" : "Duraklat"}
-        title={paused ? "Sürdür" : "Duraklat"}
-        onClick={toggle}
-      >
-        {paused ? <Play /> : <Pause />}
+      <Button size="icon" variant="ghost" disabled={row.status === "checking" || releasing} aria-label={label} title={label} onClick={first}>
+        {releasing ? <VantaLoader size={14} /> : finished ? <Unlock /> : paused ? <Play /> : <Pause />}
       </Button>
       <Button size="icon" variant="ghost" aria-label="Klasörü aç" title="Klasörü aç" onClick={() => void ipc.torrents.openFolder(row.id).catch(fail("Klasör açılamadı"))}>
         <FolderOpen />
@@ -326,6 +338,12 @@ function ProgressBar({ row, className }: { row: TorrentRow; className?: string }
       />
     </div>
   );
+}
+
+/** The 96-bin piece map while one is known, else the plain progress bar. */
+function RowProgress({ row, className }: { row: TorrentRow; className: string }) {
+  if (row.pieces.length === 0) return <ProgressBar row={row} className={className} />;
+  return <PieceMapBar bins={row.pieces} pieceCount={row.pieceCount} muted={row.status === "paused" || row.status === "error"} className={className} />;
 }
 
 function Stat({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -408,7 +426,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
         label={chartLabel(live ? row.downloadSpeed : 0, live ? row.uploadSpeed : 0, peak.down)}
       />
       <Axis />
-      <ProgressBar row={row} className="mt-4" />
+      <RowProgress row={row} className="mt-4" />
       {row.error ? <p className="mt-2 text-[12px] text-destructive select-text">{row.error}</p> : null}
     </Panel>
   );
@@ -495,7 +513,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         <RowActions row={row} onRemove={onRemove} />
       </div>
       <div className="mt-3 flex items-center gap-3">
-        <ProgressBar row={row} className="flex-1" />
+        <RowProgress row={row} className="flex-1" />
         <span className="numeric w-11 shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">%{Math.floor(ratioOf(row) * 100)}</span>
       </div>
       <p className="numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground">

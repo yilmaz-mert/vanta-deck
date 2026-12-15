@@ -5,6 +5,7 @@ pub mod app_info;
 pub mod appearance;
 pub mod clock;
 pub mod db;
+pub mod elevate;
 pub mod error;
 pub mod event_bus;
 pub mod links;

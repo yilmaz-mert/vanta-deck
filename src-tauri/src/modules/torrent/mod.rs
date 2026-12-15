@@ -9,14 +9,19 @@
 //!   download finishes and nothing unfinished is left (`completion`).
 //! - [`shutdown`] stops the session (at most 5 s) when the app exits.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
-//! - Pushes `vanta://torrent-confirm` (preview steps) and
-//!   `vanta://torrent-progress` (the list, ~1 s).
+//! - Pushes `vanta://torrent-confirm` (preview steps),
+//!   `vanta://torrent-progress` (the list with 96-bin piece maps, ~1 s),
+//!   `vanta://torrent-completed` (finished downloads out of the engine),
+//!   `vanta://install-verify` and `vanta://install-progress` (installer).
 //!
 //! Nothing downloads without a confirmed preview (`inspect`). Every torrent
 //! goes into a new folder of its own; destinations and file paths are checked
-//! by `paths`. Downloaded files are never opened or run.
+//! by `paths`. A finished download leaves the engine (`completed_torrents`)
+//! so Windows no longer sees its files as in use. Downloaded files are never
+//! opened or run on their own; a repack's `setup.exe` runs only from the
+//! user's confirmed install dialog (`installer`, UAC via `core::elevate`).
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
@@ -24,8 +29,10 @@ mod automation;
 pub mod commands;
 mod completion;
 mod inspect;
+mod installer;
 mod model;
 mod paths;
+mod pieces;
 mod repo;
 mod service;
 

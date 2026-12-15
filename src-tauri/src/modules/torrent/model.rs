@@ -83,6 +83,110 @@ pub struct TorrentRow {
     /// Seconds left at the current speed; `None` when stalled or done.
     pub eta_secs: Option<u64>,
     pub error: Option<String>,
+    /// Piece map in `pieces::BINS` bins (`0..=100` each) while unfinished;
+    /// empty once complete or while the engine has no map yet.
+    pub pieces: Vec<u8>,
+    /// Pieces the map stands for (`0` without a map): hover shows ranges.
+    pub piece_count: u32,
+}
+
+/// One file a finished download brought, relative to its folder
+/// (`completed_torrents.files_json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletedFile {
+    /// Parts joined with `/`; checked when the torrent was added.
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// What is recorded when a finished download leaves the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedRecord {
+    pub info_hash: String,
+    pub name: String,
+    pub total_bytes: u64,
+    pub output_folder: String,
+    pub files: Vec<CompletedFile>,
+    pub completed_at: i64,
+}
+
+/// A repack installer found in a finished download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupInfo {
+    /// `setup.exe` relative to the download's folder (for display).
+    pub relative_path: String,
+    /// MD5 manifests are there to verify against.
+    pub has_md5: bool,
+    /// Folder name proposed for the installed game.
+    pub suggested_name: String,
+}
+
+/// A finished download the engine no longer holds (its files are free).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletedDownload {
+    pub id: i64,
+    pub name: String,
+    pub total_bytes: u64,
+    pub folder: String,
+    pub file_count: usize,
+    pub completed_at: i64,
+    /// The folder is still on disk.
+    pub present: bool,
+    pub setup: Option<SetupInfo>,
+}
+
+/// Payload of `vanta://torrent-completed`: the whole list, and the names of
+/// downloads that finished downloading just now (not released by hand).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletedUpdate {
+    pub items: Vec<CompletedDownload>,
+    pub just_finished: Vec<String>,
+}
+
+/// A checked install folder and the room on its drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallTarget {
+    pub path: String,
+    pub free_bytes: Option<u64>,
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallPhase {
+    /// `setup.exe` is running.
+    Running,
+    /// `setup.exe` closed (finished, or the user cancelled it).
+    Finished,
+}
+
+/// Payload of `vanta://install-progress` (about every 2 s while running).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgress {
+    pub completed_id: i64,
+    pub name: String,
+    pub target: String,
+    pub phase: InstallPhase,
+    /// Bytes now in the install folder.
+    pub written_bytes: u64,
+    /// The installer process, while known.
+    pub pid: Option<u32>,
+    pub elevated: bool,
+    pub started_at: i64,
+}
+
+/// Payload of `vanta://install-verify`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyUpdate {
+    pub completed_id: i64,
+    #[serde(flatten)]
+    pub progress: super::installer::VerifyProgress,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

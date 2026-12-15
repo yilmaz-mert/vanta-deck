@@ -3,7 +3,10 @@
 
 use tauri::State;
 
-use super::model::{InspectSource, TorrentRow, TorrentSettings, TorrentSettingsInput};
+use super::installer::{InstallMode, VerifyReport};
+use super::model::{
+    CompletedDownload, InspectSource, InstallProgress, InstallTarget, TorrentRow, TorrentSettings, TorrentSettingsInput,
+};
 use super::service::Torrents;
 use crate::core::error::AppResult;
 
@@ -65,6 +68,54 @@ pub async fn torrent_remove(torrents: State<'_, Torrents>, id: usize, delete_fil
 #[tauri::command]
 pub async fn torrent_open_folder(torrents: State<'_, Torrents>, id: usize) -> AppResult<()> {
     torrents.open_folder(id).await
+}
+
+/// "Dosya kilidini bırak": a finished download leaves the engine, files kept.
+#[tauri::command]
+pub async fn torrent_release(torrents: State<'_, Torrents>, id: usize) -> AppResult<CompletedDownload> {
+    torrents.release(id).await
+}
+
+#[tauri::command]
+pub async fn torrent_completed_list(torrents: State<'_, Torrents>) -> AppResult<Vec<CompletedDownload>> {
+    torrents.completed().await
+}
+
+/// Returns the bytes freed (`0` without `delete_files`).
+#[tauri::command]
+pub async fn torrent_completed_remove(torrents: State<'_, Torrents>, id: i64, delete_files: bool) -> AppResult<u64> {
+    torrents.remove_completed(id, delete_files).await
+}
+
+#[tauri::command]
+pub async fn torrent_completed_open_folder(torrents: State<'_, Torrents>, id: i64) -> AppResult<()> {
+    torrents.open_completed_folder(id).await
+}
+
+#[tauri::command]
+pub async fn torrent_install_target(torrents: State<'_, Torrents>, path: String) -> AppResult<InstallTarget> {
+    torrents.install_target(path).await
+}
+
+#[tauri::command]
+pub async fn torrent_verify_setup(torrents: State<'_, Torrents>, id: i64) -> AppResult<VerifyReport> {
+    torrents.verify_setup(id).await
+}
+
+/// Runs the repack's `setup.exe` — only from the user's confirmed dialog.
+#[tauri::command]
+pub async fn torrent_install_start(
+    torrents: State<'_, Torrents>,
+    id: i64,
+    target: String,
+    mode: InstallMode,
+) -> AppResult<InstallProgress> {
+    torrents.install_start(id, target, mode).await
+}
+
+#[tauri::command]
+pub fn torrent_install_status(torrents: State<'_, Torrents>) -> Option<InstallProgress> {
+    torrents.install_status()
 }
 
 #[tauri::command]
