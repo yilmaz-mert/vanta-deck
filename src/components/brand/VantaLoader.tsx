@@ -27,8 +27,14 @@ export interface VantaLoaderProps {
 }
 
 const PARTS = ".vl-guide, .vl-ink, .vl-dot";
-/** The dot's press: a fine touchdown, the ink spreading a touch past its size, then settling. */
-const PRESS_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+/** The dot's press (`vl-dot` in index.css): 0 → 0.55 → 1.12 → 1, ease-in-out. */
+const PRESS_EASE = "cubic-bezier(0.45, 0, 0.55, 1)";
+const PRESS: Keyframe[] = [
+  { opacity: 0, transform: "scale(0)", easing: PRESS_EASE },
+  { opacity: 0.75, transform: "scale(0.55)", offset: 0.3, easing: PRESS_EASE },
+  { opacity: 1, transform: "scale(1.12)", offset: 0.7, easing: PRESS_EASE },
+  { opacity: 1, transform: "scale(1)" },
+];
 /** Resuming continues from the wipe (80 % of the cycle) instead of snapping to an empty canvas. */
 const RESUME_DELAY = "calc(var(--vl-duration, 1.8s) * -0.8)";
 
@@ -58,14 +64,15 @@ function settle(svg: SVGSVGElement): void {
       const shown = !redraw && Number.parseFloat(opacity) >= 0.95;
       const frames: Keyframe[] = shown
         ? [{ opacity, transform }, { opacity: 1, transform: "none" }]
-        : [
-            redraw ? { opacity: 0, transform: "scale(0.15)" } : { opacity, transform },
-            ...(redraw ? [{ opacity: 0.35, transform: "scale(0.15)", offset: 0.12, easing: PRESS_EASE }] : []),
-            { opacity: 1, transform: "scale(1.08)", offset: 0.65, easing: PRESS_EASE },
-            { opacity: 1, transform: "scale(1)" },
-          ];
+        : redraw
+          ? PRESS
+          : [
+              { opacity, transform, easing: PRESS_EASE },
+              { opacity: 1, transform: "scale(1.12)", offset: 0.6, easing: PRESS_EASE },
+              { opacity: 1, transform: "scale(1)" },
+            ];
       el.animate(frames, {
-        duration: shown ? 300 : 560,
+        duration: shown ? 300 : 360,
         delay: Math.max(0, drawMs - 80),
         fill: "backwards",
         easing: shown ? PRESS_EASE : "linear",
@@ -108,6 +115,9 @@ export function VantaLoader({ size = 16, value, settled = false, tone = "brand",
   }, [looping, settled]);
 
   const rimOuter = g.radius + g.head / 2 + 0.5;
+  // The stroke gradient's colour where the dot sits (a userSpaceOnUse gradient would shift inside the dot's own group).
+  const brandShare = Math.round(Math.min(1, Math.max(0, (g.dotPoint[0] - (g.c - g.radius)) / (2 * g.radius))) * 100);
+  const flatDot = `color-mix(in srgb, var(--brand) ${brandShare}%, var(--brand-alt))`;
   return (
     <svg
       ref={ref}
@@ -165,14 +175,16 @@ export function VantaLoader({ size = 16, value, settled = false, tone = "brand",
         {looping ? <circle className="vl-ink" cx={g.headPoint[0]} cy={g.headPoint[1]} r={g.head / 2} fill={fill} /> : null}
       </g>
       {g.dot > 0 ? (
-        <circle
-          className="vl-dot"
-          data-on={determinate && progress >= 1 ? "" : undefined}
-          cx={g.dotPoint[0]}
-          cy={g.dotPoint[1]}
-          r={g.dot}
-          fill={mono ? "currentColor" : shaded ? `url(#${id}-d)` : `url(#${id}-g)`}
-        />
+        // Its own local origin at the dot's centre: the press scales about (0, 0), never drifts.
+        <g transform={`translate(${g.dotPoint[0]} ${g.dotPoint[1]})`}>
+          <circle
+            className="vl-dot"
+            data-on={determinate && progress >= 1 ? "" : undefined}
+            r={g.dot}
+            fill={mono ? "currentColor" : shaded ? `url(#${id}-d)` : undefined}
+            style={mono || shaded ? undefined : { fill: flatDot }}
+          />
+        </g>
       ) : null}
     </svg>
   );
