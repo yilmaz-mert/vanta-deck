@@ -25,7 +25,10 @@ import { getT, useT } from "@/i18n";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
+import { LaunchNotesPanel } from "./LaunchNotesPanel";
 import { PatchNotesSection } from "./PatchNotesSection";
+import { ScreenshotsSection } from "./ScreenshotsSection";
+import { TechStrip } from "./TechStrip";
 
 const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ default: m.EditGameDialog })));
 
@@ -104,6 +107,8 @@ export function GameDetailView({ id }: { id: string }) {
       </div>
 
       <div className="mt-8 grid grid-cols-12 gap-3">
+        <TechStrip key={`tech-${game.id}`} game={game} />
+
         {/* An excluded game has only a status strip for Cloud Save: playtime takes the row. */}
         <Panel className="col-span-12 @3xl:col-span-7 [:has(>[data-cloud-ignored])>&]:col-span-12">
           <PanelHeader icon={Clock} title={d.playSection} />
@@ -134,11 +139,12 @@ export function GameDetailView({ id }: { id: string }) {
           <dl className="grid gap-4 px-5 pt-3 pb-5 @3xl:grid-cols-2">
             <PathStat term={d.exe} value={game.exePath} />
             <PathStat term={d.folder} value={game.installDir} />
-            <PathStat term={d.args} value={game.launchArgs || d.none} muted={!game.launchArgs} />
           </dl>
           <RunAsAdminRow game={game} />
         </Panel>
 
+        <LaunchNotesPanel key={`launch-${game.id}`} game={game} />
+        <ScreenshotsSection key={`shots-${game.id}`} game={game} running={startedAt !== undefined} />
         <PatchNotesSection key={game.id} gameId={game.id} title={game.title} />
       </div>
 
@@ -276,14 +282,11 @@ function Stat({ term, large = false, children }: { term: string; large?: boolean
   );
 }
 
-function PathStat({ term, value, muted = false }: { term: string; value: string; muted?: boolean }) {
+function PathStat({ term, value }: { term: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd
-        className={cn("numeric mt-1 truncate text-[12px] select-text", muted ? "text-muted-foreground" : "text-foreground")}
-        title={value}
-      >
+      <dd className="numeric mt-1 truncate text-[12px] text-foreground select-text" title={value}>
         {value}
       </dd>
     </div>

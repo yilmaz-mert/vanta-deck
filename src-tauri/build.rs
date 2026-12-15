@@ -53,6 +53,13 @@ const COMMANDS: &[&str] = &[
     "get_game_patch_notes",
     "open_patch_note",
     "open_patch_link",
+    "library_update_game_extras",
+    "library_get_pcgw_info",
+    "library_open_reference_link",
+    "library_list_screenshots",
+    "library_prepare_screenshot_thumb",
+    "library_prepare_screenshot_preview",
+    "library_open_screenshot_folder",
     // cloud save
     "cloud_status",
     "cloud_connect",

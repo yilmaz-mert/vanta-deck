@@ -74,6 +74,10 @@ pub enum AppError {
     #[error("{0}")]
     InvalidInput(String),
 
+    /// Like `InvalidInput` (same kind) with a code the frontend words itself.
+    #[error("{message}")]
+    InvalidCoded { message: String, code: ErrorCode },
+
     /// The action conflicts with current state (e.g. the game is already running).
     #[error("{0}")]
     Conflict(String),
@@ -116,7 +120,7 @@ impl AppError {
             Self::Http(_) => "http",
             Self::Image(_) => "image",
             Self::NotFound(_) => "notFound",
-            Self::InvalidInput(_) => "invalidInput",
+            Self::InvalidInput(_) | Self::InvalidCoded { .. } => "invalidInput",
             Self::Conflict(_) => "conflict",
             Self::ElevationCancelled => "elevationCancelled",
             Self::Remote(_) | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
@@ -129,6 +133,7 @@ impl AppError {
     pub fn code(&self) -> Option<ErrorCode> {
         match self {
             Self::Net(err) => Some(err.code()),
+            Self::InvalidCoded { code, .. } => Some(code.clone()),
             Self::MetadataTimeout { secs } => Some(ErrorCode::with("torrent.metadataTimeout", "secs", *secs)),
             _ => None,
         }
@@ -193,6 +198,15 @@ mod tests {
         assert_eq!(json["code"], "torrent.metadataTimeout");
         assert_eq!(json["params"]["secs"], 25);
         assert_eq!(json["message"], "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir");
+        Ok(())
+    }
+
+    #[test]
+    fn a_coded_refusal_keeps_the_invalid_input_kind() -> Result<(), serde_json::Error> {
+        let err = AppError::InvalidCoded { message: "Not çok uzun".into(), code: ErrorCode::with("notes.tooLong", "max", 10_000) };
+        let json = serde_json::to_value(err)?;
+        assert_eq!((&json["kind"], &json["message"]), (&"invalidInput".into(), &"Not çok uzun".into()));
+        assert_eq!((&json["code"], &json["params"]["max"]), (&"notes.tooLong".into(), &10_000.into()));
         Ok(())
     }
 

@@ -8,7 +8,9 @@ use super::news::PatchNotes;
 use super::model::{
     ArtworkBatchReport, ArtworkKind, Game, GamePatch, GameStatus, ImportReport, LibrarySettings, NewGame, ScanRoot,
 };
+use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
+use super::screenshots::Screenshot;
 use super::service::Library;
 use crate::core::error::AppResult;
 
@@ -35,6 +37,51 @@ pub async fn add_game_manual(library: State<'_, Library>, title: String, exe_pat
 #[tauri::command]
 pub async fn update_game(library: State<'_, Library>, id: String, patch: GamePatch) -> AppResult<Game> {
     library.update(id, patch).await
+}
+
+/// The launch arguments and notes of the detail page, checked in Rust.
+#[tauri::command]
+pub async fn library_update_game_extras(
+    library: State<'_, Library>,
+    game_id: String,
+    launch_args: String,
+    notes: String,
+) -> AppResult<Game> {
+    library.update_extras(game_id, launch_args, notes).await
+}
+
+#[tauri::command]
+pub async fn library_get_pcgw_info(library: State<'_, Library>, game_id: String, force_refresh: bool) -> AppResult<PcgwInfo> {
+    library.pcgw_info(game_id, force_refresh).await
+}
+
+/// Opens the game's PCGamingWiki or HowLongToBeat page; Rust builds the URL.
+#[tauri::command]
+pub async fn library_open_reference_link(library: State<'_, Library>, game_id: String, target: ReferenceTarget) -> AppResult<()> {
+    library.open_reference(game_id, target).await
+}
+
+#[tauri::command]
+pub async fn library_list_screenshots(library: State<'_, Library>, game_id: String) -> AppResult<Vec<Screenshot>> {
+    library.screenshots(game_id).await
+}
+
+/// Makes the small copy of one listed screenshot; its local path.
+#[tauri::command]
+pub async fn library_prepare_screenshot_thumb(library: State<'_, Library>, game_id: String, screenshot_id: String) -> AppResult<String> {
+    library.screenshot_copy(game_id, screenshot_id, false).await
+}
+
+/// Makes the copy the viewer shows; its local path.
+#[tauri::command]
+pub async fn library_prepare_screenshot_preview(library: State<'_, Library>, game_id: String, screenshot_id: String) -> AppResult<String> {
+    library.screenshot_copy(game_id, screenshot_id, true).await
+}
+
+/// Shows the original selected in Explorer (by id from the last scan).
+#[tauri::command]
+pub async fn library_open_screenshot_folder(library: State<'_, Library>, game_id: String, screenshot_id: String) -> AppResult<()> {
+    library.reveal_screenshot(game_id, screenshot_id).await
 }
 
 #[tauri::command]

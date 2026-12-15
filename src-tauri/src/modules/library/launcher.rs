@@ -5,6 +5,8 @@
 //!   exe demands admin rights (Win32 error 740) or the user chose
 //!   "Yönetici olarak başlat" is it handed to Windows' own UAC prompt
 //!   through [`crate::core::elevate`]. Vanta Deck itself never runs elevated.
+//! - [`parse_launch_args`] turns the user's launch arguments into the list
+//!   both ways of starting receive: no shell ever sees them.
 //! - A declined UAC prompt is [`AppError::ElevationCancelled`]; nothing runs.
 
 use std::io;
@@ -12,18 +14,31 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::core::elevate::{self, needs_elevation};
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 
+/// Longest launch-argument text that is stored.
+pub const MAX_LAUNCH_ARGS_CHARS: usize = 2_000;
 
-/// Splits a launch-argument string the way a Windows command line reads:
-/// whitespace separates, double quotes group, `""` inside quotes is a literal
-/// quote. Unbalanced quotes run to the end of the string.
-pub fn split_args(input: &str) -> Vec<String> {
+fn refused(message: &str, code: ErrorCode) -> AppError {
+    AppError::InvalidCoded { message: message.to_owned(), code }
+}
+
+/// Splits launch arguments as typed: whitespace separates, double quotes
+/// group (`""` inside quotes is a literal quote). Refuses control characters
+/// (`\0`, `\r`, `\n`…; a tab only separates) and a quote that never closes.
+pub fn parse_launch_args(raw: &str) -> AppResult<Vec<String>> {
+    if raw.chars().count() > MAX_LAUNCH_ARGS_CHARS {
+        let code = ErrorCode::with("launchArgs.tooLong", "max", MAX_LAUNCH_ARGS_CHARS as u64);
+        return Err(refused("Başlatma argümanları çok uzun", code));
+    }
+    if raw.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(refused("Başlatma argümanları satır sonu ya da denetim karakteri içeremez", ErrorCode::new("launchArgs.control")));
+    }
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
     let mut has_token = false;
-    let mut chars = input.chars().peekable();
+    let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '"' if in_quotes && chars.peek() == Some(&'"') => {
@@ -46,10 +61,42 @@ pub fn split_args(input: &str) -> Vec<String> {
             }
         }
     }
+    if in_quotes {
+        return Err(refused("Başlatma argümanlarında kapanmamış tırnak var", ErrorCode::new("launchArgs.unclosedQuote")));
+    }
     if has_token {
         args.push(current);
     }
-    args
+    Ok(args)
+}
+
+/// The command line that yields exactly `args` on the other side (the rules
+/// of `CommandLineToArgvW`, which `Command` follows for a direct start). The
+/// elevated start hands Windows one string, so it gets this one.
+fn command_line(args: &[String]) -> String {
+    args.iter().map(|arg| quoted(arg)).collect::<Vec<_>>().join(" ")
+}
+
+fn quoted(arg: &str) -> String {
+    let wrap = arg.is_empty() || arg.contains([' ', '\t']);
+    let mut out = String::with_capacity(arg.len() + 2);
+    if wrap {
+        out.push('"');
+    }
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        if c == '"' {
+            // Backslashes before a quote are doubled, the quote escaped.
+            out.extend(std::iter::repeat_n('\\', backslashes + 1));
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        out.push(c);
+    }
+    if wrap {
+        out.extend(std::iter::repeat_n('\\', backslashes));
+        out.push('"');
+    }
+    out
 }
 
 /// What to start.
@@ -57,8 +104,8 @@ pub struct Target<'a> {
     pub exe: &'a Path,
     /// Used when it is a folder; otherwise the exe's own folder.
     pub working_dir: &'a Path,
-    /// The user's launch arguments, as typed (see [`split_args`]).
-    pub args: &'a str,
+    /// One entry per argument (see [`parse_launch_args`]).
+    pub args: &'a [String],
 }
 
 /// How a game was started.
@@ -110,7 +157,7 @@ fn working_dir<'a>(target: &Target<'a>) -> &'a Path {
 
 fn spawn_direct(target: &Target<'_>) -> io::Result<u32> {
     let child = Command::new(target.exe)
-        .args(split_args(target.args))
+        .args(target.args)
         .current_dir(working_dir(target))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -121,7 +168,7 @@ fn spawn_direct(target: &Target<'_>) -> io::Result<u32> {
 
 /// Shows the UAC prompt and waits for the answer (blocking).
 fn spawn_elevated(target: &Target<'_>) -> AppResult<Option<u32>> {
-    elevate::run_elevated(target.exe, working_dir(target), target.args)
+    elevate::run_elevated(target.exe, working_dir(target), &command_line(target.args))
 }
 
 /// Opens `dir` in File Explorer.
@@ -138,33 +185,58 @@ pub fn open_folder(dir: &Path) -> AppResult<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn splits_on_whitespace() {
-        assert_eq!(split_args("  -windowed   -dx12 "), ["-windowed", "-dx12"]);
-        assert!(split_args("   ").is_empty());
+    /// The code of a refusal, `None` when the arguments were accepted.
+    fn refusal(raw: &str) -> Option<String> {
+        parse_launch_args(raw).err().and_then(|e| e.code()).map(|c| c.code)
     }
 
     #[test]
-    fn quotes_group_and_can_be_empty() {
-        assert_eq!(split_args(r#"-config "C:\My Games\cfg.ini" """#), ["-config", r"C:\My Games\cfg.ini", ""]);
-        assert_eq!(split_args(r#"--name="Player One""#), ["--name=Player One"]);
+    fn splits_on_whitespace() -> AppResult<()> {
+        assert_eq!(parse_launch_args("  -windowed \t  -dx12 ")?, ["-windowed", "-dx12"]);
+        assert!(parse_launch_args("   ")?.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn doubled_quotes_inside_quotes_are_literal() {
-        assert_eq!(split_args(r#""say ""hi"" now""#), [r#"say "hi" now"#]);
+    fn quotes_group_and_can_be_empty() -> AppResult<()> {
+        assert_eq!(parse_launch_args(r#"-config "C:\My Games\cfg.ini" """#)?, ["-config", r"C:\My Games\cfg.ini", ""]);
+        assert_eq!(parse_launch_args(r#"--name="Player One""#)?, ["--name=Player One"]);
+        assert_eq!(parse_launch_args(r#""say ""hi"" now""#)?, [r#"say "hi" now"#]);
+        Ok(())
     }
 
     #[test]
-    fn unbalanced_quote_runs_to_the_end() {
-        assert_eq!(split_args(r#"-a "b c"#), ["-a", "b c"]);
+    fn shell_syntax_is_only_text() -> AppResult<()> {
+        assert_eq!(parse_launch_args("-a & calc.exe | %PATH%")?, ["-a", "&", "calc.exe", "|", "%PATH%"]);
+        Ok(())
+    }
+
+    #[test]
+    fn control_characters_and_open_quotes_are_refused() {
+        for bad in ["-a\0-b", "-a\r\n-b", "-a\n", "\"x\ny\"", "\u{1b}[0m"] {
+            assert_eq!(refusal(bad).as_deref(), Some("launchArgs.control"), "{bad:?}");
+        }
+        for bad in [r#"-a "b c"#, r#"""#, r#""a"" b"#] {
+            assert_eq!(refusal(bad).as_deref(), Some("launchArgs.unclosedQuote"), "{bad:?}");
+        }
+        assert_eq!(refusal(&"x".repeat(MAX_LAUNCH_ARGS_CHARS + 1)).as_deref(), Some("launchArgs.tooLong"));
+        assert_eq!(refusal(&"x".repeat(MAX_LAUNCH_ARGS_CHARS)), None);
+    }
+
+    #[test]
+    fn the_elevated_command_line_keeps_each_argument_whole() {
+        let line = |args: &[&str]| command_line(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        assert_eq!(line(&["-dx11", "-windowed"]), "-dx11 -windowed");
+        assert_eq!(line(&["-config", r"C:\My Games\", ""]), r#"-config "C:\My Games\\" """#);
+        assert_eq!(line(&[r#"say "hi""#, r#"a\"b"#, r"C:\x\"]), r#""say \"hi\"" a\\\"b C:\x\"#);
+        assert_eq!(line(&[]), "");
     }
 
     #[test]
     fn launching_a_missing_exe_is_not_found() {
         let missing = std::env::temp_dir().join("vanta-definitely-missing.exe");
         let dir = std::env::temp_dir();
-        let target = Target { exe: &missing, working_dir: &dir, args: "" };
+        let target = Target { exe: &missing, working_dir: &dir, args: &[] };
         assert!(matches!(launch(&target, false), Err(AppError::NotFound(_))));
     }
 
@@ -177,7 +249,8 @@ mod tests {
     ) -> Result<(AppResult<Started>, Vec<&'static str>), io::Error> {
         let exe = std::env::current_exe()?;
         let dir = std::env::temp_dir();
-        let target = Target { exe: &exe, working_dir: &dir, args: "-windowed" };
+        let args = ["-windowed".to_owned()];
+        let target = Target { exe: &exe, working_dir: &dir, args: &args };
         let calls = std::cell::RefCell::new(Vec::new());
         let result = launch_with(
             &target,
@@ -187,7 +260,7 @@ mod tests {
                 direct
             },
             |t| {
-                assert_eq!(t.args, "-windowed", "the elevated start gets the same arguments");
+                assert_eq!(t.args, ["-windowed"], "the elevated start gets the same arguments");
                 calls.borrow_mut().push("elevated");
                 elevated
             },

@@ -61,6 +61,14 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("secs", e.verifyTimeout);
     case "torrent.metadataTimeout":
       return withValue("secs", e.metadataTimeout);
+    case "launchArgs.control":
+      return e.launchArgsControl;
+    case "launchArgs.unclosedQuote":
+      return e.launchArgsQuote;
+    case "launchArgs.tooLong":
+      return withValue("max", e.launchArgsTooLong);
+    case "notes.tooLong":
+      return withValue("max", e.notesTooLong);
     default:
       return null;
   }

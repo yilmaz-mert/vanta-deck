@@ -6,12 +6,13 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::model::{ArtworkKind, Game, GameDetails, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource};
 use super::news::PatchNote;
+use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
 use crate::core::error::{AppError, AppResult};
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin";
+     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     Ok(Game {
@@ -33,6 +34,7 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         steam_app_id: row.get(15)?,
         launch_via_steam: row.get(16)?,
         run_as_admin: row.get(17)?,
+        notes: row.get(18)?,
     })
 }
 
@@ -105,6 +107,18 @@ pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i
     get_game(conn, id)
 }
 
+/// The launch arguments and notes (both validated by the caller).
+pub fn set_extras(conn: &Connection, id: &str, launch_args: &str, notes: &str, now: i64) -> AppResult<Game> {
+    let changed = conn.execute(
+        "UPDATE games SET launch_args = ?2, notes = ?3, updated_at = ?4 WHERE id = ?1",
+        params![id, launch_args, notes, now],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound("Oyun".into()));
+    }
+    get_game(conn, id)
+}
+
 pub fn set_favorite(conn: &Connection, id: &str, favorite: bool, now: i64) -> AppResult<Game> {
     let changed =
         conn.execute("UPDATE games SET is_favorite = ?2, updated_at = ?3 WHERE id = ?1", params![id, favorite, now])?;
@@ -142,7 +156,8 @@ pub fn set_library_settings(conn: &Connection, settings: &LibrarySettings) -> Ap
 
 pub fn set_steam_app_id(conn: &Connection, id: &str, app_id: u32) -> AppResult<()> {
     conn.execute("UPDATE games SET steam_app_id = ?2 WHERE id = ?1", params![id, app_id])?;
-    Ok(())
+    // A page looked up by name may have been missed or wrong; the id is certain.
+    forget_pcgw(conn, id)
 }
 
 /// How [`set_artwork`] treats a slot that already holds an image.
@@ -349,6 +364,61 @@ pub fn save_news_cache(c: &Connection, game_id: &str, cache: &NewsCache) -> AppR
          SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM games WHERE id = ?1)",
         rusqlite::params![game_id, cache.title_key, cache.app_id, json, cache.fetched_at],
     )?;
+    Ok(())
+}
+
+// ── PCGamingWiki cache ───────────────────────────────────────────────────
+
+pub fn pcgw_cache(c: &Connection, game_id: &str) -> AppResult<Option<PcgwSummary>> {
+    let row = c
+        .query_row(
+            "SELECT page_title, page_url, engine, ultrawide, high_fps, hdr, controller, status = 'found', checked_at
+             FROM game_pcgw_cache WHERE game_id = ?1",
+            [game_id],
+            |r| {
+                let support = |i: usize| -> rusqlite::Result<Support> { Ok(Support::from_stored(r.get::<_, Option<String>>(i)?.as_deref())) };
+                Ok(PcgwSummary {
+                    page_title: r.get(0)?,
+                    page_url: r.get(1)?,
+                    engine: r.get(2)?,
+                    ultrawide: support(3)?,
+                    high_fps: support(4)?,
+                    hdr: support(5)?,
+                    controller: Controller::from_stored(r.get::<_, Option<String>>(6)?.as_deref()),
+                    found: r.get(7)?,
+                    checked_at: r.get(8)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+/// Does nothing if the game was removed meanwhile.
+pub fn save_pcgw_cache(c: &Connection, game_id: &str, s: &PcgwSummary) -> AppResult<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO game_pcgw_cache
+            (game_id, page_title, page_url, engine, ultrawide, high_fps, hdr, controller, status, checked_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE EXISTS (SELECT 1 FROM games WHERE id = ?1)",
+        params![
+            game_id,
+            s.page_title,
+            s.page_url,
+            s.engine,
+            s.ultrawide.as_str(),
+            s.high_fps.as_str(),
+            s.hdr.as_str(),
+            s.controller.as_str(),
+            if s.found { "found" } else { "not_found" },
+            s.checked_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// The game may be another one now (renamed, moved, its app id found).
+pub fn forget_pcgw(c: &Connection, game_id: &str) -> AppResult<()> {
+    c.execute("DELETE FROM game_pcgw_cache WHERE game_id = ?1", [game_id])?;
     Ok(())
 }
 
@@ -562,6 +632,19 @@ mod tests {
             let external = start_session(c, &ids[0], 100, SessionSource::External)?;
             let source: String = c.query_row("SELECT source FROM play_sessions WHERE id = ?1", [external], |r| r.get(0))?;
             assert_eq!(source, "external");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn extras_are_stored_without_touching_the_rest() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let game = set_extras(c, &ids[0], "-dx11", "Yama: 1.2\nModlar kurulu", 5)?;
+            assert_eq!((game.launch_args.as_str(), game.notes.as_str()), ("-dx11", "Yama: 1.2\nModlar kurulu"));
+            assert_eq!((game.title.as_str(), game.updated_at), ("Hades", 5));
+            assert!(matches!(set_extras(c, "missing", "", "", 5), Err(AppError::NotFound(_))));
             Ok(())
         })
     }

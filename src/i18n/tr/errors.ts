@@ -14,4 +14,8 @@ export const errors = {
   verifyCancelled: "Kaynak doğrulaması iptal edildi: doğrulama penceresi kapatıldı",
   verifyTimeout: (secs: number) => `Kaynak doğrulaması ${secs} saniyede tamamlanmadı`,
   metadataTimeout: (secs: number) => `Meta veri ${secs} saniyede alınamadı; şu an paylaşan kimse olmayabilir`,
+  launchArgsControl: "Başlatma argümanları satır sonu ya da denetim karakteri içeremez",
+  launchArgsQuote: "Başlatma argümanlarında kapanmamış tırnak var",
+  launchArgsTooLong: (max: number) => `Başlatma argümanları en fazla ${max} karakter olabilir`,
+  notesTooLong: (max: number) => `Not en fazla ${max} karakter olabilir`,
 };

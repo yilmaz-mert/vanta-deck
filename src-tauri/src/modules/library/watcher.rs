@@ -167,6 +167,7 @@ mod tests {
             steam_app_id: None,
             launch_via_steam: false,
             run_as_admin: false,
+            notes: String::new(),
         }
     }
 

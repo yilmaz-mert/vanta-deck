@@ -4,6 +4,10 @@
 //! - [`init`] wires the module into the app: manages the [`Library`] state
 //!   the `commands` use and starts the playtime tracker.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`).
+//! - The technical strip comes from PCGamingWiki's public API (`pcgw`),
+//!   cached per game for a week; screenshots are found read-only in the known
+//!   Steam / NVIDIA / AMD / Game Bar folders (`screenshots`) and shown through
+//!   small copies in the app data dir.
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
@@ -22,8 +26,10 @@ mod launcher;
 mod model;
 mod news;
 mod patch_blocks;
+mod pcgw;
 mod repo;
 mod scanner;
+mod screenshots;
 mod service;
 mod steam;
 mod tracker;
@@ -41,12 +47,16 @@ use service::Library;
 /// Folder under the app data dir holding cached artwork. Must match the
 /// asset-protocol scope in `tauri.conf.json` (`$APPDATA/covers/**`).
 const COVERS_DIR: &str = "covers";
+/// Screenshot previews; in the asset scope as `$APPDATA/screenshot-thumbs/**`.
+const PREVIEWS_DIR: &str = "screenshot-thumbs";
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResult<()> {
     let covers_dir = data_dir.join(COVERS_DIR);
+    let previews_dir = data_dir.join(PREVIEWS_DIR);
     std::fs::create_dir_all(&covers_dir)?;
+    std::fs::create_dir_all(&previews_dir)?;
     let manifest_index = news::manifest_index_path(data_dir);
-    let library = Library::new(app.clone(), db, bus, covers_dir, manifest_index)?;
+    let library = Library::new(app.clone(), db, bus, covers_dir, previews_dir, manifest_index)?;
     library.recover_open_sessions()?;
     library.load_settings()?;
     library.spawn_tracker();

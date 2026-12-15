@@ -331,6 +331,24 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE IF EXISTS feeds;
     DROP TABLE IF EXISTS feed_settings;
     DELETE FROM catalog_covers WHERE status = 'not_found';",
+    // 20 — Step 6.1: the user's own notes on a game (≤ 10 000 characters,
+    // checked in Rust; `games.launch_args` exists since migration 1) and the
+    // technical summary from PCGamingWiki, one row per game, reused for 7 days
+    // (Rust). `not_found` = the wiki answered and has no such page; a failed
+    // request is never stored.
+    "ALTER TABLE games ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+    CREATE TABLE game_pcgw_cache (
+        game_id    TEXT PRIMARY KEY NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        page_title TEXT,
+        page_url   TEXT,
+        engine     TEXT,
+        ultrawide  TEXT CHECK (ultrawide IN ('true', 'hackable', 'false', 'unknown')),
+        high_fps   TEXT CHECK (high_fps IN ('true', 'hackable', 'false', 'unknown')),
+        hdr        TEXT CHECK (hdr IN ('true', 'hackable', 'false', 'unknown')),
+        controller TEXT CHECK (controller IN ('full', 'partial', 'false', 'unknown')),
+        status     TEXT NOT NULL CHECK (status IN ('found', 'not_found')),
+        checked_at INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -485,6 +503,38 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             assert_eq!(kept, (1, 1, 1), "library and catalog untouched");
+            Ok(())
+        })
+    }
+
+    /// A step 5.3 library with launch arguments in use keeps them.
+    #[test]
+    fn migration_20_adds_notes_and_the_pcgw_cache_and_keeps_launch_arguments() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..19] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 19)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        conn.execute("UPDATE games SET launch_args = '-dx11 -windowed' WHERE id = 'g'", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let kept: (String, String) = c.query_row("SELECT launch_args, notes FROM games", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(kept, ("-dx11 -windowed".to_owned(), String::new()), "arguments kept, notes start empty");
+            c.execute("INSERT INTO game_pcgw_cache (game_id, hdr, controller, status, checked_at) VALUES ('g', 'hackable', 'full', 'found', 1)", [])?;
+            for bad in [
+                "INSERT INTO game_pcgw_cache (game_id, status, checked_at) VALUES ('nope', 'found', 1)",
+                "UPDATE game_pcgw_cache SET status = 'maybe'",
+                "UPDATE game_pcgw_cache SET hdr = 'full'",
+                "UPDATE game_pcgw_cache SET controller = 'true'",
+            ] {
+                assert!(c.execute(bad, []).is_err(), "{bad}");
+            }
+            c.execute("DELETE FROM games WHERE id = 'g'", [])?;
+            let left: i64 = c.query_row("SELECT COUNT(*) FROM game_pcgw_cache", [], |r| r.get(0))?;
+            assert_eq!(left, 0, "the summary goes with its game");
             Ok(())
         })
     }

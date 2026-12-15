@@ -101,6 +101,43 @@ export interface Game {
   launchViaSteam: boolean;
   /** Start through the Windows UAC prompt ("Yönetici olarak başlat"). */
   runAsAdmin: boolean;
+  /** The user's own notes: plain text, at most 10 000 characters. */
+  notes: string;
+}
+
+/** `pcgw::Support`. `hackable` = only with a fix or mod. */
+export type TechSupport = "true" | "hackable" | "false" | "unknown";
+/** `pcgw::Controller` */
+export type ControllerSupport = "full" | "partial" | "false" | "unknown";
+
+/** `pcgw::PcgwInfo` — `found: false` = PCGamingWiki has no page for the game. */
+export interface PcgwInfo {
+  found: boolean;
+  pageTitle: string | null;
+  engine: string | null;
+  ultrawide: TechSupport;
+  highFps: TechSupport;
+  hdr: TechSupport;
+  controller: ControllerSupport;
+  checkedAt: number;
+  /** Older than a week, and the wiki could not be reached just now. */
+  stale: boolean;
+}
+
+/** `pcgw::ReferenceTarget` — Rust builds the address. */
+export type ReferenceTarget = "pcgw" | "hltb";
+
+/** `screenshots::ShotSource` */
+export type ScreenshotSource = "steam" | "nvidia" | "amd" | "gameBar";
+
+/** `screenshots::Screenshot`. The original is only ever named by its `id`. */
+export interface Screenshot {
+  id: string;
+  source: ScreenshotSource;
+  fileName: string;
+  takenAt: number;
+  /** The small copy, when it was made before; else ask `screenshotThumb`. */
+  thumbPath: string | null;
 }
 
 /** `model::LibrarySettings` */
@@ -1056,6 +1093,13 @@ interface Commands {
   get_game_patch_notes: { args: { gameId: string; forceRefresh: boolean }; result: PatchNotes };
   open_patch_note: { args: { gameId: string; itemId: string }; result: null };
   open_patch_link: { args: { gameId: string; itemId: string; blockIndex: number }; result: null };
+  library_update_game_extras: { args: { gameId: string; launchArgs: string; notes: string }; result: Game };
+  library_get_pcgw_info: { args: { gameId: string; forceRefresh: boolean }; result: PcgwInfo };
+  library_open_reference_link: { args: { gameId: string; target: ReferenceTarget }; result: null };
+  library_list_screenshots: { args: { gameId: string }; result: Screenshot[] };
+  library_prepare_screenshot_thumb: { args: { gameId: string; screenshotId: string }; result: string };
+  library_prepare_screenshot_preview: { args: { gameId: string; screenshotId: string }; result: string };
+  library_open_screenshot_folder: { args: { gameId: string; screenshotId: string }; result: null };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
@@ -1232,6 +1276,20 @@ export const ipc = {
     /** Opens the video or link at `blockIndex` of an item. */
     openPatchLink: (gameId: string, itemId: string, blockIndex: number) =>
       call("open_patch_link", { gameId, itemId, blockIndex }),
+    /** Rejects (and changes nothing) when the arguments do not parse. */
+    updateExtras: (gameId: string, launchArgs: string, notes: string) =>
+      call("library_update_game_extras", { gameId, launchArgs, notes }),
+    /** PCGamingWiki's technical summary, cached for a week. */
+    pcgwInfo: (gameId: string, forceRefresh: boolean) => call("library_get_pcgw_info", { gameId, forceRefresh }),
+    openReference: (gameId: string, target: ReferenceTarget) => call("library_open_reference_link", { gameId, target }),
+    /** Looks read-only in the known screenshot folders; newest first, at most 60. */
+    screenshots: (gameId: string) => call("library_list_screenshots", { gameId }),
+    /** Local path of the small copy of a listed screenshot (made if needed). */
+    screenshotThumb: (gameId: string, screenshotId: string) => call("library_prepare_screenshot_thumb", { gameId, screenshotId }),
+    /** Local path of the copy for the viewer. */
+    screenshotPreview: (gameId: string, screenshotId: string) => call("library_prepare_screenshot_preview", { gameId, screenshotId }),
+    /** Shows the original selected in Explorer. */
+    revealScreenshot: (gameId: string, screenshotId: string) => call("library_open_screenshot_folder", { gameId, screenshotId }),
   },
 
   artwork: {

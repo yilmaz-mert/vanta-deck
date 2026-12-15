@@ -28,7 +28,11 @@ pub struct Game {
     pub launch_via_steam: bool,
     /// Start the exe through the Windows UAC prompt (Step 4.4).
     pub run_as_admin: bool,
+    /// The user's own notes: plain text, at most [`MAX_NOTES_CHARS`].
+    pub notes: String,
 }
+
+pub const MAX_NOTES_CHARS: usize = 10_000;
 
 /// A game about to be inserted (from a scan confirmation or manual add).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -195,6 +199,7 @@ mod tests {
             steam_app_id: None,
             launch_via_steam: false,
             run_as_admin: false,
+            notes: String::new(),
         };
         assert_eq!(missing_artwork(&game), [ArtworkKind::Hero, ArtworkKind::Logo]);
     }

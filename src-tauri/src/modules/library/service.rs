@@ -3,14 +3,14 @@
 //! blocking work (SQLite, filesystem, Credential Manager, process table) off
 //! the async workers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use super::artwork::{
     ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, is_over_size_limit,
@@ -19,19 +19,21 @@ use super::launcher::{self, Started, Target};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
     ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GamePatch, GameStatus, ImportReport,
-    LibrarySettings, NewGame, ScanRoot, SessionSource, missing_artwork,
+    LibrarySettings, MAX_NOTES_CHARS, NewGame, ScanRoot, SessionSource, missing_artwork,
 };
+use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::repo::{self, SlotOutcome, SlotWrite};
 use super::scanner::{self, ScanReport};
+use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
 use super::watcher::{self, Sighting, Watcher};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, EventBus};
 use crate::core::secrets::{self, SecretKey};
-use crate::core::title::match_score;
+use crate::core::title::{match_score, normalize_title};
 
 /// Pushed to every window when a game starts or stops. Payload: [`GameStatus`].
 pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
@@ -48,6 +50,10 @@ const HEARTBEAT_EVERY_POLLS: u32 = 15;
 /// How often the process table is searched for games started outside
 /// Vanta Deck. With sessions running (2 s polls) this is every other poll.
 const WATCH_INTERVAL: Duration = Duration::from_secs(4);
+
+/// Card pictures decoded at once (a 4K one needs ~30 MB while it is). The
+/// viewer's picture has its own turn: it never waits behind the cards.
+const THUMBS_AT_ONCE: usize = 2;
 
 /// Passive capture of games started outside Vanta Deck (Steam, shortcuts).
 #[derive(Default)]
@@ -84,6 +90,14 @@ pub struct Library {
     /// One automatic lookup talks to SteamGridDB at a time.
     artwork_queue: Arc<tokio::sync::Mutex<()>>,
     batch_running: Arc<AtomicBool>,
+    pcgw: PcgwWeb,
+    /// One PCGamingWiki lookup at a time (their limit is 60 requests/minute).
+    pcgw_turn: Arc<tokio::sync::Mutex<()>>,
+    previews: PreviewStore,
+    /// The last scan of each game: the only source of screenshot ids.
+    shots: Arc<Mutex<HashMap<String, Vec<Shot>>>>,
+    thumb_turns: Arc<Semaphore>,
+    viewer_turn: Arc<Semaphore>,
 }
 
 /// Runs blocking work on the blocking pool.
@@ -116,6 +130,13 @@ fn parent_dir(exe: &Path) -> String {
     exe.parent().unwrap_or(exe).to_string_lossy().into_owned()
 }
 
+/// Launch arguments as they are stored: what the user typed, once it parses.
+fn checked_launch_args(raw: &str) -> AppResult<String> {
+    let raw = raw.trim();
+    launcher::parse_launch_args(raw)?;
+    Ok(raw.to_owned())
+}
+
 fn clean_title(title: &str, exe: &Path) -> String {
     let title = title.trim();
     if title.is_empty() {
@@ -131,6 +152,7 @@ impl Library {
         db: Db,
         bus: EventBus,
         covers_dir: PathBuf,
+        previews_dir: PathBuf,
         manifest_index: PathBuf,
     ) -> AppResult<Self> {
         Ok(Self {
@@ -146,6 +168,12 @@ impl Library {
             manifest_index: Arc::new(manifest_index),
             artwork_queue: Arc::new(tokio::sync::Mutex::new(())),
             batch_running: Arc::new(AtomicBool::new(false)),
+            pcgw: PcgwWeb::new()?,
+            pcgw_turn: Arc::new(tokio::sync::Mutex::new(())),
+            previews: PreviewStore::new(previews_dir),
+            shots: Arc::new(Mutex::new(HashMap::new())),
+            thumb_turns: Arc::new(Semaphore::new(THUMBS_AT_ONCE)),
+            viewer_turn: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -236,19 +264,43 @@ impl Library {
         let requested_exe = patch.exe_path.clone();
         let exe = blocking(move || existing_exe(&requested_exe)).await?;
         let title = clean_title(&patch.title, &exe);
+        let launch_args = checked_launch_args(&patch.launch_args)?;
         // Keep the install folder while the exe stays inside it.
-        let install_dir = if exe.starts_with(&current.install_dir) { current.install_dir } else { parent_dir(&exe) };
+        let install_dir = if exe.starts_with(&current.install_dir) { current.install_dir.clone() } else { parent_dir(&exe) };
+        let other_game = title != current.title || install_dir != current.install_dir;
         let details = GameDetails {
             title,
             exe_path: exe.to_string_lossy().into_owned(),
             install_dir,
-            launch_args: patch.launch_args.trim().chars().take(2_000).collect(),
+            launch_args,
             launch_via_steam: patch.launch_via_steam,
         };
-        let game = self.db.run(move |c| repo::update_details(c, &id, &details, unix_now())).await?;
+        let game = self
+            .db
+            .run(move |c| {
+                if other_game {
+                    repo::forget_pcgw(c, &id)?;
+                }
+                repo::update_details(c, &id, &details, unix_now())
+            })
+            .await?;
         self.discover_steam_ids().await;
         self.changed();
         self.game(&game.id).await
+    }
+
+    /// The launch arguments and notes; a refused value changes neither.
+    pub async fn update_extras(&self, id: String, launch_args: String, notes: String) -> AppResult<Game> {
+        let launch_args = checked_launch_args(&launch_args)?;
+        if notes.chars().count() > MAX_NOTES_CHARS {
+            return Err(AppError::InvalidCoded {
+                message: format!("Not en fazla {MAX_NOTES_CHARS} karakter olabilir"),
+                code: ErrorCode::with("notes.tooLong", "max", MAX_NOTES_CHARS as u64),
+            });
+        }
+        let game = self.db.run(move |c| repo::set_extras(c, &id, &launch_args, &notes, unix_now())).await?;
+        self.changed();
+        Ok(game)
     }
 
     /// Fills the missing app ids of Steam games from the local manifests.
@@ -292,10 +344,11 @@ impl Library {
             return Err(AppError::Conflict("Oyun çalışırken kütüphaneden kaldırılamaz".into()));
         }
         let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
-        let store = self.store.clone();
-        let game_id = removed.id.clone();
+        self.scanned().remove(&removed.id);
+        let (store, previews) = (self.store.clone(), self.previews.clone());
         blocking(move || {
-            store.discard_game(&game_id);
+            store.discard_game(&removed.id);
+            previews.discard(&screenshots::scan(&Roots::of_this_pc(), &removed.title, removed.steam_app_id));
             Ok(())
         })
         .await?;
@@ -412,7 +465,7 @@ impl Library {
     async fn spawn_exe(&self, game: &Game) -> AppResult<Started> {
         let exe = PathBuf::from(&game.exe_path);
         let install_dir = PathBuf::from(&game.install_dir);
-        let args = game.launch_args.clone();
+        let args = launcher::parse_launch_args(&game.launch_args)?;
         let run_as_admin = game.run_as_admin;
         blocking(move || {
             // The exe's own folder first: most games resolve data relative to it.
@@ -895,6 +948,81 @@ impl Library {
     pub async fn open_patch_note(&self, game_id: String, item_id: String, block: Option<usize>) -> AppResult<()> {
         let url = news::link_of(&self.db, game_id, &item_id, block).await?;
         open_link(url).await
+    }
+
+    // ── PCGamingWiki ─────────────────────────────────────────────────────
+
+    /// The app id from the Steam manifest, else the one the patch notes found.
+    async fn known_steam_app_id(&self, game: &Game) -> AppResult<Option<u32>> {
+        if game.steam_app_id.is_some() {
+            return Ok(game.steam_app_id);
+        }
+        let (id, key) = (game.id.clone(), normalize_title(&game.title));
+        let cached = self.db.run(move |c| repo::news_cache(c, &id)).await?;
+        Ok(cached.filter(|c| c.title_key == key).and_then(|c| c.app_id))
+    }
+
+    pub async fn pcgw_info(&self, game_id: String, force_refresh: bool) -> AppResult<PcgwInfo> {
+        let _turn = self.pcgw_turn.lock().await;
+        let game = self.game(&game_id).await?;
+        let steam_app_id = self.known_steam_app_id(&game).await?;
+        let subject = PcgwSubject { game_id, title: game.title, steam_app_id };
+        pcgw::pcgw_info(&self.db, &self.pcgw, subject, force_refresh, unix_now()).await
+    }
+
+    pub async fn open_reference(&self, game_id: String, target: ReferenceTarget) -> AppResult<()> {
+        let game = self.game(&game_id).await?;
+        let steam_app_id = self.known_steam_app_id(&game).await?;
+        let cached = self.db.run(move |c| repo::pcgw_cache(c, &game_id)).await?.and_then(|c| c.page_url);
+        open_link(pcgw::reference_url(target, &game.title, steam_app_id, cached.as_deref())?).await
+    }
+
+    // ── Screenshots ──────────────────────────────────────────────────────
+
+    fn scanned(&self) -> MutexGuard<'_, HashMap<String, Vec<Shot>>> {
+        // Whole lists replaced in one step: a poisoned lock is consistent.
+        self.shots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Looks for the game's screenshots now (no background scanning).
+    pub async fn screenshots(&self, game_id: String) -> AppResult<Vec<Screenshot>> {
+        let game = self.game(&game_id).await?;
+        let previews = self.previews.clone();
+        let (shots, listed) = blocking(move || {
+            previews.prune_thumbs();
+            let shots = screenshots::scan(&Roots::of_this_pc(), &game.title, game.steam_app_id);
+            let listed = previews.describe(&shots);
+            Ok((shots, listed))
+        })
+        .await?;
+        self.scanned().insert(game_id, shots);
+        Ok(listed)
+    }
+
+    /// The scanned screenshot called `id`, checked against the disk.
+    async fn screenshot(&self, game_id: &str, id: String) -> AppResult<Shot> {
+        let shots = self.scanned().get(game_id).cloned().unwrap_or_default();
+        blocking(move || screenshots::pick(&shots, &id).cloned()).await
+    }
+
+    /// A local copy of a screenshot: small for a card, `large` for the viewer.
+    pub async fn screenshot_copy(&self, game_id: String, id: String, large: bool) -> AppResult<String> {
+        let shot = self.screenshot(&game_id, id).await?;
+        let turns = if large { &self.viewer_turn } else { &self.thumb_turns };
+        let _slot = turns.acquire().await.map_err(|_| AppError::Conflict("Uygulama kapanıyor".into()))?;
+        let previews = self.previews.clone();
+        blocking(move || if large { previews.large(&shot) } else { previews.thumb(&shot) }).await
+    }
+
+    pub async fn reveal_screenshot(&self, game_id: String, id: String) -> AppResult<()> {
+        let shot = self.screenshot(&game_id, id).await?;
+        blocking(move || {
+            tauri_plugin_opener::reveal_item_in_dir(&shot.path).map_err(|err| {
+                tracing::warn!(error = %err, "could not show a screenshot in Explorer");
+                AppError::NotFound("Ekran görüntüsü".into())
+            })
+        })
+        .await
     }
 
     // ── SteamGridDB key ──────────────────────────────────────────────────
