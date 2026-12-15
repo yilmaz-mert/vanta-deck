@@ -23,6 +23,9 @@
 //! - [`suggested_name`]: a game folder name from a repack title.
 //! - [`delete_listed`]: removes exactly the files the torrent downloaded
 //!   (the installed game is never touched).
+//! - [`is_fresh_target`] + [`remove_partial`]: an engine run that did not
+//!   finish may have its files removed, only when its folder was new or
+//!   empty before it (nothing of the user's can be in it).
 //!
 //! Links and junctions are never followed by any walk here.
 
@@ -575,10 +578,92 @@ pub fn delete_listed(root: &Path, files: &[CompletedFile]) -> AppResult<u64> {
     }
 }
 
+/// Whether an install into `target` starts from nothing: the folder does
+/// not exist yet, or is a real (not linked) empty folder. Blocking.
+pub fn is_fresh_target(target: &Path) -> bool {
+    match fs::symlink_metadata(target) {
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+        Ok(meta) => meta.is_dir() && !is_link(&meta) && fs::read_dir(target).is_ok_and(|mut d| d.next().is_none()),
+    }
+}
+
+/// Removes what an unfinished install wrote into `target`: its files, then
+/// the folders that became empty, `target` last. Only for a run whose
+/// folder was fresh ([`is_fresh_target`] at its start): anything else is
+/// refused. Links are never followed or removed (a folder holding one
+/// stays). A file that cannot be removed is left and counted. Returns the
+/// bytes freed. Blocking.
+pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<PartialRemoval> {
+    if !fresh_target {
+        return Err(AppError::Conflict("Klasör kurulumdan önce boş değildi; yarım dosyalar elle silinmeli".into()));
+    }
+    if !target.is_absolute() || target.components().filter(|c| matches!(c, Component::Normal(_))).count() == 0 {
+        return Err(AppError::InvalidInput("Kurulum klasörü silinemez".into()));
+    }
+    let meta = match fs::symlink_metadata(target) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(PartialRemoval::default()),
+        Err(err) => return Err(err.into()),
+    };
+    if !meta.is_dir() || is_link(&meta) {
+        return Err(AppError::InvalidInput("Kurulum klasörü bir klasör değil ya da bağlantı".into()));
+    }
+    let mut removal = PartialRemoval::default();
+    // Depth first: folders are listed after everything inside them.
+    let mut stack = vec![(target.to_path_buf(), false)];
+    while let Some((dir, visited)) = stack.pop() {
+        if visited {
+            if fs::remove_dir(&dir).is_err() {
+                removal.left += 1;
+            }
+            continue;
+        }
+        stack.push((dir.clone(), true));
+        let Ok(read) = fs::read_dir(&dir) else {
+            removal.left += 1;
+            continue;
+        };
+        for entry in read.filter_map(Result::ok) {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+            if is_link(&meta) {
+                removal.left += 1;
+            } else if meta.is_dir() {
+                stack.push((path, false));
+            } else if remove_file_even_read_only(&path, &meta).is_ok() {
+                removal.freed_bytes = removal.freed_bytes.saturating_add(meta.len());
+                removal.files += 1;
+            } else {
+                removal.left += 1;
+            }
+        }
+    }
+    Ok(removal)
+}
+
+/// What [`remove_partial`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PartialRemoval {
+    pub files: u64,
+    pub freed_bytes: u64,
+    /// Entries left in place (links, locked files, folders not empty).
+    pub left: u64,
+}
+
+fn remove_file_even_read_only(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+    if meta.permissions().readonly() {
+        let mut writable = meta.permissions();
+        #[allow(clippy::permissions_set_readonly_false)] // Windows: only clears the read-only attribute.
+        writable.set_readonly(false);
+        fs::set_permissions(path, writable)?;
+    }
+    fs::remove_file(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::test_support::scratch;
+    use crate::core::test_support::{junction, scratch};
 
     fn write(path: &Path, bytes: &[u8]) -> AppResult<()> {
         if let Some(dir) = path.parent() {
@@ -826,6 +911,60 @@ mod tests {
         assert!(root.join("mine.txt").exists(), "a file the torrent did not bring stays");
         assert_eq!(delete_listed(&root.join("missing"), &files)?, 0);
         fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_fresh_target_counts_as_one() -> AppResult<()> {
+        let base = scratch("fresh-target")?;
+        assert!(is_fresh_target(&base.join("new")), "not there yet");
+        fs::create_dir(base.join("empty"))?;
+        assert!(is_fresh_target(&base.join("empty")));
+        write(&base.join("used").join("save.dat"), b"x")?;
+        assert!(!is_fresh_target(&base.join("used")));
+        junction(&base.join("link"), &base.join("empty"))?;
+        assert!(!is_fresh_target(&base.join("link")), "a junction is never fresh");
+        write(&base.join("file"), b"x")?;
+        assert!(!is_fresh_target(&base.join("file")));
+        fs::remove_dir(base.join("link"))?;
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn partial_files_go_only_from_a_fresh_target_and_links_stay() -> AppResult<()> {
+        let base = scratch("remove-partial")?;
+        let outside = base.join("outside");
+        write(&outside.join("keep.txt"), b"not the game's")?;
+        let target = base.join("Game");
+        write(&target.join("Game.exe"), &[0; 10])?;
+        write(&target.join("Data").join("level0"), &[0; 32])?;
+        write(&target.join("Data").join("deep").join("ro.bin"), &[0; 8])?;
+        let mut ro = fs::metadata(target.join("Data").join("deep").join("ro.bin"))?.permissions();
+        ro.set_readonly(true);
+        fs::set_permissions(target.join("Data").join("deep").join("ro.bin"), ro)?;
+
+        assert!(matches!(remove_partial(&target, false), Err(AppError::Conflict(_))), "only a fresh run's folder");
+        assert!(target.join("Game.exe").exists(), "nothing touched");
+        assert!(remove_partial(Path::new("Game"), true).is_err(), "relative");
+        assert!(remove_partial(Path::new("C:\\"), true).is_err(), "a drive root");
+
+        junction(&target.join("Data").join("link"), &outside)?;
+        let removal = remove_partial(&target, true)?;
+        assert_eq!((removal.files, removal.freed_bytes), (3, 50));
+        assert!(outside.join("keep.txt").exists(), "a junction is never followed");
+        assert!(target.join("Data").join("link").exists(), "…nor removed: its folder stays");
+        assert!(!target.join("Game.exe").exists() && !target.join("Data").join("deep").exists());
+        assert!(removal.left >= 1);
+
+        fs::remove_dir(target.join("Data").join("link"))?;
+        assert_eq!(remove_partial(&target, true)?.left, 0);
+        assert!(!target.exists(), "the emptied folder goes last");
+        assert_eq!(remove_partial(&target, true)?, PartialRemoval::default(), "already gone");
+        let file = base.join("file.bin");
+        write(&file, b"x")?;
+        assert!(remove_partial(&file, true).is_err(), "not a folder");
+        fs::remove_dir_all(base)?;
         Ok(())
     }
 

@@ -180,10 +180,93 @@ pub struct ComponentAudit {
     pub redist_selected: Vec<String>,
 }
 
-/// Payload of `vanta://install-progress` (about every 2 s while running).
+/// Which installer a run uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallEngine {
+    /// The Vanta install engine (`arc-unpack-vanta`): no window, one UAC prompt.
+    Arc,
+    /// The repack's own `setup.exe` wizard.
+    Wizard,
+}
+
+/// What the install engine is doing (its `phaseId`, in fixed words).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EngineStage {
+    Scanning,
+    /// Codec tools and installer scripts being set up.
+    Preparing,
+    /// The repack's archives checked against their MD5 lists.
+    Verifying,
+    /// Game files being written.
+    Installing,
+    /// The installed files checked against the repack's MD5 list.
+    Checking,
+    Other,
+}
+
+/// What a step of the repack's install script does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StepKind {
+    Extract,
+    Run,
+    Other,
+}
+
+/// The step of the install script running now ("Adım 3/11 · fg-02.bin").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStep {
+    pub index: u32,
+    pub total: u32,
+    pub kind: StepKind,
+    /// The archive or program it works on (a file name, never a path).
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MessageLevel {
+    Warn,
+    Error,
+}
+
+/// A line the engine logged (English, technical; shown as is).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineMessage {
+    pub level: MessageLevel,
+    pub text: String,
+}
+
+/// How an engine run ended, from its `done` line.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineReport {
+    /// Files written and verified.
+    pub files_ok: u64,
+    /// Files the repack's MD5 list covers.
+    pub files_md5: u64,
+    pub bytes: u64,
+    /// Archives extracted again after an early extraction failed.
+    pub retries: u64,
+    /// The first problems (at most 50); `problem_count` counts them all.
+    pub problems: Vec<String>,
+    pub problem_count: u64,
+    /// The engine's own error text, when it failed.
+    pub error: Option<String>,
+    pub secs: f64,
+    /// The last warnings and errors the engine logged (at most 30).
+    pub messages: Vec<EngineMessage>,
+}
+
+/// Payload of `vanta://install-progress` (wizard: about every 2 s; engine:
+/// at most 4 times a second while running).
 /// `(run_id, seq)` orders the snapshots: a later run has a larger `run_id`,
 /// a later snapshot of the same run a larger `seq`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallProgress {
     /// Numbers the installer runs of this app session, from 1.
@@ -195,8 +278,9 @@ pub struct InstallProgress {
     pub completed_id: i64,
     pub name: String,
     pub target: String,
+    pub engine: InstallEngine,
     pub phase: InstallPhase,
-    /// Bytes now in the install folder.
+    /// Bytes now in the install folder (engine: bytes it wrote).
     pub written_bytes: u64,
     /// The installer process, while known.
     pub pid: Option<u32>,
@@ -212,6 +296,115 @@ pub struct InstallProgress {
     pub components: Option<ComponentAudit>,
     /// The installed game keeps an MD5 list Vanta can verify it against.
     pub has_installed_manifest: bool,
+    /// Engine: how far the current stage is (`0..=100`), when it can tell.
+    pub percent: Option<f32>,
+    pub stage: Option<EngineStage>,
+    pub step: Option<EngineStep>,
+    /// Engine: over the last 5 s of the current stage.
+    pub bytes_per_sec: Option<u64>,
+    pub eta_secs: Option<u64>,
+    /// Engine: the user asked it to stop; it stops within 30 s.
+    pub cancel_requested: bool,
+    /// Engine: how it ended (after `done`).
+    pub report: Option<EngineReport>,
+    /// Engine: the run did not finish, the folder was new or empty before it,
+    /// and nothing writes there any more: its files may be removed
+    /// (`torrent_install_clean_partial`, separate confirmation).
+    pub partial_cleanable: bool,
+    /// Engine: the run ended while Vanta Deck was closed or cut off
+    /// ("yarıda kaldı"); restored from its run folder at the next start.
+    pub interrupted: bool,
+}
+
+/// One component of a repack, as the engine's `probe` reads its installer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentOption {
+    /// What `--components` takes (lower case).
+    pub name: String,
+    pub description: String,
+    pub default_on: bool,
+    /// Its archive was downloaded (otherwise it cannot be chosen).
+    #[serde(default = "yes")]
+    pub archive_present: bool,
+    /// Part of the base game: always installed.
+    #[serde(default)]
+    pub base: bool,
+    /// One of a group where exactly one is chosen (a language).
+    #[serde(default)]
+    pub exclusive: bool,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+/// A runtime the repack would install (the engine never does; read-only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepackRuntime {
+    pub id: String,
+    pub label: String,
+    pub installed: bool,
+}
+
+/// The engine's RAM advice for this computer (`engine::memory_plan`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryAdvice {
+    /// Physical memory; `0` when it could not be read.
+    pub total_bytes: u64,
+    /// The limit "Otomatik" uses (`None` = the engine's own default).
+    pub auto_limit_gb: Option<u32>,
+    pub auto_heavy_jobs: Option<u32>,
+}
+
+/// What installing a repack with the engine would be (`arc-unpack-vanta
+/// probe`, run as the user; changes nothing).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeReport {
+    pub schema: u32,
+    pub engine_version: String,
+    /// The engine can install it; otherwise the repack's wizard is used.
+    pub supported: bool,
+    /// Why not (the engine's English text).
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub game: Option<String>,
+    #[serde(default)]
+    pub inno_version: Option<String>,
+    #[serde(default)]
+    pub components: Vec<ComponentOption>,
+    #[serde(default)]
+    pub runtimes: Vec<RepackRuntime>,
+    /// Bytes the default selection writes into the target.
+    #[serde(default)]
+    pub output_bytes: Option<u64>,
+    /// Steps of the installer's script for the default selection.
+    #[serde(default)]
+    pub steps: u32,
+    /// Archives the default selection needs that were not downloaded.
+    #[serde(default)]
+    pub missing_archives: Vec<String>,
+    /// Filled in by Vanta Deck, not the engine.
+    #[serde(default, skip_deserializing)]
+    pub memory: MemoryAdvice,
+}
+
+/// How the user wants a repack installed (`torrent_install_start`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallOptionsInput {
+    pub engine: InstallEngine,
+    /// Engine: the components to install (from the probe; base ones are
+    /// always added). `None` = the repack's default selection.
+    #[serde(default)]
+    pub components: Option<Vec<String>>,
+    /// Engine: RAM limit in GB; `None` = automatic (`engine::memory_plan`).
+    #[serde(default)]
+    pub memory_limit_gb: Option<u32>,
 }
 
 /// Payload of `vanta://install-verify`.

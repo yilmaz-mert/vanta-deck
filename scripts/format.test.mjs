@@ -390,6 +390,16 @@ const snap = (runId, seq, phase, extra = {}) => ({
   fileCheckOpen: false,
   components: null,
   hasInstalledManifest: false,
+  engine: "wizard",
+  percent: null,
+  stage: null,
+  step: null,
+  bytesPerSec: null,
+  etaSecs: null,
+  cancelRequested: false,
+  report: null,
+  partialCleanable: false,
+  interrupted: false,
   ...extra,
 });
 
@@ -400,6 +410,47 @@ test("every phase Rust sends passes the guard (the dropped-cancel regression)", 
   assert.equal(isInstallProgress(snap(1, 1, "finished")), false, "an unknown phase is refused");
   assert.equal(isInstallProgress({ ...snap(1, 1, "running"), runId: undefined }), false);
   assert.equal(isInstallProgress(null), false);
+});
+
+test("engine snapshots (Step 4.6c) pass the guard; malformed engine fields do not", () => {
+  const report = {
+    filesOk: 2435,
+    filesMd5: 2435,
+    bytes: 9_870_000_000,
+    retries: 1,
+    problems: [],
+    problemCount: 0,
+    error: null,
+    secs: 369.5,
+    messages: [{ level: "warn", text: "early extraction failed; extracting again" }],
+  };
+  const running = snap(1, 2, "running", {
+    engine: "arc",
+    percent: 42.5,
+    stage: "installing",
+    step: { index: 3, total: 11, kind: "extract", file: "fg-02.bin" },
+    bytesPerSec: 120_000_000,
+    etaSecs: 61,
+    cancelRequested: true,
+  });
+  assert.ok(isInstallProgress(running));
+  assert.ok(isInstallProgress(snap(1, 3, "completed", { engine: "arc", percent: 100, report })));
+  assert.ok(isInstallProgress(snap(1, 3, "cancelled", { engine: "arc", partialCleanable: true, interrupted: true })));
+  for (const [field, bad] of [
+    ["engine", "setup"],
+    ["percent", 140],
+    ["percent", -1],
+    ["stage", "unpacking"],
+    ["step", { index: 3, total: 11, kind: "copy", file: null }],
+    ["bytesPerSec", Number.NaN],
+    ["cancelRequested", undefined],
+    ["report", { ...report, messages: [{ level: "info", text: "x" }] }],
+    ["report", { ...report, problems: [1] }],
+    ["partialCleanable", "yes"],
+    ["interrupted", undefined],
+  ]) {
+    assert.equal(isInstallProgress({ ...running, [field]: bad }), false, `${field}: ${JSON.stringify(bad)}`);
+  }
 });
 
 test("an older snapshot never replaces a newer one", () => {

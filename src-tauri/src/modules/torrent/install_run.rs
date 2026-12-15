@@ -6,15 +6,29 @@
 //!   numbers the run and frees the slot when dropped, whichever way the start
 //!   or the run ends (error, close, dismissal).
 //! - [`Installs::begin`] publishes the started run and follows it on a task of
-//!   its own: every [`INSTALL_TICK`] the folder size, the helper processes and
-//!   whether the installer process (pid + start time) is still there. The run
-//!   ends on the installer's exit code ([`RunningSetup::wait`]) **or** when
-//!   its process is gone for [`MISSES_TO_END`] ticks (the code is then given
-//!   [`LATE_EXIT_GRACE`] to arrive), then it is classified by
-//!   `installer::classify`.
-//! - [`Installs::dismiss`] ("Takibi bırak"): the user stops following a run.
-//!   Nothing is ended or hidden; the run becomes `uncertain` and the slot is
-//!   free again.
+//!   its own until it ends, whichever comes first:
+//!   - wizard ([`Started::Wizard`]): every [`INSTALL_TICK`] the folder size,
+//!     the helper processes and whether the installer process (pid + start
+//!     time) is still there. The run ends on the installer's exit code
+//!     ([`RunningSetup::wait`]) **or** when its process is gone for
+//!     [`MISSES_TO_END`] ticks (the code is then given [`LATE_EXIT_GRACE`]
+//!     to arrive), then it is classified by `installer::classify`.
+//!   - engine ([`Started::Engine`], Step 4.6c): every [`ENGINE_TICK`] the new
+//!     bytes of the engine's `events.jsonl` (plain `File::open`, which shares
+//!     writing and deleting as the engine's handle needs) go through
+//!     `engine::EngineState`; a changed state is sent, so at most 4 a second.
+//!     It ends on the `done` line, the waiter's exit code, or the process
+//!     gone ([`Liveness`], checked every [`INSTALL_TICK`]); then
+//!     `engine::classify_engine`.
+//! - [`Installs::cancel`] (engine): makes the run's cancel file; the engine
+//!   stops within 30 s (or is ended by its own watchdog).
+//! - [`Installs::dismiss`] ("Takibi bırak", wizard only): the user stops
+//!   following a run. Nothing is ended or hidden; the run becomes
+//!   `uncertain` and the slot is free again.
+//! - [`Installs::partial_target`] + [`Installs::partial_removed`]: the folder
+//!   of an unfinished engine run that may be cleaned, and the snapshot after.
+//! - [`Installs::restore`]: a run that ended while the app was closed
+//!   (`sidecar::RunDir::unfinished`) shown again, as `interrupted`.
 //! - [`Installs::status`], [`Installs::is_running_for`],
 //!   [`Installs::finished_target`], [`Installs::forget`]: what the service
 //!   needs to know about the run on screen.
@@ -32,8 +46,10 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
 
+use super::engine::{self, EngineState, LineBuffer};
 use super::installer::{self, Helper};
-use super::model::{ComponentAudit, InstallPhase, InstallProgress};
+use super::model::{ComponentAudit, InstallEngine, InstallPhase, InstallProgress};
+use super::sidecar::{RunDir, RunMeta};
 use crate::core::elevate;
 use crate::core::error::{AppError, AppResult};
 
@@ -46,6 +62,15 @@ const INSTALL_TICK: Duration = Duration::from_secs(2);
 const MISSES_TO_END: u8 = 2;
 /// Once the process is gone, how long the waiter still gets to report its code.
 const LATE_EXIT_GRACE: Duration = Duration::from_secs(3);
+/// How often an engine run's events file is read (and at most how often its
+/// snapshot is sent).
+const ENGINE_TICK: Duration = Duration::from_millis(250);
+/// Engine ticks between two looks at the process table.
+const LIVENESS_EVERY: u32 = 8;
+/// After the `done` line, how long the engine gets to exit.
+const ENGINE_EXIT_GRACE: Duration = Duration::from_secs(5);
+/// Read from the events file per tick at most (the rest comes next tick).
+const MAX_READ_PER_TICK: u64 = 1024 * 1024;
 
 type Emit = Box<dyn Fn(&InstallProgress) + Send + Sync>;
 
@@ -63,6 +88,15 @@ struct Shared {
     next_seq: AtomicU64,
     /// The run on screen (also after it ended).
     current: Mutex<Option<InstallProgress>>,
+    /// The engine run on screen: its folder and whether its target was fresh.
+    engine_run: Mutex<Option<EngineRunInfo>>,
+}
+
+#[derive(Debug, Clone)]
+struct EngineRunInfo {
+    run: u64,
+    dir: RunDir,
+    fresh_target: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -94,7 +128,7 @@ impl Installs {
         })
     }
 
-    fn with_emitter(emit: impl Fn(&InstallProgress) + Send + Sync + 'static) -> Self {
+    pub(super) fn with_emitter(emit: impl Fn(&InstallProgress) + Send + Sync + 'static) -> Self {
         Self {
             inner: Arc::new(Shared {
                 emit: Box::new(emit),
@@ -102,6 +136,7 @@ impl Installs {
                 next_run: AtomicU64::new(0),
                 next_seq: AtomicU64::new(0),
                 current: Mutex::new(None),
+                engine_run: Mutex::new(None),
             }),
         }
     }
@@ -145,10 +180,85 @@ impl Installs {
 
     /// Publishes a started run (`progress` with its run number) and follows
     /// it until it ends; returns the first snapshot.
-    pub fn begin(&self, slot: InstallSlot, progress: InstallProgress, running: RunningSetup, started_at: i64) -> InstallProgress {
-        let first = self.publish_start(&slot, progress);
-        self.spawn_monitor(slot, running, PathBuf::from(&first.target), started_at);
-        first
+    pub fn begin(&self, slot: InstallSlot, mut progress: InstallProgress, started: Started, started_at: i64) -> InstallProgress {
+        match started {
+            Started::Wizard(running) => {
+                progress.engine = InstallEngine::Wizard;
+                let first = self.publish_start(&slot, progress);
+                self.spawn_monitor(slot, running, PathBuf::from(&first.target), started_at);
+                first
+            }
+            Started::Engine(run) => {
+                progress.engine = InstallEngine::Arc;
+                *lock(&self.inner.engine_run) =
+                    Some(EngineRunInfo { run: slot.run, dir: run.dir.clone(), fresh_target: run.fresh_target });
+                let first = self.publish_start(&slot, progress);
+                self.spawn_engine_monitor(slot, run);
+                first
+            }
+        }
+    }
+
+    /// Asks the running engine run of record `id` to stop: its cancel file is
+    /// made (only its existence counts). Nothing is ended from here.
+    pub fn cancel(&self, id: i64) -> AppResult<InstallProgress> {
+        let mut current = lock(&self.inner.current);
+        let progress = current
+            .as_mut()
+            .filter(|p| p.completed_id == id && p.phase == InstallPhase::Running)
+            .ok_or_else(|| AppError::NotFound("Süren kurulum".into()))?;
+        if progress.engine != InstallEngine::Arc {
+            return Err(AppError::Conflict("Repack sihirbazı kendi penceresinden iptal edilir".into()));
+        }
+        let cancel_file = lock(&self.inner.engine_run)
+            .as_ref()
+            .filter(|info| info.run == progress.run_id)
+            .map(|info| info.dir.cancel_file())
+            .ok_or_else(|| AppError::NotFound("Süren kurulum".into()))?;
+        if !progress.cancel_requested {
+            std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&cancel_file)?;
+            progress.cancel_requested = true;
+            tracing::info!(run = progress.run_id, "the user cancelled an engine install");
+        }
+        self.send(progress);
+        Ok(progress.clone())
+    }
+
+    /// The folder of record `id`'s ended engine run, when its unfinished
+    /// files may be removed (fresh target, nothing writing there any more).
+    pub fn partial_target(&self, id: i64) -> AppResult<(u64, PathBuf, bool)> {
+        let current = lock(&self.inner.current);
+        let progress = current
+            .as_ref()
+            .filter(|p| p.completed_id == id && p.phase != InstallPhase::Running && p.partial_cleanable)
+            .ok_or_else(|| AppError::NotFound("Temizlenebilir yarım kurulum".into()))?;
+        let fresh = lock(&self.inner.engine_run).as_ref().is_some_and(|info| info.run == progress.run_id && info.fresh_target);
+        Ok((progress.run_id, PathBuf::from(&progress.target), fresh))
+    }
+
+    /// After the unfinished files of run `run` were removed.
+    pub fn partial_removed(&self, run: u64) -> Option<InstallProgress> {
+        let mut current = lock(&self.inner.current);
+        let progress = current.as_mut().filter(|p| p.run_id == run && p.phase != InstallPhase::Running)?;
+        progress.partial_cleanable = false;
+        progress.written_bytes = 0;
+        self.send(progress);
+        Some(progress.clone())
+    }
+
+    /// Shows a run that ended while the app was closed (read back from its
+    /// folder): numbered like a new run, never running, `interrupted`.
+    pub fn restore(&self, mut progress: InstallProgress, dir: RunDir, fresh_target: bool) {
+        let mut current = lock(&self.inner.current);
+        if current.is_some() || lock(&self.inner.busy).is_some() {
+            return;
+        }
+        let run = self.inner.next_run.fetch_add(1, Ordering::SeqCst) + 1;
+        progress.run_id = run;
+        progress.interrupted = true;
+        *lock(&self.inner.engine_run) = Some(EngineRunInfo { run, dir, fresh_target });
+        self.send(&mut progress);
+        *current = Some(progress);
     }
 
     fn publish_start(&self, slot: &InstallSlot, mut progress: InstallProgress) -> InstallProgress {
@@ -169,6 +279,9 @@ impl Installs {
             .as_mut()
             .filter(|p| p.completed_id == id && p.phase == InstallPhase::Running)
             .ok_or_else(|| AppError::NotFound("Süren kurulum".into()))?;
+        if progress.engine == InstallEngine::Arc {
+            return Err(AppError::Conflict("Vanta kurulum motoru İptal ile durdurulur".into()));
+        }
         progress.phase = InstallPhase::Uncertain;
         progress.dismissed = true;
         progress.pid = None;
@@ -296,6 +409,224 @@ impl Installs {
     }
 }
 
+impl Installs {
+    /// Follows an engine run: its events file every [`ENGINE_TICK`], its
+    /// process every [`LIVENESS_EVERY`] ticks, until `done`, the exit code or
+    /// the process gone; then the result, and the slot is freed.
+    fn spawn_engine_monitor(&self, slot: InstallSlot, run: EngineRun) {
+        let installs = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let id = slot.run;
+            let EngineRun { process, dir, fresh_target } = run;
+            let pid = process.pid();
+            let closed = tokio::task::spawn_blocking(move || process.wait());
+            tokio::pin!(closed);
+            let watch = Arc::new(Mutex::new(EngineWatch::new(dir.events(), pid)));
+            let mut ticks: u32 = 0;
+            let mut ticker = tokio::time::interval(ENGINE_TICK);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut gone = false;
+            // The engine's exit code, when the waiter could read it.
+            let exit = loop {
+                tokio::select! {
+                    code = &mut closed => break joined(code),
+                    _ = ticker.tick() => {
+                        ticks = ticks.wrapping_add(1);
+                        let look = ticks.is_multiple_of(LIVENESS_EVERY);
+                        let shared = watch.clone();
+                        let looked = tokio::task::spawn_blocking(move || {
+                            let mut watch = lock(&shared);
+                            let changed = watch.read();
+                            (changed, look && watch.process_gone(), watch.state.done.is_some())
+                        })
+                        .await;
+                        let (changed, seen_gone, done) = looked.unwrap_or_else(|err| {
+                            tracing::warn!(error = %err, run = id, "engine watch task failed");
+                            (false, false, false)
+                        });
+                        if changed {
+                            let watch = lock(&watch);
+                            installs.update(id, |p| show(&watch.state, p));
+                        }
+                        if done {
+                            break tokio::time::timeout(ENGINE_EXIT_GRACE, &mut closed).await.ok().and_then(joined);
+                        }
+                        if seen_gone {
+                            tracing::info!(run = id, ?pid, "install engine process is gone; ending the run");
+                            gone = true;
+                            break tokio::time::timeout(LATE_EXIT_GRACE, &mut closed).await.ok().and_then(joined);
+                        }
+                    }
+                }
+            };
+            // Whatever the engine wrote last (the `done` line after an exit).
+            let shared = watch.clone();
+            if let Err(err) = tokio::task::spawn_blocking(move || lock(&shared).read()).await {
+                tracing::warn!(error = %err, run = id, "engine watch task failed at the end");
+            }
+            let watch = lock(&watch);
+            let phase = engine::classify_engine(watch.state.done.as_ref(), exit);
+            // Nothing writes into the folder any more: the engine exited, or its
+            // process is gone (its own watchdog ends it 30 s after a cancel).
+            let quiet = exit.is_some() || gone || watch.state.done.is_some();
+            let cleanable = fresh_target && quiet && phase != InstallPhase::Completed;
+            installs.update(id, |p| {
+                show(&watch.state, p);
+                p.phase = phase;
+                p.exit_code = exit;
+                p.pid = None;
+                p.bytes_per_sec = None;
+                p.eta_secs = None;
+                p.report = watch.state.report();
+                p.partial_cleanable = cleanable;
+            });
+            dir.mark_ended();
+            drop(slot);
+            tracing::info!(run = id, ?exit, ?phase, written = watch.state.written, "install engine run ended");
+        });
+    }
+}
+
+/// The dialog's view of the engine state.
+fn show(state: &EngineState, p: &mut InstallProgress) {
+    p.stage = state.stage;
+    p.step = state.step.clone();
+    p.percent = state.percent;
+    p.bytes_per_sec = state.bytes_per_sec;
+    p.eta_secs = state.eta_secs;
+    p.written_bytes = state.written;
+}
+
+/// Reads an engine run's events file as it grows, and looks for its process.
+struct EngineWatch {
+    events: PathBuf,
+    offset: u64,
+    buffer: LineBuffer,
+    state: EngineState,
+    pid: Option<u32>,
+    scanner: HelperScan,
+    liveness: Liveness,
+}
+
+impl EngineWatch {
+    fn new(events: PathBuf, pid: Option<u32>) -> Self {
+        Self {
+            events,
+            offset: 0,
+            buffer: LineBuffer::default(),
+            state: EngineState::default(),
+            pid,
+            scanner: HelperScan::new(),
+            liveness: Liveness::default(),
+        }
+    }
+
+    /// Takes in what was appended since the last read; `true` when what the
+    /// dialog shows changed. A file not there yet is not an error.
+    fn read(&mut self) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        // `File::open` shares reading, writing and deleting: the engine's
+        // handle (write + delete access, read sharing) allows nothing less.
+        let Ok(mut file) = std::fs::File::open(&self.events) else { return false };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return false;
+        }
+        let mut bytes = Vec::new();
+        if file.take(MAX_READ_PER_TICK).read_to_end(&mut bytes).is_err() {
+            return false;
+        }
+        self.offset += bytes.len() as u64;
+        let mut changed = false;
+        for text in self.buffer.push(&bytes) {
+            if let Some(line) = engine::parse_line(&text) {
+                changed |= self.state.apply(line);
+            }
+        }
+        changed
+    }
+
+    /// The engine's process (pid from the start, else from `hello`) missing
+    /// for [`MISSES_TO_END`] looks in a row.
+    fn process_gone(&mut self) -> bool {
+        let Some(pid) = self.pid.or(self.state.pid) else { return false };
+        self.liveness.observe(self.scanner.scan(Some(pid)).installer)
+    }
+}
+
+/// The engine's process id, from the `hello` line of its events.
+pub fn restored_pid(events: &[u8]) -> Option<u32> {
+    let mut buffer = LineBuffer::default();
+    buffer.push(events).iter().filter_map(|text| engine::parse_line(text)).find_map(|line| match line.body {
+        engine::Body::Hello { pid, .. } => Some(pid),
+        _ => None,
+    })
+}
+
+/// The engine run read back from a run folder that nobody saw end.
+pub fn restored_progress(meta: &RunMeta, events: &[u8], process_alive: bool) -> (InstallProgress, bool) {
+    let mut buffer = LineBuffer::default();
+    let mut state = EngineState::default();
+    let mut bytes = events.to_vec();
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    for text in buffer.push(&bytes) {
+        if let Some(line) = engine::parse_line(&text) {
+            state.apply(line);
+        }
+    }
+    let phase = engine::classify_engine(state.done.as_ref(), None);
+    let mut progress = new_progress(meta.completed_id, meta.name.clone(), meta.target.clone(), InstallEngine::Arc, None, true, meta.started_at);
+    show(&state, &mut progress);
+    progress.phase = phase;
+    progress.bytes_per_sec = None;
+    progress.eta_secs = None;
+    progress.exit_code = state.done.as_ref().map(|d| d.exit_code);
+    progress.report = state.report();
+    progress.partial_cleanable = meta.fresh_target && !process_alive && phase != InstallPhase::Completed;
+    (progress, meta.fresh_target)
+}
+
+/// The first snapshot of a run (numbered by [`Installs::begin`]).
+pub fn new_progress(
+    completed_id: i64,
+    name: String,
+    target: String,
+    engine: InstallEngine,
+    pid: Option<u32>,
+    elevated: bool,
+    started_at: i64,
+) -> InstallProgress {
+    InstallProgress {
+        run_id: 0,
+        seq: 0,
+        dismissed: false,
+        completed_id,
+        name,
+        target,
+        engine,
+        phase: InstallPhase::Running,
+        written_bytes: 0,
+        pid,
+        elevated,
+        started_at,
+        exit_code: None,
+        redist_running: false,
+        file_check_open: false,
+        components: None,
+        has_installed_manifest: false,
+        percent: None,
+        stage: None,
+        step: None,
+        bytes_per_sec: None,
+        eta_secs: None,
+        cancel_requested: false,
+        report: None,
+        partial_cleanable: false,
+        interrupted: false,
+    }
+}
+
 fn joined(result: Result<Option<i32>, tokio::task::JoinError>) -> Option<i32> {
     result.unwrap_or_else(|err| {
         tracing::warn!(error = %err, "installer wait task failed");
@@ -326,6 +657,20 @@ impl Liveness {
         self.missed = if same { 0 } else { self.missed.saturating_add(1) };
         self.missed >= MISSES_TO_END
     }
+}
+
+/// A started run: the repack's wizard, or the install engine.
+pub enum Started {
+    Wizard(RunningSetup),
+    Engine(EngineRun),
+}
+
+/// The install engine started through UAC, and the folder it reports into.
+pub struct EngineRun {
+    pub process: elevate::ElevatedProcess,
+    pub dir: RunDir,
+    /// The target did not exist or was empty before the run.
+    pub fresh_target: bool,
 }
 
 /// A started installer whose end can be awaited.
@@ -433,24 +778,7 @@ mod tests {
     }
 
     fn progress(completed_id: i64) -> InstallProgress {
-        InstallProgress {
-            run_id: 0,
-            seq: 0,
-            dismissed: false,
-            completed_id,
-            name: "Game".into(),
-            target: r"D:\Games\Game".into(),
-            phase: InstallPhase::Running,
-            written_bytes: 0,
-            pid: Some(4242),
-            elevated: true,
-            started_at: 1_000,
-            exit_code: None,
-            redist_running: false,
-            file_check_open: false,
-            components: None,
-            has_installed_manifest: false,
-        }
+        new_progress(completed_id, "Game".into(), r"D:\Games\Game".into(), InstallEngine::Wizard, Some(4242), true, 1_000)
     }
 
     #[test]
@@ -539,5 +867,77 @@ mod tests {
         let mut never = Liveness::default();
         assert!(!never.observe(None));
         assert!(never.observe(None), "never seen at all");
+    }
+
+    fn meta(fresh_target: bool) -> RunMeta {
+        RunMeta { completed_id: 3, name: "Game".into(), target: r"D:\Games\Game".into(), started_at: 5, fresh_target }
+    }
+
+    const HELLO: &str = r#"{"v":1,"seq":1,"t":0,"kind":"hello","pid":77,"engine":"x"}"#;
+    const HALF: &str = r#"{"v":1,"seq":2,"t":10,"kind":"progress","phaseId":"installing","stepIndex":2,"stepTotal":4,"stepKind":"extract","stepFile":"fg-02.bin","outDone":50,"outTotal":100}"#;
+    const CANCELLED: &str = r#"{"v":1,"seq":3,"t":20,"kind":"done","ok":false,"cancelled":true,"exitCode":4}"#;
+
+    #[test]
+    fn a_run_that_ended_unseen_is_read_back_with_its_result() {
+        let events = format!("{HELLO}\n{HALF}\n{CANCELLED}\n");
+        assert_eq!(restored_pid(events.as_bytes()), Some(77));
+        let (shown, fresh) = restored_progress(&meta(true), events.as_bytes(), false);
+        assert!(fresh);
+        assert_eq!((shown.phase, shown.percent, shown.exit_code), (InstallPhase::Cancelled, Some(50.0), Some(4)));
+        assert_eq!(shown.engine, InstallEngine::Arc);
+        assert!(shown.partial_cleanable && shown.report.is_some());
+
+        // Cut off without its `done` (the last line not even whole): failed.
+        let cut = format!("{HELLO}\n{HALF}\n{{\"v\":1,\"seq\":3");
+        let (shown, _) = restored_progress(&meta(true), cut.as_bytes(), false);
+        assert_eq!((shown.phase, shown.report.is_none()), (InstallPhase::Failed, true));
+        assert!(shown.partial_cleanable);
+        // Its process may still be writing, or the folder was not new: no clean-up.
+        assert!(!restored_progress(&meta(true), cut.as_bytes(), true).0.partial_cleanable);
+        assert!(!restored_progress(&meta(false), events.as_bytes(), false).0.partial_cleanable);
+        assert_eq!(restored_pid(b""), None);
+    }
+
+    #[test]
+    fn a_restored_run_is_shown_once_and_cleaned_only_from_its_record() -> AppResult<()> {
+        let (installs, sent) = recorder();
+        let root = crate::core::test_support::scratch("restore-runs")?;
+        let events = format!("{HELLO}\n{CANCELLED}\n");
+        let (shown, fresh) = restored_progress(&meta(true), events.as_bytes(), false);
+        installs.restore(shown.clone(), RunDir::create(&root, 5)?, fresh);
+        let restored = installs.status().ok_or_else(|| AppError::NotFound("run".into()))?;
+        assert!(restored.interrupted && restored.run_id == 1 && restored.phase == InstallPhase::Cancelled);
+        assert!(matches!(installs.partial_target(4), Err(AppError::NotFound(_))), "another record");
+        let (run, target, fresh) = installs.partial_target(3)?;
+        assert_eq!((run, target, fresh), (1, PathBuf::from(r"D:\Games\Game"), true));
+        assert!(installs.partial_removed(run).is_some_and(|p| !p.partial_cleanable));
+        assert!(installs.partial_target(3).is_err(), "cleaned once");
+
+        // A restore never replaces a run on screen.
+        installs.restore(shown, RunDir::create(&root, 6)?, true);
+        assert_eq!(installs.status().map(|p| p.run_id), Some(1));
+        assert_eq!(lock(&sent).len(), 2, "restore + clean");
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_engine_is_cancelled_and_a_wizard_dismissed_never_the_other_way() -> AppResult<()> {
+        let (installs, _) = recorder();
+        let slot = installs.claim()?;
+        let mut engine = progress(7);
+        engine.engine = InstallEngine::Arc;
+        installs.publish_start(&slot, engine);
+        assert!(matches!(installs.dismiss(7), Err(AppError::Conflict(_))), "the engine stops through its cancel file");
+        assert!(matches!(installs.cancel(7), Err(AppError::NotFound(_))), "no run folder: nothing to signal");
+        drop(slot);
+
+        let (installs, _) = recorder();
+        let slot = installs.claim()?;
+        installs.publish_start(&slot, progress(8));
+        assert!(matches!(installs.cancel(8), Err(AppError::Conflict(_))), "a wizard is cancelled in its own window");
+        assert!(matches!(installs.cancel(9), Err(AppError::NotFound(_))));
+        assert!(installs.dismiss(8).is_ok());
+        Ok(())
     }
 }

@@ -10,11 +10,16 @@
  *
  * On other platforms, or when the environment is already set up, it just
  * forwards to the Tauri CLI. Arguments and exit code pass through unchanged.
+ *
+ * Before `dev` and `build` it makes sure the pinned `arc-unpack-vanta`
+ * sidecar is in `src-tauri/binaries/` (`fetch-sidecars.mjs`: fetched when
+ * missing or when its SHA-256 differs from the lock file).
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { ensureSidecars } from "./fetch-sidecars.mjs";
 
 const require = createRequire(import.meta.url);
 const tauriCli = require.resolve("@tauri-apps/cli/tauri.js");
@@ -59,6 +64,15 @@ function loadMsvcEnv() {
   }
   console.log(`[tauri wrapper] MSVC environment: ${installPath}`);
   return env;
+}
+
+if (args[0] === "dev" || args[0] === "build") {
+  try {
+    await ensureSidecars();
+  } catch (err) {
+    console.error(`[tauri wrapper] sidecar: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
 }
 
 const env = process.platform === "win32" && !process.env.VCINSTALLDIR ? loadMsvcEnv() : process.env;

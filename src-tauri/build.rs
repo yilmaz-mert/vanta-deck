@@ -2,6 +2,17 @@
 //! each window may call only the `allow-<command>` permissions its file in
 //! `capabilities/` lists (instead of every command being open to every window).
 //! Keep in step with `generate_handler!` in `src/lib.rs`.
+//!
+//! It also pins the `arc-unpack-vanta` sidecar (Step 4.6c): the SHA-256 from
+//! `sidecars/arc-unpack.lock.json` becomes `VANTA_ARC_UNPACK_SHA256`, which
+//! the app checks the binary against before every start. A release build
+//! fails when `binaries/arc-unpack-vanta-<target>.exe` is missing or differs
+//! (`pnpm sidecar:fetch` puts the pinned one there).
+
+use std::error::Error;
+use std::path::PathBuf;
+
+use sha2::{Digest, Sha256};
 
 const COMMANDS: &[&str] = &[
     // core
@@ -95,6 +106,9 @@ const COMMANDS: &[&str] = &[
     "torrent_install_start",
     "torrent_install_status",
     "torrent_install_dismiss",
+    "torrent_install_probe",
+    "torrent_install_cancel",
+    "torrent_install_clean_partial",
     "torrent_verify_installed",
     "torrent_settings",
     "set_torrent_settings",
@@ -123,9 +137,45 @@ const COMMANDS: &[&str] = &[
     "automation_cancel_sleep",
 ];
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// The only target the lock file pins a binary for.
+const SIDECAR_TARGET: &str = "x86_64-pc-windows-msvc";
+const SIDECAR_LOCK: &str = "sidecars/arc-unpack.lock.json";
+
+/// Hands the pinned SHA-256 to the app; refuses a release build without the
+/// pinned binary next to it (Tauri bundles it from `externalBin`).
+fn pin_sidecar() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-changed={SIDECAR_LOCK}");
+    let lock: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(SIDECAR_LOCK)?)?;
+    let sha256 = lock
+        .get("sha256")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .ok_or("arc-unpack.lock.json: sha256 must be 64 lowercase hex digits")?;
+    let target = std::env::var("TARGET")?;
+    if target != SIDECAR_TARGET {
+        return Err(format!("the arc-unpack-vanta sidecar is pinned for {SIDECAR_TARGET} only, not {target}").into());
+    }
+    let binary = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("binaries").join(format!("arc-unpack-vanta-{target}.exe"));
+    println!("cargo:rerun-if-changed={}", binary.display());
+    println!("cargo:rustc-env=VANTA_ARC_UNPACK_SHA256={sha256}");
+    println!("cargo:rustc-env=VANTA_ARC_UNPACK_DEV_PATH={}", binary.display());
+    let bytes = std::fs::read(&binary)
+        .map_err(|e| format!("{} is missing ({e}); run `pnpm sidecar:fetch`", binary.display()))?;
+    let actual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if actual != sha256 {
+        let message = format!("{} has SHA-256 {actual}, the lock pins {sha256}; run `pnpm sidecar:fetch`", binary.display());
+        if std::env::var("PROFILE")? == "release" {
+            return Err(message.into());
+        }
+        println!("cargo:warning={message} (the app refuses to start it)");
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
     // The icons are embedded into the exe; without this a changed icon keeps the old one.
     println!("cargo:rerun-if-changed=icons");
+    pin_sidecar()?;
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )?;

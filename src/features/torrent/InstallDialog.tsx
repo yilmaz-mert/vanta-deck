@@ -143,7 +143,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     try {
       // Through the same ordering as the events: a run that already ended
       // (a fast cancel) is never put back to "running" by this late reply.
-      receiveInstall(await ipc.torrents.installStart(item.id, check.target.path));
+      receiveInstall(await ipc.torrents.installStart(item.id, check.target.path, { engine: "wizard" }));
     } catch (e) {
       if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
         notify({ tone: "info", title: getT().torrent.install.elevationDenied, message: getT().torrent.install.elevationDeniedHint });

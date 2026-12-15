@@ -14,12 +14,19 @@
 //!   arrives (never waiting on the pipe's end), then gives PowerShell 5 s to
 //!   close before ending it (it is our own, non-elevated child). Nothing of
 //!   ours runs elevated.
+//! - [`spawn_elevated_engine`] is [`spawn_elevated_waiting`] for the install
+//!   engine sidecar (Step 4.6c): `VANTA_PARENT_PID` makes the script append
+//!   `--parent-pid <pid> --parent-start-time <FILETIME>`, the start time read
+//!   by PowerShell itself (`Get-Process … .StartTime.ToFileTimeUtc()`, the
+//!   same value `GetProcessTimes` gives), so the engine stops when Vanta
+//!   Deck is gone and a reused pid cannot stand in for it.
 //! - A declined prompt is [`AppError::ElevationCancelled`]; nothing runs.
 //! - [`needs_elevation`] recognises CreateProcess refusing an exe whose
 //!   manifest demands admin (Win32 740): the caller's cue to come here.
 //!
 //! Used by the library (games that need admin) and the torrent installer
-//! assistant (repack `setup.exe`), always after an explicit user action.
+//! assistant (repack `setup.exe`, and the install engine sidecar), always
+//! after an explicit user action.
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -52,6 +59,10 @@ $s = New-Object System.Diagnostics.ProcessStartInfo; \
 $s.FileName = $env:VANTA_EXE; \
 $s.WorkingDirectory = $env:VANTA_DIR; \
 if ($env:VANTA_ARGS) { $s.Arguments = $env:VANTA_ARGS }; \
+if ($env:VANTA_PARENT_PID) { \
+$pp = [uint32]$env:VANTA_PARENT_PID; \
+$pst = (Get-Process -Id $pp).StartTime.ToFileTimeUtc(); \
+$s.Arguments = ($s.Arguments + ' --parent-pid ' + $pp + ' --parent-start-time ' + $pst).Trim() }; \
 $s.UseShellExecute = $true; \
 $s.Verb = 'runas'; \
 try { $p = [System.Diagnostics.Process]::Start($s) } catch { \
@@ -97,6 +108,7 @@ fn elevation_command(script: &str, exe: &Path, working_dir: &Path, args: &str) -
         .env("VANTA_EXE", exe)
         .env("VANTA_DIR", working_dir)
         .env_remove("VANTA_ARGS")
+        .env_remove("VANTA_PARENT_PID")
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
@@ -198,7 +210,19 @@ fn reap(waiter: &mut Child) {
 /// Shows the UAC prompt for `exe` like [`run_elevated`], then keeps a hidden,
 /// non-elevated PowerShell waiting on it. Returns once the program started.
 pub fn spawn_elevated_waiting(exe: &Path, working_dir: &Path, args: &str) -> AppResult<ElevatedProcess> {
+    wait_for_start(elevation_command(ELEVATE_WAIT_SCRIPT, exe, working_dir, args))
+}
+
+/// [`spawn_elevated_waiting`] for the install engine: the script appends
+/// `--parent-pid <parent_pid> --parent-start-time <its FILETIME>` to `args`.
+pub fn spawn_elevated_engine(exe: &Path, working_dir: &Path, args: &str, parent_pid: u32) -> AppResult<ElevatedProcess> {
     let mut command = elevation_command(ELEVATE_WAIT_SCRIPT, exe, working_dir, args);
+    command.env("VANTA_PARENT_PID", parent_pid.to_string());
+    wait_for_start(command)
+}
+
+/// Runs the waiting script and reads up to its `started` line.
+fn wait_for_start(mut command: Command) -> AppResult<ElevatedProcess> {
     let mut waiter = command.stdout(Stdio::piped()).spawn().map_err(|e| powershell_failed(&e))?;
     let Some(stdout) = waiter.stdout.take() else {
         return Err(AppError::Remote("Yönetici başlatıcısı beklenmedik biçimde kapandı".into()));
@@ -275,6 +299,9 @@ mod tests {
             assert!(script.contains("$env:VANTA_ARGS"));
             assert!(script.contains("$s.Verb = 'runas'"));
             assert!(!script.contains("$args"));
+            // The engine's parent check: pid from the environment, start time read by PowerShell.
+            assert!(script.contains("$env:VANTA_PARENT_PID") && script.contains(".StartTime.ToFileTimeUtc()"));
+            assert!(script.contains("' --parent-pid '") && script.contains("' --parent-start-time '"));
         }
         assert!(ELEVATE_WAIT_SCRIPT.contains("WaitForExit()") && ELEVATE_WAIT_SCRIPT.contains("'exited '"));
         assert!(!ELEVATE_SCRIPT.contains("WaitForExit"), "a game start does not keep PowerShell around");

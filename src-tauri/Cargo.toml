@@ -12,6 +12,8 @@ name = "vanta_deck_lib"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"                                               # 4.6c: reads sidecars/arc-unpack.lock.json
+sha2 = "0.11"                                                  # 4.6c: checks the pinned sidecar binary
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }

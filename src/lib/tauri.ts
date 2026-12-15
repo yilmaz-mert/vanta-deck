@@ -552,6 +552,46 @@ export interface ComponentAudit {
   redistSelected: string[];
 }
 
+/** `model::InstallEngine` — the Vanta install engine (`arc-unpack-vanta`) or the repack's own wizard. */
+export type InstallEngine = "arc" | "wizard";
+
+/** `model::EngineStage` — what the install engine is doing. */
+export type EngineStage = "scanning" | "preparing" | "verifying" | "installing" | "checking" | "other";
+
+/** `model::StepKind` — what a step of the repack's install script does. */
+export type StepKind = "extract" | "run" | "other";
+
+/** `model::EngineStep` — "Adım 3/11 · fg-02.bin". */
+export interface EngineStep {
+  index: number;
+  total: number;
+  kind: StepKind;
+  /** A file name (never a path); show it `numeric`, never translated. */
+  file: string | null;
+}
+
+/** `model::EngineMessage` — a warning/error the engine logged (English, technical). */
+export interface EngineMessage {
+  level: "warn" | "error";
+  text: string;
+}
+
+/** `model::EngineReport` — how an engine run ended (its `done` line). */
+export interface EngineReport {
+  filesOk: number;
+  filesMd5: number;
+  bytes: number;
+  /** Archives extracted again after an early failure (the result is still MD5-checked). */
+  retries: number;
+  /** First problems (at most 50); `problemCount` counts them all. */
+  problems: string[];
+  problemCount: number;
+  error: string | null;
+  secs: number;
+  /** The last warnings and errors (at most 30). */
+  messages: EngineMessage[];
+}
+
 /**
  * `model::InstallProgress` — payload of `vanta://install-progress`.
  * `(runId, seq)` orders snapshots (`lib/install-progress.ts` `mergeInstall`).
@@ -583,6 +623,80 @@ export interface InstallProgress {
   components: ComponentAudit | null;
   /** The installed game has an MD5 list to verify it against. */
   hasInstalledManifest: boolean;
+  engine: InstallEngine;
+  /** Engine: how far the current stage is (0–100), when it can tell. */
+  percent: number | null;
+  stage: EngineStage | null;
+  step: EngineStep | null;
+  /** Engine: over the last 5 s of the current stage. */
+  bytesPerSec: number | null;
+  etaSecs: number | null;
+  /** Engine: the user asked it to stop (it stops within 30 s). */
+  cancelRequested: boolean;
+  /** Engine: how it ended. */
+  report: EngineReport | null;
+  /** Engine: unfinished, folder was new/empty before: `installCleanPartial` may remove its files. */
+  partialCleanable: boolean;
+  /** Engine: it ended while the app was closed ("yarıda kaldı"). */
+  interrupted: boolean;
+}
+
+/** `model::ComponentOption` — a repack component, from the engine's probe. */
+export interface ComponentOption {
+  /** What `components` takes (lower case). */
+  name: string;
+  description: string;
+  defaultOn: boolean;
+  /** Its archive was downloaded; otherwise it cannot be chosen. */
+  archivePresent: boolean;
+  /** Part of the base game: always installed. */
+  base: boolean;
+  /** One of a group where exactly one is chosen (a language). */
+  exclusive: boolean;
+}
+
+/** `model::RepackRuntime` — a runtime the repack would install (the engine never does). */
+export interface RepackRuntime {
+  id: string;
+  label: string;
+  installed: boolean;
+}
+
+/** `model::MemoryAdvice` — the engine's RAM plan for this computer. */
+export interface MemoryAdvice {
+  /** `0` when unknown. */
+  totalBytes: number;
+  /** What "Otomatik" uses; `null` = the engine's default. */
+  autoLimitGb: number | null;
+  autoHeavyJobs: number | null;
+}
+
+/** `model::ProbeReport` — what installing with the Vanta engine would be (nothing changed). */
+export interface ProbeReport {
+  schema: number;
+  engineVersion: string;
+  /** Otherwise the repack's wizard is used; `reason` says why (English). */
+  supported: boolean;
+  reason: string | null;
+  game: string | null;
+  innoVersion: string | null;
+  components: ComponentOption[];
+  runtimes: RepackRuntime[];
+  /** Bytes the default selection writes. */
+  outputBytes: number | null;
+  steps: number;
+  /** Archives the default selection needs that were not downloaded. */
+  missingArchives: string[];
+  memory: MemoryAdvice;
+}
+
+/** `model::InstallOptionsInput`. */
+export interface InstallOptionsInput {
+  engine: InstallEngine;
+  /** Engine: components from the probe (base ones are added in Rust); omit for the defaults. */
+  components?: string[] | null;
+  /** Engine: RAM limit in GB; omit for automatic. */
+  memoryLimitGb?: number | null;
 }
 
 /** `installer::VerifyProgress`. */
@@ -982,7 +1096,10 @@ interface Commands {
   torrent_completed_open_folder: { args: { id: number }; result: null };
   torrent_install_target: { args: { path: string }; result: InstallTarget };
   torrent_verify_setup: { args: { id: number }; result: VerifyReport };
-  torrent_install_start: { args: { id: number; target: string }; result: InstallProgress };
+  torrent_install_probe: { args: { id: number; target: string }; result: ProbeReport };
+  torrent_install_start: { args: { id: number; target: string; options: InstallOptionsInput }; result: InstallProgress };
+  torrent_install_cancel: { args: { id: number }; result: InstallProgress };
+  torrent_install_clean_partial: { args: { id: number }; result: number };
   torrent_verify_installed: { args: { id: number }; result: VerifyReport };
   torrent_install_status: { args: NoArgs; result: InstallProgress | null };
   torrent_install_dismiss: { args: { id: number }; result: InstallProgress };
@@ -1195,8 +1312,18 @@ export const ipc = {
     installTarget: (path: string) => call("torrent_install_target", { path }),
     /** Read-only MD5 check; progress through `events.onInstallVerify`. */
     verifySetup: (id: number) => call("torrent_verify_setup", { id }),
-    /** Runs the repack's setup.exe — only from the user's confirmed install dialog. */
-    installStart: (id: number, target: string) => call("torrent_install_start", { id, target }),
+    /**
+     * What the Vanta install engine would do (runs its probe as the user; nothing changes).
+     * Rejects `notFound` (engine missing) / `integrity` (binary not the pinned one): use the wizard.
+     */
+    installProbe: (id: number, target: string) => call("torrent_install_probe", { id, target }),
+    /** Installs — only from the user's confirmed dialog: the Vanta engine or the repack's wizard. */
+    installStart: (id: number, target: string, options: InstallOptionsInput) =>
+      call("torrent_install_start", { id, target, options }),
+    /** Engine: asks the running install to stop; the result arrives as its last snapshot. */
+    installCancel: (id: number) => call("torrent_install_cancel", { id }),
+    /** Engine: removes an unfinished install's files (fresh folder only, separate confirmation); bytes freed. */
+    installCleanPartial: (id: number) => call("torrent_install_clean_partial", { id }),
     /** Read-only MD5 check of the installed game; progress through `events.onInstallVerify`. */
     verifyInstalled: (id: number) => call("torrent_verify_installed", { id }),
     installStatus: () => call("torrent_install_status", {}),

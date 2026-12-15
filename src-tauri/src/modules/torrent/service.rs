@@ -31,14 +31,16 @@ use tokio::sync::broadcast::error::RecvError;
 use super::automation::AutoHold;
 use super::completion::{Phase, Watch};
 use super::inspect::{Inspections, Ready};
-use super::install_run::{self, Installs};
+use super::engine::{self, EngineArgs};
+use super::install_run::{self, EngineRun, Installs, Started};
 use super::installer::{self, VerifyProgress, VerifyReport};
 use super::model::{
     CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, InspectSource, InspectState, InspectUpdate,
-    InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, Preview, PreviewFile, SetupInfo, TorrentRow,
+    InstallEngine, InstallOptionsInput, InstallProgress, InstallTarget, PREVIEW_FILES, ProbeReport, Preview, PreviewFile, SetupInfo, TorrentRow,
     TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
 };
 use super::pieces;
+use super::sidecar::{self, LockedBinary, RunDir, RunMeta};
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
@@ -116,6 +118,11 @@ struct Inner {
     verifying: Mutex<HashSet<i64>>,
     /// The installer run on screen: one at a time (`install_run`).
     installs: Installs,
+    /// `$APPLOCALDATA/install-runs`: one folder per engine run.
+    runs_root: PathBuf,
+    /// The last engine probe of each finished download (the allow-list its
+    /// install's components are checked against).
+    probes: Mutex<HashMap<i64, ProbeReport>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -132,6 +139,7 @@ impl Torrents {
     pub fn new(app: AppHandle, db: Db, bus: EventBus, session_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
+        let runs_root = app.path().app_local_data_dir()?.join(sidecar::RUNS_DIR);
         Ok(Self {
             inner: Arc::new(Inner {
                 installs: Installs::new(app.clone()),
@@ -150,8 +158,39 @@ impl Torrents {
                 completion: Mutex::new(Watch::default()),
                 downloading_seen: Mutex::new(HashSet::new()),
                 verifying: Mutex::new(HashSet::new()),
+                runs_root,
+                probes: Mutex::new(HashMap::new()),
             }),
         })
+    }
+
+    /// At launch: an engine run that ended while the app was closed is shown
+    /// again (`interrupted`), and old run folders beyond the last 5 go.
+    pub fn restore_install_runs(&self) {
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let root = torrents.inner.runs_root.clone();
+            let found = blocking(move || {
+                let found = RunDir::unfinished(&root).map(|(dir, meta)| {
+                    let events = dir.read_events();
+                    let alive = install_run::restored_pid(&events).is_some_and(process_exists);
+                    let (progress, fresh) = install_run::restored_progress(&meta, &events, alive);
+                    dir.mark_ended();
+                    (progress, dir, fresh)
+                });
+                RunDir::prune(&root, sidecar::RUNS_KEPT);
+                Ok(found)
+            })
+            .await;
+            match found {
+                Ok(Some((progress, dir, fresh))) => {
+                    tracing::info!(phase = ?progress.phase, "an install run ended while the app was closed");
+                    torrents.inner.installs.restore(progress, dir, fresh);
+                }
+                Ok(None) => {}
+                Err(err) => tracing::warn!(error = %err, "could not read the last install runs"),
+            }
+        });
     }
 
     // ── Session ──────────────────────────────────────────────────────────
@@ -703,13 +742,37 @@ impl Torrents {
         self.inner.installs.dismiss(id)
     }
 
-    /// Runs the repack's `setup.exe` into `target` — only ever from the
-    /// user's confirmed dialog. The download leaves the engine first if it
-    /// is still there (its files must not be locked). Elevation goes through
-    /// the Windows UAC prompt (`core::elevate`) when the installer asks.
-    /// One install at a time: the slot is held until the run ends (or the
-    /// user stops following it) and freed on every error path.
-    pub async fn install_start(&self, id: i64, target: String) -> AppResult<InstallProgress> {
+    /// What installing record `id` into `target` with the Vanta install
+    /// engine would be (`arc-unpack-vanta probe`, as the user, changes
+    /// nothing). The binary is checked against its pin first (`Integrity`);
+    /// a missing engine is `NotFound`. The answer is kept as the allow-list
+    /// for the install's components.
+    pub async fn install_probe(&self, id: i64, target: String) -> AppResult<ProbeReport> {
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        let forbidden = self.inner.forbidden.clone();
+        let report = blocking(move || {
+            let folder = PathBuf::from(&record.output_folder);
+            let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
+            let target = installer::check_target(&target, &forbidden)?;
+            let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or(folder);
+            let binary = LockedBinary::open(&sidecar::locate()?)?;
+            let mut report = sidecar::probe(&binary, &repack, &target)?;
+            report.memory = engine::memory_advice(total_ram());
+            Ok(report)
+        })
+        .await?;
+        lock(&self.inner.probes).insert(id, report.clone());
+        Ok(report)
+    }
+
+    /// Installs record `id` into `target` — only ever from the user's
+    /// confirmed dialog. `options.engine` picks the Vanta install engine (one
+    /// UAC prompt, no window; components checked against the probe) or the
+    /// repack's own `setup.exe` wizard. The download leaves the engine first
+    /// if it is still there (its files must not be locked). One install at a
+    /// time: the slot is held until the run ends (or the user stops following
+    /// a wizard) and freed on every error path.
+    pub async fn install_start(&self, id: i64, target: String, options: InstallOptionsInput) -> AppResult<InstallProgress> {
         let slot = self.inner.installs.claim()?;
         if lock(&self.inner.verifying).contains(&id) {
             return Err(AppError::Conflict("Doğrulama bitmeden kurulum başlatılamaz".into()));
@@ -719,7 +782,11 @@ impl Torrents {
         let forbidden = self.inner.forbidden.clone();
         let folder = PathBuf::from(&record.output_folder);
         let started_at = unix_now();
-        let (target, running) = blocking(move || {
+        let probe = lock(&self.inner.probes).get(&id).cloned();
+        let runs_root = self.inner.runs_root.clone();
+        let name = record.name.clone();
+        let engine_kind = options.engine;
+        let (target, started) = blocking(move || {
             let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
             let target = installer::check_target(&target, &forbidden)?;
             if installer::overlaps(&target, &folder) {
@@ -727,33 +794,60 @@ impl Torrents {
                     "Oyun indirme klasörünün içine ya da onu kapsayan bir klasöre kurulamaz".into(),
                 ));
             }
-            std::fs::create_dir_all(&target)?;
-            let args = installer::inno_args(&target)?;
-            let dir = setup.setup.parent().map(Path::to_path_buf).unwrap_or_else(|| folder.clone());
-            Ok((target, install_run::start_setup(&setup.setup, &dir, &args)?))
+            let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or_else(|| folder.clone());
+            let started = match options.engine {
+                InstallEngine::Wizard => {
+                    std::fs::create_dir_all(&target)?;
+                    let args = installer::inno_args(&target)?;
+                    Started::Wizard(install_run::start_setup(&setup.setup, &repack, &args)?)
+                }
+                InstallEngine::Arc => {
+                    let start = EngineStart { id, name, repack: &repack, target: &target, started_at, runs_root: &runs_root };
+                    Started::Engine(start_engine(&start, &options, probe)?)
+                }
+            };
+            Ok((target, started))
         })
         .await?;
-        let (pid, elevated) = (running.pid(), running.elevated());
-        tracing::info!(completed_id = id, ?pid, elevated, "repack installer started by the user");
-        let progress = InstallProgress {
-            run_id: 0,
-            seq: 0,
-            dismissed: false,
-            completed_id: id,
-            name: record.name,
-            target: target.to_string_lossy().into_owned(),
-            phase: InstallPhase::Running,
-            written_bytes: 0,
+        let (pid, elevated) = match &started {
+            Started::Wizard(running) => (running.pid(), running.elevated()),
+            Started::Engine(run) => (run.process.pid(), true),
+        };
+        tracing::info!(completed_id = id, ?pid, elevated, engine = ?engine_kind, "repack install started by the user");
+        let progress = install_run::new_progress(
+            id,
+            record.name,
+            target.to_string_lossy().into_owned(),
+            engine_kind,
             pid,
             elevated,
             started_at,
-            exit_code: None,
-            redist_running: false,
-            file_check_open: false,
-            components: None,
-            has_installed_manifest: false,
-        };
-        Ok(self.inner.installs.begin(slot, progress, running, started_at))
+        );
+        Ok(self.inner.installs.begin(slot, progress, started, started_at))
+    }
+
+    /// Asks the running engine install of record `id` to stop (its cancel
+    /// file); the result arrives as the run's last snapshot.
+    pub fn install_cancel(&self, id: i64) -> AppResult<InstallProgress> {
+        self.inner.installs.cancel(id)
+    }
+
+    /// Removes the files an unfinished engine install of record `id` wrote,
+    /// only when its folder was new or empty before it. Returns bytes freed.
+    pub async fn install_clean_partial(&self, id: i64) -> AppResult<u64> {
+        // No install may start meanwhile (it could be into the same folder).
+        let slot = self.inner.installs.claim()?;
+        let (run, target, fresh) = self.inner.installs.partial_target(id)?;
+        let forbidden = self.inner.forbidden.clone();
+        let removal = blocking(move || {
+            let target = installer::check_target(&target.to_string_lossy(), &forbidden)?;
+            installer::remove_partial(&target, fresh)
+        })
+        .await?;
+        tracing::info!(id, files = removal.files, freed = removal.freed_bytes, left = removal.left, "removed an unfinished install");
+        self.inner.installs.partial_removed(run);
+        drop(slot);
+        Ok(removal.freed_bytes)
     }
 
     /// A torrent with this info hash still in the engine leaves it (files kept).
@@ -979,6 +1073,97 @@ impl Torrents {
             self.confirm(InspectUpdate { id: 0, title, state: InspectState::Failed { message: err.to_string() } });
         }
     }
+}
+
+/// What an engine start needs to know.
+struct EngineStart<'a> {
+    id: i64,
+    name: String,
+    repack: &'a Path,
+    target: &'a Path,
+    started_at: i64,
+    runs_root: &'a Path,
+}
+
+/// Checks and starts the install engine through UAC (blocking until the
+/// prompt is answered). The binary is held locked and checked from before
+/// the prompt until Windows started it; the components are an allow-list
+/// from the probe (run now when the dialog had none).
+fn start_engine(start: &EngineStart<'_>, options: &InstallOptionsInput, probe: Option<ProbeReport>) -> AppResult<EngineRun> {
+    let binary = LockedBinary::open(&sidecar::locate()?)?;
+    let total = total_ram();
+    let memory = match options.memory_limit_gb {
+        Some(gb) => engine::chosen_memory_plan(gb, total)?,
+        None => engine::memory_plan(total),
+    };
+    let components = match &options.components {
+        Some(wanted) => {
+            let probe = match probe {
+                Some(probe) => probe,
+                None => sidecar::probe(&binary, start.repack, start.target)?,
+            };
+            if !probe.supported {
+                return Err(AppError::InvalidInput("Vanta kurulum motoru bu repack'i desteklemiyor".into()));
+            }
+            Some(engine::allowed_components(&probe, wanted)?)
+        }
+        None => None,
+    };
+    let fresh_target = installer::is_fresh_target(start.target);
+    let created = !start.target.exists();
+    std::fs::create_dir_all(start.target)?;
+    let dir = RunDir::create(start.runs_root, start.started_at)?;
+    dir.write_meta(&RunMeta {
+        completed_id: start.id,
+        name: start.name.clone(),
+        target: start.target.to_string_lossy().into_owned(),
+        started_at: start.started_at,
+        fresh_target,
+    })?;
+    let events = dir.events();
+    let cancel = dir.cancel_file();
+    let args = engine::engine_args(&EngineArgs {
+        repack: start.repack,
+        target: start.target,
+        events_file: &events,
+        cancel_file: &cancel,
+        components: components.as_deref(),
+        memory,
+    })?;
+    match crate::core::elevate::spawn_elevated_engine(binary.path(), start.repack, &args, std::process::id()) {
+        Ok(process) => {
+            // Started: the binary may change from now on, the run is the one checked.
+            drop(binary);
+            Ok(EngineRun { process, dir, fresh_target })
+        }
+        Err(err) => {
+            // Nothing ran: no folder of ours is left behind.
+            dir.mark_ended();
+            if created {
+                drop(std::fs::remove_dir(start.target));
+            }
+            Err(err)
+        }
+    }
+}
+
+/// Physical memory in bytes; `0` when it cannot be read.
+fn total_ram() -> u64 {
+    let Ok(mut system) = sysinfo::System::new() else { return 0 };
+    system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
+    system.total_memory()
+}
+
+/// Whether a process with this id runs now.
+fn process_exists(pid: u32) -> bool {
+    let Ok(mut system) = sysinfo::System::new() else { return false };
+    let pid = sysinfo::Pid::from_u32(pid);
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    system.process(pid).is_some()
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
@@ -1309,5 +1494,75 @@ mod tests {
         assert!(torrent_file_path(r"game.torrent").is_err());
         assert!(torrent_file_path(r"C:\Users\me\setup.exe").is_err());
         assert!(torrent_file_path(r"C:\Users\me\torrent").is_err());
+    }
+
+    /// The whole engine path against the real sidecar, elevated: progress
+    /// read from its events file while it writes, at most 4 snapshots a
+    /// second, a cancel mid-install, then the partial files removed.
+    /// `VANTA_TEST_REPACK=<repack> VANTA_TEST_TARGET_ROOT=<empty scratch
+    /// folder> cargo test -- --ignored engine_install_end_to_end --nocapture`
+    #[test]
+    #[ignore = "installs a real repack through UAC"]
+    fn engine_install_end_to_end_cancel_and_clean() -> AppResult<()> {
+        use super::super::model::{EngineStage, InstallPhase};
+        use std::time::Instant;
+        let (Some(repack), Some(root)) = (std::env::var_os("VANTA_TEST_REPACK"), std::env::var_os("VANTA_TEST_TARGET_ROOT")) else {
+            return Ok(());
+        };
+        let (repack, root) = (PathBuf::from(repack), PathBuf::from(root));
+        let target = root.join("Game");
+        let runs = root.join("runs");
+        assert!(installer::is_fresh_target(&target));
+        let sent: Arc<Mutex<Vec<(Instant, InstallProgress)>>> = Arc::default();
+        let log = sent.clone();
+        let installs = Installs::with_emitter(move |p| lock(&log).push((Instant::now(), p.clone())));
+        let slot = installs.claim()?;
+        let started_at = unix_now();
+        let options = InstallOptionsInput { engine: InstallEngine::Arc, components: None, memory_limit_gb: None };
+        let start = EngineStart { id: 1, name: "Game".into(), repack: &repack, target: &target, started_at, runs_root: &runs };
+        let run = start_engine(&start, &options, None)?;
+        let pid = run.process.pid();
+        let first = install_run::new_progress(1, "Game".into(), target.to_string_lossy().into_owned(), InstallEngine::Arc, pid, true, started_at);
+        installs.begin(slot, first, Started::Engine(run), started_at);
+
+        let begun = Instant::now();
+        let status = || installs.status().ok_or_else(|| AppError::NotFound("run".into()));
+        // Until it writes game files for a few seconds.
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = status()?;
+            println!("{:>5.1} s {:?} {:?} {:?} {:?} B/s eta {:?}", begun.elapsed().as_secs_f64(), now.stage, now.percent, now.step.as_ref().map(|s| (s.index, s.total, s.file.clone())), now.bytes_per_sec, now.eta_secs);
+            assert_eq!(now.phase, InstallPhase::Running, "{now:?}");
+            if now.stage == Some(EngineStage::Installing) && now.written_bytes > 200 * 1024 * 1024 {
+                break;
+            }
+            assert!(begun.elapsed().as_secs() < 240, "never reached the install stage");
+        }
+        installs.cancel(1)?;
+        let cancelled_at = Instant::now();
+        let end = loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let now = status()?;
+            if now.phase != InstallPhase::Running {
+                break now;
+            }
+            assert!(cancelled_at.elapsed().as_secs() < 45, "the cancel was not honoured");
+        };
+        println!("stopped {:.1} s after the cancel: {:?} exit {:?} report {:?}", cancelled_at.elapsed().as_secs_f64(), end.phase, end.exit_code, end.report);
+        assert_eq!(end.phase, InstallPhase::Cancelled);
+        assert!(end.cancel_requested && end.partial_cleanable);
+
+        // At most 4 snapshots a second while it ran.
+        let running: Vec<Instant> = lock(&sent).iter().filter(|(_, p)| p.phase == InstallPhase::Running).map(|(at, _)| *at).collect();
+        let span = running.last().zip(running.first()).map_or(0.0, |(l, f)| l.duration_since(*f).as_secs_f64());
+        println!("{} running snapshots over {span:.1} s", running.len());
+        assert!((running.len() as f64) <= span * 4.0 + 3.0);
+
+        let (run, cleaned, fresh) = installs.partial_target(1)?;
+        let removal = installer::remove_partial(&cleaned, fresh)?;
+        println!("removed {} files, {} bytes, {} left", removal.files, removal.freed_bytes, removal.left);
+        assert!(!target.exists(), "the fresh folder is gone again");
+        assert!(installs.partial_removed(run).is_some_and(|p| !p.partial_cleanable));
+        Ok(())
     }
 }

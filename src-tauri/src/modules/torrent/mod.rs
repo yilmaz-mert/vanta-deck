@@ -13,21 +13,27 @@
 //!   `vanta://torrent-progress` (the list with 96-bin piece maps, ~1 s),
 //!   `vanta://torrent-completed` (finished downloads out of the engine),
 //!   `vanta://install-verify` and `vanta://install-progress` (installer).
+//! - At launch, an engine install that ended while the app was closed is
+//!   shown again (`sidecar::RunDir`), and old run folders are pruned.
 //!
 //! Nothing downloads without a confirmed preview (`inspect`). Every torrent
 //! goes into a new folder of its own; destinations and file paths are checked
 //! by `paths`. A finished download leaves the engine (`completed_torrents`)
 //! so Windows no longer sees its files as in use. Downloaded files are never
 //! opened or run on their own; a repack's `setup.exe` runs only from the
-//! user's confirmed install dialog (`installer`, UAC via `core::elevate`).
+//! user's confirmed install dialog (`installer`, UAC via `core::elevate`),
+//! either through the repack's wizard or the Vanta install engine — the
+//! pinned `arc-unpack-vanta` sidecar, checked against its SHA-256 before
+//! every start (`sidecar`, `engine`).
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules) · `install_run` (the run on screen: one slot, monitor, liveness, dismissal) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
 mod automation;
 pub mod commands;
 mod completion;
+mod engine;
 mod inspect;
 mod install_run;
 mod installer;
@@ -36,6 +42,7 @@ mod paths;
 mod pieces;
 mod repo;
 mod service;
+mod sidecar;
 
 use std::path::Path;
 
@@ -50,6 +57,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     let torrents = Torrents::new(app.clone(), db, bus.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
     torrents.resume_saved_session();
+    torrents.restore_install_runs();
     app.manage(torrents);
     Ok(())
 }

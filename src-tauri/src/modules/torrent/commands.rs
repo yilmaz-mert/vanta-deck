@@ -5,7 +5,8 @@ use tauri::State;
 
 use super::installer::VerifyReport;
 use super::model::{
-    CompletedDownload, InspectSource, InstallProgress, InstallTarget, TorrentRow, TorrentSettings, TorrentSettingsInput,
+    CompletedDownload, InspectSource, InstallOptionsInput, InstallProgress, InstallTarget, ProbeReport, TorrentRow,
+    TorrentSettings, TorrentSettingsInput,
 };
 use super::service::Torrents;
 use crate::core::error::AppResult;
@@ -102,10 +103,36 @@ pub async fn torrent_verify_setup(torrents: State<'_, Torrents>, id: i64) -> App
     torrents.verify_setup(id).await
 }
 
-/// Runs the repack's `setup.exe` — only from the user's confirmed dialog.
+/// What the Vanta install engine would do with this repack (runs its
+/// `probe` as the user; changes nothing).
 #[tauri::command]
-pub async fn torrent_install_start(torrents: State<'_, Torrents>, id: i64, target: String) -> AppResult<InstallProgress> {
-    torrents.install_start(id, target).await
+pub async fn torrent_install_probe(torrents: State<'_, Torrents>, id: i64, target: String) -> AppResult<ProbeReport> {
+    torrents.install_probe(id, target).await
+}
+
+/// Installs a finished download — only from the user's confirmed dialog:
+/// the Vanta install engine or the repack's own `setup.exe` wizard.
+#[tauri::command]
+pub async fn torrent_install_start(
+    torrents: State<'_, Torrents>,
+    id: i64,
+    target: String,
+    options: InstallOptionsInput,
+) -> AppResult<InstallProgress> {
+    torrents.install_start(id, target, options).await
+}
+
+/// Asks the running engine install to stop (its cancel file).
+#[tauri::command]
+pub fn torrent_install_cancel(torrents: State<'_, Torrents>, id: i64) -> AppResult<InstallProgress> {
+    torrents.install_cancel(id)
+}
+
+/// Removes an unfinished engine install's files (fresh folder only);
+/// returns the bytes freed.
+#[tauri::command]
+pub async fn torrent_install_clean_partial(torrents: State<'_, Torrents>, id: i64) -> AppResult<u64> {
+    torrents.install_clean_partial(id).await
 }
 
 /// Read-only MD5 check of the game the last install put on disk.

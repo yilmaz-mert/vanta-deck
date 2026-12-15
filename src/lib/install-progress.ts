@@ -4,17 +4,50 @@
  * - `isInstallProgress` narrows the untrusted payload. Every phase Rust
  *   sends must pass: the 4.5.1 guard still expected the removed `finished`
  *   phase and dropped every end-of-run snapshot, leaving the card on
- *   "Installing · 0 B" after a cancel (Step 4.6a).
+ *   "Installing · 0 B" after a cancel (Step 4.6a). Step 4.6c adds the
+ *   install engine's fields (stage, step, percent, speed, report…).
  * - `mergeInstall` keeps the newest snapshot: a larger `runId` is a later
  *   run, a larger `seq` a later snapshot of the same run. A run that ended
  *   never goes back to `running`.
  */
-import type { InstallPhase, InstallProgress } from "./tauri";
+import type { EngineReport, EngineStage, EngineStep, InstallPhase, InstallProgress, StepKind } from "./tauri";
 
 const PHASES: readonly InstallPhase[] = ["running", "completed", "cancelled", "failed", "uncertain"];
+const STAGES: readonly EngineStage[] = ["scanning", "preparing", "verifying", "installing", "checking", "other"];
+const STEP_KINDS: readonly StepKind[] = ["extract", "run", "other"];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isCountOrNull = (v: unknown): v is number | null => v === null || isCount(v);
+const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T =>
+  typeof v === "string" && (list as readonly string[]).includes(v);
+
+function isEngineStep(v: unknown): v is EngineStep {
+  return (
+    isRecord(v) &&
+    isCount(v.index) &&
+    isCount(v.total) &&
+    oneOf(STEP_KINDS, v.kind) &&
+    (v.file === null || typeof v.file === "string")
+  );
+}
+
+function isEngineReport(v: unknown): v is EngineReport {
+  return (
+    isRecord(v) &&
+    isCount(v.filesOk) &&
+    isCount(v.filesMd5) &&
+    isCount(v.bytes) &&
+    isCount(v.retries) &&
+    Array.isArray(v.problems) &&
+    v.problems.every((p) => typeof p === "string") &&
+    isCount(v.problemCount) &&
+    (v.error === null || typeof v.error === "string") &&
+    isCount(v.secs) &&
+    Array.isArray(v.messages) &&
+    v.messages.every((m) => isRecord(m) && (m.level === "warn" || m.level === "error") && typeof m.text === "string")
+  );
+}
 
 export function isInstallPhase(v: unknown): v is InstallPhase {
   return typeof v === "string" && (PHASES as readonly string[]).includes(v);
@@ -37,7 +70,17 @@ export function isInstallProgress(p: unknown): p is InstallProgress {
     (p.exitCode === null || typeof p.exitCode === "number") &&
     typeof p.redistRunning === "boolean" &&
     typeof p.fileCheckOpen === "boolean" &&
-    typeof p.hasInstalledManifest === "boolean"
+    typeof p.hasInstalledManifest === "boolean" &&
+    (p.engine === "arc" || p.engine === "wizard") &&
+    (p.percent === null || (isCount(p.percent) && p.percent <= 100)) &&
+    (p.stage === null || oneOf(STAGES, p.stage)) &&
+    (p.step === null || isEngineStep(p.step)) &&
+    isCountOrNull(p.bytesPerSec) &&
+    isCountOrNull(p.etaSecs) &&
+    typeof p.cancelRequested === "boolean" &&
+    (p.report === null || isEngineReport(p.report)) &&
+    typeof p.partialCleanable === "boolean" &&
+    typeof p.interrupted === "boolean"
   );
 }
 

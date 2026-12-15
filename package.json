@@ -10,7 +10,8 @@
     "typecheck": "tsc -b",
     "test": "node --test scripts/format.test.mjs",
     "preview": "vite preview",
-    "tauri": "node scripts/tauri.mjs"
+    "tauri": "node scripts/tauri.mjs",
+    "sidecar:fetch": "node scripts/fetch-sidecars.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
