@@ -94,6 +94,7 @@ const COMMANDS: &[&str] = &[
     "torrent_verify_setup",
     "torrent_install_start",
     "torrent_install_status",
+    "torrent_verify_installed",
     "torrent_settings",
     "set_torrent_settings",
     // storage (Step 4)

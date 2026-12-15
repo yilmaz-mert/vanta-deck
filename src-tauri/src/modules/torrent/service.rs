@@ -31,9 +31,9 @@ use tokio::sync::broadcast::error::RecvError;
 use super::automation::AutoHold;
 use super::completion::{Phase, Watch};
 use super::inspect::{Inspections, Ready};
-use super::installer::{self, InstallMode, VerifyReport};
+use super::installer::{self, Helper, VerifyProgress, VerifyReport};
 use super::model::{
-    CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, InspectSource, InspectState, InspectUpdate,
+    CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, ComponentAudit, InspectSource, InspectState, InspectUpdate,
     InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, Preview, PreviewFile, SetupInfo, TorrentRow,
     TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
 };
@@ -59,11 +59,8 @@ pub const COMPLETED_EVENT: &str = "vanta://torrent-completed";
 pub const VERIFY_EVENT: &str = "vanta://install-verify";
 /// A running repack installer (`InstallProgress`), about every 2 s.
 pub const INSTALL_EVENT: &str = "vanta://install-progress";
-/// How often a running installer and its folder are looked at.
+/// How often a running installer's folder and helpers are looked at.
 const INSTALL_TICK: Duration = Duration::from_secs(2);
-/// Without a pid (elevated start that did not report one) the installer
-/// gets this long to show up in the process list.
-const INSTALL_APPEAR_SECS: u64 = 20;
 
 /// `$APPDATA/torrent-session/`: the session's own state (list, resume data, DHT).
 pub const SESSION_DIR: &str = "torrent-session";
@@ -677,23 +674,39 @@ impl Torrents {
             return Err(AppError::Conflict("Kurulum sürerken doğrulanamaz".into()));
         }
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
-        let app = self.inner.app.clone();
+        let progress = verify_emitter(self.inner.app.clone(), id);
         blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
             let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
-            let mut last: Option<std::time::Instant> = None;
-            installer::verify(&folder, &setup.manifests, |progress| {
-                let done = progress.files_done == progress.files_total;
-                if done || last.is_none_or(|at| at.elapsed() >= Duration::from_millis(250)) {
-                    last = Some(std::time::Instant::now());
-                    let update = VerifyUpdate { completed_id: id, progress: progress.clone() };
-                    if let Err(err) = app.emit(VERIFY_EVENT, update) {
-                        tracing::debug!(error = %err, "could not emit install-verify");
-                    }
-                }
-            })
+            installer::verify(&folder, &setup.manifests, progress)
         })
         .await
+    }
+
+    /// Verifies the game the last install put on disk against the MD5 list
+    /// the repack left next to it (`_Redist\*.md5`); progress as
+    /// [`VERIFY_EVENT`]. The folder comes from the install run, never from
+    /// the webview. Reads only.
+    pub async fn verify_installed(&self, id: i64) -> AppResult<VerifyReport> {
+        let target = lock(&self.inner.install)
+            .as_ref()
+            .filter(|p| p.completed_id == id && !matches!(p.phase, InstallPhase::Running | InstallPhase::Cancelled))
+            .map(|p| PathBuf::from(&p.target))
+            .ok_or_else(|| AppError::NotFound("Kurulu oyun".into()))?;
+        if !lock(&self.inner.verifying).insert(id) {
+            return Err(AppError::Conflict("Bu indirme zaten doğrulanıyor".into()));
+        }
+        let progress = verify_emitter(self.inner.app.clone(), id);
+        let result = blocking(move || {
+            let manifests = installer::installed_manifests(&target);
+            if manifests.is_empty() {
+                return Err(AppError::NotFound("Kurulu oyunun MD5 listesi".into()));
+            }
+            installer::verify(&target, &manifests, progress)
+        })
+        .await;
+        lock(&self.inner.verifying).remove(&id);
+        result
     }
 
     pub fn install_status(&self) -> Option<InstallProgress> {
@@ -704,18 +717,18 @@ impl Torrents {
     /// user's confirmed dialog. The download leaves the engine first if it
     /// is still there (its files must not be locked). Elevation goes through
     /// the Windows UAC prompt (`core::elevate`) when the installer asks.
-    pub async fn install_start(&self, id: i64, target: String, mode: InstallMode) -> AppResult<InstallProgress> {
+    pub async fn install_start(&self, id: i64, target: String) -> AppResult<InstallProgress> {
         if self.inner.installing.swap(true, Ordering::SeqCst) {
             return Err(AppError::Conflict("Başka bir kurulum sürüyor".into()));
         }
-        let started = self.start_installer(id, target, mode).await;
+        let started = self.start_installer(id, target).await;
         if started.is_err() {
             self.inner.installing.store(false, Ordering::SeqCst);
         }
         started
     }
 
-    async fn start_installer(&self, id: i64, target: String, mode: InstallMode) -> AppResult<InstallProgress> {
+    async fn start_installer(&self, id: i64, target: String) -> AppResult<InstallProgress> {
         if lock(&self.inner.verifying).contains(&id) {
             return Err(AppError::Conflict("Doğrulama bitmeden kurulum başlatılamaz".into()));
         }
@@ -723,7 +736,8 @@ impl Torrents {
         self.release_engine_lock(&record.info_hash).await;
         let forbidden = self.inner.forbidden.clone();
         let folder = PathBuf::from(&record.output_folder);
-        let (setup, target, pid, elevated) = blocking(move || {
+        let started_at = unix_now();
+        let (target, running) = blocking(move || {
             let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
             let target = installer::check_target(&target, &forbidden)?;
             if installer::overlaps(&target, &folder) {
@@ -732,13 +746,13 @@ impl Torrents {
                 ));
             }
             std::fs::create_dir_all(&target)?;
-            let args = installer::inno_args(&target, mode)?;
+            let args = installer::inno_args(&target)?;
             let dir = setup.setup.parent().map(Path::to_path_buf).unwrap_or_else(|| folder.clone());
-            let (pid, elevated) = start_setup(&setup.setup, &dir, &args)?;
-            Ok((setup.setup, target, pid, elevated))
+            Ok((target, start_setup(&setup.setup, &dir, &args)?))
         })
         .await?;
-        tracing::info!(completed_id = id, ?pid, elevated, ?mode, "repack installer started by the user");
+        let (pid, elevated) = (running.pid(), running.elevated());
+        tracing::info!(completed_id = id, ?pid, elevated, "repack installer started by the user");
         let progress = InstallProgress {
             completed_id: id,
             name: record.name,
@@ -747,11 +761,16 @@ impl Torrents {
             written_bytes: 0,
             pid,
             elevated,
-            started_at: unix_now(),
+            started_at,
+            exit_code: None,
+            redist_running: false,
+            file_check_open: false,
+            components: None,
+            has_installed_manifest: false,
         };
         *lock(&self.inner.install) = Some(progress.clone());
         self.emit_install(&progress);
-        self.spawn_install_monitor(setup, target, pid);
+        self.spawn_install_monitor(running, target, started_at);
         Ok(progress)
     }
 
@@ -776,48 +795,74 @@ impl Torrents {
         }
     }
 
-    /// Follows the installer process and the growing install folder until
-    /// the installer closes.
-    fn spawn_install_monitor(&self, setup: PathBuf, target: PathBuf, pid: Option<u32>) {
+    /// Follows the installer until it closes: the growing install folder and
+    /// the helpers it starts every [`INSTALL_TICK`], then how it ended.
+    fn spawn_install_monitor(&self, running: RunningSetup, target: PathBuf, started_at: i64) {
         let torrents = self.clone();
         tauri::async_runtime::spawn(async move {
-            let begun = std::time::Instant::now();
-            let mut watch = InstallerWatch::new(&setup, pid);
-            let mut misses = 0_u32;
-            loop {
-                tokio::time::sleep(INSTALL_TICK).await;
-                let folder = target.clone();
-                let looked = tauri::async_runtime::spawn_blocking(move || {
-                    let alive = watch.alive();
-                    (watch, alive, installer::dir_size(&folder))
-                })
-                .await;
-                let Ok((returned, alive, written)) = looked else {
-                    tracing::warn!("installer watch task failed");
-                    break;
-                };
-                watch = returned;
-                torrents.update_install(|p| p.written_bytes = written);
-                if alive {
-                    misses = 0;
-                } else if pid.is_none() && begun.elapsed().as_secs() < INSTALL_APPEAR_SECS {
-                    continue;
-                } else {
-                    misses += 1;
-                    if misses >= 2 {
-                        break;
+            let closed = tokio::task::spawn_blocking(move || running.wait());
+            tokio::pin!(closed);
+            let mut scanner = HelperScan::new();
+            let exit = loop {
+                tokio::select! {
+                    exit = &mut closed => break exit.unwrap_or_else(|err| {
+                        tracing::warn!(error = %err, "installer wait task failed");
+                        None
+                    }),
+                    () = tokio::time::sleep(INSTALL_TICK) => {
+                        let folder = target.clone();
+                        let looked = tokio::task::spawn_blocking(move || {
+                            let seen = scanner.scan();
+                            (scanner, seen, installer::dir_size(&folder))
+                        })
+                        .await;
+                        match looked {
+                            Ok((back, (redist, check), written)) => {
+                                scanner = back;
+                                torrents.update_install(|p| {
+                                    p.written_bytes = written;
+                                    p.redist_running = redist;
+                                    p.file_check_open = check;
+                                });
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "installer watch task failed");
+                                scanner = HelperScan::new();
+                            }
+                        }
                     }
                 }
-            }
+            };
             let folder = target.clone();
-            let written = tauri::async_runtime::spawn_blocking(move || installer::dir_size(&folder)).await.unwrap_or(0);
+            let ended = tokio::task::spawn_blocking(move || {
+                let written = installer::dir_size(&folder);
+                let phase = installer::classify(exit, installer::fresh_uninstaller(&folder, started_at), written);
+                let components = matches!(phase, InstallPhase::Completed | InstallPhase::Uncertain)
+                    .then(|| installer::inno_record(&folder))
+                    .flatten()
+                    .map(|record| ComponentAudit {
+                        redist_selected: installer::redist_components(&record.selected),
+                        selected: record.selected,
+                        deselected: record.deselected,
+                    });
+                let has_manifest = phase != InstallPhase::Cancelled && !installer::installed_manifests(&folder).is_empty();
+                (phase, written, components, has_manifest)
+            })
+            .await
+            .unwrap_or((InstallPhase::Uncertain, 0, None, false));
+            let (phase, written, components, has_manifest) = ended;
             torrents.update_install(|p| {
+                p.phase = phase;
                 p.written_bytes = written;
-                p.phase = InstallPhase::Finished;
+                p.exit_code = exit;
                 p.pid = None;
+                p.redist_running = false;
+                p.file_check_open = false;
+                p.components = components;
+                p.has_installed_manifest = has_manifest;
             });
             torrents.inner.installing.store(false, Ordering::SeqCst);
-            tracing::info!(written, "repack installer closed");
+            tracing::info!(?exit, ?phase, written, "repack installer closed");
         });
     }
 
@@ -1206,10 +1251,57 @@ fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
     }
 }
 
+/// Sends a verification's progress as [`VERIFY_EVENT`], at most every
+/// 250 ms (and always the last step).
+fn verify_emitter(app: AppHandle, id: i64) -> impl FnMut(&VerifyProgress) + Send + 'static {
+    let mut last: Option<std::time::Instant> = None;
+    move |progress| {
+        let done = progress.files_done == progress.files_total;
+        if done || last.is_none_or(|at| at.elapsed() >= Duration::from_millis(250)) {
+            last = Some(std::time::Instant::now());
+            let update = VerifyUpdate { completed_id: id, progress: progress.clone() };
+            if let Err(err) = app.emit(VERIFY_EVENT, update) {
+                tracing::debug!(error = %err, "could not emit install-verify");
+            }
+        }
+    }
+}
+
+/// A started installer whose end can be awaited.
+enum RunningSetup {
+    /// Started as the user: our own child.
+    Direct(std::process::Child),
+    /// Started through UAC: a hidden, non-elevated PowerShell waits on it.
+    Elevated(elevate::ElevatedProcess),
+}
+
+impl RunningSetup {
+    fn pid(&self) -> Option<u32> {
+        match self {
+            Self::Direct(child) => Some(child.id()),
+            Self::Elevated(process) => process.pid(),
+        }
+    }
+
+    fn elevated(&self) -> bool {
+        matches!(self, Self::Elevated(_))
+    }
+
+    /// Blocks until the installer closed. Inno's loader waits for its
+    /// `setup.tmp`, so this is the whole run; the code is `None` when it
+    /// could not be read.
+    fn wait(self) -> Option<i32> {
+        match self {
+            Self::Direct(mut child) => child.wait().ok().and_then(|status| status.code()),
+            Self::Elevated(process) => process.wait(),
+        }
+    }
+}
+
 /// Starts `setup` with the Inno arguments `args` (a raw command-line tail we
 /// built, never user text): as the user first, through the UAC prompt when
-/// its manifest demands admin. `(pid, elevated)`.
-fn start_setup(setup: &Path, dir: &Path, args: &str) -> AppResult<(Option<u32>, bool)> {
+/// its manifest demands admin (FitGirl's does).
+fn start_setup(setup: &Path, dir: &Path, args: &str) -> AppResult<RunningSetup> {
     use std::os::windows::process::CommandExt;
     let spawned = std::process::Command::new(setup)
         .raw_arg(args)
@@ -1219,57 +1311,36 @@ fn start_setup(setup: &Path, dir: &Path, args: &str) -> AppResult<(Option<u32>, 
         .stderr(std::process::Stdio::null())
         .spawn();
     match spawned {
-        Ok(child) => Ok((Some(child.id()), false)),
-        Err(err) if elevate::needs_elevation(&err) => Ok((elevate::run_elevated(setup, dir, args)?, true)),
+        Ok(child) => Ok(RunningSetup::Direct(child)),
+        Err(err) if elevate::needs_elevation(&err) => Ok(RunningSetup::Elevated(elevate::spawn_elevated_waiting(setup, dir, args)?)),
         Err(err) => Err(err.into()),
     }
 }
 
-/// Is the installer still running? By pid and start time when the pid is
-/// known; otherwise by its file name (path hidden when elevated, or this
-/// very `setup.exe`).
-struct InstallerWatch {
-    system: Option<sysinfo::System>,
-    pid: Option<u32>,
-    started: Option<u64>,
-    name: String,
-    path: String,
-}
+/// Looks for the helpers a repack installer starts, by executable name only
+/// (elevated processes hide their path): redistributables and QuickSFV.
+/// Read-only; nothing is ever closed.
+struct HelperScan(Option<sysinfo::System>);
 
-impl InstallerWatch {
-    fn new(setup: &Path, pid: Option<u32>) -> Self {
-        Self {
-            system: sysinfo::System::new().ok(),
-            pid,
-            started: None,
-            name: setup.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default(),
-            path: setup.to_string_lossy().to_lowercase(),
-        }
+impl HelperScan {
+    fn new() -> Self {
+        Self(sysinfo::System::new().ok())
     }
 
-    fn alive(&mut self) -> bool {
-        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
-        let Some(system) = self.system.as_mut() else { return false };
-        match self.pid {
-            Some(pid) => {
-                let pid = Pid::from_u32(pid);
-                system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-                let Some(process) = system.process(pid) else { return false };
-                let started = process.start_time();
-                *self.started.get_or_insert(started) == started
-            }
-            None => {
-                system.refresh_processes_specifics(
-                    ProcessesToUpdate::All,
-                    true,
-                    ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-                );
-                system.processes().values().any(|p| {
-                    p.name().to_string_lossy().to_lowercase() == self.name
-                        && p.exe().is_none_or(|exe| exe.to_string_lossy().to_lowercase() == self.path)
-                })
+    /// `(a redistributable is running, the file check is open)`.
+    fn scan(&mut self) -> (bool, bool) {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+        let Some(system) = self.0.as_mut() else { return (false, false) };
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        let mut seen = (false, false);
+        for process in system.processes().values() {
+            match installer::helper_kind(&process.name().to_string_lossy()) {
+                Some(Helper::Redist) => seen.0 = true,
+                Some(Helper::FileCheck) => seen.1 = true,
+                None => {}
             }
         }
+        seen
     }
 }
 

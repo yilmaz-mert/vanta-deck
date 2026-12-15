@@ -150,6 +150,7 @@ pub fn run() {
             torrent_cmd::torrent_verify_setup,
             torrent_cmd::torrent_install_start,
             torrent_cmd::torrent_install_status,
+            torrent_cmd::torrent_verify_installed,
             torrent_cmd::torrent_settings,
             torrent_cmd::set_torrent_settings,
             storage_cmd::storage_drives,

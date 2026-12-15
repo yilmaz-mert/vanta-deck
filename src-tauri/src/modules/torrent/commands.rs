@@ -3,7 +3,7 @@
 
 use tauri::State;
 
-use super::installer::{InstallMode, VerifyReport};
+use super::installer::VerifyReport;
 use super::model::{
     CompletedDownload, InspectSource, InstallProgress, InstallTarget, TorrentRow, TorrentSettings, TorrentSettingsInput,
 };
@@ -104,13 +104,14 @@ pub async fn torrent_verify_setup(torrents: State<'_, Torrents>, id: i64) -> App
 
 /// Runs the repack's `setup.exe` — only from the user's confirmed dialog.
 #[tauri::command]
-pub async fn torrent_install_start(
-    torrents: State<'_, Torrents>,
-    id: i64,
-    target: String,
-    mode: InstallMode,
-) -> AppResult<InstallProgress> {
-    torrents.install_start(id, target, mode).await
+pub async fn torrent_install_start(torrents: State<'_, Torrents>, id: i64, target: String) -> AppResult<InstallProgress> {
+    torrents.install_start(id, target).await
+}
+
+/// Read-only MD5 check of the game the last install put on disk.
+#[tauri::command]
+pub async fn torrent_verify_installed(torrents: State<'_, Torrents>, id: i64) -> AppResult<VerifyReport> {
+    torrents.verify_installed(id).await
 }
 
 #[tauri::command]

@@ -24,7 +24,7 @@ import {
 import { formatSpeed } from "@/lib/format";
 import { pushSample, sampleOf, type SpeedSample, sessionDelta } from "@/lib/speed-history";
 import { formatBytes } from "./library";
-import { notify } from "./notices";
+import { type Notice, notify } from "./notices";
 
 interface TorrentsState {
   /** `null` until the first load. */
@@ -183,10 +183,24 @@ function applyCompleted(update: CompletedUpdate): void {
 
 function applyInstall(progress: InstallProgress): void {
   const before = useTorrents.getState().install;
-  if (before?.phase === "running" && progress.phase === "finished" && before.completedId === progress.completedId) {
-    notify({ tone: "info", title: "Kurulum penceresi kapandı", message: `${progress.name} — kütüphaneye ekleyebilirsin.` });
+  if (before?.phase === "running" && progress.phase !== "running" && before.completedId === progress.completedId) {
+    notify(installEnded(progress));
   }
   useTorrents.setState({ install: progress });
+}
+
+/** The notice for an installer run that just ended, by how it ended. */
+function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
+  switch (progress.phase) {
+    case "completed":
+      return { tone: "success", title: "Kurulum tamamlandı", message: `${progress.name} — kütüphaneye ekleyebilirsin.` };
+    case "cancelled":
+      return { tone: "info", title: "Kurulum iptal edildi", message: `${progress.name} kurulmadı.` };
+    case "failed":
+      return { tone: "error", title: "Kurulum hata verdi", message: `${progress.name} · çıkış kodu ${progress.exitCode ?? "?"}` };
+    default:
+      return { tone: "info", title: "Kurulum penceresi kapandı", message: `${progress.name} — sonuç doğrulanamadı; klasörü kontrol et.` };
+  }
 }
 
 /** "Dosya kilidini bırak": a finished torrent leaves the engine (files kept). */

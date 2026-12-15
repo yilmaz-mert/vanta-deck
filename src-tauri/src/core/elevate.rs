@@ -7,6 +7,10 @@
 //!   a fixed script that reads the exe, working folder and arguments from the
 //!   `VANTA_EXE` / `VANTA_DIR` / `VANTA_ARGS` environment variables — never
 //!   from a command line we build — and reports the new process id.
+//! - [`spawn_elevated_waiting`] (blocking until the prompt is answered) is
+//!   the same start, but PowerShell stays — hidden and **not** elevated — to
+//!   hold the handle Windows gave it and report the program's exit code:
+//!   [`ElevatedProcess::wait`]. Nothing of ours runs elevated.
 //! - A declined prompt is [`AppError::ElevationCancelled`]; nothing runs.
 //! - [`needs_elevation`] recognises CreateProcess refusing an exe whose
 //!   manifest demands admin (Win32 740): the caller's cue to come here.
@@ -14,9 +18,9 @@
 //! Used by the library (games that need admin) and the torrent installer
 //! assistant (repack `setup.exe`), always after an explicit user action.
 
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 use super::error::{AppError, AppResult};
 
@@ -28,10 +32,12 @@ const ERROR_CANCELLED: i32 = 1223;
 /// `CREATE_NO_WINDOW`: PowerShell gets no console of its own.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Asks Windows to start `$env:VANTA_EXE` elevated. Exit code 0 = started
-/// (stdout: its pid, when known); otherwise the Win32 error of the attempt.
+/// The start both scripts share: asks Windows to start `$env:VANTA_EXE`
+/// elevated into `$p`, or exits with the Win32 error of the attempt.
 /// Fixed text: every variable part arrives through the environment.
-const ELEVATE_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+macro_rules! start_elevated {
+    () => {
+        "$ErrorActionPreference = 'Stop'; \
 $s = New-Object System.Diagnostics.ProcessStartInfo; \
 $s.FileName = $env:VANTA_EXE; \
 $s.WorkingDirectory = $env:VANTA_DIR; \
@@ -41,9 +47,24 @@ $s.Verb = 'runas'; \
 try { $p = [System.Diagnostics.Process]::Start($s) } catch { \
 $e = $_.Exception; \
 while ($e -and -not ($e -is [System.ComponentModel.Win32Exception])) { $e = $e.InnerException }; \
-if ($e) { exit $e.NativeErrorCode }; exit 1 }; \
-try { if ($p) { [Console]::Out.Write($p.Id) } } catch { }; \
-exit 0";
+if ($e) { exit $e.NativeErrorCode }; exit 1 }; "
+    };
+}
+
+/// Exit code 0 = started (stdout: its pid, when known).
+const ELEVATE_SCRIPT: &str = concat!(start_elevated!(), "try { if ($p) { [Console]::Out.Write($p.Id) } } catch { }; exit 0");
+
+/// Exit code 0 = started; stdout `started [pid]`, then — once the program
+/// closed — `exited <code>` (missing when Windows gave no handle to wait on).
+const ELEVATE_WAIT_SCRIPT: &str = concat!(
+    start_elevated!(),
+    "$ErrorActionPreference = 'Continue'; \
+if (-not $p) { [Console]::Out.WriteLine('started'); exit 0 }; \
+$id = 0; try { $id = $p.Id } catch { }; \
+[Console]::Out.WriteLine('started ' + $id); [Console]::Out.Flush(); \
+try { $p.WaitForExit(); [Console]::Out.WriteLine('exited ' + $p.ExitCode); [Console]::Out.Flush() } catch { }; \
+exit 0"
+);
 
 /// `true` when CreateProcess refused because the exe's manifest demands admin.
 pub fn needs_elevation(err: &io::Error) -> bool {
@@ -56,14 +77,13 @@ fn powershell() -> PathBuf {
     Path::new(&system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
 
-/// Shows the UAC prompt for `exe` (in `working_dir`, with the raw argument
-/// string `args`) and waits for the answer. `Ok(pid)` once it started; the
-/// pid is `None` when PowerShell could not report it.
-pub fn run_elevated(exe: &Path, working_dir: &Path, args: &str) -> AppResult<Option<u32>> {
+/// PowerShell running `script` for `exe` in `working_dir` with the raw
+/// argument string `args`, all handed over through the environment.
+fn elevation_command(script: &str, exe: &Path, working_dir: &Path, args: &str) -> Command {
     use std::os::windows::process::CommandExt;
     let mut command = Command::new(powershell());
     command
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ELEVATE_SCRIPT])
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
         .env("VANTA_EXE", exe)
         .env("VANTA_DIR", working_dir)
         .env_remove("VANTA_ARGS")
@@ -74,11 +94,96 @@ pub fn run_elevated(exe: &Path, working_dir: &Path, args: &str) -> AppResult<Opt
     if !args.is_empty() {
         command.env("VANTA_ARGS", args);
     }
-    let output = command.output().map_err(|err| {
-        tracing::warn!(error = %err, "could not run PowerShell for the UAC prompt");
-        AppError::Remote("Windows PowerShell çalıştırılamadı; yönetici olarak başlatılamadı".into())
-    })?;
+    command
+}
+
+fn powershell_failed(err: &io::Error) -> AppError {
+    tracing::warn!(error = %err, "could not run PowerShell for the UAC prompt");
+    AppError::Remote("Windows PowerShell çalıştırılamadı; yönetici olarak başlatılamadı".into())
+}
+
+/// Shows the UAC prompt for `exe` (in `working_dir`, with the raw argument
+/// string `args`) and waits for the answer. `Ok(pid)` once it started; the
+/// pid is `None` when PowerShell could not report it.
+pub fn run_elevated(exe: &Path, working_dir: &Path, args: &str) -> AppResult<Option<u32>> {
+    let output = elevation_command(ELEVATE_SCRIPT, exe, working_dir, args).output().map_err(|e| powershell_failed(&e))?;
     elevated_outcome(output.status.code(), &String::from_utf8_lossy(&output.stdout))
+}
+
+/// A program started elevated whose end can be awaited.
+pub struct ElevatedProcess {
+    /// The (non-elevated) PowerShell holding the program's handle.
+    waiter: Child,
+    lines: BufReader<ChildStdout>,
+    pid: Option<u32>,
+}
+
+impl ElevatedProcess {
+    /// The elevated program's process id, when Windows reported one.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    /// Blocks until the program closed. Its exit code, or `None` when it
+    /// could not be read (no handle from Windows, or the waiter died).
+    pub fn wait(mut self) -> Option<i32> {
+        let mut code = None;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match self.lines.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => code = parse_exited(&line).or(code),
+            }
+        }
+        if let Err(err) = self.waiter.wait() {
+            tracing::debug!(error = %err, "could not reap the elevation waiter");
+        }
+        code
+    }
+}
+
+/// Shows the UAC prompt for `exe` like [`run_elevated`], then keeps a hidden,
+/// non-elevated PowerShell waiting on it. Returns once the program started.
+pub fn spawn_elevated_waiting(exe: &Path, working_dir: &Path, args: &str) -> AppResult<ElevatedProcess> {
+    let mut command = elevation_command(ELEVATE_WAIT_SCRIPT, exe, working_dir, args);
+    let mut waiter = command.stdout(Stdio::piped()).spawn().map_err(|e| powershell_failed(&e))?;
+    let Some(stdout) = waiter.stdout.take() else {
+        return Err(AppError::Remote("Yönetici başlatıcısı beklenmedik biçimde kapandı".into()));
+    };
+    let mut lines = BufReader::new(stdout);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match lines.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if let Some(pid) = parse_started(&line) {
+                    return Ok(ElevatedProcess { waiter, lines, pid });
+                }
+            }
+        }
+    }
+    // The script ended without starting anything: its exit code says why.
+    let status = waiter.wait()?;
+    match elevated_outcome(status.code(), "") {
+        Ok(_) => Err(AppError::Remote("Yönetici başlatıcısı beklenmedik biçimde kapandı".into())),
+        Err(err) => Err(err),
+    }
+}
+
+/// `started [pid]` → `Some(pid)` (`None` inside when unknown or 0).
+fn parse_started(line: &str) -> Option<Option<u32>> {
+    let rest = line.trim().strip_prefix("started")?;
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    Some(rest.trim().parse::<u32>().ok().filter(|pid| *pid != 0))
+}
+
+/// `exited <code>` → the code (negative for NTSTATUS-style codes).
+fn parse_exited(line: &str) -> Option<i32> {
+    line.trim().strip_prefix("exited ")?.trim().parse::<i32>().ok()
 }
 
 /// Reads the elevation script's answer: exit code and stdout.
@@ -109,12 +214,32 @@ mod tests {
     }
 
     #[test]
-    fn the_elevation_script_takes_nothing_from_a_command_line() {
+    fn the_elevation_scripts_take_nothing_from_a_command_line() {
         // Paths and arguments only ever arrive through the environment.
-        assert!(ELEVATE_SCRIPT.contains("$env:VANTA_EXE") && ELEVATE_SCRIPT.contains("$env:VANTA_DIR"));
-        assert!(ELEVATE_SCRIPT.contains("$env:VANTA_ARGS"));
-        assert!(!ELEVATE_SCRIPT.contains("$args"));
+        for script in [ELEVATE_SCRIPT, ELEVATE_WAIT_SCRIPT] {
+            assert!(script.contains("$env:VANTA_EXE") && script.contains("$env:VANTA_DIR"));
+            assert!(script.contains("$env:VANTA_ARGS"));
+            assert!(script.contains("$s.Verb = 'runas'"));
+            assert!(!script.contains("$args"));
+        }
+        assert!(ELEVATE_WAIT_SCRIPT.contains("WaitForExit()") && ELEVATE_WAIT_SCRIPT.contains("'exited '"));
+        assert!(!ELEVATE_SCRIPT.contains("WaitForExit"), "a game start does not keep PowerShell around");
         assert!(powershell().ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
+    }
+
+    #[test]
+    fn the_waiter_reports_start_and_exit_lines() {
+        assert_eq!(parse_started("started 4242\r\n"), Some(Some(4242)));
+        assert_eq!(parse_started("started 0"), Some(None), "no pid");
+        assert_eq!(parse_started("started\n"), Some(None), "no handle");
+        assert_eq!(parse_started("startedx 1"), None);
+        assert_eq!(parse_started("exited 0"), None);
+        assert_eq!(parse_exited("exited 0\r\n"), Some(0));
+        assert_eq!(parse_exited("exited 5"), Some(5));
+        assert_eq!(parse_exited("exited -1073741510"), Some(-1_073_741_510), "NTSTATUS as a signed code");
+        assert_eq!(parse_exited("exited "), None);
+        assert_eq!(parse_exited("exited x"), None);
+        assert_eq!(parse_exited("started 5"), None);
     }
 
     #[test]

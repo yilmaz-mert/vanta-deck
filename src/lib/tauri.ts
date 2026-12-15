@@ -533,10 +533,20 @@ export interface InstallTarget {
   exists: boolean;
 }
 
-/** `installer::InstallMode` — Inno Setup arguments Rust builds. */
-export type InstallMode = "standard" | "silent";
+/**
+ * `model::InstallPhase` — `completed`: exit 0 and a fresh uninstall log;
+ * `cancelled`: Inno exit 2/5 or rolled back; `failed`: another exit code;
+ * `uncertain`: files written but nothing proves the run finished.
+ */
+export type InstallPhase = "running" | "completed" | "cancelled" | "failed" | "uncertain";
 
-export type InstallPhase = "running" | "finished";
+/** `model::ComponentAudit` — components from the installer's uninstall record. */
+export interface ComponentAudit {
+  selected: string[];
+  deselected: string[];
+  /** Selected components that install a redistributable (DirectX, Visual C++, …). */
+  redistSelected: string[];
+}
 
 /** `model::InstallProgress` — payload of `vanta://install-progress`. */
 export interface InstallProgress {
@@ -550,6 +560,16 @@ export interface InstallProgress {
   /** Started through the Windows UAC prompt. */
   elevated: boolean;
   startedAt: number;
+  /** The installer's exit code once it closed, when it could be read. */
+  exitCode: number | null;
+  /** A redistributable installer is running right now. */
+  redistRunning: boolean;
+  /** The repack's after-install file check (QuickSFV) is open right now. */
+  fileCheckOpen: boolean;
+  /** After it closed, when the installer left an uninstall record. */
+  components: ComponentAudit | null;
+  /** The installed game has an MD5 list to verify it against. */
+  hasInstalledManifest: boolean;
 }
 
 /** `installer::VerifyProgress`. */
@@ -949,7 +969,8 @@ interface Commands {
   torrent_completed_open_folder: { args: { id: number }; result: null };
   torrent_install_target: { args: { path: string }; result: InstallTarget };
   torrent_verify_setup: { args: { id: number }; result: VerifyReport };
-  torrent_install_start: { args: { id: number; target: string; mode: InstallMode }; result: InstallProgress };
+  torrent_install_start: { args: { id: number; target: string }; result: InstallProgress };
+  torrent_verify_installed: { args: { id: number }; result: VerifyReport };
   torrent_install_status: { args: NoArgs; result: InstallProgress | null };
   torrent_settings: { args: NoArgs; result: TorrentSettings };
   set_torrent_settings: { args: { settings: TorrentSettingsInput }; result: TorrentSettings };
@@ -1161,7 +1182,9 @@ export const ipc = {
     /** Read-only MD5 check; progress through `events.onInstallVerify`. */
     verifySetup: (id: number) => call("torrent_verify_setup", { id }),
     /** Runs the repack's setup.exe — only from the user's confirmed install dialog. */
-    installStart: (id: number, target: string, mode: InstallMode) => call("torrent_install_start", { id, target, mode }),
+    installStart: (id: number, target: string) => call("torrent_install_start", { id, target }),
+    /** Read-only MD5 check of the installed game; progress through `events.onInstallVerify`. */
+    verifyInstalled: (id: number) => call("torrent_verify_installed", { id }),
     installStatus: () => call("torrent_install_status", {}),
     settings: () => call("torrent_settings", {}),
     setSettings: (settings: TorrentSettingsInput) => call("set_torrent_settings", { settings }),

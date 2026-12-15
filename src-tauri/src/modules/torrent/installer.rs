@@ -9,7 +9,15 @@
 //!   check of the files a manifest lists, streamed (1 MiB buffer). An entry
 //!   that would leave the download's folder (`..` past it, absolute paths,
 //!   drive letters, alternate data streams) is refused, never read.
-//! - [`inno_args`]: the only two argument lines `setup.exe` is ever given.
+//! - [`inno_args`]: the only argument line `setup.exe` is ever given (its
+//!   own wizard, folder set, no shortcuts, no restart).
+//! - [`classify`]: how a run ended, from the exit code and what it left in
+//!   the folder ([`fresh_uninstaller`]); [`helper_kind`] names the redist
+//!   installers and the file checker a repack may start meanwhile.
+//! - [`inno_record`] + [`redist_components`]: the components the installer
+//!   wrote to its uninstall record (read-only registry).
+//! - [`installed_manifests`]: the MD5 lists an installed repack keeps
+//!   (`_Redist\*.md5`, `MD5\*.md5`), for [`verify`] against the game folder.
 //! - [`check_target`]: where a game may be installed (absolute, no `..`, not
 //!   a drive root, not a system folder).
 //! - [`suggested_name`]: a game folder name from a repack title.
@@ -21,11 +29,12 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use md5::{Digest, Md5};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use super::model::CompletedFile;
+use super::model::{CompletedFile, InstallPhase};
 use super::paths::{self, Forbidden};
 use crate::core::error::{AppError, AppResult};
 use crate::core::links::is_link;
@@ -41,6 +50,14 @@ const READ_BUFFER: usize = 1024 * 1024;
 const PROGRESS_EVERY: u64 = 32 * 1024 * 1024;
 /// Names in a verify report are capped so a broken repack cannot flood IPC.
 const MAX_LISTED: usize = 50;
+/// Folders of an installed repack holding its MD5 lists (ignoring case).
+const INSTALLED_MD5_DIRS: [&str; 2] = ["_redist", "md5"];
+/// Inno Setup exit codes: cancelled before / during the installation.
+const INNO_CANCELLED_BEFORE: i32 = 2;
+const INNO_CANCELLED_DURING: i32 = 5;
+/// File times may be rounded (FAT: 2 s); an uninstall log this much older
+/// than the start still counts as written by this run.
+const FRESH_SLACK_SECS: i64 = 2;
 
 /// Where a repack's installer is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,14 +88,21 @@ fn setup_in(dir: &Path) -> Option<PathBuf> {
     entries(dir).into_iter().find(|(_, name, kind)| kind.is_file() && name.eq_ignore_ascii_case(SETUP_NAME)).map(|e| e.0)
 }
 
-fn manifests_in(dir: &Path) -> Vec<PathBuf> {
+/// `*.md5` files in the folders of `dir` named one of `folders` (any case).
+fn manifests_in(dir: &Path, folders: &[&str]) -> Vec<PathBuf> {
     entries(dir)
         .into_iter()
-        .filter(|(_, name, kind)| kind.is_dir() && name.eq_ignore_ascii_case(MD5_DIR))
+        .filter(|(_, name, kind)| kind.is_dir() && folders.iter().any(|f| name.eq_ignore_ascii_case(f)))
         .flat_map(|(md5_dir, _, _)| entries(&md5_dir))
         .filter(|(path, _, kind)| kind.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md5")))
         .map(|e| e.0)
         .collect()
+}
+
+/// The MD5 lists an installed repack keeps next to the game
+/// (FitGirl: `_Redist\fitgirl.md5`, paths relative to that folder).
+pub fn installed_manifests(target: &Path) -> Vec<PathBuf> {
+    manifests_in(target, &INSTALLED_MD5_DIRS)
 }
 
 /// `setup.exe` in `root` itself, else in one of its folders (alphabetical).
@@ -90,7 +114,7 @@ pub fn find_setup(root: &Path) -> Option<SetupLocation> {
     let below = entries(root).into_iter().filter(|(_, _, kind)| kind.is_dir()).map(|e| e.0);
     std::iter::once(root.to_path_buf()).chain(below).find_map(|dir| {
         let setup = setup_in(&dir)?;
-        Some(SetupLocation { setup, manifests: manifests_in(&dir) })
+        Some(SetupLocation { setup, manifests: manifests_in(&dir, &[MD5_DIR]) })
     })
 }
 
@@ -277,26 +301,135 @@ pub fn verify(root: &Path, manifests: &[PathBuf], mut on_progress: impl FnMut(&V
     Ok(report)
 }
 
-/// How `setup.exe` runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum InstallMode {
-    /// Recommended: the installer's own window, folder already chosen.
-    Standard,
-    /// Experimental: no wizard; the installer may still show its own dialogs.
-    Silent,
-}
-
-/// The Inno Setup arguments for installing into `target`.
-pub fn inno_args(target: &Path, mode: InstallMode) -> AppResult<String> {
+/// The Inno Setup arguments for installing into `target`: the installer's
+/// own wizard (its component page is where redistributables are unticked),
+/// no Start menu folder, no optional tasks (desktop / Quick Launch
+/// shortcuts), no restart.
+pub fn inno_args(target: &Path) -> AppResult<String> {
     let dir = target
         .to_str()
         .filter(|t| !t.contains('"') && !t.ends_with('\\') && !t.chars().any(char::is_control))
         .ok_or_else(|| AppError::InvalidInput("Kurulum klasörünün yolu desteklenmiyor".into()))?;
-    Ok(match mode {
-        InstallMode::Standard => format!(r#"/DIR="{dir}" /NOICONS"#),
-        InstallMode::Silent => format!(r#"/SILENT /DIR="{dir}" /NOICONS /NORESTART"#),
+    Ok(format!(r#"/DIR="{dir}" /NOICONS /TASKS="" /NORESTART"#))
+}
+
+/// How an installer run ended. `exit` is its exit code when it could be
+/// read; `fresh_uninstaller` says the run left an uninstall log in the
+/// folder; `written` is the folder's size afterwards. A repack that cancels
+/// from its own code may exit with 0, but it rolls back through its
+/// uninstaller, which takes the log with it.
+pub fn classify(exit: Option<i32>, fresh_uninstaller: bool, written: u64) -> InstallPhase {
+    match exit {
+        Some(INNO_CANCELLED_BEFORE | INNO_CANCELLED_DURING) => InstallPhase::Cancelled,
+        Some(code) if code != 0 => InstallPhase::Failed,
+        _ if fresh_uninstaller => InstallPhase::Completed,
+        _ if written == 0 => InstallPhase::Cancelled,
+        _ => InstallPhase::Uncertain,
+    }
+}
+
+/// A file modified at `modified` counts as written by a run begun at
+/// `started_at` (Unix seconds), within the rounding slack.
+fn written_since(modified: i64, started_at: i64) -> bool {
+    modified >= started_at.saturating_sub(FRESH_SLACK_SECS)
+}
+
+/// Whether `target` holds an Inno uninstall log (`unins*.dat`, not a link)
+/// written since `started_at`. Blocking.
+pub fn fresh_uninstaller(target: &Path, started_at: i64) -> bool {
+    entries(target).into_iter().any(|(path, name, kind)| {
+        let name = name.to_ascii_lowercase();
+        kind.is_file()
+            && name.starts_with("unins")
+            && name.ends_with(".dat")
+            && fs::symlink_metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .and_then(|since| i64::try_from(since.as_secs()).ok())
+                .is_some_and(|modified| written_since(modified, started_at))
     })
+}
+
+/// A program a repack installer starts while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    /// A DirectX / Visual C++ / .NET / XNA / OpenAL redistributable.
+    Redist,
+    /// QuickSFV, the after-install file check.
+    FileCheck,
+}
+
+/// Executable name prefixes of redistributable installers.
+const REDIST_PROCESSES: &[&str] = &["vc_redist", "vcredist", "dxsetup", "dxwebsetup", "oalinst", "xnafx", "dotnetfx", "ndp4"];
+
+/// What a process is, by its executable name (`vc_redist.x64.exe`, …).
+pub fn helper_kind(process_name: &str) -> Option<Helper> {
+    let name = process_name.to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe")?;
+    if stem == "quicksfv" {
+        return Some(Helper::FileCheck);
+    }
+    REDIST_PROCESSES.iter().any(|prefix| stem.starts_with(prefix)).then_some(Helper::Redist)
+}
+
+/// Components an Inno installer recorded in its uninstall entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InnoRecord {
+    pub selected: Vec<String>,
+    pub deselected: Vec<String>,
+}
+
+/// Inno's comma-separated list value, empty parts dropped.
+fn split_list(value: &str) -> Vec<String> {
+    value.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect()
+}
+
+/// The same folder, written either way (case, trailing `\`).
+fn same_folder(a: &str, b: &str) -> bool {
+    let clean = |p: &str| p.trim().trim_end_matches(['\\', '/']).to_lowercase();
+    clean(a) == clean(b)
+}
+
+/// The uninstall entry (`…\Uninstall\*_is1`) an Inno installer wrote for
+/// `target`, 64- and 32-bit views and the per-user one. Read-only. Blocking.
+pub fn inno_record(target: &Path) -> Option<InnoRecord> {
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    const UNINSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+    let target = target.to_string_lossy();
+    let roots = [(HKEY_LOCAL_MACHINE, UNINSTALL_32), (HKEY_LOCAL_MACHINE, UNINSTALL), (HKEY_CURRENT_USER, UNINSTALL)];
+    roots.into_iter().find_map(|(root, path)| {
+        let list = RegKey::predef(root).open_subkey_with_flags(path, KEY_READ).ok()?;
+        list.enum_keys().filter_map(Result::ok).filter(|name| name.to_ascii_lowercase().ends_with("_is1")).find_map(|name| {
+            let key = list.open_subkey_with_flags(&name, KEY_READ).ok()?;
+            let app_path: String = key.get_value("Inno Setup: App Path").ok()?;
+            if !same_folder(&app_path, &target) {
+                return None;
+            }
+            let read = |value: &str| key.get_value::<String, _>(value).map(|v| split_list(&v)).unwrap_or_default();
+            Some(InnoRecord {
+                selected: read("Inno Setup: Selected Components"),
+                deselected: read("Inno Setup: Deselected Components"),
+            })
+        })
+    })
+}
+
+/// Component name parts that mean a redistributable.
+const REDIST_COMPONENTS: &[&str] = &["directx", "dx", "vc", "msvc", "physx", "xna", "dotnet", "net", "openal"];
+
+/// The components among `names` that install a redistributable
+/// (`directx`, `redist\vcredist`, `vc2015`, …), as written.
+pub fn redist_components(names: &[String]) -> Vec<String> {
+    let is_redist = |part: &str| {
+        let part = part.to_ascii_lowercase();
+        part.contains("redist")
+            || REDIST_COMPONENTS.contains(&part.as_str())
+            || ["directx", "physx", "dotnet", "vc20", "vc_", "msvc"].iter().any(|p| part.starts_with(p))
+    };
+    names.iter().filter(|name| name.split(['\\', '/']).any(is_redist)).cloned().collect()
 }
 
 /// Where a game may be installed: an absolute folder (it may not exist
@@ -543,10 +676,93 @@ mod tests {
     #[test]
     fn inno_gets_only_the_folder_and_fixed_switches() -> AppResult<()> {
         let target = Path::new(r"D:\Games\Elden Ring");
-        assert_eq!(inno_args(target, InstallMode::Standard)?, r#"/DIR="D:\Games\Elden Ring" /NOICONS"#);
-        assert_eq!(inno_args(target, InstallMode::Silent)?, r#"/SILENT /DIR="D:\Games\Elden Ring" /NOICONS /NORESTART"#);
-        assert!(inno_args(Path::new("D:\\Games\\a\" /LOG=x"), InstallMode::Standard).is_err(), "no quote can break out");
-        assert!(inno_args(Path::new("D:\\Games\\"), InstallMode::Standard).is_err(), "a trailing \\ would escape the quote");
+        assert_eq!(inno_args(target)?, r#"/DIR="D:\Games\Elden Ring" /NOICONS /TASKS="" /NORESTART"#);
+        assert!(inno_args(Path::new("D:\\Games\\a\" /LOG=x")).is_err(), "no quote can break out");
+        assert!(inno_args(Path::new("D:\\Games\\")).is_err(), "a trailing \\ would escape the quote");
+        assert!(inno_args(Path::new("D:\\Games\\a\nb")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_is_classified_by_exit_code_and_what_it_left() {
+        use InstallPhase::{Cancelled, Completed, Failed, Uncertain};
+        // Inno's own codes win.
+        assert_eq!(classify(Some(2), false, 0), Cancelled, "cancelled on a wizard page");
+        assert_eq!(classify(Some(5), true, 9_000), Cancelled, "cancelled while installing");
+        for code in [1, 3, 4, 7, 8, -1_073_741_510] {
+            assert_eq!(classify(Some(code), true, 9_000), Failed, "{code}");
+        }
+        // Exit 0 (or unknown) is checked against the folder.
+        assert_eq!(classify(Some(0), true, 9_000), Completed);
+        assert_eq!(classify(None, true, 9_000), Completed);
+        assert_eq!(classify(Some(0), false, 0), Cancelled, "rolled back by the repack's own code");
+        assert_eq!(classify(None, false, 0), Cancelled);
+        assert_eq!(classify(Some(0), false, 9_000), Uncertain, "files but no uninstall log");
+        assert_eq!(classify(None, false, 1), Uncertain);
+    }
+
+    #[test]
+    fn an_uninstall_log_counts_from_the_start_with_two_seconds_of_slack() -> AppResult<()> {
+        assert!(written_since(1_000, 1_000));
+        assert!(written_since(998, 1_000), "rounded down by the file system");
+        assert!(!written_since(997, 1_000));
+        assert!(written_since(5, i64::MIN), "no overflow");
+
+        let root = scratch("fresh-uninstaller")?;
+        let now = i64::try_from(std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_err(std::io::Error::other)?.as_secs())
+            .map_err(std::io::Error::other)?;
+        assert!(!fresh_uninstaller(&root, now), "empty folder");
+        write(&root.join("unins000.exe"), b"x")?;
+        assert!(!fresh_uninstaller(&root, now), "the exe alone is not the log");
+        write(&root.join("UNINS000.DAT"), b"x")?;
+        assert!(fresh_uninstaller(&root, now));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+        fs::File::options().write(true).open(root.join("UNINS000.DAT"))?.set_modified(old)?;
+        assert!(!fresh_uninstaller(&root, now), "left over from an earlier install");
+        assert!(fresh_uninstaller(&root, now - 3_601));
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn redist_installers_and_the_file_checker_are_recognised() {
+        for name in ["vc_redist.x64.exe", "VCREDIST_x86_2013_x86.exe", "DXSETUP.exe", "dxwebsetup.exe", "oalinst.exe", "xnafx40_redist.exe", "ndp48-x86-x64-allos-enu.exe"] {
+            assert_eq!(helper_kind(name), Some(Helper::Redist), "{name}");
+        }
+        assert_eq!(helper_kind("QuickSFV.EXE"), Some(Helper::FileCheck));
+        for name in ["setup.exe", "setup.tmp", "Phonopolis.exe", "vc_redist", "quicksfv.ini", "explorer.exe"] {
+            assert_eq!(helper_kind(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn redistributable_components_are_told_apart_from_content() {
+        let names: Vec<String> =
+            ["text", "directx", "redist\\vcredist", "vc2015", "physx", "voice_en", "dlc\\soundtrack", "net", "network_patch"]
+                .iter()
+                .map(|n| (*n).to_owned())
+                .collect();
+        assert_eq!(redist_components(&names), ["directx", "redist\\vcredist", "vc2015", "physx", "net"]);
+        assert_eq!(split_list(" text, directx ,,"), ["text", "directx"]);
+        assert!(split_list("").is_empty());
+        assert!(same_folder(r"D:\Games\Phonopolis\", r"d:\games\phonopolis"));
+        assert!(!same_folder(r"D:\Games\Phonopolis 2", r"D:\Games\Phonopolis"));
+    }
+
+    #[test]
+    fn an_installed_repack_is_verified_from_its_redist_folder() -> AppResult<()> {
+        let game = scratch("installed")?;
+        write(&game.join("Game_Data").join("level0"), b"level")?;
+        write(&game.join("Game.exe"), b"game")?;
+        let list = format!("{} *..\\Game_Data\\level0\n{} *..\\Game.exe\n", md5_hex(b"level"), md5_hex(b"game"));
+        write(&game.join("_Redist").join("fitgirl.md5"), list.as_bytes())?;
+        write(&game.join("_Redist").join("QuickSFV.EXE"), b"x")?;
+        let manifests = installed_manifests(&game);
+        assert_eq!(manifests, [game.join("_Redist").join("fitgirl.md5")]);
+        let report = verify(&game, &manifests, |_| {})?;
+        assert_eq!((report.ok, report.corrupt, report.missing, report.rejected), (2, 0, 0, 0));
+        assert!(installed_manifests(&game.join("Game_Data")).is_empty());
+        fs::remove_dir_all(game)?;
         Ok(())
     }
 

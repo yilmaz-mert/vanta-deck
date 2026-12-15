@@ -105,7 +105,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
         {item.present && item.setup ? (
           <Button size="sm" variant={running || install ? "secondary" : "primary"} className={cn("ml-auto shrink-0")} onClick={onInstall}>
             <PackageOpen />
-            {running ? "Kurulumu izle" : install?.phase === "finished" ? "Kurulum sonucu" : "Kurulumu Başlat"}
+            {running ? "Kurulumu izle" : install ? "Kurulum sonucu" : "Kurulumu Başlat"}
           </Button>
         ) : null}
       </div>

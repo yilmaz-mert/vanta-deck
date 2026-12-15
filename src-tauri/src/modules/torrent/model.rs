@@ -160,8 +160,24 @@ pub struct InstallTarget {
 pub enum InstallPhase {
     /// `setup.exe` is running.
     Running,
-    /// `setup.exe` closed (finished, or the user cancelled it).
-    Finished,
+    /// Closed after installing: exit 0 and a fresh uninstall log.
+    Completed,
+    /// Cancelled in the wizard (exit 2 / 5), or rolled back (nothing left).
+    Cancelled,
+    /// Closed with an Inno error code.
+    Failed,
+    /// Closed, files were written, but nothing proves it finished.
+    Uncertain,
+}
+
+/// The components the installer recorded (`installer::inno_record`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentAudit {
+    pub selected: Vec<String>,
+    pub deselected: Vec<String>,
+    /// Selected components that install a redistributable.
+    pub redist_selected: Vec<String>,
 }
 
 /// Payload of `vanta://install-progress` (about every 2 s while running).
@@ -178,6 +194,16 @@ pub struct InstallProgress {
     pub pid: Option<u32>,
     pub elevated: bool,
     pub started_at: i64,
+    /// The installer's exit code, once it closed and it could be read.
+    pub exit_code: Option<i32>,
+    /// A redistributable installer (DirectX, Visual C++, …) is running now.
+    pub redist_running: bool,
+    /// The repack's after-install file check (QuickSFV) is open now.
+    pub file_check_open: bool,
+    /// From the installer's uninstall record, after it closed.
+    pub components: Option<ComponentAudit>,
+    /// The installed game keeps an MD5 list Vanta can verify it against.
+    pub has_installed_manifest: bool,
 }
 
 /// Payload of `vanta://install-verify`.
