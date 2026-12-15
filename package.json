@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "test": "node --test scripts/format.test.mjs scripts/install-options.test.mjs",
+    "test": "node --test scripts/format.test.mjs scripts/install-options.test.mjs scripts/catalog-view.test.mjs",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
     "sidecar:fetch": "node scripts/fetch-sidecars.mjs"

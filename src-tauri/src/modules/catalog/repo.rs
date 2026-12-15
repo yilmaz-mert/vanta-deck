@@ -1,0 +1,569 @@
+//! SQL of the catalog module (tables of migration 17). Every function takes
+//! the connection; `service` runs them on the blocking pool.
+//!
+//! Reads `games` (title, install folder, added time) read-only for the
+//! library match — the same documented exception as `feeds`/`cloud_save`.
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+
+use super::matching::LibraryGame;
+use super::model::{CatalogItem, CatalogQuery, CatalogSort, CatalogSource, LibraryMatch};
+use super::parse::ParsedEntry;
+use super::title_clean;
+use crate::core::error::{AppError, AppResult};
+use crate::core::title::normalize_title;
+
+/// A `not_found` cover is looked up again after this long.
+pub const COVER_RETRY_SECS: i64 = 7 * 24 * 3600;
+/// Search words used at most.
+const MAX_QUERY_WORDS: usize = 10;
+const MAX_WORD_CHARS: usize = 40;
+
+/// A parsed entry with what the table stores next to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prepared {
+    pub entry: ParsedEntry,
+    pub item_key: String,
+    pub clean_title: String,
+    pub cover_key: String,
+    pub version_hint: Option<String>,
+}
+
+/// Cleans every title and gives each entry its stable key.
+pub fn prepare(entries: Vec<ParsedEntry>) -> Vec<Prepared> {
+    entries
+        .into_iter()
+        .map(|entry| {
+            let cleaned = title_clean::clean(&entry.title);
+            let mut cover_key = normalize_title(&cleaned.title);
+            if cover_key.is_empty() {
+                cover_key = normalize_title(&entry.title);
+            }
+            Prepared {
+                item_key: item_key(&entry.title, entry.upload_date.as_deref()),
+                clean_title: cleaned.title,
+                cover_key,
+                version_hint: cleaned.version,
+                entry,
+            }
+        })
+        .collect()
+}
+
+/// Same title and upload date in one source = the same entry across refreshes.
+fn item_key(title: &str, upload_date: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(title.as_bytes());
+    hash.update([0x1f]);
+    hash.update(upload_date.unwrap_or_default().as_bytes());
+    hash.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a refresh needs of a source.
+#[derive(Debug, Clone)]
+pub struct SourceRow {
+    pub id: i64,
+    pub url: String,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+const SOURCE_COLUMNS: &str = "id, url, name, enabled, item_count, last_error, last_fetched_at, created_at";
+
+fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
+    Ok(CatalogSource {
+        id: r.get(0)?,
+        url: r.get(1)?,
+        name: r.get(2)?,
+        enabled: r.get(3)?,
+        item_count: r.get(4)?,
+        last_error: r.get(5)?,
+        last_fetched_at: r.get(6)?,
+        created_at: r.get(7)?,
+    })
+}
+
+pub fn sources(c: &Connection) -> AppResult<Vec<CatalogSource>> {
+    let mut stmt = c.prepare(&format!("SELECT {SOURCE_COLUMNS} FROM catalog_sources ORDER BY created_at, id"))?;
+    let rows = stmt.query_map([], source_of)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn source(c: &Connection, id: i64) -> AppResult<CatalogSource> {
+    c.query_row(&format!("SELECT {SOURCE_COLUMNS} FROM catalog_sources WHERE id = ?1"), [id], source_of)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Katalog kaynağı".into()))
+}
+
+pub fn source_exists(c: &Connection, url: &str) -> AppResult<bool> {
+    Ok(c.query_row("SELECT 1 FROM catalog_sources WHERE url = ?1", [url], |_| Ok(())).optional()?.is_some())
+}
+
+/// Sources to refresh: `only` (even when switched off), or every enabled one.
+pub fn source_rows(c: &Connection, only: Option<i64>) -> AppResult<Vec<SourceRow>> {
+    let mut stmt = c.prepare(
+        "SELECT id, url, etag, last_modified FROM catalog_sources
+         WHERE (?1 IS NULL AND enabled = 1) OR id = ?1 ORDER BY created_at, id",
+    )?;
+    let rows = stmt.query_map([only], |r| Ok(SourceRow { id: r.get(0)?, url: r.get(1)?, etag: r.get(2)?, last_modified: r.get(3)? }))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Adds a source and its first catalog in one transaction.
+pub fn insert_source(
+    c: &mut Connection,
+    url: &str,
+    name: &str,
+    items: &[Prepared],
+    etag: Option<&str>,
+    modified: Option<&str>,
+    now: i64,
+) -> AppResult<i64> {
+    let tx = c.transaction()?;
+    let inserted = tx.execute("INSERT INTO catalog_sources (url, name, created_at) VALUES (?1, ?2, ?3)", params![url, name, now]);
+    if let Err(rusqlite::Error::SqliteFailure(e, _)) = &inserted
+        && e.code == rusqlite::ErrorCode::ConstraintViolation
+    {
+        return Err(AppError::Conflict("Bu katalog zaten ekli".into()));
+    }
+    inserted?;
+    let id = tx.last_insert_rowid();
+    store_items(&tx, id, name, items, etag, modified, now)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Replaces a source's entries in one transaction: entries keep their id
+/// (same key), changed ones are updated, the ones gone are deleted (the
+/// search index follows through triggers). Returns how many are stored.
+pub fn replace_items(
+    c: &mut Connection,
+    id: i64,
+    name: &str,
+    items: &[Prepared],
+    etag: Option<&str>,
+    modified: Option<&str>,
+    now: i64,
+) -> AppResult<u32> {
+    let tx = c.transaction()?;
+    let count = store_items(&tx, id, name, items, etag, modified, now)?;
+    tx.commit()?;
+    Ok(count)
+}
+
+fn store_items(
+    tx: &Transaction<'_>,
+    id: i64,
+    name: &str,
+    items: &[Prepared],
+    etag: Option<&str>,
+    modified: Option<&str>,
+    now: i64,
+) -> AppResult<u32> {
+    tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS catalog_seen (item_key TEXT PRIMARY KEY); DELETE FROM catalog_seen;")?;
+    {
+        let mut upsert = tx.prepare(
+            "INSERT INTO catalog_items (source_id, item_key, title, clean_title, cover_key, version_hint, file_size,
+                 file_size_bytes, magnet_uri, direct_uris_json, upload_date, upload_ts)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (source_id, item_key) DO UPDATE SET
+                 clean_title = excluded.clean_title, cover_key = excluded.cover_key, version_hint = excluded.version_hint,
+                 file_size = excluded.file_size, file_size_bytes = excluded.file_size_bytes, magnet_uri = excluded.magnet_uri,
+                 direct_uris_json = excluded.direct_uris_json, upload_ts = excluded.upload_ts
+             WHERE clean_title IS NOT excluded.clean_title OR cover_key IS NOT excluded.cover_key
+                 OR version_hint IS NOT excluded.version_hint OR file_size IS NOT excluded.file_size
+                 OR file_size_bytes IS NOT excluded.file_size_bytes OR magnet_uri IS NOT excluded.magnet_uri
+                 OR direct_uris_json IS NOT excluded.direct_uris_json OR upload_ts IS NOT excluded.upload_ts",
+        )?;
+        let mut seen = tx.prepare("INSERT OR IGNORE INTO catalog_seen (item_key) VALUES (?1)")?;
+        for item in items {
+            let e = &item.entry;
+            let links = serde_json::to_string(&e.direct_uris).map_err(|err| AppError::InvalidInput(err.to_string()))?;
+            let bytes = e.file_size_bytes.and_then(|b| i64::try_from(b).ok());
+            upsert.execute(params![
+                id,
+                item.item_key,
+                e.title,
+                item.clean_title,
+                item.cover_key,
+                item.version_hint,
+                e.file_size,
+                bytes,
+                e.magnet,
+                links,
+                e.upload_date,
+                e.upload_ts
+            ])?;
+            seen.execute([&item.item_key])?;
+        }
+    }
+    tx.execute("DELETE FROM catalog_items WHERE source_id = ?1 AND item_key NOT IN (SELECT item_key FROM catalog_seen)", [id])?;
+    tx.execute("DELETE FROM catalog_seen", [])?;
+    let count: u32 = tx.query_row("SELECT COUNT(*) FROM catalog_items WHERE source_id = ?1", [id], |r| r.get(0))?;
+    tx.execute(
+        "UPDATE catalog_sources SET name = ?2, item_count = ?3, etag = ?4, last_modified = ?5, last_fetched_at = ?6, last_error = NULL
+         WHERE id = ?1",
+        params![id, name, count, etag, modified, now],
+    )?;
+    Ok(count)
+}
+
+/// The source answered "not modified".
+pub fn set_not_modified(c: &Connection, id: i64, etag: Option<&str>, modified: Option<&str>, now: i64) -> AppResult<()> {
+    c.execute(
+        "UPDATE catalog_sources SET etag = ?2, last_modified = ?3, last_fetched_at = ?4, last_error = NULL WHERE id = ?1",
+        params![id, etag, modified, now],
+    )?;
+    Ok(())
+}
+
+pub fn set_error(c: &Connection, id: i64, message: &str, now: i64) -> AppResult<()> {
+    c.execute("UPDATE catalog_sources SET last_error = ?2, last_fetched_at = ?3 WHERE id = ?1", params![id, message, now])?;
+    Ok(())
+}
+
+pub fn set_enabled(c: &Connection, id: i64, enabled: bool) -> AppResult<()> {
+    if c.execute("UPDATE catalog_sources SET enabled = ?2 WHERE id = ?1", params![id, enabled])? == 0 {
+        return Err(AppError::NotFound("Katalog kaynağı".into()));
+    }
+    Ok(())
+}
+
+/// Deletes the source; its entries (and their index rows) go with it.
+pub fn delete_source(c: &Connection, id: i64) -> AppResult<()> {
+    if c.execute("DELETE FROM catalog_sources WHERE id = ?1", [id])? == 0 {
+        return Err(AppError::NotFound("Katalog kaynağı".into()));
+    }
+    Ok(())
+}
+
+/// The FTS5 expression for what the user typed: every word as a quoted
+/// prefix (`"silk"*`), all required. Quoting keeps FTS operators and
+/// punctuation from being read as syntax. `None` = no words.
+pub fn fts_query(text: &str) -> Option<String> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(MAX_QUERY_WORDS)
+        .map(|w| format!("\"{}\"*", w.chars().take(MAX_WORD_CHARS).collect::<String>().to_lowercase()))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// One page of entries of enabled sources, with the cover each has cached.
+pub fn query(c: &Connection, q: &CatalogQuery, fts: Option<&str>, offset: u32, limit: u32, now: i64) -> AppResult<(Vec<CatalogItem>, u32)> {
+    let from = "FROM catalog_items i JOIN catalog_sources s ON s.id = i.source_id";
+    let filter = "WHERE s.enabled = 1
+           AND (?1 IS NULL OR i.source_id = ?1)
+           AND (?2 = 0 OR i.magnet_uri IS NOT NULL)
+           AND (?3 IS NULL OR i.id IN (SELECT rowid FROM catalog_items_fts WHERE catalog_items_fts MATCH ?3))";
+    let order = match q.sort {
+        CatalogSort::Newest => "i.upload_ts IS NULL, i.upload_ts DESC, i.id DESC",
+        CatalogSort::Title => "i.clean_title COLLATE NOCASE, i.title COLLATE NOCASE, i.id",
+        CatalogSort::SizeDesc => "i.file_size_bytes IS NULL, i.file_size_bytes DESC, i.id DESC",
+        CatalogSort::SizeAsc => "i.file_size_bytes IS NULL, i.file_size_bytes ASC, i.id DESC",
+    };
+    let total: u32 = c.query_row(&format!("SELECT COUNT(*) {from} {filter}"), params![q.source_id, q.only_magnet, fts], |r| r.get(0))?;
+    let mut stmt = c.prepare(&format!(
+        "SELECT i.id, i.source_id, s.name, i.title, i.clean_title, i.cover_key, i.version_hint, i.file_size, i.file_size_bytes,
+                i.magnet_uri IS NOT NULL, i.direct_uris_json, i.upload_ts, cv.image_path, cv.status, cv.checked_at
+         {from}
+         LEFT JOIN catalog_covers cv ON cv.normalized_title = i.cover_key
+         {filter}
+         ORDER BY {order} LIMIT ?4 OFFSET ?5"
+    ))?;
+    let rows = stmt.query_map(params![q.source_id, q.only_magnet, fts, limit, offset], |r| {
+        let links: String = r.get(10)?;
+        let image: Option<String> = r.get(12)?;
+        let status: Option<String> = r.get(13)?;
+        let checked_at: Option<i64> = r.get(14)?;
+        let (cover_path, cover_checked) = cover_state(status.as_deref(), image, checked_at, now);
+        Ok(CatalogItem {
+            id: r.get(0)?,
+            source_id: r.get(1)?,
+            source_name: r.get(2)?,
+            title: r.get(3)?,
+            clean_title: r.get(4)?,
+            cover_key: r.get(5)?,
+            version_hint: r.get(6)?,
+            file_size: r.get(7)?,
+            file_size_bytes: r.get::<_, Option<i64>>(8)?.and_then(|b| u64::try_from(b).ok()),
+            has_magnet: r.get(9)?,
+            direct_hosts: hosts(&links),
+            upload_ts: r.get(11)?,
+            cover_path,
+            cover_checked,
+            library_match: LibraryMatch::None,
+        })
+    })?;
+    Ok((rows.collect::<rusqlite::Result<_>>()?, total))
+}
+
+/// What a card shows of its cover: a found file that still exists, or
+/// "looked up, none" until a `not_found` expires.
+fn cover_state(status: Option<&str>, image: Option<String>, checked_at: Option<i64>, now: i64) -> (Option<String>, bool) {
+    match status {
+        Some("found") => match image.filter(|p| std::path::Path::new(p).is_file()) {
+            Some(path) => (Some(path), true),
+            None => (None, false),
+        },
+        Some("not_found") => (None, checked_at.is_some_and(|t| now - t < COVER_RETRY_SECS)),
+        _ => (None, false),
+    }
+}
+
+fn hosts(links_json: &str) -> Vec<String> {
+    let links: Vec<String> = serde_json::from_str(links_json).unwrap_or_default();
+    links
+        .iter()
+        .filter_map(|l| reqwest::Url::parse(l).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_owned())))
+        .collect()
+}
+
+/// Library games (read-only; see the module comment).
+pub fn library(c: &Connection) -> AppResult<Vec<LibraryGame>> {
+    let mut stmt = c.prepare("SELECT title, install_dir, added_at FROM games")?;
+    let rows = stmt.query_map([], |r| {
+        let (title, dir, added): (String, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        Ok(LibraryGame::new(&title, &dir, added))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The entry's title and stored magnet.
+pub fn download_source(c: &Connection, id: i64) -> AppResult<(String, Option<String>)> {
+    c.query_row("SELECT title, magnet_uri FROM catalog_items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Katalog kaydı".into()))
+}
+
+/// The entry's `index`-th `https` link.
+pub fn direct_link(c: &Connection, id: i64, index: usize) -> AppResult<String> {
+    let links: String = c
+        .query_row("SELECT direct_uris_json FROM catalog_items WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Katalog kaydı".into()))?;
+    let links: Vec<String> = serde_json::from_str(&links).unwrap_or_default();
+    links.into_iter().nth(index).ok_or_else(|| AppError::NotFound("Bağlantı".into()))
+}
+
+/// Of `keys`, those some catalog entry has, with one of its clean titles.
+pub fn cover_targets(c: &Connection, keys: &[String]) -> AppResult<Vec<(String, String)>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; keys.len()].join(", ");
+    let mut stmt = c.prepare(&format!(
+        "SELECT cover_key, MIN(clean_title) FROM catalog_items WHERE cover_key IN ({marks}) GROUP BY cover_key"
+    ))?;
+    let rows = stmt.query_map(params_from_iter(keys), |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The cached cover of `key`: `Some(Some(path))` found, `Some(None)` looked
+/// up recently without luck, `None` = ask the network.
+pub fn cached_cover(c: &Connection, key: &str, now: i64) -> AppResult<Option<Option<String>>> {
+    let row: Option<(String, Option<String>, i64)> = c
+        .query_row("SELECT status, image_path, checked_at FROM catalog_covers WHERE normalized_title = ?1", [key], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    Ok(row.and_then(|(status, image, checked_at)| match cover_state(Some(&status), image, Some(checked_at), now) {
+        (Some(path), _) => Some(Some(path)),
+        (None, true) => Some(None),
+        (None, false) => None,
+    }))
+}
+
+pub fn set_cover(c: &Connection, key: &str, app_id: Option<u32>, image_path: Option<&str>, now: i64) -> AppResult<()> {
+    let status = if image_path.is_some() { "found" } else { "not_found" };
+    c.execute(
+        "INSERT INTO catalog_covers (normalized_title, steam_app_id, image_path, status, checked_at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (normalized_title) DO UPDATE SET steam_app_id = excluded.steam_app_id, image_path = excluded.image_path,
+             status = excluded.status, checked_at = excluded.checked_at",
+        params![key, app_id, image_path, status, now],
+    )?;
+    Ok(())
+}
+
+/// Puts the library status on each card.
+pub fn mark_library(items: &mut [CatalogItem], games: &[LibraryGame]) {
+    for item in items {
+        item.library_match = super::matching::library_match(&item.cover_key, item.upload_ts, item.version_hint.as_deref(), games);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::db::Db;
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn entry(title: &str, date: &str, ts: i64, bytes: Option<u64>, magnet: bool) -> ParsedEntry {
+        ParsedEntry {
+            title: title.into(),
+            file_size: bytes.map(|b| format!("{b} B")),
+            file_size_bytes: bytes,
+            magnet: magnet.then(|| format!("magnet:?xt=urn:btih:{HASH}")),
+            direct_uris: if magnet { vec![] } else { vec!["https://www.files.example.com/a".into()] },
+            upload_date: Some(date.into()),
+            upload_ts: Some(ts),
+        }
+    }
+
+    fn catalog() -> Vec<ParsedEntry> {
+        vec![
+            entry("Hollow Knight: Silksong (v1.0.28324, MULTi10) [FitGirl Repack]", "2025-09-05", 300, Some(5_000), true),
+            entry("Hades II [Build 18235563] (Early Access)", "2025-05-01", 200, Some(9_000), false),
+            entry("Pokémon Legends Z-A (v1.0.1)", "2025-10-16", 400, None, true),
+            entry("Elden Ring: Deluxe Edition (v1.10 + DLC) [DODI Repack]", "2024-01-01", 100, Some(70_000), true),
+        ]
+    }
+
+    fn page(c: &Connection, q: CatalogQuery) -> AppResult<(Vec<String>, u32)> {
+        let fts = fts_query(&q.query);
+        let (items, total) = query(c, &q, fts.as_deref(), 0, 24, 0)?;
+        Ok((items.into_iter().map(|i| i.clean_title).collect(), total))
+    }
+
+    fn with_source(c: &mut Connection) -> AppResult<i64> {
+        insert_source(c, "https://a.test/c.json", "A", &prepare(catalog()), Some("e1"), None, 10)
+    }
+
+    #[test]
+    fn a_source_is_stored_with_its_entries_and_searched_by_prefix() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let id = with_source(c)?;
+            let source = source(c, id)?;
+            assert_eq!((source.item_count, source.enabled, source.last_fetched_at), (4, true, Some(10)));
+            assert!(matches!(insert_source(c, "https://a.test/c.json", "A", &[], None, None, 11), Err(AppError::Conflict(_))));
+
+            let (newest, total) = page(c, CatalogQuery::default())?;
+            assert_eq!(total, 4);
+            assert_eq!(newest, ["Pokémon Legends Z-A", "Hollow Knight: Silksong", "Hades II", "Elden Ring"]);
+            assert_eq!(page(c, CatalogQuery { query: "silk".into(), ..Default::default() })?.0, ["Hollow Knight: Silksong"]);
+            assert_eq!(page(c, CatalogQuery { query: "pokemon".into(), ..Default::default() })?.0, ["Pokémon Legends Z-A"], "accents fold");
+            assert_eq!(page(c, CatalogQuery { query: "fitgirl".into(), ..Default::default() })?.0.len(), 1, "full titles are searched too");
+            assert_eq!(page(c, CatalogQuery { query: "\"elden\" OR NEAR(".into(), ..Default::default() })?.0, Vec::<String>::new(), "operators are words, not syntax");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn filters_sorting_and_paging() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let id = with_source(c)?;
+            let magnet_only = page(c, CatalogQuery { only_magnet: true, ..Default::default() })?;
+            assert_eq!(magnet_only.1, 3, "the hoster-only entry is left out");
+            let by_size = page(c, CatalogQuery { sort: CatalogSort::SizeDesc, ..Default::default() })?.0;
+            assert_eq!(by_size, ["Elden Ring", "Hades II", "Hollow Knight: Silksong", "Pokémon Legends Z-A"], "unknown size last");
+            let small = page(c, CatalogQuery { sort: CatalogSort::SizeAsc, ..Default::default() })?.0;
+            assert_eq!(small.first().map(String::as_str), Some("Hollow Knight: Silksong"));
+            let by_name = page(c, CatalogQuery { sort: CatalogSort::Title, ..Default::default() })?.0;
+            assert_eq!(by_name, ["Elden Ring", "Hades II", "Hollow Knight: Silksong", "Pokémon Legends Z-A"]);
+
+            let (second, total) = query(c, &CatalogQuery::default(), None, 2, 2, 0)?;
+            assert_eq!((second.len(), total), (2, 4));
+            assert_eq!(second[0].clean_title, "Hades II");
+            assert_eq!(second[0].direct_hosts, ["files.example.com"], "hosts only, links stay in Rust");
+
+            set_enabled(c, id, false)?;
+            assert_eq!(page(c, CatalogQuery::default())?.1, 0, "a switched-off source is not listed");
+            assert_eq!(page(c, CatalogQuery { source_id: Some(id + 1), ..Default::default() })?.1, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn refreshing_keeps_ids_updates_changes_and_drops_what_left() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let id = with_source(c)?;
+            let (before, _) = query(c, &CatalogQuery::default(), None, 0, 24, 0)?;
+            let silksong_id = before.iter().find(|i| i.clean_title.starts_with("Hollow")).map(|i| i.id);
+
+            let mut next = catalog();
+            next.remove(3); // Elden Ring left the catalog
+            next[0].file_size_bytes = Some(6_000); // Silksong changed size
+            next.push(entry("Stardew Valley v1.6.8 [GOG]", "2025-11-01", 500, Some(1), true));
+            assert_eq!(replace_items(c, id, "A2", &prepare(next), Some("e2"), None, 20)?, 4);
+
+            let (after, total) = query(c, &CatalogQuery::default(), None, 0, 24, 0)?;
+            assert_eq!(total, 4);
+            let silksong = after.iter().find(|i| i.clean_title.starts_with("Hollow"));
+            assert_eq!(silksong.map(|i| i.id), silksong_id, "same entry, same id");
+            assert_eq!(silksong.and_then(|i| i.file_size_bytes), Some(6_000));
+            assert!(after.iter().all(|i| i.clean_title != "Elden Ring"));
+            assert_eq!(page(c, CatalogQuery { query: "elden".into(), ..Default::default() })?.1, 0, "the index forgot it too");
+            assert_eq!(page(c, CatalogQuery { query: "stardew".into(), ..Default::default() })?.1, 1);
+            assert_eq!(source(c, id)?.name, "A2");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn removing_a_source_cascades_to_entries_and_index() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let id = with_source(c)?;
+            insert_source(c, "https://b.test/c.json", "B", &prepare(vec![entry("Hades II", "x", 1, None, true)]), None, None, 10)?;
+            delete_source(c, id)?;
+            let left: i64 = c.query_row("SELECT COUNT(*) FROM catalog_items", [], |r| r.get(0))?;
+            let indexed: i64 = c.query_row("SELECT COUNT(*) FROM catalog_items_fts WHERE catalog_items_fts MATCH '\"silksong\"'", [], |r| r.get(0))?;
+            assert_eq!((left, indexed), (1, 0));
+            assert!(matches!(delete_source(c, id), Err(AppError::NotFound(_))));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn library_match_marks_installed_and_possible_updates() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            with_source(c)?;
+            c.execute_batch(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES
+                    ('s', 'Hollow Knight Silksong', 'C:\\S\\s.exe', 'D:\\Games\\Hollow Knight Silksong v1.0.20000', 1000, 0),
+                    ('e', 'ELDEN RING', 'C:\\E\\e.exe', 'D:\\Games\\ELDEN RING', 1000, 0);",
+            )?;
+            let (mut items, _) = query(c, &CatalogQuery::default(), None, 0, 24, 0)?;
+            mark_library(&mut items, &library(c)?);
+            let status = |name: &str| items.iter().find(|i| i.clean_title.starts_with(name)).map(|i| i.library_match);
+            assert_eq!(status("Hollow"), Some(LibraryMatch::PossibleUpdate), "newer version than the folder");
+            assert_eq!(status("Elden"), Some(LibraryMatch::Installed), "uploaded before the game was added");
+            assert_eq!(status("Hades"), Some(LibraryMatch::None));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn covers_are_cached_by_title_and_not_found_expires() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            with_source(c)?;
+            let targets = cover_targets(c, &["hades 2".into(), "not in any catalog".into()])?;
+            assert_eq!(targets, [("hades 2".to_owned(), "Hades II".to_owned())]);
+            assert_eq!(cached_cover(c, "hades 2", 0)?, None, "never looked up");
+            set_cover(c, "hades 2", None, None, 100)?;
+            assert_eq!(cached_cover(c, "hades 2", 100 + COVER_RETRY_SECS - 1)?, Some(None), "recently not found");
+            assert_eq!(cached_cover(c, "hades 2", 100 + COVER_RETRY_SECS)?, None, "retried after a week");
+            set_cover(c, "hades 2", Some(1145350), Some("C:\\definitely\\missing.jpg"), 200)?;
+            assert_eq!(cached_cover(c, "hades 2", 200)?, None, "a found cover whose file is gone is looked up again");
+            let (items, _) = query(c, &CatalogQuery { query: "hades".into(), ..Default::default() }, fts_query("hades").as_deref(), 0, 24, 200)?;
+            assert_eq!(items.first().map(|i| (i.cover_path.clone(), i.cover_checked)), Some((None, false)));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn typed_text_becomes_a_safe_prefix_query() {
+        assert_eq!(fts_query("  Silk  song "), Some("\"silk\"* \"song\"*".into()));
+        assert_eq!(fts_query("Baldur's Gate 3"), Some("\"baldur\"* \"s\"* \"gate\"* \"3\"*".into()));
+        assert_eq!(fts_query("\"x\" OR y*"), Some("\"x\"* \"or\"* \"y\"*".into()));
+        assert_eq!(fts_query("—  ** "), None);
+    }
+}

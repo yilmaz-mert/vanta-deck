@@ -5,7 +5,8 @@
 //! - [`client`] — a `reqwest` client that only speaks `https`, only connects
 //!   to public addresses (checked on every DNS answer, so redirects and
 //!   rebinding are covered) and follows at most [`MAX_REDIRECTS`] redirects.
-//! - [`fetch`] — one conditional GET with a hard body-size limit.
+//! - [`fetch`] — one conditional GET with a hard body-size limit
+//!   ([`fetch_within`]: the same with a longer total time for big documents).
 //! - [`parse_https_url`] — the address check, usable before any request
 //!   (rejects IP literals that are not public).
 //! - [`host_client`] — the same, but a redirect may only stay on one host
@@ -212,8 +213,34 @@ pub async fn fetch_accepting(
     validators: &Validators,
     accept: Option<&str>,
 ) -> AppResult<Fetched> {
+    get(client, url, max_bytes, validators, accept, None).await
+}
+
+/// [`fetch`] for a large document (a game catalog of many MB): the whole
+/// request may take up to `timeout` instead of the client's 20 s.
+pub async fn fetch_within(
+    client: &reqwest::Client,
+    url: &str,
+    max_bytes: usize,
+    validators: &Validators,
+    timeout: Duration,
+) -> AppResult<Fetched> {
+    get(client, url, max_bytes, validators, None, Some(timeout)).await
+}
+
+async fn get(
+    client: &reqwest::Client,
+    url: &str,
+    max_bytes: usize,
+    validators: &Validators,
+    accept: Option<&str>,
+    timeout: Option<Duration>,
+) -> AppResult<Fetched> {
     let url = parse_https_url(url)?;
     let mut request = client.get(url);
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
     if let Some(accept) = accept {
         request = request.header(header::ACCEPT, accept);
     }

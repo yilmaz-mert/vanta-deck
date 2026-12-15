@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Newspaper, RefreshCw, Search, Settings as SettingsIcon } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useCatalog } from "@/app/catalog";
 import { formatAgo } from "@/app/cloud";
 import { refreshFeeds, useFeeds } from "@/app/feeds";
 import { notify } from "@/app/notices";
@@ -10,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
+import { CatalogView, initialMode } from "@/features/catalog";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { assetUrl, errorMessage, events, type FeedItem, type FeedMeta, ipc } from "@/lib/tauri";
@@ -25,7 +27,28 @@ const MAX_PAGE = 50;
 /** Details shown in digits: sizes and versions line up in `numeric`. Keys come from Rust (Turkish until it is translated too). */
 const NUMERIC_DETAILS = new Set(["Boyut", "Sürüm", "Tarih", "Size", "Version", "Date"]);
 
+/** Repack Oyunlar: the JSON catalog (default once it has a source) or the legacy RSS view. */
 export function FeedsPage() {
+  const t = useT();
+  const catalogSources = useCatalog((s) => s.sources);
+  const feeds = useFeeds((s) => s.feeds);
+  const chosen = useCatalog((s) => s.mode);
+  const setMode = useCatalog((s) => s.setMode);
+  const mode = chosen ?? (catalogSources === null || feeds === null ? null : initialMode(catalogSources.length, feeds.length));
+
+  return (
+    <div className="mx-auto w-full max-w-[1600px]">
+      <PageHeader
+        title={t.shell.pages.feeds}
+        actions={mode === null ? null : <Segmented label={t.catalog.modeLabel} options={t.catalog.modes} value={mode} onChange={setMode} />}
+      />
+      {mode === "catalog" ? <CatalogView /> : mode === "rss" ? <RssView /> : null}
+    </div>
+  );
+}
+
+/** The RSS / Atom / JSON Feed sources' releases (Step 3.5–4), kept until the catalog replaces it. */
+function RssView() {
   const t = useT();
   const p = t.feeds.page;
   const feeds = useFeeds((s) => s.feeds);
@@ -174,9 +197,7 @@ export function FeedsPage() {
   const noSources = feeds !== null && feeds.length === 0;
 
   return (
-    <div className="mx-auto w-full max-w-[1600px]">
-      <PageHeader title={t.shell.pages.feeds} />
-
+    <>
       {noSources ? (
         <EmptyState
           className="mt-7"
@@ -297,7 +318,7 @@ export function FeedsPage() {
           ) : null}
         </>
       )}
-    </div>
+    </>
   );
 }
 

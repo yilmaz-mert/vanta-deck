@@ -259,6 +259,66 @@ const MIGRATIONS: &[&str] = &[
         files_json TEXT NOT NULL DEFAULT '[]',
         completed_at INTEGER NOT NULL
     );",
+    // 17 — Step 5.1: game catalogs (Hydra-style JSON) the user adds. Items
+    // follow their source; `item_key` (hash of title + upload date) keeps an
+    // item's id across refreshes. `cover_key` = `core::title::normalize_title`
+    // of `clean_title`, the key of `catalog_covers`. The FTS5 table mirrors
+    // `title`/`clean_title` through triggers (external content, so the text is
+    // stored once). Covers are shared by title and outlive their sources;
+    // `not_found` is retried after 7 days (Rust).
+    "CREATE TABLE catalog_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        etag TEXT,
+        last_modified TEXT,
+        item_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        last_fetched_at INTEGER,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE catalog_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL REFERENCES catalog_sources(id) ON DELETE CASCADE,
+        item_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        clean_title TEXT NOT NULL,
+        cover_key TEXT NOT NULL,
+        version_hint TEXT,
+        file_size TEXT,
+        file_size_bytes INTEGER,
+        magnet_uri TEXT,
+        direct_uris_json TEXT NOT NULL DEFAULT '[]',
+        upload_date TEXT,
+        upload_ts INTEGER,
+        UNIQUE (source_id, item_key)
+    );
+    CREATE INDEX idx_catalog_items_newest ON catalog_items (upload_ts DESC);
+    CREATE INDEX idx_catalog_items_source ON catalog_items (source_id, upload_ts DESC);
+    CREATE INDEX idx_catalog_items_cover ON catalog_items (cover_key);
+    CREATE VIRTUAL TABLE catalog_items_fts USING fts5(
+        title, clean_title,
+        content = 'catalog_items', content_rowid = 'id',
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER catalog_items_fts_insert AFTER INSERT ON catalog_items BEGIN
+        INSERT INTO catalog_items_fts (rowid, title, clean_title) VALUES (new.id, new.title, new.clean_title);
+    END;
+    CREATE TRIGGER catalog_items_fts_delete AFTER DELETE ON catalog_items BEGIN
+        INSERT INTO catalog_items_fts (catalog_items_fts, rowid, title, clean_title) VALUES ('delete', old.id, old.title, old.clean_title);
+    END;
+    CREATE TRIGGER catalog_items_fts_update AFTER UPDATE OF title, clean_title ON catalog_items BEGIN
+        INSERT INTO catalog_items_fts (catalog_items_fts, rowid, title, clean_title) VALUES ('delete', old.id, old.title, old.clean_title);
+        INSERT INTO catalog_items_fts (rowid, title, clean_title) VALUES (new.id, new.title, new.clean_title);
+    END;
+    CREATE TABLE catalog_covers (
+        normalized_title TEXT PRIMARY KEY NOT NULL,
+        steam_app_id INTEGER,
+        image_path TEXT,
+        status TEXT NOT NULL CHECK (status IN ('found', 'not_found')),
+        checked_at INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -465,6 +525,48 @@ mod tests {
                 )
                 .is_err(),
                 "one record per torrent"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_17_adds_the_catalog_with_a_synced_search_index() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..16] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 16)?;
+        conn.execute("INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, completed_at) VALUES ('aa', 'G', 1, 'D:', 1)", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let kept: i64 = c.query_row("SELECT COUNT(*) FROM completed_torrents", [], |r| r.get(0))?;
+            assert_eq!(kept, 1, "earlier data kept");
+            c.execute("INSERT INTO catalog_sources (id, url, name, created_at) VALUES (1, 'https://a.test/c.json', 'A', 0)", [])?;
+            let enabled: i64 = c.query_row("SELECT enabled FROM catalog_sources", [], |r| r.get(0))?;
+            assert_eq!(enabled, 1, "a new source is on");
+            c.execute(
+                "INSERT INTO catalog_items (source_id, item_key, title, clean_title, cover_key)
+                 VALUES (1, 'k1', 'Hollow Knight Silksong (v1.0, MULTi10) [FitGirl Repack]', 'Hollow Knight Silksong', 'hollow knight silksong'),
+                        (1, 'k2', 'Pokémon Legends', 'Pokémon Legends', 'pokemon legends')",
+                [],
+            )?;
+            let hits = |q: &str| -> AppResult<i64> {
+                Ok(c.query_row("SELECT COUNT(*) FROM catalog_items_fts WHERE catalog_items_fts MATCH ?1", [q], |r| r.get(0))?)
+            };
+            assert_eq!(hits("\"silk\"*")?, 1, "prefix search");
+            assert_eq!(hits("\"pokemon\"")?, 1, "diacritics folded");
+            c.execute("UPDATE catalog_items SET clean_title = 'Silksong' WHERE item_key = 'k1'", [])?;
+            assert_eq!(hits("clean_title:\"hollow\"")?, 0, "the index follows updates");
+            assert_eq!(hits("clean_title:\"silksong\"")?, 1);
+            c.execute("DELETE FROM catalog_sources WHERE id = 1", [])?;
+            let items: i64 = c.query_row("SELECT COUNT(*) FROM catalog_items", [], |r| r.get(0))?;
+            assert_eq!((items, hits("\"silksong\"")?), (0, 0), "removing a source empties its items and their index rows");
+            assert!(
+                c.execute("INSERT INTO catalog_covers (normalized_title, status, checked_at) VALUES ('x', 'maybe', 0)", []).is_err(),
+                "a cover is found or not found"
             );
             Ok(())
         })

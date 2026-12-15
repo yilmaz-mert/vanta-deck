@@ -13,10 +13,13 @@
 //!   sends through `DownloadRequested` and downloads only once confirmed.
 //! - `storage` (Step 4): drive breakdown, game sizes, folder analyser (read-only).
 //! - `maintenance` (Step 4): runtime audit and the safe cache cleaner.
+//! - `catalog` (Step 5.1): user-added Hydra-style JSON game catalogs, FTS5
+//!   search, lazy Steam covers; sends magnets through `DownloadRequested`.
 //! - `automation` (Step 4): event → action rules; asks the torrent module
 //!   through `TorrentAutomation`, switches power plans with `powercfg`.
 
 pub mod automation;
+pub mod catalog;
 pub mod cloud_save;
 pub mod feeds;
 pub mod library;

@@ -446,6 +446,80 @@ export interface FeedRefreshReport {
   failed: number;
 }
 
+// ── Game catalog (Step 5.1) ───────────────────────────────────────────────
+
+/** `modules::catalog::model::CatalogSource` — a Hydra-style JSON catalog the user added. */
+export interface CatalogSource {
+  id: number;
+  url: string;
+  name: string;
+  enabled: boolean;
+  itemCount: number;
+  lastError: string | null;
+  lastFetchedAt: number | null;
+  createdAt: number;
+}
+
+/** How an entry relates to the library (`possibleUpdate`: looks newer than the installed game). */
+export type LibraryMatch = "none" | "installed" | "possibleUpdate";
+
+/** One catalog card. Links stay in Rust: a magnet flag and the link hosts only. */
+export interface CatalogItem {
+  id: number;
+  sourceId: number;
+  sourceName: string;
+  title: string;
+  cleanTitle: string;
+  /** Key of the shared cover cache; `onCatalogCoversUpdated` names it. */
+  coverKey: string;
+  versionHint: string | null;
+  fileSize: string | null;
+  fileSizeBytes: number | null;
+  hasMagnet: boolean;
+  /** Host of each https link; the position is `ipc.catalog.openLink`'s index. */
+  directHosts: string[];
+  uploadTs: number | null;
+  /** Local copy (asset protocol), never a remote address. */
+  coverPath: string | null;
+  /** The cover was looked up; `false` = ask `ipc.catalog.resolveCovers`. */
+  coverChecked: boolean;
+  libraryMatch: LibraryMatch;
+}
+
+export type CatalogSort = "newest" | "title" | "size_desc" | "size_asc";
+
+export interface CatalogQuery {
+  /** Words every title must contain (prefix match); blank = everything, newest first. */
+  query: string;
+  sourceId: number | null;
+  onlyMagnet: boolean;
+  sort: CatalogSort;
+  /** 1-based. */
+  page: number;
+  /** Cards per page (Rust caps it at 96; 0 = 24). */
+  limit: number;
+}
+
+export interface CatalogPage {
+  items: CatalogItem[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface CatalogRefreshReport {
+  sources: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+}
+
+/** A cover lookup finished: the local file, or `null` for none. */
+export interface CatalogCover {
+  key: string;
+  imagePath: string | null;
+}
+
 // ── Torrent (Step 3.6) ────────────────────────────────────────────────────
 
 /** `model::InspectSource` — what to preview: a pasted magnet or a picked `.torrent`. */
@@ -1080,6 +1154,15 @@ interface Commands {
   set_feed_settings: { args: { settings: FeedSettings }; result: FeedSettings };
   open_feed_item: { args: { id: number }; result: null };
   download_feed_item: { args: { id: number }; result: null };
+  catalog_list_sources: { args: NoArgs; result: CatalogSource[] };
+  catalog_add_source: { args: { url: string }; result: CatalogSource };
+  catalog_remove_source: { args: { id: number }; result: null };
+  catalog_toggle_source: { args: { id: number; enabled: boolean }; result: CatalogSource };
+  catalog_refresh_sources: { args: { sourceId: number | null }; result: CatalogRefreshReport };
+  catalog_query: { args: { query: CatalogQuery }; result: CatalogPage };
+  catalog_resolve_covers: { args: { titles: string[] }; result: CatalogCover[] };
+  catalog_download_item: { args: { id: number }; result: null };
+  catalog_open_link: { args: { id: number; index: number }; result: null };
   torrent_inspect: { args: { source: TorrentInspectSource }; result: number };
   torrent_cancel_inspect: { args: { id: number }; result: null };
   torrent_add: { args: { id: number; destination: string | null; selectedFiles: number[] | null }; result: null };
@@ -1287,6 +1370,24 @@ export const ipc = {
     /** Sends the item's magnet / .torrent to the torrent confirmation dialog (Rust reads the address). */
     download: (id: number) => call("download_feed_item", { id }),
   },
+  /** Game catalogs (Hydra-style JSON). Rust fetches the addresses; links never reach the webview. */
+  catalog: {
+    sources: () => call("catalog_list_sources", {}),
+    /** Rust downloads it (https, public hosts, ≤ 32 MiB) and checks it is a catalog before storing. */
+    addSource: (url: string) => call("catalog_add_source", { url }),
+    removeSource: (id: number) => call("catalog_remove_source", { id }),
+    toggleSource: (id: number, enabled: boolean) => call("catalog_toggle_source", { id, enabled }),
+    /** One source, or every enabled one when `sourceId` is null. */
+    refresh: (sourceId: number | null = null) => call("catalog_refresh_sources", { sourceId }),
+    /** Local FTS5 search; no network. */
+    query: (query: CatalogQuery) => call("catalog_query", { query }),
+    /** Clean titles of the cards on screen (≤ 24): known covers now, the rest via `onCatalogCoversUpdated`. */
+    resolveCovers: (titles: string[]) => call("catalog_resolve_covers", { titles }),
+    /** Sends the entry's magnet to the torrent confirmation dialog (Rust reads it). */
+    download: (id: number) => call("catalog_download_item", { id }),
+    /** Opens the entry's `index`-th https link in the browser (Rust reads it). */
+    openLink: (id: number, index: number) => call("catalog_open_link", { id, index }),
+  },
   /** Embedded torrent client. Nothing downloads without a confirmed preview. */
   torrents: {
     /** Starts a preview; its steps arrive through `events.onTorrentConfirm`. */
@@ -1394,6 +1495,16 @@ const FEED_COVER_READY_EVENT = "vanta://feed-cover-ready";
 export interface FeedCoverReady {
   id: number;
   imagePath: string;
+}
+
+/** Mirrors `catalog::service::CATALOG_CHANGED_EVENT`; broadcast to every window. */
+const CATALOG_CHANGED_EVENT = "vanta://catalog-changed";
+
+/** Mirrors `catalog::covers::COVERS_UPDATED_EVENT`. */
+const CATALOG_COVERS_UPDATED_EVENT = "vanta://catalog-covers-updated";
+
+function isCatalogCover(p: unknown): p is CatalogCover {
+  return isRecord(p) && typeof p.key === "string" && (p.imagePath === null || typeof p.imagePath === "string");
 }
 
 /** Mirrors `torrent::service::CONFIRM_EVENT`. */
@@ -1620,6 +1731,14 @@ export const events = {
           if (typeof p === "object" && p !== null && "id" in p && "imagePath" in p && typeof p.id === "number" && typeof p.imagePath === "string") {
             handler({ id: p.id, imagePath: p.imagePath });
           }
+        })
+      : Promise.resolve(noopUnlisten),
+  onCatalogChanged: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? listen(CATALOG_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onCatalogCoversUpdated: (handler: (cover: CatalogCover) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(CATALOG_COVERS_UPDATED_EVENT, (e) => {
+          if (isCatalogCover(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
   onTorrentConfirm: (handler: (update: TorrentInspectUpdate) => void): Promise<UnlistenFn> =>

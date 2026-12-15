@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ensureAutomation } from "@/app/automation";
+import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
 import { ensureSleepCountdown } from "@/app/sleep";
@@ -11,6 +12,7 @@ import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
 import "@/features/feeds/feedsCommands";
+import "@/features/catalog/catalogCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import "@/features/maintenance-hub/maintenanceCommands";
@@ -54,6 +56,7 @@ export function MainShell() {
     ensureCoreStatus();
     ensureLibrary();
     ensureFeeds();
+    ensureCatalog();
     ensureTorrents();
     ensureAutomation();
     ensureSleepCountdown();

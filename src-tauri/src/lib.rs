@@ -14,6 +14,7 @@ use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::{app_info, appearance, secrets, shell, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
+use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::feeds::{self, commands as feeds_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
@@ -43,6 +44,7 @@ pub fn run() {
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
                 library::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 feeds::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+                catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 torrent::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
                 maintenance::init(app.handle(), db.clone(), &data_dir);
@@ -132,6 +134,15 @@ pub fn run() {
             feeds_cmd::set_feed_settings,
             feeds_cmd::open_feed_item,
             feeds_cmd::download_feed_item,
+            catalog_cmd::catalog_list_sources,
+            catalog_cmd::catalog_add_source,
+            catalog_cmd::catalog_remove_source,
+            catalog_cmd::catalog_toggle_source,
+            catalog_cmd::catalog_refresh_sources,
+            catalog_cmd::catalog_query,
+            catalog_cmd::catalog_resolve_covers,
+            catalog_cmd::catalog_download_item,
+            catalog_cmd::catalog_open_link,
             torrent_cmd::torrent_inspect,
             torrent_cmd::torrent_cancel_inspect,
             torrent_cmd::torrent_add,

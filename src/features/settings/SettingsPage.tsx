@@ -11,6 +11,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
+import { CatalogSourcesPanel } from "@/features/catalog";
 import { FeedsSettingsSection } from "@/features/feeds";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { ipc } from "@/lib/tauri";
@@ -106,7 +107,12 @@ function TabContent({ tab }: { tab: SettingsTab }) {
     case "cloud":
       return <CloudSettingsSection />;
     case "feeds":
-      return <FeedsSettingsSection />;
+      return (
+        <>
+          <CatalogSourcesPanel />
+          <FeedsSettingsSection />
+        </>
+      );
     case "downloads":
       return <DownloadsSettingsSection />;
     case "system":
