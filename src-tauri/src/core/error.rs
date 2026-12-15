@@ -5,9 +5,41 @@
 //! `src/lib/tauri.ts`. Add a variant here (never a bare `String`) when a
 //! module introduces a new failure mode callers must distinguish.
 //!
+//! Some failures also carry an [`ErrorCode`] (`{ kind, message, code,
+//! params }`): a stable code with numeric values that the frontend words in
+//! the interface language (`src/lib/error-text.ts`). `message` stays the
+//! Turkish fallback, so a reader that ignores `code` still works.
+//!
 //! Messages must never carry secrets: no variant formats an API key or token.
 
-use serde::{Serialize, Serializer, ser::SerializeStruct};
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
+
+use super::net::NetError;
+
+/// A failure the frontend words itself: a stable `code` (`net.status`,
+/// `verify.cancelled`…) and its numeric values (`{ "status": 403 }`).
+/// Mirrored by `ErrorCode` in `src/lib/tauri.ts`; codes are identities —
+/// never rename one that has shipped (stored in `catalog_sources`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorCode {
+    pub code: String,
+    #[serde(default)]
+    pub params: BTreeMap<String, u64>,
+}
+
+impl ErrorCode {
+    pub fn new(code: &str) -> Self {
+        Self { code: code.to_owned(), params: BTreeMap::new() }
+    }
+
+    pub fn with(code: &str, name: &str, value: u64) -> Self {
+        let mut coded = Self::new(code);
+        coded.params.insert(name.to_owned(), value);
+        coded
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -25,6 +57,11 @@ pub enum AppError {
 
     #[error("Network error: {0}")]
     Http(#[from] reqwest::Error),
+
+    /// A request through `core::net` (or the catalog's browser window)
+    /// failed. Serialized with kind `remote` and its [`ErrorCode`].
+    #[error("{0}")]
+    Net(#[from] NetError),
 
     #[error("Image error: {0}")]
     Image(#[from] image::ImageError),
@@ -61,6 +98,11 @@ pub enum AppError {
     /// snapshot, a file that changed while it was being read…).
     #[error("{0}")]
     Integrity(String),
+
+    /// A magnet's metadata did not arrive from the swarm in time. Kind
+    /// `remote`, code `torrent.metadataTimeout { secs }`.
+    #[error("Meta veri {secs} saniyede alınamadı; şu an paylaşan kimse olmayabilir")]
+    MetadataTimeout { secs: u64 },
 }
 
 impl AppError {
@@ -77,18 +119,38 @@ impl AppError {
             Self::InvalidInput(_) => "invalidInput",
             Self::Conflict(_) => "conflict",
             Self::ElevationCancelled => "elevationCancelled",
-            Self::Remote(_) => "remote",
+            Self::Remote(_) | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
             Self::AuthRequired => "authRequired",
             Self::Integrity(_) => "integrity",
+        }
+    }
+
+    /// The code the frontend translates, for the failures that have one.
+    pub fn code(&self) -> Option<ErrorCode> {
+        match self {
+            Self::Net(err) => Some(err.code()),
+            Self::MetadataTimeout { secs } => Some(ErrorCode::with("torrent.metadataTimeout", "secs", *secs)),
+            _ => None,
         }
     }
 }
 
 impl Serialize for AppError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut s = serializer.serialize_struct("AppError", 2)?;
+        let coded = self.code();
+        let mut s = serializer.serialize_struct("AppError", 4)?;
         s.serialize_field("kind", self.kind())?;
         s.serialize_field("message", &self.to_string())?;
+        match &coded {
+            Some(coded) => {
+                s.serialize_field("code", &coded.code)?;
+                s.serialize_field("params", &coded.params)?;
+            }
+            None => {
+                s.skip_field("code")?;
+                s.skip_field("params")?;
+            }
+        }
         s.end()
     }
 }
@@ -115,6 +177,32 @@ mod tests {
         let json = serde_json::to_value(AppError::NotFound("Oyun".into()))?;
         assert_eq!(json["kind"], "notFound");
         assert_eq!(json["message"], "Oyun bulunamadı");
+        assert!(json.get("code").is_none(), "no code on uncoded errors");
+        Ok(())
+    }
+
+    #[test]
+    fn coded_errors_keep_the_remote_kind_and_add_code_and_params() -> Result<(), serde_json::Error> {
+        let json = serde_json::to_value(AppError::from(NetError::Status(403)))?;
+        assert_eq!(json["kind"], "remote", "the existing contract stays");
+        assert_eq!(json["message"], "Sunucu 403 yanıtı verdi");
+        assert_eq!(json["code"], "net.status");
+        assert_eq!(json["params"]["status"], 403);
+        let json = serde_json::to_value(AppError::MetadataTimeout { secs: 25 })?;
+        assert_eq!(json["kind"], "remote");
+        assert_eq!(json["code"], "torrent.metadataTimeout");
+        assert_eq!(json["params"]["secs"], 25);
+        assert_eq!(json["message"], "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir");
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_code_round_trips_through_json() -> Result<(), serde_json::Error> {
+        let coded = ErrorCode::with("net.status", "status", 404);
+        let back: ErrorCode = serde_json::from_str(&serde_json::to_string(&coded)?)?;
+        assert_eq!(back, coded);
+        let bare: ErrorCode = serde_json::from_str(r#"{"code":"net.connect"}"#)?;
+        assert!(bare.params.is_empty());
         Ok(())
     }
 }

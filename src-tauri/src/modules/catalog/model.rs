@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::error::ErrorCode;
+
 /// A catalog address the user added.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,7 +13,10 @@ pub struct CatalogSource {
     pub name: String,
     pub enabled: bool,
     pub item_count: u32,
+    /// The last refresh's failure (Turkish fallback text)…
     pub last_error: Option<String>,
+    /// …and its code, when it has one: the frontend words that instead.
+    pub last_error_code: Option<ErrorCode>,
     pub last_fetched_at: Option<i64>,
     pub created_at: i64,
 }

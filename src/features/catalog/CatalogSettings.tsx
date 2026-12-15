@@ -9,6 +9,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { describeError } from "@/lib/error-text";
 import { type CatalogSource, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -72,7 +73,8 @@ export function CatalogSourcesPanel() {
 }
 
 function SourceRow({ source }: { source: CatalogSource }) {
-  const s = useT().catalog.settings;
+  const t = useT();
+  const s = t.catalog.settings;
   const [busy, setBusy] = useState<"toggle" | "refresh" | "remove" | null>(null);
 
   const run = async (kind: "toggle" | "refresh" | "remove", work: () => Promise<unknown>, failed: string) => {
@@ -96,7 +98,7 @@ function SourceRow({ source }: { source: CatalogSource }) {
         </p>
         {source.lastError ? (
           <p role="alert" className="mt-0.5 text-[12px] text-destructive">
-            {s.lastFailed(source.lastError)}
+            {s.lastFailed(describeError(source.lastError, source.lastErrorCode, t))}
           </p>
         ) : null}
         <p className="mt-0.5 text-[12px] text-muted-foreground">

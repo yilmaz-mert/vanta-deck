@@ -32,7 +32,7 @@ use super::repo;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::net::{self, Validators};
+use crate::core::net::{self, NetError, Validators};
 use crate::core::title::match_score;
 
 /// Pushed for every finished lookup: `{ key, imagePath | null }`.
@@ -165,7 +165,7 @@ impl Covers {
             let url = format!("{CDN}/{app_id}/{picture}");
             let bytes = match net::fetch(&self.inner.http, &url, MAX_PICTURE_BYTES, &Validators::default()).await {
                 Ok(fetched) => fetched.body.unwrap_or_default(),
-                Err(AppError::Remote(message)) if message.contains("404") => continue,
+                Err(AppError::Net(NetError::Status(404))) => continue,
                 Err(err) => return Err(err),
             };
             let Ok(jpeg) = tauri::async_runtime::spawn_blocking(move || shrink(&bytes)).await? else {

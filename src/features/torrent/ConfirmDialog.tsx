@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
-import { dialogs, type TorrentInspectUpdate, type TorrentPreview } from "@/lib/tauri";
+import { dialogs, failureText, type TorrentInspectUpdate, type TorrentPreview } from "@/lib/tauri";
 
 /**
  * The one place a download can start: shows what a torrent holds and where it
@@ -44,7 +44,7 @@ function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
           <DialogBody>
             <p className="flex items-start gap-3 text-[13px] leading-relaxed text-foreground" role="alert">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
-              {update.message}
+              {failureText(update)}
             </p>
           </DialogBody>
           <DialogFooter className="justify-end">

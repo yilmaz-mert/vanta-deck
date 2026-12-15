@@ -8,7 +8,9 @@
  * (serde `camelCase`).
  *
  * Failure mode: every `ipc.*` promise rejects with `IpcCallError`, whose
- * `kind` mirrors `AppError::kind()` in `src-tauri/src/core/error.rs`.
+ * `kind` mirrors `AppError::kind()` in `src-tauri/src/core/error.rs`; some
+ * also carry a `coded` failure (`ErrorCode`) that `errorMessage` words in
+ * the interface language (`./error-text.ts`).
  * Outside Tauri (plain `vite` in a browser) commands reject with kind
  * `"unknown"`, subscriptions are no-ops and window controls resolve.
  */
@@ -17,9 +19,11 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getT } from "@/i18n";
+import { describeError, type ErrorCode, readErrorCode } from "./error-text";
 import { isInstallProgress } from "./install-progress";
 
-export type { UnlistenFn };
+export type { ErrorCode, UnlistenFn };
 
 // ── Shared types (mirror Rust) ────────────────────────────────────────────
 
@@ -455,7 +459,10 @@ export interface CatalogSource {
   name: string;
   enabled: boolean;
   itemCount: number;
+  /** The last refresh's failure (Rust's Turkish text)… */
   lastError: string | null;
+  /** …and its code when it has one: show `describeError(lastError, lastErrorCode, t)`. */
+  lastErrorCode: ErrorCode | null;
   lastFetchedAt: number | null;
   createdAt: number;
 }
@@ -546,7 +553,8 @@ export interface TorrentPreview {
 export type TorrentInspectUpdate = { id: number; title: string } & (
   | { state: "resolving" }
   | { state: "ready"; preview: TorrentPreview }
-  | { state: "failed"; message: string }
+  /** `message` is Rust's Turkish fallback; `code`/`params` when the failure has one (see `failureText`). */
+  | { state: "failed"; message: string; code?: string; params?: Record<string, number> }
 );
 
 export type TorrentStatus = "checking" | "downloading" | "seeding" | "paused" | "completed" | "error";
@@ -1214,12 +1222,15 @@ export class IpcCallError extends Error {
   readonly command: string;
   /** `"unknown"` when the failure didn't come from `AppError` (e.g. not running in Tauri). */
   readonly kind: IpcErrorKind | "unknown";
+  /** The failure's code and values, when Rust sent one (`message` stays the Turkish fallback). */
+  readonly coded: ErrorCode | null;
 
-  constructor(command: string, kind: IpcErrorKind | "unknown", message: string) {
+  constructor(command: string, kind: IpcErrorKind | "unknown", message: string, coded: ErrorCode | null = null) {
     super(message);
     this.name = "IpcCallError";
     this.command = command;
     this.kind = kind;
+    this.coded = coded;
   }
 }
 
@@ -1234,9 +1245,14 @@ function isAppError(e: unknown): e is { kind: IpcErrorKind; message: string } {
   );
 }
 
-/** A user-facing message for any rejection from `ipc.*`. */
+/** The text of a failed torrent preview, in the interface language when the failure is coded. */
+export function failureText(update: { message: string; code?: string; params?: Record<string, number> }): string {
+  return describeError(update.message, readErrorCode(update), getT());
+}
+
+/** A user-facing message for any rejection from `ipc.*`, in the interface language when the failure is coded. */
 export function errorMessage(e: unknown): string {
-  if (e instanceof IpcCallError) return e.message;
+  if (e instanceof IpcCallError) return describeError(e.message, e.coded, getT());
   if (e instanceof Error) return e.message;
   return String(e);
 }
@@ -1251,7 +1267,7 @@ async function call<K extends keyof Commands>(
   try {
     return await invoke<Commands[K]["result"]>(command, args);
   } catch (e) {
-    if (isAppError(e)) throw new IpcCallError(command, e.kind, e.message);
+    if (isAppError(e)) throw new IpcCallError(command, e.kind, e.message, readErrorCode(e));
     throw new IpcCallError(command, "unknown", String(e));
   }
 }
@@ -1602,7 +1618,7 @@ function isInspectUpdate(p: unknown): p is TorrentInspectUpdate {
     case "ready":
       return isPreview(p.preview);
     case "failed":
-      return typeof p.message === "string";
+      return typeof p.message === "string" && (p.code === undefined || typeof p.code === "string");
     default:
       return false;
   }

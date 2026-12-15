@@ -319,6 +319,11 @@ const MIGRATIONS: &[&str] = &[
         status TEXT NOT NULL CHECK (status IN ('found', 'not_found')),
         checked_at INTEGER NOT NULL
     );",
+    // 18 — Step 5.2: the last refresh error's code (`core::error::ErrorCode`
+    // as JSON: `{"code":"net.status","params":{"status":403}}`), so the
+    // frontend words it in the interface language. `last_error` keeps the
+    // Turkish text for errors without a code. NULL with `last_error`.
+    "ALTER TABLE catalog_sources ADD COLUMN last_error_code TEXT;",
 ];
 
 #[derive(Clone)]

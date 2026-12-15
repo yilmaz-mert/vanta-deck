@@ -1,7 +1,8 @@
 //! Orchestration of the catalog module: adding and refreshing sources
 //! (network → parse → one transaction), the local search, sending an entry
 //! to the torrent client and opening its links. Parsing, cleaning, matching
-//! and SQL live in their own files.
+//! and SQL live in their own files. A source behind Cloudflare's browser
+//! check falls back to an isolated verification window (`browser_fetch`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 
+use super::browser_fetch::{self, BrowserFetcher};
 use super::covers::Covers;
 use super::model::{
     CatalogPage, CatalogQuery, CatalogRefreshReport, CatalogSource, CoverResolved, DEFAULT_PAGE_SIZE, MAX_COVER_TITLES, MAX_PAGE_SIZE,
@@ -21,14 +23,14 @@ use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus};
 use crate::core::magnet;
-use crate::core::net::{self, Validators};
+use crate::core::net::{self, Fetched, NetError, Validators};
 use crate::core::title::normalize_title;
 
 /// Pushed to every window when sources or entries change.
 pub const CATALOG_CHANGED_EVENT: &str = "vanta://catalog-changed";
 
-/// Catalogs can be large: up to this much JSON per source.
-const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
+/// Catalogs can be large: up to this much JSON per source (either path).
+const MAX_CATALOG_BYTES: usize = browser_fetch::MAX_CATALOG_BYTES as usize;
 /// …and this long to arrive.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_URL_CHARS: usize = 2_048;
@@ -48,15 +50,17 @@ struct Inner {
     bus: EventBus,
     http: reqwest::Client,
     covers: Covers,
+    /// The Cloudflare fallback (one verification window at a time).
+    browser: BrowserFetcher,
     /// One add or refresh at a time.
     busy: Mutex<()>,
 }
 
 impl Catalog {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf, browser: BrowserFetcher) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
         let covers = Covers::new(app.clone(), db.clone(), http.clone(), images_dir);
-        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, covers, busy: Mutex::new(()) }) })
+        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, covers, browser, busy: Mutex::new(()) }) })
     }
 
     fn db(&self) -> &Db {
@@ -85,7 +89,7 @@ impl Catalog {
         if self.db().run(move |c| repo::source_exists(c, &checked)).await? {
             return Err(AppError::Conflict("Bu katalog zaten ekli".into()));
         }
-        let fetched = net::fetch_within(&self.inner.http, &url, MAX_CATALOG_BYTES, &Validators::default(), CATALOG_TIMEOUT).await?;
+        let fetched = self.fetch_catalog(&url, &Validators::default()).await?;
         let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
         let (parsed, items) = read(body).await?;
         let name = name_of(&parsed, &url);
@@ -133,8 +137,9 @@ impl Catalog {
                     report.failed += 1;
                     tracing::info!(source_id = row.id, error = %err, "catalog refresh failed");
                     let message: String = err.to_string().chars().take(MAX_ERROR_CHARS).collect();
+                    let code = err.code();
                     let id = row.id;
-                    if let Err(err) = self.db().run(move |c| repo::set_error(c, id, &message, unix_now())).await {
+                    if let Err(err) = self.db().run(move |c| repo::set_error(c, id, &message, code.as_ref(), unix_now())).await {
                         tracing::warn!(error = %err, "could not record a catalog error");
                     }
                 }
@@ -147,7 +152,7 @@ impl Catalog {
     /// `true` when the catalog changed and was stored again.
     async fn refresh_one(&self, row: &SourceRow) -> AppResult<bool> {
         let validators = Validators { etag: row.etag.clone(), last_modified: row.last_modified.clone() };
-        let fetched = net::fetch_within(&self.inner.http, &row.url, MAX_CATALOG_BYTES, &validators, CATALOG_TIMEOUT).await?;
+        let fetched = self.fetch_catalog(&row.url, &validators).await?;
         let id = row.id;
         let Some(body) = fetched.body else {
             let etag = fetched.etag.or_else(|| row.etag.clone());
@@ -161,6 +166,19 @@ impl Catalog {
             .run(move |c| repo::replace_items(c, id, &name, &items, fetched.etag.as_deref(), fetched.last_modified.as_deref(), unix_now()))
             .await?;
         Ok(true)
+    }
+
+    /// The catalog at `url`: directly, or — when Cloudflare answers with its
+    /// browser check — through the isolated verification window (no
+    /// validators there: the answer is always the full document).
+    async fn fetch_catalog(&self, url: &str, validators: &Validators) -> AppResult<Fetched> {
+        match net::fetch_within(&self.inner.http, url, MAX_CATALOG_BYTES, validators, CATALOG_TIMEOUT).await {
+            Err(AppError::Net(NetError::CloudflareChallenge)) => {
+                let body = self.inner.browser.fetch(url).await?;
+                Ok(Fetched { body: Some(body), etag: None, last_modified: None })
+            }
+            other => other,
+        }
     }
 
     /// One page of the local search, each card marked with its library status.

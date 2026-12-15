@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::error::{AppError, ErrorCode};
+
 /// Files listed in a preview; the rest is only counted.
 pub const PREVIEW_FILES: usize = 500;
 
@@ -40,7 +42,19 @@ pub enum InspectState {
     /// Fetching the metadata (a magnet asks the swarm; up to 25 s).
     Resolving,
     Ready { preview: Preview },
-    Failed { message: String },
+    /// `message` is the Turkish fallback; `code`/`params` (when the failure
+    /// has one) let the frontend word it in the interface language.
+    Failed {
+        message: String,
+        #[serde(flatten)]
+        coded: Option<ErrorCode>,
+    },
+}
+
+impl InspectState {
+    pub fn failed(err: &AppError) -> Self {
+        Self::Failed { message: err.to_string(), coded: err.code() }
+    }
 }
 
 /// Payload of `vanta://torrent-confirm`: one step of a preview.
@@ -447,3 +461,22 @@ pub struct TorrentSettingsInput {
 /// Highest speed limit accepted (KiB/s, about 1 GB/s): beyond it a limit is
 /// meaningless and the byte rate would not fit the engine's 32-bit field.
 pub const MAX_LIMIT_KBPS: u32 = 1_000_000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_preview_carries_the_code_of_a_coded_error() -> Result<(), serde_json::Error> {
+        let update = |err: AppError| InspectUpdate { id: 3, title: "x".into(), state: InspectState::failed(&err) };
+        let json = serde_json::to_value(update(AppError::MetadataTimeout { secs: 25 }))?;
+        assert_eq!(json["state"], "failed");
+        assert_eq!(json["message"], "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir");
+        assert_eq!(json["code"], "torrent.metadataTimeout");
+        assert_eq!(json["params"]["secs"], 25);
+        let json = serde_json::to_value(update(AppError::InvalidInput("Geçersiz magnet".into())))?;
+        assert_eq!(json["message"], "Geçersiz magnet");
+        assert!(json.get("code").is_none(), "an uncoded error keeps the old shape");
+        Ok(())
+    }
+}

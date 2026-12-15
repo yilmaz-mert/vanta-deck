@@ -10,7 +10,7 @@ use super::matching::LibraryGame;
 use super::model::{CatalogItem, CatalogQuery, CatalogSort, CatalogSource, LibraryMatch};
 use super::parse::ParsedEntry;
 use super::title_clean;
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::title::normalize_title;
 
 /// A `not_found` cover is looked up again after this long.
@@ -69,7 +69,7 @@ pub struct SourceRow {
     pub last_modified: Option<String>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, name, enabled, item_count, last_error, last_fetched_at, created_at";
+const SOURCE_COLUMNS: &str = "id, url, name, enabled, item_count, last_error, last_fetched_at, created_at, last_error_code";
 
 fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
     Ok(CatalogSource {
@@ -79,6 +79,8 @@ fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
         enabled: r.get(3)?,
         item_count: r.get(4)?,
         last_error: r.get(5)?,
+        // Unreadable JSON (never written so) falls back to the text.
+        last_error_code: r.get::<_, Option<String>>(8)?.and_then(|json| serde_json::from_str(&json).ok()),
         last_fetched_at: r.get(6)?,
         created_at: r.get(7)?,
     })
@@ -202,7 +204,8 @@ fn store_items(
     tx.execute("DELETE FROM catalog_seen", [])?;
     let count: u32 = tx.query_row("SELECT COUNT(*) FROM catalog_items WHERE source_id = ?1", [id], |r| r.get(0))?;
     tx.execute(
-        "UPDATE catalog_sources SET name = ?2, item_count = ?3, etag = ?4, last_modified = ?5, last_fetched_at = ?6, last_error = NULL
+        "UPDATE catalog_sources SET name = ?2, item_count = ?3, etag = ?4, last_modified = ?5, last_fetched_at = ?6, last_error = NULL,
+             last_error_code = NULL
          WHERE id = ?1",
         params![id, name, count, etag, modified, now],
     )?;
@@ -212,14 +215,20 @@ fn store_items(
 /// The source answered "not modified".
 pub fn set_not_modified(c: &Connection, id: i64, etag: Option<&str>, modified: Option<&str>, now: i64) -> AppResult<()> {
     c.execute(
-        "UPDATE catalog_sources SET etag = ?2, last_modified = ?3, last_fetched_at = ?4, last_error = NULL WHERE id = ?1",
+        "UPDATE catalog_sources SET etag = ?2, last_modified = ?3, last_fetched_at = ?4, last_error = NULL, last_error_code = NULL
+         WHERE id = ?1",
         params![id, etag, modified, now],
     )?;
     Ok(())
 }
 
-pub fn set_error(c: &Connection, id: i64, message: &str, now: i64) -> AppResult<()> {
-    c.execute("UPDATE catalog_sources SET last_error = ?2, last_fetched_at = ?3 WHERE id = ?1", params![id, message, now])?;
+/// Records a failed refresh: the Turkish text and, when it has one, the code.
+pub fn set_error(c: &Connection, id: i64, message: &str, code: Option<&ErrorCode>, now: i64) -> AppResult<()> {
+    let code = code.map(serde_json::to_string).transpose().map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    c.execute(
+        "UPDATE catalog_sources SET last_error = ?2, last_error_code = ?3, last_fetched_at = ?4 WHERE id = ?1",
+        params![id, message, code, now],
+    )?;
     Ok(())
 }
 
@@ -501,6 +510,25 @@ mod tests {
             assert_eq!(page(c, CatalogQuery { query: "elden".into(), ..Default::default() })?.1, 0, "the index forgot it too");
             assert_eq!(page(c, CatalogQuery { query: "stardew".into(), ..Default::default() })?.1, 1);
             assert_eq!(source(c, id)?.name, "A2");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_its_code_until_the_next_success() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let id = with_source(c)?;
+            let coded = ErrorCode::with("net.status", "status", 403);
+            set_error(c, id, "Sunucu 403 yanıtı verdi", Some(&coded), 20)?;
+            let failed = source(c, id)?;
+            assert_eq!((failed.last_error.as_deref(), failed.last_error_code), (Some("Sunucu 403 yanıtı verdi"), Some(coded)));
+            set_error(c, id, "Katalog okunamadı", None, 21)?;
+            assert_eq!(source(c, id)?.last_error_code, None, "an uncoded error clears the old code");
+            set_error(c, id, "x", Some(&ErrorCode::new("net.connect")), 22)?;
+            set_not_modified(c, id, None, None, 23)?;
+            let ok = source(c, id)?;
+            assert_eq!((ok.last_error, ok.last_error_code), (None, None));
             Ok(())
         })
     }

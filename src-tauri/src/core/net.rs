@@ -11,6 +11,11 @@
 //!   (rejects IP literals that are not public).
 //! - [`host_client`] — the same, but a redirect may only stay on one host
 //!   (a search address tied to its source's site).
+//! - [`NetError`] — failures with a stable code the frontend words itself
+//!   (TR/EN); a Cloudflare challenge page is told apart from a plain `403`
+//!   ([`is_cloudflare_challenge`]) so a caller can fall back to a browser.
+//! - [`check_public_host`] — resolves a host and refuses it unless every
+//!   address is public (for a request this module does not make itself).
 //!
 //! The system proxy is ignored: a proxy resolves names itself, which would
 //! bypass the address check.
@@ -23,9 +28,75 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
 use reqwest::{StatusCode, Url, header};
 
-use super::error::{AppError, AppResult};
+use super::error::{AppError, AppResult, ErrorCode};
 
 pub const MAX_REDIRECTS: usize = 5;
+
+/// How much of a refused answer is read to tell a Cloudflare challenge apart.
+const CHALLENGE_SNIFF_BYTES: usize = 64 * 1024;
+/// Text only a Cloudflare challenge page carries.
+const CHALLENGE_MARKERS: [&str; 3] = ["cdn-cgi/challenge-platform", "Just a moment...", "_cf_chl_opt"];
+
+/// A request that failed. Each has a stable [`ErrorCode`] the frontend
+/// translates; the Turkish text is the fallback (and the log line). Never
+/// carries the address: it may hold a private token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NetError {
+    /// The server answered with this non-success HTTP status.
+    #[error("Sunucu {0} yanıtı verdi")]
+    Status(u16),
+    #[error("Sunucu zamanında yanıt vermedi")]
+    Timeout,
+    #[error("Yönlendirme reddedildi (yalnızca https ve genel adresler)")]
+    Redirect,
+    #[error("Sunucuya bağlanılamadı")]
+    Connect,
+    #[error("Ağ hatası")]
+    Other,
+    /// The body is larger than this many MB.
+    #[error("Yanıt {0} MB sınırını aşıyor")]
+    TooLarge(usize),
+    /// The server put a Cloudflare "checking your browser" page in front of
+    /// the document (`403`/`503`).
+    #[error("Kaynak Cloudflare tarayıcı doğrulaması istiyor")]
+    CloudflareChallenge,
+    /// The user closed the verification window.
+    #[error("Kaynak doğrulaması iptal edildi")]
+    VerificationCancelled,
+    /// The verification window got no document within this many seconds.
+    #[error("Kaynak doğrulaması {0} saniyede tamamlanmadı")]
+    VerificationTimeout(u64),
+}
+
+impl NetError {
+    pub fn code(&self) -> ErrorCode {
+        match *self {
+            Self::Status(status) => ErrorCode::with("net.status", "status", u64::from(status)),
+            Self::Timeout => ErrorCode::new("net.timeout"),
+            Self::Redirect => ErrorCode::new("net.redirect"),
+            Self::Connect => ErrorCode::new("net.connect"),
+            Self::Other => ErrorCode::new("net.other"),
+            Self::TooLarge(mb) => ErrorCode::with("net.tooLarge", "mb", mb as u64),
+            Self::CloudflareChallenge => ErrorCode::new("net.cloudflare"),
+            Self::VerificationCancelled => ErrorCode::new("verify.cancelled"),
+            Self::VerificationTimeout(secs) => ErrorCode::with("verify.timeout", "secs", secs),
+        }
+    }
+}
+
+/// `true` when a refused answer (`403`/`503`) is Cloudflare's challenge page
+/// rather than a real refusal: Cloudflare's `cf-mitigated: challenge` header,
+/// or the page's own markers in the first bytes of `body`.
+pub fn is_cloudflare_challenge(status: u16, cf_mitigated: Option<&str>, body: &[u8]) -> bool {
+    if status != 403 && status != 503 {
+        return false;
+    }
+    if cf_mitigated.is_some_and(|v| v.trim().eq_ignore_ascii_case("challenge")) {
+        return true;
+    }
+    let text = String::from_utf8_lossy(&body[..body.len().min(CHALLENGE_SNIFF_BYTES)]);
+    CHALLENGE_MARKERS.iter().any(|marker| text.contains(marker))
+}
 
 /// `true` for an address that is reachable from the open internet.
 pub fn is_public_ip(ip: IpAddr) -> bool {
@@ -116,6 +187,26 @@ fn check_url(url: &Url) -> AppResult<()> {
 
 fn not_public() -> AppError {
     AppError::InvalidInput("Bu adres yerel ağa ya da özel bir adrese çıkıyor; yalnızca herkese açık siteler eklenebilir".into())
+}
+
+/// Checks `url` ([`parse_https_url`]'s rules) and resolves its host: every
+/// address it answers with must be public. For a page this module does not
+/// load itself (a browser window), so its own resolver cannot filter.
+pub async fn check_public_host(url: &Url) -> AppResult<()> {
+    check_url(url)?;
+    let Some(host) = url.host_str() else {
+        return Err(AppError::InvalidInput("Adreste sunucu adı yok".into()));
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
+    if host.parse::<IpAddr>().is_ok() {
+        return Ok(()); // a literal: `check_url` judged it
+    }
+    let port = url.port_or_known_default().unwrap_or(443);
+    let found: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port)).await.map_err(|_| NetError::Connect)?.collect();
+    if found.is_empty() || !found.iter().all(|a| is_public_ip(a.ip())) {
+        return Err(not_public());
+    }
+    Ok(())
 }
 
 /// DNS that drops every address that is not public. A name with no public
@@ -254,11 +345,22 @@ async fn get(
     let header_of = |name| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let etag = header_of(header::ETAG);
     let last_modified = header_of(header::LAST_MODIFIED);
-    if response.status() == StatusCode::NOT_MODIFIED {
+    let cf_mitigated = header_of(header::HeaderName::from_static("cf-mitigated"));
+    let status = response.status();
+    if status == StatusCode::NOT_MODIFIED {
         return Ok(Fetched { body: None, etag, last_modified });
     }
-    if !response.status().is_success() {
-        return Err(AppError::Remote(format!("Sunucu {} yanıtı verdi", response.status().as_u16())));
+    if !status.is_success() {
+        let status = status.as_u16();
+        let sniffed = if cf_mitigated.is_none() && (status == 403 || status == 503) {
+            read_prefix(&mut response, CHALLENGE_SNIFF_BYTES).await
+        } else {
+            Vec::new()
+        };
+        if is_cloudflare_challenge(status, cf_mitigated.as_deref(), &sniffed) {
+            return Err(NetError::CloudflareChallenge.into());
+        }
+        return Err(NetError::Status(status).into());
     }
     let body = read_body(&mut response, max_bytes).await?;
     Ok(Fetched { body: Some(body), etag, last_modified })
@@ -279,23 +381,35 @@ async fn read_body(response: &mut reqwest::Response, max_bytes: usize) -> AppRes
     Ok(body)
 }
 
+/// The first `limit` bytes of a body (less when it is shorter or breaks off).
+async fn read_prefix(response: &mut reqwest::Response, limit: usize) -> Vec<u8> {
+    let mut body = Vec::new();
+    while body.len() < limit {
+        match response.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk[..chunk.len().min(limit - body.len())]),
+            Ok(None) | Err(_) => break,
+        }
+    }
+    body
+}
+
 /// A short message without the address: the underlying error would print the
 /// full URL (query string included), which may hold a private token.
 fn network_error(err: reqwest::Error) -> AppError {
-    let message = if err.is_timeout() {
-        "Sunucu zamanında yanıt vermedi"
+    let kind = if err.is_timeout() {
+        NetError::Timeout
     } else if err.is_redirect() {
-        "Yönlendirme reddedildi (yalnızca https ve genel adresler)"
+        NetError::Redirect
     } else if err.is_connect() {
-        "Sunucuya bağlanılamadı"
+        NetError::Connect
     } else {
-        "Ağ hatası"
+        NetError::Other
     };
-    AppError::Remote(message.into())
+    kind.into()
 }
 
 fn too_big(max_bytes: usize) -> AppError {
-    AppError::Remote(format!("Yanıt {} MB sınırını aşıyor", max_bytes / 1_048_576))
+    NetError::TooLarge(max_bytes / 1_048_576).into()
 }
 
 #[cfg(test)]
@@ -334,5 +448,33 @@ mod tests {
             assert!(parse_https_url(bad).is_err(), "{bad}");
         }
         Ok(())
+    }
+
+    const CHALLENGE_PAGE: &str = r#"<!DOCTYPE html><html><head><title>Just a moment...</title></head>
+        <body><script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script></body></html>"#;
+
+    #[test]
+    fn a_cloudflare_challenge_is_told_apart_from_a_plain_refusal() {
+        assert!(is_cloudflare_challenge(403, Some("challenge"), b""), "the header alone is enough");
+        assert!(is_cloudflare_challenge(503, Some(" Challenge "), b""));
+        assert!(is_cloudflare_challenge(403, None, CHALLENGE_PAGE.as_bytes()), "the page's markers");
+        assert!(is_cloudflare_challenge(503, None, b"<script>window._cf_chl_opt={}</script>"));
+        assert!(!is_cloudflare_challenge(403, None, b"<h1>403 Forbidden</h1>"), "a plain 403");
+        assert!(!is_cloudflare_challenge(403, Some("block"), b"Access denied"), "a block is no challenge");
+        assert!(!is_cloudflare_challenge(404, Some("challenge"), CHALLENGE_PAGE.as_bytes()), "only 403/503");
+        assert!(!is_cloudflare_challenge(200, None, CHALLENGE_PAGE.as_bytes()));
+    }
+
+    #[test]
+    fn failures_carry_stable_codes() {
+        let status = NetError::Status(403).code();
+        assert_eq!((status.code.as_str(), status.params.get("status")), ("net.status", Some(&403)));
+        assert_eq!(NetError::Status(404).to_string(), "Sunucu 404 yanıtı verdi");
+        assert_eq!(NetError::Connect.code().code, "net.connect");
+        assert_eq!(NetError::CloudflareChallenge.code().code, "net.cloudflare");
+        assert_eq!(NetError::VerificationCancelled.code().code, "verify.cancelled");
+        let timeout = NetError::VerificationTimeout(90).code();
+        assert_eq!((timeout.code.as_str(), timeout.params.get("secs")), ("verify.timeout", Some(&90)));
+        assert_eq!(NetError::TooLarge(32).code().params.get("mb"), Some(&32));
     }
 }

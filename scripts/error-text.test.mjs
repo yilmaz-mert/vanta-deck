@@ -1,0 +1,73 @@
+// Run with `pnpm test`: coded Rust failures are worded in the interface language (TR/EN).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { en } from "../src/i18n/en/index.ts";
+import { tr } from "../src/i18n/tr/index.ts";
+import { codedText, describeError, readErrorCode } from "../src/lib/error-text.ts";
+
+/** An IPC error exactly as Rust serializes it (`core::error`). */
+const ipcError = (code, params, message) => ({ kind: "remote", message, code, params });
+
+test("HTTP 403 and 404 in both languages", () => {
+  const forbidden = readErrorCode(ipcError("net.status", { status: 403 }, "Sunucu 403 yanıtı verdi"));
+  assert.equal(describeError("Sunucu 403 yanıtı verdi", forbidden, tr), "Sunucu 403 yanıtı verdi");
+  assert.equal(describeError("Sunucu 403 yanıtı verdi", forbidden, en), "The server responded with 403");
+  const missing = readErrorCode(ipcError("net.status", { status: 404 }, "Sunucu 404 yanıtı verdi"));
+  assert.equal(describeError("x", missing, tr), "Sunucu 404 yanıtı verdi");
+  assert.equal(describeError("x", missing, en), "The server responded with 404");
+});
+
+test("connection failure", () => {
+  const coded = readErrorCode(ipcError("net.connect", {}, "Sunucuya bağlanılamadı"));
+  assert.equal(describeError("Sunucuya bağlanılamadı", coded, tr), "Sunucuya bağlanılamadı");
+  assert.equal(describeError("Sunucuya bağlanılamadı", coded, en), "Could not connect to the server");
+});
+
+test("torrent metadata timeout keeps its seconds", () => {
+  const update = { state: "failed", message: "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir", code: "torrent.metadataTimeout", params: { secs: 25 } };
+  assert.equal(describeError(update.message, readErrorCode(update), tr), "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir");
+  assert.equal(describeError(update.message, readErrorCode(update), en), "Couldn't get the metadata within 25 seconds; nobody may be sharing it right now");
+});
+
+test("Cloudflare challenge, verification cancelled and timed out", () => {
+  assert.equal(codedText({ code: "net.cloudflare", params: {} }, en), "The source requires a Cloudflare browser check");
+  assert.equal(codedText({ code: "net.cloudflare", params: {} }, tr), "Kaynak Cloudflare tarayıcı doğrulaması istiyor");
+  const cancelled = { code: "verify.cancelled", params: {} };
+  assert.equal(codedText(cancelled, en), "Source verification was cancelled: the verification window was closed");
+  assert.equal(codedText(cancelled, tr), "Kaynak doğrulaması iptal edildi: doğrulama penceresi kapatıldı");
+  const timedOut = { code: "verify.timeout", params: { secs: 90 } };
+  assert.equal(codedText(timedOut, en), "Source verification did not finish within 90 seconds");
+  assert.equal(codedText(timedOut, tr), "Kaynak doğrulaması 90 saniyede tamamlanmadı");
+});
+
+test("every code Rust sends has a text in both languages", () => {
+  const codes = [
+    ["net.status", { status: 500 }],
+    ["net.timeout", {}],
+    ["net.redirect", {}],
+    ["net.connect", {}],
+    ["net.other", {}],
+    ["net.tooLarge", { mb: 32 }],
+    ["net.cloudflare", {}],
+    ["verify.cancelled", {}],
+    ["verify.timeout", { secs: 90 }],
+    ["torrent.metadataTimeout", { secs: 25 }],
+  ];
+  for (const [code, params] of codes) {
+    for (const m of [tr, en]) assert.equal(typeof codedText({ code, params }, m), "string", code);
+  }
+});
+
+test("an unknown code, a missing value or no code falls back to Rust's message", () => {
+  assert.equal(describeError("Eski metin", { code: "net.someday", params: {} }, en), "Eski metin");
+  assert.equal(describeError("Sunucu 403 yanıtı verdi", { code: "net.status", params: {} }, en), "Sunucu 403 yanıtı verdi");
+  assert.equal(describeError("Oyun bulunamadı", readErrorCode({ kind: "notFound", message: "Oyun bulunamadı" }), en), "Oyun bulunamadı");
+  assert.equal(describeError("x", null, en), "x");
+});
+
+test("readErrorCode keeps only numeric values", () => {
+  assert.deepEqual(readErrorCode({ code: "net.status", params: { status: 403, bad: "403", nan: Number.NaN } }), { code: "net.status", params: { status: 403 } });
+  assert.deepEqual(readErrorCode({ code: "net.connect" }), { code: "net.connect", params: {} });
+  assert.equal(readErrorCode({ code: 3 }), null);
+  assert.equal(readErrorCode(null), null);
+});

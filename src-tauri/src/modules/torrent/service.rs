@@ -293,7 +293,7 @@ impl Torrents {
                     lock(&torrents.inner.inspections).ready(id, ready).then_some(InspectState::Ready { preview })
                 }
                 Err(err) => {
-                    lock(&torrents.inner.inspections).fail(id).then(|| InspectState::Failed { message: err.to_string() })
+                    lock(&torrents.inner.inspections).fail(id).then(|| InspectState::failed(&err))
                 }
             };
             lock(&torrents.inner.resolving).remove(&id);
@@ -332,7 +332,7 @@ impl Torrents {
         let options = AddTorrentOptions { list_only: true, ..AddTorrentOptions::default() };
         let response = tokio::time::timeout(MAGNET_TIMEOUT, session.add_torrent(add, Some(options)))
             .await
-            .map_err(|_| AppError::Remote("Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir".into()))?
+            .map_err(|_| AppError::MetadataTimeout { secs: MAGNET_TIMEOUT.as_secs() })?
             .map_err(fixed_error("Torrent okunamadı (geçersiz ya da bozuk)"))?;
         let AddTorrentResponse::ListOnly(listed) = response else {
             return Err(AppError::Conflict(ALREADY_ADDED.into()));
@@ -1070,7 +1070,7 @@ impl Torrents {
         };
         if let Err(err) = source.and_then(|source| self.begin(source, title.clone())) {
             // No preview id exists yet; `0` is never issued and only shows the error.
-            self.confirm(InspectUpdate { id: 0, title, state: InspectState::Failed { message: err.to_string() } });
+            self.confirm(InspectUpdate { id: 0, title, state: InspectState::failed(&err) });
         }
     }
 }
