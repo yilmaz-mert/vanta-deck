@@ -235,6 +235,17 @@ const MIGRATIONS: &[&str] = &[
         last_cleaned_at INTEGER
     );
     INSERT INTO maintenance_stats (id) VALUES (1);",
+    // 15 — Step 4.4: games whose exe must start elevated (through the UAC
+    // prompt, never the app itself), where each session came from
+    // ('app' = started by Vanta Deck, 'external' = found running), and the
+    // library's own settings (one row): passive capture of outside launches.
+    "ALTER TABLE games ADD COLUMN run_as_admin INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE play_sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'app';
+    CREATE TABLE library_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        capture_external INTEGER NOT NULL DEFAULT 1
+    );
+    INSERT INTO library_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]
@@ -414,6 +425,30 @@ mod tests {
     }
 
     #[test]
+    fn migration_15_adds_elevation_session_source_and_library_settings() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..14] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 14)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        conn.execute("INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs) VALUES ('g', 1, 61, 60)", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let admin: i64 = c.query_row("SELECT run_as_admin FROM games WHERE id = 'g'", [], |r| r.get(0))?;
+            assert_eq!(admin, 0, "existing games start without elevation");
+            let source: String = c.query_row("SELECT source FROM play_sessions", [], |r| r.get(0))?;
+            assert_eq!(source, "app", "earlier sessions were all started by the app");
+            let capture: i64 = c.query_row("SELECT capture_external FROM library_settings", [], |r| r.get(0))?;
+            assert_eq!(capture, 1, "passive capture is on by default");
+            assert!(c.execute("INSERT INTO library_settings (id) VALUES (2)", []).is_err(), "one settings row");
+            Ok(())
+        })
+    }
+
+    #[test]
     fn migration_13_adds_automation_next_to_existing_data() -> AppResult<()> {
         let conn = Connection::open_in_memory()?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -463,7 +498,7 @@ mod tests {
             [],
         )?;
         let db = Db::configure(conn)?;
-        assert_eq!(user_version(&db)?, 14);
+        assert_eq!(user_version(&db)?, latest());
         db.run_blocking(|c| {
             let row: (i64, i64, Option<i64>) =
                 c.query_row("SELECT freed_bytes_total, clean_runs, last_cleaned_at FROM maintenance_stats WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;

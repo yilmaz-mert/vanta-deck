@@ -5,8 +5,8 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
@@ -15,16 +15,17 @@ use tokio::sync::Notify;
 use super::artwork::{
     ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, is_over_size_limit,
 };
-use super::launcher;
+use super::launcher::{self, Started, Target};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
-    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GamePatch, GameStatus, ImportReport, NewGame,
-    ScanRoot, missing_artwork,
+    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GamePatch, GameStatus, ImportReport,
+    LibrarySettings, NewGame, ScanRoot, SessionSource, missing_artwork,
 };
 use super::repo::{self, SlotOutcome, SlotWrite};
 use super::scanner::{self, ScanReport};
 use super::steam;
-use super::tracker::{self, Appeared, FinishedSession, Launch, Tracker};
+use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
+use super::watcher::{self, Sighting, Watcher};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -44,6 +45,28 @@ const ARTWORK_PACE: Duration = Duration::from_millis(300);
 const ARTWORK_GIVE_UP_AFTER: u32 = 3;
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
+/// How often the process table is searched for games started outside
+/// Vanta Deck. With sessions running (2 s polls) this is every other poll.
+const WATCH_INTERVAL: Duration = Duration::from_secs(4);
+
+/// Passive capture of games started outside Vanta Deck (Steam, shortcuts).
+#[derive(Default)]
+struct Capture {
+    enabled: AtomicBool,
+    /// When watching (re)started, unix seconds: a found game counts from
+    /// here at the earliest.
+    since: AtomicI64,
+    /// Bumped by every library change; the watcher is rebuilt when it moved.
+    generation: AtomicU64,
+    watcher: Mutex<Option<(u64, Arc<Watcher>)>>,
+}
+
+impl Capture {
+    fn cached(&self) -> MutexGuard<'_, Option<(u64, Arc<Watcher>)>> {
+        // Plain data replaced in one statement: a poisoned lock is consistent.
+        self.watcher.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
@@ -53,6 +76,7 @@ pub struct Library {
     app: AppHandle,
     tracker: Arc<Tracker>,
     wake: Arc<Notify>,
+    capture: Arc<Capture>,
     sgdb: SteamGridDb,
     store: ArtworkStore,
     steam: SteamWeb,
@@ -115,6 +139,7 @@ impl Library {
             app,
             tracker: Arc::new(Tracker::default()),
             wake: Arc::new(Notify::new()),
+            capture: Arc::new(Capture::default()),
             sgdb: SteamGridDb::new()?,
             store: ArtworkStore::new(covers_dir),
             steam: SteamWeb::new()?,
@@ -131,6 +156,7 @@ impl Library {
     }
 
     fn changed(&self) {
+        self.capture.generation.fetch_add(1, Ordering::SeqCst);
         self.emit(LIBRARY_CHANGED_EVENT, ());
     }
 
@@ -314,14 +340,16 @@ impl Library {
         // never left untracked by a database failure.
         let started_at = unix_now();
         let game_id = game.id.clone();
-        let session_id = self.db.run(move |c| repo::start_session(c, &game_id, started_at)).await?;
+        let session_id =
+            self.db.run(move |c| repo::start_session(c, &game_id, started_at, SessionSource::App)).await?;
 
+        // `None`: handed to Steam.
         let launched = match self.steam_app_id_to_run(game).await {
             Some(app_id) => open_link(steam::run_url(app_id)).await.map(|()| None),
             None => self.spawn_exe(game).await.map(Some),
         };
-        let pid = match launched {
-            Ok(pid) => pid,
+        let started = match launched {
+            Ok(started) => started,
             Err(err) => {
                 if let Err(cleanup) = self.db.run(move |c| repo::delete_session(c, session_id)).await {
                     tracing::warn!(error = %cleanup, "could not drop the session of a failed launch");
@@ -329,31 +357,43 @@ impl Library {
                 return Err(err);
             }
         };
-        if pid.is_none()
+        let (start, started_at) = match started {
+            None | Some(Started::Elevated { pid: None }) => (Start::Awaited, started_at),
+            Some(Started::Direct { pid }) => (Start::Pid(pid), started_at),
+            Some(Started::Elevated { pid: Some(pid) }) => {
+                // The user took a moment on the UAC prompt: play starts now.
+                let now = unix_now();
+                if let Err(err) = self.db.run(move |c| repo::session_appeared(c, session_id, now)).await {
+                    tracing::warn!(error = %err, "could not move the start of an elevated session");
+                }
+                (Start::Pid(pid), now)
+            }
+        };
+        if start == Start::Awaited
             && let Err(err) = self.db.run(move |c| repo::await_session(c, session_id)).await
         {
-            tracing::warn!(error = %err, "could not mark the session as awaiting Steam");
+            tracing::warn!(error = %err, "could not mark the session as awaiting its game");
         }
         self.tracker.begin(&Launch {
             game_id: &game.id,
             title: &game.title,
             exe_path: &game.exe_path,
             install_dir: &game.install_dir,
-            pid,
+            start,
             session_id,
             started_at,
         });
         self.wake.notify_one();
-        tracing::info!(game_id = %game.id, ?pid, "game launched");
+        tracing::info!(game_id = %game.id, ?start, elevated = matches!(started, Some(Started::Elevated { .. })), "game launched");
+        Ok(self.announce_launch(&game.id, &game.title, started_at))
+    }
 
-        self.bus.publish(DomainEvent::GameLaunched {
-            game_id: game.id.clone(),
-            title: game.title.clone(),
-            started_at,
-        });
-        let status = GameStatus { game_id: game.id.clone(), running: true, started_at: Some(started_at) };
+    /// Tells the other modules and every window that a game is running.
+    fn announce_launch(&self, game_id: &str, title: &str, started_at: i64) -> GameStatus {
+        self.bus.publish(DomainEvent::GameLaunched { game_id: game_id.to_owned(), title: title.to_owned(), started_at });
+        let status = GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(started_at) };
         self.emit(GAME_STATUS_EVENT, status.clone());
-        Ok(status)
+        status
     }
 
     /// The app id to hand to Steam, when this game is to be started that way.
@@ -368,19 +408,116 @@ impl Library {
         blocking(move || Ok(steam::app_id_for(&dir))).await.ok().flatten()
     }
 
-    async fn spawn_exe(&self, game: &Game) -> AppResult<u32> {
+    /// Starts the exe; may wait for the user's answer on the UAC prompt.
+    async fn spawn_exe(&self, game: &Game) -> AppResult<Started> {
         let exe = PathBuf::from(&game.exe_path);
         let install_dir = PathBuf::from(&game.install_dir);
-        let args = launcher::split_args(&game.launch_args);
+        let args = game.launch_args.clone();
+        let run_as_admin = game.run_as_admin;
         blocking(move || {
             // The exe's own folder first: most games resolve data relative to it.
             let cwd = match exe.parent() {
                 Some(dir) if dir.is_dir() => dir.to_path_buf(),
                 _ => install_dir,
             };
-            launcher::launch(&exe, &cwd, &args)
+            launcher::launch(&Target { exe: &exe, working_dir: &cwd, args: &args }, run_as_admin)
         })
         .await
+    }
+
+    pub async fn set_run_as_admin(&self, id: String, enabled: bool) -> AppResult<Game> {
+        let game = self.db.run(move |c| repo::set_run_as_admin(c, &id, enabled, unix_now())).await?;
+        self.changed();
+        Ok(game)
+    }
+
+    // ── Settings & passive capture ───────────────────────────────────────
+
+    pub async fn settings(&self) -> AppResult<LibrarySettings> {
+        self.db.run(|c| repo::library_settings(c)).await
+    }
+
+    pub async fn set_settings(&self, settings: LibrarySettings) -> AppResult<LibrarySettings> {
+        self.db.run(move |c| repo::set_library_settings(c, &settings)).await?;
+        self.apply_settings(settings);
+        Ok(settings)
+    }
+
+    /// Reads the stored settings at startup (before the tracker starts).
+    pub fn load_settings(&self) -> AppResult<()> {
+        let settings = self.db.run_blocking(|c| repo::library_settings(c))?;
+        self.apply_settings(settings);
+        Ok(())
+    }
+
+    fn apply_settings(&self, settings: LibrarySettings) {
+        let was = self.capture.enabled.swap(settings.capture_external, Ordering::SeqCst);
+        if settings.capture_external && !was {
+            self.capture.since.store(unix_now(), Ordering::SeqCst);
+            // Wake the tracker loop if it is parked.
+            self.wake.notify_one();
+        }
+        tracing::info!(capture_external = settings.capture_external, "library settings applied");
+    }
+
+    /// The library as the passive watcher sees it; rebuilt after changes.
+    async fn watcher(&self) -> AppResult<Arc<Watcher>> {
+        let generation = self.capture.generation.load(Ordering::SeqCst);
+        if let Some((built, watcher)) = self.capture.cached().as_ref()
+            && *built == generation
+        {
+            return Ok(Arc::clone(watcher));
+        }
+        let watcher = Arc::new(Watcher::new(&self.list().await?));
+        // A change during the read leaves an older generation: rebuilt next time.
+        *self.capture.cached() = Some((generation, Arc::clone(&watcher)));
+        Ok(watcher)
+    }
+
+    /// Starts a session for every library game running without one.
+    async fn capture_external(&self, procs: &[ProcessInfo], now: i64) {
+        let watcher = match self.watcher().await {
+            Ok(watcher) => watcher,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not read the library for passive capture");
+                return;
+            }
+        };
+        if watcher.is_empty() {
+            return;
+        }
+        for sighting in watcher.sightings(procs) {
+            // The same reservation a launch takes: a game Vanta Deck is
+            // starting or already tracks is never captured a second time.
+            if !self.tracker.try_reserve(&sighting.game_id) {
+                continue;
+            }
+            let game_id = sighting.game_id.clone();
+            if let Err(err) = self.begin_found(sighting, now).await {
+                tracing::warn!(error = %err, %game_id, "could not start tracking an outside launch");
+                self.tracker.release(&game_id);
+            }
+        }
+    }
+
+    async fn begin_found(&self, sighting: Sighting, now: i64) -> AppResult<()> {
+        let Sighting { game_id, title, exe_path, install_dir, started } = sighting;
+        let started_at = watcher::found_started_at(started, self.capture.since.load(Ordering::SeqCst), now);
+        let id = game_id.clone();
+        let session_id =
+            self.db.run(move |c| repo::start_session(c, &id, started_at, SessionSource::External)).await?;
+        self.tracker.begin(&Launch {
+            game_id: &game_id,
+            title: &title,
+            exe_path: &exe_path,
+            install_dir: &install_dir,
+            start: Start::Found,
+            session_id,
+            started_at,
+        });
+        tracing::info!(%game_id, started_at, "game started outside Vanta Deck; tracking it");
+        self.announce_launch(&game_id, &title, started_at);
+        Ok(())
     }
 
     pub fn running(&self) -> Vec<GameStatus> {
@@ -388,20 +525,25 @@ impl Library {
     }
 
     /// Polls the process table every [`tracker::POLL_INTERVAL`] while at
-    /// least one game is running; parks on a notification otherwise.
+    /// least one game is running, and every [`WATCH_INTERVAL`] for games
+    /// started outside Vanta Deck while passive capture is on; parks on a
+    /// notification when neither is needed.
     pub fn spawn_tracker(&self) {
         let library = self.clone();
         tauri::async_runtime::spawn(async move {
             let mut system: Option<sysinfo::System> = None;
             let mut polls: u32 = 0;
+            let mut last_watch: Option<tokio::time::Instant> = None;
             loop {
-                if library.tracker.is_idle() {
+                let idle = library.tracker.is_idle();
+                if idle && !library.capture.enabled.load(Ordering::SeqCst) {
                     // Release the process table while nothing is tracked.
                     system = None;
+                    last_watch = None;
                     library.wake.notified().await;
                     continue;
                 }
-                tokio::time::sleep(tracker::POLL_INTERVAL).await;
+                tokio::time::sleep(if idle { WATCH_INTERVAL } else { tracker::POLL_INTERVAL }).await;
                 let current = match system.take() {
                     Some(s) => s,
                     None => match sysinfo::System::new() {
@@ -423,12 +565,20 @@ impl Library {
                     continue;
                 };
                 system = Some(current);
-                let finished = library.tracker.poll(&procs, unix_now());
+                let now = unix_now();
+                let finished = library.tracker.poll(&procs, now);
                 for appeared in library.tracker.take_appeared() {
                     library.begin_awaited(appeared).await;
                 }
                 for session in finished {
                     library.finish(session).await;
+                }
+                // After the sessions: a game whose session just ended is not
+                // running any more, one still tracked is skipped.
+                let due = last_watch.is_none_or(|at| at.elapsed() + tracker::POLL_INTERVAL / 2 >= WATCH_INTERVAL);
+                if due && library.capture.enabled.load(Ordering::SeqCst) {
+                    last_watch = Some(tokio::time::Instant::now());
+                    library.capture_external(&procs, now).await;
                 }
                 polls = polls.wrapping_add(1);
                 if polls.is_multiple_of(HEARTBEAT_EVERY_POLLS) {

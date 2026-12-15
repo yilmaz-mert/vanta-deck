@@ -4,14 +4,14 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::model::{ArtworkKind, Game, GameDetails, ImportReport, NewGame, ScanRoot};
+use super::model::{ArtworkKind, Game, GameDetails, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource};
 use super::news::PatchNote;
 use super::steam;
 use crate::core::error::{AppError, AppResult};
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at, steam_app_id, launch_via_steam";
+     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     Ok(Game {
@@ -32,6 +32,7 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         updated_at: row.get(14)?,
         steam_app_id: row.get(15)?,
         launch_via_steam: row.get(16)?,
+        run_as_admin: row.get(17)?,
     })
 }
 
@@ -113,6 +114,32 @@ pub fn set_favorite(conn: &Connection, id: &str, favorite: bool, now: i64) -> Ap
     get_game(conn, id)
 }
 
+pub fn set_run_as_admin(conn: &Connection, id: &str, enabled: bool, now: i64) -> AppResult<Game> {
+    let changed =
+        conn.execute("UPDATE games SET run_as_admin = ?2, updated_at = ?3 WHERE id = ?1", params![id, enabled, now])?;
+    if changed == 0 {
+        return Err(AppError::NotFound("Oyun".into()));
+    }
+    get_game(conn, id)
+}
+
+pub fn library_settings(conn: &Connection) -> AppResult<LibrarySettings> {
+    let capture_external = conn
+        .query_row("SELECT capture_external FROM library_settings WHERE id = 1", [], |r| r.get(0))
+        .optional()?
+        .unwrap_or(true);
+    Ok(LibrarySettings { capture_external })
+}
+
+pub fn set_library_settings(conn: &Connection, settings: &LibrarySettings) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO library_settings (id, capture_external) VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET capture_external = excluded.capture_external",
+        [settings.capture_external],
+    )?;
+    Ok(())
+}
+
 pub fn set_steam_app_id(conn: &Connection, id: &str, app_id: u32) -> AppResult<()> {
     conn.execute("UPDATE games SET steam_app_id = ?2 WHERE id = ?1", params![id, app_id])?;
     Ok(())
@@ -178,10 +205,10 @@ pub fn delete_game(conn: &Connection, id: &str) -> AppResult<Game> {
 }
 
 /// Opens a session row; returns its id.
-pub fn start_session(conn: &Connection, game_id: &str, started_at: i64) -> AppResult<i64> {
+pub fn start_session(conn: &Connection, game_id: &str, started_at: i64, source: SessionSource) -> AppResult<i64> {
     conn.execute(
-        "INSERT INTO play_sessions (game_id, started_at, last_seen_at) VALUES (?1, ?2, ?2)",
-        params![game_id, started_at],
+        "INSERT INTO play_sessions (game_id, started_at, last_seen_at, source) VALUES (?1, ?2, ?2, ?3)",
+        params![game_id, started_at, source.as_str()],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -359,9 +386,9 @@ mod tests {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
             let id = &ids[0];
 
-            let s1 = start_session(c, id, 100)?;
+            let s1 = start_session(c, id, 100, SessionSource::App)?;
             finish_session(c, s1, 400, 300)?;
-            let s2 = start_session(c, id, 1000)?;
+            let s2 = start_session(c, id, 1000, SessionSource::App)?;
             finish_session(c, s2, 1060, 60)?;
 
             let game = get_game(c, id)?;
@@ -376,7 +403,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
-            let session = start_session(c, &ids[0], 100)?;
+            let session = start_session(c, &ids[0], 100, SessionSource::App)?;
             delete_game(c, &ids[0])?;
             finish_session(c, session, 200, 100)?;
             assert!(list_games(c)?.is_empty());
@@ -389,12 +416,12 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
-            let waiting = start_session(c, &ids[0], 100)?;
+            let waiting = start_session(c, &ids[0], 100, SessionSource::App)?;
             await_session(c, waiting)?;
             assert_eq!(recover_open_sessions(c)?, 0);
             assert_eq!(get_game(c, &ids[0])?.last_played_at, None);
 
-            let seen = start_session(c, &ids[0], 100)?;
+            let seen = start_session(c, &ids[0], 100, SessionSource::App)?;
             await_session(c, seen)?;
             session_appeared(c, seen, 140)?;
             touch_sessions(c, &[(seen, 200)])?;
@@ -409,14 +436,14 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
-            let done = start_session(c, &ids[0], 0)?;
+            let done = start_session(c, &ids[0], 0, SessionSource::App)?;
             finish_session(c, done, 50, 50)?;
             // App quit while the game ran: last seen 300 s in.
-            let open = start_session(c, &ids[0], 100)?;
+            let open = start_session(c, &ids[0], 100, SessionSource::App)?;
             touch_sessions(c, &[(open, 400)])?;
             touch_sessions(c, &[(open, 350)])?; // never moves backwards
             // A launch that crashed before any heartbeat counts zero.
-            start_session(c, &ids[0], 1_000)?;
+            start_session(c, &ids[0], 1_000, SessionSource::App)?;
 
             assert_eq!(recover_open_sessions(c)?, 2);
             let game = get_game(c, &ids[0])?;
@@ -432,7 +459,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
-            let session = start_session(c, &ids[0], 100)?;
+            let session = start_session(c, &ids[0], 100, SessionSource::App)?;
             delete_session(c, session)?;
             assert_eq!(recover_open_sessions(c)?, 0);
             assert_eq!(get_game(c, &ids[0])?.last_played_at, None);
@@ -515,6 +542,26 @@ mod tests {
             };
             let result = update_details(c, &ids[1], &details, 1);
             assert!(matches!(result, Err(AppError::Conflict(_))));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn run_as_admin_settings_and_session_sources_are_stored() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Repack", "C:\\R\\r.exe")], 0)?;
+            assert!(!get_game(c, &ids[0])?.run_as_admin, "off by default");
+            assert!(set_run_as_admin(c, &ids[0], true, 5)?.run_as_admin);
+            assert!(matches!(set_run_as_admin(c, "missing", true, 5), Err(AppError::NotFound(_))));
+
+            assert_eq!(library_settings(c)?, LibrarySettings { capture_external: true });
+            set_library_settings(c, &LibrarySettings { capture_external: false })?;
+            assert_eq!(library_settings(c)?, LibrarySettings { capture_external: false });
+
+            let external = start_session(c, &ids[0], 100, SessionSource::External)?;
+            let source: String = c.query_row("SELECT source FROM play_sessions WHERE id = ?1", [external], |r| r.get(0))?;
+            assert_eq!(source, "external");
             Ok(())
         })
     }

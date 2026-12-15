@@ -5,7 +5,9 @@ use tauri::State;
 
 use super::artwork::{ArtworkOption, SgdbGame};
 use super::news::PatchNotes;
-use super::model::{ArtworkBatchReport, ArtworkKind, Game, GamePatch, GameStatus, ImportReport, NewGame, ScanRoot};
+use super::model::{
+    ArtworkBatchReport, ArtworkKind, Game, GamePatch, GameStatus, ImportReport, LibrarySettings, NewGame, ScanRoot,
+};
 use super::scanner::ScanReport;
 use super::service::Library;
 use crate::core::error::AppResult;
@@ -38,6 +40,22 @@ pub async fn update_game(library: State<'_, Library>, id: String, patch: GamePat
 #[tauri::command]
 pub async fn set_favorite(library: State<'_, Library>, id: String, favorite: bool) -> AppResult<Game> {
     library.set_favorite(id, favorite).await
+}
+
+/// "Yönetici olarak başlat": start this game through the Windows UAC prompt.
+#[tauri::command]
+pub async fn set_run_as_admin(library: State<'_, Library>, id: String, enabled: bool) -> AppResult<Game> {
+    library.set_run_as_admin(id, enabled).await
+}
+
+#[tauri::command]
+pub async fn get_library_settings(library: State<'_, Library>) -> AppResult<LibrarySettings> {
+    library.settings().await
+}
+
+#[tauri::command]
+pub async fn set_library_settings(library: State<'_, Library>, settings: LibrarySettings) -> AppResult<LibrarySettings> {
+    library.set_settings(settings).await
 }
 
 #[tauri::command]

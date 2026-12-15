@@ -18,6 +18,12 @@
 //!   browsers are never the game, whoever started them.
 //! - A process is identified by pid *and* start time: Windows may hand a dead
 //!   game's pid to an unrelated program.
+//! - A process whose path cannot be read (an elevated game seen from our
+//!   standard-user process) is the game when its file name is the game's
+//!   exe name — only if that name is distinctive (not `game.exe`,
+//!   `launcher.exe`, a helper…); see [`GameFingerprint`].
+//! - A game found running without us ([`Start::Found`], the passive watcher)
+//!   counts from its own start and is kept alive only by its own processes.
 //! - A game started through Steam has no process of ours: it has
 //!   [`STEAM_WAIT_SECS`] to appear, its time counts from then, and a session
 //!   it never appeared in is discarded.
@@ -80,6 +86,32 @@ const NEVER_THE_GAME: &[&str] = &[
 /// Name prefixes of installers and prerequisites that ship in game folders.
 const NEVER_THE_GAME_PREFIXES: &[&str] = &["vcredist", "vc_redist", "ueprereq", "dotnetfx"];
 
+/// Exe names too common to identify one game by name alone.
+const GENERIC_EXE_NAMES: &[&str] = &[
+    "game.exe",
+    "games.exe",
+    "launcher.exe",
+    "launch.exe",
+    "start.exe",
+    "play.exe",
+    "run.exe",
+    "app.exe",
+    "main.exe",
+    "client.exe",
+    "player.exe",
+    "bin.exe",
+    "win32.exe",
+    "win64.exe",
+    "x64.exe",
+    "x86.exe",
+    "default.exe",
+    "shipping.exe",
+    "setup.exe",
+    "rungame.exe",
+    "gamelauncher.exe",
+    "playgame.exe",
+];
+
 /// Folder names too generic to claim every process inside them.
 const SHARED_FOLDERS: &[&str] = &[
     "program files",
@@ -124,6 +156,78 @@ fn claimable_dir(install_dir: &str) -> Option<String> {
     (!SHARED_FOLDERS.contains(&last)).then_some(dir)
 }
 
+/// The file name of `exe_path` when it can stand for the game on its own:
+/// not a helper, store client or generic name.
+fn distinctive_exe_name(exe_path: &str) -> Option<String> {
+    let name = exe_path.rsplit('\\').next()?;
+    let stem = name.strip_suffix(".exe")?;
+    let usable = !stem.is_empty()
+        && !GENERIC_EXE_NAMES.contains(&name)
+        && !is_never_the_game(name)
+        && !super::scanner::is_noise(stem);
+    usable.then(|| name.to_owned())
+}
+
+/// How to recognise one game's processes in a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameFingerprint {
+    /// Normalized configured exe.
+    exe_path: String,
+    /// Claimable install folder (see [`claimable_dir`]).
+    install_dir: Option<String>,
+    /// Lower-case exe file name, when distinctive enough to match a
+    /// process whose path is hidden from us.
+    exe_name: Option<String>,
+}
+
+/// How strongly a process belongs to a game, weakest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Claim {
+    /// Path hidden; same distinctive file name.
+    Name,
+    /// Inside the game's own folder.
+    Folder,
+    /// The configured exe itself.
+    Exe,
+}
+
+impl GameFingerprint {
+    pub fn new(exe_path: &str, install_dir: &str) -> Self {
+        let exe_path = normalize_path(exe_path);
+        let exe_name = distinctive_exe_name(&exe_path);
+        Self { exe_path, install_dir: claimable_dir(install_dir), exe_name }
+    }
+
+    /// Stops matching by name (when another library game shares it).
+    pub fn without_name(mut self) -> Self {
+        self.exe_name = None;
+        self
+    }
+
+    pub fn exe_name(&self) -> Option<&str> {
+        self.exe_name.as_deref()
+    }
+
+    /// Length of the install folder this fingerprint claims (0 = none):
+    /// the more specific folder wins when two games' folders nest.
+    pub fn folder_len(&self) -> usize {
+        self.install_dir.as_deref().map_or(0, str::len)
+    }
+
+    /// Why `p` is the game's own process, if it is: the configured exe,
+    /// anything game-like inside its folder, or — path hidden — its
+    /// distinctive exe name.
+    pub fn claim(&self, p: &ProcessInfo) -> Option<Claim> {
+        match p.exe.as_deref() {
+            Some(exe) if exe == self.exe_path => Some(Claim::Exe),
+            Some(exe) => (!is_never_the_game(&p.name)
+                && self.install_dir.as_deref().is_some_and(|dir| is_under(exe, dir)))
+            .then_some(Claim::Folder),
+            None => (self.exe_name.as_deref() == Some(p.name.as_str())).then_some(Claim::Name),
+        }
+    }
+}
+
 /// One running process, as the tracker needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessInfo {
@@ -143,8 +247,7 @@ struct ProcessFamily {
     /// pid → start time; `None` for the process we spawned until first seen.
     members: HashMap<u32, Option<u64>>,
     root_pid: Option<u32>,
-    exe_path: String,
-    install_dir: Option<String>,
+    fingerprint: GameFingerprint,
     /// Names of what kept the game alive at the last poll (diagnostics).
     holders: Vec<String>,
 }
@@ -155,24 +258,20 @@ impl ProcessFamily {
         Self {
             members: root_pid.map(|pid| (pid, None)).into_iter().collect(),
             root_pid,
-            exe_path: normalize_path(exe_path),
-            install_dir: claimable_dir(install_dir),
+            fingerprint: GameFingerprint::new(exe_path, install_dir),
             holders: Vec::new(),
         }
     }
 
-    /// The game's own exe, or anything game-like inside its folder.
     fn is_from_the_game(&self, p: &ProcessInfo) -> bool {
-        p.exe.as_deref().is_some_and(|exe| {
-            exe == self.exe_path
-                || (!is_never_the_game(&p.name) && self.install_dir.as_deref().is_some_and(|dir| is_under(exe, dir)))
-        })
+        self.fingerprint.claim(p).is_some()
     }
 
-    /// Started through Steam in a folder of its own: only the game's own
-    /// processes count, not whatever they spawned.
+    /// Not started by a process we know, in a folder of its own (Steam,
+    /// found running): only the game's own processes count, not whatever
+    /// they spawned.
     fn is_strict(&self) -> bool {
-        self.root_pid.is_none() && self.install_dir.is_some()
+        self.root_pid.is_none() && self.fingerprint.install_dir.is_some()
     }
 
     /// Refreshes membership from `procs` and reports whether anything of the
@@ -217,7 +316,8 @@ impl ProcessFamily {
     }
 }
 
-fn is_never_the_game(name: &str) -> bool {
+/// Store clients, shells, crash reporters, installers, browsers.
+pub fn is_never_the_game(name: &str) -> bool {
     NEVER_THE_GAME.contains(&name) || NEVER_THE_GAME_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
@@ -301,14 +401,25 @@ impl Session {
     }
 }
 
+/// How a session's game came to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// Started by us (directly, or elevated with a reported pid).
+    Pid(u32),
+    /// Someone else was asked to start it (Steam, an elevated launch with
+    /// no pid): it has [`STEAM_WAIT_SECS`] to appear.
+    Awaited,
+    /// Found already running, started outside Vanta Deck.
+    Found,
+}
+
 /// What [`Tracker::begin`] needs about the launch.
 pub struct Launch<'a> {
     pub game_id: &'a str,
     pub title: &'a str,
     pub exe_path: &'a str,
     pub install_dir: &'a str,
-    /// `None`: started through Steam, not spawned by us.
-    pub pid: Option<u32>,
+    pub start: Start,
     pub session_id: i64,
     pub started_at: i64,
 }
@@ -375,11 +486,18 @@ impl Tracker {
             Session {
                 title: launch.title.to_owned(),
                 session_id: launch.session_id,
-                clock: match launch.pid {
-                    Some(_) => SessionClock::new(launch.started_at),
-                    None => SessionClock::awaiting(launch.started_at),
+                clock: match launch.start {
+                    Start::Pid(_) | Start::Found => SessionClock::new(launch.started_at),
+                    Start::Awaited => SessionClock::awaiting(launch.started_at),
                 },
-                family: ProcessFamily::new(launch.pid, launch.exe_path, launch.install_dir),
+                family: ProcessFamily::new(
+                    match launch.start {
+                        Start::Pid(pid) => Some(pid),
+                        Start::Awaited | Start::Found => None,
+                    },
+                    launch.exe_path,
+                    launch.install_dir,
+                ),
             },
         );
     }
@@ -510,7 +628,7 @@ mod tests {
     #[test]
     fn a_steam_session_begins_when_the_game_appears() {
         let tracker = Tracker::default();
-        tracker.begin(&Launch { pid: None, ..launch_of("g") });
+        tracker.begin(&Launch { start: Start::Awaited, ..launch_of("g") });
         assert!(tracker.heartbeats().is_empty() && tracker.take_appeared().is_empty());
         let game = [proc(20, Some(5), Some(r"D:\Games\Hades\Hades.exe"))];
         tracker.poll(&game, 1_040);
@@ -523,7 +641,7 @@ mod tests {
     #[test]
     fn a_steam_launch_that_never_starts_is_discarded() {
         let tracker = Tracker::default();
-        tracker.begin(&Launch { pid: None, ..launch_of("g") });
+        tracker.begin(&Launch { start: Start::Awaited, ..launch_of("g") });
         let steam = [proc(5, Some(1), Some(r"C:\Steam\steam.exe"))];
         assert!(tracker.poll(&steam, 1_044).is_empty());
         let done = tracker.poll(&steam, 1_045);
@@ -692,7 +810,7 @@ mod tests {
             title: "Ping",
             exe_path: &exe,
             install_dir: r"C:\Windows\System32",
-            pid: Some(child.id()),
+            start: Start::Pid(child.id()),
             session_id: 1,
             started_at: 1_000,
         });
@@ -718,10 +836,82 @@ mod tests {
             title: "Hades",
             exe_path: r"D:\Games\Hades\Hades.exe",
             install_dir: r"D:\Games\Hades",
-            pid: Some(10),
+            start: Start::Pid(10),
             session_id: 7,
             started_at: 1_000,
         }
+    }
+
+    fn hidden(pid: u32, parent: Option<u32>, name: &str, started: u64) -> ProcessInfo {
+        ProcessInfo { pid, parent, name: name.to_owned(), started, exe: None }
+    }
+
+    #[test]
+    fn only_distinctive_exe_names_identify_a_game_by_name() {
+        assert_eq!(distinctive_exe_name(&normalize_path(r"D:\G\Elden\eldenring.exe")).as_deref(), Some("eldenring.exe"));
+        for generic in [r"D:\G\X\Game.exe", r"D:\G\X\Launcher.exe", r"D:\G\X\steam.exe", r"D:\G\X\UnityCrashHandler64.exe", r"D:\G\X\setup_x64.exe"] {
+            assert_eq!(distinctive_exe_name(&normalize_path(generic)), None, "{generic}");
+        }
+    }
+
+    #[test]
+    fn an_elevated_game_with_a_hidden_path_is_tracked_by_name_and_identity() {
+        // Elevated: the pid came back from the UAC launch, the path is hidden.
+        let tracker = Tracker::default();
+        tracker.begin(&Launch { exe_path: r"D:\Repack\Hades\Hades.exe", ..launch_of("g") });
+        let game = hidden(10, Some(1), "hades.exe", 900);
+        assert!(tracker.poll(std::slice::from_ref(&game), 1_010).is_empty());
+        assert!(tracker.poll(&[game], 1_100).is_empty());
+        // The pid now belongs to a stranger with another start time.
+        let stranger = hidden(10, Some(1), "notepad.exe", 1_103);
+        assert!(tracker.poll(std::slice::from_ref(&stranger), 1_104).is_empty());
+        let done = tracker.poll(&[stranger], 1_110);
+        assert_eq!((done.len(), done[0].duration_secs), (1, 100));
+    }
+
+    #[test]
+    fn a_hidden_path_with_a_generic_name_is_not_the_game() {
+        let mut family = ProcessFamily::new(None, r"D:\Repack\X\Game.exe", r"D:\Repack\X");
+        assert!(!family.is_alive(&[hidden(30, Some(1), "game.exe", 5)]));
+        let mut family = ProcessFamily::new(None, r"D:\Repack\Hades\Hades.exe", r"D:\Repack\Hades");
+        assert!(family.is_alive(&[hidden(30, Some(1), "hades.exe", 5)]));
+        assert!(!family.is_alive(&[hidden(31, Some(1), "steam.exe", 5)]));
+    }
+
+    #[test]
+    fn a_found_game_counts_from_its_start_and_ends_when_it_closes() {
+        let tracker = Tracker::default();
+        tracker.begin(&Launch { start: Start::Found, started_at: 900, ..launch_of("g") });
+        assert_eq!(tracker.running()[0].started_at, Some(900));
+        let game = proc(40, Some(3), Some(r"D:\Games\Hades\Hades.exe"));
+        // Steam stays: it never holds the session open.
+        let steam = proc(3, Some(1), Some(r"C:\Steam\steam.exe"));
+        assert!(tracker.poll(&[steam.clone(), game], 1_000).is_empty());
+        assert_eq!(tracker.heartbeats(), [(7, 1_000)]);
+        assert!(tracker.poll(std::slice::from_ref(&steam), 1_004).is_empty());
+        let done = tracker.poll(&[steam], 1_010);
+        assert_eq!((done[0].duration_secs, done[0].discard), (100, false));
+    }
+
+    /// Passive capture takes the same reservation as a launch (`try_reserve`
+    /// before `begin`): whichever comes first owns the game's one session.
+    #[test]
+    fn a_launch_and_a_passive_capture_never_make_two_sessions() {
+        let tracker = Tracker::default();
+        // Vanta Deck is launching (maybe waiting on the UAC prompt)…
+        assert!(tracker.try_reserve("g"));
+        assert!(!tracker.try_reserve("g"), "the watcher sees the game but may not capture it");
+        tracker.begin(&launch_of("g"));
+        assert!(!tracker.try_reserve("g"), "nor while it runs");
+        let game = [proc(10, Some(1), Some(r"D:\Games\Hades\Hades.exe"))];
+        tracker.poll(&game, 1_100);
+        tracker.poll(&[], 1_104);
+        assert_eq!(tracker.poll(&[], 1_110).len(), 1);
+        // Closed: a later outside start is a new session, and only one.
+        assert!(tracker.try_reserve("g"));
+        tracker.begin(&Launch { start: Start::Found, session_id: 8, ..launch_of("g") });
+        assert!(!tracker.try_reserve("g"), "the user's Play click is refused while it runs");
+        assert_eq!(tracker.running().len(), 1);
     }
 
     #[test]

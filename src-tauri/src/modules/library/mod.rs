@@ -7,7 +7,12 @@
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
-//!   to every window.
+//!   to every window — also for library games started outside Vanta Deck
+//!   (Steam, shortcuts), which a passive watcher finds while the
+//!   `capture_external` setting is on.
+//! - A game whose exe demands admin rights (or that the user marked "run as
+//!   administrator") starts through the Windows UAC prompt; the app itself
+//!   never runs elevated.
 //!
 //! Depends only on `core` (db, secrets, event bus, errors).
 
@@ -22,6 +27,7 @@ mod scanner;
 mod service;
 mod steam;
 mod tracker;
+mod watcher;
 
 use std::path::Path;
 
@@ -42,6 +48,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     let manifest_index = news::manifest_index_path(data_dir);
     let library = Library::new(app.clone(), db, bus, covers_dir, manifest_index)?;
     library.recover_open_sessions()?;
+    library.load_settings()?;
     library.spawn_tracker();
     let discovery = library.clone();
     tauri::async_runtime::spawn(async move { discovery.discover_steam_ids().await });

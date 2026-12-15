@@ -41,9 +41,10 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
-    /// The executable's manifest demands admin rights. We never elevate.
-    #[error("Bu uygulama yönetici yetkisi istiyor; Vanta Deck yetki yükseltmez")]
-    ElevationRequired,
+    /// The game needed admin rights and the user declined the Windows UAC
+    /// prompt (or it could not be shown). Nothing was started.
+    #[error("Yönetici izni verilmedi; oyun başlatılmadı")]
+    ElevationCancelled,
 
     /// A remote service, or an outside program or OS facility the app drives
     /// (the torrent engine, `powercfg`, the disk list), rejected or failed
@@ -75,7 +76,7 @@ impl AppError {
             Self::NotFound(_) => "notFound",
             Self::InvalidInput(_) => "invalidInput",
             Self::Conflict(_) => "conflict",
-            Self::ElevationRequired => "elevationRequired",
+            Self::ElevationCancelled => "elevationCancelled",
             Self::Remote(_) => "remote",
             Self::AuthRequired => "authRequired",
             Self::Integrity(_) => "integrity",
@@ -109,8 +110,8 @@ mod tests {
 
     #[test]
     fn domain_variants_use_camel_case_kinds() -> Result<(), serde_json::Error> {
-        let json = serde_json::to_value(AppError::ElevationRequired)?;
-        assert_eq!(json["kind"], "elevationRequired");
+        let json = serde_json::to_value(AppError::ElevationCancelled)?;
+        assert_eq!(json["kind"], "elevationCancelled");
         let json = serde_json::to_value(AppError::NotFound("Oyun".into()))?;
         assert_eq!(json["kind"], "notFound");
         assert_eq!(json["message"], "Oyun bulunamadı");

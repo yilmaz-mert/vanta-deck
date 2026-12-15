@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Switch } from "@/components/ui/switch";
 import { GameCloudSection } from "@/features/cloud-save";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -132,6 +133,7 @@ export function GameDetailView({ id }: { id: string }) {
             <PathStat term="Oyun klasörü" value={game.installDir} />
             <PathStat term="Başlatma parametreleri" value={game.launchArgs || "Yok"} muted={!game.launchArgs} />
           </dl>
+          <RunAsAdminRow game={game} />
         </Panel>
 
         <PatchNotesSection key={game.id} gameId={game.id} title={game.title} />
@@ -220,6 +222,41 @@ function FavoriteButton({ game }: { game: Game }) {
     >
       <Star fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />
     </Button>
+  );
+}
+
+/**
+ * "Yönetici olarak başlat": the game starts through Windows' own UAC prompt.
+ * Games whose exe demands it are elevated anyway; this skips the failed try.
+ */
+function RunAsAdminRow({ game }: { game: Game }) {
+  const [saving, setSaving] = useState(false);
+  const viaSteam = game.launchViaSteam && game.steamAppId !== null;
+  const toggle = async (enabled: boolean) => {
+    setSaving(true);
+    await mutateGame("Ayar kaydedilemedi", () => ipc.library.setRunAsAdmin(game.id, enabled));
+    setSaving(false);
+  };
+  return (
+    <div className="flex items-start gap-6 border-t border-hairline px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <p id="run-as-admin-title" className="text-[13px] font-medium text-foreground">
+          Yönetici olarak başlat
+        </p>
+        <p id="run-as-admin-desc" className="mt-0.5 max-w-[72ch] text-[12px] leading-relaxed text-faint">
+          Oyun her açılışta Windows'un kendi onay penceresiyle (UAC) yönetici olarak başlatılır; Vanta Deck yetki
+          kazanmaz. Yönetici izni isteyen oyunlarda bu kapalıyken de onay penceresi kendiliğinden açılır.
+          {viaSteam ? " Steam üzerinden başlatma açıkken uygulanmaz." : null}
+        </p>
+      </div>
+      <Switch
+        checked={game.runAsAdmin}
+        disabled={saving}
+        onCheckedChange={(enabled) => void toggle(enabled)}
+        aria-labelledby="run-as-admin-title"
+        aria-describedby="run-as-admin-desc"
+      />
+    </div>
   );
 }
 

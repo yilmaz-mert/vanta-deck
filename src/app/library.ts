@@ -8,7 +8,16 @@
  * window and the tray widget agree without talking to each other.
  */
 import { create } from "zustand";
-import { type ArtworkProgress, dialogs, errorMessage, events, type Game, type GameStatus, ipc } from "@/lib/tauri";
+import {
+  type ArtworkProgress,
+  dialogs,
+  errorMessage,
+  events,
+  type Game,
+  type GameStatus,
+  IpcCallError,
+  ipc,
+} from "@/lib/tauri";
 import { notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -104,7 +113,13 @@ export async function launchGame(game: Pick<Game, "id" | "title">): Promise<void
     const status = await ipc.library.launch(game.id);
     useLibrary.getState().applyStatus(status);
   } catch (e) {
-    notify({ tone: "error", title: `${game.title} başlatılamadı`, message: errorMessage(e) });
+    // "No" on the UAC prompt is the user's choice, not a failure.
+    const declined = e instanceof IpcCallError && e.kind === "elevationCancelled";
+    notify({
+      tone: declined ? "info" : "error",
+      title: declined ? `${game.title} başlatılmadı` : `${game.title} başlatılamadı`,
+      message: errorMessage(e),
+    });
   }
 }
 

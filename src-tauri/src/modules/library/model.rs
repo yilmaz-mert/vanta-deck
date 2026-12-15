@@ -26,6 +26,8 @@ pub struct Game {
     pub steam_app_id: Option<u32>,
     /// Ask Steam to start the game (when the app id is known).
     pub launch_via_steam: bool,
+    /// Start the exe through the Windows UAC prompt (Step 4.4).
+    pub run_as_admin: bool,
 }
 
 /// A game about to be inserted (from a scan confirmation or manual add).
@@ -99,6 +101,32 @@ impl ArtworkKind {
     }
 }
 
+/// The library's own settings (one row, `library_settings`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySettings {
+    /// Watch for library games started outside Vanta Deck (Steam, shortcuts).
+    pub capture_external: bool,
+}
+
+/// Where a play session came from (`play_sessions.source`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionSource {
+    /// Started by Vanta Deck (directly, elevated or through Steam).
+    App,
+    /// Found running; started from Steam, Epic, a shortcut…
+    External,
+}
+
+impl SessionSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::External => "external",
+        }
+    }
+}
+
 /// Live status pushed to every window on `vanta://game-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,6 +194,7 @@ mod tests {
             updated_at: 0,
             steam_app_id: None,
             launch_via_steam: false,
+            run_as_admin: false,
         };
         assert_eq!(missing_artwork(&game), [ArtworkKind::Hero, ArtworkKind::Logo]);
     }

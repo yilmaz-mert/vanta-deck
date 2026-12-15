@@ -1,4 +1,4 @@
-import { FolderPlus, FolderSearch, KeyRound, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { FolderPlus, FolderSearch, KeyRound, Radar, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import {
   attempt,
@@ -15,8 +15,9 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
+import { Switch } from "@/components/ui/switch";
 import { FetchArtworkButton } from "@/features/library";
-import { errorMessage, ipc, type ScanRoot } from "@/lib/tauri";
+import { errorMessage, ipc, type LibrarySettings, type ScanRoot } from "@/lib/tauri";
 
 /**
  * SteamGridDB API key. The key goes to Rust once, is validated against
@@ -125,6 +126,60 @@ export function SteamGridDbSection() {
             <FetchArtworkButton />
           </div>
         ) : null}
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * Passive capture: library games started from Steam, Epic or a shortcut are
+ * found in the background and tracked like a launch from Vanta Deck
+ * (playtime, automation rules, the tray widget, automatic Cloud Save).
+ */
+export function ExternalCaptureSection() {
+  const [settings, setSettings] = useState<LibrarySettings | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    ipc.library
+      .settings()
+      .then((loaded) => !cancelled && setSettings(loaded))
+      .catch(() => !cancelled && setSettings(null));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggle = async (captureExternal: boolean) => {
+    if (!settings) return;
+    setBusy(true);
+    const saved = await attempt("Ayar kaydedilemedi", () => ipc.library.setSettings({ ...settings, captureExternal }));
+    setBusy(false);
+    if (saved) setSettings(saved);
+  };
+
+  return (
+    <Panel>
+      <PanelHeader icon={Radar} title="Oyun takibi" />
+      <div className="flex items-center gap-6 px-5 pt-2 pb-5">
+        <div className="min-w-0 flex-1">
+          <p id="capture-external-title" className="text-[13px] font-medium text-foreground">
+            Harici başlatılan oyunları arka planda yakala (Steam vb.)
+          </p>
+          <p id="capture-external-desc" className="mt-0.5 max-w-[72ch] text-[13px] leading-relaxed text-muted-foreground">
+            Kütüphanendeki bir oyunu Steam'den, Epic'ten ya da masaüstü kısayolundan açtığında Vanta Deck birkaç saniye
+            içinde fark eder: oynama süresi, otomasyon kuralları, mini widget ve otomatik Cloud Save aynı şekilde çalışır.
+            Steam, tarayıcılar ve çökme raporlayıcıları asla oyun sayılmaz.
+          </p>
+        </div>
+        <Switch
+          checked={settings?.captureExternal ?? false}
+          disabled={settings === null || busy}
+          onCheckedChange={(checked) => void toggle(checked)}
+          aria-labelledby="capture-external-title"
+          aria-describedby="capture-external-desc"
+        />
       </div>
     </Panel>
   );

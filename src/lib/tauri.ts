@@ -94,6 +94,14 @@ export interface Game {
   /** From the Steam library's manifest; `null` for other games. */
   steamAppId: number | null;
   launchViaSteam: boolean;
+  /** Start through the Windows UAC prompt ("Yönetici olarak başlat"). */
+  runAsAdmin: boolean;
+}
+
+/** `model::LibrarySettings` */
+export interface LibrarySettings {
+  /** Track library games started outside Vanta Deck (Steam, shortcuts). */
+  captureExternal: boolean;
 }
 
 /** `model::NewGame` */
@@ -748,7 +756,7 @@ export type IpcErrorKind =
   | "notFound"
   | "invalidInput"
   | "conflict"
-  | "elevationRequired"
+  | "elevationCancelled"
   | "remote"
   | "authRequired"
   | "integrity";
@@ -777,6 +785,9 @@ interface Commands {
   add_game_manual: { args: { title: string; exePath: string }; result: Game };
   update_game: { args: { id: string; patch: GamePatch }; result: Game };
   set_favorite: { args: { id: string; favorite: boolean }; result: Game };
+  set_run_as_admin: { args: { id: string; enabled: boolean }; result: Game };
+  get_library_settings: { args: NoArgs; result: LibrarySettings };
+  set_library_settings: { args: { settings: LibrarySettings }; result: LibrarySettings };
   remove_game: { args: { id: string }; result: void };
   launch_game: { args: { id: string }; result: GameStatus };
   running_games: { args: NoArgs; result: GameStatus[] };
@@ -939,6 +950,10 @@ export const ipc = {
     addManual: (title: string, exePath: string) => call("add_game_manual", { title, exePath }),
     update: (id: string, patch: GamePatch) => call("update_game", { id, patch }),
     setFavorite: (id: string, favorite: boolean) => call("set_favorite", { id, favorite }),
+    /** Elevation goes through Windows' own UAC prompt; the app never runs as admin. */
+    setRunAsAdmin: (id: string, enabled: boolean) => call("set_run_as_admin", { id, enabled }),
+    settings: () => call("get_library_settings", {}),
+    setSettings: (settings: LibrarySettings) => call("set_library_settings", { settings }),
     /** Forgets the record and cached artwork; never deletes game files. */
     remove: (id: string) => call("remove_game", { id }),
     launch: (id: string) => call("launch_game", { id }),

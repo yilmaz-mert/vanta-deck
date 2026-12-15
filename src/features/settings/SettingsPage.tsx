@@ -15,7 +15,7 @@ import { DownloadsSettingsSection } from "@/features/torrent";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
-import { ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
+import { ExternalCaptureSection, ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
 import { ControlsSection, CoreSection } from "./SystemAboutSection";
 
 const TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: LucideIcon }> = [
@@ -96,6 +96,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
     case "library":
       return (
         <>
+          <ExternalCaptureSection />
           <SteamGridDbSection />
           <ScanRootsSection />
         </>
