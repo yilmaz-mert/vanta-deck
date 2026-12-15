@@ -60,6 +60,8 @@ const COMMANDS: &[&str] = &[
     "library_prepare_screenshot_thumb",
     "library_prepare_screenshot_preview",
     "library_open_screenshot_folder",
+    "library_move_game",
+    "library_cancel_game_move",
     // cloud save
     "cloud_status",
     "cloud_connect",

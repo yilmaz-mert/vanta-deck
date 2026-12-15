@@ -2,10 +2,16 @@
 //!
 //! # Interface
 //! - [`ManifestStore`] owns `$APPDATA/cache/ludusavi-index.json`: a compact
-//!   index (Windows save paths only) built from the ~18 MB upstream YAML,
-//!   which is never kept. [`ManifestStore::refresh`] downloads with
-//!   `If-None-Match` (a 304 only bumps the timestamp); [`ManifestStore::ensure`]
-//!   loads the cache or downloads it once.
+//!   index (Windows save paths only) built from the ~18 MB upstream YAML
+//!   (the project's `data` branch), which is never kept.
+//!   [`ManifestStore::refresh`] downloads through `core::net` with
+//!   `If-None-Match`; on a 304 the index is neither written nor parsed again,
+//!   only the time of the check is stored ([`Refreshed::not_modified`]).
+//!   [`ManifestStore::ensure`] loads the cache or downloads it once.
+//! - The `ETag` and the time of the last check live in `cloud_settings`
+//!   (`manifest_etag`, `manifest_checked_at`). The tag is only sent while the
+//!   index it belongs to is loaded, so a deleted or outdated index is always
+//!   downloaded whole.
 //! - [`ManifestIndex::find`] matches a library game by normalized title, then
 //!   by install-folder name, then with edition words stripped.
 //! - [`ManifestIndex::search`] backs the "pick the right entry" UI.
@@ -19,12 +25,17 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::repo;
+use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::net::{self, Fetched, Validators};
 pub use crate::core::title::normalize_title;
 
 const MANIFEST_URL: &str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml";
 const INDEX_FILE: &str = "ludusavi-index.json";
 const MAX_MANIFEST_BYTES: usize = 96 * 1024 * 1024;
+/// The whole download; the file is ~18 MB.
+const MANIFEST_TIMEOUT: Duration = Duration::from_secs(180);
 /// Older than this, the next `ensure_fresh` refreshes in the background.
 pub const STALE_AFTER_SECS: i64 = 7 * 24 * 3600;
 /// 2 added Steam app ids. A format-1 cache stays usable until the refresh.
@@ -46,7 +57,6 @@ pub struct IndexedGame {
 pub struct ManifestIndex {
     pub format: u32,
     pub fetched_at: i64,
-    pub etag: Option<String>,
     pub games: Vec<IndexedGame>,
     /// Alias title → canonical title.
     #[serde(default)]
@@ -165,7 +175,7 @@ fn yaml_options() -> serde_saphyr::Options {
 }
 
 /// Parses the upstream YAML into the compact index.
-pub fn build_index(yaml: &[u8], fetched_at: i64, etag: Option<String>) -> AppResult<ManifestIndex> {
+pub fn build_index(yaml: &[u8], fetched_at: i64) -> AppResult<ManifestIndex> {
     let raw: HashMap<String, RawGame> = serde_saphyr::from_slice_with_options(yaml, yaml_options())
         .map_err(|e| AppError::Remote(format!("Ludusavi manifesti okunamadı: {}", e.to_string().chars().take(200).collect::<String>())))?;
     let mut games = Vec::new();
@@ -196,7 +206,7 @@ pub fn build_index(yaml: &[u8], fetched_at: i64, etag: Option<String>) -> AppRes
     games.sort_by(|a, b| a.name.cmp(&b.name));
     aliases.sort();
     install_dirs.sort();
-    let mut index = ManifestIndex { format: INDEX_FORMAT, fetched_at, etag, games, aliases, install_dirs, ..Default::default() };
+    let mut index = ManifestIndex { format: INDEX_FORMAT, fetched_at, games, aliases, install_dirs, ..Default::default() };
     index.rebuild_lookups();
     Ok(index)
 }
@@ -262,23 +272,32 @@ impl ManifestIndex {
 
 // ── Cache + download ──────────────────────────────────────────────────────
 
+/// What [`ManifestStore::refresh`] did.
+pub struct Refreshed {
+    pub index: Arc<ManifestIndex>,
+    /// The server answered `304`: the local index is the current one.
+    pub not_modified: bool,
+}
+
 /// Cheap `Clone` handle over the cached index.
 #[derive(Clone)]
 pub struct ManifestStore {
     path: PathBuf,
+    db: Db,
     http: reqwest::Client,
     index: Arc<RwLock<Option<Arc<ManifestIndex>>>>,
     refreshing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ManifestStore {
-    pub fn new(cache_dir: &Path, http: reqwest::Client) -> Self {
-        Self {
+    pub fn new(cache_dir: &Path, db: Db) -> AppResult<Self> {
+        Ok(Self {
             path: cache_dir.join(INDEX_FILE),
-            http,
+            db,
+            http: net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?,
             index: Arc::new(RwLock::new(None)),
             refreshing: Arc::new(tokio::sync::Mutex::new(())),
-        }
+        })
     }
 
     pub fn current(&self) -> Option<Arc<ManifestIndex>> {
@@ -296,11 +315,6 @@ impl ManifestStore {
         let Ok(bytes) = std::fs::read(&self.path) else { return Ok(None) };
         match serde_json::from_slice::<ManifestIndex>(&bytes) {
             Ok(mut index) if (1..=INDEX_FORMAT).contains(&index.format) => {
-                if index.format < INDEX_FORMAT {
-                    // Stale without an ETag: the next refresh downloads it whole.
-                    index.fetched_at = 0;
-                    index.etag = None;
-                }
                 index.rebuild_lookups();
                 Ok(Some(self.set(index)))
             }
@@ -320,40 +334,67 @@ impl ManifestStore {
         if let Some(index) = tauri::async_runtime::spawn_blocking(move || store.load_cached()).await?? {
             return Ok(index);
         }
-        self.refresh(now).await
+        Ok(self.refresh(now).await?.index)
+    }
+
+    /// When the loaded index was last known to be current (unix seconds):
+    /// its download, or a later `304`. `None` without an index; 0 for an
+    /// index of an older format, which is due for a download.
+    pub async fn checked_at(&self) -> AppResult<Option<i64>> {
+        let Some(index) = self.current() else { return Ok(None) };
+        if index.format < INDEX_FORMAT {
+            return Ok(Some(0));
+        }
+        let confirmed = self.db.run(|c| repo::setting(c, repo::KEY_MANIFEST_CHECKED)).await?.and_then(|v| v.parse().ok());
+        Ok(Some(index.fetched_at.max(confirmed.unwrap_or(0))))
+    }
+
+    /// The stored `ETag`, but only for the index that is loaded: without a
+    /// current one the whole file is needed.
+    async fn validators(&self) -> AppResult<Validators> {
+        if self.current().is_none_or(|index| index.format < INDEX_FORMAT) {
+            return Ok(Validators::default());
+        }
+        Ok(Validators { etag: self.db.run(|c| repo::setting(c, repo::KEY_MANIFEST_ETAG)).await?, last_modified: None })
     }
 
     /// Downloads the manifest unless the server says it has not changed.
-    pub async fn refresh(&self, now: i64) -> AppResult<Arc<ManifestIndex>> {
+    pub async fn refresh(&self, now: i64) -> AppResult<Refreshed> {
         let _one_at_a_time = self.refreshing.lock().await;
-        let previous = self.current();
-        let mut request = self.http.get(MANIFEST_URL).timeout(Duration::from_secs(180));
-        if let Some(etag) = previous.as_ref().and_then(|p| p.etag.clone()) {
-            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
-        }
-        let mut response = request.send().await?;
-        if response.status() == reqwest::StatusCode::NOT_MODIFIED
-            && let Some(previous) = previous
-        {
-            let mut index = (*previous).clone();
-            index.fetched_at = now;
-            index.rebuild_lookups();
-            return self.persist(index).await;
-        }
-        if !response.status().is_success() {
-            return Err(AppError::Remote(format!("Ludusavi manifesti indirilemedi ({})", response.status())));
-        }
-        let etag = response.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_owned);
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            if body.len() + chunk.len() > MAX_MANIFEST_BYTES {
-                return Err(AppError::Remote("Ludusavi manifesti beklenenden büyük".into()));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let index = tauri::async_runtime::spawn_blocking(move || build_index(&body, now, etag)).await??;
+        let validators = self.validators().await?;
+        let fetched = net::fetch_within(&self.http, MANIFEST_URL, MAX_MANIFEST_BYTES, &validators, MANIFEST_TIMEOUT).await?;
+        self.store(fetched, now).await
+    }
+
+    /// Takes in the server's answer: a new manifest replaces the index and
+    /// then its `ETag`; "not modified" touches neither.
+    async fn store(&self, fetched: Fetched, now: i64) -> AppResult<Refreshed> {
+        let Fetched { body, etag, .. } = fetched;
+        let Some(body) = body else {
+            let Some(index) = self.current() else {
+                return Err(AppError::Remote("Ludusavi manifesti indirilemedi (304, yerel kopya yok)".into()));
+            };
+            self.db.run(move |c| repo::set_setting(c, repo::KEY_MANIFEST_CHECKED, &now.to_string())).await?;
+            tracing::info!("save-location manifest is already current");
+            return Ok(Refreshed { index, not_modified: true });
+        };
+        let index = tauri::async_runtime::spawn_blocking(move || build_index(&body, now)).await??;
         tracing::info!(games = index.len(), "save-location manifest updated");
-        self.persist(index).await
+        let index = self.persist(index).await?;
+        // After the index is on disk: a tag never vouches for an older file.
+        self.db
+            .run(move |c| {
+                let tx = c.transaction()?;
+                match etag {
+                    Some(etag) => repo::set_setting(&tx, repo::KEY_MANIFEST_ETAG, &etag)?,
+                    None => repo::delete_setting(&tx, repo::KEY_MANIFEST_ETAG)?,
+                }
+                repo::set_setting(&tx, repo::KEY_MANIFEST_CHECKED, &now.to_string())?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        Ok(Refreshed { index, not_modified: false })
     }
 
     async fn persist(&self, index: ManifestIndex) -> AppResult<Arc<ManifestIndex>> {
@@ -421,7 +462,77 @@ Witcher 3 Wild Hunt:
 "#;
 
     fn index() -> AppResult<ManifestIndex> {
-        build_index(SAMPLE.as_bytes(), 1, Some("etag".into()))
+        build_index(SAMPLE.as_bytes(), 1)
+    }
+
+    #[test]
+    fn the_manifest_comes_from_the_data_branch() -> AppResult<()> {
+        assert_eq!(MANIFEST_URL, "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml");
+        net::parse_https_url(MANIFEST_URL).map(|_| ())
+    }
+
+    fn fetched(body: Option<&str>, etag: Option<&str>) -> Fetched {
+        Fetched { body: body.map(|b| b.as_bytes().to_vec()), etag: etag.map(str::to_owned), last_modified: None }
+    }
+
+    #[tokio::test]
+    async fn the_etag_is_stored_and_a_304_leaves_the_index_alone() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("manifest-etag")?;
+        let db = Db::open_in_memory()?;
+        let store = ManifestStore::new(&dir, db.clone())?;
+        assert_eq!(store.validators().await?.etag, None, "nothing local: the whole file is asked for");
+        assert_eq!(store.checked_at().await?, None);
+
+        let first = store.store(fetched(Some(SAMPLE), Some("W/\"one\"")), 100).await?;
+        assert!(!first.not_modified && first.index.len() > 0);
+        assert_eq!(store.validators().await?.etag.as_deref(), Some("W/\"one\""), "sent as If-None-Match next time");
+        assert_eq!(store.checked_at().await?, Some(100));
+
+        let on_disk = std::fs::read(dir.join(INDEX_FILE))?;
+        let written = std::fs::metadata(dir.join(INDEX_FILE))?.modified()?;
+        let second = store.store(fetched(None, Some("W/\"one\"")), 900).await?;
+        assert!(second.not_modified);
+        assert!(Arc::ptr_eq(&first.index, &second.index), "not parsed again");
+        assert_eq!(std::fs::read(dir.join(INDEX_FILE))?, on_disk);
+        assert_eq!(std::fs::metadata(dir.join(INDEX_FILE))?.modified()?, written, "not written again");
+        assert_eq!(store.checked_at().await?, Some(900), "known current since the check");
+        assert_eq!(store.validators().await?.etag.as_deref(), Some("W/\"one\""));
+
+        // A restart loads the index and keeps the tag and the time.
+        let restarted = ManifestStore::new(&dir, db.clone())?;
+        assert_eq!(restarted.validators().await?.etag, None, "no index loaded yet");
+        restarted.load_cached()?;
+        assert_eq!(restarted.validators().await?.etag.as_deref(), Some("W/\"one\""));
+        assert_eq!(restarted.checked_at().await?, Some(900));
+
+        // A new manifest without a tag must not keep the old one.
+        store.store(fetched(Some(SAMPLE), None), 1_000).await?;
+        assert_eq!(store.validators().await?.etag, None);
+
+        // The index file is gone: a kept tag alone asks for nothing conditional, and a 304 is no answer.
+        std::fs::remove_file(dir.join(INDEX_FILE))?;
+        let empty = ManifestStore::new(&dir, db)?;
+        assert!(empty.load_cached()?.is_none());
+        assert!(matches!(empty.store(fetched(None, None), 1_100).await, Err(AppError::Remote(_))));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_index_of_an_older_format_is_downloaded_whole() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("manifest-format")?;
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            repo::set_setting(c, repo::KEY_MANIFEST_ETAG, "\"old\"")?;
+            repo::set_setting(c, repo::KEY_MANIFEST_CHECKED, "500")
+        })?;
+        std::fs::write(dir.join(INDEX_FILE), r#"{"format":1,"fetchedAt":500,"etag":"x","games":[{"name":"Hades","paths":["%APPDATA%/H"]}]}"#)?;
+        let store = ManifestStore::new(&dir, db)?;
+        assert!(store.load_cached()?.is_some(), "usable until then");
+        assert_eq!(store.validators().await?.etag, None);
+        assert_eq!(store.checked_at().await?, Some(0), "due at once");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
@@ -492,7 +603,7 @@ Witcher 3 Wild Hunt:
     #[ignore = "needs the downloaded upstream manifest"]
     fn real_manifest_parses_within_budget() -> AppResult<()> {
         let path = std::env::var("VANTA_LUDUSAVI_YAML").map_err(|_| AppError::NotFound("VANTA_LUDUSAVI_YAML".into()))?;
-        let index = build_index(&std::fs::read(path)?, 1, None)?;
+        let index = build_index(&std::fs::read(path)?, 1)?;
         assert!(index.len() > 10_000, "only {} games indexed", index.len());
         assert!(index.find("Hollow Knight", None).is_some());
         assert!(index.find("Hades", None).is_some());

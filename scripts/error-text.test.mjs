@@ -52,10 +52,24 @@ test("every code Rust sends has a text in both languages", () => {
     ["verify.cancelled", {}],
     ["verify.timeout", { secs: 90 }],
     ["torrent.metadataTimeout", { secs: 25 }],
+    ...["running", "busy", "inProgress", "steam", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "targetInvalid"].map((c) => [`move.${c}`, {}]),
+    ...["targetSystem", "sameFolder", "overlap", "targetExists", "spaceUnknown", "cancelled", "verifyFailed", "recordChanged"].map((c) => [`move.${c}`, {}]),
+    ["move.noSpace", { needed: 10, free: 5 }],
+    ["move.io", { os: 32 }],
   ];
   for (const [code, params] of codes) {
     for (const m of [tr, en]) assert.equal(typeof codedText({ code, params }, m), "string", code);
   }
+});
+
+test("moving a game: Steam's own way and the space it needs", () => {
+  assert.equal(codedText({ code: "move.steam", params: {} }, tr), "Steam oyunlarını Steam → Ayarlar → Depolama üzerinden taşıyın.");
+  assert.equal(codedText({ code: "move.steam", params: {} }, en), "Move Steam games in Steam → Settings → Storage.");
+  const gb = 1024 ** 3;
+  const space = { code: "move.noSpace", params: { needed: 60.5 * gb, free: 12 * gb } };
+  assert.equal(codedText(space, tr), "Hedef sürücüde yeterli yer yok: 60.5 GB gerekiyor, 12.0 GB boş.");
+  assert.equal(codedText(space, en), "Not enough room on the destination drive: 60.5 GB needed, 12.0 GB free.");
+  assert.equal(codedText({ code: "move.noSpace", params: { needed: 1 } }, en), null, "half the values say nothing");
 });
 
 test("an unknown code, a missing value or no code falls back to Rust's message", () => {

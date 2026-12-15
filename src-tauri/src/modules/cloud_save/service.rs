@@ -19,7 +19,7 @@ use super::discovery::{self, is_standalone};
 use super::drive::{self, Drive, DriveRemote};
 use super::manifest::{self, ManifestStore};
 use super::model::{
-    BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, GameRef, ManifestStatus,
+    BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, GameRef, ManifestRefresh, ManifestStatus,
     PathSource, RemoteScanReport, RestoreReport, SaveConfig, SavePath, SavePathView, SaveState, Snapshot, SyncPhase,
     SyncProgress, UnmatchedBackup,
 };
@@ -101,12 +101,12 @@ impl CloudSave {
             .build()?;
         let auth = GoogleAuth::new(http.clone());
         Ok(Self {
+            manifest: ManifestStore::new(&dirs.cache, db.clone())?,
             db,
             bus,
             app,
             drive: Drive::new(http.clone(), auth.clone()),
-            store: SteamStore::new(http.clone()),
-            manifest: ManifestStore::new(&dirs.cache, http),
+            store: SteamStore::new(http),
             auth,
             tmp_dir: dirs.tmp,
             backups_dir: dirs.backups,
@@ -178,15 +178,12 @@ impl CloudSave {
                 store.load_cached()
             })
             .await;
-            let index = match loaded {
-                Ok(index) => index,
-                Err(err) => {
-                    tracing::warn!(error = %err, "cloud save startup failed");
-                    None
-                }
-            };
+            if let Err(err) = loaded {
+                tracing::warn!(error = %err, "cloud save startup failed");
+            }
             let connected = service.is_connected().await.unwrap_or(false);
-            let stale = index.is_none_or(|i| unix_now() - i.fetched_at > manifest::STALE_AFTER_SECS);
+            let checked = service.manifest.checked_at().await.ok().flatten();
+            let stale = checked.is_none_or(|at| unix_now() - at > manifest::STALE_AFTER_SECS);
             if connected && stale && let Err(err) = service.manifest.refresh(unix_now()).await {
                 tracing::warn!(error = %err, "background manifest refresh failed");
             }
@@ -287,6 +284,7 @@ impl CloudSave {
             .await?;
         let client_configured = blocking(|| Ok(ClientCredentials::load()?.is_some())).await?;
         let index = self.manifest.current();
+        let manifest_checked = self.manifest.checked_at().await?;
         Ok(CloudStatus {
             connected: email.is_some(),
             connecting: lock(&self.consent).is_some(),
@@ -297,7 +295,7 @@ impl CloudSave {
             settings,
             manifest: ManifestStatus {
                 available: index.is_some(),
-                fetched_at: index.as_ref().map(|i| i.fetched_at),
+                fetched_at: manifest_checked,
                 games: index.map_or(0, |i| u32::try_from(i.len()).unwrap_or(u32::MAX)),
             },
         })
@@ -309,10 +307,10 @@ impl CloudSave {
         self.status().await
     }
 
-    pub async fn refresh_manifest(&self) -> AppResult<CloudStatus> {
-        self.manifest.refresh(unix_now()).await?;
+    pub async fn refresh_manifest(&self) -> AppResult<ManifestRefresh> {
+        let refreshed = self.manifest.refresh(unix_now()).await?;
         self.changed();
-        self.status().await
+        Ok(ManifestRefresh { not_modified: refreshed.not_modified, status: self.status().await? })
     }
 
     pub async fn search_manifest(&self, query: String) -> AppResult<Vec<String>> {

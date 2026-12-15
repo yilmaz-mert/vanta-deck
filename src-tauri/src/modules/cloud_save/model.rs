@@ -171,6 +171,15 @@ pub struct CloudStatus {
     pub manifest: ManifestStatus,
 }
 
+/// Outcome of "update the manifest now".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestRefresh {
+    /// The server had nothing newer (`304`): nothing was downloaded.
+    pub not_modified: bool,
+    pub status: CloudStatus,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupResult {

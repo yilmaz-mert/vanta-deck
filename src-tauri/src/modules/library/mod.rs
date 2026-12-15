@@ -8,6 +8,9 @@
 //!   cached per game for a week; screenshots are found read-only in the known
 //!   Steam / NVIDIA / AMD / Game Bar folders (`screenshots`) and shown through
 //!   small copies in the app data dir.
+//! - A game's folder can be moved to another drive (`mover`): copied, checked
+//!   file by file, the record switched, and only then the original deleted.
+//!   [`shutdown`] stops a running move and waits for its clean-up.
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
@@ -24,6 +27,7 @@ mod artwork;
 pub mod commands;
 mod launcher;
 mod model;
+mod mover;
 mod news;
 mod patch_blocks;
 mod pcgw;
@@ -64,4 +68,12 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     tauri::async_runtime::spawn(async move { discovery.discover_steam_ids().await });
     app.manage(library);
     Ok(())
+}
+
+/// Called once on `RunEvent::Exit`: a running move is cancelled and gets a
+/// few seconds to remove its partial copy.
+pub async fn shutdown(app: &AppHandle) {
+    if let Some(library) = app.try_state::<Library>() {
+        library.stop_move().await;
+    }
 }

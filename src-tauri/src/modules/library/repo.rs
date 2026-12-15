@@ -5,6 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::model::{ArtworkKind, Game, GameDetails, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource};
+use super::mover::MoveError;
 use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
@@ -95,16 +96,40 @@ pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i
              WHERE id = ?1",
             params![id, title, exe_path, install_dir, launch_args, now, launch_via_steam],
         )
-        .map_err(|err| match err {
-            rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
-                AppError::Conflict("Bu çalıştırılabilir dosya başka bir oyuna ait".into())
-            }
-            other => other.into(),
-        })?;
+        .map_err(exe_taken)?;
     if changed == 0 {
         return Err(AppError::NotFound("Oyun".into()));
     }
     get_game(conn, id)
+}
+
+/// The game's folder was moved: both paths change together, and only while the
+/// record still says what it said when the move began (`game`).
+pub fn relocate_game(conn: &mut Connection, game: &Game, install_dir: &str, exe_path: &str, now: i64) -> AppResult<Game> {
+    let tx = conn.transaction()?;
+    let changed = tx
+        .execute(
+            "UPDATE games SET install_dir = ?2, exe_path = ?3, updated_at = ?4
+             WHERE id = ?1 AND install_dir = ?5 AND exe_path = ?6",
+            params![game.id, install_dir, exe_path, now, game.install_dir, game.exe_path],
+        )
+        .map_err(exe_taken)?;
+    if changed == 0 {
+        return Err(MoveError::RecordChanged.into());
+    }
+    let moved = get_game(&tx, &game.id)?;
+    tx.commit()?;
+    Ok(moved)
+}
+
+/// `games.exe_path` is unique.
+fn exe_taken(err: rusqlite::Error) -> AppError {
+    match err {
+        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+            AppError::Conflict("Bu çalıştırılabilir dosya başka bir oyuna ait".into())
+        }
+        other => other.into(),
+    }
 }
 
 /// The launch arguments and notes (both validated by the caller).
@@ -612,6 +637,27 @@ mod tests {
             };
             let result = update_details(c, &ids[1], &details, 1);
             assert!(matches!(result, Err(AppError::Conflict(_))));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_moved_game_changes_both_paths_or_nothing() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("A", "C:\\Games\\A.exe"), new_game("B", "D:\\B\\b.exe")], 0)?;
+            set_extras(c, &ids[0], "-dx11", "not", 1)?;
+            let before = get_game(c, &ids[0])?;
+            let moved = relocate_game(c, &before, "D:\\Games", "D:\\Games\\A.exe", 9)?;
+            assert_eq!((moved.install_dir.as_str(), moved.exe_path.as_str(), moved.updated_at), ("D:\\Games", "D:\\Games\\A.exe", 9));
+            assert_eq!((moved.launch_args.as_str(), moved.notes.as_str()), ("-dx11", "not"), "the rest stays");
+
+            // `before` is out of date now: the record was changed meanwhile.
+            let stale = relocate_game(c, &before, "E:\\X", "E:\\X\\A.exe", 10);
+            assert!(matches!(stale, Err(AppError::InvalidCoded { ref code, .. }) if code.code == "move.recordChanged"), "{stale:?}");
+            let taken = relocate_game(c, &moved, "D:\\B", "d:\\b\\B.EXE", 11);
+            assert!(matches!(taken, Err(AppError::Conflict(_))));
+            assert_eq!(get_game(c, &ids[0])?, moved, "nothing changed");
             Ok(())
         })
     }

@@ -33,7 +33,8 @@
 //!   [`Installs::finished_target`], [`Installs::forget`]: what the service
 //!   needs to know about the run on screen.
 //! - [`start_setup`]: starts `setup.exe` as the user, through UAC when its
-//!   manifest demands it.
+//!   manifest demands it, at the priority the user picked (inherited by the
+//!   decoders it starts).
 //!
 //! Every snapshot (`vanta://install-progress`) carries `(run_id, seq)`; it is
 //! sent while the state lock is held, so snapshots leave in order and a stale
@@ -50,11 +51,13 @@ use super::engine::{self, EngineState, LineBuffer};
 use super::installer::{self, Helper};
 use super::model::{ComponentAudit, InstallEngine, InstallPhase, InstallProgress};
 use super::sidecar::{RunDir, RunMeta};
-use crate::core::elevate;
+use crate::core::elevate::{self, StartPriority};
 use crate::core::error::{AppError, AppResult};
 
 /// A running repack installer (`InstallProgress`), about every 2 s.
 pub const INSTALL_EVENT: &str = "vanta://install-progress";
+/// `BELOW_NORMAL_PRIORITY_CLASS`: inherited by everything the setup starts.
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 /// How often a running installer's folder and processes are looked at.
 const INSTALL_TICK: Duration = Duration::from_secs(2);
 /// Ticks in a row the installer's process may be missing before the run ends
@@ -707,10 +710,11 @@ impl RunningSetup {
 /// Starts `setup` with the Inno arguments `args` (a raw command-line tail we
 /// built, never user text): as the user first, through the UAC prompt when
 /// its manifest demands admin (FitGirl's does).
-pub fn start_setup(setup: &Path, dir: &Path, args: &str) -> AppResult<RunningSetup> {
+pub fn start_setup(setup: &Path, dir: &Path, args: &str, priority: StartPriority) -> AppResult<RunningSetup> {
     use std::os::windows::process::CommandExt;
     let spawned = std::process::Command::new(setup)
         .raw_arg(args)
+        .creation_flags(creation_flags(priority))
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -718,8 +722,16 @@ pub fn start_setup(setup: &Path, dir: &Path, args: &str) -> AppResult<RunningSet
         .spawn();
     match spawned {
         Ok(child) => Ok(RunningSetup::Direct(child)),
-        Err(err) if elevate::needs_elevation(&err) => Ok(RunningSetup::Elevated(elevate::spawn_elevated_waiting(setup, dir, args)?)),
+        Err(err) if elevate::needs_elevation(&err) => Ok(RunningSetup::Elevated(elevate::spawn_elevated_waiting(setup, dir, args, priority)?)),
         Err(err) => Err(err.into()),
+    }
+}
+
+/// CreateProcess flags for a start at `priority` (0 = Windows decides).
+fn creation_flags(priority: StartPriority) -> u32 {
+    match priority {
+        StartPriority::Normal => 0,
+        StartPriority::BelowNormal => BELOW_NORMAL_PRIORITY_CLASS,
     }
 }
 
@@ -779,6 +791,12 @@ mod tests {
 
     fn progress(completed_id: i64) -> InstallProgress {
         new_progress(completed_id, "Game".into(), r"D:\Games\Game".into(), InstallEngine::Wizard, Some(4242), true, 1_000)
+    }
+
+    #[test]
+    fn a_direct_setup_starts_below_normal_only_when_balanced() {
+        assert_eq!(creation_flags(StartPriority::BelowNormal), 0x4000);
+        assert_eq!(creation_flags(StartPriority::Normal), 0, "full power: as before");
     }
 
     #[test]

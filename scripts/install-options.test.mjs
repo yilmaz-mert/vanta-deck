@@ -6,6 +6,7 @@ import {
   canCleanPartial,
   canRetryWithWizard,
   chooseEngine,
+  DEFAULT_PRIORITY,
   endKind,
   fallbackReason,
   initialSelection,
@@ -69,14 +70,30 @@ test("archives not downloaded are disabled, also through missingArchives", () =>
   assert.ok(!toggleComponent(r, initialSelection(r), "extras").has("extras"));
 });
 
-test("options: wizard sends only the engine; default selection omits components", () => {
+test("options: wizard sends no engine settings; default selection omits components", () => {
   const r = report();
   const sel = initialSelection(r);
-  assert.deepEqual(buildOptions("wizard", r, sel, { mode: "auto", limitGb: 4 }), { engine: "wizard" });
-  assert.deepEqual(buildOptions("arc", r, sel, { mode: "auto", limitGb: 4 }), { engine: "arc", components: null, memoryLimitGb: null });
+  assert.deepEqual(buildOptions("wizard", r, sel, { mode: "auto", limitGb: 4 }), { engine: "wizard", priorityMode: "balanced" });
+  assert.deepEqual(buildOptions("arc", r, sel, { mode: "auto", limitGb: 4 }), {
+    engine: "arc",
+    components: null,
+    memoryLimitGb: null,
+    priorityMode: "balanced",
+  });
   const custom = buildOptions("arc", r, toggleComponent(r, sel, "extras"), { mode: "custom", limitGb: 6.7 });
   assert.equal(custom.memoryLimitGb, 6);
   assert.ok(custom.components?.includes("extras"));
+});
+
+test("priority: balanced unless full power was picked, for both ways of installing", () => {
+  const r = report();
+  const sel = initialSelection(r);
+  const memory = { mode: "auto", limitGb: 4 };
+  assert.equal(DEFAULT_PRIORITY, "balanced");
+  for (const engine of ["arc", "wizard"]) {
+    assert.equal(buildOptions(engine, r, sel, memory).priorityMode, "balanced");
+    assert.equal(buildOptions(engine, r, sel, memory, "full").priorityMode, "full");
+  }
 });
 
 test("engine run: only cancel (disabled once requested); wizard run: only dismiss", () => {

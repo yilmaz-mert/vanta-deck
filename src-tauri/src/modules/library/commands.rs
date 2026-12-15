@@ -6,7 +6,7 @@ use tauri::State;
 use super::artwork::{ArtworkOption, SgdbGame};
 use super::news::PatchNotes;
 use super::model::{
-    ArtworkBatchReport, ArtworkKind, Game, GamePatch, GameStatus, ImportReport, LibrarySettings, NewGame, ScanRoot,
+    ArtworkBatchReport, ArtworkKind, Game, GameMoveReport, GamePatch, GameStatus, ImportReport, LibrarySettings, NewGame, ScanRoot,
 };
 use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
@@ -53,6 +53,20 @@ pub async fn library_update_game_extras(
 #[tauri::command]
 pub async fn library_get_pcgw_info(library: State<'_, Library>, game_id: String, force_refresh: bool) -> AppResult<PcgwInfo> {
     library.pcgw_info(game_id, force_refresh).await
+}
+
+/// Moves the game's folder into `target_parent_dir` (copy, check, switch the
+/// record, delete the original); answers when it is done. Progress:
+/// `vanta://game-move-progress`.
+#[tauri::command]
+pub async fn library_move_game(library: State<'_, Library>, game_id: String, target_parent_dir: String) -> AppResult<GameMoveReport> {
+    library.move_game(game_id, target_parent_dir).await
+}
+
+/// Stops the running move of this game; its partial copy is removed.
+#[tauri::command]
+pub fn library_cancel_game_move(library: State<'_, Library>, game_id: String) -> AppResult<()> {
+    library.cancel_move(&game_id)
 }
 
 /// Opens the game's PCGamingWiki or HowLongToBeat page; Rust builds the URL.

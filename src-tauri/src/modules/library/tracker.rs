@@ -148,7 +148,7 @@ pub fn is_under(path: &str, dir: &str) -> bool {
 
 /// The install folder to match processes against, or `None` when it is a
 /// drive root or a shared system folder that would match unrelated apps.
-fn claimable_dir(install_dir: &str) -> Option<String> {
+pub fn claimable_dir(install_dir: &str) -> Option<String> {
     let dir = normalize_path(install_dir);
     let mut parts = dir.split('\\').filter(|p| !p.is_empty());
     let _drive = parts.next()?;

@@ -11,6 +11,7 @@
  * (`scripts/error-text.test.mjs`).
  */
 import type { Messages } from "../i18n/index.ts";
+import { formatBytes } from "./format.ts";
 
 /** `core::error::ErrorCode` */
 export interface ErrorCode {
@@ -69,6 +70,46 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("max", e.launchArgsTooLong);
     case "notes.tooLong":
       return withValue("max", e.notesTooLong);
+    case "move.running":
+      return e.move.running;
+    case "move.busy":
+      return e.move.busy;
+    case "move.inProgress":
+      return e.move.inProgress;
+    case "move.steam":
+      return e.move.steam;
+    case "move.sourceMissing":
+      return e.move.sourceMissing;
+    case "move.sourceLink":
+      return e.move.sourceLink;
+    case "move.sourceShared":
+      return e.move.sourceShared;
+    case "move.sharedWithGame":
+      return e.move.sharedWithGame;
+    case "move.targetInvalid":
+      return e.move.targetInvalid;
+    case "move.targetSystem":
+      return e.move.targetSystem;
+    case "move.sameFolder":
+      return e.move.sameFolder;
+    case "move.overlap":
+      return e.move.overlap;
+    case "move.targetExists":
+      return e.move.targetExists;
+    case "move.noSpace": {
+      const free = n("free");
+      return free === null ? null : withValue("needed", (needed) => e.move.noSpace(formatBytes(needed), formatBytes(free)));
+    }
+    case "move.spaceUnknown":
+      return e.move.spaceUnknown;
+    case "move.cancelled":
+      return e.move.cancelled;
+    case "move.verifyFailed":
+      return e.move.verifyFailed;
+    case "move.recordChanged":
+      return e.move.recordChanged;
+    case "move.io":
+      return withValue("os", e.move.io);
     default:
       return null;
   }

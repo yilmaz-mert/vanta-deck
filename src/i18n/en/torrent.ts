@@ -275,6 +275,16 @@ export const torrent: Messages["torrent"] = {
       languageGroup: "Language (pick one)",
       runtimesMissing: (names) => `Runtimes not installed on this computer: ${names}. The engine doesn't install them.`,
       openMaintenance: "Go to Maintenance",
+      priority: "Install speed",
+      priorityModes: { balanced: "Balanced (PC stays smooth)", full: "Full Power" },
+      priorityHints: {
+        balanced: "Runs at low priority and leaves a core to Windows; may take a little longer.",
+        full: "Uses every core; the computer may stutter during the install.",
+      },
+      priorityHintsWizard: {
+        balanced: "Runs at low priority; may take a little longer.",
+        full: "Runs at normal priority; the computer may stutter during the install.",
+      },
       advanced: "Advanced options",
       memory: "Memory use",
       memoryAuto: "Automatic — recommended",

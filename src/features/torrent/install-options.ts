@@ -6,10 +6,12 @@
  * - `initialSelection` / `toggleComponent`: base components are locked,
  *   `exclusive` ones behave like radios, a component whose archive was not
  *   downloaded can never be chosen.
+ * - `buildOptions`: everything handed to Rust; the priority mode goes along
+ *   for both ways of installing.
  * - `runButtons`: a running engine only offers "cancel"; a running wizard
  *   only offers "stop following".
  */
-import type { ComponentOption, InstallEngine, InstallOptionsInput, InstallProgress, ProbeReport } from "../../lib/tauri.ts";
+import type { ComponentOption, InstallEngine, InstallOptionsInput, InstallPriority, InstallProgress, ProbeReport } from "../../lib/tauri.ts";
 
 export type ProbeState =
   | { state: "loading" }
@@ -82,18 +84,23 @@ export function isDefaultSelection(report: ProbeReport, selected: ReadonlySet<st
 
 export type MemoryMode = "auto" | "custom";
 
+/** The computer stays usable during an install unless the user asks for full power. */
+export const DEFAULT_PRIORITY: InstallPriority = "balanced";
+
 /** Everything the dialog hands to `torrent_install_start`. */
 export function buildOptions(
   engine: InstallEngine,
   report: ProbeReport | null,
   selected: ReadonlySet<string>,
   memory: { mode: MemoryMode; limitGb: number },
+  priorityMode: InstallPriority = DEFAULT_PRIORITY,
 ): InstallOptionsInput {
-  if (engine === "wizard" || report === null) return { engine: "wizard" };
+  if (engine === "wizard" || report === null) return { engine: "wizard", priorityMode };
   return {
     engine: "arc",
     components: isDefaultSelection(report, selected) ? null : [...selected],
     memoryLimitGb: memory.mode === "custom" ? Math.max(1, Math.floor(memory.limitGb)) : null,
+    priorityMode,
   };
 }
 

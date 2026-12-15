@@ -78,6 +78,21 @@ pub struct ScanRoot {
     pub added_at: i64,
 }
 
+/// Outcome of `library_move_game`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameMoveReport {
+    /// The record with its new paths.
+    pub game: Game,
+    pub moved_bytes: u64,
+    pub moved_files: u64,
+    /// Links and junctions left in the old folder (never followed or copied).
+    pub skipped_links: u64,
+    /// The old folder, when something in it could not be deleted (locked by
+    /// another program, changed meanwhile, or a link): the user may delete it.
+    pub source_cleanup_warning: Option<String>,
+}
+
 /// Which artwork slot an image fills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

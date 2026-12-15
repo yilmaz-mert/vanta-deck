@@ -5,6 +5,7 @@
  * finishes after the user left still lands. Read with selectors.
  */
 import { create } from "zustand";
+import { useGameMove } from "@/app/game-move";
 import { notify } from "@/app/notices";
 import { getT } from "@/i18n";
 import { errorMessage, events, type FolderScan, ipc, type StorageScanProgress } from "@/lib/tauri";
@@ -102,6 +103,19 @@ export function ensureDefaultDrive(waitedForGames = false): void {
   const drive = defaultDrive(drives, games);
   if (drive) selectDrive(drive.mount);
 }
+
+// A moved game changes two drives: measure again what is already on screen
+// (only the moved folder is new to Rust's size cache).
+useGameMove.subscribe((now, before) => {
+  if (now.finished === before.finished) return;
+  const { drives, games } = useSystem.getState();
+  if (drives !== null) loadDrives({ detailed: true });
+  if (games !== null) loadGameStorage();
+  const { scan, selected } = useFolders.getState();
+  const path = scan?.path ?? selected;
+  useFolders.setState({ cache: {} });
+  if (path) analyseFolder(path, { fresh: true });
+});
 
 /** "Yeniden ölç": drives and game sizes again, the cache dropped, the folders on screen scanned again. */
 export function remeasureStorage(): void {

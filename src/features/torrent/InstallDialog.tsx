@@ -32,6 +32,7 @@ import {
   errorMessage,
   type InstallEngine,
   type InstallOptionsInput,
+  type InstallPriority,
   type InstallProgress,
   type InstallTarget,
   IpcCallError,
@@ -49,6 +50,7 @@ import {
   EngineLog,
   EngineProgress,
   FallbackStrip,
+  PriorityPicker,
   ProbeSkeleton,
   RuntimeBadge,
 } from "./InstallEngineParts";
@@ -57,6 +59,7 @@ import {
   canCleanPartial,
   canRetryWithWizard,
   chooseEngine,
+  DEFAULT_PRIORITY,
   endKind,
   fallbackReason,
   initialSelection,
@@ -131,6 +134,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [memoryMode, setMemoryMode] = useState<MemoryMode>("auto");
   const [memoryGb, setMemoryGb] = useState(8);
+  const [priority, setPriority] = useState<InstallPriority>(DEFAULT_PRIORITY);
   const navigate = useUiStore((s) => s.navigate);
   const probedFor = useRef<string | null>(null);
 
@@ -226,7 +230,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     if (check.state !== "ok" || starting) return;
     setStarting(true);
     try {
-      await startInstall(item.id, check.target.path, buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }));
+      await startInstall(item.id, check.target.path, buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }, priority));
     } finally {
       setStarting(false);
     }
@@ -284,6 +288,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
             />
           </>
         ) : null}
+        {probe.state !== "loading" ? <PriorityPicker engine={engine} value={priority} onChange={setPriority} /> : null}
         {probeReport && fallback === null ? (
           <AdvancedDrawer
             report={probeReport}

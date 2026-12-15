@@ -380,6 +380,7 @@ impl RunDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::elevate::StartPriority;
     use crate::core::test_support::scratch;
 
     fn binary(path: PathBuf, expected: &[u8]) -> AppResult<EngineBinary> {
@@ -535,7 +536,7 @@ mod tests {
         assert!(fs::remove_file(&exe).is_err() && OpenOptions::new().write(true).open(&exe).is_err());
 
         // `--version` through UAC while the lock is held.
-        let started = crate::core::elevate::spawn_elevated_waiting(locked.path(), &dir, "--version")?;
+        let started = crate::core::elevate::spawn_elevated_waiting(locked.path(), &dir, "--version", StartPriority::Normal)?;
         assert!(fs::rename(&exe, dir.join("x.exe")).is_err(), "still locked after the start");
         assert_eq!(started.wait(), Some(0));
 
@@ -550,7 +551,7 @@ mod tests {
             super::super::engine::quote_arg(&run.events().to_string_lossy())?,
             super::super::engine::quote_arg(&run.cancel_file().to_string_lossy())?,
         );
-        let started = crate::core::elevate::spawn_elevated_engine(locked.path(), &dir, &args, std::process::id())?;
+        let started = crate::core::elevate::spawn_elevated_engine(locked.path(), &dir, &args, std::process::id(), StartPriority::BelowNormal)?;
         drop(locked);
         let code = started.wait();
         let events = String::from_utf8_lossy(&run.read_events()).into_owned();

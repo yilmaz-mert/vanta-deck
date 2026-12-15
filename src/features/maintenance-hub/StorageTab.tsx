@@ -12,6 +12,7 @@ import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageSca
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { MoveGameIconButton } from "@/features/library";
 import { cleanableBytes } from "./care";
 import { breadcrumbs, crowdedSystemDrive } from "./disk";
 import { DriveCard, mountLabel } from "./DriveBar";
@@ -182,7 +183,7 @@ function GamesPanel({ className }: { className?: string }) {
                 <th className="px-3 pb-2 font-normal">{st.colGame}</th>
                 <th className="w-[56px] px-2 pb-2 font-normal">{st.colDrive}</th>
                 <th className="w-[148px] px-2 pb-2 font-normal">{st.colSize}</th>
-                <th className="w-[44px] px-1 pb-2" aria-label={st.colAction} />
+                <th className="w-[76px] px-1 pb-2" aria-label={st.colAction} />
               </tr>
             </thead>
             <tbody>
@@ -231,7 +232,8 @@ function GamesPanel({ className }: { className?: string }) {
                         </div>
                       )}
                     </td>
-                    <td className="px-1 py-1 text-right">
+                    <td className="px-1 py-1 text-right whitespace-nowrap">
+                      <MoveGameIconButton gameId={g.gameId} folderMissing={g.sizeBytes === null} />
                       <Button size="icon" variant="ghost" aria-label={st.openGameFolder(g.title)} title={st.openFolder} onClick={() => void openFolder(g.gameId)}>
                         <FolderOpen aria-hidden />
                       </Button>

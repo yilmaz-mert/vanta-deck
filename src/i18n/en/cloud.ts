@@ -116,6 +116,7 @@ export const cloud: Messages["cloud"] = {
     secondsLater: (n) => `After ${n} seconds`,
     unreadable: "The cloud backup settings couldn't be read yet.",
     manifestCurrent: "Save location data is up to date",
+    manifestNotModified: "The manifest is already up to date",
     gamesKnown: (count) => `${count} games recognized.`,
     manifestFailed: "Couldn't download the manifest",
     connected: "Google Drive connected",

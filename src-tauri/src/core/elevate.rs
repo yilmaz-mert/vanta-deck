@@ -20,6 +20,15 @@
 //!   by PowerShell itself (`Get-Process … .StartTime.ToFileTimeUtc()`, the
 //!   same value `GetProcessTimes` gives), so the engine stops when Vanta
 //!   Deck is gone and a reused pid cannot stand in for it.
+//! - [`StartPriority::BelowNormal`] (Step 7.1) makes the waiting script lower
+//!   **its own** priority before it asks Windows for the start: a process
+//!   started by a below-normal one is below normal too, and so is everything
+//!   it starts — also through UAC, where Windows names PowerShell as the
+//!   parent (measured). No race: the program never runs at normal priority.
+//!   The install engine starts its codecs *above* normal explicitly, which no
+//!   inheritance undoes; for it the script also gives up the first processor
+//!   core ([`SPARE_A_CORE`]): affinity is inherited whatever the priority, so
+//!   Windows always keeps a core for the desktop.
 //! - A declined prompt is [`AppError::ElevationCancelled`]; nothing runs.
 //! - [`needs_elevation`] recognises CreateProcess refusing an exe whose
 //!   manifest demands admin (Win32 740): the caller's cue to come here.
@@ -86,6 +95,41 @@ $id = 0; try { $id = $p.Id } catch { }; \
 try { $p.WaitForExit(); [Console]::Out.WriteLine('exited ' + $p.ExitCode); [Console]::Out.Flush() } catch { }; \
 exit 0"
 );
+
+/// How a program (and everything it starts) competes with the desktop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StartPriority {
+    /// Whatever Windows gives it.
+    #[default]
+    Normal,
+    /// Yields to every normal program; near full speed on an idle computer.
+    BelowNormal,
+}
+
+/// Run by the script on itself before the start, which inherits it. A refusal
+/// only costs the comfort: the start goes on.
+const LOWER_PRIORITY: &str = "try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = \
+[System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }; ";
+
+/// Leaves the first core (two logical processors; one when there are only
+/// 4–7, none below that) out of the script's affinity, which every process
+/// started from it inherits.
+const SPARE_A_CORE: &str = "try { $n = [Environment]::ProcessorCount; \
+$spare = if ($n -ge 8) { 3 } elseif ($n -ge 4) { 1 } else { 0 }; \
+$me = [System.Diagnostics.Process]::GetCurrentProcess(); \
+$mask = $me.ProcessorAffinity.ToInt64() -band (-bnot [int64]$spare); \
+if ($mask -ne 0) { $me.ProcessorAffinity = [IntPtr]$mask } } catch { }; ";
+
+/// The waiting script for a start at `priority`; `spare_core` also keeps the
+/// first core free (below normal only).
+fn wait_script(priority: StartPriority, spare_core: bool) -> String {
+    let prefix = match priority {
+        StartPriority::Normal => String::new(),
+        StartPriority::BelowNormal if spare_core => format!("{LOWER_PRIORITY}{SPARE_A_CORE}"),
+        StartPriority::BelowNormal => LOWER_PRIORITY.to_owned(),
+    };
+    format!("{prefix}{ELEVATE_WAIT_SCRIPT}")
+}
 
 /// `true` when CreateProcess refused because the exe's manifest demands admin.
 pub fn needs_elevation(err: &io::Error) -> bool {
@@ -209,14 +253,21 @@ fn reap(waiter: &mut Child) {
 
 /// Shows the UAC prompt for `exe` like [`run_elevated`], then keeps a hidden,
 /// non-elevated PowerShell waiting on it. Returns once the program started.
-pub fn spawn_elevated_waiting(exe: &Path, working_dir: &Path, args: &str) -> AppResult<ElevatedProcess> {
-    wait_for_start(elevation_command(ELEVATE_WAIT_SCRIPT, exe, working_dir, args))
+pub fn spawn_elevated_waiting(exe: &Path, working_dir: &Path, args: &str, priority: StartPriority) -> AppResult<ElevatedProcess> {
+    wait_for_start(elevation_command(&wait_script(priority, false), exe, working_dir, args))
 }
 
 /// [`spawn_elevated_waiting`] for the install engine: the script appends
 /// `--parent-pid <parent_pid> --parent-start-time <its FILETIME>` to `args`.
-pub fn spawn_elevated_engine(exe: &Path, working_dir: &Path, args: &str, parent_pid: u32) -> AppResult<ElevatedProcess> {
-    let mut command = elevation_command(ELEVATE_WAIT_SCRIPT, exe, working_dir, args);
+/// Below normal it also leaves a core free (see the module docs).
+pub fn spawn_elevated_engine(
+    exe: &Path,
+    working_dir: &Path,
+    args: &str,
+    parent_pid: u32,
+    priority: StartPriority,
+) -> AppResult<ElevatedProcess> {
+    let mut command = elevation_command(&wait_script(priority, true), exe, working_dir, args);
     command.env("VANTA_PARENT_PID", parent_pid.to_string());
     wait_for_start(command)
 }
@@ -306,6 +357,49 @@ mod tests {
         assert!(ELEVATE_WAIT_SCRIPT.contains("WaitForExit()") && ELEVATE_WAIT_SCRIPT.contains("'exited '"));
         assert!(!ELEVATE_SCRIPT.contains("WaitForExit"), "a game start does not keep PowerShell around");
         assert!(powershell().ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
+    }
+
+    #[test]
+    fn a_balanced_start_lowers_the_script_before_it_starts_anything() {
+        const BELOW: &str = "[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal";
+        for spare_core in [false, true] {
+            let balanced = wait_script(StartPriority::BelowNormal, spare_core);
+            assert!(balanced.contains(BELOW), "{balanced}");
+            let start = balanced.find("[System.Diagnostics.Process]::Start($s)");
+            assert!(balanced.find("BelowNormal") < start, "inherited, so it must come first");
+            assert!(balanced.find("ProcessorAffinity") < start);
+            assert_eq!(balanced.contains("ProcessorAffinity"), spare_core, "only the engine gives up a core");
+            assert!(balanced.ends_with(ELEVATE_WAIT_SCRIPT), "the rest is the same script");
+
+            let full = wait_script(StartPriority::Normal, spare_core);
+            assert_eq!(full, ELEVATE_WAIT_SCRIPT, "full power starts exactly as before");
+            assert!(!full.contains("PriorityClass") && !full.contains("ProcessorAffinity"));
+        }
+        assert!(!ELEVATE_SCRIPT.contains("PriorityClass"), "games always start at normal priority");
+    }
+
+    /// The real UAC path (a prompt may appear): `cargo test -- --ignored uac`.
+    /// A `cmd` started below normal reports what its own child got.
+    #[test]
+    #[ignore = "starts a program through the real UAC path"]
+    fn uac_start_inherits_the_lowered_priority_and_the_spared_core() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("uac-priority")?;
+        let report = |script: String| -> AppResult<String> {
+            let out = dir.join("report.txt");
+            let probe = format!(
+                "$p = [Diagnostics.Process]::GetCurrentProcess(); [IO.File]::WriteAllText('{}', '' + $p.PriorityClass + ' ' + ($p.ProcessorAffinity.ToInt64() -band 1))",
+                out.display()
+            );
+            let args = format!("/c powershell -NoProfile -Command \"{probe}\"");
+            let started = wait_for_start(elevation_command(&script, Path::new(r"C:\Windows\System32\cmd.exe"), &dir, &args))?;
+            assert_eq!(started.wait(), Some(0));
+            Ok(std::fs::read_to_string(out)?)
+        };
+        assert_eq!(report(wait_script(StartPriority::BelowNormal, true))?, "BelowNormal 0");
+        assert_eq!(report(wait_script(StartPriority::BelowNormal, false))?, "BelowNormal 1");
+        assert_eq!(report(wait_script(StartPriority::Normal, true))?, "Normal 1");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

@@ -20,6 +20,10 @@ pub const KEY_ROOT_FOLDER: &str = "root_folder_id";
 pub const KEY_ACCOUNT_EMAIL: &str = "account_email";
 pub const KEY_CONNECTED_AT: &str = "connected_at";
 pub const KEY_LAST_SYNC: &str = "last_sync_at";
+/// `ETag` of the Ludusavi manifest the local index was built from.
+pub const KEY_MANIFEST_ETAG: &str = "manifest_etag";
+/// When the manifest was last downloaded or confirmed unchanged (unix secs).
+pub const KEY_MANIFEST_CHECKED: &str = "manifest_checked_at";
 
 pub fn setting(c: &Connection, key: &str) -> AppResult<Option<String>> {
     Ok(c.query_row("SELECT value FROM cloud_settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)

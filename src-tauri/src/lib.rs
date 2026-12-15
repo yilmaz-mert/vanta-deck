@@ -107,6 +107,8 @@ pub fn run() {
             lib_cmd::library_prepare_screenshot_thumb,
             lib_cmd::library_prepare_screenshot_preview,
             lib_cmd::library_open_screenshot_folder,
+            lib_cmd::library_move_game,
+            lib_cmd::library_cancel_game_move,
             cloud_cmd::cloud_status,
             cloud_cmd::cloud_connect,
             cloud_cmd::cloud_cancel_connect,
@@ -191,6 +193,8 @@ pub fn run() {
                 // A power plan a running game switched goes back first.
                 automation::shutdown(app);
                 storage::shutdown(app);
+                // A game being moved keeps its original; the partial copy goes (bounded to 5 s).
+                tauri::async_runtime::block_on(library::shutdown(app));
                 // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
                 tauri::async_runtime::block_on(torrent::shutdown(app));
             }

@@ -254,7 +254,7 @@ mod tests {
         let torrent: Vec<&str> = permissions.iter().copied().filter(|p| p.contains("torrent")).collect();
         assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
         assert!(!permissions.iter().any(|p| p.contains("catalog")), "no catalog command either");
-        assert!(!permissions.iter().any(|p| p.starts_with("allow-library-")), "no game extras, links or screenshots");
+        assert!(!permissions.iter().any(|p| p.starts_with("allow-library-")), "no game extras, links, screenshots or moving games");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())
     }

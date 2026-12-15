@@ -174,6 +174,33 @@ export interface ScanRoot {
   addedAt: number;
 }
 
+/** `mover::MovePhase` */
+export type GameMovePhase = "scanning" | "copying" | "verifying" | "finalizing";
+
+/** `mover::MoveProgress` — payload of `vanta://game-move-progress` (at most 4 a second). */
+export interface GameMoveProgress {
+  gameId: string;
+  phase: GameMovePhase;
+  copiedBytes: number;
+  totalBytes: number;
+  copiedFiles: number;
+  totalFiles: number;
+  /** `null` until measured, and outside the copy. */
+  bytesPerSec: number | null;
+}
+
+/** `model::GameMoveReport` */
+export interface GameMoveReport {
+  /** The record with its new paths. */
+  game: Game;
+  movedBytes: number;
+  movedFiles: number;
+  /** Links and junctions left in the old folder. */
+  skippedLinks: number;
+  /** The old folder, when something in it could not be deleted. */
+  sourceCleanupWarning: string | null;
+}
+
 /** `model::ArtworkKind` */
 export type ArtworkKind = "cover" | "hero" | "logo";
 
@@ -352,6 +379,12 @@ export interface CloudStatus {
   activeJobs: string[];
   settings: CloudSettings;
   manifest: ManifestStatus;
+}
+
+/** `model::ManifestRefresh` — `notModified`: the local manifest was already the current one. */
+export interface ManifestRefresh {
+  notModified: boolean;
+  status: CloudStatus;
 }
 
 /** `model::BackupResult` — `uploaded: false` = unchanged, nothing sent. */
@@ -744,7 +777,12 @@ export interface InstallOptionsInput {
   components?: string[] | null;
   /** Engine: RAM limit in GB; omit for automatic. */
   memoryLimitGb?: number | null;
+  /** Omit for `balanced`. */
+  priorityMode?: InstallPriority;
 }
+
+/** `model::PriorityMode` — `balanced`: below normal priority, so the computer stays usable. */
+export type InstallPriority = "balanced" | "full";
 
 /** `installer::VerifyProgress`. */
 export interface VerifyProgress {
@@ -1100,13 +1138,15 @@ interface Commands {
   library_prepare_screenshot_thumb: { args: { gameId: string; screenshotId: string }; result: string };
   library_prepare_screenshot_preview: { args: { gameId: string; screenshotId: string }; result: string };
   library_open_screenshot_folder: { args: { gameId: string; screenshotId: string }; result: null };
+  library_move_game: { args: { gameId: string; targetParentDir: string }; result: GameMoveReport };
+  library_cancel_game_move: { args: { gameId: string }; result: null };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
   cloud_cancel_connect: { args: NoArgs; result: void };
   cloud_disconnect: { args: { forgetClient: boolean }; result: CloudStatus };
   cloud_update_settings: { args: { settings: CloudSettings }; result: CloudStatus };
-  cloud_refresh_manifest: { args: NoArgs; result: CloudStatus };
+  cloud_refresh_manifest: { args: NoArgs; result: ManifestRefresh };
   cloud_search_manifest: { args: { query: string }; result: string[] };
   cloud_games: { args: NoArgs; result: CloudGame[] };
   cloud_game_detail: { args: { gameId: string }; result: CloudGameDetail };
@@ -1290,6 +1330,13 @@ export const ipc = {
     screenshotPreview: (gameId: string, screenshotId: string) => call("library_prepare_screenshot_preview", { gameId, screenshotId }),
     /** Shows the original selected in Explorer. */
     revealScreenshot: (gameId: string, screenshotId: string) => call("library_open_screenshot_folder", { gameId, screenshotId }),
+    /**
+     * Moves the game's folder into `targetParentDir`; resolves when it is done
+     * (progress on `events.onGameMove`). Rejects with a `move.*` code and the
+     * original untouched when it is refused, cancelled or fails.
+     */
+    moveGame: (gameId: string, targetParentDir: string) => call("library_move_game", { gameId, targetParentDir }),
+    cancelMove: (gameId: string) => call("library_cancel_game_move", { gameId }),
   },
 
   artwork: {
@@ -1320,6 +1367,7 @@ export const ipc = {
     cancelConnect: () => call("cloud_cancel_connect", {}),
     disconnect: (forgetClient: boolean) => call("cloud_disconnect", { forgetClient }),
     updateSettings: (settings: CloudSettings) => call("cloud_update_settings", { settings }),
+    /** Downloads nothing when the server says the local one is current. */
     refreshManifest: () => call("cloud_refresh_manifest", {}),
     searchManifest: (query: string) => call("cloud_search_manifest", { query }),
     games: () => call("cloud_games", {}),
@@ -1450,6 +1498,8 @@ const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 const GAME_STATUS_EVENT = "vanta://game-status";
 /** Mirrors `library::service::LIBRARY_CHANGED_EVENT`; broadcast to every window. */
 const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
+/** Mirrors `library::service::GAME_MOVE_EVENT`. */
+const GAME_MOVE_EVENT = "vanta://game-move-progress";
 /** Mirrors `cloud_save::service::CLOUD_SYNC_EVENT`; broadcast to every window. */
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
@@ -1538,6 +1588,22 @@ function isSyncProgress(p: unknown): p is SyncProgress {
 
 function isRecord(p: unknown): p is Record<string, unknown> {
   return typeof p === "object" && p !== null;
+}
+
+const MOVE_PHASES: readonly string[] = ["scanning", "copying", "verifying", "finalizing"];
+
+function isGameMoveProgress(p: unknown): p is GameMoveProgress {
+  return (
+    isRecord(p) &&
+    typeof p.gameId === "string" &&
+    typeof p.phase === "string" &&
+    MOVE_PHASES.includes(p.phase) &&
+    typeof p.copiedBytes === "number" &&
+    typeof p.totalBytes === "number" &&
+    typeof p.copiedFiles === "number" &&
+    typeof p.totalFiles === "number" &&
+    (p.bytesPerSec === null || typeof p.bytesPerSec === "number")
+  );
 }
 
 function isPreview(p: unknown): p is TorrentPreview {
@@ -1672,6 +1738,12 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onLibraryChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(LIBRARY_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onGameMove: (handler: (progress: GameMoveProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(GAME_MOVE_EVENT, (e) => {
+          if (isGameMoveProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
   onCloudSync: (handler: (progress: SyncProgress) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(CLOUD_SYNC_EVENT, (e) => {

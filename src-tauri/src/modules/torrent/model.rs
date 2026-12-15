@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::elevate::StartPriority;
 use crate::core::error::{AppError, ErrorCode};
 
 /// Files listed in a preview; the rest is only counted.
@@ -419,6 +420,30 @@ pub struct InstallOptionsInput {
     /// Engine: RAM limit in GB; `None` = automatic (`engine::memory_plan`).
     #[serde(default)]
     pub memory_limit_gb: Option<u32>,
+    /// How the install competes with the rest of the desktop.
+    #[serde(default)]
+    pub priority_mode: PriorityMode,
+}
+
+/// `InstallOptionsInput.priorityMode`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PriorityMode {
+    /// Below normal priority (the engine also leaves a processor core free):
+    /// the computer stays usable while a game is unpacked.
+    #[default]
+    Balanced,
+    /// Normal priority, every core.
+    Full,
+}
+
+impl PriorityMode {
+    pub fn start_priority(self) -> StartPriority {
+        match self {
+            Self::Balanced => StartPriority::BelowNormal,
+            Self::Full => StartPriority::Normal,
+        }
+    }
 }
 
 /// Payload of `vanta://install-verify`.
@@ -465,6 +490,16 @@ pub const MAX_LIMIT_KBPS: u32 = 1_000_000;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_is_balanced_unless_full_power_is_asked_for() -> Result<(), serde_json::Error> {
+        let read = |json: &str| serde_json::from_str::<InstallOptionsInput>(json).map(|o| o.priority_mode);
+        assert_eq!(read(r#"{"engine":"arc"}"#)?, PriorityMode::Balanced);
+        assert_eq!(read(r#"{"engine":"wizard","priorityMode":"balanced"}"#)?.start_priority(), StartPriority::BelowNormal);
+        assert_eq!(read(r#"{"engine":"arc","priorityMode":"full"}"#)?.start_priority(), StartPriority::Normal);
+        assert!(read(r#"{"engine":"arc","priorityMode":"realtime"}"#).is_err(), "nothing above normal can be asked for");
+        Ok(())
+    }
 
     #[test]
     fn a_failed_preview_carries_the_code_of_a_coded_error() -> Result<(), serde_json::Error> {

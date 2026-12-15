@@ -9,7 +9,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { type Messages, useT } from "@/i18n";
 import { formatSpeed } from "@/lib/format";
-import type { ComponentOption, EngineReport, InstallProgress, ProbeReport } from "@/lib/tauri";
+import type { ComponentOption, EngineReport, InstallEngine, InstallPriority, InstallProgress, ProbeReport } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { isLocked, isMissing, type MemoryMode, missingRuntimes } from "./install-options";
 
@@ -153,6 +153,18 @@ export function RuntimeBadge({ report, onMaintenance }: { report: ProbeReport; o
         {e.openMaintenance}
       </button>
     </p>
+  );
+}
+
+/** Keep the computer usable, or finish sooner. One line says what the choice does. */
+export function PriorityPicker({ engine, value, onChange }: { engine: InstallEngine; value: InstallPriority; onChange: (mode: InstallPriority) => void }) {
+  const e = useT().torrent.install.engine;
+  return (
+    <div className="space-y-2">
+      <p className="text-[12px] text-muted-foreground">{e.priority}</p>
+      <Segmented<InstallPriority> label={e.priority} options={e.priorityModes} value={value} onChange={onChange} />
+      <p className="text-[12px] leading-relaxed text-faint">{(engine === "arc" ? e.priorityHints : e.priorityHintsWizard)[value]}</p>
+    </div>
   );
 }
 

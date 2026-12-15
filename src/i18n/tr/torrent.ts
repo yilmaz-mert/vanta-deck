@@ -272,6 +272,16 @@ export const torrent = {
       languageGroup: "Dil (birini seç)",
       runtimesMissing: (names: string) => `Bu bilgisayarda kurulu olmayan çalışma zamanları: ${names}. Motor bunları kurmaz.`,
       openMaintenance: "Bakım Merkezi'ne git",
+      priority: "Kurulum hızı",
+      priorityModes: { balanced: "Dengeli (PC rahat kalır)", full: "Tam Güç" },
+      priorityHints: {
+        balanced: "Düşük öncelikle çalışır, bir çekirdeği Windows'a bırakır; kurulum biraz uzayabilir.",
+        full: "Tüm çekirdekleri kullanır; kurulum sürerken bilgisayar takılabilir.",
+      },
+      priorityHintsWizard: {
+        balanced: "Düşük öncelikle çalışır; kurulum biraz uzayabilir.",
+        full: "Normal öncelikle çalışır; kurulum sürerken bilgisayar takılabilir.",
+      },
       advanced: "Gelişmiş seçenekler",
       memory: "Bellek kullanımı",
       memoryAuto: "Otomatik — önerilen",

@@ -26,6 +26,7 @@ import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 import { LaunchNotesPanel } from "./LaunchNotesPanel";
+import { MoveGameRow } from "./MoveGameButton";
 import { PatchNotesSection } from "./PatchNotesSection";
 import { ScreenshotsSection } from "./ScreenshotsSection";
 import { TechStrip } from "./TechStrip";
@@ -141,6 +142,7 @@ export function GameDetailView({ id }: { id: string }) {
             <PathStat term={d.folder} value={game.installDir} />
           </dl>
           <RunAsAdminRow game={game} />
+          <MoveGameRow key={`move-${game.id}`} game={game} />
         </Panel>
 
         <LaunchNotesPanel key={`launch-${game.id}`} game={game} />

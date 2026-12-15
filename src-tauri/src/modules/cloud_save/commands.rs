@@ -5,8 +5,8 @@
 use tauri::State;
 
 use super::model::{
-    BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, RemoteScanReport,
-    RestoreReport, UnmatchedBackup,
+    BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, ManifestRefresh,
+    RemoteScanReport, RestoreReport, UnmatchedBackup,
 };
 use super::service::CloudSave;
 use crate::core::error::AppResult;
@@ -39,8 +39,9 @@ pub async fn cloud_update_settings(cloud: State<'_, CloudSave>, settings: CloudS
     cloud.update_settings(settings).await
 }
 
+/// Downloads the save-location manifest unless the local one is current.
 #[tauri::command]
-pub async fn cloud_refresh_manifest(cloud: State<'_, CloudSave>) -> AppResult<CloudStatus> {
+pub async fn cloud_refresh_manifest(cloud: State<'_, CloudSave>) -> AppResult<ManifestRefresh> {
     cloud.refresh_manifest().await
 }
 

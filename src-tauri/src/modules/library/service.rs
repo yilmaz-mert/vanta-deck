@@ -16,9 +16,10 @@ use super::artwork::{
     ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, is_over_size_limit,
 };
 use super::launcher::{self, Started, Target};
+use super::mover::{self, Fence, MoveError, Mover};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
-    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GamePatch, GameStatus, ImportReport,
+    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GamePatch, GameStatus, ImportReport,
     LibrarySettings, MAX_NOTES_CHARS, NewGame, ScanRoot, SessionSource, missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
@@ -41,6 +42,10 @@ pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
 pub const LIBRARY_CHANGED_EVENT: &str = "vanta://library-changed";
 /// Progress of a "fetch missing artwork" run. Payload: [`ArtworkProgress`].
 pub const ARTWORK_PROGRESS_EVENT: &str = "vanta://artwork-progress";
+/// A game's folder being moved. Payload: [`mover::MoveProgress`].
+pub const GAME_MOVE_EVENT: &str = "vanta://game-move-progress";
+/// How long a closing app waits for a cancelled move to clean up.
+const MOVE_STOP_WAIT: Duration = Duration::from_secs(5);
 /// Pause between games and images so a batch stays well under SteamGridDB's limits.
 const ARTWORK_PACE: Duration = Duration::from_millis(300);
 /// A batch stops after this many failures in a row (bad key, no network).
@@ -74,6 +79,18 @@ impl Capture {
     }
 }
 
+/// A game kept from being started (or captured); given back when dropped.
+struct Reservation {
+    tracker: Arc<Tracker>,
+    game_id: String,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.tracker.release(&self.game_id);
+    }
+}
+
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
 pub struct Library {
@@ -81,6 +98,7 @@ pub struct Library {
     bus: EventBus,
     app: AppHandle,
     tracker: Arc<Tracker>,
+    mover: Mover,
     wake: Arc<Notify>,
     capture: Arc<Capture>,
     sgdb: SteamGridDb,
@@ -160,6 +178,7 @@ impl Library {
             bus,
             app,
             tracker: Arc::new(Tracker::default()),
+            mover: Mover::default(),
             wake: Arc::new(Notify::new()),
             capture: Arc::new(Capture::default()),
             sgdb: SteamGridDb::new()?,
@@ -260,6 +279,7 @@ impl Library {
     }
 
     pub async fn update(&self, id: String, patch: GamePatch) -> AppResult<Game> {
+        self.not_moving(&id)?;
         let current = self.game(&id).await?;
         let requested_exe = patch.exe_path.clone();
         let exe = blocking(move || existing_exe(&requested_exe)).await?;
@@ -339,6 +359,7 @@ impl Library {
     /// Forgets the game: its record, sessions and cached artwork. The game's
     /// own files on disk are never touched.
     pub async fn remove(&self, id: String) -> AppResult<()> {
+        self.not_moving(&id)?;
         // Its exit must still be recorded and announced (cloud save listens).
         if self.tracker.is_busy(&id) {
             return Err(AppError::Conflict("Oyun çalışırken kütüphaneden kaldırılamaz".into()));
@@ -374,10 +395,86 @@ impl Library {
         self.db.run(move |c| repo::remove_scan_root(c, id)).await
     }
 
+    // ── Moving to another drive ──────────────────────────────────────────
+
+    /// Refuses an action on a game whose folder is being moved right now.
+    fn not_moving(&self, id: &str) -> AppResult<()> {
+        if self.mover.is_moving(id) { Err(MoveError::InProgress.into()) } else { Ok(()) }
+    }
+
+    /// Moves the game's folder into `target_parent` (see `mover`). While it
+    /// runs the game cannot be started, edited or removed: it holds the same
+    /// reservation a launch takes, so it is not captured as running either.
+    pub async fn move_game(&self, id: String, target_parent: String) -> AppResult<GameMoveReport> {
+        let game = self.game(&id).await?;
+        if mover::is_steam_managed(&game) {
+            return Err(MoveError::Steam.into());
+        }
+        let slot = self.mover.begin(&game.id)?;
+        if !self.tracker.try_reserve(&game.id) {
+            return Err(MoveError::Running.into());
+        }
+        let reservation = Reservation { tracker: self.tracker.clone(), game_id: game.id.clone() };
+        let others: Vec<String> =
+            self.list().await?.into_iter().filter(|g| g.id != game.id).flat_map(|g| [g.install_dir, g.exe_path]).collect();
+        let library = self.clone();
+        blocking(move || {
+            // Both are given back when the work ends, whichever way.
+            let (slot, _reservation) = (slot, reservation);
+            let route = mover::plan(&game.install_dir, &target_parent, &Fence::of_this_pc(), &others)?;
+            match sysinfo::System::new() {
+                Ok(mut system) => {
+                    if mover::runs_inside(&tracker::snapshot(&mut system), &game, &route.source) {
+                        return Err(MoveError::Running.into());
+                    }
+                }
+                Err(err) => tracing::warn!(error = %err, "process table unavailable before a move"),
+            }
+            tracing::info!(game_id = %game.id, "moving a game to another folder");
+            let mut stored = None;
+            let emit = |progress: &mover::MoveProgress| library.emit(GAME_MOVE_EVENT, progress.clone());
+            let moved = mover::transfer(&game.id, &route, slot.cancel_flag(), &mover::free_space, &emit, |dest| {
+                let exe = [Path::new(&game.install_dir), route.source.as_path()]
+                    .into_iter()
+                    .find_map(|old| mover::relocated(&game.exe_path, old, dest))
+                    // An exe outside the folder did not move.
+                    .unwrap_or_else(|| PathBuf::from(&game.exe_path));
+                let (dir, exe) = (dest.to_string_lossy(), exe.to_string_lossy());
+                stored = Some(library.db.run_blocking(|c| repo::relocate_game(c, &game, &dir, &exe, unix_now()))?);
+                library.changed();
+                Ok(())
+            })
+            .inspect_err(|err| tracing::info!(game_id = %game.id, error = %err, "the game was not moved"))?;
+            tracing::info!(game_id = %game.id, files = moved.files, bytes = moved.bytes, leftover = moved.leftover.is_some(), "game moved");
+            Ok(GameMoveReport {
+                game: stored.ok_or(MoveError::RecordChanged)?,
+                moved_bytes: moved.bytes,
+                moved_files: moved.files,
+                skipped_links: moved.skipped_links,
+                source_cleanup_warning: moved.leftover.map(|dir| dir.to_string_lossy().into_owned()),
+            })
+        })
+        .await
+    }
+
+    pub fn cancel_move(&self, id: &str) -> AppResult<()> {
+        if self.mover.cancel(id) { Ok(()) } else { Err(AppError::NotFound("Süren taşıma".into())) }
+    }
+
+    /// The app is closing: stops a move and waits for its clean-up.
+    pub async fn stop_move(&self) {
+        self.mover.cancel_any();
+        let deadline = tokio::time::Instant::now() + MOVE_STOP_WAIT;
+        while !self.mover.is_idle() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     // ── Playing ──────────────────────────────────────────────────────────
 
     pub async fn launch(&self, id: String) -> AppResult<GameStatus> {
         let game = self.game(&id).await?;
+        self.not_moving(&id)?;
         if !self.tracker.try_reserve(&game.id) {
             return Err(AppError::Conflict("Oyun zaten çalışıyor".into()));
         }

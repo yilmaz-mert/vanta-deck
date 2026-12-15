@@ -3,3 +3,4 @@
  * (`shell` composes the lazy pages itself.)
  */
 export { FetchArtworkButton } from "./FetchArtwork";
+export { MoveGameIconButton } from "./MoveGameButton";

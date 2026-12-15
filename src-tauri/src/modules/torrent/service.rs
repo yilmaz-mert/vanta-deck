@@ -790,7 +790,7 @@ impl Torrents {
                 InstallEngine::Wizard => {
                     std::fs::create_dir_all(&target)?;
                     let args = installer::inno_args(&target)?;
-                    Started::Wizard(install_run::start_setup(&setup.setup, &repack, &args)?)
+                    Started::Wizard(install_run::start_setup(&setup.setup, &repack, &args, options.priority_mode.start_priority())?)
                 }
                 InstallEngine::Arc => {
                     let start = EngineStart { id, name, repack: &repack, target: &target, started_at, runs_root: &runs_root };
@@ -1118,7 +1118,8 @@ fn start_engine(start: &EngineStart<'_>, options: &InstallOptionsInput, probe: O
         components: components.as_deref(),
         memory,
     })?;
-    match crate::core::elevate::spawn_elevated_engine(binary.path(), start.repack, &args, std::process::id()) {
+    let priority = options.priority_mode.start_priority();
+    match crate::core::elevate::spawn_elevated_engine(binary.path(), start.repack, &args, std::process::id(), priority) {
         Ok(process) => {
             // Started: the binary may change from now on, the run is the one checked.
             drop(binary);
@@ -1492,7 +1493,7 @@ mod tests {
     #[test]
     #[ignore = "installs a real repack through UAC"]
     fn engine_install_end_to_end_cancel_and_clean() -> AppResult<()> {
-        use super::super::model::{EngineStage, InstallPhase};
+        use super::super::model::{EngineStage, InstallPhase, PriorityMode};
         use std::time::Instant;
         let (Some(repack), Some(root)) = (std::env::var_os("VANTA_TEST_REPACK"), std::env::var_os("VANTA_TEST_TARGET_ROOT")) else {
             return Ok(());
@@ -1506,7 +1507,7 @@ mod tests {
         let installs = Installs::with_emitter(move |p| lock(&log).push((Instant::now(), p.clone())));
         let slot = installs.claim()?;
         let started_at = unix_now();
-        let options = InstallOptionsInput { engine: InstallEngine::Arc, components: None, memory_limit_gb: None };
+        let options = InstallOptionsInput { engine: InstallEngine::Arc, components: None, memory_limit_gb: None, priority_mode: PriorityMode::default() };
         let start = EngineStart { id: 1, name: "Game".into(), repack: &repack, target: &target, started_at, runs_root: &runs };
         let run = start_engine(&start, &options, None)?;
         let pid = run.process.pid();

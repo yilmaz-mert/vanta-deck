@@ -52,9 +52,14 @@ export function CloudSettingsSection() {
   const refreshManifest = async () => {
     setRefreshing(true);
     try {
-      const next = await ipc.cloud.refreshManifest();
+      const { notModified, status: next } = await ipc.cloud.refreshManifest();
       setStatus(next);
-      notify({ tone: "success", title: getT().cloud.settings.manifestCurrent, message: getT().cloud.settings.gamesKnown(formatCount(next.manifest.games)) });
+      const done = getT().cloud.settings;
+      notify({
+        tone: notModified ? "info" : "success",
+        title: notModified ? done.manifestNotModified : done.manifestCurrent,
+        message: done.gamesKnown(formatCount(next.manifest.games)),
+      });
     } catch (e) {
       notify({ tone: "error", title: getT().cloud.settings.manifestFailed, message: errorMessage(e) });
     } finally {

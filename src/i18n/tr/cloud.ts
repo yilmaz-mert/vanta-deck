@@ -113,6 +113,7 @@ export const cloud = {
     secondsLater: (n: number) => `${n} saniye sonra`,
     unreadable: "Bulut yedekleme ayarları henüz okunamadı.",
     manifestCurrent: "Kayıt konumu verisi güncel",
+    manifestNotModified: "Manifest zaten güncel",
     gamesKnown: (count: string) => `${count} oyun tanınıyor.`,
     manifestFailed: "Manifest indirilemedi",
     connected: "Google Drive bağlı",
