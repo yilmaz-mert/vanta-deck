@@ -1278,7 +1278,7 @@ export interface DpiUninstallReport {
 }
 
 export interface DpiAccessResult {
-  target: "discord" | "eDevlet";
+  target: "discord" | "steam";
   /** Exactly one of the two is set. */
   latencyMs: number | null;
   error: ErrorCode | null;

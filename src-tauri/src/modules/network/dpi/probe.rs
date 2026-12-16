@@ -1,5 +1,8 @@
-//! Whether Discord and e-Devlet open from here, and which profile does it
-//! best. Ordinary HTTPS requests through `core::net`, so the packets go the
+//! Whether Discord and the Steam store open from here, and which profile does
+//! it best. Discord is what the engine is for; Steam is on the list it must
+//! leave alone, so it shows that ordinary traffic still gets through. (Not
+//! e-Devlet: its bot protection drops repeated requests without an answer,
+//! which looks exactly like a blocked site.) Ordinary HTTPS requests through `core::net`, so the packets go the
 //! same way as a browser's: through the service when it runs.
 //!
 //! An answer needs a completed TLS handshake with the site's own certificate,
@@ -20,7 +23,8 @@ use crate::core::net::{self, NetError, Validators};
 const TIMEOUT: Duration = Duration::from_secs(4);
 /// The page itself is not needed.
 const MAX_BODY: usize = 64 * 1024;
-const TARGETS: [(AccessTarget, &str); 2] = [(AccessTarget::Discord, "https://discord.com/"), (AccessTarget::EDevlet, "https://www.turkiye.gov.tr/")];
+/// Steam by its smallest file: the front page is a megabyte made anew each time.
+const TARGETS: [(AccessTarget, &str); 2] = [(AccessTarget::Discord, "https://discord.com/"), (AccessTarget::Steam, "https://store.steampowered.com/robots.txt")];
 
 /// `None` for an error that came after the site had answered.
 fn unreachable(err: &AppError) -> Option<ErrorCode> {
@@ -73,20 +77,17 @@ pub fn order(chosen: Profile) -> Vec<Profile> {
 }
 
 /// The first profile that reaches the most sites, unless a later one is
-/// clearly faster (a fifth, more than one measurement varies). Reaching
-/// Discord is what the engine is for: without it there is no best.
+/// opens Discord clearly faster (a fifth, more than one measurement varies).
+/// Reaching Discord is what the engine is for: without it there is no best.
+/// How fast the other site is does not count: no profile touches it.
 pub fn best(trials: &[ProfileTrial]) -> Option<Profile> {
-    let score = |trial: &ProfileTrial| {
-        let answered: Vec<u64> = trial.results.iter().filter_map(|r| r.latency_ms).map(u64::from).collect();
-        (answered.len(), answered.iter().sum::<u64>())
-    };
     let mut best: Option<(Profile, usize, u64)> = None;
-    let opens_discord = |trial: &&ProfileTrial| trial.results.iter().any(|r| r.target == AccessTarget::Discord && r.latency_ms.is_some());
-    for trial in trials.iter().filter(opens_discord) {
-        let (reached, total) = score(trial);
-        let better = best.is_none_or(|(_, most, fastest)| reached > most || (reached == most && total * 5 < fastest * 4));
+    for trial in trials {
+        let Some(discord) = trial.results.iter().find(|r| r.target == AccessTarget::Discord).and_then(|r| r.latency_ms).map(u64::from) else { continue };
+        let reached = trial.results.iter().filter(|r| r.latency_ms.is_some()).count();
+        let better = best.is_none_or(|(_, most, fastest)| reached > most || (reached == most && discord * 5 < fastest * 4));
         if better {
-            best = Some((trial.profile, reached, total));
+            best = Some((trial.profile, reached, discord));
         }
     }
     best.map(|(profile, ..)| profile)
@@ -94,11 +95,13 @@ pub fn best(trials: &[ProfileTrial]) -> Option<Profile> {
 
 #[cfg(test)]
 mod tests {
+    use vanta_dpi_service::domains::{Decision, DomainMatcher, ScopeMode};
+
     use super::*;
 
-    fn trial(profile: Profile, discord: Option<u32>, edevlet: Option<u32>) -> ProfileTrial {
+    fn trial(profile: Profile, discord: Option<u32>, steam: Option<u32>) -> ProfileTrial {
         let result = |target, latency_ms: Option<u32>| AccessResult { target, latency_ms, error: latency_ms.is_none().then(|| ErrorCode::new("net.timeout")) };
-        ProfileTrial { profile, results: vec![result(AccessTarget::Discord, discord), result(AccessTarget::EDevlet, edevlet)] }
+        ProfileTrial { profile, results: vec![result(AccessTarget::Discord, discord), result(AccessTarget::Steam, steam)] }
     }
 
     #[test]
@@ -114,7 +117,16 @@ mod tests {
         assert_eq!(found, Some(Disorder), "both sites beat one fast one");
         assert_eq!(best(&[trial(Balanced, Some(100), Some(100)), trial(Disorder, Some(90), Some(95))]), Some(Balanced), "no reason to change");
         assert_eq!(best(&[trial(Balanced, Some(500), Some(500)), trial(Disorder, Some(90), Some(95))]), Some(Disorder));
+        assert_eq!(best(&[trial(Balanced, Some(100), Some(2000)), trial(Disorder, Some(95), Some(90))]), Some(Balanced), "a slow Steam says nothing about a profile");
         assert_eq!(best(&[trial(Balanced, None, Some(50)), ProfileTrial { profile: Minimal, results: vec![] }]), None, "nothing opened Discord");
+    }
+
+    /// What stands for ordinary traffic must be traffic the engine leaves alone.
+    #[test]
+    fn one_target_is_the_engines_business_and_the_other_is_not() {
+        let matcher = DomainMatcher::new(&[], &[], &[], ScopeMode::ListOnly);
+        let decisions = TARGETS.map(|(_, url)| reqwest::Url::parse(url).ok().and_then(|url| Some(matcher.decide(url.host_str()?))));
+        assert_eq!(decisions, [Some(Decision::Bypass), Some(Decision::Excluded)]);
     }
 
     #[test]
@@ -133,7 +145,7 @@ mod tests {
     async fn real_sites_answer_or_say_why_not() {
         let results = test_access().await;
         println!("{results:#?}");
-        assert_eq!(results.iter().map(|r| r.target).collect::<Vec<_>>(), [AccessTarget::Discord, AccessTarget::EDevlet]);
+        assert_eq!(results.iter().map(|r| r.target).collect::<Vec<_>>(), [AccessTarget::Discord, AccessTarget::Steam]);
         assert!(results.iter().all(|r| r.latency_ms.is_some() != r.error.is_some()));
     }
 }

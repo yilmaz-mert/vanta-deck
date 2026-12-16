@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Download, Gauge, Play, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Square, Trash2, TriangleAlert } from "lucide-react";
+import { Check, CircleAlert, Download, Gauge, Play, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { SERVICE_TONES } from "@/components/network/DpiBadge";
@@ -156,14 +156,17 @@ function StatusPanel({ state }: { state: DpiState }) {
       <div aria-live="polite">
         {busy === "search" ? <p className="mt-4 border-t border-hairline pt-3.5 text-[12px] text-muted-foreground">{t.search.progress}</p> : null}
         {access !== null ? (
-          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-hairline pt-3.5 text-[13px]">
-            <span className="text-[12px] text-faint">{access.engineRunning ? t.test.withEngine : t.test.withoutEngine}</span>
-            {access.results.map((r) => (
-              <span key={r.target} className="flex items-baseline gap-2">
-                <span className="text-muted-foreground">{t.targets[r.target]}</span>
-                <AccessValue result={r} />
-              </span>
-            ))}
+          <div className="mt-4 flex items-start gap-3 border-t border-hairline pt-2.5 text-[13px]">
+            <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-1.5">
+              <span className="text-[12px] text-faint">{access.engineRunning ? t.test.withEngine : t.test.withoutEngine}</span>
+              {access.results.map((r) => (
+                <span key={r.target} className="flex items-baseline gap-2">
+                  <span className="text-muted-foreground">{t.targets[r.target]}</span>
+                  <AccessValue result={r} />
+                </span>
+              ))}
+            </div>
+            <DismissResult />
           </div>
         ) : null}
         {search !== null ? <SearchResult state={state} /> : null}
@@ -178,6 +181,16 @@ function Counter({ term, hint, value }: { term: string; hint: string; value: num
       <dt className="text-[12px] text-faint">{term}</dt>
       <dd className="numeric mt-1 truncate text-[20px] leading-none font-semibold tracking-[-0.02em] text-foreground">{value === null ? "—" : formatCount(value)}</dd>
     </div>
+  );
+}
+
+function DismissResult() {
+  const label = useT().network.dpi.test.dismiss;
+  const dismiss = useDpi((s) => s.dismissResult);
+  return (
+    <Button variant="ghost" size="icon" className="-mr-2 shrink-0" aria-label={label} title={label} onClick={dismiss}>
+      <X aria-hidden />
+    </Button>
   );
 }
 
@@ -199,13 +212,16 @@ function SearchResult({ state }: { state: DpiState }) {
   if (search === null) return null;
   const found = advice(search, state.settings.profile);
   return (
-    <div className="mt-4 border-t border-hairline pt-3.5">
-      <table className="w-full max-w-[560px] text-left text-[13px]">
+    <div className="relative mt-4 border-t border-hairline pt-3.5">
+      <div className="absolute top-2.5 right-0">
+        <DismissResult />
+      </div>
+      <table className="w-[calc(100%-2.5rem)] max-w-[560px] text-left text-[13px]">
         <thead className="text-[12px] text-faint">
           <tr>
             <th className="pb-1.5 font-normal">{t.settings.profile}</th>
             <th className="pb-1.5 font-normal">{t.targets.discord}</th>
-            <th className="pb-1.5 font-normal">{t.targets.eDevlet}</th>
+            <th className="pb-1.5 font-normal">{t.targets.steam}</th>
           </tr>
         </thead>
         <tbody>
@@ -216,7 +232,7 @@ function SearchResult({ state }: { state: DpiState }) {
                 <AccessValue result={resultOf(trial.results, "discord")} />
               </td>
               <td className="py-1">
-                <AccessValue result={resultOf(trial.results, "eDevlet")} />
+                <AccessValue result={resultOf(trial.results, "steam")} />
               </td>
             </tr>
           ))}

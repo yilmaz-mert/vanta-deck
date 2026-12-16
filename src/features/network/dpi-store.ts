@@ -37,6 +37,8 @@ interface DpiStore {
   access: DpiAccessReport | null;
   search: DpiProfileSearch | null;
   ask: (question: DpiStore["asking"]) => void;
+  /** Puts the last test's or search's result away. */
+  dismissResult: () => void;
 }
 
 export const useDpi = create<DpiStore>()((set) => ({
@@ -48,6 +50,7 @@ export const useDpi = create<DpiStore>()((set) => ({
   access: null,
   search: null,
   ask: (asking) => set({ asking }),
+  dismissResult: () => set({ access: null, search: null }),
 }));
 
 /** Counts changes: an answer asked for before one is older than it. */
@@ -195,7 +198,7 @@ export async function manageLearned(domain: string, action: DpiLearnedAction): P
   await run("domain", getT().network.dpi.notices.listFailed, async () => accept(await ipc.network.manageLearned(domain, action)));
 }
 
-/** Discord and e-Devlet, once each. */
+/** Discord and Steam, once each. */
 export async function testAccess(): Promise<void> {
   await run("test", getT().network.dpi.notices.testFailed, async () => useDpi.setState({ access: await ipc.network.testDpiAccess(), search: null }));
 }

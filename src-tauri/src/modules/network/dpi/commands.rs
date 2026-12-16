@@ -59,7 +59,7 @@ pub async fn network_manage_auto_learned(dpi: State<'_, Dpi>, domain: String, ac
     dpi.manage_learned(domain, action).await
 }
 
-/// Whether Discord and e-Devlet open now, and how fast.
+/// Whether Discord and Steam open now, and how fast.
 #[tauri::command]
 pub async fn network_test_dpi_access(dpi: State<'_, Dpi>) -> AppResult<AccessReport> {
     dpi.test_access().await

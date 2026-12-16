@@ -185,7 +185,7 @@ pub struct UninstallReport {
 #[serde(rename_all = "camelCase")]
 pub enum AccessTarget {
     Discord,
-    EDevlet,
+    Steam,
 }
 
 /// Whether one site answered. Exactly one of the two values is set.
@@ -334,7 +334,7 @@ mod tests {
         });
         assert_eq!(serde_json::to_value(DpiSettings::default())?, expected);
         assert_eq!(serde_json::from_value::<LearnedAction>("promote".into())?, LearnedAction::Promote);
-        assert_eq!(serde_json::to_value(AccessTarget::EDevlet)?, "eDevlet");
+        assert_eq!(serde_json::to_value(AccessTarget::Steam)?, "steam");
         Ok(())
     }
 

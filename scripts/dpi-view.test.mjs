@@ -54,7 +54,7 @@ test("the search suggests a change only when another profile won", () => {
   assert.deepEqual(advice({ trials, best: "turkey_balanced" }, "turkey_balanced"), { kind: "stay" });
   assert.deepEqual(advice({ trials, best: "turkey_disorder" }, "turkey_balanced"), { kind: "change", to: "turkey_disorder" });
   assert.equal(resultOf(trials[0].results, "discord")?.latencyMs, 90);
-  assert.equal(resultOf(trials[0].results, "eDevlet"), null);
+  assert.equal(resultOf(trials[0].results, "steam"), null);
 });
 
 test("a poll keeps what did not change", () => {
