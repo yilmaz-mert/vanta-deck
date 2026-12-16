@@ -42,6 +42,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 - Şema değişikliği = `core/db.rs` `MIGRATIONS` dizisine yeni giriş; yayımlanmış migration düzenlenmez.
 - `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`).
 - `src/lib/tauri.ts` — tipli IPC seam'i. `src/app/` — uygulama geneli store'lar ve navigasyon metadatası. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
+- Ayarlar bir sayfa değil, modaldır: yalnızca `useUiStore.openSettings(sekme?)` ile açılır (`features/settings/SettingsDialog.tsx`). Yeni ayar = bölümünde `data-setting` + `settings-index.ts`'te arama satırı. Ayrıntı: `docs/ARCHITECTURE.md` §3.7.
 - Palete komut eklemek: `registerCommandProvider` (`features/command-palette/commandRegistry.ts`); palet UI'ına dokunma.
 
 ## Rust kuralları

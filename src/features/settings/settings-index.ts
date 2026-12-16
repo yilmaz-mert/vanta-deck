@@ -1,0 +1,115 @@
+/**
+ * What Settings holds: its tabs, and every setting the filter can find. A
+ * setting's `id` is the `data-setting` of the element it scrolls to. Pure data
+ * and matching, no components.
+ */
+import { Boxes, CloudUpload, Download, Gamepad2, Keyboard, type LucideIcon, Palette, ServerCog } from "lucide-react";
+import type { SettingsTab } from "@/app/ui-store";
+import type { Messages } from "@/i18n";
+
+export const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
+  { id: "appearance", icon: Palette },
+  { id: "library", icon: Gamepad2 },
+  { id: "cloud", icon: CloudUpload },
+  { id: "catalog", icon: Boxes },
+  { id: "downloads", icon: Download },
+  { id: "services", icon: ServerCog },
+  { id: "system", icon: Keyboard },
+];
+
+interface Setting {
+  id: string;
+  title: string;
+  /** Also found by these: its options, its explanation. */
+  more: readonly string[];
+}
+
+function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
+  const s = m.settings;
+  switch (tab) {
+    case "appearance": {
+      const a = s.appearance;
+      return [
+        { id: "language", title: a.language, more: ["Türkçe", "English"] },
+        { id: "theme", title: a.themeMode, more: Object.values(a.modes) },
+        { id: "palette", title: s.search.palette, more: [a.darkPalette, a.lightPalette] },
+        { id: "accent", title: a.accent, more: [a.accentHint, a.customAccent, ...Object.values(a.accents)] },
+        { id: "font", title: a.font, more: [] },
+        { id: "scale", title: a.scale, more: Object.values(a.scales) },
+        { id: "sidebar", title: s.interface.sidebarCollapsed, more: [s.interface.title] },
+      ];
+    }
+    case "library": {
+      const l = s.library;
+      return [
+        { id: "tracking", title: l.tracking, more: [l.captureExternal] },
+        { id: "steamgriddb", title: "SteamGridDB", more: [l.apiKey, l.sgdbBody] },
+        { id: "scan-roots", title: l.scannedFolders, more: [l.addFolder, l.rescan, l.ignoredFolders] },
+      ];
+    }
+    case "cloud": {
+      const c = m.cloud.settings;
+      return [
+        { id: "cloud-auto", title: c.auto, more: [] },
+        { id: "cloud-timing", title: c.delay, more: [] },
+        { id: "cloud-timing", title: c.keep, more: [] },
+        { id: "cloud-manifest", title: c.manifest, more: ["Ludusavi", "PCGamingWiki"] },
+        { id: "cloud-account", title: c.account, more: ["Google Drive", c.connect, c.disconnect] },
+      ];
+    }
+    case "catalog": {
+      const c = m.catalog.settings;
+      return [
+        { id: "catalog-sources", title: c.title, more: [c.url, c.add] },
+        { id: "catalog-bulk", title: c.bulkAdd, more: [c.bulkLabel] },
+      ];
+    }
+    case "downloads": {
+      const d = m.torrent.settings;
+      return [
+        { id: "download-folder", title: d.folder, more: [] },
+        { id: "download-seed", title: d.seed, more: ["seed"] },
+        { id: "download-limit", title: d.speedLimit, more: [d.download, d.upload] },
+      ];
+    }
+    case "services": {
+      const v = s.services;
+      const each = [v.startOnBoot, v.remove, v.copyInfo];
+      return [
+        { id: "hardware-service", title: m.hardware.service, more: [...each, v.pawnio] },
+        { id: "dpi-service", title: m.network.dpi.title, more: [...each, v.windivert] },
+      ];
+    }
+    case "system":
+      return [
+        { id: "shortcuts", title: s.shortcuts.title, more: [s.shortcuts.togglePalette] },
+        { id: "controls", title: s.controls.title, more: [s.controls.palette, s.controls.widget, s.controls.globalShortcut] },
+        { id: "window", title: s.window.title, more: [s.window.hideNow] },
+        { id: "data", title: s.data.title, more: [s.data.folder, s.data.version] },
+        { id: "core", title: s.core.title, more: [s.core.eventBus] },
+      ];
+  }
+}
+
+/** Lower case without accents, so "gorunum" and "GÖRÜNÜM" find "Görünüm". */
+const fold = (text: string): string => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i");
+
+export interface TabHit {
+  tab: SettingsTab;
+  settings: ReadonlyArray<Pick<Setting, "id" | "title">>;
+}
+
+/** The tabs that match by their own name or by a setting in them, in the menu's order. Every word has to match. */
+export function searchSettings(query: string, m: Messages): TabHit[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const synonyms: Partial<Record<string, readonly string[]>> = m.settings.search.words;
+  const matches = (texts: readonly string[]) => {
+    const text = fold(texts.join("\n"));
+    return words.every((word) => text.includes(word));
+  };
+  return TABS.flatMap(({ id: tab }) => {
+    const settings = settingsOf(tab, m).filter((x) => matches([x.title, ...x.more, ...(synonyms[x.id] ?? [])]));
+    return settings.length > 0 || matches([m.settings.tabs[tab]]) ? [{ tab, settings }] : [];
+  });
+}

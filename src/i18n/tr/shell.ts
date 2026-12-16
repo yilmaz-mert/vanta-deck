@@ -9,7 +9,6 @@ export const shell = {
     hardware: "Donanım & Fanlar",
     network: "Ağ",
     maintenance: "Bakım & Otomasyon",
-    settings: "Ayarlar",
   },
   /** Labels of the menu groups (`navigation.ts`). */
   groups: { games: "Oyunlar", system: "Sistem" },
@@ -23,7 +22,7 @@ export const shell = {
     maintenance: ["depolama", "disk", "bağımlılık", "önbellek", "temizlik", "otomasyon", "güç planı", "oyun modu"],
     hardware: ["fan", "sıcaklık", "sensör", "cpu", "gpu", "ekran kartı", "işlemci", "hardware"],
     network: ["goodbyedpi", "zapret", "dns", "doh", "dpi", "internet", "network"],
-    settings: ["tercihler", "kısayollar", "settings", "dil", "language"],
+    settings: ["tercihler", "kısayollar", "settings", "dil", "language", "tema", "vurgu rengi"],
   },
   mainNav: "Ana gezinme",
   expandSidebar: "Sol menüyü genişlet",

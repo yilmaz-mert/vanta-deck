@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * Frameless window chrome. The header and its empty space are the drag region
- * (double-click toggles maximize); interactive children are not.
+ * (double-click toggles maximize); interactive children are not. It stays
+ * usable while Settings is open below it (`data-beside-dialog`).
  */
 export function TitleBar() {
   const isMaximized = useIsMaximized();
@@ -20,7 +21,8 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region
-      className="relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline bg-canvas"
+      data-beside-dialog
+      className="pointer-events-auto relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline bg-canvas"
     >
       <div data-tauri-drag-region className="flex h-full items-center gap-2.5 pl-4">
         <LogoMark className="pointer-events-none size-[21px] text-foreground" />

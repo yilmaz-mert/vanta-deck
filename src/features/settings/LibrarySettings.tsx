@@ -66,7 +66,7 @@ export function SteamGridDbSection() {
   };
 
   return (
-    <Panel>
+    <Panel data-setting="steamgriddb">
       <PanelHeader
         icon={KeyRound}
         title="SteamGridDB"
@@ -161,7 +161,7 @@ export function ExternalCaptureSection() {
   };
 
   return (
-    <Panel>
+    <Panel data-setting="tracking">
       <PanelHeader icon={Radar} title={t.tracking} />
       <div className="flex items-center gap-6 px-5 pt-2 pb-5">
         <div className="min-w-0 flex-1">
@@ -201,7 +201,7 @@ export function ScanRootsSection() {
   };
 
   return (
-    <Panel>
+    <Panel data-setting="scan-roots">
       <PanelHeader
         icon={FolderSearch}
         title={t.scannedFolders}

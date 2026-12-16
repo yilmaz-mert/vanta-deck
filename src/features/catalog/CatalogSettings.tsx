@@ -46,7 +46,7 @@ export function CatalogSourcesPanel() {
   };
 
   return (
-    <Panel>
+    <Panel data-setting="catalog-sources">
       <PanelHeader icon={Boxes} title={s.title} />
       <p className="px-5 text-[12.5px] leading-relaxed text-muted-foreground">{s.intro}</p>
       <form onSubmit={(e) => void add(e)} className="flex flex-wrap items-start gap-2 px-5 pt-3">
@@ -110,7 +110,7 @@ function BulkAdd({ disabled }: { disabled: boolean }) {
   const panel = useId();
   const count = parseAddresses(text).length;
   return (
-    <div className="px-5 pt-2">
+    <div data-setting="catalog-bulk" className="px-5 pt-2">
       <Button size="sm" variant="ghost" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((v) => !v)} className="-ml-3">
         <ChevronDown aria-hidden className={cn("transition-transform duration-150", open && "rotate-180")} />
         {s.bulkAdd}

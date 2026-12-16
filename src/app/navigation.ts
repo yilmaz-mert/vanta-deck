@@ -2,7 +2,8 @@
  * App-wide navigation metadata: page ids, icons and menu groups. Pure
  * data — no components — so the sidebar, the command palette and pages can
  * all import it without cycles. Labels and search terms live in the
- * dictionary (`shell.pages`, `shell.groups`, `shell.keywords`).
+ * dictionary (`shell.pages`, `shell.groups`, `shell.keywords`). Settings is
+ * not a page: it opens over one (`openSettings` in `ui-store.ts`).
  */
 import {
   Boxes,
@@ -13,7 +14,6 @@ import {
   LayoutGrid,
   type LucideIcon,
   Radar,
-  Settings,
   Wrench,
 } from "lucide-react";
 
@@ -25,8 +25,7 @@ export type PageId =
   | "downloads"
   | "hardware"
   | "network"
-  | "maintenance"
-  | "settings";
+  | "maintenance";
 
 export interface NavItem {
   id: PageId;
@@ -60,6 +59,4 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
 ];
 
-export const SETTINGS_ITEM: NavItem = { id: "settings", icon: Settings };
-
-export const ALL_NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((g) => g.items), SETTINGS_ITEM];
+export const ALL_NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((g) => g.items);

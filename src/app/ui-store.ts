@@ -1,6 +1,6 @@
 /**
- * App-wide UI state for the main window: current page, sidebar, palette and
- * persisted preferences. Read with selectors (`useUiStore((s) => s.page)`).
+ * App-wide UI state for the main window: current page, sidebar, palette,
+ * the Settings window and persisted preferences. Read with selectors (`useUiStore((s) => s.page)`).
  *
  * Only `prefs` is persisted (localStorage, versioned). The live
  * `sidebarCollapsed` starts from `prefs.sidebarStartsCollapsed` on launch.
@@ -25,15 +25,19 @@ interface UiState {
   detailGameId: string | null;
   sidebarCollapsed: boolean;
   paletteOpen: boolean;
+  /** Settings is a window over the current page, not a page. */
+  settingsOpen: boolean;
   /** Not persisted: Settings reopens on the tab last used this session. */
   settingsTab: SettingsTab;
   prefs: Prefs;
+  /** Goes to a page; an open Settings window closes. */
   navigate: (page: PageId) => void;
-  /** Opens a game's detail view in the library. */
+  /** Opens a game's detail view in the library; an open Settings window closes. */
   openGame: (id: string) => void;
   closeGame: () => void;
-  /** Goes to Settings on the given tab. */
-  openSettings: (tab: SettingsTab) => void;
+  /** Opens Settings over the current page, on the given tab or the last one used. */
+  openSettings: (tab?: SettingsTab) => void;
+  closeSettings: () => void;
   setSettingsTab: (tab: SettingsTab) => void;
   toggleSidebar: () => void;
   setPaletteOpen: (open: boolean) => void;
@@ -67,12 +71,14 @@ export const useUiStore = create<UiState>()(
       detailGameId: null,
       sidebarCollapsed: DEFAULT_PREFS.sidebarStartsCollapsed,
       paletteOpen: false,
+      settingsOpen: false,
       settingsTab: "appearance",
       prefs: DEFAULT_PREFS,
-      navigate: (page) => set({ page, detailGameId: null }),
-      openGame: (id) => set({ page: "library", detailGameId: id }),
+      navigate: (page) => set({ page, detailGameId: null, settingsOpen: false }),
+      openGame: (id) => set({ page: "library", detailGameId: id, settingsOpen: false }),
       closeGame: () => set({ detailGameId: null }),
-      openSettings: (settingsTab) => set({ page: "settings", detailGameId: null, settingsTab }),
+      openSettings: (tab) => set((s) => ({ settingsOpen: true, settingsTab: tab ?? s.settingsTab })),
+      closeSettings: () => set({ settingsOpen: false }),
       setSettingsTab: (settingsTab) => set({ settingsTab }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),

@@ -1,5 +1,5 @@
 /** Built-in palette commands: navigation and window/system actions. Imported for its side effect. */
-import { AppWindow, EyeOff, PanelLeftClose, PanelLeftOpen, Power } from "lucide-react";
+import { AppWindow, EyeOff, PanelLeftClose, PanelLeftOpen, Power, Settings } from "lucide-react";
 import { ALL_NAV_ITEMS } from "@/app/navigation";
 import { useUiStore } from "@/app/ui-store";
 import { getT } from "@/i18n";
@@ -7,15 +7,26 @@ import { ipc } from "@/lib/tauri";
 import { registerCommandProvider } from "./commandRegistry";
 
 registerCommandProvider("navigation", () => {
-  const t = getT().shell;
-  return ALL_NAV_ITEMS.map((item) => ({
-    id: `nav:${item.id}`,
-    title: t.pages[item.id],
-    group: t.palette.groups.navigation,
-    icon: item.icon,
-    keywords: t.keywords[item.id],
-    perform: () => useUiStore.getState().navigate(item.id),
-  }));
+  const { shell: t, settings } = getT();
+  const group = t.palette.groups.navigation;
+  return [
+    ...ALL_NAV_ITEMS.map((item) => ({
+      id: `nav:${item.id}`,
+      title: t.pages[item.id],
+      group,
+      icon: item.icon,
+      keywords: t.keywords[item.id],
+      perform: () => useUiStore.getState().navigate(item.id),
+    })),
+    {
+      id: "nav:settings",
+      title: settings.title,
+      group,
+      icon: Settings,
+      keywords: t.keywords.settings,
+      perform: () => useUiStore.getState().openSettings(),
+    },
+  ];
 });
 
 registerCommandProvider("window", () => {

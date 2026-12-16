@@ -1,7 +1,7 @@
-import { PackageOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type LucideIcon, PackageOpen, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { useCoreStatus } from "@/app/core-status";
-import { NAV_GROUPS, type NavItem, SETTINGS_ITEM } from "@/app/navigation";
+import { NAV_GROUPS } from "@/app/navigation";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
@@ -32,8 +32,12 @@ export function Sidebar() {
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const page = useUiStore((s) => s.page);
+  const navigate = useUiStore((s) => s.navigate);
+  const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const openSettings = useUiStore((s) => s.openSettings);
   const tooltips = useCollapseSettled(collapsed);
-  const t = useT().shell;
+  const m = useT();
+  const t = m.shell;
 
   return (
     <aside
@@ -56,11 +60,16 @@ export function Sidebar() {
               {group.items.map((item) => (
                 <li key={item.id}>
                   <NavButton
-                    item={item}
+                    icon={item.icon}
+                    label={t.pages[item.id]}
                     active={page === item.id}
+                    aria-current={page === item.id ? "page" : undefined}
+                    onClick={() => navigate(item.id)}
                     collapsed={collapsed}
                     tooltip={tooltips}
-                  />
+                  >
+                    {item.id === "downloads" ? <DownloadsActivity collapsed={collapsed} /> : null}
+                  </NavButton>
                 </li>
               ))}
             </ul>
@@ -69,7 +78,15 @@ export function Sidebar() {
       </nav>
 
       <div className="flex flex-col gap-0.5 border-t border-hairline px-2.5 py-3">
-        <NavButton item={SETTINGS_ITEM} active={page === "settings"} collapsed={collapsed} tooltip={tooltips} />
+        <NavButton
+          icon={Settings}
+          label={m.settings.title}
+          active={settingsOpen}
+          aria-haspopup="dialog"
+          onClick={() => openSettings()}
+          collapsed={collapsed}
+          tooltip={tooltips}
+        />
         <div className={cn("mt-1 flex h-8 items-center", collapsed ? "justify-center" : "justify-between pl-2.5")}>
           {collapsed ? null : <VersionLabel />}
           <button
@@ -89,20 +106,20 @@ export function Sidebar() {
 }
 
 function NavButton({
-  item,
+  icon: Icon,
+  label,
   active,
   collapsed,
   tooltip,
+  children,
+  ...props
 }: {
-  item: NavItem;
+  icon: LucideIcon;
+  label: string;
   active: boolean;
   collapsed: boolean;
   tooltip: boolean;
-}) {
-  const navigate = useUiStore((s) => s.navigate);
-  const label = useT().shell.pages[item.id];
-  const Icon = item.icon;
-
+} & ComponentProps<"button">) {
   // The highlight is static per item: a shared one sliding between buttons is
   // painted over the labels it passes.
   return (
@@ -116,21 +133,20 @@ function NavButton({
       />
       <button
         type="button"
-        onClick={() => navigate(item.id)}
-        aria-current={active ? "page" : undefined}
         aria-label={collapsed ? label : undefined}
         className={cn(
           "relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
           active ? "bg-elevated text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
         )}
+        {...props}
       >
         <Icon className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
         {/* Gone as soon as the collapse starts; back once there is room. */}
         <span className={cn("min-w-0 truncate", collapsed ? "opacity-0" : "opacity-100 transition-opacity delay-100 duration-150")}>
           {label}
         </span>
-        {item.id === "downloads" ? <DownloadsActivity collapsed={collapsed} /> : null}
+        {children}
       </button>
       {tooltip ? (
         <span

@@ -33,6 +33,7 @@ export function NoticeStack({
   return (
     <div
       aria-live="polite"
+      data-beside-dialog
       className={cn("pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(360px,calc(100vw-32px))] flex-col gap-2", className)}
     >
       <AnimatePresence initial={false}>

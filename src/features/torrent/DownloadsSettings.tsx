@@ -26,7 +26,7 @@ export function DownloadsSettingsSection() {
     <Panel>
       <PanelHeader icon={Download} title={s.title} />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
-        <div>
+        <div data-setting="download-folder">
           <p className="text-[13px] font-medium text-foreground">{s.folder}</p>
           <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
             {s.folderHint}
@@ -51,7 +51,7 @@ export function DownloadsSettingsSection() {
             </Button>
           </div>
         </div>
-        <div className="flex items-center gap-6 border-t border-hairline pt-4">
+        <div data-setting="download-seed" className="flex items-center gap-6 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
             <p id="torrent-seed-title" className="text-[13px] font-medium text-foreground">
               {s.seed}
@@ -68,7 +68,7 @@ export function DownloadsSettingsSection() {
             aria-describedby="torrent-seed-desc"
           />
         </div>
-        <div className="border-t border-hairline pt-4">
+        <div data-setting="download-limit" className="border-t border-hairline pt-4">
           <p className="flex items-center gap-2 text-[13px] font-medium text-foreground">
             <Gauge className="size-4 text-faint" aria-hidden />
             {s.speedLimit}

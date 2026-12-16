@@ -80,7 +80,7 @@ export function CloudSettingsSection() {
         }
       />
       <div className="flex flex-col px-5 pt-2 pb-5">
-        <div className="flex items-center gap-6">
+        <div data-setting="cloud-auto" className="flex items-center gap-6">
           <div className="min-w-0 flex-1">
             <p id="cloud-auto-title" className="text-[13px] font-medium text-foreground">
               {s.auto}
@@ -98,7 +98,7 @@ export function CloudSettingsSection() {
           />
         </div>
 
-        <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
+        <div data-setting="cloud-timing" className="mt-5 grid gap-4 @2xl:grid-cols-2">
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] text-faint">{s.delay}</span>
             <Select
@@ -128,7 +128,7 @@ export function CloudSettingsSection() {
           {s.rotationHint}
         </p>
 
-        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
+        <div data-setting="cloud-manifest" className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-medium text-foreground">{s.manifest}</p>
             <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
@@ -151,7 +151,7 @@ export function CloudSettingsSection() {
           </Button>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
+        <div data-setting="cloud-account" className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-medium text-foreground">{s.account}</p>
             <p className="mt-0.5 truncate text-[13px] text-muted-foreground">

@@ -10,7 +10,6 @@ export const shell: Messages["shell"] = {
     hardware: "Hardware & Fans",
     network: "Network",
     maintenance: "Maintenance & Automation",
-    settings: "Settings",
   },
   groups: { games: "Games", system: "System" },
   keywords: {
@@ -22,7 +21,7 @@ export const shell: Messages["shell"] = {
     maintenance: ["storage", "disk", "dependencies", "cache", "cleanup", "automation", "power plan", "game mode"],
     hardware: ["fan", "temperature", "sensor", "cpu", "gpu", "graphics card", "processor"],
     network: ["goodbyedpi", "zapret", "dns", "doh", "dpi", "internet"],
-    settings: ["preferences", "shortcuts", "settings", "language"],
+    settings: ["preferences", "shortcuts", "settings", "language", "theme", "accent"],
   },
   mainNav: "Main navigation",
   expandSidebar: "Expand sidebar",

@@ -18,7 +18,7 @@ import "@/features/maintenance-hub/maintenanceCommands";
 import "@/features/hardware/hardwareCommands";
 import "@/features/network/networkCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
-import { SettingsPage } from "@/features/settings/SettingsPage";
+import "@/features/settings/settingsCommands";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { events } from "@/lib/tauri";
@@ -30,6 +30,8 @@ import { TitleBar } from "./TitleBar";
 
 const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const loadSettings = () => import("@/features/settings/SettingsDialog");
+const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })));
 const CatalogPage = lazy(() => import("@/features/catalog/CatalogPage").then((m) => ({ default: m.CatalogPage })));
 const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
 const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
@@ -72,8 +74,11 @@ export function MainShell() {
       if (gone) unlisten();
       else off = unlisten;
     });
-    // Warm the palette chunk once the shell is idle so the first Ctrl+K is instant.
-    const id = requestIdleCallback(() => void loadPalette());
+    // Warm both once the shell is idle, so the first Ctrl+K and the first look at Settings are instant.
+    const id = requestIdleCallback(() => {
+      void loadPalette();
+      void loadSettings();
+    });
     return () => {
       cancelIdleCallback(id);
       gone = true;
@@ -101,6 +106,7 @@ export function MainShell() {
           </div>
         </main>
       </div>
+      <SettingsHost />
       <PaletteHost />
       <ConfirmHost />
       <SleepHost />
@@ -128,8 +134,6 @@ function PageView({ page }: { page: PageId }) {
       return <NetworkPage />;
     case "hardware":
       return <HardwarePage />;
-    case "settings":
-      return <SettingsPage />;
   }
 }
 
@@ -148,6 +152,19 @@ function ConfirmHost() {
   return mounted ? (
     <Suspense fallback={null}>
       <ConfirmDialog />
+    </Suspense>
+  ) : null;
+}
+
+/** Mounts the (lazy) Settings window on first open and keeps it mounted afterwards. */
+function SettingsHost() {
+  const open = useUiStore((s) => s.settingsOpen);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  return mounted ? (
+    <Suspense fallback={null}>
+      <SettingsDialog />
     </Suspense>
   ) : null;
 }

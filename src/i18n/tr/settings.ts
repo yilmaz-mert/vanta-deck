@@ -1,8 +1,34 @@
-/** Settings page: tabs, appearance, interface, shortcuts, window, data, core. */
+/** Settings window: filter, tabs, appearance, interface, shortcuts, window, data, core. */
 export const settings = {
   title: "Ayarlar",
-  description: "Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, katalog kaynakları, indirmeler, sistem servisleri, kısayollar ve uygulama verisi.",
   categories: "Ayar kategorileri",
+  search: {
+    label: "Ayarlarda ara…",
+    none: "Eşleşen ayar yok. Başka bir kelimeyle dene.",
+    /** Both palette rows; only those of the theme in use are shown. */
+    palette: "Renk paleti",
+    /** Other words people look for, by setting (`settings-index.ts`). */
+    words: {
+      theme: ["karanlık", "aydınlık", "gece"],
+      palette: ["tema", "arka plan"],
+      accent: ["tema rengi"],
+      scale: ["boyut", "yakınlaştır", "büyüt"],
+      sidebar: ["kenar çubuğu", "menü"],
+      tracking: ["süre", "epic"],
+      steamgriddb: ["kapak", "görsel"],
+      "scan-roots": ["oyun klasörü"],
+      "cloud-auto": ["yedekleme"],
+      "catalog-sources": ["repack", "hydra", "json"],
+      "download-folder": ["torrent", "konum"],
+      "download-seed": ["torrent"],
+      "download-limit": ["bant genişliği", "torrent"],
+      "hardware-service": ["fan", "sıcaklık"],
+      "dpi-service": ["ağ"],
+      shortcuts: ["klavye", "tuş", "ctrl k"],
+      window: ["kapat", "tepsi", "çıkış"],
+      core: ["hakkında", "sürüm"],
+    },
+  },
   tabs: {
     appearance: "Görünüm",
     library: "Kütüphane",
@@ -79,7 +105,7 @@ export const settings = {
     inApp: "Uygulama içinde",
     paletteAnywhere: "Komut paletini her yerden aç",
     systemWide: (state: string) => `Sistem genelinde, ${state}`,
-    closePanel: "Paleti ya da mini widget'ı kapat",
+    closePanel: "Paleti, Ayarlar'ı ya da mini widget'ı kapat",
     inOpenPanel: "Açık panelde",
     navigatePalette: "Palette gezin ve komutu çalıştır",
     inPalette: "Komut paletinde",

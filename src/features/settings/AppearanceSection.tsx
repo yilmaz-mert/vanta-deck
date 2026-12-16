@@ -34,14 +34,14 @@ export function AppearanceSection() {
     <Panel>
       <PanelHeader icon={Palette} title={t.title} />
       <div className="flex flex-col px-5 pt-1 pb-3">
-        <Row label={t.language} hint={t.languageHint}>
+        <Row id="language" label={t.language} hint={t.languageHint}>
           <Segmented label={t.language} options={languages} value={a.language} onChange={(language) => void changeAppearance({ language })} />
         </Row>
-        <Row label={t.themeMode} hint={t.themeModeHint}>
+        <Row id="theme" label={t.themeMode} hint={t.themeModeHint}>
           <Segmented label={t.themeMode} options={t.modes} value={a.mode} onChange={(mode) => void changeAppearance({ mode })} />
         </Row>
         {a.mode === "light" ? null : (
-          <Row label={t.darkPalette}>
+          <Row id="palette" label={t.darkPalette}>
             <Swatches
               label={t.darkPalette}
               palettes={DARK_PALETTES}
@@ -51,7 +51,7 @@ export function AppearanceSection() {
           </Row>
         )}
         {a.mode === "dark" ? null : (
-          <Row label={t.lightPalette}>
+          <Row id="palette" label={t.lightPalette}>
             <Swatches
               label={t.lightPalette}
               palettes={LIGHT_PALETTES}
@@ -60,7 +60,7 @@ export function AppearanceSection() {
             />
           </Row>
         )}
-        <Row label={t.accent} hint={t.accentHint}>
+        <Row id="accent" label={t.accent} hint={t.accentHint}>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(290px,1fr))] gap-3">
             {a.mode === "light" ? null : (
               <AccentCard theme="dark" palette={a.darkPalette} accent={a.accentDark} onChange={(accentDark) => void changeAppearance({ accentDark })} />
@@ -70,10 +70,10 @@ export function AppearanceSection() {
             )}
           </div>
         </Row>
-        <Row label={t.font}>
+        <Row id="font" label={t.font}>
           <Segmented label={t.font} options={FONT_LABELS} value={a.font} onChange={(font) => void changeAppearance({ font })} />
         </Row>
-        <Row label={t.scale} hint={t.scaleHint}>
+        <Row id="scale" label={t.scale} hint={t.scaleHint}>
           <Segmented label={t.scale} options={t.scales} value={a.scale} onChange={(scale) => void changeAppearance({ scale })} />
         </Row>
       </div>
@@ -81,9 +81,9 @@ export function AppearanceSection() {
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Row({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-hairline py-3.5 last:border-b-0">
+    <div data-setting={id} className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-hairline py-3.5 last:border-b-0">
       <div className="w-[180px] shrink-0">
         <p className="text-[13px] font-medium text-foreground">{label}</p>
         {hint ? <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{hint}</p> : null}

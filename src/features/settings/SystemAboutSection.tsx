@@ -22,7 +22,7 @@ export function ControlsSection() {
   const shortcut = describeGlobalShortcut(snapshot);
 
   return (
-    <Panel>
+    <Panel data-setting="controls">
       <PanelHeader icon={Command} title={t.title} />
       <ul className="flex flex-col px-5 pb-2">
         <ControlRow
@@ -126,7 +126,7 @@ export function CoreSection() {
   const desktopOnly = m.settings.data.desktopOnly;
 
   return (
-    <Panel>
+    <Panel data-setting="core">
       <PanelHeader icon={Cpu} title={t.title} />
       <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-8 px-5 pt-3 pb-4">
         <Stat term={t.version}>{ready ? `v${ready.info.version}` : placeholder}</Stat>
