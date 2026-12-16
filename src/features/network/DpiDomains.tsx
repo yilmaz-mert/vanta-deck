@@ -1,5 +1,5 @@
 import { Ban, ChevronDown, ListPlus, type LucideIcon, Plus, ScanSearch, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ export function DomainLists({ learned, include, exclude, autoLearn }: { learned:
   return (
     <>
       <LearnedPanel learned={learned} autoLearn={autoLearn} />
-      <div className="grid items-start gap-4 @3xl:grid-cols-2">
+      <div className="grid gap-4 @3xl:grid-cols-2">
         <TierPanel tier="include" icon={ListPlus} title={t.include.title} hint={t.include.hint} list={include} />
         <TierPanel tier="exclude" icon={Ban} title={t.exclude.title} hint={t.exclude.hint} list={exclude} />
       </div>
@@ -78,17 +78,18 @@ function LearnedPanel({ learned, autoLearn }: { learned: DpiLearnedDomain[]; aut
 
 // ── The user's lists ──────────────────────────────────────────────────────
 
+/** One of two cards of one height, whatever is in them: the list scrolls, the field below it stays put. */
 function TierPanel({ tier, icon, title, hint, list }: { tier: DpiTier; icon: LucideIcon; title: string; hint: string; list: DpiDomainList }) {
   const t = useT().network.dpi.lists;
   const busy = useDpi((s) => s.busy !== null);
   const [shown, setShown] = useState(PAGE);
+  const scroller = useRef<HTMLDivElement>(null);
   const on = list.builtin.reduce((sum, group) => sum + group.domains.filter((d) => d.enabled).length, 0) + list.own.length;
   return (
-    <Panel>
+    <Panel className="h-[440px]">
       <PanelHeader icon={icon} title={title} aside={<Count>{on}</Count>} />
-      <div className="flex flex-col gap-3 px-5 pt-1 pb-5">
-        <p className="text-[12px] leading-relaxed text-muted-foreground">{hint}</p>
-        <AddForm tier={tier} />
+      <p className="min-h-10 shrink-0 px-5 pt-1 text-[12px] leading-relaxed text-muted-foreground">{hint}</p>
+      <div ref={scroller} className="mt-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-t border-hairline px-5 py-2">
         {list.own.length > 0 ? (
           <ul aria-label={t.own}>
             {list.own.slice(0, shown).map((domain) => (
@@ -114,11 +115,12 @@ function TierPanel({ tier, icon, title, hint, list }: { tier: DpiTier; icon: Luc
           ))}
         </div>
       </div>
+      <AddForm tier={tier} onAdded={() => scroller.current?.scrollTo({ top: 0 })} />
     </Panel>
   );
 }
 
-function AddForm({ tier }: { tier: DpiTier }) {
+function AddForm({ tier, onAdded }: { tier: DpiTier; onAdded: () => void }) {
   const t = useT().network.dpi.lists;
   const id = useId();
   const [text, setText] = useState("");
@@ -131,10 +133,18 @@ function AddForm({ tier }: { tier: DpiTier }) {
     const refused = await addDomain(text, tier);
     setAdding(false);
     setError(refused);
-    if (refused === null) setText("");
+    if (refused !== null) return;
+    setText("");
+    onAdded();
   };
   return (
-    <form onSubmit={(e) => void submit(e)}>
+    <form onSubmit={(e) => void submit(e)} className="shrink-0 border-t border-hairline px-5 py-3.5">
+      {/* Above the field, which stays where it is: the list makes room. */}
+      {error !== null ? (
+        <p id={id} role="alert" className="mb-2 text-[12px] text-destructive">
+          {error}
+        </p>
+      ) : null}
       <div className="flex items-center gap-2">
         <Input
           aria-label={t.addLabel[tier]}
@@ -156,11 +166,6 @@ function AddForm({ tier }: { tier: DpiTier }) {
           {t.add}
         </Button>
       </div>
-      {error !== null ? (
-        <p id={id} role="alert" className="mt-1.5 text-[12px] text-destructive">
-          {error}
-        </p>
-      ) : null}
     </form>
   );
 }
