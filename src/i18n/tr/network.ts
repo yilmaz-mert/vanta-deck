@@ -91,7 +91,7 @@ export const network = {
     },
     warnings: {
       noAnswer: "Yeni ayarla hiçbir site adı bulunamadı. Bu ağ seçtiğin DNS'i engelliyor olabilir: başka bir sağlayıcı dene ya da otomatiğe dön.",
-      ipv6Skipped: "IPv6 adresleri uygulanamadı (bu bağdaştırıcıda IPv6 kapalı olabilir). IPv4 DNS değişti.",
+      ipv6Skipped: "IPv4 DNS değişti ama Windows IPv6 adreslerini almadı: IPv6 sorguları eski DNS'e gitmeye devam eder. Ayarı yeniden uygula.",
     },
   },
   dpi: {

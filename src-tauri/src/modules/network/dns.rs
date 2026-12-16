@@ -58,6 +58,7 @@ $adapters = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces
     @{
       name = $n.Name; description = $n.Description; guid = $n.Id; index = $index
       wifi = ($n.NetworkInterfaceType -eq 'Wireless80211')
+      ipv6 = $n.Supports('IPv6')
       gateway = ($p.GatewayAddresses.Count -gt 0)
       dhcp = ((Read-Value ('Tcpip\Parameters\Interfaces\' + $n.Id) 'EnableDHCP') -eq '1')
       servers = @($p.DnsAddresses | ForEach-Object { $_.ToString() })
@@ -115,6 +116,8 @@ struct ReadAdapter {
     guid: String,
     index: u32,
     wifi: bool,
+    /// IPv6 is turned on for the adapter.
+    ipv6: bool,
     gateway: bool,
     dhcp: bool,
     servers: Vec<String>,
@@ -220,6 +223,12 @@ impl ReadDns {
         self.find(guid).map(ReadAdapter::in_use).unwrap_or_default()
     }
 
+    /// Whether the adapter has IPv6 at all: without it there is nothing to
+    /// set, and nothing it could ask over it.
+    pub fn has_ipv6(&self, guid: &str) -> bool {
+        self.find(guid).is_some_and(|a| a.ipv6)
+    }
+
     /// `server`'s entry in Windows' DoH list.
     pub fn known(&self, server: IpAddr) -> Option<&KnownDoh> {
         self.known.iter().find(|k| ip(&k.server) == Some(server)).map(|k| &k.doh)
@@ -294,7 +303,7 @@ fn prelude(target: Target<'_>) -> Result<String, DnsError> {
 
 /// Sets one family's static servers, or back to automatic when there are
 /// none. `netsh` because it changes one family at a time. IPv4 must work;
-/// IPv6 may be off on the adapter, which is read back afterwards.
+/// whether IPv6 did is read back afterwards.
 fn set_family(script: &mut String, family: &str, index: u32, servers: &[String]) {
     let check = if family == "ipv4" { format!("|Out-Null;if($LASTEXITCODE -ne 0){{exit {EXIT_SERVERS}}};") } else { "|Out-Null;".to_owned() };
     let mut line = |rest: String| {
@@ -417,10 +426,10 @@ pub mod tests {
         serde_json::json!({
             "adapters": [
                 { "name": "vEthernet (WSL)", "description": "Hyper-V Virtual Ethernet Adapter", "guid": "{92F88F32-3DCB-4EDC-B973-F86BF813ECAD}", "index": 45,
-                  "wifi": false, "gateway": false, "dhcp": false, "servers": ["fec0:0:0:ffff::1%1"], "static4": "", "static6": "", "doh": [] },
-                { "name": "Wi-Fi", "description": "Realtek", "guid": WIFI, "index": 20, "wifi": true, "gateway": true, "dhcp": true,
+                  "wifi": false, "ipv6": true, "gateway": false, "dhcp": false, "servers": ["fec0:0:0:ffff::1%1"], "static4": "", "static6": "", "doh": [] },
+                { "name": "Wi-Fi", "description": "Realtek", "guid": WIFI, "index": 20, "wifi": true, "ipv6": true, "gateway": true, "dhcp": true,
                   "servers": ["fe80::1%20", "192.168.1.1"], "static4": "", "static6": "", "doh": [] },
-                { "name": "Ağ Bağlantısı", "description": "Intel", "guid": "{CA19C4D8-450E-4AAE-8E94-5638CBFF3BCC}", "index": 18, "wifi": false, "gateway": true,
+                { "name": "Ağ Bağlantısı", "description": "Intel", "guid": "{CA19C4D8-450E-4AAE-8E94-5638CBFF3BCC}", "index": 18, "wifi": false, "ipv6": true, "gateway": true,
                   "dhcp": false, "servers": ["1.1.1.1", "1.0.0.1", "fec0:0:0:ffff::1%1"], "static4": "1.1.1.1,1.0.0.1", "static6": "", "doh": [] }
             ],
             "known": [

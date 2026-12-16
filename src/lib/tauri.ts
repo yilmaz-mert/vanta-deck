@@ -1201,6 +1201,7 @@ export interface DnsState {
 /** `network::model::DnsChange` — read back from Windows after the change. */
 export interface DnsChange {
   state: DnsState;
+  /** `false` only when IPv6 is on and its servers were not taken; with IPv6 off there is nothing to apply. */
   ipv6Applied: boolean;
   /** Reset of an adapter with a fixed IP address: its earlier static servers came back. */
   restoredStatic: boolean;

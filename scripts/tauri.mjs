@@ -84,9 +84,8 @@ if (args[0] === "dev" || args[0] === "build") {
 const env = process.platform === "win32" && !process.env.VCINSTALLDIR ? loadMsvcEnv() : process.env;
 
 if (process.platform === "win32" && (args[0] === "dev" || args[0] === "build")) {
-  const release = args[0] === "build" ? !args.includes("--debug") : args.includes("--release");
   try {
-    buildDpiService({ release, env });
+    buildDpiService({ env });
   } catch (err) {
     console.error(`[tauri wrapper] vanta-dpi-service: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

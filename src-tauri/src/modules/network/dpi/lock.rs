@@ -263,6 +263,16 @@ pub mod tests {
         Ok(())
     }
 
+    /// The pin this build carries is that of the file the installation opens.
+    #[test]
+    fn the_service_file_is_the_one_that_was_pinned() -> AppResult<()> {
+        match service_sha256() {
+            Some(sha256) => assert_eq!(service_binary()?.sha256, sha256),
+            None => assert!(service_binary().is_err(), "plain cargo, no service built yet"),
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_file_needs_its_hash_and_its_exact_size() {
         const PIN: FilePin = FilePin { sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", size: 5 };

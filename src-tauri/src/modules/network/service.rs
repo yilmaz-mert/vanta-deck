@@ -86,14 +86,19 @@ fn read_back(windows: &impl Windows, done: impl Fn(&ReadDns) -> bool) -> AppResu
 }
 
 /// Puts `profile` on the adapter: remember → one UAC prompt → read back.
-/// `resolves` is left `true` for the caller to find out.
+/// An adapter with IPv6 turned off gets the IPv4 servers only, which is all
+/// it can use. `resolves` is left `true` for the caller to find out.
 pub fn apply(db: &Db, windows: &impl Windows, index: u32, profile: &DnsProfile, now: i64) -> AppResult<DnsChange> {
     let read = windows.read()?;
     let adapter = adapter(&read, index)?;
     let guid = adapter.interface_guid.as_str();
-    let script = dns::apply_script(Target { index, guid }, profile, read.doh_supported)?;
+    let mut usable = profile.clone();
+    if !read.has_ipv6(guid) {
+        usable.servers.ipv6.clear();
+    }
+    let script = dns::apply_script(Target { index, guid }, &usable, read.doh_supported)?;
     let saved = db.run_blocking(|c| repo::backups(c))?;
-    let backup = backup_for(&read, &adapter, profile, &saved, now);
+    let backup = backup_for(&read, &adapter, &usable, &saved, now);
     // On the disk before anything changes.
     db.run_blocking(|c| crate::core::db::durably(c, |c| repo::put_backup(c, &backup)))?;
     let unchanged = || {
@@ -118,15 +123,19 @@ pub fn apply(db: &Db, windows: &impl Windows, index: u32, profile: &DnsProfile, 
             return Err(err);
         }
     }
-    let wanted = &profile.servers;
-    let (read, applied) = read_back(windows, |r| r.servers_in_use(guid).ipv4 == wanted.ipv4)?;
-    if !applied {
+    let wanted = &usable.servers;
+    let ipv6_done = |r: &ReadDns| wanted.ipv6.is_empty() || r.servers_in_use(guid).ipv6 == wanted.ipv6;
+    let (read, _) = read_back(windows, |r| r.servers_in_use(guid).ipv4 == wanted.ipv4 && ipv6_done(r))?;
+    if read.servers_in_use(guid).ipv4 != wanted.ipv4 {
         tracing::warn!("Windows does not use the DNS servers it was given");
         return Err(DnsError::NotApplied.into());
     }
     db.run_blocking(|c| repo::save_profile(c, profile))?;
     tracing::info!(profile = ?profile.id, "DNS servers changed");
-    let ipv6_applied = wanted.ipv6.is_empty() || read.servers_in_use(guid).ipv6 == wanted.ipv6;
+    let ipv6_applied = ipv6_done(&read);
+    if !ipv6_applied {
+        tracing::warn!("the adapter did not take the IPv6 DNS servers");
+    }
     Ok(DnsChange { state: describe(db, &read)?, ipv6_applied, restored_static: false, resolves: true })
 }
 
@@ -184,12 +193,13 @@ mod tests {
         answer: fn() -> AppResult<i32>,
         /// Whether a successful script takes effect.
         obeys: bool,
+        takes_ipv6: bool,
         scripts: RefCell<Vec<String>>,
     }
 
     impl Fake {
         fn new(answer: fn() -> AppResult<i32>) -> Self {
-            Self { json: RefCell::new(read_json()), answer, obeys: true, scripts: RefCell::default() }
+            Self { json: RefCell::new(read_json()), answer, obeys: true, takes_ipv6: true, scripts: RefCell::default() }
         }
 
         /// The servers a script sets for a family, as Windows would store them.
@@ -214,7 +224,7 @@ mod tests {
                 let mut json = self.json.borrow_mut();
                 let adapters = json["adapters"].as_array_mut().into_iter().flatten();
                 for adapter in adapters.filter(|a| a["guid"].as_str().is_some_and(|g| script.contains(g))) {
-                    let (v4, v6) = (Self::set_by(script, "ipv4"), Self::set_by(script, "ipv6"));
+                    let (v4, v6) = (Self::set_by(script, "ipv4"), if self.takes_ipv6 { Self::set_by(script, "ipv6") } else { Vec::new() });
                     adapter["static4"] = v4.join(",").into();
                     adapter["static6"] = v6.join(",").into();
                     let used: Vec<String> = if v4.is_empty() { vec!["192.168.1.1".into()] } else { v4.into_iter().chain(v6).collect() };
@@ -259,6 +269,27 @@ mod tests {
         assert!(backups(&db)?.is_empty());
         let scripts = windows.scripts.borrow();
         assert!(scripts.last().is_some_and(|s| s.contains("Remove-DnsClientDohServerAddress") && s.contains("source=dhcp")), "Quad9 was not in the list before");
+        Ok(())
+    }
+
+    #[test]
+    fn an_adapter_without_ipv6_gets_ipv4_only_and_nothing_is_amiss() -> AppResult<()> {
+        let (db, windows) = (Db::open_in_memory()?, Fake::new(|| Ok(0)));
+        windows.json.borrow_mut()["adapters"][1]["ipv6"] = false.into();
+        let change = apply(&db, &windows, 20, &preset(ProfileId::Cloudflare)?, 1)?;
+        assert!(change.ipv6_applied, "not a failure: there is no IPv6 to set");
+        let wifi = change.state.adapters.iter().find(|a| a.interface_index == 20).ok_or(DnsError::Read)?;
+        assert_eq!((wifi.profile, wifi.doh), (Some(ProfileId::Cloudflare), DohMode::On));
+        assert!(windows.scripts.borrow().iter().all(|s| !s.contains("2606:")), "no IPv6 address is even tried");
+        assert_eq!(backups(&db)?.first().map(|b| (b.applied.ipv6.len(), b.doh_before.len())), Some((0, 2)));
+        Ok(())
+    }
+
+    #[test]
+    fn ipv6_servers_the_adapter_refuses_are_reported() -> AppResult<()> {
+        let (db, mut windows) = (Db::open_in_memory()?, Fake::new(|| Ok(0)));
+        windows.takes_ipv6 = false;
+        assert!(!apply(&db, &windows, 20, &preset(ProfileId::Cloudflare)?, 1)?.ipv6_applied, "IPv6 is on: queries still go elsewhere");
         Ok(())
     }
 

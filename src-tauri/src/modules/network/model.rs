@@ -172,7 +172,8 @@ pub struct DnsState {
 #[serde(rename_all = "camelCase")]
 pub struct DnsChange {
     pub state: DnsState,
-    /// `false`: the adapter did not take the IPv6 servers (IPv6 is off there).
+    /// `false`: IPv6 is on, but the adapter did not take the IPv6 servers. An
+    /// adapter without IPv6 gets none, which is no failure (`true`).
     pub ipv6_applied: bool,
     /// The adapter has a fixed IP address, so its earlier static servers came
     /// back instead of automatic ones (reset only).

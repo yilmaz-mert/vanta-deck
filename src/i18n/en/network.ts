@@ -91,7 +91,7 @@ export const network: Messages["network"] = {
     },
     warnings: {
       noAnswer: "No site name could be looked up with the new setting. This network may block the DNS you picked: try another provider or go back to automatic.",
-      ipv6Skipped: "The IPv6 addresses couldn't be applied (IPv6 may be off on this adapter). IPv4 DNS was changed.",
+      ipv6Skipped: "IPv4 DNS was changed, but Windows didn't take the IPv6 addresses: IPv6 queries still go to the previous DNS. Apply the setting again.",
     },
   },
   dpi: {
