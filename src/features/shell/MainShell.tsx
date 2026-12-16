@@ -6,7 +6,7 @@ import { ensureCoreStatus } from "@/app/core-status";
 import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
-import { isPlannedPage, type PageId } from "@/app/navigation";
+import type { PageId } from "@/app/navigation";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save";
@@ -15,8 +15,8 @@ import "@/features/catalog/catalogCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import "@/features/maintenance-hub/maintenanceCommands";
+import "@/features/network/networkCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
-import { PlannedModulePage } from "@/features/planned/PlannedModulePage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
@@ -35,10 +35,11 @@ const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then
 const MaintenancePage = lazy(() =>
   import("@/features/maintenance-hub/MaintenancePage").then((m) => ({ default: m.MaintenancePage })),
 );
+const NetworkPage = lazy(() => import("@/features/network/NetworkPage").then((m) => ({ default: m.NetworkPage })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 /** Pages that fill a wide screen like Repack Oyunlar does; the rest keep the reading width. */
-const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance"]);
+const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance", "network-fan"]);
 
 /** Consistent max-width standard across pages; only the cover grid widens further. */
 function pageWidth(page: PageId, inDetail: boolean): string {
@@ -108,7 +109,6 @@ export function MainShell() {
 }
 
 function PageView({ page }: { page: PageId }) {
-  if (isPlannedPage(page)) return <PlannedModulePage moduleId={page} />;
   switch (page) {
     case "overview":
       return <OverviewPage />;
@@ -122,6 +122,8 @@ function PageView({ page }: { page: PageId }) {
       return <DownloadsPage />;
     case "maintenance":
       return <MaintenancePage />;
+    case "network-fan":
+      return <NetworkPage />;
     case "settings":
       return <SettingsPage />;
   }

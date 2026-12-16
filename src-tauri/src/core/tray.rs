@@ -289,6 +289,7 @@ mod tests {
         assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
         assert!(!permissions.iter().any(|p| p.contains("catalog")), "no catalog command either");
         assert!(!permissions.iter().any(|p| p.starts_with("allow-library-")), "no game extras, links, screenshots or moving games");
+        assert!(!permissions.iter().any(|p| p.starts_with("allow-network-")), "the widget neither reads nor changes DNS");
         assert!(permissions.contains(&"allow-quit-app") && !permissions.contains(&"allow-confirm-quit"), "the widget may ask to quit, not skip the question");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())

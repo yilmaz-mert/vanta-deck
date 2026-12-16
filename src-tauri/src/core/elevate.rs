@@ -29,13 +29,20 @@
 //!   inheritance undoes; for it the script also gives up the first processor
 //!   core ([`SPARE_A_CORE`]): affinity is inherited whatever the priority, so
 //!   Windows always keeps a core for the desktop.
+//! - [`run_elevated_script`] (Step 8.1) is for a Windows setting only an
+//!   administrator may change: System32's `powershell.exe` runs **one** short
+//!   script behind one UAC prompt, hidden, and its exit code comes back.
+//!   UAC hands no environment over, so the script travels on the command
+//!   line: the caller builds it from fixed text and values that went through
+//!   a strict parser (numbers, IP addresses, GUIDs, checked URLs), and
+//!   anything that could end the argument early is refused here.
 //! - A declined prompt is [`AppError::ElevationCancelled`]; nothing runs.
 //! - [`needs_elevation`] recognises CreateProcess refusing an exe whose
 //!   manifest demands admin (Win32 740): the caller's cue to come here.
 //!
-//! Used by the library (games that need admin) and the torrent installer
-//! assistant (repack `setup.exe`, and the install engine sidecar), always
-//! after an explicit user action.
+//! Used by the library (games that need admin), the torrent installer
+//! assistant (repack `setup.exe`, and the install engine sidecar) and the
+//! network module (DNS servers), always after an explicit user action.
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -74,6 +81,7 @@ $pst = (Get-Process -Id $pp).StartTime.ToFileTimeUtc(); \
 $s.Arguments = ($s.Arguments + ' --parent-pid ' + $pp + ' --parent-start-time ' + $pst).Trim() }; \
 $s.UseShellExecute = $true; \
 $s.Verb = 'runas'; \
+if ($env:VANTA_HIDE) { $s.WindowStyle = 'Hidden' }; \
 try { $p = [System.Diagnostics.Process]::Start($s) } catch { \
 $e = $_.Exception; \
 while ($e -and -not ($e -is [System.ComponentModel.Win32Exception])) { $e = $e.InnerException }; \
@@ -137,7 +145,7 @@ pub fn needs_elevation(err: &io::Error) -> bool {
 }
 
 /// Windows PowerShell's system copy, not whatever the PATH finds first.
-fn powershell() -> PathBuf {
+pub fn powershell() -> PathBuf {
     let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     Path::new(&system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
@@ -153,6 +161,7 @@ fn elevation_command(script: &str, exe: &Path, working_dir: &Path, args: &str) -
         .env("VANTA_DIR", working_dir)
         .env_remove("VANTA_ARGS")
         .env_remove("VANTA_PARENT_PID")
+        .env_remove("VANTA_HIDE")
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
@@ -272,6 +281,31 @@ pub fn spawn_elevated_engine(
     wait_for_start(command)
 }
 
+/// The arguments that make PowerShell run `script`, which must not be able to
+/// leave its quotes: printable ASCII, no `"`, no backslash before the end.
+fn script_args(script: &str) -> AppResult<String> {
+    let plain = script.bytes().all(|b| (b' '..=b'~').contains(&b) && b != b'"');
+    if !plain || script.is_empty() || script.ends_with('\\') {
+        tracing::error!("refused to run an elevated script with unsafe characters");
+        return Err(AppError::InvalidInput("Yönetici betiği güvenli değil; çalıştırılmadı".into()));
+    }
+    Ok(format!("-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\""))
+}
+
+/// Runs `script` in an elevated, hidden Windows PowerShell after one UAC
+/// prompt and waits for its exit code. See the module docs for what may be in
+/// a script. Blocking.
+pub fn run_elevated_script(script: &str) -> AppResult<i32> {
+    let args = script_args(script)?;
+    let exe = powershell();
+    let dir = exe.parent().unwrap_or(Path::new("C:\\")).to_path_buf();
+    let mut command = elevation_command(&wait_script(StartPriority::Normal, false), &exe, &dir, &args);
+    command.env("VANTA_HIDE", "1");
+    wait_for_start(command)?
+        .wait()
+        .ok_or_else(|| AppError::Remote("Yönetici işleminin sonucu okunamadı".into()))
+}
+
 /// Runs the waiting script and reads up to its `started` line.
 fn wait_for_start(mut command: Command) -> AppResult<ElevatedProcess> {
     let mut waiter = command.stdout(Stdio::piped()).spawn().map_err(|e| powershell_failed(&e))?;
@@ -357,6 +391,15 @@ mod tests {
         assert!(ELEVATE_WAIT_SCRIPT.contains("WaitForExit()") && ELEVATE_WAIT_SCRIPT.contains("'exited '"));
         assert!(!ELEVATE_SCRIPT.contains("WaitForExit"), "a game start does not keep PowerShell around");
         assert!(powershell().ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
+    }
+
+    #[test]
+    fn an_elevated_script_cannot_leave_its_quotes() -> AppResult<()> {
+        assert_eq!(script_args("exit 0")?, "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"exit 0\"");
+        for bad in ["", "exit 0\" & calc \"", "exit 0\n", "a\r\nb", "x\0", "x\t", "'İ'", "\u{2018}x\u{2019}", "$PSHOME\\"] {
+            assert!(matches!(script_args(bad), Err(AppError::InvalidInput(_))), "{bad:?}");
+        }
+        Ok(())
     }
 
     #[test]

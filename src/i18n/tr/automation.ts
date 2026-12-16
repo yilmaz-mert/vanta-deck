@@ -34,7 +34,7 @@ export const automation = {
     systemSleep: "Sistemi uyut (60 sn iptal edilebilir geri sayımla)",
     closeProcesses: (names: string) => `Programları kapat: ${names}`,
     fanProfile: (profile: string) => `Fan profili: ${profile}`,
-    dpiProfile: (profile: string) => `DPI profili: ${profile}`,
+    networkDpiProfile: (profile: string) => `Ağ DPI profili: ${profile}`,
   },
   chips: {
     pauseDownloads: "İndirmeleri duraklat",
@@ -46,7 +46,7 @@ export const automation = {
     close: (first: string) => `Kapat: ${first}`,
     closeMore: (first: string, more: number) => `Kapat: ${first} +${more}`,
     fanProfile: "Fan profili",
-    dpiProfile: "DPI profili",
+    networkDpiProfile: "Ağ DPI profili",
   },
   undo: { onExit: "Kapanınca geri al", sleep: "60 sn iptal süresi", close: "Geri açılmaz" },
   band: {
@@ -143,7 +143,7 @@ export const automation = {
       systemSleep: "Sistemi uyut (60 sn geri sayım)",
       closeProcesses: "Odak Modu: programları kapat",
       fanProfile: "Fan profili (Faz 3)",
-      dpiProfile: "DPI profili (Faz 3)",
+      networkDpiProfile: "Ağ DPI profili (Faz 3)",
     },
   },
 };

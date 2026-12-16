@@ -260,7 +260,7 @@ impl Automation {
             | Action::SystemSleep
             | Action::CloseProcesses { .. }
             | Action::FanProfile { .. }
-            | Action::DpiProfile { .. } => Ok(String::new()),
+            | Action::NetworkDpiProfile { .. } => Ok(String::new()),
         }
     }
 
@@ -284,7 +284,7 @@ impl Automation {
                     (false, failed) => (Outcome::Ok, format!("Kapatıldı: {}; {failed} süreç kapatılamadı", closed.names.join(", "))),
                 }
             }
-            Action::Notify | Action::PauseDownloads | Action::LimitDownloads { .. } | Action::PowerPlan { .. } | Action::FanProfile { .. } | Action::DpiProfile { .. } => {
+            Action::Notify | Action::PauseDownloads | Action::LimitDownloads { .. } | Action::PowerPlan { .. } | Action::FanProfile { .. } | Action::NetworkDpiProfile { .. } => {
                 (Outcome::Skipped, "Bu eylem tek seferlik değil".into())
             }
         }

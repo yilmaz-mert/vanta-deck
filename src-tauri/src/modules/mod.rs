@@ -16,11 +16,14 @@
 //!   search, lazy Steam covers; sends magnets through `DownloadRequested`.
 //! - `automation` (Step 4): event → action rules; asks the torrent module
 //!   through `TorrentAutomation`, switches power plans with `powercfg`.
+//! - `network` (Step 8.1, Phase 3A): encrypted DNS per adapter through
+//!   Windows' own client; one UAC prompt per change, no driver or service.
 
 pub mod automation;
 pub mod catalog;
 pub mod cloud_save;
 pub mod library;
 pub mod maintenance;
+pub mod network;
 pub mod storage;
 pub mod torrent;

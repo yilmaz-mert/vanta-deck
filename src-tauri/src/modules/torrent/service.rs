@@ -42,7 +42,7 @@ use super::model::{
 };
 use super::pieces;
 use super::progress::Meter;
-use super::sidecar::{self, LockedBinary, RunDir, RunMeta};
+use super::sidecar::{self, RunDir, RunMeta};
 use super::space;
 use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
@@ -53,6 +53,7 @@ use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
+use crate::core::sidecar::LockedBinary;
 use crate::core::{magnet, shell};
 
 /// A preview step (`InspectUpdate`), to every window.

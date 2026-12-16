@@ -87,7 +87,7 @@ pub fn describe(rule: &Rule, probe: &Probe) -> DryRun {
                 }
             }
         }
-        Action::FanProfile { .. } | Action::DpiProfile { .. } => lines.push(line(false, "Bu eylem Faz 3'te gelecek; çalışmaz")),
+        Action::FanProfile { .. } | Action::NetworkDpiProfile { .. } => lines.push(line(false, "Bu eylem Faz 3'te gelecek; çalışmaz")),
     }
     lines.push(line(true, "Hiçbir şey değiştirilmedi (kuru çalıştırma)"));
     DryRun { rule_name: rule.name.clone(), ok: lines.iter().all(|l| l.ok), lines }

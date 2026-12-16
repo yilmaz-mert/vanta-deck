@@ -369,6 +369,25 @@ const MIGRATIONS: &[&str] = &[
     // 23 — Step 7.4: covers recorded as missing are forgotten once more: the
     // second Steam search now also understands bundles.
     "DELETE FROM catalog_covers WHERE status = 'not_found';",
+    // 24 — Step 8.1: the DNS profile picked last (one row) with the user's own
+    // servers, and per adapter (by GUID: its index can change) what it used
+    // before Vanta Deck changed it. `previous_json` = its own static servers
+    // (empty lists = automatic), `applied_json` = what Vanta Deck set,
+    // `doh_before_json` = what Windows' DoH list said about those servers, so
+    // going back to automatic leaves nothing of ours behind.
+    "CREATE TABLE network_settings (
+        id          INTEGER PRIMARY KEY CHECK (id = 1),
+        profile     TEXT NOT NULL DEFAULT 'cloudflare',
+        custom_json TEXT
+    );
+    INSERT INTO network_settings (id) VALUES (1);
+    CREATE TABLE network_dns_backups (
+        interface_guid  TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
+        previous_json   TEXT NOT NULL,
+        applied_json    TEXT NOT NULL,
+        doh_before_json TEXT NOT NULL DEFAULT '[]',
+        saved_at        INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -558,6 +577,30 @@ mod tests {
         let covers: String = db.run_blocking(|c| Ok(c.query_row("SELECT group_concat(normalized_title) FROM catalog_covers", [], |r| r.get(0))?))?;
         assert_eq!(covers, "hades 2");
         Ok(())
+    }
+
+    #[test]
+    fn migration_24_adds_network_settings_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..23] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 23)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let games: i64 = c.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?;
+            assert_eq!(games, 1, "earlier data kept");
+            let start: (String, Option<String>) = c.query_row("SELECT profile, custom_json FROM network_settings", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(start, ("cloudflare".to_owned(), None));
+            assert!(c.execute("INSERT INTO network_settings (id) VALUES (2)", []).is_err(), "one row only");
+            let backup = "INSERT INTO network_dns_backups (interface_guid, previous_json, applied_json, saved_at) VALUES (?1, '{}', '{}', 1)";
+            c.execute(backup, ["{ABC}"])?;
+            assert!(c.execute(backup, ["{abc}"]).is_err(), "one row per adapter, whatever the GUID's case");
+            Ok(())
+        })
     }
 
     /// A step 5.3 library with launch arguments in use keeps them.

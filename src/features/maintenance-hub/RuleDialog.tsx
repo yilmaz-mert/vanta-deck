@@ -31,7 +31,7 @@ const ACTION_KINDS: readonly ActionKind[] = [
   "systemSleep",
   "closeProcesses",
   "fanProfile",
-  "dpiProfile",
+  "networkDpiProfile",
 ];
 
 const RATES = [512, 1024, 2048, 5120] as const;
@@ -77,7 +77,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
         ? { kind, plan }
         : kind === "closeProcesses"
           ? { kind, names }
-          : kind === "fanProfile" || kind === "dpiProfile"
+          : kind === "fanProfile" || kind === "networkDpiProfile"
             ? { kind, profile: "" }
             : { kind };
 
@@ -133,7 +133,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
                 value: k,
                 label: d.actionLabels[k],
                 // A one-off action switches the trigger itself; only the lasting ones and Phase 3 stay locked.
-                disabled: k === "fanProfile" || k === "dpiProfile" || (LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched"),
+                disabled: k === "fanProfile" || k === "networkDpiProfile" || (LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched"),
               }))}
             />
           </div>

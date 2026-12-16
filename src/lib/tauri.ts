@@ -1035,7 +1035,7 @@ export interface Readiness {
 export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "saveSyncFailed" | "allDownloadsCompleted";
 export type PowerPlan = "balanced" | "highPerformance";
 
-/** `automation::model::Action`. Fan/DPI are reserved for Phase 3 and cannot be saved yet. */
+/** `automation::model::Action`. The fan and network DPI (GoodbyeDPI/Zapret) profiles are reserved for Phase 3 and cannot be saved yet. */
 export type AutomationAction =
   | { kind: "pauseDownloads" }
   | { kind: "limitDownloads"; kbps: number }
@@ -1045,7 +1045,7 @@ export type AutomationAction =
   | { kind: "systemSleep" }
   | { kind: "closeProcesses"; names: string[] }
   | { kind: "fanProfile"; profile: string }
-  | { kind: "dpiProfile"; profile: string };
+  | { kind: "networkDpiProfile"; profile: string };
 
 /** `automation::model::Rule` */
 export interface AutomationRule {
@@ -1122,6 +1122,94 @@ export interface DryRun {
   ruleName: string;
   ok: boolean;
   lines: DryRunLine[];
+}
+
+/** `core::service_status::ServiceStatus` — every Phase 3 component answers with this. */
+export type ServiceStatus =
+  | { state: "notInstalled" }
+  | { state: "stopped" }
+  | { state: "needsElevation" }
+  | { state: "running" }
+  | { state: "error"; code: string; message: string };
+
+/** `network::model::NetworkServices` */
+export interface NetworkServices {
+  dpi: ServiceStatus;
+  fan: ServiceStatus;
+}
+
+/** `network::model::ProfileId` */
+export type DnsProfileId = "cloudflare" | "cloudflare_malware" | "quad9" | "adguard" | "google" | "custom";
+
+/** `network::model::Servers` */
+export interface DnsServers {
+  ipv4: string[];
+  ipv6: string[];
+}
+
+/** `network::model::DnsProfile` — `dohTemplate: null` = plain DNS. */
+export interface DnsProfile extends DnsServers {
+  id: DnsProfileId;
+  dohTemplate: string | null;
+}
+
+/** `network::model::CustomInput` — checked in Rust (at most two addresses per family, an https address). */
+export interface CustomDnsInput extends DnsServers {
+  dohTemplate: string | null;
+}
+
+/** `network::model::DohMode` — `auto`: some queries may still go out unencrypted. */
+export type DohMode = "on" | "auto" | "off";
+
+/** `network::model::FamilyDns` */
+export interface FamilyDns {
+  servers: string[];
+  /** From DHCP / the router. */
+  automatic: boolean;
+}
+
+/** `network::model::Adapter` — a connected Ethernet or Wi-Fi adapter. */
+export interface DnsAdapter {
+  name: string;
+  description: string;
+  kind: "ethernet" | "wifi";
+  interfaceIndex: number;
+  interfaceGuid: string;
+  dhcp: boolean;
+  ipv4: FamilyDns;
+  ipv6: FamilyDns;
+  doh: DohMode;
+  /** The known profile whose servers it uses. */
+  profile: DnsProfileId | null;
+  /** Static servers it had before Vanta Deck changed them. */
+  previous: DnsServers | null;
+}
+
+/** `network::model::DnsState` */
+export interface DnsState {
+  adapters: DnsAdapter[];
+  dohSupported: boolean;
+  presets: DnsProfile[];
+  custom: DnsProfile | null;
+  /** Applied last. */
+  selected: DnsProfileId;
+}
+
+/** `network::model::DnsChange` — read back from Windows after the change. */
+export interface DnsChange {
+  state: DnsState;
+  ipv6Applied: boolean;
+  /** Reset of an adapter with a fixed IP address: its earlier static servers came back. */
+  restoredStatic: boolean;
+  /** `false`: no name could be looked up afterwards. */
+  resolves: boolean;
+}
+
+/** `network::model::ProbeReport` */
+export interface ProbeReport {
+  /** Exactly one of `latencyMs` and `error` is set. */
+  results: Array<{ profile: DnsProfileId; latencyMs: number | null; error: ErrorCode | null }>;
+  fastest: DnsProfileId | null;
 }
 
 export type IpcErrorKind =
@@ -1276,6 +1364,12 @@ interface Commands {
   automation_status: { args: NoArgs; result: EngineStatus };
   automation_test_rule: { args: { id: string }; result: DryRun };
   automation_cancel_sleep: { args: NoArgs; result: boolean };
+  // network
+  network_get_dns_state: { args: NoArgs; result: DnsState };
+  network_apply_dns: { args: { interfaceIndex: number; profile: DnsProfileId; custom: CustomDnsInput | null }; result: DnsChange };
+  network_reset_dns: { args: { interfaceIndex: number }; result: DnsChange };
+  network_probe_dns: { args: NoArgs; result: ProbeReport };
+  network_service_status: { args: NoArgs; result: NetworkServices };
 }
 
 export class IpcCallError extends Error {
@@ -1556,6 +1650,18 @@ export const ipc = {
     testRule: (id: string) => call("automation_test_rule", { id }),
     /** Cancels a running sleep countdown; `false` = none was running. */
     cancelSleep: () => call("automation_cancel_sleep", {}),
+  },
+  network: {
+    /** Connected adapters, their DNS and encryption, the profiles (read-only). */
+    dnsState: () => call("network_get_dns_state", {}),
+    /** One Windows UAC prompt; rejects `elevationCancelled` when declined (nothing changed). `custom` only for that profile. */
+    applyDns: (interfaceIndex: number, profile: DnsProfileId, custom: CustomDnsInput | null) =>
+      call("network_apply_dns", { interfaceIndex, profile, custom }),
+    /** Back to automatic DNS; the same prompt. */
+    resetDns: (interfaceIndex: number) => call("network_reset_dns", { interfaceIndex }),
+    /** Asks every encrypted provider a real question and times it. */
+    probeDns: () => call("network_probe_dns", {}),
+    serviceStatus: () => call("network_service_status", {}),
   },
 } as const;
 

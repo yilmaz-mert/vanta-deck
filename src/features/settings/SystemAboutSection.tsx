@@ -109,8 +109,9 @@ const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ id: Roadmap
   {
     phase: 3,
     items: [
-      { id: "service", status: "next" },
-      { id: "dpi", status: "planned" },
+      { id: "dns", status: "done" },
+      { id: "dpi", status: "next" },
+      { id: "service", status: "planned" },
       { id: "fans", status: "planned" },
     ],
   },

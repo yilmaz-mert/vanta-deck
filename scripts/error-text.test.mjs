@@ -57,6 +57,8 @@ test("every code Rust sends has a text in both languages", () => {
     ...["targetSystem", "sameFolder", "overlap", "targetExists", "spaceUnknown", "cancelled", "verifyFailed", "recordChanged"].map((c) => [`move.${c}`, {}]),
     ["move.noSpace", { needed: 10, free: 5 }],
     ["move.io", { os: 32 }],
+    ...["busy", "adapterGone", "ipv4", "ipv6", "template", "read", "notApplied", "noAutomatic"].map((c) => [`dns.${c}`, {}]),
+    ["dns.failed", { step: 12 }],
   ];
   for (const [code, params] of codes) {
     for (const m of [tr, en]) assert.equal(typeof codedText({ code, params }, m), "string", code);

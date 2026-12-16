@@ -19,6 +19,7 @@ use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::maintenance::{self, commands as maint_cmd};
+use crate::modules::network::{self, commands as network_cmd};
 use crate::modules::storage::{self, commands as storage_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
 
@@ -59,6 +60,7 @@ pub fn run() {
                 torrent::init(app.handle(), db.clone(), bus.clone(), &busy, &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
                 maintenance::init(app.handle(), db.clone(), &data_dir);
+                network::init(app.handle(), db.clone());
                 automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
                 cloud_save::init(app.handle(), db, bus.clone(), &busy, &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
@@ -202,6 +204,11 @@ pub fn run() {
             auto_cmd::automation_status,
             auto_cmd::automation_test_rule,
             auto_cmd::automation_cancel_sleep,
+            network_cmd::network_get_dns_state,
+            network_cmd::network_apply_dns,
+            network_cmd::network_reset_dns,
+            network_cmd::network_probe_dns,
+            network_cmd::network_service_status,
         ])
         .build(tauri::generate_context!());
 

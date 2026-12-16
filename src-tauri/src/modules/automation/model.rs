@@ -92,8 +92,12 @@ pub enum Action {
     CloseProcesses { names: Vec<String> },
     /// Phase 3 (hardware sidecar): a fan curve profile.
     FanProfile { profile: String },
-    /// Phase 3 (privileged service): a mouse DPI profile.
-    DpiProfile { profile: String },
+    /// Phase 3 (Step 8.2): a **network** DPI bypass profile — deep packet
+    /// inspection, GoodbyeDPI / Zapret lists. Nothing to do with a mouse's
+    /// dots per inch. Was `dpiProfile` before Step 8.1; a stored rule of that
+    /// name still reads.
+    #[serde(alias = "dpiProfile")]
+    NetworkDpiProfile { profile: String },
 }
 
 /// The kind of lasting change an action makes; each is held by the games
@@ -111,7 +115,7 @@ impl Action {
             Self::PauseDownloads => Some(Effect::PauseDownloads),
             Self::LimitDownloads { .. } => Some(Effect::LimitDownloads),
             Self::PowerPlan { .. } => Some(Effect::PowerPlan),
-            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } | Self::FanProfile { .. } | Self::DpiProfile { .. } => None,
+            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } | Self::FanProfile { .. } | Self::NetworkDpiProfile { .. } => None,
         }
     }
 
@@ -293,8 +297,8 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
     }
     let mut action = input.action;
     match &mut action {
-        Action::FanProfile { .. } | Action::DpiProfile { .. } => {
-            return bad("Fan ve DPI profilleri Faz 3'teki donanım servisiyle gelecek");
+        Action::FanProfile { .. } | Action::NetworkDpiProfile { .. } => {
+            return bad("Fan ve ağ DPI profilleri Faz 3'teki servislerle gelecek");
         }
         Action::CloseProcesses { names } => {
             if input.trigger != Trigger::GameLaunched {
@@ -342,6 +346,7 @@ mod tests {
         assert!(validated(input(Trigger::GameLaunched, Action::LimitDownloads { kbps: 10 })).is_err());
         assert!(validated(input(Trigger::GameLaunched, Action::LimitDownloads { kbps: 1024 })).is_ok());
         assert!(validated(input(Trigger::GameLaunched, Action::FanProfile { profile: "Quiet".into() })).is_err(), "Phase 3");
+        assert!(validated(input(Trigger::GameLaunched, Action::NetworkDpiProfile { profile: "tr".into() })).is_err(), "Phase 3");
         let blank = RuleInput { name: "   ".into(), ..input(Trigger::GameLaunched, Action::Notify) };
         assert!(validated(blank).is_err());
         Ok(())
@@ -420,6 +425,9 @@ mod tests {
         assert_eq!(close, serde_json::json!({ "kind": "closeProcesses", "names": ["a.exe"] }));
         assert_eq!(serde_json::to_value(Action::SystemSleep)?, serde_json::json!({ "kind": "systemSleep" }));
         assert_eq!(serde_json::to_value(Action::CloudBackup)?, serde_json::json!({ "kind": "cloudBackup" }));
+        let dpi = Action::NetworkDpiProfile { profile: "tr".into() };
+        assert_eq!(serde_json::to_value(&dpi)?, serde_json::json!({ "kind": "networkDpiProfile", "profile": "tr" }));
+        assert_eq!(serde_json::from_value::<Action>(serde_json::json!({ "kind": "dpiProfile", "profile": "tr" }))?, dpi, "the old name still reads");
         assert_eq!(format_rate(1024), "1 MB/sn");
         Ok(())
     }

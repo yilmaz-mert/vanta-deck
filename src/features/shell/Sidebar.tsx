@@ -45,16 +45,13 @@ export function Sidebar() {
     >
       <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
         {NAV_GROUPS.map((group) => (
-          <div key={group.phase} role="group" aria-label={t.phaseGroup(group.phase, t.groupStatus[group.status])}>
+          <div key={group.phase} role="group" aria-label={t.phase(group.phase)}>
             {/* One height in both states, so the icons below do not jump. */}
             <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
               {collapsed ? (
                 <span className="h-px w-full bg-hairline" />
               ) : (
-                <>
-                  <span className="text-faint">{t.phase(group.phase)}</span>
-                  {group.status === "planned" ? <span className="text-faint/80">{t.plannedBadge}</span> : null}
-                </>
+                <span className="text-faint">{t.phase(group.phase)}</span>
               )}
             </div>
             <ul className="flex flex-col gap-0.5">
@@ -65,7 +62,6 @@ export function Sidebar() {
                     active={page === item.id}
                     collapsed={collapsed}
                     tooltip={tooltips}
-                    planned={group.status === "planned"}
                   />
                 </li>
               ))}
@@ -75,7 +71,7 @@ export function Sidebar() {
       </nav>
 
       <div className="flex flex-col gap-0.5 border-t border-hairline px-2.5 py-3">
-        <NavButton item={SETTINGS_ITEM} active={page === "settings"} collapsed={collapsed} tooltip={tooltips} planned={false} />
+        <NavButton item={SETTINGS_ITEM} active={page === "settings"} collapsed={collapsed} tooltip={tooltips} />
         <div className={cn("mt-1 flex h-8 items-center", collapsed ? "justify-center" : "justify-between pl-2.5")}>
           {collapsed ? null : <VersionLabel />}
           <button
@@ -99,13 +95,11 @@ function NavButton({
   active,
   collapsed,
   tooltip,
-  planned,
 }: {
   item: NavItem;
   active: boolean;
   collapsed: boolean;
   tooltip: boolean;
-  planned: boolean;
 }) {
   const navigate = useUiStore((s) => s.navigate);
   const label = useT().shell.pages[item.id];
@@ -130,11 +124,7 @@ function NavButton({
         className={cn(
           "relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-          active
-            ? "bg-elevated text-foreground"
-            : planned
-              ? "text-faint hover:bg-elevated/60 hover:text-muted-foreground"
-              : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
+          active ? "bg-elevated text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
         )}
       >
         <Icon className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />

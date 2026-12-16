@@ -34,7 +34,7 @@ export const automation: Messages["automation"] = {
     systemSleep: "Put the PC to sleep (after a 60 s cancellable countdown)",
     closeProcesses: (names) => `Close programs: ${names}`,
     fanProfile: (profile) => `Fan profile: ${profile}`,
-    dpiProfile: (profile) => `DPI profile: ${profile}`,
+    networkDpiProfile: (profile) => `Network DPI profile: ${profile}`,
   },
   chips: {
     pauseDownloads: "Pause downloads",
@@ -46,7 +46,7 @@ export const automation: Messages["automation"] = {
     close: (first) => `Close: ${first}`,
     closeMore: (first, more) => `Close: ${first} +${more}`,
     fanProfile: "Fan profile",
-    dpiProfile: "DPI profile",
+    networkDpiProfile: "Network DPI profile",
   },
   undo: { onExit: "Undo on close", sleep: "60 s to cancel", close: "Not reopened" },
   band: {
@@ -142,7 +142,7 @@ export const automation: Messages["automation"] = {
       systemSleep: "Sleep the PC (60 s countdown)",
       closeProcesses: "Focus Mode: close programs",
       fanProfile: "Fan profile (Phase 3)",
-      dpiProfile: "DPI profile (Phase 3)",
+      networkDpiProfile: "Network DPI profile (Phase 3)",
     },
   },
 };

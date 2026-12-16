@@ -1,4 +1,4 @@
-/** App shell: navigation, title bar, sidebar, command palette, quit question, sleep countdown, planned pages. */
+/** App shell: navigation, title bar, sidebar, command palette, quit question, sleep countdown. */
 export const shell = {
   pages: {
     overview: "Genel Bakış",
@@ -7,7 +7,7 @@ export const shell = {
     catalog: "Repack Oyunlar",
     downloads: "İndirmeler",
     maintenance: "Bakım & Otomasyon",
-    "network-fan": "Ağ (DPI/DNS) & Fan",
+    "network-fan": "Ağ (DPI/DNS) & Fanlar",
     settings: "Ayarlar",
   },
   /** Command palette search terms per page (in addition to the title). */
@@ -18,14 +18,11 @@ export const shell = {
     catalog: ["katalog", "json", "hydra", "oyun ara", "sürüm"],
     downloads: ["torrent", "magnet", "indir", "download"],
     maintenance: ["depolama", "disk", "bağımlılık", "önbellek", "temizlik", "otomasyon", "güç planı", "oyun modu"],
-    "network-fan": ["goodbyedpi", "dns", "fan", "sıcaklık"],
+    "network-fan": ["goodbyedpi", "zapret", "dns", "doh", "fan", "sıcaklık", "network"],
     settings: ["tercihler", "kısayollar", "settings", "dil", "language"],
   },
   mainNav: "Ana gezinme",
   phase: (n: number) => `Faz ${n}`,
-  phaseGroup: (n: number, status: string) => `Faz ${n}, ${status}`,
-  groupStatus: { active: "aktif", planned: "planlı" },
-  plannedBadge: "Planlı",
   expandSidebar: "Sol menüyü genişlet",
   collapseSidebar: "Sol menüyü daralt",
   totalSpeed: "Toplam indirme hızı",
@@ -78,25 +75,5 @@ export const shell = {
     after: "sonra bilgisayar uyku moduna geçecek.",
     remaining: "Uykuya kalan süre",
     cancel: "Uykuyu iptal et",
-  },
-  planned: {
-    whatsComing: "Neler gelecek",
-    architecture: "Mimari notlar",
-    later: "Bu bölüm henüz hazır değil; sonraki sürümlerden birinde gelecek.",
-    modules: {
-      "network-fan": {
-        summary: "Yönetici yetkisi isteyen ağ ve donanım ayarlarını güvenli bir ayrımla yönetir.",
-        capabilities: [
-          "GoodbyeDPI ile DPI atlatma profilleri.",
-          "Sistem DNS sunucusunu tek adımda değiştirme.",
-          "LibreHardwareMonitorLib ile sıcaklık okuma ve fan eğrileri.",
-        ],
-        architecture: [
-          "Yönetici yetkisi gereken her şey ayrı bir Windows servisinde çalışır; arayüz hiçbir zaman yönetici olmaz.",
-          "Arayüz ile servis Named Pipe üzerinden dar ve sürümlü bir protokolle konuşur.",
-          "Fan kontrolü, LibreHardwareMonitorLib kullanan bir C# sidecar olarak gelir.",
-        ],
-      },
-    },
   },
 };

@@ -6,12 +6,9 @@
 //! - [`locate`]: `arc-unpack-vanta.exe` next to Vanta Deck (Tauri puts the
 //!   `externalBin` there, also in dev); a debug build may be pointed at a
 //!   local build with `VANTA_ARC_UNPACK_PATH` (no hash check, loud warning).
-//! - [`LockedBinary::open`]: opens it shared for **reading only** and checks
-//!   the SHA-256 of what that handle reads against the pin `build.rs` took
-//!   from `sidecars/arc-unpack.lock.json`. While it is held, nobody can
-//!   write, delete or rename the file, so the program Windows starts (UAC
-//!   included) is the one checked. Keep it until the start is confirmed. A
-//!   mismatch is `AppError::Integrity`: nothing is run, no UAC prompt.
+//!   The binary comes with its pin (SHA-256 and size, taken by `build.rs`
+//!   from `sidecars/arc-unpack.lock.json`): `core::sidecar::LockedBinary`
+//!   checks and holds it, and [`probe`] takes nothing else.
 //! - [`probe`]: `probe <repack> --target <t>` as the user, no window,
 //!   stdout ≤ 1 MiB, ended after 60 s; [`parse_probe`] reads its JSON.
 //! - [`RunDir`]: `$APPLOCALDATA/install-runs/<run>/` (fresh, never a link):
@@ -27,18 +24,20 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::model::ProbeReport;
 use crate::core::error::{AppError, AppResult};
 use crate::core::links::is_link;
+use crate::core::sidecar::{LockedBinary, Pin, PinnedBinary};
 
 /// The sidecar's file name next to Vanta Deck (Tauri drops the target triple).
 pub const BINARY: &str = "arc-unpack-vanta.exe";
 /// The pinned SHA-256 (lower-case hex), from the lock file via `build.rs`.
 const PINNED_SHA256: &str = env!("VANTA_ARC_UNPACK_SHA256");
-/// `FILE_SHARE_READ`: others may read (and execute) the file, nothing else.
-const FILE_SHARE_READ: u32 = 0x0000_0001;
+/// Its size in bytes, from the same file.
+const PINNED_SIZE: &str = env!("VANTA_ARC_UNPACK_SIZE");
+/// What the user calls it.
+const LABEL: &str = "Vanta kurulum motoru";
 /// `CREATE_NO_WINDOW`.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The probe's JSON is a few KiB; more is not ours.
@@ -61,22 +60,19 @@ const ENDED_FILE: &str = "ended";
 /// An events file past this is not read back on restore.
 const MAX_EVENTS_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The sidecar binary to run.
-#[derive(Debug, Clone)]
-pub struct EngineBinary {
-    pub path: PathBuf,
-    /// The SHA-256 it must have; `None` only for a debug build's override.
-    expected: Option<String>,
+/// The engine at `path`, with what it must be.
+fn pinned(path: PathBuf) -> AppResult<PinnedBinary> {
+    Ok(PinnedBinary::new(path, LABEL, Pin::new(PINNED_SHA256, PINNED_SIZE)?))
 }
 
 /// Finds the sidecar: next to Vanta Deck, else (debug) where `build.rs`
 /// checked it. `NotFound` when it is not there.
-pub fn locate() -> AppResult<EngineBinary> {
+pub fn locate() -> AppResult<PinnedBinary> {
     if let Some(path) = std::env::var_os("VANTA_ARC_UNPACK_PATH") {
         #[cfg(debug_assertions)]
         {
             tracing::warn!(path = ?path, "VANTA_ARC_UNPACK_PATH: using an unpinned local engine build (debug only, no hash check)");
-            return Ok(EngineBinary { path: PathBuf::from(path), expected: None });
+            return Ok(PinnedBinary::unpinned(PathBuf::from(path), LABEL));
         }
         #[cfg(not(debug_assertions))]
         tracing::warn!(path = ?path, "VANTA_ARC_UNPACK_PATH is ignored outside debug builds");
@@ -87,66 +83,8 @@ pub fn locate() -> AppResult<EngineBinary> {
     }
     #[cfg(debug_assertions)]
     candidates.push(PathBuf::from(env!("VANTA_ARC_UNPACK_DEV_PATH")));
-    candidates
-        .into_iter()
-        .find(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
-        .map(|path| EngineBinary { path, expected: Some(PINNED_SHA256.to_owned()) })
-        .ok_or_else(|| AppError::NotFound("Vanta kurulum motoru (arc-unpack-vanta.exe)".into()))
-}
-
-/// SHA-256 of everything `reader` gives, lower-case hex.
-fn sha256_hex(reader: &mut impl Read) -> io::Result<String> {
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 256 * 1024];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(buffer.get(..read).unwrap_or_default());
-    }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// The sidecar, opened so that it cannot change while held, and checked.
-#[derive(Debug)]
-pub struct LockedBinary {
-    /// Held for its sharing: no writer, deleter or renamer can open the file.
-    _file: File,
-    path: PathBuf,
-}
-
-impl LockedBinary {
-    /// Opens `binary` shared for reading only and checks the bytes read
-    /// through that same handle. `Integrity` on a mismatch.
-    pub fn open(binary: &EngineBinary) -> AppResult<Self> {
-        use std::os::windows::fs::OpenOptionsExt;
-        let mut file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&binary.path).map_err(|err| {
-            if err.kind() == io::ErrorKind::NotFound {
-                AppError::NotFound("Vanta kurulum motoru (arc-unpack-vanta.exe)".into())
-            } else {
-                tracing::warn!(error = %err, "could not open the install engine for checking");
-                AppError::Integrity("Vanta kurulum motoru doğrulama için açılamadı (başka bir program kullanıyor olabilir)".into())
-            }
-        })?;
-        if !file.metadata()?.is_file() {
-            return Err(AppError::Integrity("Vanta kurulum motoru bir dosya değil".into()));
-        }
-        if let Some(expected) = &binary.expected {
-            let actual = sha256_hex(&mut file)?;
-            if !actual.eq_ignore_ascii_case(expected) {
-                tracing::warn!(%actual, %expected, "the install engine does not match its pinned SHA-256; not running it");
-                return Err(AppError::Integrity(
-                    "Vanta kurulum motoru doğrulanamadı (SHA-256 uyuşmuyor); uygulamayı yeniden kurun".into(),
-                ));
-            }
-        }
-        Ok(Self { _file: file, path: binary.path.clone() })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
+    let found = candidates.into_iter().find(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()));
+    pinned(found.ok_or_else(|| AppError::NotFound(format!("{LABEL} ({BINARY})")))?)
 }
 
 /// Reads the probe's JSON: schema 1 only, lists and texts cut to size.
@@ -383,39 +321,21 @@ mod tests {
     use crate::core::elevate::StartPriority;
     use crate::core::test_support::scratch;
 
-    fn binary(path: PathBuf, expected: &[u8]) -> AppResult<EngineBinary> {
-        Ok(EngineBinary { path, expected: Some(sha256_hex(&mut io::Cursor::new(expected))?) })
-    }
-
+    /// The lock file's pin is the binary `pnpm sidecar:fetch` put in place.
     #[test]
-    fn a_binary_that_differs_from_its_pin_is_refused() -> AppResult<()> {
-        let dir = scratch("locked-binary")?;
+    fn the_fetched_engine_matches_its_pin_and_a_changed_one_does_not() -> AppResult<()> {
+        let source = Path::new(env!("VANTA_ARC_UNPACK_DEV_PATH"));
+        assert!(LockedBinary::open(&pinned(source.to_path_buf())?).is_ok());
+        let dir = scratch("engine-pin")?;
         let exe = dir.join(BINARY);
-        fs::write(&exe, b"the pinned engine")?;
-        assert!(LockedBinary::open(&binary(exe.clone(), b"the pinned engine")?).is_ok());
-        fs::write(&exe, b"the pinned engine plus one byte")?;
-        let refused = LockedBinary::open(&binary(exe.clone(), b"the pinned engine")?);
-        assert!(matches!(refused, Err(AppError::Integrity(_))), "{refused:?}");
-        let missing = LockedBinary::open(&binary(dir.join("gone.exe"), b"x")?);
+        let mut bytes = fs::read(source)?;
+        if let Some(last) = bytes.last_mut() {
+            *last ^= 1;
+        }
+        fs::write(&exe, &bytes)?;
+        assert!(matches!(LockedBinary::open(&pinned(exe)?), Err(AppError::Integrity(_))));
+        let missing = LockedBinary::open(&pinned(dir.join(BINARY).with_extension("gone"))?);
         assert!(matches!(missing, Err(AppError::NotFound(_))));
-        fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn a_checked_binary_cannot_change_while_it_is_held() -> AppResult<()> {
-        let dir = scratch("locked-hold")?;
-        let exe = dir.join(BINARY);
-        fs::write(&exe, b"engine")?;
-        let locked = LockedBinary::open(&binary(exe.clone(), b"engine")?)?;
-        assert!(OpenOptions::new().write(true).open(&exe).is_err(), "no writer");
-        assert!(OpenOptions::new().append(true).open(&exe).is_err());
-        assert!(fs::remove_file(&exe).is_err(), "no delete");
-        assert!(fs::rename(&exe, dir.join("other.exe")).is_err(), "no rename");
-        assert_eq!(fs::read(&exe)?, b"engine", "readers (and Windows starting it) are fine");
-        assert!(LockedBinary::open(&binary(exe.clone(), b"engine")?).is_ok(), "a second check may read along");
-        drop(locked);
-        fs::write(&exe, b"changed")?;
         fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -511,7 +431,7 @@ mod tests {
     fn real_probe_reads_a_downloaded_repack() -> AppResult<()> {
         let Some(repack) = std::env::var_os("VANTA_TEST_REPACK").map(PathBuf::from) else { return Ok(()) };
         let target = scratch("probe-target")?.join("Game");
-        let locked = LockedBinary::open(&EngineBinary { path: env!("VANTA_ARC_UNPACK_DEV_PATH").into(), expected: Some(PINNED_SHA256.to_owned()) })?;
+        let locked = LockedBinary::open(&pinned(env!("VANTA_ARC_UNPACK_DEV_PATH").into())?)?;
         let started = Instant::now();
         let report = probe(&locked, &repack, &target)?;
         println!("{:.1} s: {report:#?}", started.elapsed().as_secs_f64());
@@ -532,7 +452,7 @@ mod tests {
         let dir = scratch("uac-locked")?;
         let exe = dir.join(BINARY);
         fs::copy(env!("VANTA_ARC_UNPACK_DEV_PATH"), &exe)?;
-        let locked = LockedBinary::open(&EngineBinary { path: exe.clone(), expected: Some(PINNED_SHA256.to_owned()) })?;
+        let locked = LockedBinary::open(&pinned(exe.clone())?)?;
         assert!(fs::remove_file(&exe).is_err() && OpenOptions::new().write(true).open(&exe).is_err());
 
         // `--version` through UAC while the lock is held.

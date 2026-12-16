@@ -16,7 +16,9 @@ pub mod net;
 pub mod power;
 pub mod retired;
 pub mod secrets;
+pub mod service_status;
 pub mod shell;
+pub mod sidecar;
 pub mod taskbar;
 #[cfg(test)]
 pub mod test_support;

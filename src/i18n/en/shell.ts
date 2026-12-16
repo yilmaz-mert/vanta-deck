@@ -18,14 +18,11 @@ export const shell: Messages["shell"] = {
     catalog: ["catalog", "json", "hydra", "find games", "release"],
     downloads: ["torrent", "magnet", "download"],
     maintenance: ["storage", "disk", "dependencies", "cache", "cleanup", "automation", "power plan", "game mode"],
-    "network-fan": ["goodbyedpi", "dns", "fan", "temperature"],
+    "network-fan": ["goodbyedpi", "zapret", "dns", "doh", "fan", "temperature"],
     settings: ["preferences", "shortcuts", "settings", "language"],
   },
   mainNav: "Main navigation",
   phase: (n) => `Phase ${n}`,
-  phaseGroup: (n, status) => `Phase ${n}, ${status}`,
-  groupStatus: { active: "active", planned: "planned" },
-  plannedBadge: "Planned",
   expandSidebar: "Expand sidebar",
   collapseSidebar: "Collapse sidebar",
   totalSpeed: "Total download speed",
@@ -77,25 +74,5 @@ export const shell: Messages["shell"] = {
     after: "until the computer goes to sleep.",
     remaining: "Time left until sleep",
     cancel: "Cancel sleep",
-  },
-  planned: {
-    whatsComing: "What's coming",
-    architecture: "Architecture notes",
-    later: "This section isn't ready yet; it will come in a later version.",
-    modules: {
-      "network-fan": {
-        summary: "Manages network and hardware settings that need administrator rights, behind a safe separation.",
-        capabilities: [
-          "DPI bypass profiles with GoodbyeDPI.",
-          "Change the system DNS server in one step.",
-          "Temperature readings and fan curves with LibreHardwareMonitorLib.",
-        ],
-        architecture: [
-          "Everything that needs administrator rights runs in a separate Windows service; the interface never runs as administrator.",
-          "The interface and the service talk over a Named Pipe with a narrow, versioned protocol.",
-          "Fan control comes as a C# sidecar using LibreHardwareMonitorLib.",
-        ],
-      },
-    },
   },
 };

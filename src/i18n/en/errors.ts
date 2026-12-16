@@ -36,4 +36,15 @@ export const errors: Messages["errors"] = {
     recordChanged: "The game's record changed during the move. The game is where it was.",
     io: (os) => `Couldn't move the files (Windows error ${os}). The game is where it was.`,
   },
+  dns: {
+    busy: "The DNS settings are already being changed; wait for it to finish.",
+    adapterGone: "This network adapter is no longer connected; refresh the list.",
+    ipv4: "Enter a valid IPv4 address (e.g. 9.9.9.9).",
+    ipv6: "Enter a valid IPv6 address (e.g. 2620:fe::fe) or leave it empty.",
+    template: "Enter a plain address that starts with https://, without question marks, spaces or special characters.",
+    read: "Couldn't read Windows' network settings.",
+    failed: (step) => `Windows didn't accept the setting (step ${step}).`,
+    notApplied: "Windows isn't using the new servers. This network may have its own DNS in Windows Settings: Settings → Network & internet → the network's properties.",
+    noAutomatic: "This adapter has a fixed IP address; going back to automatic would leave it without a DNS server. Pick a provider instead.",
+  },
 };

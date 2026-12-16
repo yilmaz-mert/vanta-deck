@@ -26,9 +26,12 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 `pnpm test`, Node'un yerleşik runner'ıyla saf mantığı sınar (`scripts/*.test.mjs`); sınanacak mantık Tauri/React import etmeyen `.ts` dosyalarında tutulur (ör. `src/lib/install-progress.ts`, `src/features/torrent/install-options.ts`).
 
 ## Klasör yapısı
-- `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`, `busy`, `db`, `secrets`, `shell`, `tray`). Modüllere bağımlı olamaz.
+- `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`, `busy`, `db`, `secrets`, `shell`, `tray`, `elevate`, `sidecar`, `service_status`…). Modüllere bağımlı olamaz.
+  - `core/sidecar.rs`: çalıştırılan her dış ikili `LockedBinary` ile açılır (SHA-256 + boyut, başlatma onaylanana dek kilitli). Modül kendi doğrulamasını yazmaz.
+  - `core/service_status.rs`: Faz 3 bileşenlerinin (DPI, fan) tek durum tipi `ServiceStatus`; menü, sayfa, tepsi ve otomasyon yenisini icat etmez.
 - `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` (ince) + iç dosyalar. Örnek: `library/` (`service.rs` davranış, `repo.rs` SQL, saf `scanner`/`tracker` mantığı testli).
 - `arc-unpack-vanta` (sessiz kurulum motoru, `modules/torrent/{sidecar,engine,install_run}.rs`): ayrı süreç; `sidecars/arc-unpack.lock.json` ikilinin URL + SHA-256 + boyutunu sabitler, ikili `FILE_SHARE_READ` ile yalnızca okuma için açılıp hash'i doğrulanarak **kilitli** çalıştırılır (uyuşmazlık = `AppError::Integrity`, UAC yok). İlerleme/sonuç çalışma klasöründeki `events.jsonl` ile gelir, iptal `cancel` dosyasıyla; yükseltilmiş yolda `VANTA_PARENT_PID` ortam değişkeni betiğe `--parent-pid` + `--parent-start-time` eklettirir, böylece Vanta ölünce motor sonlanır ve yeniden kullanılan pid onun yerine geçemez. `remove_partial` yalnızca taze/boş klasörde başlamış çalışmanın hedefinde çalışır; bağlantıları izlemez. Kaynak: `JoeyKhd/arc-unpacker` (MIT / Apache-2.0) fork'u; lisans atfı korunur. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.3 (Adım 4.6c).
+- `modules/network/` (Adım 8.1): Windows 11'in kendi DoH istemcisi, sürücü ve servis yok. Okuma yönetici istemez; değişiklik yalnızca `core::elevate::run_elevated_script` ile, tek UAC onayında, sabit metin + ayrıştırılmış değerden (u32 indeks, `IpAddr`, biçimi denetlenmiş GUID, `model::doh_template`) kurulan betikle yapılır. Betiğe denetlenmemiş metin ekleme. Önceki durum değişiklikten önce yazılır; sonuç Windows'tan geri okunur. `EnableAutoDoh` yazılmaz. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.8.
 - Repack Oyunlar'ın tek kaynağı `modules/catalog`'tur (kullanıcının eklediği Hydra biçimli JSON kataloglar; frontend `features/catalog`, sayfa/sekme kimliği `catalog`). Uygulamaya kaynak adresi gömülmez; magnet ve bağlantılar Rust'ta kalır, webview yalnızca kimlik gönderir. Eski RSS modülü (`feeds`) Adım 5.3'te kaldırıldı, geri eklenmez. Kaldırılan bir özelliğin `$APPDATA` klasörü `core/retired.rs` listesine eklenir. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.7.
 - Şema değişikliği = `core/db.rs` `MIGRATIONS` dizisine yeni giriş; yayımlanmış migration düzenlenmez.
 - `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`).
@@ -38,7 +41,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 ## Rust kuralları
 - `unwrap()`, `expect()`, `panic!` **yasak** (clippy `deny`). Hataları `?` ile yay. Testlerde de `Result` döndür.
 - Hatalar `thiserror` ile `core::error::AppError` varyantı olarak tanımlanır; komutlar `AppResult<T>` döner. `String` hata tipi kullanma.
-- Bir modül kardeş modülü **import etmez**; iletişim `DomainEvent` + `EventBus` üzerinden. Kesilmemesi gereken uzun bir iş ekleyen modül bunu `init`'te `Busy::watch` ile bildirir (çıkış onayı ve otomatik uyku oradan okur).
+- Bir modül kardeş modülü **import etmez**; iletişim `DomainEvent` + `EventBus` üzerinden. Yüksek frekanslı telemetri (sıcaklık, RPM) `EventBus`'a girmez, son değer (`tokio::sync::watch`) kanalıyla akar. Kesilmemesi gereken uzun bir iş ekleyen modül bunu `init`'te `Busy::watch` ile bildirir (çıkış onayı ve otomatik uyku oradan okur).
 - Dış bağımlılıklar (ağ, dosya sistemi, saat) modüle dışarıdan verilir; seam'i yalnızca gerçek ikinci adapter (ör. test fake'i) varsa aç.
 - Bloklayan I/O komut handler'ında yapılmaz: `async` komut + `tokio` / `spawn_blocking`.
 - Loglama `tracing` ile; `println!` yok. Log'a token, secret veya kişisel veri yazma.
@@ -61,5 +64,5 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 ## Güvenlik — pazarlık yok
 - Gizli anahtar, client secret, token **asla** koda, config'e, `.env`'e veya store JSON'una gömülmez/commit edilmez.
 - Kullanıcı kimlik bilgileri **Windows Credential Manager**'da tutulur; yalnızca Rust okur, frontend'e gönderilmez.
-- UI süreci asla Admin yetkisi istemez. Ayrıcalıklı iş = Faz 3 servis/sidecar + Named Pipe.
+- UI süreci asla Admin yetkisi istemez. Sürekli ayrıcalıklı iş = Faz 3 servis/sidecar + Named Pipe; tek seferlik Windows ayarı = `run_elevated_script` (tek UAC onayı), yeni kullanım önce `docs/ARCHITECTURE.md`'de karara bağlanır.
 - Capability'ler en az yetki: izin, onu kullanan özellikle birlikte ve gerekçesiyle eklenir. CSP gevşetmek bilinçli karardır.

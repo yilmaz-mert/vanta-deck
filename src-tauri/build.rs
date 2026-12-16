@@ -4,8 +4,9 @@
 //! Keep in step with `generate_handler!` in `src/lib.rs`.
 //!
 //! It also pins the `arc-unpack-vanta` sidecar (Step 4.6c): the SHA-256 from
-//! `sidecars/arc-unpack.lock.json` becomes `VANTA_ARC_UNPACK_SHA256`, which
-//! the app checks the binary against before every start. A release build
+//! `sidecars/arc-unpack.lock.json` becomes `VANTA_ARC_UNPACK_SHA256` (its
+//! size `VANTA_ARC_UNPACK_SIZE`), which the app checks the binary against
+//! before every start (`core::sidecar`). A release build
 //! fails when `binaries/arc-unpack-vanta-<target>.exe` is missing or differs
 //! (`pnpm sidecar:fetch` puts the pinned one there).
 
@@ -145,6 +146,12 @@ const COMMANDS: &[&str] = &[
     "automation_status",
     "automation_test_rule",
     "automation_cancel_sleep",
+    // network (Step 8.1)
+    "network_get_dns_state",
+    "network_apply_dns",
+    "network_reset_dns",
+    "network_probe_dns",
+    "network_service_status",
 ];
 
 /// The only target the lock file pins a binary for.
@@ -161,6 +168,7 @@ fn pin_sidecar() -> Result<(), Box<dyn Error>> {
         .and_then(serde_json::Value::as_str)
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
         .ok_or("arc-unpack.lock.json: sha256 must be 64 lowercase hex digits")?;
+    let size = lock.get("size").and_then(serde_json::Value::as_u64).filter(|s| *s > 0).ok_or("arc-unpack.lock.json: size must be a byte count")?;
     let target = std::env::var("TARGET")?;
     if target != SIDECAR_TARGET {
         return Err(format!("the arc-unpack-vanta sidecar is pinned for {SIDECAR_TARGET} only, not {target}").into());
@@ -168,6 +176,7 @@ fn pin_sidecar() -> Result<(), Box<dyn Error>> {
     let binary = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("binaries").join(format!("arc-unpack-vanta-{target}.exe"));
     println!("cargo:rerun-if-changed={}", binary.display());
     println!("cargo:rustc-env=VANTA_ARC_UNPACK_SHA256={sha256}");
+    println!("cargo:rustc-env=VANTA_ARC_UNPACK_SIZE={size}");
     println!("cargo:rustc-env=VANTA_ARC_UNPACK_DEV_PATH={}", binary.display());
     let bytes = std::fs::read(&binary)
         .map_err(|e| format!("{} is missing ({e}); run `pnpm sidecar:fetch`", binary.display()))?;

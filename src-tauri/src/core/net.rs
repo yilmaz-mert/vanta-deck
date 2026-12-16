@@ -5,8 +5,11 @@
 //! - [`client`] — a `reqwest` client that only speaks `https`, only connects
 //!   to public addresses (checked on every DNS answer, so redirects and
 //!   rebinding are covered) and follows at most [`MAX_REDIRECTS`] redirects.
+//! - [`pinned_client`] — the same, but one host is reached at given public
+//!   addresses only, whatever DNS says (for measuring those very servers).
 //! - [`fetch`] — one conditional GET with a hard body-size limit
-//!   ([`fetch_within`]: the same with a longer total time for big documents).
+//!   ([`fetch_within`]: the same with a longer total time for big documents;
+//!   [`fetch_typed`]: a short GET that asks for one media type).
 //! - [`parse_https_url`] — the address check, usable before any request
 //!   (rejects IP literals that are not public).
 //! - [`NetError`] — failures with a stable code the frontend words itself
@@ -227,6 +230,21 @@ impl Resolve for PublicOnly {
 
 /// A client for fetching addresses the user typed in.
 pub fn client(user_agent: &str) -> AppResult<reqwest::Client> {
+    Ok(builder(user_agent).build()?)
+}
+
+/// [`client`] that connects to `host` only at `addresses` (port from the
+/// URL). Every one of them must be public: the override skips the resolver
+/// that would otherwise drop the others.
+pub fn pinned_client(user_agent: &str, host: &str, addresses: &[IpAddr]) -> AppResult<reqwest::Client> {
+    if addresses.is_empty() || !addresses.iter().all(|ip| is_public_ip(*ip)) {
+        return Err(not_public());
+    }
+    let at: Vec<SocketAddr> = addresses.iter().map(|ip| SocketAddr::new(*ip, 0)).collect();
+    Ok(builder(user_agent).resolve_to_addrs(host, &at).build()?)
+}
+
+fn builder(user_agent: &str) -> reqwest::ClientBuilder {
     let redirects = Policy::custom(|attempt| {
         if attempt.previous().len() >= MAX_REDIRECTS {
             return attempt.error("too many redirects");
@@ -236,7 +254,7 @@ pub fn client(user_agent: &str) -> AppResult<reqwest::Client> {
             Err(err) => attempt.error(err.to_string()),
         }
     });
-    Ok(reqwest::Client::builder()
+    reqwest::Client::builder()
         .user_agent(user_agent)
         .https_only(true)
         .no_proxy()
@@ -244,7 +262,6 @@ pub fn client(user_agent: &str) -> AppResult<reqwest::Client> {
         .redirect(redirects)
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(20))
-        .build()?)
 }
 
 /// What a request returned.
@@ -265,7 +282,7 @@ pub struct Validators {
 
 /// GET `url`; the body is read in chunks and refused past `max_bytes`.
 pub async fn fetch(client: &reqwest::Client, url: &str, max_bytes: usize, validators: &Validators) -> AppResult<Fetched> {
-    get(client, url, max_bytes, validators, None).await
+    get(client, url, max_bytes, validators, None, None).await
 }
 
 /// [`fetch`] for a large document (a game catalog of many MB): the whole
@@ -277,7 +294,13 @@ pub async fn fetch_within(
     validators: &Validators,
     timeout: Duration,
 ) -> AppResult<Fetched> {
-    get(client, url, max_bytes, validators, Some(timeout)).await
+    get(client, url, max_bytes, validators, Some(timeout), None).await
+}
+
+/// GET `url` asking for the media type `accept`; the body only.
+pub async fn fetch_typed(client: &reqwest::Client, url: &str, accept: &'static str, max_bytes: usize, timeout: Duration) -> AppResult<Vec<u8>> {
+    let fetched = get(client, url, max_bytes, &Validators::default(), Some(timeout), Some(accept)).await?;
+    Ok(fetched.body.unwrap_or_default())
 }
 
 async fn get(
@@ -286,9 +309,13 @@ async fn get(
     max_bytes: usize,
     validators: &Validators,
     timeout: Option<Duration>,
+    accept: Option<&'static str>,
 ) -> AppResult<Fetched> {
     let url = parse_https_url(url)?;
     let mut request = client.get(url);
+    if let Some(accept) = accept {
+        request = request.header(header::ACCEPT, accept);
+    }
     if let Some(timeout) = timeout {
         request = request.timeout(timeout);
     }
@@ -405,6 +432,14 @@ mod tests {
             assert!(parse_https_url(bad).is_err(), "{bad}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_host_is_pinned_to_public_addresses_only() {
+        assert!(pinned_client("t", "dns.test", &[ip("1.1.1.1"), ip("2606:4700:4700::1111")]).is_ok());
+        for bad in [vec![], vec![ip("192.168.1.2")], vec![ip("1.1.1.1"), ip("127.0.0.1")], vec![ip("fd00::1")]] {
+            assert!(matches!(pinned_client("t", "dns.test", &bad), Err(AppError::InvalidInput(_))), "{bad:?}");
+        }
     }
 
     const CHALLENGE_PAGE: &str = r#"<!DOCTYPE html><html><head><title>Just a moment...</title></head>

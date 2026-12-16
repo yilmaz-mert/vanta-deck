@@ -82,9 +82,10 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
-    /// The game needed admin rights and the user declined the Windows UAC
-    /// prompt (or it could not be shown). Nothing was started.
-    #[error("Yönetici izni verilmedi; oyun başlatılmadı")]
+    /// Something needed admin rights (a game, an installer, a Windows
+    /// setting) and the user declined the Windows UAC prompt, or it could not
+    /// be shown. Nothing was started or changed.
+    #[error("Yönetici izni verilmedi; işlem yapılmadı")]
     ElevationCancelled,
 
     /// A remote service, or an outside program or OS facility the app drives

@@ -64,8 +64,8 @@ export function describeAction(action: AutomationAction): string {
       return actions.closeProcesses(action.names.join(", "));
     case "fanProfile":
       return actions.fanProfile(action.profile);
-    case "dpiProfile":
-      return actions.dpiProfile(action.profile);
+    case "networkDpiProfile":
+      return actions.networkDpiProfile(action.profile);
   }
 }
 
@@ -90,7 +90,7 @@ export const ACTION_TRIGGER: Partial<Record<AutomationAction["kind"], Automation
  * Phase 3 profiles cannot be saved yet.
  */
 export function actionFits(kind: AutomationAction["kind"], trigger: AutomationTrigger): boolean {
-  if (kind === "fanProfile" || kind === "dpiProfile") return false;
+  if (kind === "fanProfile" || kind === "networkDpiProfile") return false;
   if (kind === "notify") return true;
   const required = ACTION_TRIGGER[kind];
   return required === undefined ? trigger === "gameLaunched" : required === trigger;
@@ -135,8 +135,8 @@ function actionChip(action: AutomationAction): string {
     }
     case "fanProfile":
       return chips.fanProfile;
-    case "dpiProfile":
-      return chips.dpiProfile;
+    case "networkDpiProfile":
+      return chips.networkDpiProfile;
   }
 }
 

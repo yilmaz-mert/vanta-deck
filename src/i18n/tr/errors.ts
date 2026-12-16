@@ -40,4 +40,16 @@ export const errors = {
     recordChanged: "Oyun kaydı taşıma sırasında değişti. Oyun eski yerinde.",
     io: (os: number) => `Dosyalar taşınamadı (Windows hata kodu ${os}). Oyun eski yerinde.`,
   },
+  /** Changing an adapter's DNS servers (`network::model::DnsError`). */
+  dns: {
+    busy: "DNS ayarları zaten değiştiriliyor; bitmesini bekle.",
+    adapterGone: "Bu ağ bağdaştırıcısı artık bağlı değil; listeyi yenile.",
+    ipv4: "Geçerli bir IPv4 adresi gir (ör. 9.9.9.9).",
+    ipv6: "Geçerli bir IPv6 adresi gir (ör. 2620:fe::fe) ya da boş bırak.",
+    template: "https:// ile başlayan düz bir adres gir; soru işareti, boşluk ve özel karakter kullanılamaz.",
+    read: "Windows'un ağ ayarları okunamadı.",
+    failed: (step: number) => `Windows ayarı kabul etmedi (adım ${step}).`,
+    notApplied: "Windows yeni sunucuları kullanmıyor. Bu ağ için Windows Ayarları'nda ayrıca DNS tanımlı olabilir: Ayarlar → Ağ ve İnternet → ağın özellikleri.",
+    noAutomatic: "Bu bağdaştırıcının IP adresi elle girilmiş; otomatiğe dönerse hiç DNS sunucusu kalmaz. Bunun yerine bir sağlayıcı seç.",
+  },
 };

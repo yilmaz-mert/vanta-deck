@@ -110,6 +110,24 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.move.recordChanged;
     case "move.io":
       return withValue("os", e.move.io);
+    case "dns.busy":
+      return e.dns.busy;
+    case "dns.adapterGone":
+      return e.dns.adapterGone;
+    case "dns.ipv4":
+      return e.dns.ipv4;
+    case "dns.ipv6":
+      return e.dns.ipv6;
+    case "dns.template":
+      return e.dns.template;
+    case "dns.read":
+      return e.dns.read;
+    case "dns.failed":
+      return withValue("step", e.dns.failed);
+    case "dns.notApplied":
+      return e.dns.notApplied;
+    case "dns.noAutomatic":
+      return e.dns.noAutomatic;
     default:
       return null;
   }
