@@ -5,10 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{State, WebviewWindow};
-use vanta_hw_service::config::FanSettings;
 
 use super::Hardware;
-use super::model::{HardwareState, Telemetry, UninstallReport};
+use super::model::{FanChanges, HardwareState, Telemetry, UninstallReport};
 use crate::core::error::AppResult;
 
 /// Status, profiles, fan names (read-only, no admin rights).
@@ -60,10 +59,11 @@ pub async fn hardware_set_profile(hardware: State<'_, Hardware>, profile: String
     hardware.set_profile(profile).await
 }
 
-/// How one fan behaves in one profile; `None`: as the profile's other fans.
+/// How some fans behave in one profile; `null`: as the profile's other fans.
+/// Saved together, and the running service is told once.
 #[tauri::command]
-pub async fn hardware_set_fan_settings(hardware: State<'_, Hardware>, profile: String, fan: String, settings: Option<FanSettings>) -> AppResult<HardwareState> {
-    hardware.set_fan(profile, fan, settings).await
+pub async fn hardware_set_fans(hardware: State<'_, Hardware>, profile: String, changes: FanChanges) -> AppResult<HardwareState> {
+    hardware.set_fans(profile, changes).await
 }
 
 /// The user's own name for a fan, and whether its socket is shown.
@@ -76,12 +76,6 @@ pub async fn hardware_set_fan_label(hardware: State<'_, Hardware>, fan: String, 
 #[tauri::command]
 pub async fn hardware_boost(hardware: State<'_, Hardware>, seconds: u32) -> AppResult<()> {
     hardware.boost(seconds).await
-}
-
-/// Leaves every fan to the BIOS, or takes the profile up again.
-#[tauri::command]
-pub async fn hardware_pause(hardware: State<'_, Hardware>, paused: bool) -> AppResult<()> {
-    hardware.pause(paused).await
 }
 
 /// Makes one fan loud for five seconds, so the user can find it.

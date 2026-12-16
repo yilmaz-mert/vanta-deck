@@ -6,7 +6,7 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
-import { type HardwareSample, outOfStep, remember, sampleOf } from "@/lib/hardware-telemetry";
+import { answerAfter, type FanSocket, type HardwareSample, keepSockets, outOfStep, remember, sampleOf, type ServiceAnswer, socketsOf } from "@/lib/hardware-telemetry";
 import { errorMessage, type HardwareState, type HardwareTelemetry, ipc } from "@/lib/tauri";
 
 interface HardwareStore {
@@ -17,9 +17,15 @@ interface HardwareStore {
   telemetry: HardwareTelemetry | null;
   /** The last minute, oldest first. */
   history: HardwareSample[];
+  /** The motherboard's fan sockets; another array only when one of them changes. */
+  sockets: FanSocket[];
+  /** Of the service, while it is said to run. */
+  answer: ServiceAnswer;
+  /** No measurement for a while: the numbers on the page are old. */
+  stale: boolean;
 }
 
-export const useHardware = create<HardwareStore>()(() => ({ state: null, loadError: null, telemetry: null, history: [] }));
+export const useHardware = create<HardwareStore>()(() => ({ state: null, loadError: null, telemetry: null, history: [], sockets: [], answer: "waiting", stale: false }));
 
 /** Counts changes: an answer asked for before one is older than it. */
 let changes = 0;
@@ -44,11 +50,29 @@ const RETRY_MS = 3000;
 /** While the two disagree for longer (the service is starting), not every second. */
 const RELOAD_MS = 4000;
 let reloadedAt = 0;
+/** One comes every second. */
+const STALE_MS = 5000;
+let staleTimer = 0;
+let measuredAt = 0;
+let answeredAt = 0;
 
 function accept(telemetry: HardwareTelemetry): void {
   const now = Date.now();
-  useHardware.setState((s) => ({ telemetry, history: remember(s.history, sampleOf(telemetry, now)) }));
-  const { state } = useHardware.getState();
+  const { state, answer: before } = useHardware.getState();
+  const running = state?.status.state === "running";
+  // Nobody looked for a while: silence counts from now on.
+  if (telemetry.service !== null || !running || now - measuredAt > STALE_MS) answeredAt = now;
+  measuredAt = now;
+  const answer = telemetry.service !== null ? answerAfter(before, null) : running ? answerAfter(before, now - answeredAt) : "waiting";
+  useHardware.setState((s) => ({
+    telemetry,
+    history: remember(s.history, sampleOf(telemetry, now)),
+    sockets: telemetry.service === null && answer === "yes" ? s.sockets : keepSockets(s.sockets, socketsOf(telemetry)),
+    answer,
+    stale: false,
+  }));
+  window.clearTimeout(staleTimer);
+  staleTimer = window.setTimeout(() => useHardware.setState({ stale: watching > 0 }), STALE_MS);
   if (state !== null && outOfStep(state, telemetry) && now - reloadedAt > RELOAD_MS) {
     reloadedAt = now;
     void loadHardware();
@@ -81,6 +105,8 @@ export function useLiveHardware(): void {
     void follow();
     return () => {
       watching--;
+      // What comes when somebody looks again is fresh.
+      if (watching === 0) useHardware.setState({ stale: false });
     };
   }, []);
 }

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vanta_hw_service::config::{Config, FanSettings};
+use vanta_hw_service::config::Config;
 use vanta_hw_service::error::{HwError, ReportedError};
 use vanta_hw_service::files::{CONFIG_FILE, LAST_ERROR_FILE, write_json};
 use vanta_hw_service::model::FanId;
@@ -22,7 +22,7 @@ use vanta_hw_service::protocol::{Request, Snapshot};
 use super::installer;
 use super::lock::{self, Downloads};
 use super::machine::{InstalledFiles, Machine};
-use super::model::{HardwareError, HardwareState, UninstallReport};
+use super::model::{FanChanges, HardwareError, HardwareState, UninstallReport};
 use super::repo;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
@@ -286,9 +286,9 @@ impl<M: Machine> Engine<M> {
         }
     }
 
-    /// `None`: the fan follows the profile's own curve again.
-    pub fn set_fan(&self, profile: &str, fan: &str, settings: Option<&FanSettings>) -> AppResult<Option<Snapshot>> {
-        self.db.run_blocking(|c| repo::set_fan(c, profile, fan, settings))?;
+    /// One fan or all of them: saved at once, and the service reads its file once.
+    pub fn set_fans(&self, profile: &str, changes: &FanChanges) -> AppResult<Option<Snapshot>> {
+        self.db.run_blocking(|c| repo::set_fans(c, profile, changes))?;
         self.follow_config()
     }
 
@@ -311,15 +311,6 @@ impl<M: Machine> Engine<M> {
         self.tell(&Request::Boost { seconds })
     }
 
-    /// Every fan back to the BIOS until the user lifts it or picks a profile.
-    /// A rule's profile ends here: afterwards it is the user's own again.
-    pub fn pause(&self, paused: bool) -> AppResult<Option<Snapshot>> {
-        if lock(&self.held).take().is_some() {
-            self.tell(&Request::ReloadConfig)?;
-        }
-        self.tell(&Request::PauseBios { paused })
-    }
-
     pub fn identify(&self, fan: FanId) -> AppResult<Option<Snapshot>> {
         self.tell(&Request::IdentifyFan { fan })
     }
@@ -331,8 +322,9 @@ impl<M: Machine> Engine<M> {
 
     // ── Automation ───────────────────────────────────────────────────────
 
-    /// An automation rule's request. Without a running service, and while the
-    /// user left the fans to the BIOS, there is nothing to do and no error.
+    /// An automation rule's request. Without a running service there is nothing
+    /// to do and no error; nor while it is paused, which an older Vanta Deck
+    /// could ask of it: only a profile the user picks ends that.
     pub fn automation(&self, command: &FanCommand) -> AppResult<Option<Snapshot>> {
         match command {
             FanCommand::Restore => self.restore(),
@@ -379,7 +371,7 @@ impl<M: Machine> Engine<M> {
 mod tests {
     use std::sync::Arc;
 
-    use vanta_hw_service::config::FanMode;
+    use vanta_hw_service::config::{FanMode, FanSettings};
     use vanta_hw_service::profiles::{BALANCED, BIOS, GAMING, MAX, SILENT};
 
     use super::*;
@@ -459,7 +451,6 @@ mod tests {
                     (live.profile, live.engine.paused) = (profile.clone(), false);
                 }
                 Request::ReloadConfig => live.profile = self.config()?.active_profile,
-                Request::PauseBios { paused } => live.engine.paused = *paused,
                 Request::Boost { seconds } => live.engine.boost_secs_left = *seconds,
                 Request::IdentifyFan { fan } => return Err(HwError::UnknownFan(fan.clone()).into()),
                 _ => {}
@@ -522,6 +513,10 @@ mod tests {
         FanSettings { mode: FanMode::Fixed { duty }, ..FanSettings::default() }
     }
 
+    fn changes(fans: &[&str], duty: u8) -> FanChanges {
+        fans.iter().map(|fan| ((*fan).to_owned(), Some(fixed(duty)))).collect()
+    }
+
     fn rule(profile: &str) -> FanCommand {
         FanCommand::UseProfile(profile.into())
     }
@@ -576,11 +571,12 @@ mod tests {
         let w = World::new(Found::Running)?;
         w.engine.set_profile(SILENT)?;
         assert_eq!(w.used(), SILENT);
-        w.engine.set_fan(SILENT, "a/1", Some(&fixed(45)))?;
+        let asked = lock(&w.pc.asked).len();
+        w.engine.set_fans(SILENT, &changes(&["a/1", "a/2"], 45))?;
         let silent = w.pc.config().and_then(|c| c.profile(SILENT)).map_err(HardwareError::from)?;
-        assert_eq!(silent.fan("a/1"), &fixed(45));
-        assert_eq!(lock(&w.pc.asked).last(), Some(&Request::ReloadConfig));
-        assert_eq!(code(w.engine.set_fan(BIOS, "a/1", Some(&fixed(45)))).as_deref(), Some("hardware.profileFixed"));
+        assert_eq!((silent.fan("a/1"), silent.fan("a/2")), (&fixed(45), &fixed(45)));
+        assert_eq!(lock(&w.pc.asked).get(asked..), Some(&[Request::ReloadConfig][..]), "two fans, one request");
+        assert_eq!(code(w.engine.set_fans(BIOS, &changes(&["a/1"], 45))).as_deref(), Some("hardware.profileFixed"));
         assert_eq!(code(w.engine.set_profile("turbo")).as_deref(), Some("hardware.unknownProfile"));
         assert_eq!(w.used(), SILENT);
         assert_eq!(code(w.engine.identify("a/9".into())).as_deref(), Some("hardware.unknownFan"), "the service's own answer");
@@ -634,7 +630,7 @@ mod tests {
     #[test]
     fn uninstalling_says_that_the_shared_driver_stayed_and_keeps_the_profiles() -> AppResult<()> {
         let w = World::new(Found::Running)?;
-        w.engine.set_fan(SILENT, "a/1", Some(&fixed(45)))?;
+        w.engine.set_fans(SILENT, &changes(&["a/1"], 45))?;
         *lock(&w.pc.pawnio) = Some("2.2.0".into());
         *lock(&w.pc.answer) = || Ok(18);
         assert_eq!(code(w.engine.uninstall()).as_deref(), Some("hardware.uninstallFailed"));
@@ -653,7 +649,7 @@ mod tests {
         w.engine.automation(&rule(GAMING))?;
         assert_eq!((w.used().as_str(), w.chosen()?), (GAMING, (SILENT.into(), Some(GAMING.into()))));
         // Another curve changed meanwhile leaves the rule's profile alone…
-        w.engine.set_fan(SILENT, "a/1", Some(&fixed(45)))?;
+        w.engine.set_fans(SILENT, &changes(&["a/1"], 45))?;
         assert_eq!(w.used(), GAMING);
         w.engine.automation(&FanCommand::Restore)?;
         assert_eq!((w.used().as_str(), w.chosen()?.1), (SILENT, None));
@@ -669,15 +665,11 @@ mod tests {
     fn fans_the_user_left_to_the_bios_stay_there() -> AppResult<()> {
         let w = World::new(Found::Running)?;
         w.engine.set_profile(BALANCED)?;
-        w.engine.pause(true)?;
+        lock(&w.pc.live).engine.paused = true;
         assert!(w.engine.automation(&rule(GAMING))?.is_none());
-        assert_eq!(w.used(), BALANCED);
-        // Paused while a rule was at it: lifting it brings the user's own profile.
-        w.engine.pause(false)?;
-        w.engine.automation(&rule(GAMING))?;
-        w.engine.pause(true)?;
-        let after = w.engine.pause(false)?;
-        assert_eq!((after.map(|s| s.profile).as_deref(), w.chosen()?.1), (Some(BALANCED), None));
+        assert_eq!((w.used().as_str(), w.chosen()?.1), (BALANCED, None));
+        let after = w.engine.set_profile(BALANCED)?;
+        assert_eq!(after.map(|s| s.engine.paused), Some(false), "the same profile, picked again");
         Ok(())
     }
 

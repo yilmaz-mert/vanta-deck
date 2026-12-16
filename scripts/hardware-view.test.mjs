@@ -4,15 +4,23 @@ import { test } from "node:test";
 import {
   addPoint,
   canRepair,
+  copyCurve,
+  copyTargets,
   dutyAt,
   FAN_PROFILES,
+  fanLine,
   fanName,
   fanRows,
+  floorOf,
   MAX_POINTS,
   movePoint,
   problems,
   removePoint,
-  sameSettings,
+  sceneOf,
+  situationOf,
+  slowsBelow,
+  rpmScale,
+  snapDuty,
   sourceOf,
   sourceTemp,
   strips,
@@ -22,10 +30,11 @@ import {
 } from "../src/features/hardware/hardware-view.ts";
 import { en } from "../src/i18n/en/index.ts";
 import { tr } from "../src/i18n/tr/index.ts";
-import { linePieces, outOfStep, remember, sampleOf } from "../src/lib/hardware-telemetry.ts";
+import { answerAfter, keepSockets, linePieces, outOfStep, remember, sampleOf, socketsOf } from "../src/lib/hardware-telemetry.ts";
 
 const curve = (...points) => points.map(([temp, duty]) => ({ temp, duty }));
 const BALANCED = curve([35, 30], [55, 45], [70, 65], [80, 85], [88, 100]);
+const KEPT = curve([40, 25], [80, 100]);
 const settings = (mode = { kind: "curve", points: BALANCED }) => ({
   mode,
   sensors: ["cpu", "gpu"],
@@ -43,8 +52,9 @@ const state = (patch = {}) => ({
   activeProfile: "balanced",
   heldProfile: null,
   profiles: [
-    { id: "bios", name: "BIOS", fans: {}, others: settings({ kind: "bios" }) },
-    { id: "balanced", name: "Dengeli", fans: { "nct6793d/2": settings({ kind: "fixed", duty: 60 }) }, others: settings() },
+    { id: "bios", name: "BIOS", fans: {}, others: settings({ kind: "bios" }), curves: {} },
+    { id: "balanced", name: "Dengeli", fans: { "nct6793d/2": settings({ kind: "fixed", duty: 60 }) }, others: settings(), curves: { "nct6793d/2": KEPT } },
+    { id: "gaming", name: "Oyun", fans: {}, others: { ...settings(), sensors: ["gpu"] }, curves: {} },
   ],
   fans: [],
   filesMissing: false,
@@ -84,7 +94,7 @@ test("the last minute holds one sample a second and no made-up line across a gap
   assert.deepEqual(remember(history, at(90_000)).map((s) => s.at), [90_000], "the page was closed meanwhile");
   assert.deepEqual(
     { ...at(0), at: 0 },
-    { at: 0, cpuTemp: 48, cpuLoad: 12, gpuTemp: 52, gpuLoad: 30, memory: 25 },
+    { at: 0, cpuTemp: 48, cpuLoad: 12, gpuTemp: 52, gpuLoad: 30, memory: 25, fans: { "nct6793d/1": 900, "nct6793d/2": 900, "nct6793d/3": 0, "nct6793d/4": 0 } },
   );
   assert.equal(sampleOf(telemetry({}, { gpus: [] }), 0).gpuTemp, null);
 });
@@ -105,15 +115,46 @@ test("the page asks again only when the service is not what it thinks", () => {
   assert.equal(outOfStep(state({ status: { state: "notInstalled" } }), telemetry({ service: null })), false);
 });
 
-// ── Strips ────────────────────────────────────────────────────────────────
+test("the sockets stay the same array while only the numbers move", () => {
+  const before = socketsOf(telemetry());
+  assert.equal(keepSockets(before, socketsOf(telemetry({}, { fans: [fan(1, { rpm: 1200, dutyPercent: 70 }), fan(2), fan(3, { controllable: false, rpm: 0 }), fan(4, { rpm: 0 })] }))), before);
+  assert.notEqual(keepSockets(before, socketsOf(telemetry({}, { fans: [fan(1)] }))), before);
+  assert.deepEqual(before.map((s) => s.empty), [false, false, true, false], "one that can be set may only be standing still");
+  const calibrated = service({ calibrations: { "nct6793d/4": { connected: false, maxRpm: 0, minSpinDuty: 0, startDuty: 0 } } });
+  assert.equal(socketsOf(telemetry({ service: calibrated }))[3].empty, true, "calibration found nothing there");
+  assert.deepEqual(socketsOf(telemetry({}, { fans: [fan(1, { cpu: true }), fan(2)] })).map((s) => s.cpu), [true, false]);
+});
 
-test("strips: only what is true, the most pressing first", () => {
-  assert.deepEqual(strips(state(), service()), []);
-  const all = { heldProfile: "gaming", filesMissing: true, updateAvailable: true };
-  assert.deepEqual(strips(state(all), service({ engine: engine({ paused: true }) })), ["repair", "paused", "held"], "a repair updates too");
-  assert.deepEqual(strips(state({ updateAvailable: true }), null), ["update"]);
-  assert.deepEqual(strips(state({ status: { state: "needsElevation" } }), null), ["repair"]);
-  assert.deepEqual(strips(state({ ...all, status: { state: "notInstalled" } }), null), []);
+test("one lost answer changes nothing, a long silence is said", () => {
+  assert.equal(answerAfter("no", null), "yes");
+  assert.deepEqual([0, 2000, 4000, 13_000].map((ms) => answerAfter("yes", ms)), ["yes", "yes", "waiting", "no"]);
+  assert.deepEqual([0, 4000, 13_000].map((ms) => answerAfter("waiting", ms)), ["waiting", "waiting", "no"], "just started");
+});
+
+// ── What the page is about ────────────────────────────────────────────────
+
+test("strips: only what can be pressed, a repair before an update", () => {
+  assert.deepEqual(strips(state()), []);
+  assert.deepEqual(strips(state({ filesMissing: true, updateAvailable: true })), ["repair"], "a repair updates too");
+  assert.deepEqual(strips(state({ updateAvailable: true })), ["update"]);
+  assert.deepEqual(strips(state({ status: { state: "needsElevation" } })), ["repair"]);
+  assert.deepEqual(strips(state({ filesMissing: true, status: { state: "notInstalled" } })), []);
+});
+
+test("the big picture and the one sentence about it", () => {
+  const scenes = ["notInstalled", "stopped", "error", "needsElevation", "running"].map((s) => sceneOf(state({ status: { state: s } }), "waiting"));
+  assert.deepEqual(scenes, ["setup", "stopped", "stopped", "stopped", "starting"]);
+  assert.deepEqual(["yes", "no"].map((answer) => sceneOf(state(), answer)), ["fans", "silent"]);
+  const says = (patch, live, answer = "yes") => situationOf(state(patch), live === null ? null : service({ engine: engine(live) }), answer);
+  const run = { fan: "nct6793d/1", number: 1, total: 1, phase: "spinUp", fraction: 0 };
+  assert.equal(says({}, {}), "profile");
+  assert.equal(says({ activeProfile: "bios" }, {}), "board");
+  assert.equal(says({ heldProfile: "gaming" }, {}), "held");
+  assert.equal(says({ heldProfile: "gaming" }, { paused: true }), "paused");
+  assert.equal(says({}, { calibration: run, paused: true }), "calibrating");
+  assert.equal(says({}, { boostSecsLeft: 5 }), "boost");
+  assert.equal(says({}, { boostSecsLeft: 5, critical: true }), "critical", "safety comes first");
+  assert.deepEqual([says({}, null, "no"), says({ status: { state: "stopped" } }, null)], ["silent", "stopped"]);
 });
 
 test("each problem is said once, and one fan's trouble at that fan", () => {
@@ -132,30 +173,87 @@ test("each problem is said once, and one fan's trouble at that fan", () => {
 // ── Fans ──────────────────────────────────────────────────────────────────
 
 test("every socket has its settings in the chosen profile; an empty read-only one hides itself", () => {
-  const rows = fanRows(state(), telemetry());
-  assert.deepEqual(rows.map((r) => [r.hidden, r.empty, r.custom, r.settings.mode.kind]), [
-    [false, false, false, "curve"],
-    [false, false, true, "fixed"],
-    [true, true, false, "curve"],
-    [false, false, false, "curve"],
+  const sockets = socketsOf(telemetry());
+  const rows = fanRows(state(), sockets);
+  assert.deepEqual(rows.map((r) => [r.hidden, r.custom, r.settings.mode.kind, r.kept]), [
+    [false, false, "curve", null],
+    [false, true, "fixed", KEPT],
+    [true, false, "curve", null],
+    [false, false, "curve", null],
   ]);
-  const calibrated = telemetry({ service: service({ calibrations: { "nct6793d/4": { connected: false, maxRpm: 0, minSpinDuty: 0, startDuty: 0 } } }) });
-  assert.equal(fanRows(state(), calibrated)[3].empty, true, "calibration found nothing there");
+  const ruled = fanRows(state({ heldProfile: "gaming" }), sockets);
+  assert.deepEqual([ruled[0].settings.sensors, ruled[0].following.sensors], [["cpu", "gpu"], ["gpu"]], "a rule's profile is used, the user's own is edited");
   const named = state({ fans: [{ fanId: "nct6793d/1", name: "Ön üst", hidden: true }, { fanId: "nct6793d/3", name: null, hidden: false }] });
-  const [first, , third] = fanRows(named, telemetry());
+  const [first, , third] = fanRows(named, sockets);
   assert.deepEqual([fanName(first), first.hidden, third.hidden, fanName(third)], ["Ön üst", true, false, "FAN3"], "the user's word counts");
 });
 
+/** What each fan's line says: a status, and what is running besides. */
+const says = (status, { run = null, patch = {}, readings = {}, held = null } = {}) => {
+  const t = telemetry({ service: service({ engine: engine({ calibration: run, fans: { "nct6793d/1": { control: "curve", targetDuty: 40, goalDuty: 45, tempC: 51.4, stalled: false, ...status } } }) }) }, readings);
+  return fanLine({ ...fanRows(state({ heldProfile: held }), socketsOf(t))[0], ...patch }, t);
+};
+const line = (kind, more = {}) => ({ kind, source: null, temp: null, duty: null, phase: null, ...more });
+
+test("a fan's line says why it turns as it does", () => {
+  assert.deepEqual(says({}), line("curve", { source: "gpu", temp: 52, duty: 45 }), "the hotter one, as the card shows it");
+  const hotCpu = { cpu: { ...telemetry().readings.cpu, tempC: 66.6 } };
+  assert.deepEqual(says({}, { readings: hotCpu }), line("curve", { source: "cpu", temp: 67, duty: 45 }));
+  assert.deepEqual(says({}, { readings: hotCpu, held: "gaming" }), line("curve", { source: "gpu", temp: 52, duty: 45 }), "what the rule's profile follows");
+  assert.deepEqual(says({ goalDuty: undefined }), line("curve", { source: "gpu", temp: 52, duty: 40 }), "an older service has no goal");
+  assert.deepEqual([says({ control: "fixed", goalDuty: 60 }), says({ control: "fixed", goalDuty: 0 })], [line("fixed", { duty: 60 }), line("stopped")]);
+  for (const control of ["critical", "boost", "identify", "lostSensor"]) assert.equal(says({ control }).kind, control);
+  assert.deepEqual([says({ control: "bios" }).kind, says({ control: "override" }).kind], ["board", "hand"]);
+  assert.equal(says({ stalled: true, control: "boost" }).kind, "stalled", "what is wrong comes first");
+  assert.deepEqual([says({ control: "bios" }, { patch: { controllable: false } }).kind, says({}, { patch: { empty: true } }).kind], ["readOnly", "empty"]);
+  assert.deepEqual([fanLine(fanRows(state(), socketsOf(telemetry()))[0], telemetry({ service: null })).kind], ["unknown"]);
+});
+
+test("while fans are calibrated, the others say that their turn comes", () => {
+  const run = (fan, waiting) => ({ fan, number: 1, total: 2, phase: "slowDown", fraction: 0.3, waiting });
+  assert.deepEqual(says({ control: "calibrating", stalled: true }, { run: run("nct6793d/1", []) }), line("calibrating", { phase: "slowDown" }));
+  assert.equal(says({}, { run: run("nct6793d/2", ["nct6793d/1"]) }).kind, "queued");
+  assert.equal(says({}, { run: run("nct6793d/2", undefined) }).kind, "curve", "an older service does not name them");
+});
+
 test("another mode starts where the fan is and brings its own curve back", () => {
-  const others = settings();
-  const own = curve([40, 25], [80, 100]);
-  const fixed = withMode(settings({ kind: "curve", points: own }), "fixed", 43.4, others, null);
-  assert.deepEqual(fixed.mode, { kind: "fixed", duty: 43 });
-  assert.equal(withMode(settings(), "fixed", 4, others, null).mode.duty, 20, "never below the lowest speed");
-  assert.deepEqual(withMode(fixed, "curve", 43, others, own).mode.points, own);
-  assert.deepEqual(withMode(fixed, "curve", 43, others, null).mode.points, BALANCED);
-  assert.ok(withMode(fixed, "curve", 43, settings({ kind: "fixed", duty: 100 }), null).mode.points.length >= 2, "the Max profile has no curve to lend");
-  assert.deepEqual(withMode(fixed, "bios", 43, others, null).mode, { kind: "bios" });
+  const [free, own] = fanRows(state(), socketsOf(telemetry()));
+  assert.deepEqual(withMode(free, "fixed", 43.4, 20).mode, { kind: "fixed", duty: 43 });
+  assert.equal(withMode(free, "fixed", 4, 25).mode.duty, 25, "never below the slowest it turns");
+  assert.deepEqual([withMode(own, "curve", 43, 20).mode.points, withMode({ ...own, kept: null }, "curve", 43, 20).mode.points], [KEPT, BALANCED]);
+  assert.ok(withMode({ ...free, shared: settings({ kind: "fixed", duty: 100 }) }, "curve", 43, 20).mode.points.length >= 2, "the Max profile has no curve to lend");
+  assert.deepEqual(withMode(own, "bios", 43, 20).mode, { kind: "bios" });
+});
+
+test("how slow a fan turns: the setting, calibration, the processor's fan, or what the service learned", () => {
+  const [row] = fanRows(state(), socketsOf(telemetry()));
+  const live = (floorDuty, minSpinDuty) =>
+    service({ engine: engine({ fans: { [row.id]: { control: "curve", floorDuty } } }), calibrations: minSpinDuty === undefined ? {} : { [row.id]: { connected: true, minSpinDuty, maxRpm: 1500, startDuty: 30 } } });
+  const low = { ...row.settings, minDuty: 10 };
+  assert.deepEqual([floorOf(row, low, null), floorOf({ ...row, cpu: true }, low, null), floorOf(row, low, live(25, 25))], [10, 20, 25]);
+  assert.equal(floorOf(row, low, live(20)), 10, "20 is the setting that is used now, not something learned");
+  assert.equal(floorOf(row, low, live(35)), 35, "learned");
+  assert.deepEqual([0, 9, 12, 25, 60].map((d) => snapDuty(d, 25, true)), [0, 0, 0, 25, 60]);
+  assert.deepEqual([0, 13, 24].map((d) => snapDuty(d, 25, false)), [25, 25, 25], "one that must not stop");
+  assert.deepEqual([0, 900, 1000, 1001, 1250, 2100].map(rpmScale), [1000, 1000, 1000, 1500, 1500, 2500]);
+});
+
+test("a copied curve leaves the other fan its own slowest speed", () => {
+  const from = { ...settings({ kind: "curve", points: KEPT }), sensors: ["gpu"], hysteresisC: 6, minDuty: 10, zeroRpm: true };
+  const to = { ...settings({ kind: "fixed", duty: 60 }), minDuty: 35 };
+  assert.deepEqual(copyCurve(from, to), { ...to, mode: from.mode, sensors: ["gpu"], hysteresisC: 6 });
+  assert.deepEqual(Object.keys(copyCurve(from, to)), Object.keys(to), "compared as text elsewhere");
+  const rows = fanRows(state(), socketsOf(telemetry({}, { fans: [fan(1), fan(2), fan(3, { controllable: false }), fan(4, { cpu: true })] })));
+  assert.deepEqual(copyTargets(rows, "nct6793d/1").map((t) => [t.fan.id, t.locked]), [["nct6793d/2", false], ["nct6793d/4", true]]);
+});
+
+test("the temperature below which a fan slows down, when it can", () => {
+  const on = (tempC) => ({ control: "curve", tempC });
+  assert.equal(slowsBelow(settings(), on(52.3), 20), 49);
+  assert.equal(slowsBelow(settings(), on(52.3), 50), null, "it is at its slowest");
+  assert.equal(slowsBelow(settings(), on(30), 20), null, "the curve is flat there");
+  assert.equal(slowsBelow(settings(), { control: "boost", tempC: null }, 20), null);
+  assert.equal(slowsBelow(settings({ kind: "fixed", duty: 60 }), on(52), 20), null);
 });
 
 test("the sensor a curve follows", () => {
@@ -165,7 +263,6 @@ test("the sensor a curve follows", () => {
   assert.deepEqual(["cpu", "gpu", "max"].map((s) => sourceTemp(s, readings)), [48, 52, 52]);
   assert.equal(sourceTemp("cpu", { ...readings, cpu: { ...readings.cpu, tempC: null } }), null);
   assert.equal(sourceTemp("max", { ...readings, gpus: [] }), 48);
-  assert.ok(sameSettings(settings(), { ...settings() }) && !sameSettings(settings(), withSource(settings(), "gpu")));
 });
 
 // ── The curve ─────────────────────────────────────────────────────────────
@@ -211,15 +308,13 @@ test("points are added at the curve's height and removed down to two", () => {
 
 // ── Words ─────────────────────────────────────────────────────────────────
 
-test("profiles, controls and the promises of the setup card have a text in both languages", () => {
-  const controls = ["bios", "fixed", "curve", "override", "identify", "calibrating", "boost", "critical", "lostSensor"];
+test("profiles, calibration and the promises of the setup card have a text in both languages", () => {
   for (const { hardware } of [tr, en]) {
     assert.deepEqual(Object.keys(hardware.profiles), FAN_PROFILES, "also the order of the selector");
-    for (const control of controls) assert.ok(hardware.fans.controls[control], control);
     for (const phase of ["spinUp", "slowDown", "startUp"]) assert.ok(hardware.calibration.phases[phase], phase);
     assert.match(hardware.setup.points.join(" "), /vanta-hw-service.*PawnIO.*SHA-256.*%ProgramFiles%\\Vanta Deck\\hardware\\.*0 RAM \/ 0 CPU/);
     assert.ok(hardware.remove.points.join(" ").includes("PawnIO"), "says that the shared driver stays");
   }
-  assert.deepEqual(Object.values(tr.hardware.profiles), ["BIOS", "Sessiz", "Dengeli", "Oyun", "Maks"]);
+  assert.deepEqual(Object.values(tr.hardware.profiles), ["Anakart", "Sessiz", "Dengeli", "Oyun", "Maks"]);
   assert.equal(tr.hardware.boost.on, "60 sn Boost");
 });

@@ -116,7 +116,7 @@ export const errors = {
     timeout: "Servis zamanında yanıt vermedi. Biraz bekleyip yeniden dene.",
     unreachable: "Servise bağlanılamadı. Durdurup yeniden başlat; sürerse onar.",
     configNotWritten: "Fan ayarları servisin klasörüne yazılamadı. Onar, klasörü ve izinlerini yeniler.",
-    profileFixed: "BIOS profili değiştirilemez; önce başka bir profil seç.",
+    profileFixed: "Anakart profili değiştirilemez; önce başka bir profil seç.",
     nameTooLong: (max: number) => `Fan adı en fazla ${max} karakter olabilir.`,
     configInvalid: "Servis bu ayarı geçersiz buldu; önceki ayar geçerli.",
     configUnreadable: "Servis ayar dosyasını okuyamadı. Onar, dosyayı yeniler.",

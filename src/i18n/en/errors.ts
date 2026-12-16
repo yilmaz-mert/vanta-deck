@@ -107,7 +107,7 @@ export const errors: Messages["errors"] = {
     timeout: "The service didn't answer in time. Wait a moment and try again.",
     unreachable: "Couldn't connect to the service. Stop and start it; if it keeps happening, repair it.",
     configNotWritten: "Couldn't write the fan settings to the service's folder. Repair renews the folder and its permissions.",
-    profileFixed: "The BIOS profile can't be changed; pick another profile first.",
+    profileFixed: "The Motherboard profile can't be changed; pick another profile first.",
     nameTooLong: (max) => `A fan's name can be at most ${max} characters.`,
     configInvalid: "The service refused this setting; the earlier one stays in force.",
     configUnreadable: "The service couldn't read its settings file. Repair renews it.",

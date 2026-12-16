@@ -1,17 +1,21 @@
 import { Plus, Trash2 } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
 import { formatTemp, formatWholePercent } from "@/lib/format";
-import type { CurvePoint } from "@/lib/tauri";
+import type { CurvePoint, FanSettings } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { addPoint, CRITICAL_TEMP, MAX_POINTS, MIN_POINTS, movePoint, removePoint, widestGap } from "./hardware-view";
+import { useLive } from "./hardware-store";
+import { addPoint, CRITICAL_TEMP, dutyAt, type FanRow, MAX_POINTS, MIN_POINTS, movePoint, removePoint, slowsBelow, sourceOf, sourceTemp, widestGap } from "./hardware-view";
+import type { Touch } from "./Range";
 
-const HEIGHT = 280;
-const PAD = { left: 46, right: 14, top: 12, bottom: 28 };
+const HEIGHT = 244;
+const PAD = { left: 44, right: 14, top: 10, bottom: 26 };
 const TEMP_TICKS = [0, 20, 40, 60, 80, 100];
 const DUTY_TICKS = [0, 25, 50, 75, 100];
+/** Of where the fan stands now, in words. */
+const LABEL_WIDTH = 124;
 /** The pointer only has to come near. */
 const REACH = 15;
 
@@ -31,29 +35,46 @@ function useWidth(): [RefObject<HTMLDivElement | null>, number] {
   return [ref, width];
 }
 
+/** Flat before the first and after the last point, as the service reads it. */
+function linePath(points: readonly CurvePoint[], x: (temp: number) => number, y: (duty: number) => number): string {
+  const [first] = points;
+  const last = points[points.length - 1];
+  if (first === undefined || last === undefined) return "";
+  return [`M${x(0)} ${y(first.duty)}`, ...points.map((p) => `L${x(p.temp)} ${y(p.duty)}`), `L${x(100)} ${y(last.duty)}`].join(" ");
+}
+
 /**
  * Temperature across, fan speed up. Points are dragged, added with a double
  * click and removed with Delete; every one is also reachable with the keyboard
- * and as two numbers below the plot.
+ * and as two numbers below the plot. What is under the pointer is only shown;
+ * `onRelease` says when it counts.
  */
 export function CurveEditor({
+  fan,
+  settings,
   points,
-  minDuty,
-  now,
+  floor,
+  shared,
   onChange,
+  onRelease,
 }: {
+  fan: FanRow;
+  /** The curve's, for where the fan stands on it. */
+  settings: FanSettings;
   points: readonly CurvePoint[];
-  minDuty: number;
-  /** Where the fan stands on the curve; `null` = the temperature is not known. */
-  now: CurvePoint | null;
-  onChange: (points: CurvePoint[]) => void;
+  /** The slowest the fan turns. */
+  floor: number;
+  /** The profile's own curve, when this fan has another. */
+  shared: readonly CurvePoint[] | null;
+  onChange: (points: CurvePoint[], touch: Touch) => void;
+  onRelease: () => void;
 }) {
-  const t = useT().hardware.editor;
+  const t = useT().hardware.curve;
   const [box, width] = useWidth();
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ index: number; origin: readonly CurvePoint[] } | null>(null);
   const [picked, setPicked] = useState(0);
-  const helpId = useId();
+  const id = useId();
 
   const plotWidth = Math.max(1, width - PAD.left - PAD.right);
   const plotHeight = HEIGHT - PAD.top - PAD.bottom;
@@ -73,28 +94,30 @@ export function CurveEditor({
     const added = addPoint(points, temp, duty);
     if (added === null) return;
     setPicked(added.index);
-    onChange(added.points);
+    onChange(added.points, "now");
   };
   const remove = (i: number) => {
     if (points.length <= MIN_POINTS) return;
     setPicked(Math.max(0, i - 1));
-    onChange(removePoint(points, i));
+    onChange(removePoint(points, i), "now");
   };
   const onKey = (event: KeyboardEvent, i: number, p: CurvePoint) => {
     const step = event.shiftKey ? 5 : 1;
     const moves: Partial<Record<string, [number, number]>> = { ArrowRight: [step, 0], ArrowLeft: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
     const move = moves[event.key];
-    if (move !== undefined) onChange(movePoint(points, i, p.temp + move[0], p.duty + move[1]));
+    if (move !== undefined) onChange(movePoint(points, i, p.temp + move[0], p.duty + move[1]), "key");
     else if (event.key === "Delete" || event.key === "Backspace") remove(i);
     else return;
     event.preventDefault();
   };
+  const drop = () => {
+    if (drag.current === null) return;
+    drag.current = null;
+    onRelease();
+  };
 
-  const first = points[0];
-  const last = points[points.length - 1];
-  // Flat before the first and after the last point, as the service reads it.
-  const line = first && last ? [`M${x(0)} ${y(first.duty)}`, ...points.map((p) => `L${x(p.temp)} ${y(p.duty)}`), `L${x(100)} ${y(last.duty)}`].join(" ") : "";
-  const nowLeft = now !== null && now.temp > 55;
+  const line = linePath(points, x, y);
+  const stops = settings.zeroRpm && !fan.cpu;
 
   return (
     <div className="min-w-0">
@@ -105,22 +128,27 @@ export function CurveEditor({
             width={width}
             height={HEIGHT}
             role="group"
-            aria-label={t.curve}
-            aria-describedby={helpId}
+            aria-label={t.label}
+            aria-describedby={`${id}-help`}
             className="block touch-none select-none"
             onPointerMove={(event) => {
               const held = drag.current;
               if (held === null) return;
               const at = valueAt(event.clientX, event.clientY);
-              onChange(movePoint(held.origin, held.index, at.temp, at.duty));
+              onChange(movePoint(held.origin, held.index, at.temp, at.duty), "hold");
             }}
-            onPointerUp={() => (drag.current = null)}
-            onPointerCancel={() => (drag.current = null)}
+            onPointerUp={drop}
+            onPointerCancel={drop}
             onDoubleClick={(event) => {
               const at = valueAt(event.clientX, event.clientY);
               if (at.temp >= 0 && at.temp <= 100 && at.duty >= 0 && at.duty <= 100) add(at.temp, at.duty);
             }}
           >
+            <defs>
+              <pattern id={`${id}-floor`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" x2="0" y1="0" y2="6" stroke="var(--text-faint)" strokeOpacity="0.45" strokeWidth="1" />
+              </pattern>
+            </defs>
             {DUTY_TICKS.map((duty) => (
               <g key={duty}>
                 <line x1={PAD.left} x2={right} y1={y(duty)} y2={y(duty)} stroke={duty === 0 ? "var(--hairline-strong)" : "var(--hairline)"} />
@@ -130,36 +158,36 @@ export function CurveEditor({
               </g>
             ))}
             {TEMP_TICKS.map((temp) => (
-              <text key={temp} x={x(temp)} y={HEIGHT - 8} textAnchor={temp === 100 ? "end" : temp === 0 ? "start" : "middle"} className="numeric fill-faint text-[11px]">
+              <text key={temp} x={x(temp)} y={HEIGHT - 7} textAnchor={temp === 100 ? "end" : temp === 0 ? "start" : "middle"} className="numeric fill-faint text-[11px]">
                 {temp === 100 ? "100 °C" : temp}
               </text>
             ))}
 
-            <line x1={x(CRITICAL_TEMP)} x2={x(CRITICAL_TEMP)} y1={PAD.top} y2={bottom} stroke="var(--text-muted)" strokeWidth="1.5" strokeDasharray="6 4" />
-            <text x={x(CRITICAL_TEMP) - 7} y={bottom - 8} textAnchor="end" className="fill-muted-foreground text-[11px]">
+            <line x1={x(CRITICAL_TEMP)} x2={x(CRITICAL_TEMP)} y1={PAD.top} y2={bottom} stroke="var(--text-faint)" strokeDasharray="3 4" />
+            {/* Cool and fast is the one corner no curve goes through. */}
+            <line x1={PAD.left + 8} x2={PAD.left + 8} y1={PAD.top + 8} y2={PAD.top + 20} stroke="var(--text-faint)" strokeDasharray="3 2" />
+            <text x={PAD.left + 16} y={PAD.top + 18} className="fill-faint text-[11px]">
               {t.criticalLine(CRITICAL_TEMP)}
             </text>
-            {minDuty > 0 ? (
+            {floor > 0 ? (
               <>
-                <line x1={PAD.left} x2={right} y1={y(minDuty)} y2={y(minDuty)} stroke="var(--text-muted)" strokeWidth="1.5" strokeDasharray="6 4" />
-                <text x={PAD.left + 7} y={minDuty > 90 ? y(minDuty) + 14 : y(minDuty) - 6} className="fill-muted-foreground text-[11px]">
-                  {t.minLine(formatWholePercent(minDuty))}
+                <rect x={PAD.left} y={y(floor)} width={plotWidth} height={bottom - y(floor)} fill={`url(#${id}-floor)`} />
+                <line x1={PAD.left} x2={right} y1={y(floor)} y2={y(floor)} stroke="var(--text-faint)" strokeOpacity="0.7" />
+                <text x={right - 6} y={floor > 88 ? y(floor) + 15 : y(floor) - 6} textAnchor="end" stroke="var(--surface)" strokeWidth="3" paintOrder="stroke" className="fill-muted-foreground text-[11px]">
+                  {stops ? t.stopLine(formatWholePercent(floor)) : t.minLine(formatWholePercent(floor))}
                 </text>
               </>
             ) : null}
 
+            {shared === null ? null : (
+              <path d={linePath(shared, x, y)} fill="none" stroke="var(--text-muted)" strokeOpacity="0.6" strokeWidth="1.5" strokeDasharray="5 5" className="pointer-events-none">
+                <title>{t.shared}</title>
+              </path>
+            )}
             <path d={`${line} L${x(100)} ${bottom} L${x(0)} ${bottom} Z`} fill="var(--brand)" fillOpacity="0.1" className="pointer-events-none" />
             <path d={line} fill="none" stroke="var(--brand)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" className="pointer-events-none" />
 
-            {now !== null ? (
-              <g className="pointer-events-none">
-                <line x1={x(now.temp)} x2={x(now.temp)} y1={PAD.top} y2={bottom} stroke="var(--text-muted)" strokeOpacity="0.55" />
-                <circle cx={x(now.temp)} cy={y(now.duty)} r="5" fill="var(--brand-alt)" stroke="var(--surface)" strokeWidth="2" />
-                <text x={x(now.temp) + (nowLeft ? -8 : 8)} y={PAD.top + 10} textAnchor={nowLeft ? "end" : "start"} className="numeric fill-foreground text-[11px]">
-                  {t.now(formatTemp(now.temp), formatWholePercent(now.duty))}
-                </text>
-              </g>
-            ) : null}
+            <Now fan={fan} settings={settings} points={points} floor={floor} stops={stops} x={x} y={y} />
 
             {points.map((p, i) => (
               <g
@@ -174,6 +202,7 @@ export function CurveEditor({
                 aria-valuetext={t.pointValue(p.temp, formatWholePercent(p.duty))}
                 className="group cursor-grab outline-none active:cursor-grabbing"
                 onFocus={() => setPicked(i)}
+                onBlur={onRelease}
                 onKeyDown={(event) => onKey(event, i, p)}
                 onPointerDown={(event) => {
                   if (event.button !== 0) return;
@@ -196,22 +225,20 @@ export function CurveEditor({
           </svg>
         ) : null}
       </div>
-      <p id={helpId} className="mt-2 text-[12px] leading-relaxed text-faint">
-        {t.curveHelp}
-        {now === null ? ` ${t.noTemp}` : ""}
+      <p id={`${id}-help`} className="sr-only">
+        {t.help}
       </p>
+      <Reading fan={fan} settings={settings} floor={floor} />
       {point ? (
-        <div className="mt-3 flex flex-wrap items-end gap-3">
-          <p className="w-[64px] pb-2 text-[13px] font-medium text-foreground">{t.point(index + 1)}</p>
-          <NumberField label={t.pointTemp} value={point.temp} onCommit={(temp) => onChange(movePoint(points, index, temp, point.duty))} />
-          <NumberField label={t.pointDuty} value={point.duty} onCommit={(duty) => onChange(movePoint(points, index, point.temp, duty))} />
-          <Button size="sm" className="mb-0.5 ml-auto" disabled={points.length >= MAX_POINTS} onClick={() => add(widestGap(points))}>
+        <div className="mt-2 flex h-8 items-center gap-2">
+          <p className="numeric mr-1 w-[58px] shrink-0 font-sans text-[12px] text-muted-foreground">{t.point(index + 1)}</p>
+          <NumberField label={t.pointTemp} unit="°C" value={point.temp} onCommit={(temp) => onChange(movePoint(points, index, temp, point.duty), "now")} />
+          <NumberField label={t.pointDuty} unit="%" value={point.duty} onCommit={(duty) => onChange(movePoint(points, index, point.temp, duty), "now")} />
+          <Button size="icon" variant="ghost" className="ml-auto" aria-label={t.addPoint} title={t.addPoint} disabled={points.length >= MAX_POINTS} onClick={() => add(widestGap(points))}>
             <Plus aria-hidden />
-            {t.addPoint}
           </Button>
-          <Button size="sm" className="mb-0.5" disabled={points.length <= MIN_POINTS} onClick={() => remove(index)}>
+          <Button size="icon" variant="ghost" aria-label={t.removePoint} title={t.removePoint} disabled={points.length <= MIN_POINTS} onClick={() => remove(index)}>
             <Trash2 aria-hidden />
-            {t.removePoint}
           </Button>
         </div>
       ) : null}
@@ -219,9 +246,88 @@ export function CurveEditor({
   );
 }
 
+/** Whether what the service says about the fan is about this curve: not while a rule's profile is used, nor for another sensor. */
+const follows = (fan: FanRow, settings: FanSettings): boolean => fan.following === fan.settings && sourceOf(settings) === sourceOf(fan.following);
+
+/** Where the fan stands on this curve: where the service has it, or for a source not saved yet the sensor itself. */
+function useStand(fan: FanRow, settings: FanSettings): { temp: number | null; held: boolean } {
+  const source = sourceOf(settings);
+  const same = follows(fan, settings);
+  return useLive((telemetry) => {
+    const status = telemetry?.service?.engine.fans[fan.id];
+    const held = same && status?.control === "curve" && status.tempC !== null;
+    const temp = held ? status.tempC : telemetry === null ? null : sourceTemp(source, telemetry.readings);
+    return { temp: temp === null ? null : Math.round(temp * 2) / 2, held };
+  });
+}
+
+/**
+ * The dot that moves with the temperature, and to its left how far it has to
+ * cool down before the fan follows. Drawn every second, alone.
+ */
+function Now({
+  fan,
+  settings,
+  points,
+  floor,
+  stops,
+  x,
+  y,
+}: {
+  fan: FanRow;
+  settings: FanSettings;
+  points: readonly CurvePoint[];
+  floor: number;
+  stops: boolean;
+  x: (temp: number) => number;
+  y: (duty: number) => number;
+}) {
+  const t = useT().hardware.curve;
+  const { temp, held } = useStand(fan, settings);
+  if (temp === null) return null;
+  const wanted = dutyAt(points, temp);
+  const duty = wanted >= floor ? wanted : stops ? 0 : floor;
+  const back = held ? x(temp) - x(Math.max(0, temp - settings.hysteresisC)) : 0;
+  // A curve only rises: above it, to the left, there is room. At the edges of the plot there is not.
+  const left = x(temp) - x(0) > LABEL_WIDTH;
+  return (
+    <g className="pointer-events-none transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translate(${x(temp)}px, ${y(duty)}px)` }}>
+      {back > 0 ? (
+        <>
+          <line x1={-back} x2="0" y1="0" y2="0" stroke="var(--brand-alt)" strokeWidth="2" strokeOpacity="0.7" strokeDasharray="2 3" />
+          <line x1={-back} x2={-back} y1="-4" y2="4" stroke="var(--brand-alt)" strokeWidth="1.5" strokeOpacity="0.7" />
+        </>
+      ) : null}
+      <circle r="5" fill="var(--brand-alt)" stroke="var(--surface)" strokeWidth="2" />
+      <text
+        x={left ? -10 : 10}
+        y={duty > 85 ? 20 : -10}
+        textAnchor={left ? "end" : "start"}
+        stroke="var(--surface)"
+        strokeWidth="3"
+        paintOrder="stroke"
+        className="numeric fill-foreground text-[11px]"
+      >
+        {t.now(formatTemp(Math.round(temp)), formatWholePercent(duty))}
+      </text>
+    </g>
+  );
+}
+
+/** One line below the plot: what the fan waits for, or what is missing. */
+function Reading({ fan, settings, floor }: { fan: FanRow; settings: FanSettings; floor: number }) {
+  const t = useT().hardware.curve;
+  const { temp } = useStand(fan, settings);
+  const below = useLive((telemetry) => slowsBelow(settings, telemetry?.service?.engine.fans[fan.id], floor));
+  return (
+    <p className="numeric h-5 truncate font-sans text-[12px] leading-5 text-muted-foreground">
+      {temp === null ? t.noTemp : below !== null && follows(fan, settings) ? t.slows(formatTemp(below)) : fan.custom ? t.shared : ""}
+    </p>
+  );
+}
+
 /** Takes the number when the field is left, not while "6" is on its way to "60". */
-function NumberField({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number) => void }) {
-  const id = useId();
+function NumberField({ label, unit, value, onCommit }: { label: string; unit: string; value: number; onCommit: (value: number) => void }) {
   const [typed, setTyped] = useState<string | null>(null);
   const commit = () => {
     const next = typed === null || typed.trim() === "" ? Number.NaN : Number(typed);
@@ -229,13 +335,13 @@ function NumberField({ label, value, onCommit }: { label: string; value: number;
     if (Number.isFinite(next) && next !== value) onCommit(next);
   };
   return (
-    <Field id={id} label={label} className="w-[112px]">
+    <span className="relative block w-[92px]">
       <Input
-        id={id}
         type="number"
         min={0}
         max={100}
-        className="numeric h-8"
+        aria-label={label}
+        className="numeric h-8 [appearance:textfield] pr-8 [&::-webkit-inner-spin-button]:appearance-none"
         value={typed ?? value}
         onChange={(event) => setTyped(event.target.value)}
         onBlur={commit}
@@ -243,6 +349,9 @@ function NumberField({ label, value, onCommit }: { label: string; value: number;
           if (event.key === "Enter") commit();
         }}
       />
-    </Field>
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-[12px] text-faint">
+        {unit}
+      </span>
+    </span>
   );
 }

@@ -3,74 +3,113 @@
  * installation downloads and waits for a UAC prompt, and is not lost when the
  * user looks at another page meanwhile. Measurements and the service's state
  * are in `app/hardware.ts`.
+ *
+ * Profiles and fan settings are saved without waiting (`fan-saver.ts`): the
+ * page shows {@link useShownHardware}, Rust's state with what is still under
+ * way on it.
  */
+import { useMemo } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { acceptHardware, loadHardware, useHardware } from "@/app/hardware";
 import { notify } from "@/app/notices";
 import { getT } from "@/i18n";
-import { type CurvePoint, errorMessage, type FanSettings, IpcCallError, ipc } from "@/lib/tauri";
-import { BOOST_SECONDS, canRepair } from "./hardware-view";
+import { errorMessage, type FanChanges, type HardwareState, type HardwareTelemetry, IpcCallError, ipc } from "@/lib/tauri";
+import { createSaver, type FanHistory, NOTHING_UNSAVED, remembered, sameSettings, takeBack, type Unsaved, withUnsaved } from "./fan-saver";
+import { BOOST_SECONDS, canRepair, profileOf } from "./hardware-view";
 
-export type HardwareAction = "install" | "uninstall" | "start" | "stop" | "profile" | "fan" | "boost" | "pause" | "identify" | "calibrate";
+/** One at a time; Rust refuses a second one too. */
+export type ServiceAction = "install" | "uninstall" | "start" | "stop";
+
+/** Passes by itself; the measurements show it. */
+export type FanAction = "boost" | "identify" | "calibrate" | "label";
 
 interface HardwarePageStore {
-  /** One thing at a time; Rust refuses a second one too. */
-  busy: HardwareAction | null;
-  /** Why installing, starting, stopping or removing failed: stays until the next try. */
+  busy: ServiceAction | null;
+  telling: FanAction | null;
+  /** Why something about the service failed: stays until the next try. */
   failure: { title: string; message: string; repair: boolean } | null;
   /** The open question. */
-  asking: { what: "uninstall" } | { what: "calibrate"; fans: string[] } | null;
-  /** The fan in the editor. */
+  asking: { what: "uninstall" } | { what: "calibrate"; fans: string[] } | { what: "copy"; fan: string } | null;
+  /** The fan whose settings are shown; `null` = the first one, where there is room beside the list. */
   selected: string | null;
+  /** In a narrow window they lie over the page. */
+  drawer: boolean;
   showHidden: boolean;
-  /** Curves of fans that were switched to another mode, so that switching back loses nothing. This session only. */
-  curves: Partial<Record<string, CurvePoint[]>>;
+  unsaved: Unsaved;
+  /** Of this session, by profile. */
+  history: Partial<Record<string, FanHistory>>;
+  /** A fan of the last "back to default", by profile: undoing it undoes all of it. */
+  reset: Partial<Record<string, string>>;
   ask: (asking: HardwarePageStore["asking"]) => void;
   select: (fan: string | null) => void;
+  closeDrawer: () => void;
   setShowHidden: (on: boolean) => void;
-  keepCurve: (fan: string, points: CurvePoint[]) => void;
 }
 
 export const useHardwarePage = create<HardwarePageStore>()((set) => ({
   busy: null,
+  telling: null,
   failure: null,
   asking: null,
   selected: null,
+  drawer: false,
   showHidden: false,
-  curves: {},
+  unsaved: NOTHING_UNSAVED,
+  history: {},
+  reset: {},
   ask: (asking) => set({ asking }),
-  select: (selected) => set({ selected }),
+  select: (selected) => set({ selected, drawer: selected !== null }),
+  closeDrawer: () => set({ drawer: false }),
   setShowHidden: (showHidden) => set({ showHidden }),
-  keepCurve: (fan, points) => set((s) => ({ curves: { ...s.curves, [fan]: points } })),
 }));
 
-/** Failures that stay on the page; the others are a passing notice. */
-const LASTING: readonly HardwareAction[] = ["install", "uninstall", "start", "stop"];
+// ── Reading ───────────────────────────────────────────────────────────────
+
+const shown = (state: HardwareState | null, unsaved: Unsaved): HardwareState | null => (state === null ? null : withUnsaved(state, unsaved));
+
+/** What the page shows. The same object until something is changed. */
+export function useShownHardware(): HardwareState | null {
+  const state = useHardware((s) => s.state);
+  const unsaved = useHardwarePage((s) => s.unsaved);
+  return useMemo(() => shown(state, unsaved), [state, unsaved]);
+}
+
+/** Reads the latest second. The component is drawn again only when what it reads (a value, or an object of values) differs. */
+export function useLive<T>(read: (telemetry: HardwareTelemetry | null) => T): T {
+  return useHardware(useShallow((s) => read(s.telemetry)));
+}
+
+// ── The service ───────────────────────────────────────────────────────────
+
+/** `lasting`: stays on the page; otherwise a passing notice, unless a repair can help. */
+function report(title: string, error: unknown, { lasting = false, repairs = true } = {}): void {
+  const code = error instanceof IpcCallError ? error.coded?.code : undefined;
+  if (error instanceof IpcCallError && error.kind === "elevationCancelled") {
+    const t = getT().network.dns.notices;
+    notify({ tone: "info", title: t.declined, message: t.declinedHint });
+  } else if (lasting || canRepair(code)) {
+    useHardwarePage.setState({ failure: { title, message: errorMessage(error), repair: repairs && canRepair(code) } });
+  } else {
+    notify({ tone: "error", title, message: errorMessage(error) });
+  }
+  // What stopped half way may have changed something: show what is.
+  void loadHardware();
+}
 
 /** Runs one action; `false` when it did not happen. */
-async function run(action: HardwareAction, title: string, work: () => Promise<void>): Promise<boolean> {
+async function run(action: ServiceAction, title: string, work: () => Promise<void>): Promise<boolean> {
   if (useHardwarePage.getState().busy !== null) return false;
   useHardwarePage.setState({ busy: action, failure: null });
-  let done = false;
   try {
     await work();
-    done = true;
+    return true;
   } catch (e) {
-    const code = e instanceof IpcCallError ? e.coded?.code : undefined;
-    if (e instanceof IpcCallError && e.kind === "elevationCancelled") {
-      const t = getT().network.dns.notices;
-      notify({ tone: "info", title: t.declined, message: t.declinedHint });
-    } else if (LASTING.includes(action) || canRepair(code)) {
-      useHardwarePage.setState({ failure: { title, message: errorMessage(e), repair: action !== "install" && canRepair(code) } });
-    } else {
-      notify({ tone: "error", title, message: errorMessage(e) });
-    }
+    report(title, e, { lasting: true, repairs: action !== "install" });
+    return false;
   } finally {
     useHardwarePage.setState({ busy: null });
   }
-  // What stopped half way may have changed something: show what is.
-  if (!done) await loadHardware();
-  return done;
 }
 
 /** Installs, repairs or updates; Windows asks for administrator approval once. */
@@ -96,36 +135,83 @@ export const startHardware = () => run("start", getT().hardware.notices.startFai
 
 export const stopHardware = () => run("stop", getT().hardware.notices.stopFailed, async () => acceptHardware(await ipc.hardware.stop()));
 
-/** Curves kept for switching back belong to the profile they were in. */
-export const setProfile = (profile: string) =>
-  run("profile", getT().hardware.notices.profileFailed, async () => {
-    acceptHardware(await ipc.hardware.setProfile(profile));
-    useHardwarePage.setState({ curves: {} });
-  });
+// ── Profiles and fans ─────────────────────────────────────────────────────
 
-/** `null`: the fan follows the profile's own settings again. */
-export async function setFan(fan: string, settings: FanSettings | null): Promise<boolean> {
-  const profile = useHardware.getState().state?.activeProfile;
-  if (profile === undefined) return false;
-  return run("fan", getT().hardware.notices.fanFailed, async () => acceptHardware(await ipc.hardware.setFan(profile, fan, settings)));
+const saver = createSaver({
+  send: (job) => (job.what === "profile" ? ipc.hardware.setProfile(job.profile) : ipc.hardware.setFans(job.profile, job.changes)),
+  saved: acceptHardware,
+  failed: (job, error) => {
+    const t = getT().hardware.notices;
+    report(job.what === "profile" ? t.profileFailed : t.fanFailed, error);
+  },
+  show: (unsaved) => useHardwarePage.setState({ unsaved }),
+});
+
+export const setProfile = (profile: string): void => saver.setProfile(profile);
+
+let changeNumber = 0;
+
+const shownProfile = (id: string) => {
+  const state = shown(useHardware.getState().state, useHardwarePage.getState().unsaved);
+  return state === null ? null : profileOf(state, id);
+};
+
+/** One change, however many fans it touches: saved together and undone together. `null`: as the profile's other fans. */
+export function setFans(profileId: string, changes: FanChanges): void {
+  const profile = shownProfile(profileId);
+  if (profile === null) return;
+  const real = Object.fromEntries(Object.entries(changes).filter(([fan, settings]) => !sameSettings(settings, profile.fans[fan] ?? null)));
+  if (Object.keys(real).length === 0) return;
+  changeNumber++;
+  useHardwarePage.setState((s) => ({ history: { ...s.history, [profileId]: remembered(s.history[profileId] ?? {}, profile, real, changeNumber) } }));
+  saver.setFans(profileId, real);
+}
+
+/** Whether {@link undoFan} would change something. */
+export function canUndo(state: HardwareState, history: FanHistory | undefined, fan: string): boolean {
+  const profile = profileOf(state, state.activeProfile);
+  return profile !== null && history !== undefined && takeBack(history, profile, fan) !== null;
+}
+
+export function undoFan(profileId: string, fan: string): void {
+  const profile = shownProfile(profileId);
+  const step = profile === null ? null : takeBack(useHardwarePage.getState().history[profileId] ?? {}, profile, fan);
+  if (step === null) return;
+  useHardwarePage.setState((s) => ({ history: { ...s.history, [profileId]: step.history } }));
+  saver.setFans(profileId, step.changes);
+}
+
+/** Every fan of a profile follows its shared setting again. */
+export function resetProfile(profileId: string): void {
+  const fans = Object.keys(shownProfile(profileId)?.fans ?? {});
+  useHardwarePage.setState((s) => ({ reset: { ...s.reset, [profileId]: fans[0] } }));
+  setFans(profileId, Object.fromEntries(fans.map((fan) => [fan, null])));
+}
+
+// ── What passes by itself ─────────────────────────────────────────────────
+
+/** A second press while the first is under way does nothing. */
+async function tell(action: FanAction, title: string, work: () => Promise<unknown>): Promise<void> {
+  if (useHardwarePage.getState().telling !== null) return;
+  useHardwarePage.setState({ telling: action });
+  try {
+    await work();
+  } catch (e) {
+    report(title, e);
+  } finally {
+    useHardwarePage.setState({ telling: null });
+  }
 }
 
 export const setFanLabel = (fan: string, name: string | null, hidden: boolean) =>
-  run("fan", getT().hardware.notices.labelFailed, async () => acceptHardware(await ipc.hardware.setFanLabel(fan, name, hidden)));
+  tell("label", getT().hardware.notices.labelFailed, async () => acceptHardware(await ipc.hardware.setFanLabel(fan, name, hidden)));
 
-/** The measurements show what these do: the service's answer goes there at once. */
-const tell = (action: HardwareAction, work: () => Promise<null>) =>
-  run(action, getT().hardware.notices.commandFailed, async () => {
-    await work();
-  });
+export const boost = (on: boolean) => tell("boost", getT().hardware.notices.commandFailed, () => ipc.hardware.boost(on ? BOOST_SECONDS : 0));
 
-export const boost = (on: boolean) => tell("boost", () => ipc.hardware.boost(on ? BOOST_SECONDS : 0));
+export const identifyFan = (fan: string) => tell("identify", getT().hardware.notices.commandFailed, () => ipc.hardware.identifyFan(fan));
 
-export const pauseFans = (paused: boolean) => tell("pause", () => ipc.hardware.pause(paused));
-
-export const identifyFan = (fan: string) => tell("identify", () => ipc.hardware.identifyFan(fan));
-
-export async function calibrate(fans: string[]): Promise<void> {
+/** An empty list ends the running one. */
+export function calibrate(fans: string[]): Promise<void> {
   useHardwarePage.setState({ asking: null });
-  await tell("calibrate", () => ipc.hardware.calibrate(fans));
+  return tell("calibrate", getT().hardware.notices.commandFailed, () => ipc.hardware.calibrate(fans));
 }

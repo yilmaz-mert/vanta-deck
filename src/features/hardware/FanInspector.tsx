@@ -1,0 +1,422 @@
+import { ChevronDown, Copy, Ellipsis, Eye, EyeOff, Pencil, Square, Undo2, Volume2, Wrench, X } from "lucide-react";
+import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
+import { useHardware } from "@/app/hardware";
+import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
+import { MiniSparkline } from "@/components/ui/mini-sparkline";
+import { ProgressBar } from "@/components/ui/progress-bar";
+import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
+import { formatCount, useT } from "@/i18n";
+import { formatWholePercent } from "@/lib/format";
+import type { FanSettings, HardwareState } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+import { CurveEditor } from "./CurveEditor";
+import { Why } from "./FanList";
+import { profileName } from "./fan-text";
+import { calibrate, canUndo, identifyFan, setFanLabel, setFans, setProfile, undoFan, useHardwarePage, useLive } from "./hardware-store";
+import { BOARD, copyTargets, CPU_FLOOR, FAN_PROFILES, type FanModeKind, fanName, type FanRow, floorOf, profileOf, rpmScale, snapDuty, sourceOf, withMode, withSource } from "./hardware-view";
+import { Range, type Touch } from "./Range";
+
+/** `hardware::repo::MAX_NAME_CHARS` */
+const MAX_NAME = 40;
+/** As high as the curve with everything around it: another mode moves nothing. */
+const BODY = "h-[352px]";
+/** Keys are pressed one after the other; the fan gets the last one. */
+const KEY_PAUSE_MS = 400;
+
+/** Everything about one fan: what it does, and how it behaves in the chosen profile. `onClose`: it is in a drawer. */
+export function FanInspector({ fan, rows, state, onClose }: { fan: FanRow; rows: readonly FanRow[]; state: HardwareState; onClose?: () => void }) {
+  const [tuning, setTuning] = useState(false);
+  return (
+    <div>
+      <Header fan={fan} rows={rows} state={state} onClose={onClose} />
+      <Readout fan={fan} />
+      {/* Mounted anew for another fan or profile, not for another mode. */}
+      <Settings key={`${state.activeProfile}/${fan.id}`} fan={fan} state={state} tuning={tuning} setTuning={setTuning} />
+    </div>
+  );
+}
+
+// ── Head ──────────────────────────────────────────────────────────────────
+
+function Header({ fan, rows, state, onClose }: { fan: FanRow; rows: readonly FanRow[]; state: HardwareState; onClose: (() => void) | undefined }) {
+  const t = useT().hardware;
+  const profile = state.activeProfile;
+  const history = useHardwarePage((s) => s.history[profile]);
+  const ask = useHardwarePage((s) => s.ask);
+  const quiet = useLive((telemetry) => {
+    const engine = telemetry?.service?.engine;
+    return engine !== undefined && engine.calibration === null && engine.boostSecsLeft === 0;
+  });
+  const curve = fan.controllable && profile !== BOARD && fan.settings.mode.kind === "curve";
+  return (
+    <header className="flex items-start gap-1 px-5 pt-4">
+      <Title key={fan.id} fan={fan} />
+      <Button size="icon" variant="ghost" className="-mt-1" aria-label={t.undo} title={t.undo} disabled={!canUndo(state, history, fan.id)} onClick={() => undoFan(profile, fan.id)}>
+        <Undo2 aria-hidden />
+      </Button>
+      <Menu
+        trigger={
+          <Button size="icon" variant="ghost" className={cn("-mt-1", onClose === undefined && "-mr-1.5")} aria-label={t.menu} title={t.menu}>
+            <Ellipsis aria-hidden />
+          </Button>
+        }
+      >
+        {fan.controllable ? (
+          <>
+            <MenuItem icon={Copy} disabled={!curve || copyTargets(rows, fan.id).every((target) => target.locked)} onSelect={() => ask({ what: "copy", fan: fan.id })}>
+              {t.fan.copy}
+            </MenuItem>
+            <MenuItem icon={Undo2} disabled={!fan.custom} onSelect={() => setFans(profile, { [fan.id]: null })}>
+              {t.fan.useShared}
+            </MenuItem>
+            <MenuItem icon={Wrench} disabled={!quiet} onSelect={() => ask({ what: "calibrate", fans: [fan.id] })}>
+              {t.fan.calibrate}
+            </MenuItem>
+            <MenuSeparator />
+          </>
+        ) : null}
+        <MenuItem icon={fan.hidden ? Eye : EyeOff} onSelect={() => void setFanLabel(fan.id, fan.name, !fan.hidden)}>
+          {fan.hidden ? t.fan.show : t.fan.hide}
+        </MenuItem>
+      </Menu>
+      {onClose === undefined ? null : (
+        <Button size="icon" variant="ghost" className="-mt-1 -mr-1.5" aria-label={t.fan.close} title={t.fan.close} onClick={onClose}>
+          <X aria-hidden />
+        </Button>
+      )}
+    </header>
+  );
+}
+
+/** The fan's name, which becomes a field when pressed, and what is known about the fan. */
+function Title({ fan }: { fan: FanRow }) {
+  const t = useT().hardware.fan;
+  const [draft, setDraft] = useState<string | null>(null);
+  const name = fanName(fan);
+  const calibrated = useLive((telemetry) => {
+    const found = telemetry?.service?.calibrations[fan.id];
+    return found?.connected ? t.calibrated(formatWholePercent(found.minSpinDuty), formatCount(found.maxRpm)) : null;
+  });
+  const about = [fan.name === null ? null : fan.label, fan.cpu ? t.notes.cpu(formatWholePercent(CPU_FLOOR)) : null, calibrated].filter((part) => part !== null).join(" · ");
+
+  const save = () => {
+    if (draft === null) return;
+    setDraft(null);
+    const next = draft.trim() === "" || draft.trim() === fan.label ? null : draft.trim();
+    if (next !== fan.name) void setFanLabel(fan.id, next, fan.hidden);
+  };
+
+  return (
+    <div className="h-12 min-w-0 flex-1">
+      {draft === null ? (
+        <h2 className="flex h-7 items-center">
+          <button
+            type="button"
+            aria-label={t.rename(name)}
+            title={t.rename(name)}
+            onClick={() => setDraft(fan.name ?? "")}
+            className="group flex max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-[15px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="truncate">{name}</span>
+            <Pencil className="size-3.5 shrink-0 text-faint group-hover:text-foreground" aria-hidden />
+          </button>
+        </h2>
+      ) : (
+        <Input
+          autoFocus
+          className="-ml-3 h-7"
+          aria-label={t.nameLabel}
+          placeholder={fan.label}
+          maxLength={MAX_NAME}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") {
+              // Not the drawer's.
+              e.stopPropagation();
+              setDraft(null);
+            }
+          }}
+        />
+      )}
+      <p className="h-5 truncate text-[12px] leading-5 text-faint" title={about}>
+        {about}
+      </p>
+    </div>
+  );
+}
+
+function Readout({ fan }: { fan: FanRow }) {
+  const t = useT().hardware.fan;
+  const { rpm, duty, identifying, busy } = useLive((telemetry) => {
+    const reading = telemetry?.readings.fans.find((f) => f.id === fan.id);
+    const engine = telemetry?.service?.engine;
+    return {
+      rpm: reading?.rpm == null ? null : Math.round(reading.rpm / 10) * 10,
+      duty: reading?.dutyPercent == null ? null : Math.round(reading.dutyPercent),
+      identifying: engine?.fans[fan.id]?.control === "identify",
+      busy: engine === undefined || engine.calibration !== null || engine.boostSecsLeft > 0 || engine.critical,
+    };
+  });
+  return (
+    <div className="flex h-[60px] items-center justify-between gap-4 px-5">
+      <div className="min-w-0 transition-opacity duration-150 group-data-stale/hardware:opacity-45">
+        <p className="numeric flex items-baseline gap-3 leading-none">
+          <span className="text-[22px] font-semibold tracking-[-0.02em] text-foreground">
+            {rpm === null ? "—" : formatCount(rpm)}
+            <span className="ml-1.5 text-[12px] font-normal tracking-normal text-faint">RPM</span>
+          </span>
+          <span className="text-[14px] text-muted-foreground">{duty === null ? "—" : formatWholePercent(duty)}</span>
+        </p>
+        <Why fan={fan} className="mt-1" />
+      </div>
+      {fan.controllable ? (
+        <Button size="sm" disabled={busy || identifying} title={t.identifyHint} onClick={() => void identifyFan(fan.id)}>
+          {identifying ? <VantaLoader size={16} tone="mono" /> : <Volume2 aria-hidden />}
+          {t.identify}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+// ── Settings ──────────────────────────────────────────────────────────────
+
+/**
+ * What is under the user's hand: shown at once, saved when they let go or
+ * 400 ms after the last key, and when they leave the fan before that.
+ */
+function useDraft(saved: FanSettings, save: (settings: FanSettings) => void) {
+  const [draft, setDraft] = useState<FanSettings | null>(null);
+  const waiting = useRef<FanSettings | null>(null);
+  const timer = useRef(0);
+  const store = useRef(save);
+  useEffect(() => {
+    store.current = save;
+  });
+  const flush = () => {
+    window.clearTimeout(timer.current);
+    const next = waiting.current;
+    waiting.current = null;
+    if (next !== null) store.current(next);
+  };
+  const release = () => {
+    flush();
+    setDraft(null);
+  };
+  const change = (next: FanSettings, touch: Touch) => {
+    window.clearTimeout(timer.current);
+    waiting.current = next;
+    if (touch === "now") return release();
+    setDraft(next);
+    if (touch === "key") timer.current = window.setTimeout(release, KEY_PAUSE_MS);
+  };
+  useEffect(() => flush, []);
+  return { settings: draft ?? saved, change, release };
+}
+
+function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: HardwareState; tuning: boolean; setTuning: (on: boolean) => void }) {
+  const m = useT();
+  const t = m.hardware.fan;
+  const profile = state.activeProfile;
+  const { settings, change, release } = useDraft(fan.settings, (next) => setFans(profile, { [fan.id]: next }));
+  const floor = useLive((telemetry) => floorOf(fan, settings, telemetry?.service ?? null));
+  const calibrating = useLive((telemetry) => {
+    const run = telemetry?.service?.engine.calibration;
+    return run != null && (run.fan === fan.id || run.waiting?.includes(fan.id) === true);
+  });
+  const { mode } = settings;
+  // The motherboard has it, whatever its settings say.
+  const boards = profile === BOARD || !fan.controllable;
+  const kind = boards ? "bios" : mode.kind;
+  const patch = (next: Partial<FanSettings>, touch: Touch) => change({ ...settings, ...next }, touch);
+
+  const changeMode = (next: FanModeKind) => {
+    release();
+    const reading = useHardware.getState().telemetry?.readings.fans.find((f) => f.id === fan.id);
+    change(withMode({ ...fan, settings }, next, reading?.dutyPercent ?? null, floor), "now");
+  };
+
+  return (
+    <div className="border-t border-hairline px-5 pt-3.5 pb-3">
+      <div className="flex h-9 items-center gap-2">
+        {!fan.controllable ? (
+          <p className="text-[13px] leading-snug text-muted-foreground">{t.notes.readOnly}</p>
+        ) : boards ? (
+          <>
+            <span className="mr-1 text-[13px] text-muted-foreground">{t.handOver}</span>
+            {FAN_PROFILES.filter((id) => id !== BOARD && id !== "max").map((id) => (
+              <Button key={id} size="sm" onClick={() => setProfile(id)}>
+                {profileName(m, profileOf(state, id), id)}
+              </Button>
+            ))}
+          </>
+        ) : (
+          <Segmented label={t.mode(fanName(fan))} options={t.modes} value={mode.kind} onChange={changeMode} />
+        )}
+      </div>
+      <Note fan={fan} state={state} />
+
+      <div className={cn("mt-2", BODY)}>
+        <motion.div key={calibrating ? "calibrating" : kind} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }} className="flex h-full flex-col">
+          {calibrating ? (
+            <CalibrationView />
+          ) : mode.kind === "curve" && !boards ? (
+            <>
+              <div className="flex h-9 items-center justify-between gap-3">
+                <span className="text-[12px] text-muted-foreground">{t.source}</span>
+                <Segmented label={t.source} options={t.sources} value={sourceOf(settings)} onChange={(source) => change(withSource(settings, source), "now")} />
+              </div>
+              <div className="mt-2">
+                <CurveEditor
+                  fan={fan}
+                  settings={settings}
+                  points={mode.points}
+                  floor={floor}
+                  shared={fan.custom && fan.shared.mode.kind === "curve" ? fan.shared.mode.points : null}
+                  onChange={(points, touch) => patch({ mode: { kind: "curve", points } }, touch)}
+                  onRelease={release}
+                />
+              </div>
+            </>
+          ) : mode.kind === "fixed" && !boards ? (
+            <>
+              <FixedSpeed duty={mode.duty} floor={floor} mayStop={!fan.cpu} onChange={(duty, touch) => patch({ mode: { kind: "fixed", duty } }, touch)} onRelease={release} />
+              <LastMinute fan={fan} />
+            </>
+          ) : (
+            <>
+              <p className="h-[132px] max-w-[52ch] pt-2 text-[13px] leading-relaxed text-muted-foreground">{!fan.controllable ? null : profile === BOARD ? t.notes.board : t.board}</p>
+              <LastMinute fan={fan} />
+            </>
+          )}
+        </motion.div>
+      </div>
+
+      <div className={cn("mt-3", kind === "bios" && "invisible")}>
+        <Button size="sm" variant="ghost" className="-ml-2.5" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>
+          <ChevronDown className={cn("transition-transform duration-150", tuning && "rotate-180")} aria-hidden />
+          {t.fineTuning}
+        </Button>
+        {tuning && kind !== "bios" ? (
+          <div className="grid gap-x-8 gap-y-5 pt-2 pb-2 @[480px]:grid-cols-2">
+            <Range label={t.minDuty} hint={t.minDutyHint} value={settings.minDuty} min={0} max={100} format={formatWholePercent} onChange={(minDuty, touch) => patch({ minDuty }, touch)} onRelease={release} />
+            {kind === "curve" ? (
+              <>
+                <Range label={t.hysteresis} hint={t.hysteresisHint} value={settings.hysteresisC} min={0} max={20} format={(v) => `${v} °C`} onChange={(hysteresisC, touch) => patch({ hysteresisC }, touch)} onRelease={release} />
+                <Range label={t.smoothing} hint={t.smoothingHint} value={settings.smoothingSecs} min={0} max={60} format={m.common.seconds} onChange={(smoothingSecs, touch) => patch({ smoothingSecs }, touch)} onRelease={release} />
+                {fan.cpu ? null : (
+                  <div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-[12px] text-muted-foreground" aria-hidden>
+                        {t.mayStop}
+                      </span>
+                      <Switch checked={settings.zeroRpm} aria-label={t.mayStop} onCheckedChange={(zeroRpm) => patch({ zeroRpm }, "now")} />
+                    </div>
+                    <p className="mt-1.5 text-[12px] leading-relaxed text-faint">{t.mayStopHint}</p>
+                  </div>
+                )}
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** One line under the mode: whose setting this is, or why it does not show right now. */
+function Note({ fan, state }: { fan: FanRow; state: HardwareState }) {
+  const m = useT();
+  const t = m.hardware.fan.notes;
+  const { boosting, calibrating } = useLive((telemetry) => ({
+    boosting: telemetry?.service?.engine.boostSecsLeft ?? 0,
+    calibrating: telemetry?.service?.engine.calibration?.fan === fan.id,
+  }));
+  let text = fan.custom ? t.own : t.shared;
+  if (!fan.controllable || state.activeProfile === BOARD) text = "";
+  else if (boosting > 0) text = t.boost(boosting);
+  else if (calibrating) text = t.calibrating;
+  else if (state.heldProfile !== null) text = t.held(profileName(m, profileOf(state, state.heldProfile), state.heldProfile));
+  return (
+    <p className="numeric mt-2 h-5 truncate font-sans text-[12px] leading-5 text-muted-foreground" title={text}>
+      {text}
+    </p>
+  );
+}
+
+/** One speed for every temperature. Between standstill and the slowest the fan can turn there is nothing to pick. */
+function FixedSpeed({ duty, floor, mayStop, onChange, onRelease }: { duty: number; floor: number; mayStop: boolean; onChange: (duty: number, touch: Touch) => void; onRelease: () => void }) {
+  const t = useT().hardware.fan;
+  const words = (value: number) => (value === 0 ? t.stops : formatWholePercent(value));
+  const shown = snapDuty(duty, floor, mayStop);
+  const hint = mayStop ? t.floorStops(formatWholePercent(floor)) : t.floorTurns(formatWholePercent(floor));
+  // One press at the edge of the gap crosses it.
+  const pressed = (value: number) => (value >= floor ? value : mayStop && value < shown ? 0 : floor);
+  return (
+    <div className="h-[132px] pt-2">
+      <Range
+        label={t.duty}
+        {...(floor > 0 ? { hint } : {})}
+        value={shown}
+        min={0}
+        max={100}
+        format={words}
+        onChange={(value, touch) => onChange(touch === "key" ? pressed(value) : snapDuty(value, floor, mayStop), touch)}
+        onRelease={onRelease}
+        large
+      />
+    </div>
+  );
+}
+
+/** The fan's own last minute, on a scale that fits its top speed. */
+function LastMinute({ fan }: { fan: FanRow }) {
+  const t = useT().hardware;
+  const history = useHardware((s) => s.history);
+  const top = useLive((telemetry) => telemetry?.service?.calibrations[fan.id]?.maxRpm ?? 0);
+  const values = history.map((sample) => sample.fans[fan.id] ?? null);
+  const max = rpmScale(Math.max(top, ...values.map((value) => value ?? 0)));
+  const rpm = (value: number) => `${formatCount(Math.round(value))} RPM`;
+  const now = values[values.length - 1] ?? null;
+  return (
+    <div className="mt-auto">
+      <p className="mb-2 flex items-baseline justify-between text-[12px] text-muted-foreground">
+        {t.fan.lastMinute}
+        <span className="numeric text-[11px] text-faint">0–{rpm(max)}</span>
+      </p>
+      <MiniSparkline height={176} values={values} range={[0, max]} format={rpm} label={t.cards.history(fanName(fan), now === null ? "—" : rpm(now))} />
+    </div>
+  );
+}
+
+/** In the place of the settings while this fan is measured or waits for it. */
+function CalibrationView() {
+  const t = useT().hardware.calibration;
+  const telling = useHardwarePage((s) => s.telling === "calibrate");
+  const { fraction, number, total, phase } = useLive((telemetry) => {
+    const run = telemetry?.service?.engine.calibration;
+    return { fraction: run?.fraction ?? 0, number: run?.number ?? 1, total: run?.total ?? 1, phase: run?.phase ?? "spinUp" };
+  });
+  return (
+    <div className="flex h-full flex-col justify-center gap-4 pb-10">
+      <div role="status">
+        <p className="text-[14px] font-medium text-foreground">{t.running(number, total)}</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">{t.phases[phase]}</p>
+      </div>
+      <ProgressBar label={t.progress} value={fraction} />
+      <p className="text-[12px] leading-relaxed text-faint">{t.safe}</p>
+      <Button size="sm" className="self-start" disabled={telling} onClick={() => void calibrate([])}>
+        <Square aria-hidden />
+        {t.cancel}
+      </Button>
+    </div>
+  );
+}

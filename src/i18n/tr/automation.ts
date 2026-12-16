@@ -129,7 +129,7 @@ export const automation = {
     dpiNote:
       "Oyun kapanınca önceki duruma döner. Durdurursan oyun süresince Discord bağlantısı da kesilebilir. DPI motoru kurulu değilse ya da çalışmıyorsa kural hiçbir şey yapmaz.",
     fan: "Fan profili",
-    fanNote: "Oyun kapanınca önceki profile döner. Donanım servisi kurulu değilse, çalışmıyorsa ya da fanları BIOS'a bıraktıysan kural hiçbir şey yapmaz.",
+    fanNote: "Oyun kapanınca önceki profile döner. Donanım servisi kurulu değilse ya da çalışmıyorsa kural hiçbir şey yapmaz.",
     programs: "Kapatılacak programlar",
     protectedWarning: (hint: string) =>
       `Yalnızca adını yazdığın programlar, oyun açılırken kapatılır; kaydedilmemiş işler kaybolabilir ve program geri açılmaz. Sistem ve anti-hile süreçleri hiçbir zaman kapatılmaz (${hint}).`,

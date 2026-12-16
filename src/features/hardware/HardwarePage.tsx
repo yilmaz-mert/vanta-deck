@@ -1,15 +1,20 @@
 import { CircleAlert } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { loadHardware, useHardware, useLiveHardware } from "@/app/hardware";
+import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
+import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
-import { ControlPanel, Failure, Strips } from "./ControlPanel";
-import { FanSection } from "./FanSection";
+import { FanArea } from "./FanArea";
+import { useShownHardware } from "./hardware-store";
+import { fanRows } from "./hardware-view";
 import { LiveCards } from "./LiveCards";
+import { Notices } from "./Notices";
 import { RemovePanel, SetupCard } from "./ServicePanels";
+import { TopBar } from "./TopBar";
 
 /**
  * Donanım & Fanlar: live temperatures and speeds, which need nothing, and fan
@@ -19,19 +24,34 @@ export function HardwarePage() {
   const m = useT();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title={m.shell.pages.hardware} description={m.hardware.description} />
+      <PageHeader title={m.shell.pages.hardware} description={m.hardware.description} actions={<DetailSwitch />} />
       <Content />
     </div>
   );
 }
 
+function DetailSwitch() {
+  const t = useT().hardware;
+  const on = useUiStore((s) => s.prefs.hardwareDetails);
+  const set = useUiStore((s) => s.setHardwareDetails);
+  return (
+    <div className="flex items-center gap-2.5 text-[13px] text-muted-foreground" title={t.detailsHint}>
+      <span aria-hidden>{t.details}</span>
+      <Switch checked={on} aria-label={t.detailsHint} onCheckedChange={set} />
+    </div>
+  );
+}
+
+/** Reads what somebody changes, not what is measured: only the numbers themselves are drawn every second. */
 function Content() {
   const m = useT();
   const t = m.hardware;
   useLiveHardware();
-  const state = useHardware((s) => s.state);
+  const state = useShownHardware();
   const loadError = useHardware((s) => s.loadError);
-  const telemetry = useHardware((s) => s.telemetry);
+  const sockets = useHardware((s) => s.sockets);
+  const stale = useHardware((s) => s.stale);
+  const rows = useMemo(() => (state === null ? [] : fanRows(state, sockets)), [state, sockets]);
 
   useEffect(() => {
     void loadHardware();
@@ -57,23 +77,14 @@ function Content() {
   }
 
   const installed = state.status.state !== "notInstalled";
-  const live = telemetry?.service ?? null;
   return (
-    <div className="mt-6 flex flex-col gap-4">
-      {installed ? <ControlPanel state={state} live={live} /> : null}
-      <Failure />
-      <Strips state={state} live={live} />
-      {telemetry === null ? (
-        <p className="flex items-center gap-3 py-6 text-[13px] text-muted-foreground" role="status">
-          <VantaLoader size={20} />
-          {t.loading}
-        </p>
-      ) : (
-        <LiveCards telemetry={telemetry} />
-      )}
+    <div data-stale={stale ? "" : undefined} className="group/hardware mt-6 flex flex-col gap-4">
+      {installed ? <TopBar state={state} rows={rows} /> : null}
+      <Notices state={state} />
+      <LiveCards />
       {installed ? (
         <>
-          <FanSection state={state} telemetry={telemetry} />
+          <FanArea state={state} rows={rows} />
           <RemovePanel />
         </>
       ) : (

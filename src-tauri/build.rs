@@ -182,10 +182,9 @@ const COMMANDS: &[&str] = &[
     "hardware_start",
     "hardware_stop",
     "hardware_set_profile",
-    "hardware_set_fan_settings",
+    "hardware_set_fans",
     "hardware_set_fan_label",
     "hardware_boost",
-    "hardware_pause",
     "hardware_identify_fan",
     "hardware_calibrate",
 ];

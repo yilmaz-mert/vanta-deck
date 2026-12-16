@@ -49,6 +49,9 @@ pub struct Progress {
     pub phase: Phase,
     /// 0-1 over the whole run.
     pub fraction: f32,
+    /// Whose turn comes later, in this order.
+    #[serde(default)]
+    pub waiting: Vec<FanId>,
 }
 
 #[derive(Debug)]
@@ -170,6 +173,7 @@ impl Run {
             total: self.total,
             phase: fan.phase,
             fraction: ((done as f32 + fan.fraction()) / self.total as f32).min(1.0),
+            waiting: self.waiting.iter().cloned().collect(),
         })
     }
 }
@@ -220,6 +224,7 @@ mod tests {
     #[test]
     fn an_empty_socket_is_known_after_the_first_step() {
         let mut run = Run::new(vec!["a/0".into(), "a/1".into()]);
+        assert_eq!(run.progress().map(|p| p.waiting), Some(vec!["a/1".to_owned()]));
         for _ in 0..6 {
             run.step(None, 1.0);
         }

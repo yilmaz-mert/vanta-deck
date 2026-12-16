@@ -47,7 +47,6 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::OwnedMutexGuard;
 use tokio::sync::broadcast::error::RecvError;
 
-use vanta_hw_service::config::FanSettings;
 use vanta_hw_service::model::FanId;
 use vanta_hw_service::pins::Download;
 use vanta_hw_service::protocol::Snapshot;
@@ -60,7 +59,7 @@ use crate::core::win_service::program_data;
 use driverless::LocalSensors;
 use lock::Downloads;
 use machine::{Machine, ThisPc};
-use model::{HardwareError, HardwareState, Telemetry, UninstallReport};
+use model::{FanChanges, HardwareError, HardwareState, Telemetry, UninstallReport};
 use service::{Engine, SERVICE_WAIT};
 use telemetry::{Feed, Measured, Source, TICK};
 
@@ -221,8 +220,8 @@ impl Hardware {
         self.state().await
     }
 
-    pub async fn set_fan(&self, profile: String, fan: FanId, settings: Option<FanSettings>) -> AppResult<HardwareState> {
-        self.tell(move |engine| engine.set_fan(&profile, &fan, settings.as_ref())).await?;
+    pub async fn set_fans(&self, profile: String, changes: FanChanges) -> AppResult<HardwareState> {
+        self.tell(move |engine| engine.set_fans(&profile, &changes)).await?;
         self.state().await
     }
 
@@ -233,10 +232,6 @@ impl Hardware {
 
     pub async fn boost(&self, seconds: u32) -> AppResult<()> {
         self.tell(move |engine| engine.boost(seconds)).await
-    }
-
-    pub async fn pause(&self, paused: bool) -> AppResult<()> {
-        self.tell(move |engine| engine.pause(paused)).await
     }
 
     pub async fn identify(&self, fan: FanId) -> AppResult<()> {

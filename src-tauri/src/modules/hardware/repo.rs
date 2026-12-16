@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use vanta_hw_service::config::{Config, FanMode, FanSettings, Profile};
+use vanta_hw_service::config::{Config, CurvePoint, FanMode, FanSettings, Profile};
 use vanta_hw_service::engine::CPU_FLOOR;
 use vanta_hw_service::error::HwError;
 use vanta_hw_service::model::FanId;
 use vanta_hw_service::profiles::{BIOS, builtin};
 
-use super::model::{FanLabel, FanProfile, HardwareError};
+use super::model::{FanChanges, FanLabel, FanProfile, HardwareError};
 use crate::core::error::AppResult;
 
 pub const MAX_NAME_CHARS: usize = 40;
@@ -35,45 +35,69 @@ pub fn profiles(c: &Connection) -> AppResult<Vec<FanProfile>> {
         .query_map([], |r| {
             let id: String = r.get(0)?;
             let others = builtin(&id).map(|profile| profile.others).unwrap_or_default();
-            Ok(FanProfile { id, name: r.get(1)?, fans: BTreeMap::new(), others })
+            Ok(FanProfile { id, name: r.get(1)?, fans: BTreeMap::new(), others, curves: BTreeMap::new() })
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut query = c.prepare("SELECT profile_id, fan_id, settings_json FROM hardware_fan_configs")?;
-    let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
-    for row in rows {
-        let (profile, fan, json) = row?;
-        let settings = serde_json::from_str::<FanSettings>(&json).ok().filter(|settings| settings.validate().is_ok());
-        match (profiles.iter_mut().find(|p| p.id == profile), settings) {
-            (Some(profile), Some(settings)) => drop(profile.fans.insert(fan, settings)),
-            _ => tracing::warn!("an unreadable fan setting is ignored"),
+    let mut query = c.prepare("SELECT profile_id, fan_id, settings_json, curve_json FROM hardware_fan_configs")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let (profile, fan): (String, String) = (row.get(0)?, row.get(1)?);
+        let settings = serde_json::from_str::<FanSettings>(&row.get::<_, String>(2)?).ok().filter(|settings| settings.validate().is_ok());
+        let (Some(profile), Some(settings)) = (profiles.iter_mut().find(|p| p.id == profile), settings) else {
+            tracing::warn!("an unreadable fan setting is ignored");
+            continue;
+        };
+        let last = row.get::<_, Option<String>>(3)?.and_then(|json| serde_json::from_str::<Vec<CurvePoint>>(&json).ok());
+        if let Some(points) = last.filter(|points| points_of(&settings).is_none() && is_curve(points)) {
+            profile.curves.insert(fan.clone(), points);
         }
+        profile.fans.insert(fan, settings);
     }
     Ok(profiles)
 }
 
-/// `None`: the fan follows the profile again. Refused when the service would
-/// not take it; nothing is saved then.
-pub fn set_fan(c: &Connection, profile: &str, fan: &str, settings: Option<&FanSettings>) -> AppResult<()> {
+fn points_of(settings: &FanSettings) -> Option<&Vec<CurvePoint>> {
+    match &settings.mode {
+        FanMode::Curve { points } => Some(points),
+        FanMode::Bios | FanMode::Fixed { .. } => None,
+    }
+}
+
+fn is_curve(points: &[CurvePoint]) -> bool {
+    FanSettings { mode: FanMode::Curve { points: points.to_vec() }, ..FanSettings::default() }.validate().is_ok()
+}
+
+fn json(value: &impl serde::Serialize) -> AppResult<String> {
+    Ok(serde_json::to_string(value).map_err(|err| HardwareError::from(HwError::InvalidConfig(err.to_string())))?)
+}
+
+/// Everything or nothing: refused as a whole when the service would not take
+/// one of them.
+pub fn set_fans(c: &mut Connection, profile: &str, changes: &FanChanges) -> AppResult<()> {
     if profile == BIOS {
         return Err(HardwareError::ProfileFixed.into());
     }
-    let mut all = profiles(c)?;
+    let tx = c.transaction()?;
+    let mut all = profiles(&tx)?;
     let Some(chosen) = all.iter_mut().find(|p| p.id == profile) else {
         return Err(HardwareError::from(HwError::UnknownProfile(profile.to_owned())).into());
     };
-    let Some(settings) = settings else {
-        c.execute("DELETE FROM hardware_fan_configs WHERE profile_id = ?1 AND fan_id = ?2", params![profile, fan])?;
-        return Ok(());
-    };
-    chosen.fans.insert(fan.to_owned(), settings.clone());
+    for (fan, settings) in changes {
+        let before = chosen.fans.remove(fan);
+        let Some(settings) = settings else {
+            tx.execute("DELETE FROM hardware_fan_configs WHERE profile_id = ?1 AND fan_id = ?2", params![profile, fan])?;
+            continue;
+        };
+        let curve = points_of(settings).or(before.as_ref().and_then(points_of)).or(chosen.curves.get(fan)).map(json).transpose()?;
+        tx.execute(
+            "INSERT INTO hardware_fan_configs (profile_id, fan_id, settings_json, curve_json) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (profile_id, fan_id) DO UPDATE SET settings_json = excluded.settings_json, curve_json = excluded.curve_json",
+            params![profile, fan, json(settings)?, curve],
+        )?;
+        chosen.fans.insert(fan.clone(), settings.clone());
+    }
     config_of(BIOS, &all, &BTreeSet::new()).validate().map_err(HardwareError::from)?;
-    let json = serde_json::to_string(settings).map_err(|err| HardwareError::from(HwError::InvalidConfig(err.to_string())))?;
-    c.execute(
-        "INSERT INTO hardware_fan_configs (profile_id, fan_id, settings_json) VALUES (?1, ?2, ?3)
-         ON CONFLICT (profile_id, fan_id) DO UPDATE SET settings_json = excluded.settings_json",
-        params![profile, fan, json],
-    )?;
-    Ok(())
+    Ok(tx.commit()?)
 }
 
 pub fn labels(c: &Connection) -> AppResult<Vec<FanLabel>> {
@@ -130,7 +154,6 @@ fn keep_turning(settings: &mut FanSettings) {
 
 #[cfg(test)]
 mod tests {
-    use vanta_hw_service::config::{CurvePoint, FanMode};
     use vanta_hw_service::profiles::{BUILTIN, GAMING, SILENT};
 
     use super::*;
@@ -138,6 +161,15 @@ mod tests {
 
     fn fixed(duty: u8) -> FanSettings {
         FanSettings { mode: FanMode::Fixed { duty }, ..FanSettings::default() }
+    }
+
+    fn curve(points: &[(u8, u8)]) -> FanSettings {
+        let points = points.iter().map(|&(temp, duty)| CurvePoint { temp, duty }).collect();
+        FanSettings { mode: FanMode::Curve { points }, ..FanSettings::default() }
+    }
+
+    fn set_fan(c: &mut Connection, profile: &str, fan: &str, settings: Option<&FanSettings>) -> AppResult<()> {
+        set_fans(c, profile, &FanChanges::from([(fan.to_owned(), settings.cloned())]))
     }
 
     fn code<T>(result: AppResult<T>) -> Option<String> {
@@ -178,10 +210,7 @@ mod tests {
     #[test]
     fn what_the_service_would_refuse_is_not_saved() -> AppResult<()> {
         Db::open_in_memory()?.run_blocking(|c| {
-            let falling = FanSettings {
-                mode: FanMode::Curve { points: vec![CurvePoint { temp: 30, duty: 80 }, CurvePoint { temp: 60, duty: 20 }] },
-                ..FanSettings::default()
-            };
+            let falling = curve(&[(30, 80), (60, 20)]);
             assert_eq!(code(set_fan(c, SILENT, "a/1", Some(&falling))).as_deref(), Some("hardware.configInvalid"));
             assert_eq!(code(set_fan(c, SILENT, "C:\\x", Some(&fixed(40)))).as_deref(), Some("hardware.configInvalid"));
             assert_eq!(code(set_fan(c, BIOS, "a/1", Some(&fixed(40)))).as_deref(), Some("hardware.profileFixed"));
@@ -195,11 +224,47 @@ mod tests {
     }
 
     #[test]
+    fn several_fans_are_saved_together_or_not_at_all() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            let changes = |second: Option<FanSettings>| FanChanges::from([("a/1".into(), Some(fixed(40))), ("a/2".into(), second)]);
+            assert_eq!(code(set_fans(c, SILENT, &changes(Some(curve(&[(30, 80), (60, 20)]))))).as_deref(), Some("hardware.configInvalid"));
+            assert_eq!(config(c)?, Config::default(), "the good one is not saved alone");
+            set_fans(c, SILENT, &changes(Some(fixed(60))))?;
+            set_fans(c, SILENT, &changes(None))?;
+            let silent = profiles(c)?.into_iter().find(|p| p.id == SILENT);
+            assert_eq!(silent.map(|p| p.fans), Some(BTreeMap::from([("a/1".into(), fixed(40))])));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_fans_last_curve_outlives_a_fixed_speed() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            let last = |c: &Connection| -> AppResult<Option<Vec<CurvePoint>>> { Ok(profiles(c)?.into_iter().find(|p| p.id == SILENT).and_then(|mut p| p.curves.remove("a/1"))) };
+            let mine = curve(&[(30, 25), (70, 90)]);
+            set_fan(c, SILENT, "a/1", Some(&mine))?;
+            assert_eq!(last(c)?, None, "it is still on it");
+            // As one saved before the column existed.
+            c.execute("UPDATE hardware_fan_configs SET curve_json = NULL", [])?;
+            for duty in [40, 0] {
+                set_fan(c, SILENT, "a/1", Some(&fixed(duty)))?;
+                assert_eq!(last(c)?.as_ref(), points_of(&mine), "{duty}");
+            }
+            c.execute("UPDATE hardware_fan_configs SET curve_json = '[{\"temp\":60,\"duty\":90},{\"temp\":30,\"duty\":20}]'", [])?;
+            assert_eq!(last(c)?, None, "one the service would refuse is not offered");
+            set_fan(c, SILENT, "a/1", Some(&mine))?;
+            set_fan(c, SILENT, "a/1", None)?;
+            set_fan(c, SILENT, "a/1", Some(&fixed(40)))?;
+            assert_eq!(last(c)?, None, "going back to the profile's own forgets it");
+            Ok(())
+        })
+    }
+
+    #[test]
     fn a_protected_fan_is_never_told_to_stop_and_the_users_choice_is_kept() -> AppResult<()> {
         Db::open_in_memory()?.run_blocking(|c| {
             c.execute("INSERT INTO hardware_fans (fan_id, protected) VALUES ('a/1', 1)", [])?;
-            let points = vec![CurvePoint { temp: 40, duty: 0 }, CurvePoint { temp: 80, duty: 100 }];
-            let curve = FanSettings { mode: FanMode::Curve { points }, min_duty: 5, zero_rpm: true, ..FanSettings::default() };
+            let curve = FanSettings { min_duty: 5, zero_rpm: true, ..curve(&[(40, 0), (80, 100)]) };
             for (chosen, mode) in [(fixed(0), FanMode::Fixed { duty: 20 }), (curve.clone(), curve.mode.clone())] {
                 for fan in ["a/1", "a/2"] {
                     set_fan(c, SILENT, fan, Some(&chosen))?;

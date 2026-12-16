@@ -16,6 +16,8 @@ export interface HardwareSample {
   gpuLoad: number | null;
   /** Percent. */
   memory: number | null;
+  /** RPM by fan. */
+  fans: Partial<Record<string, number | null>>;
 }
 
 /** The share of memory in use, in percent. */
@@ -32,7 +34,51 @@ export function sampleOf({ readings }: HardwareTelemetry, at: number): HardwareS
     gpuTemp: gpu?.tempC ?? null,
     gpuLoad: gpu?.loadPercent ?? null,
     memory: memoryPercent(readings.memory),
+    fans: Object.fromEntries(readings.fans.map((fan) => [fan.id, fan.rpm])),
   };
+}
+
+/**
+ * A fan socket apart from what its fan does this second. The page's rows are
+ * built from these, so they are drawn again only when a socket changes.
+ */
+export interface FanSocket {
+  id: string;
+  /** The chip's name for it. */
+  label: string;
+  controllable: boolean;
+  /** Cools the processor: never stopped. */
+  cpu: boolean;
+  /** Nothing seems to be plugged in. */
+  empty: boolean;
+}
+
+export function socketsOf({ readings, service }: HardwareTelemetry): FanSocket[] {
+  return readings.fans.map(({ id, label, controllable, cpu = false, rpm }) => {
+    const calibration = service?.calibrations[id];
+    const empty = (rpm ?? 0) === 0 && (calibration === undefined ? !controllable : !calibration.connected);
+    return { id, label, controllable, cpu, empty };
+  });
+}
+
+/** `before` itself while nothing changed. */
+export function keepSockets(before: FanSocket[], next: FanSocket[]): FanSocket[] {
+  return JSON.stringify(before) === JSON.stringify(next) ? before : next;
+}
+
+/** Whether the service that should be running answers: `waiting` = not yet (it has just started), `no` = it should have by now. */
+export type ServiceAnswer = "yes" | "waiting" | "no";
+
+/** One lost answer is not worth redrawing the page for. */
+const SLIP_MS = 3000;
+/** Starting looks for the chip first. */
+const START_MS = 12_000;
+
+/** `silentMs`: since it last answered, or should have begun to; `null` = it just did. */
+export function answerAfter(before: ServiceAnswer, silentMs: number | null): ServiceAnswer {
+  if (silentMs === null) return "yes";
+  if (silentMs > START_MS) return "no";
+  return before === "yes" && silentMs < SLIP_MS ? "yes" : "waiting";
 }
 
 /** The service answers a command between two seconds: that replaces the second, it does not add one. */

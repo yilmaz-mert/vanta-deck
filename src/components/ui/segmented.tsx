@@ -21,8 +21,11 @@ export function Segmented<T extends string>({
       {(Object.keys(options) as T[]).map((key) => (
         <label
           key={key}
+          data-text={options[key]}
           className={cn(
-            "rounded-md px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors duration-150",
+            "rounded-md px-3 py-1.5 text-center text-[13px] whitespace-nowrap transition-colors duration-150",
+            // As wide as when picked, which is bolder: nothing moves when the choice does.
+            "after:invisible after:block after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-text)]",
             disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
             "has-focus-visible:ring-2 has-focus-visible:ring-ring",
             value === key ? "bg-brand-strong font-medium text-primary-foreground" : "text-muted-foreground hover:text-foreground",

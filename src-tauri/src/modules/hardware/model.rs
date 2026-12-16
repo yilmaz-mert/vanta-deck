@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use vanta_hw_service::config::FanSettings;
+use vanta_hw_service::config::{CurvePoint, FanSettings};
 use vanta_hw_service::engine::EngineStatus;
 use vanta_hw_service::engine::calibration::Calibration;
 use vanta_hw_service::error::{HwError, ReportedError};
@@ -44,7 +44,14 @@ pub struct FanProfile {
     pub fans: BTreeMap<FanId, FanSettings>,
     /// Every other fan.
     pub others: FanSettings,
+    /// The last curve of a fan that has a fixed speed now, so that going back
+    /// to a curve brings it along. Never reaches the service.
+    pub curves: BTreeMap<FanId, Vec<CurvePoint>>,
 }
+
+/// What one save changes in a profile; `None`: that fan follows the profile's
+/// other fans again. All of it is saved, or none.
+pub type FanChanges = BTreeMap<FanId, Option<FanSettings>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,7 +148,7 @@ pub enum HardwareError {
     Service { code: String, message: String },
     #[error("Fan ayarları servisin klasörüne yazılamadı; Onar ile yeniden kurun")]
     ConfigNotWritten,
-    #[error("BIOS profili değiştirilemez; başka bir profil seçin")]
+    #[error("Anakart profili değiştirilemez; başka bir profil seçin")]
     ProfileFixed,
     #[error("Fan adı en fazla {0} karakter olabilir")]
     NameTooLong(u64),

@@ -234,10 +234,9 @@ pub fn run() {
             hw_cmd::hardware_start,
             hw_cmd::hardware_stop,
             hw_cmd::hardware_set_profile,
-            hw_cmd::hardware_set_fan_settings,
+            hw_cmd::hardware_set_fans,
             hw_cmd::hardware_set_fan_label,
             hw_cmd::hardware_boost,
-            hw_cmd::hardware_pause,
             hw_cmd::hardware_identify_fan,
             hw_cmd::hardware_calibrate,
         ])

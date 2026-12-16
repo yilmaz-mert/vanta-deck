@@ -128,7 +128,7 @@ export const automation: Messages["automation"] = {
     dpiNote:
       "Goes back when the game closes. If you stop it, your Discord connection may drop during the game. Does nothing when the DPI engine is not installed or not running.",
     fan: "Fan profile",
-    fanNote: "Goes back to the earlier profile when the game closes. Does nothing when the hardware service is not installed or not running, or while you leave the fans to the BIOS.",
+    fanNote: "Goes back to the earlier profile when the game closes. Does nothing when the hardware service is not installed or not running.",
     programs: "Programs to close",
     protectedWarning: (hint) =>
       `Only the programs you name are closed when the game starts; unsaved work may be lost and the program is not reopened. System and anti-cheat processes are never closed (${hint}).`,

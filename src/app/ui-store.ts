@@ -17,6 +17,8 @@ interface Prefs {
   cardDensity: CardDensity;
   /** The folder the last install put its game's folder in; proposed for the next one. */
   installRoot: string | null;
+  /** The hardware page's cards show every value they have. */
+  hardwareDetails: boolean;
 }
 
 interface UiState {
@@ -41,9 +43,10 @@ interface UiState {
   setSidebarStartsCollapsed: (value: boolean) => void;
   setCardDensity: (density: CardDensity) => void;
   setInstallRoot: (folder: string) => void;
+  setHardwareDetails: (on: boolean) => void;
 }
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, cardDensity: "comfortable", installRoot: null };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, cardDensity: "comfortable", installRoot: null, hardwareDetails: false };
 
 function readPrefs(persisted: unknown): Prefs {
   if (typeof persisted !== "object" || persisted === null || !("prefs" in persisted)) return DEFAULT_PREFS;
@@ -58,6 +61,7 @@ function readPrefs(persisted: unknown): Prefs {
         : DEFAULT_PREFS.sidebarStartsCollapsed,
     cardDensity,
     installRoot: "installRoot" in prefs && typeof prefs.installRoot === "string" && prefs.installRoot !== "" ? prefs.installRoot : null,
+    hardwareDetails: "hardwareDetails" in prefs && prefs.hardwareDetails === true,
   };
 }
 
@@ -81,6 +85,7 @@ export const useUiStore = create<UiState>()(
       setSidebarStartsCollapsed: (value) => set((s) => ({ prefs: { ...s.prefs, sidebarStartsCollapsed: value } })),
       setCardDensity: (cardDensity) => set((s) => ({ prefs: { ...s.prefs, cardDensity } })),
       setInstallRoot: (installRoot) => set((s) => ({ prefs: { ...s.prefs, installRoot } })),
+      setHardwareDetails: (hardwareDetails) => set((s) => ({ prefs: { ...s.prefs, hardwareDetails } })),
     }),
     {
       name: "vanta-deck:ui",

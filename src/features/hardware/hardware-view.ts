@@ -1,15 +1,16 @@
 /**
- * Pure rules of the hardware page: which strips and fans are shown, and how a
- * fan's settings and curve change under the user's hand. No Tauri or React
- * import, so `pnpm test` loads it (`scripts/hardware-view.test.mjs`). The
- * service checks every setting again and is the authority.
+ * Pure rules of the hardware page: what it is about right now, what each fan's
+ * line says, and how a fan's settings and curve change under the user's hand.
+ * No Tauri or React import, so `pnpm test` loads it
+ * (`scripts/hardware-view.test.mjs`). The service checks every setting again
+ * and is the authority.
  */
+import type { FanSocket, ServiceAnswer } from "@/lib/hardware-telemetry";
 import type {
   CurvePoint,
-  FanCalibration,
   FanMode,
+  FanProfile,
   FanProfileId,
-  FanReading,
   FanSettings,
   FanStatus,
   HardwareReadings,
@@ -20,6 +21,8 @@ import type {
 
 /** In the order they are shown; each a little louder than the one before. */
 export const FAN_PROFILES: readonly FanProfileId[] = ["bios", "silent", "balanced", "gaming", "max"];
+/** The profile in which the motherboard runs every fan. */
+export const BOARD: FanProfileId = "bios";
 
 export const BOOST_SECONDS = 60;
 /** The service's default (`Config::critical_temp_c`): from here on every controlled fan is at 100 %. */
@@ -28,22 +31,41 @@ export const CRITICAL_TEMP = 90;
 export const MIN_POINTS = 2;
 export const MAX_POINTS = 12;
 
-// ── Strips ────────────────────────────────────────────────────────────────
+// ── What the page is about ────────────────────────────────────────────────
 
-/** A notice above the cards, most pressing first. */
-export type HardwareStrip = "repair" | "held" | "paused" | "update";
+/** The big picture: everything below the cards depends on it. */
+export type Scene = "setup" | "stopped" | "starting" | "silent" | "fans";
 
-export function strips(state: HardwareState, live: LiveHardwareService | null): HardwareStrip[] {
+export function sceneOf(state: HardwareState, answer: ServiceAnswer): Scene {
+  if (state.status.state === "notInstalled") return "setup";
+  if (state.status.state !== "running") return "stopped";
+  return answer === "yes" ? "fans" : answer === "no" ? "silent" : "starting";
+}
+
+/** Who runs the fans right now, most pressing first: the one sentence at the top. */
+export type Situation = Exclude<Scene, "setup" | "fans"> | "critical" | "boost" | "calibrating" | "paused" | "held" | "board" | "profile";
+
+export function situationOf(state: HardwareState, live: LiveHardwareService | null, answer: ServiceAnswer): Situation {
+  const scene = sceneOf(state, answer);
+  if (scene === "setup") return "stopped";
+  if (scene !== "fans") return scene;
+  const engine = live?.engine;
+  if (engine?.critical === true) return "critical";
+  if ((engine?.boostSecsLeft ?? 0) > 0) return "boost";
+  if (engine != null && engine.calibration !== null) return "calibrating";
+  if (engine?.paused === true) return "paused";
+  if (state.heldProfile !== null) return "held";
+  return state.activeProfile === BOARD ? "board" : "profile";
+}
+
+/** A notice above the cards with something to press, most pressing first. */
+export type HardwareStrip = "repair" | "update";
+
+export function strips(state: HardwareState): HardwareStrip[] {
   if (state.status.state === "notInstalled") return [];
-  const broken = state.filesMissing || state.status.state === "needsElevation";
-  const shown: Array<[HardwareStrip, boolean]> = [
-    ["repair", broken],
-    ["paused", live?.engine.paused === true],
-    ["held", state.heldProfile !== null],
-    // A repair updates too.
-    ["update", state.updateAvailable && !broken],
-  ];
-  return shown.filter(([, on]) => on).map(([id]) => id);
+  if (state.filesMissing || state.status.state === "needsElevation") return ["repair"];
+  // A repair updates too.
+  return state.updateAvailable ? ["update"] : [];
 }
 
 /** Said at the fan itself instead. */
@@ -80,57 +102,115 @@ export function canRepair(code: string | undefined): boolean {
 
 // ── Fans ──────────────────────────────────────────────────────────────────
 
-export interface FanRow {
-  id: string;
-  /** The chip's name for the socket. */
-  label: string;
+/** Everything about a fan but what it does this second ({@link fanLine}). */
+export interface FanRow extends FanSocket {
   /** The user's. */
   name: string | null;
   hidden: boolean;
-  /** Nothing seems to be plugged in. */
-  empty: boolean;
-  reading: FanReading;
-  status: FanStatus | null;
-  calibration: FanCalibration | null;
   /** In the profile the user chose. */
   settings: FanSettings;
   /** It has settings of its own in that profile. */
   custom: boolean;
+  /** What the profile gives every fan without. */
+  shared: FanSettings;
+  /** Its last curve in that profile, while it is not on one. */
+  kept: CurvePoint[] | null;
+  /** In the profile that is used right now: a rule's may be another. */
+  following: FanSettings;
 }
 
-export function profileOf(state: HardwareState): HardwareState["profiles"][number] | null {
-  return state.profiles.find((p) => p.id === state.activeProfile) ?? null;
-}
+export const profileOf = (state: HardwareState, id: string): FanProfile | null => state.profiles.find((p) => p.id === id) ?? null;
 
 /**
  * Every fan the chip has, in its order. A socket that can only be read and
  * stands still is hidden by itself: there is nothing to see and nothing to set.
  */
-export function fanRows(state: HardwareState, telemetry: HardwareTelemetry): FanRow[] {
-  const profile = profileOf(state);
+export function fanRows(state: HardwareState, sockets: readonly FanSocket[]): FanRow[] {
+  const profile = profileOf(state, state.activeProfile);
   if (profile === null) return [];
-  return telemetry.readings.fans.map((reading) => {
-    const { id } = reading;
+  const used = profileOf(state, state.heldProfile ?? state.activeProfile) ?? profile;
+  return sockets.map((socket) => {
+    const { id, controllable, empty } = socket;
     const label = state.fans.find((f) => f.fanId === id);
-    const calibration = telemetry.service?.calibrations[id] ?? null;
-    const still = (reading.rpm ?? 0) === 0;
-    const empty = still && (calibration !== null ? !calibration.connected : !reading.controllable);
     return {
-      id,
-      label: reading.label,
+      ...socket,
       name: label?.name ?? null,
-      hidden: label?.hidden ?? (!reading.controllable && still),
-      empty,
-      reading,
-      status: telemetry.service?.engine.fans[id] ?? null,
-      calibration,
+      hidden: label?.hidden ?? (!controllable && empty),
       settings: profile.fans[id] ?? profile.others,
       custom: profile.fans[id] !== undefined,
+      shared: profile.others,
+      kept: profile.curves[id] ?? null,
+      following: used.fans[id] ?? used.others,
     };
   });
 }
 
 export const fanName = (fan: Pick<FanRow, "name" | "label">): string => fan.name ?? fan.label;
+
+/** Why a fan turns as it does, for one line of text. */
+export interface FanLine {
+  kind: "curve" | "fixed" | "stopped" | "board" | "hand" | "identify" | "calibrating" | "queued" | "boost" | "critical" | "lostSensor" | "stalled" | "readOnly" | "empty" | "unknown";
+  /** The sensor the curve follows right now, and what it says. */
+  source: "cpu" | "gpu" | null;
+  temp: number | null;
+  /** Where the speed is going. */
+  duty: number | null;
+  phase: "spinUp" | "slowDown" | "startUp" | null;
+}
+
+const whole = (n: number | null | undefined): number | null => (n == null ? null : Math.round(n));
+
+/** Whole numbers only: the line is drawn again only when it says something else. */
+export function fanLine(fan: FanRow, telemetry: HardwareTelemetry | null): FanLine {
+  const reading = telemetry?.readings.fans.find((f) => f.id === fan.id);
+  const engine = telemetry?.service?.engine;
+  const line = (kind: FanLine["kind"], more: Partial<FanLine> = {}): FanLine => ({ kind, source: null, temp: null, duty: null, phase: null, ...more });
+  if (telemetry === null || engine === undefined || reading === undefined) return line("unknown");
+  const run = engine.calibration;
+  if (run?.fan === fan.id) return line("calibrating", { phase: run.phase });
+  if (run?.waiting?.includes(fan.id)) return line("queued");
+  const status = engine.fans[fan.id];
+  if (status?.stalled) return line("stalled");
+  if (fan.empty) return line("empty");
+  if (!fan.controllable) return line("readOnly");
+  const duty = whole(status?.goalDuty ?? status?.targetDuty ?? reading.dutyPercent);
+  switch (status?.control) {
+    case "critical":
+    case "boost":
+    case "identify":
+    case "lostSensor":
+    case "calibrating":
+      return line(status.control, { duty });
+    case "override":
+      return line("hand", { duty });
+    case "fixed":
+      return duty === 0 ? line("stopped") : line("fixed", { duty });
+    case "curve": {
+      const { source, temp } = hotter(fan.following, telemetry.readings);
+      return line("curve", { source, temp: whole(temp ?? status.tempC), duty });
+    }
+    case "bios":
+    case undefined:
+      return line("board");
+  }
+}
+
+/** The sensor a curve with these settings follows, and its temperature before any smoothing. */
+function hotter(settings: FanSettings, readings: HardwareReadings): { source: "cpu" | "gpu" | null; temp: number | null } {
+  const source = sourceOf(settings);
+  const [cpu, gpu] = [sourceTemp("cpu", readings), sourceTemp("gpu", readings)];
+  if (source !== "max") return { source, temp: source === "cpu" ? cpu : gpu };
+  if (cpu === null && gpu === null) return { source: null, temp: null };
+  return gpu === null || (cpu !== null && cpu >= gpu) ? { source: "cpu", temp: cpu } : { source: "gpu", temp: gpu };
+}
+
+/** What can be done with another fan's curve: fans that must not stop keep theirs. */
+export function copyTargets(rows: readonly FanRow[], from: string): Array<{ fan: FanRow; locked: boolean }> {
+  return rows.filter((fan) => fan.id !== from && fan.controllable && !fan.empty && !fan.hidden).map((fan) => ({ fan, locked: fan.cpu }));
+}
+
+/** The top of a fan's own graph: a round number above everything in it. */
+export const rpmScale = (top: number): number => Math.max(1000, Math.ceil(top / 500) * 500);
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -147,17 +227,52 @@ const FALLBACK_CURVE: readonly CurvePoint[] = [
 
 /**
  * The same fan in another mode: fixed starts at the speed it has now, a curve
- * at the one the fan had before (`kept`), else at the profile's own.
+ * at the one the fan had before, else at the profile's own.
  */
-export function withMode(settings: FanSettings, kind: FanModeKind, now: number | null, others: FanSettings, kept: CurvePoint[] | null): FanSettings {
+export function withMode({ settings, shared, kept }: Pick<FanRow, "settings" | "shared" | "kept">, kind: FanModeKind, now: number | null, floor: number): FanSettings {
   switch (kind) {
     case "bios":
       return { ...settings, mode: { kind } };
     case "fixed":
-      return { ...settings, mode: { kind, duty: clamp(now ?? 50, settings.minDuty, 100) } };
+      return { ...settings, mode: { kind, duty: clamp(now ?? 50, floor, 100) } };
     case "curve":
-      return { ...settings, mode: { kind, points: kept ?? (others.mode.kind === "curve" ? others.mode.points : [...FALLBACK_CURVE]) } };
+      return { ...settings, mode: { kind, points: kept ?? (shared.mode.kind === "curve" ? shared.mode.points : [...FALLBACK_CURVE]) } };
   }
+}
+
+/** `vanta_hw_service::engine::CPU_FLOOR` */
+export const CPU_FLOOR = 20;
+
+/**
+ * The slowest the fan turns with these settings: the setting itself, what
+ * calibration found, what cools the processor, or what the service learned
+ * from a fan that kept stopping (only the service knows that one).
+ */
+export function floorOf(fan: FanRow, settings: FanSettings, service: LiveHardwareService | null): number {
+  const calibration = service?.calibrations[fan.id];
+  const own = Math.max(calibration?.connected ? calibration.minSpinDuty : 0, fan.cpu ? CPU_FLOOR : 0);
+  const told = service?.engine.fans[fan.id]?.floorDuty ?? 0;
+  const learned = told > Math.max(own, fan.following.minDuty) ? told : 0;
+  return Math.max(settings.minDuty, own, learned);
+}
+
+/** A fixed speed the fan can have: between standstill and its slowest there is none. */
+export function snapDuty(duty: number, floor: number, mayStop: boolean): number {
+  if (duty >= floor) return duty;
+  return mayStop && duty < floor / 2 ? 0 : floor;
+}
+
+/** Another fan's curve and everything about following it; how slow this one may turn stays its own. */
+export function copyCurve({ mode, sensors, combine, hysteresisC, smoothingSecs, rampUp, rampDown }: FanSettings, to: FanSettings): FanSettings {
+  return { ...to, mode, sensors, combine, hysteresisC, smoothingSecs, rampUp, rampDown };
+}
+
+/** Below this temperature a fan on its curve slows down; `null` = it stands at its slowest, or is not on its curve. */
+export function slowsBelow(settings: FanSettings, status: FanStatus | undefined, floor: number): number | null {
+  if (settings.mode.kind !== "curve" || status?.control !== "curve" || status.tempC === null) return null;
+  const [first] = settings.mode.points;
+  if (first === undefined || status.tempC <= first.temp || dutyAt(settings.mode.points, status.tempC) <= floor) return null;
+  return Math.round(status.tempC - settings.hysteresisC);
 }
 
 export type SensorSource = "cpu" | "gpu" | "max";
@@ -179,9 +294,6 @@ export function sourceTemp(source: SensorSource, { cpu, gpus }: HardwareReadings
   const temps = [...(source === "gpu" || cpu.tempC === null ? [] : [cpu.tempC]), ...(source === "cpu" ? [] : gpu)];
   return temps.length === 0 ? null : Math.max(...temps);
 }
-
-/** Both sides come from the same object, so their keys have the same order. */
-export const sameSettings = (a: FanSettings, b: FanSettings): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 // ── The curve ─────────────────────────────────────────────────────────────
 

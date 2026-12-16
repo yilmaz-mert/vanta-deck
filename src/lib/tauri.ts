@@ -1334,7 +1334,12 @@ export interface FanProfile {
   /** Fans set differently from the rest. */
   fans: Partial<Record<string, FanSettings>>;
   others: FanSettings;
+  /** The last curve of a fan that has a fixed speed now. */
+  curves: Partial<Record<string, CurvePoint[]>>;
 }
+
+/** What one save changes in a profile; `null`: that fan follows the profile's `others` again. */
+export type FanChanges = Record<string, FanSettings | null>;
 
 /** The user's own name for a fan, and whether its socket is hidden. */
 export interface FanLabel {
@@ -1445,8 +1450,8 @@ export interface LiveHardwareService {
     paused: boolean;
     critical: boolean;
     boostSecsLeft: number;
-    /** `fraction`: 0–1 over the whole run. */
-    calibration: { fan: string; number: number; total: number; phase: "spinUp" | "slowDown" | "startUp"; fraction: number } | null;
+    /** `fraction`: 0–1 over the whole run; `waiting`: whose turn comes later, missing from an older service. */
+    calibration: { fan: string; number: number; total: number; phase: "spinUp" | "slowDown" | "startUp"; fraction: number; waiting?: string[] } | null;
     fans: Partial<Record<string, FanStatus>>;
     warnings: HardwareProblem[];
   };
@@ -1680,10 +1685,9 @@ interface Commands {
   hardware_start: { args: NoArgs; result: HardwareState };
   hardware_stop: { args: NoArgs; result: HardwareState };
   hardware_set_profile: { args: { profile: string }; result: HardwareState };
-  hardware_set_fan_settings: { args: { profile: string; fan: string; settings: FanSettings | null }; result: HardwareState };
+  hardware_set_fans: { args: { profile: string; changes: FanChanges }; result: HardwareState };
   hardware_set_fan_label: { args: { fan: string; name: string | null; hidden: boolean }; result: HardwareState };
   hardware_boost: { args: { seconds: number }; result: null };
-  hardware_pause: { args: { paused: boolean }; result: null };
   hardware_identify_fan: { args: { fan: string }; result: null };
   hardware_calibrate: { args: { fans: string[] }; result: null };
 }
@@ -2024,12 +2028,12 @@ export const ipc = {
     /** Also ends a pause and a rule's profile. */
     setProfile: (profile: string) => call("hardware_set_profile", { profile }),
     /** How one fan behaves in one profile; `null` = like the profile's other fans. Not for `bios`. */
-    setFan: (profile: string, fan: string, settings: FanSettings | null) => call("hardware_set_fan_settings", { profile, fan, settings }),
+    /** All of the changes or none; the service is told once. */
+    setFans: (profile: string, changes: FanChanges) => call("hardware_set_fans", { profile, changes }),
     setFanLabel: (fan: string, name: string | null, hidden: boolean) => call("hardware_set_fan_label", { fan, name, hidden }),
     /** Every controllable fan at 100 % for at most 600 s; 0 ends it. */
     boost: (seconds: number) => call("hardware_boost", { seconds }),
     /** Every fan to the BIOS until it is lifted or a profile is chosen. */
-    pause: (paused: boolean) => call("hardware_pause", { paused }),
     /** One fan at 80 % for five seconds. */
     identifyFan: (fan: string) => call("hardware_identify_fan", { fan }),
     /** An empty list ends a running calibration. */

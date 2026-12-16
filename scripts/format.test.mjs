@@ -307,7 +307,7 @@ test("a fan rule needs a game, names its profile and is undone", () => {
   assert.equal(actionFits("fanProfile", "allDownloadsCompleted"), false);
   assert.deepEqual(
     FAN_CHOICES.map((profile) => describeAction({ kind: "fanProfile", profile })),
-    ["BIOS", "Sessiz", "Dengeli", "Oyun", "Maks"].map((name) => `Fan profili: ${name}`),
+    ["Anakart", "Sessiz", "Dengeli", "Oyun", "Maks"].map((name) => `Fan profili: ${name}`),
   );
   assert.deepEqual(ruleFlow("gameLaunched", { kind: "fanProfile", profile: "gaming" }), { trigger: "Oyun açılır", action: "Fan: Oyun", undo: "Kapanınca geri al" });
 });

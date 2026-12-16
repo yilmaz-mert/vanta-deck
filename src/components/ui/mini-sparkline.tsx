@@ -16,6 +16,7 @@ export function MiniSparkline({
   format,
   label,
   height = 40,
+  mark,
   className,
 }: {
   /** One per second, oldest first; `null` = not known then. */
@@ -24,6 +25,8 @@ export function MiniSparkline({
   format: (value: number) => string;
   label: string;
   height?: number;
+  /** A value worth a thin dashed line. */
+  mark?: number;
   className?: string;
 }) {
   const t = useT();
@@ -43,6 +46,19 @@ export function MiniSparkline({
     <div className={cn("relative cursor-crosshair", className)} style={{ height }} onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
       <svg viewBox={`0 0 ${WIDTH} ${height}`} preserveAspectRatio="none" role="img" aria-label={label} className="size-full overflow-visible text-brand">
         <line x1="0" x2={WIDTH} y1={height - 0.5} y2={height - 0.5} stroke="var(--hairline-strong)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+        {mark === undefined ? null : (
+          <line
+            x1="0"
+            x2={WIDTH}
+            y1={height * (1 - (mark - range[0]) / (range[1] - range[0]))}
+            y2={height * (1 - (mark - range[0]) / (range[1] - range[0]))}
+            stroke="var(--text-faint)"
+            strokeOpacity="0.6"
+            strokeWidth="1"
+            strokeDasharray="3 4"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
         {pieces.map((piece) => (
           <g key={piece[0]?.[0]}>
             <path d={monotoneAreaPath(piece, height)} fill="currentColor" fillOpacity="0.1" />
