@@ -76,6 +76,34 @@ impl Catalog {
         }
     }
 
+    /// Brings entries an older version of the app stored up to today's title
+    /// cleaning: once per source, in the background (a "not modified" refresh
+    /// would never touch them).
+    pub fn reclean_in_background(&self) {
+        let catalog = self.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = catalog.reclean().await {
+                tracing::warn!(error = %err, "could not clean the stored catalog titles again");
+            }
+        });
+    }
+
+    async fn reclean(&self) -> AppResult<()> {
+        let ids = self.db().run(|c| repo::sources_to_reclean(c)).await?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let _one_at_a_time = self.inner.busy.lock().await;
+        for id in ids {
+            let stored = self.db().run(move |c| repo::stored_titles(c, id)).await?;
+            let changed = tauri::async_runtime::spawn_blocking(move || repo::reclean(stored)).await?;
+            tracing::info!(source_id = id, titles = changed.len(), "catalog titles cleaned again");
+            self.db().run(move |c| repo::store_recleaned(c, id, &changed)).await?;
+        }
+        self.changed();
+        Ok(())
+    }
+
     pub async fn sources(&self) -> AppResult<Vec<CatalogSource>> {
         self.db().run(|c| repo::sources(c)).await
     }

@@ -50,6 +50,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, data_dir: &Path) -> AppResul
     let images_dir = data_dir.join(IMAGES_DIR);
     std::fs::create_dir_all(&images_dir)?;
     let browser = BrowserFetcher::new(app.clone(), &app.path().app_local_data_dir()?)?;
-    app.manage(Catalog::new(app.clone(), db, bus, images_dir, browser)?);
+    let catalog = Catalog::new(app.clone(), db, bus, images_dir, browser)?;
+    catalog.reclean_in_background();
+    app.manage(catalog);
     Ok(())
 }

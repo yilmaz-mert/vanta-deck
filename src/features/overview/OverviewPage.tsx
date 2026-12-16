@@ -13,7 +13,7 @@ import { isActivePhase } from "@/lib/cloud-sync";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { isInstalling, rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
-import { GameCover } from "@/components/game/GameCover";
+import { CoverPlate, GameCover } from "@/components/game/GameCover";
 import { InstallLine } from "@/components/game/InstallLine";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { DpiBadge } from "@/components/network/DpiBadge";
@@ -541,7 +541,9 @@ function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) 
           {src ? (
             <img src={src} alt="" width={80} height={120} loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
           ) : (
-            <Gamepad2 className="absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 text-faint" strokeWidth={1.5} aria-hidden />
+            <span className="@container absolute inset-0">
+              <CoverPlate id={item.coverKey} title={item.cleanTitle} />
+            </span>
           )}
         </span>
         <span className="min-w-0">

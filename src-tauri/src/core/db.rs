@@ -453,6 +453,11 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE hardware_fans ADD COLUMN position INTEGER;
     ALTER TABLE hardware_fans ADD COLUMN protected INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE hardware_fan_configs ADD COLUMN curve_json TEXT;",
+    // 29 — Step 11.2: which title cleaning a source's entries went through
+    // (`title_clean::CLEANER_VERSION`; older ones are cleaned again once), and
+    // covers recorded as missing are forgotten for the new Steam searches.
+    "ALTER TABLE catalog_sources ADD COLUMN cleaner_version INTEGER NOT NULL DEFAULT 0;
+    DELETE FROM catalog_covers WHERE status = 'not_found';",
 ];
 
 #[derive(Clone)]

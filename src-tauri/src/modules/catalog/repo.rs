@@ -34,20 +34,71 @@ pub fn prepare(entries: Vec<ParsedEntry>) -> Vec<Prepared> {
     entries
         .into_iter()
         .map(|entry| {
-            let cleaned = title_clean::clean(&entry.title);
-            let mut cover_key = normalize_title(&cleaned.title);
-            if cover_key.is_empty() {
-                cover_key = normalize_title(&entry.title);
-            }
-            Prepared {
-                item_key: item_key(&entry.title, entry.upload_date.as_deref()),
-                clean_title: cleaned.title,
-                cover_key,
-                version_hint: cleaned.version,
-                entry,
-            }
+            let (clean_title, cover_key, version_hint) = derive(&entry.title);
+            Prepared { item_key: item_key(&entry.title, entry.upload_date.as_deref()), clean_title, cover_key, version_hint, entry }
         })
         .collect()
+}
+
+/// Clean title, cover key and version hint of a release title.
+fn derive(title: &str) -> (String, String, Option<String>) {
+    let cleaned = title_clean::clean(title);
+    let mut cover_key = normalize_title(&cleaned.title);
+    if cover_key.is_empty() {
+        cover_key = normalize_title(title);
+    }
+    (cleaned.title, cover_key, cleaned.version)
+}
+
+/// Sources whose entries an older [`title_clean::CLEANER_VERSION`] cleaned.
+pub fn sources_to_reclean(c: &Connection) -> AppResult<Vec<i64>> {
+    let mut stmt = c.prepare("SELECT id FROM catalog_sources WHERE cleaner_version < ?1 ORDER BY id")?;
+    let rows = stmt.query_map([title_clean::CLEANER_VERSION], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What cleaning a stored entry again changes of it.
+pub struct Recleaned {
+    id: i64,
+    clean_title: String,
+    cover_key: String,
+    version_hint: Option<String>,
+}
+
+/// A stored entry: id, release title, and what was derived from it.
+pub type StoredTitle = (i64, String, (String, String, Option<String>));
+
+pub fn stored_titles(c: &Connection, source_id: i64) -> AppResult<Vec<StoredTitle>> {
+    let mut stmt = c.prepare("SELECT id, title, clean_title, cover_key, version_hint FROM catalog_items WHERE source_id = ?1")?;
+    let rows = stmt.query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, (r.get(2)?, r.get(3)?, r.get(4)?))))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Cleans stored entries again (slow: no connection held); the changed ones.
+pub fn reclean(stored: Vec<StoredTitle>) -> Vec<Recleaned> {
+    stored
+        .into_iter()
+        .filter_map(|(id, title, before)| {
+            let now = derive(&title);
+            let changed = now != before;
+            let (clean_title, cover_key, version_hint) = now;
+            changed.then_some(Recleaned { id, clean_title, cover_key, version_hint })
+        })
+        .collect()
+}
+
+/// Stores them and marks the source as cleaned, in one transaction.
+pub fn store_recleaned(c: &mut Connection, source_id: i64, changed: &[Recleaned]) -> AppResult<()> {
+    let tx = c.transaction()?;
+    {
+        let mut update = tx.prepare("UPDATE catalog_items SET clean_title = ?2, cover_key = ?3, version_hint = ?4 WHERE id = ?1")?;
+        for item in changed {
+            update.execute(params![item.id, item.clean_title, item.cover_key, item.version_hint])?;
+        }
+    }
+    tx.execute("UPDATE catalog_sources SET cleaner_version = ?2 WHERE id = ?1", params![source_id, title_clean::CLEANER_VERSION])?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Same title and upload date in one source = the same entry across refreshes.
@@ -216,9 +267,9 @@ fn store_items(
         })?;
     tx.execute(
         "UPDATE catalog_sources SET name = ?2, item_count = ?3, etag = ?4, last_modified = ?5, last_fetched_at = ?6, last_error = NULL,
-             last_error_code = NULL
+             last_error_code = NULL, cleaner_version = ?7
          WHERE id = ?1",
-        params![id, name, count, etag, modified, now],
+        params![id, name, count, etag, modified, now, title_clean::CLEANER_VERSION],
     )?;
     Ok(added)
 }

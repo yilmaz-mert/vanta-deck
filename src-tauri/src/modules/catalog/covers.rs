@@ -8,8 +8,8 @@
 //! A lookup (at most 3 at once, Steam requests spaced out):
 //! 1. The store search picks an app id by name (`core::title::match_score`).
 //!    When no result fits — Steam answers an unknown edition with unrelated
-//!    best-sellers — it is asked once more for the shorter
-//!    `title_clean::fallback_cover_query`.
+//!    best-sellers — it is asked again for the other names
+//!    `title_clean::cover_queries` can think of (at most three more).
 //! 2. The 2:3 library poster is downloaded from its classic address. Newer
 //!    apps keep their pictures under a hashed path instead, which
 //!    `IStoreBrowseService` names. An app without a poster gets its header.
@@ -38,7 +38,7 @@ use tokio::sync::Semaphore;
 
 use super::model::CoverResolved;
 use super::repo;
-use super::title_clean::fallback_cover_query;
+use super::title_clean::{cover_queries, same_game};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -238,21 +238,24 @@ async fn record(db: &Db, key: &str, found: AppResult<Outcome>) -> Option<String>
     path
 }
 
-/// The app named `title`: from its own search, else from one more search for
-/// the shorter name. Both lists are compared with the full title, so a short
-/// name (`Castlevania`) cannot bring in another game of the series.
+/// The app named `title`: from its own search, else from searches for the
+/// other names it may have. Every list is compared with the full title, so a
+/// short name (`Castlevania`) cannot bring in another game of the series; a
+/// term that stands alone (`Meltdown Crew` of `Meltdown Crew 192`) may also
+/// be met exactly.
 async fn find_app<F, Fut>(title: &str, search: F) -> AppResult<Option<u32>>
 where
     F: Fn(String) -> Fut,
     Fut: Future<Output = AppResult<Vec<(u32, String)>>>,
 {
-    if let Some(id) = pick_app(title, &search(title.to_owned()).await?) {
-        return Ok(Some(id));
+    for query in cover_queries(title) {
+        let results = search(query.term.clone()).await?;
+        let exact = || results.iter().find(|(_, name)| query.stands_alone && same_game(&query.term, name)).map(|(id, _)| *id);
+        if let Some(id) = pick_app(title, &results).or_else(exact) {
+            return Ok(Some(id));
+        }
     }
-    let Some(shorter) = fallback_cover_query(title) else {
-        return Ok(None);
-    };
-    Ok(pick_app(title, &search(shorter).await?))
+    Ok(None)
 }
 
 #[derive(Deserialize)]

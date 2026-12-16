@@ -88,7 +88,8 @@ function Motif({ variant, seed }: { variant: number; seed: number }) {
   }
 }
 
-function CoverPlate({ id, title }: { id: string; title: string }) {
+/** The plate alone; its parent is a positioned `@container`. */
+export function CoverPlate({ id, title }: { id: string; title: string }) {
   const seed = seedOf(id);
   return (
     // Small thumbnails (< 5rem wide) show only the centred initials.

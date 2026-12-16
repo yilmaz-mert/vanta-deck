@@ -1,9 +1,10 @@
-import { Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, Gamepad2, RefreshCw, RotateCcw, Search, Settings2, Sparkles } from "lucide-react";
+import { Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, RefreshCw, RotateCcw, Search, Settings2, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { CoverPlate } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -366,9 +367,8 @@ function CatalogCard({ item }: { item: CatalogItem }) {
         ) : null}
         {waiting ? <div aria-hidden className="absolute inset-0 animate-pulse bg-elevated-hover/60" /> : null}
         {!waiting && !showing ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
-            <Gamepad2 className="size-6 text-faint" strokeWidth={1.5} aria-hidden />
-            <span className="line-clamp-3 text-[12px] leading-snug text-faint">{item.cleanTitle}</span>
+          <div className="@container absolute inset-0">
+            <CoverPlate id={item.coverKey} title={item.cleanTitle} />
           </div>
         ) : null}
         <MatchBadge match={item.libraryMatch} />

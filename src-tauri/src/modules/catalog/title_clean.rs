@@ -8,12 +8,20 @@
 //! trailing edition (`Deluxe Edition`, `GOTY`…). No site-specific rules: only
 //! words every release scene uses.
 //!
-//! [`fallback_cover_query`] shortens a base name further for a second Steam
-//! search; the base name itself (card title, cover key) stays as it is.
+//! Only what is surely no part of a name goes. The doubtful rest (a lone
+//! number at the end, the other half of `A / B`) is left to
+//! [`cover_queries`]: further Steam searches for a title Steam does not know.
+//! The base name itself (card title, cover key) stays as it is.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
+
+use crate::core::title::normalize_title;
+
+/// Raised whenever `clean` gives another result for the same title: stored
+/// entries of an older version are cleaned again once (`service`).
+pub const CLEANER_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cleaned {
@@ -26,9 +34,16 @@ pub struct Cleaned {
 const MAX_VERSION_CHARS: usize = 40;
 
 static VERSION: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:^|[^a-z0-9])v\s?(\d+(?:\.\d+)*[a-z]?(?:_[0-9a-z]+)*)").ok());
-static BUILD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)\bbuild[\s.]*(\d[\d.]*\d|\d)").ok());
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[^a-z0-9])v{1,2}\.?\s?(\d+(?:\.\d+)*[a-z]?(?:_[0-9a-z]+)*)").ok());
+static BUILD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)\b(?:build(?:id)?[\s.]*(\d[\d.]*\d|\d)|b(\d{5,}))\b").ok());
 static DOTTED: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?:^|[^\w.])(\d+\.\d+(?:\.\d+)+)\b").ok());
+/// Marks of Russian releases: `PC | Лицензия`, `PC | Repack от…`, and the
+/// mod's own version glued behind the game's (`1.25Версия модификации: 0.5`).
+static RUSSIAN_TAIL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:\s+PC)?\s*\|\s*(?:лицензия|repack)\b.*$|\s+лицензия\b.*$|\s*версия\s+модификации\b.*$").ok());
+/// A last word that is only a version: `1.8`, `1.0-12`, `0.024h6`, `1.0.6c`.
+static LAST_VERSION: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)^\d+(?:\.\d+)+[a-z0-9]*(?:[-_][a-z0-9]+)*$").ok());
 static BRACKETS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\[[^\[\]]*\]|\([^()]*\)|\{[^{}]*\}").ok());
 /// Scene tags glued with a dash: `Game-CODEX`, `Game.v1.2-TENOKE`.
 static GROUP_SUFFIX: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -77,11 +92,74 @@ const GROUPS: &[&str] = &[
 const DASH_GROUPS: &[&str] = &["rune", "doge", "hoodlum", "reloaded", "prophet", "darksiders"];
 
 /// Words that start the release-noise tail of a title.
-const NOISE: &[&str] = &["build", "repack", "repacked", "update", "updated", "incl", "including", "portable", "cracked"];
+const NOISE: &[&str] = &["build", "buildid", "repack", "repacked", "update", "updated", "incl", "including", "portable", "cracked"];
+
+/// Words a store may add to a game's name without it being another game.
+const EDITION_WORDS: &[&str] =
+    &["enhanced", "legacy", "remastered", "remaster", "definitive", "complete", "deluxe", "ultimate", "gold", "goty", "hd", "edition"];
+/// Searches one title may cost at most.
+const MAX_COVER_QUERIES: usize = 4;
 
 /// Splits `raw` into the base game name and its version hint.
 pub fn clean(raw: &str) -> Cleaned {
-    Cleaned { title: base_name(raw), version: version_hint(raw) }
+    // The mod's version behind a Russian mark is not the game's.
+    let raw = RUSSIAN_TAIL.as_ref().map_or(raw.into(), |tail| tail.replace(raw, ""));
+    let (title, last_version) = base_name(&raw);
+    Cleaned { title, version: version_hint(&raw).or(last_version) }
+}
+
+/// One Steam search for a title's cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverQuery {
+    pub term: String,
+    /// The term is a guess at the name: besides a result that fits the full
+    /// title, one that is exactly the term ([`same_game`]) is right too.
+    pub stands_alone: bool,
+}
+
+/// What to search Steam for, in this order, until a result fits: the title
+/// itself, the title without its edition or subtitle, each side of `A / B`,
+/// and the title without a last word that may be a build number or an
+/// edition (`Meltdown Crew 192`, `Grand Theft Auto V Legacy`). Years and
+/// short numbers are names (`Cyberpunk 2077`, `FC 27`).
+pub fn cover_queries(clean_title: &str) -> Vec<CoverQuery> {
+    let mut queries = vec![CoverQuery { term: clean_title.to_owned(), stands_alone: false }];
+    let mut add = |term: Option<String>, stands_alone: bool| {
+        if let Some(term) = term
+            && queries.len() < MAX_COVER_QUERIES
+            && !queries.iter().any(|q| q.term == term)
+        {
+            queries.push(CoverQuery { term, stands_alone });
+        }
+    };
+    add(fallback_cover_query(clean_title), false);
+    if clean_title.contains('/') {
+        for side in clean_title.split('/').filter(|side| side.chars().filter(|c| c.is_alphanumeric()).count() >= 3) {
+            add(usable(side), true);
+        }
+    }
+    if let Some((name, last)) = clean_title.rsplit_once(' ')
+        && (is_build_like(last) || EDITION_WORDS.contains(&last.to_lowercase().as_str()))
+    {
+        add(usable(name), true);
+    }
+    queries
+}
+
+/// Three or four digits that are no year.
+fn is_build_like(word: &str) -> bool {
+    (3..=4).contains(&word.len())
+        && word.bytes().all(|b| b.is_ascii_digit())
+        && !(word.len() == 4 && (word.starts_with("19") || word.starts_with("20")))
+}
+
+/// `candidate` is `wanted`, at most with an edition behind it.
+pub fn same_game(wanted: &str, candidate: &str) -> bool {
+    let (wanted, candidate) = (normalize_title(wanted), normalize_title(candidate));
+    !wanted.is_empty()
+        && candidate.strip_prefix(&wanted).is_some_and(|rest| {
+            rest.is_empty() || (rest.starts_with(' ') && rest.split_whitespace().all(|word| EDITION_WORDS.contains(&word)))
+        })
 }
 
 /// The version the release names: `v…` first, then `Build …`, then a bare
@@ -100,7 +178,7 @@ pub fn version_hint(raw: &str) -> Option<String> {
 /// `Game: Sub & Soundtrack Bundle` → `Game: Sub`), or, when it names none, without its last subtitle (`Game:
 /// Sub` → `Game`). `None` when nothing can be dropped. Only a search term:
 /// the results are still compared with the full title.
-pub fn fallback_cover_query(clean_title: &str) -> Option<String> {
+fn fallback_cover_query(clean_title: &str) -> Option<String> {
     let full = clean_title.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut name = full.clone();
     while let Some(shorter) = without_edition(&name) {
@@ -130,10 +208,13 @@ fn usable(name: &str) -> Option<String> {
 }
 
 fn capture(pattern: &LazyLock<Option<Regex>>, text: &str) -> Option<String> {
-    pattern.as_ref()?.captures(text)?.get(1).map(|m| m.as_str().to_owned())
+    let found = pattern.as_ref()?.captures(text)?;
+    // The first group that took part (`BUILD` has one per spelling).
+    found.iter().skip(1).flatten().next().map(|m| m.as_str().to_owned())
 }
 
-fn base_name(raw: &str) -> String {
+/// The base name, and the version its last word was (if it was one).
+fn base_name(raw: &str) -> (String, Option<String>) {
     let mut text = raw.trim().to_owned();
     // Groups inside groups: strip the innermost until none is left.
     if let Some(brackets) = BRACKETS.as_ref() {
@@ -158,7 +239,16 @@ fn base_name(raw: &str) -> String {
         text = text.replace('.', " ");
     }
     let words: Vec<&str> = text.split_whitespace().collect();
-    let cut = noise_start(&words).unwrap_or(words.len());
+    let mut cut = noise_start(&words).unwrap_or(words.len());
+    let mut last_version = None;
+    // `HD 1.5 + 2.5 ReMIX` is a name: what stands before a `+` stays.
+    if cut > 1
+        && !words.get(cut).is_some_and(|next| next.starts_with('+'))
+        && LAST_VERSION.as_ref().is_some_and(|version| version.is_match(words[cut - 1]))
+    {
+        cut -= 1;
+        last_version = Some(words[cut].to_owned()).filter(|v| v.chars().count() <= MAX_VERSION_CHARS);
+    }
     let mut name = words[..cut].join(" ");
     name = trim_separators(&name);
     if let Some(edition) = EDITION.as_ref() {
@@ -168,10 +258,10 @@ fn base_name(raw: &str) -> String {
         }
     }
     if name.chars().any(char::is_alphanumeric) {
-        return name;
+        return (name, last_version);
     }
     // Nothing but noise: the title as it came, still on one line.
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    (raw.split_whitespace().collect::<Vec<_>>().join(" "), None)
 }
 
 /// Index of the first word (never the first one) that begins release noise.
@@ -195,12 +285,20 @@ fn noise_start(words: &[&str]) -> Option<usize> {
     })
 }
 
-/// `v1`, `v1.2.3`, `v0.3.2.53813` or `1.0.28324` (three or more parts).
+/// `v1`, `v1.2.3`, `v.1.2`, `v.build`, `b24867144`, `build3-x`, `1.0.28324`
+/// (three or more parts) or a number no game is called by (five or more
+/// digits, but Warhammer's 40000).
 fn is_version_word(word: &str) -> bool {
-    let mut chars = word.chars();
-    if word.starts_with('v') {
-        chars.next();
-        return chars.next().is_some_and(|c| c.is_ascii_digit());
+    let starts_with_digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    if let Some(rest) = word.strip_prefix("vv").or_else(|| word.strip_prefix('v')) {
+        return starts_with_digit(rest) || rest.strip_prefix('.').is_some_and(|r| starts_with_digit(r) || r.starts_with("build"));
+    }
+    if let Some(rest) = word.strip_prefix("build") {
+        return starts_with_digit(rest);
+    }
+    if word.strip_prefix('b').is_some_and(|number| number.len() >= 5 && digits(number)) || (word.len() >= 5 && digits(word) && word != "40000") {
+        return true;
     }
     let parts: Vec<&str> = word.split('.').collect();
     parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
@@ -307,6 +405,34 @@ mod tests {
         for title in ["Hades II", "Command & Conquer", "Full Access", "Marvel's Spider-Man 2", "NieR:Automata", "Definitive Edition", "GOTY", "", " – "] {
             assert_eq!(fallback_cover_query(title), None, "{title}");
         }
+    }
+
+    /// Titles of other catalogs as they really come (Step 11.2).
+    #[test]
+    fn build_numbers_and_odd_versions_go_and_numbered_names_stay() {
+        check("Gears.Of.War.E-Day.b25922417.REPACK-KaOs", "Gears Of War E-Day", Some("Build 25922417"));
+        check("ATMOSFAR 1.0-12", "ATMOSFAR", Some("1.0-12"));
+        check("VEIN 0.024h6", "VEIN", Some("0.024h6"));
+        check("PEAK 1.8", "PEAK", Some("1.8"));
+        check("FBC Firebreak 5255640", "FBC Firebreak", None);
+        check("Tainted Grail The Fall of Avalon 1.25Версия модификации: 0.5.36", "Tainted Grail The Fall of Avalon", Some("1.25"));
+        check("GRIME v.1.3.5 [GOG] (2021) Лицензия", "GRIME", Some("v1.3.5"));
+        check("Kena: Bridge of Spirits (2021) PC | Лицензия", "Kena: Bridge of Spirits", None);
+        check("Age of Wonders: Planetfall Premium Edition v.1.4.0.4с [GOG] (2019) Лицензия", "Age of Wonders: Planetfall", Some("v1.4.0.4"));
+        check("The Alien Cube v.build 8187558 [Папка игры] (2021)", "The Alien Cube", Some("Build 8187558"));
+        for name in ["Cyberpunk 2077", "Anno 1800", "FC 27", "Tyler: Model 005", "Conglomerate 451", "Warhammer 40000", "Game Builder Tycoon", "Kingdom Hearts HD 2.8 Final Chapter Prologue"] {
+            check(name, name, None);
+        }
+
+        let terms = |title: &str| cover_queries(title).into_iter().map(|q| q.term).collect::<Vec<_>>();
+        assert_eq!(terms("Meltdown Crew 192"), ["Meltdown Crew 192", "Meltdown Crew"]);
+        assert_eq!(terms("Grand Theft Auto V Legacy"), ["Grand Theft Auto V Legacy", "Grand Theft Auto V"]);
+        assert_eq!(terms("Attack on Titan 3 / A.O.T. 3"), ["Attack on Titan 3 / A.O.T. 3", "Attack on Titan 3", "A.O.T. 3"]);
+        for name in ["Cyberpunk 2077", "FC 27", "Hitman 3", "Clownfield 2042"] {
+            assert_eq!(terms(name), [name], "a numbered name is only searched as it is");
+        }
+        assert!(same_game("Grand Theft Auto V", "Grand Theft Auto V Enhanced") && same_game("Meltdown Crew", "Meltdown Crew"));
+        assert!(!same_game("Meltdown Crew", "Meltdown Crew - Supporter Pack") && !same_game("Hades", "Hades II"));
     }
 
     #[test]
