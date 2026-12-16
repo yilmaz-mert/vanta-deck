@@ -5,6 +5,7 @@ import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
+import { SlidePill } from "@/components/ui/slide-pill";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import type { HardwareState } from "@/lib/tauri";
@@ -94,18 +95,19 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
         key={id}
         title={changed ? m.hardware.changed : undefined}
         className={cn(
-          "flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
-          chosen === id ? "bg-brand-strong text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+          "relative flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+          chosen === id ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
         )}
       >
         <input type="radio" name={name} className="sr-only" checked={chosen === id} onChange={() => setProfile(id)} />
-        <span className={cn(changed && "underline decoration-current/60 decoration-dashed decoration-1 underline-offset-4")}>{profileName(m, profile, id)}</span>
+        {chosen === id ? <SlidePill group={name} value={chosen} radius={6} className="bg-brand-strong" /> : null}
+        <span className={cn("relative z-10", changed && "underline decoration-current/60 decoration-dashed decoration-1 underline-offset-4")}>{profileName(m, profile, id)}</span>
         {changed ? <span className="sr-only">, {m.hardware.changed}</span> : null}
       </label>
     );
   };
   return (
-    <div role="radiogroup" aria-label={label} className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-[3px]">
+    <div role="radiogroup" aria-label={label} className="isolate flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-[3px]">
       {option(BOARD)}
       <span aria-hidden className="mx-1 h-4 w-px bg-hairline-strong" />
       {FAN_PROFILES.filter((id) => id !== BOARD).map(option)}

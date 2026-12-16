@@ -68,7 +68,8 @@ export function GameDetailView({ id }: { id: string }) {
     game.accentColor && HEX.test(game.accentColor) ? { "--game-accent": game.accentColor } : {};
 
   return (
-    <div style={accentStyle}>
+    <div style={accentStyle} className="relative isolate">
+      {accentStyle["--game-accent"] ? <div aria-hidden className="game-ambient pointer-events-none absolute -inset-x-8 -top-8 -z-10 h-[520px]" /> : null}
       <button
         type="button"
         onClick={closeGame}

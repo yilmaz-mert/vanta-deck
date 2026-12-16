@@ -6,6 +6,7 @@ import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
+import { SlidePill } from "@/components/ui/slide-pill";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +53,7 @@ export function Sidebar() {
           <div key={group.id} role="group" aria-label={group.id === "top" ? undefined : t.groups[group.id]}>
             {/* One height in both states, so the icons below do not jump. */}
             {group.id === "top" ? null : (
-              <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
+              <div aria-hidden className="relative z-10 mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
                 {collapsed ? <span className="h-px w-full bg-hairline" /> : <span className="text-faint">{t.groups[group.id]}</span>}
               </div>
             )}
@@ -63,6 +64,7 @@ export function Sidebar() {
                     icon={item.icon}
                     label={t.pages[item.id]}
                     active={page === item.id}
+                    group="sidebar"
                     aria-current={page === item.id ? "page" : undefined}
                     onClick={() => navigate(item.id)}
                     collapsed={collapsed}
@@ -82,6 +84,7 @@ export function Sidebar() {
           icon={Settings}
           label={m.settings.title}
           active={settingsOpen}
+          group="sidebar-settings"
           aria-haspopup="dialog"
           onClick={() => openSettings()}
           collapsed={collapsed}
@@ -109,6 +112,7 @@ function NavButton({
   icon: Icon,
   label,
   active,
+  group,
   collapsed,
   tooltip,
   children,
@@ -117,27 +121,28 @@ function NavButton({
   icon: LucideIcon;
   label: string;
   active: boolean;
+  /** The highlight slides between the items of one group. */
+  group: string;
   collapsed: boolean;
   tooltip: boolean;
 } & ComponentProps<"button">) {
-  // The highlight is static per item: a shared one sliding between buttons is
-  // painted over the labels it passes.
+  // The highlight lies outside the button, which would cut it off, and under
+  // everything that is written: the buttons and the group names are `z-10`.
   return (
     <div className="group relative">
-      <span
-        aria-hidden
-        className={cn(
-          "absolute top-2 bottom-2 -left-2.5 w-[2px] rounded-r-full transition-colors duration-150",
-          active ? "bg-brand" : "bg-transparent",
-        )}
-      />
+      {active ? (
+        <>
+          <SlidePill group={group} value={label} className="bg-elevated" />
+          <SlidePill group={`${group}-edge`} value={label} radius={1} className="inset-y-2 right-auto -left-2.5 w-[2px] bg-brand" />
+        </>
+      ) : null}
       <button
         type="button"
         aria-label={collapsed ? label : undefined}
         className={cn(
-          "relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
+          "relative z-10 flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-          active ? "bg-elevated text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
+          active ? "text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
         )}
         {...props}
       >

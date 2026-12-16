@@ -53,7 +53,7 @@ function pageWidth(page: PageId, inDetail: boolean): string {
 export function MainShell() {
   usePaletteHotkeys();
   const page = useUiStore((s) => s.page);
-  const inDetail = useUiStore((s) => s.detailGameId !== null);
+  const detailGameId = useUiStore((s) => s.detailGameId);
   const scrollRoot = usePageScroll();
 
   useEffect(() => {
@@ -92,18 +92,20 @@ export function MainShell() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main ref={scrollRoot} data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-          <div
-            className={cn(
-              "@container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",
-              // A page that marks itself `data-fill-viewport` takes exactly the window's height (tall windows only).
-              "tall:has-[[data-fill-viewport]]:h-full",
-              pageWidth(page, inDetail),
-            )}
-          >
-            <Suspense fallback={null}>
+          {/* Outside the key: a page still being loaded comes in when it is there, not before. */}
+          <Suspense fallback={null}>
+            <div
+              key={page === "library" ? `library-${detailGameId ?? ""}` : page}
+              className={cn(
+                "page-in @container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",
+                // A page that marks itself `data-fill-viewport` takes exactly the window's height (tall windows only).
+                "tall:has-[[data-fill-viewport]]:h-full",
+                pageWidth(page, detailGameId !== null),
+              )}
+            >
               <PageView page={page} />
-            </Suspense>
-          </div>
+            </div>
+          </Suspense>
         </main>
       </div>
       <SettingsHost />

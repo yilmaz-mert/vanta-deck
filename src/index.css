@@ -602,6 +602,26 @@
     radial-gradient(45% 70% at 85% 10%, color-mix(in srgb, var(--game-accent, var(--brand-alt)) 12%, transparent), transparent 72%);
 }
 
+/*
+ * The light over the top of a game's page, in the colour of its cover: faint,
+ * gone before the panels begin, and fading to the sides so that it has no edge.
+ */
+@utility game-ambient {
+  --light: light-dark(color-mix(in srgb, var(--game-accent) 9%, transparent), color-mix(in srgb, var(--game-accent) 12%, transparent));
+  --dusk: light-dark(color-mix(in srgb, var(--game-accent) 4%, transparent), color-mix(in srgb, var(--game-accent) 5%, transparent));
+  background: radial-gradient(62% 100% at 50% 0%, var(--light), var(--dusk) 52%, transparent);
+}
+
+/* A page coming in (`MainShell`). No transform is left behind: pages hold `fixed` overlays. */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(5px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-in {
+    animation: page-in 140ms ease-out;
+  }
+}
+
 /* Live "playing" dot: opacity only. */
 @keyframes live-pulse {
   50% { opacity: 0.35; }

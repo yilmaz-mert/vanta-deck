@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AppWindow, EyeOff, HardDrive, Keyboard, PanelLeft, Search, X } from "lucide-react";
-import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
 import { lower, useT } from "@/i18n";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { PathActions } from "@/components/ui/path-actions";
 import { KeyCombo } from "@/components/ui/kbd";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { SlidePill } from "@/components/ui/slide-pill";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
@@ -102,6 +103,7 @@ const STEPS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
 function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, setting?: string) => void }) {
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
+  const group = useId();
   const m = useT();
   const t = m.settings;
   const searching = query.trim() !== "";
@@ -158,7 +160,7 @@ function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, settin
           ) : (
             hits.map((hit) => (
               <Fragment key={hit.tab}>
-                <TabButton id={hit.tab} active={tab === hit.tab} onClick={() => onGo(hit.tab)} />
+                <TabButton id={hit.tab} pill={tab === hit.tab ? `${group}-hits` : null} onClick={() => onGo(hit.tab)} />
                 {hit.settings.map((setting) => (
                   <button
                     key={setting.title}
@@ -180,13 +182,13 @@ function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, settin
           aria-orientation="vertical"
           aria-label={t.categories}
           onKeyDown={onListKey}
-          className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-3"
+          className="isolate flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-3"
         >
           {TABS.map(({ id }) => (
             <TabButton
               key={id}
               id={id}
-              active={tab === id}
+              pill={tab === id ? group : null}
               onClick={() => onGo(id)}
               role="tab"
               aria-selected={tab === id}
@@ -200,7 +202,8 @@ function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, settin
   );
 }
 
-function TabButton({ id, active, ...props }: { id: SettingsTab; active: boolean } & Omit<ComponentProps<"button">, "id">) {
+/** `pill`: the open tab; the group its highlight slides in. */
+function TabButton({ id, pill, ...props }: { id: SettingsTab; pill: string | null } & Omit<ComponentProps<"button">, "id">) {
   const label = useT().settings.tabs[id];
   const Icon = TABS.find((t) => t.id === id)?.icon ?? Keyboard;
   return (
@@ -208,14 +211,15 @@ function TabButton({ id, active, ...props }: { id: SettingsTab; active: boolean 
       id={`settings-tab-${id}`}
       type="button"
       className={cn(
-        "flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-3 text-left text-[13px] outline-none",
+        "relative flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-3 text-left text-[13px] outline-none",
         "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-        active ? "bg-elevated text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
+        pill ? "text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
       )}
       {...props}
     >
-      <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-      <span className="min-w-0 truncate">{label}</span>
+      {pill ? <SlidePill group={pill} value={id} className="bg-elevated" /> : null}
+      <Icon className="relative z-10 size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+      <span className="relative z-10 min-w-0 truncate">{label}</span>
     </button>
   );
 }
