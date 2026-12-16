@@ -41,6 +41,8 @@ pub mod mock {
         readings: Readings,
         /// `None` = the BIOS has it.
         duties: BTreeMap<String, Option<u8>>,
+        /// What the counter says instead of a speed that fits the duty.
+        rpms: BTreeMap<String, Option<u32>>,
         writes: Vec<(String, u8)>,
         restores: usize,
         failing: bool,
@@ -89,6 +91,11 @@ pub mod mock {
             self.state().duties.insert(fan.to_owned(), duty);
         }
 
+        /// A counter with a mind of its own from now on.
+        pub fn set_rpm(&self, fan: &str, rpm: Option<u32>) {
+            self.state().rpms.insert(fan.to_owned(), rpm);
+        }
+
         pub fn duty(&self, fan: &str) -> Option<u8> {
             self.state().duties.get(fan).copied().flatten()
         }
@@ -127,9 +134,10 @@ pub mod mock {
                     FanReading {
                         id: id.clone(),
                         label: id.clone(),
-                        rpm: Some(if duty < 20 { 0 } else { u32::from(duty) * 15 }),
+                        rpm: state.rpms.get(id).copied().unwrap_or(Some(if duty < 20 { 0 } else { u32::from(duty) * 15 })),
                         duty_percent: Some(f32::from(duty)),
                         controllable: true,
+                        cpu: false,
                     }
                 })
                 .collect();

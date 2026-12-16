@@ -6,6 +6,9 @@
 #
 # The PawnIO driver is shared with other programs (FanControl, HWiNFO ...) and
 # stays. Windows' own "Installed apps" removes it.
+#
+# Exit code 3010 is success too: a service that was killed left fans at its own
+# speed in this session of Windows. The BIOS has them again after a restart.
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = $PSHOME + '\Modules'
 $env:Path = [Environment]::SystemDirectory
@@ -33,6 +36,14 @@ if ($old) {
   if ((0, 1060, 1072) -notcontains $LASTEXITCODE) { exit 16 }
 }
 
+# A stopped service has set "active" back to false, unless it was killed.
+$restart = $false
+try {
+  $backup = [IO.File]::ReadAllText($data + '\bios-backup.json') | ConvertFrom-Json
+  $boot = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters' -ErrorAction SilentlyContinue).BootId
+  $restart = $backup.active -and ($null -eq $backup.bootId -or $null -eq $boot -or $backup.bootId -eq $boot)
+} catch { }
+
 # File by file, never through a link.
 function Remove-Folder([string]$path) {
   if (-not [IO.Directory]::Exists($path)) { return }
@@ -52,4 +63,5 @@ try { Remove-Folder $settings; Remove-Folder $data } catch { exit 15 }
 
 # Our parent folders, when nothing else is in them.
 foreach ($d in $app, $shared) { try { [IO.Directory]::Delete($d, $false) } catch { } }
+if ($restart) { exit 3010 }
 exit 0

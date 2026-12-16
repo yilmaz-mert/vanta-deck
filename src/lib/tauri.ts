@@ -20,6 +20,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getT } from "@/i18n";
+import { isSyncPhase } from "./cloud-sync";
 import { describeError, type ErrorCode, readErrorCode } from "./error-text";
 import { isInstallProgress } from "./install-progress";
 
@@ -396,6 +397,8 @@ export interface CloudStatus {
   accountEmail: string | null;
   lastSyncAt: number | null;
   activeJobs: string[];
+  /** Games whose backup waits for its moment. */
+  waitingJobs: string[];
   /** "Back up all" at work. */
   backupAll: BulkProgress | null;
   settings: CloudSettings;
@@ -1387,6 +1390,8 @@ export interface FanReading {
   rpm: number | null;
   dutyPercent: number | null;
   controllable: boolean;
+  /** Cools the processor: the service never stops it. Missing from an older service. */
+  cpu?: boolean;
 }
 
 /** `vanta_hw_service::model::Readings` */
@@ -1416,6 +1421,10 @@ export type FanControl = "bios" | "fixed" | "curve" | "override" | "identify" | 
 export interface FanStatus {
   control: FanControl;
   targetDuty: number | null;
+  /** Where the ramp is going. Missing from an older service, like the next one. */
+  goalDuty?: number | null;
+  /** The slowest it turns: the setting, what calibration found or what a stopping fan taught. */
+  floorDuty?: number | null;
   /** Where on its curve the fan stands (smoothed). */
   tempC: number | null;
   stalled: boolean;
@@ -1460,6 +1469,8 @@ export interface HardwareTelemetry {
 export interface HardwareUninstallReport {
   /** PawnIO stayed: other programs use it too. */
   pawnioLeft: boolean;
+  /** A killed service left fans at its own speed: the BIOS takes them back at the next start of Windows. */
+  restartNeeded: boolean;
 }
 
 export interface DpiUninstallReport {
@@ -2093,18 +2104,13 @@ function isArtworkProgress(p: unknown): p is ArtworkProgress {
   );
 }
 
-const SYNC_PHASES: readonly string[] = [
-  "queued",
-  "scanning",
-  "packing",
-  "uploading",
-  "unchanged",
-  "done",
-  "failed",
-  "downloading",
-  "restoring",
-  "restored",
-];
+/**
+ * A guard for one of Rust's closed sets of words. The `Record` makes the
+ * compiler ask for every member: an event with a word missing here is dropped.
+ */
+function oneOf<T extends string>(words: Record<T, true>): (p: unknown) => p is T {
+  return (p): p is T => typeof p === "string" && Object.hasOwn(words, p);
+}
 
 function isSyncProgress(p: unknown): p is SyncProgress {
   return (
@@ -2115,8 +2121,7 @@ function isSyncProgress(p: unknown): p is SyncProgress {
     "title" in p &&
     typeof p.title === "string" &&
     "phase" in p &&
-    typeof p.phase === "string" &&
-    SYNC_PHASES.includes(p.phase) &&
+    isSyncPhase(p.phase) &&
     "progress" in p &&
     (p.progress === null || typeof p.progress === "number") &&
     "message" in p &&
@@ -2128,14 +2133,13 @@ function isRecord(p: unknown): p is Record<string, unknown> {
   return typeof p === "object" && p !== null;
 }
 
-const MOVE_PHASES: readonly string[] = ["scanning", "copying", "verifying", "finalizing"];
+const isMovePhase = oneOf<GameMovePhase>({ scanning: true, copying: true, verifying: true, finalizing: true });
 
 function isGameMoveProgress(p: unknown): p is GameMoveProgress {
   return (
     isRecord(p) &&
     typeof p.gameId === "string" &&
-    typeof p.phase === "string" &&
-    MOVE_PHASES.includes(p.phase) &&
+    isMovePhase(p.phase) &&
     typeof p.copiedBytes === "number" &&
     typeof p.totalBytes === "number" &&
     typeof p.copiedFiles === "number" &&
@@ -2170,21 +2174,35 @@ function isInspectUpdate(p: unknown): p is TorrentInspectUpdate {
   }
 }
 
-const BUSY_KINDS: readonly string[] = ["game", "install", "setupWizard", "gameMove", "saveRestore", "saveBackup", "download"];
+const isBusyKind = oneOf<BusyKind>({
+  game: true,
+  install: true,
+  setupWizard: true,
+  gameMove: true,
+  saveRestore: true,
+  saveBackup: true,
+  download: true,
+});
 
 function isBusyItem(p: unknown): p is BusyItem {
-  return isRecord(p) && typeof p.kind === "string" && BUSY_KINDS.includes(p.kind) && typeof p.title === "string";
+  return isRecord(p) && isBusyKind(p.kind) && typeof p.title === "string";
 }
 
-const TORRENT_STATUSES: readonly string[] = ["checking", "downloading", "seeding", "paused", "completed", "error"];
+const isTorrentStatus = oneOf<TorrentStatus>({
+  checking: true,
+  downloading: true,
+  seeding: true,
+  paused: true,
+  completed: true,
+  error: true,
+});
 
 function isTorrentRow(p: unknown): p is TorrentRow {
   return (
     isRecord(p) &&
     typeof p.id === "number" &&
     typeof p.name === "string" &&
-    typeof p.status === "string" &&
-    TORRENT_STATUSES.includes(p.status) &&
+    isTorrentStatus(p.status) &&
     typeof p.progressBytes === "number" &&
     typeof p.totalBytes === "number" &&
     typeof p.progressKnown === "boolean" &&

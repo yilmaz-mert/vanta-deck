@@ -15,10 +15,10 @@ import {
   IpcCallError,
   ipc,
   type SaveState,
-  type SyncPhase,
   type SyncProgress,
   type UnmatchedBackup,
 } from "@/lib/tauri";
+import { isActivePhase, type SyncJobs, withoutLostJobs } from "@/lib/cloud-sync";
 import { dateFormat, getT, relativeFormat } from "@/i18n";
 import { notify } from "./notices";
 
@@ -28,7 +28,7 @@ interface CloudState {
   load: LoadState;
   status: CloudStatus | null;
   /** gameId → latest progress; terminal phases linger briefly, then drop. */
-  jobs: Record<string, SyncProgress>;
+  jobs: SyncJobs;
   /** Main window only; `null` until `loadCloudGames()`. */
   games: CloudGame[] | null;
   unmatched: UnmatchedBackup[];
@@ -45,7 +45,7 @@ interface CloudState {
 let latestStatus = 0;
 let latestGames = 0;
 
-export const useCloud = create<CloudState>()((set) => ({
+export const useCloud = create<CloudState>()((set, get) => ({
   load: "loading",
   status: null,
   jobs: {},
@@ -55,9 +55,10 @@ export const useCloud = create<CloudState>()((set) => ({
   revision: 0,
   refreshStatus: async () => {
     const request = ++latestStatus;
+    const asked = get().jobs;
     try {
       const status = await ipc.cloud.status();
-      if (request === latestStatus) set({ status, load: "ready" });
+      if (request === latestStatus) set((s) => ({ status, load: "ready", jobs: withoutLostJobs(s.jobs, asked, status) }));
     } catch {
       if (request === latestStatus) set({ load: "offline" });
     }
@@ -76,15 +77,14 @@ export const useCloud = create<CloudState>()((set) => ({
     set((s) => ({ games: s.games?.map((g) => (g.gameId === game.gameId ? game : g)) ?? null })),
 }));
 
-const TERMINAL: ReadonlySet<SyncPhase> = new Set(["done", "unchanged", "failed", "cancelled", "restored"]);
-/** A backup in one of these can be stopped; a restore cannot. */
-const CANCELLABLE: ReadonlySet<SyncPhase> = new Set(["queued", "scanning", "packing", "uploading"]);
 const LINGER_MS = 2500;
 
 /** Jobs this window started itself: their outcome is reported by the action, not the event. */
 const ownJobs = new Set<string>();
 /** "Stop all" was pressed: one notice for the run, not one per game. */
 let stoppingAll = false;
+/** This window's own "back up all": its summary speaks for every game that went well. */
+let ownRuns = 0;
 
 let initialized = false;
 let changedTimer: number | undefined;
@@ -101,7 +101,7 @@ function onChanged() {
 
 function onSync(progress: SyncProgress, withNotices: boolean) {
   useCloud.setState((s) => ({ jobs: { ...s.jobs, [progress.gameId]: progress } }));
-  if (!TERMINAL.has(progress.phase)) return;
+  if (isActivePhase(progress.phase)) return;
   window.setTimeout(() => {
     useCloud.setState((s) => {
       if (s.jobs[progress.gameId] !== progress) return s;
@@ -113,7 +113,8 @@ function onSync(progress: SyncProgress, withNotices: boolean) {
   // Automatic backups (game exit) speak for themselves; manual ones via their action.
   if (!withNotices || ownJobs.has(progress.gameId)) return;
   const t = getT().cloud.notices;
-  if (progress.phase === "done") notify({ tone: "success", title: t.savesBackedUp(progress.title) });
+  const inBulk = ownRuns > 0 || Boolean(useCloud.getState().status?.backupAll);
+  if (progress.phase === "done" && !inBulk) notify({ tone: "success", title: t.savesBackedUp(progress.title) });
   if (progress.phase === "failed") {
     notify({ tone: "error", title: t.backupFailed(progress.title), message: progress.message ?? undefined });
   }
@@ -174,11 +175,21 @@ export async function backupGame(game: { gameId: string; title: string }, force 
   }
 }
 
+/**
+ * What is at work after a cancel, from Rust itself: a job it no longer knows
+ * leaves the screen at once. `none`: there was nothing to stop, so the rows
+ * on screen were behind as well.
+ */
+function afterCancel(none: boolean): void {
+  const s = useCloud.getState();
+  void s.refreshStatus();
+  if (none && s.games !== null) void s.refreshGames();
+}
+
 /** Stops the game's backup; its own outcome then says that it was. `false` = it goes on. */
 export async function cancelBackup(gameId: string): Promise<boolean> {
   try {
-    // `false` from Rust: it finished in this very moment, and says so itself.
-    await ipc.cloud.cancelBackup(gameId);
+    afterCancel(!(await ipc.cloud.cancelBackup(gameId)));
     return true;
   } catch (e) {
     notify({ tone: "error", title: getT().cloud.notices.cancelFailed, message: errorMessage(e) });
@@ -190,7 +201,7 @@ export async function cancelBackup(gameId: string): Promise<boolean> {
 export async function cancelAllBackups(): Promise<boolean> {
   stoppingAll = true;
   try {
-    await ipc.cloud.cancelAllBackups();
+    afterCancel(!(await ipc.cloud.cancelAllBackups()));
     return true;
   } catch (e) {
     notify({ tone: "error", title: getT().cloud.notices.cancelFailed, message: errorMessage(e) });
@@ -203,6 +214,7 @@ export async function cancelAllBackups(): Promise<boolean> {
 }
 
 export async function backupAll(): Promise<void> {
+  ownRuns += 1;
   try {
     const r = await ipc.cloud.backupAll();
     const t = getT().cloud.notices;
@@ -219,6 +231,11 @@ export async function backupAll(): Promise<void> {
     else notify({ tone: "success", title: r.cancelled > 0 ? t.restDone : t.allDone, message: message || t.nothing });
   } catch (e) {
     notify({ tone: "error", title: getT().cloud.notices.bulkFailed, message: errorMessage(e) });
+  } finally {
+    // The last game's event may arrive just after the command resolves.
+    window.setTimeout(() => {
+      ownRuns -= 1;
+    }, LINGER_MS);
   }
 }
 
@@ -297,14 +314,6 @@ export const STATE_TONE: Record<SaveState, "ok" | "warn" | "idle"> = {
   noFiles: "idle",
   noPaths: "idle",
 };
-
-export function isActivePhase(phase: SyncPhase): boolean {
-  return !TERMINAL.has(phase);
-}
-
-export function isCancellablePhase(phase: SyncPhase): boolean {
-  return CANCELLABLE.has(phase);
-}
 
 const DATE_TIME: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
 

@@ -92,6 +92,9 @@ pub struct Volume {
 pub struct UninstallReport {
     /// PawnIO stayed: other programs use it too.
     pub pawnio_left: bool,
+    /// A killed service left fans at its own speed: the BIOS takes them back
+    /// when the computer restarts.
+    pub restart_needed: bool,
 }
 
 /// Coded (`hardware.*`), so the frontend words it; the Turkish text is the

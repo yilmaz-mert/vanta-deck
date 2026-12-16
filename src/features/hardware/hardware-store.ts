@@ -85,9 +85,9 @@ export async function uninstallHardware(): Promise<void> {
   const t = getT().hardware.notices;
   useHardwarePage.setState({ asking: null });
   const done = await run("uninstall", t.uninstallFailed, async () => {
-    const { pawnioLeft } = await ipc.hardware.uninstall();
+    const { pawnioLeft, restartNeeded } = await ipc.hardware.uninstall();
     useHardwarePage.setState({ selected: null });
-    notify({ tone: "success", title: t.uninstalled, message: pawnioLeft ? t.pawnioLeft : undefined });
+    notify({ tone: restartNeeded ? "info" : "success", title: t.uninstalled, message: restartNeeded ? t.restartNeeded : pawnioLeft ? t.pawnioLeft : undefined });
   });
   if (done) await loadHardware();
 }

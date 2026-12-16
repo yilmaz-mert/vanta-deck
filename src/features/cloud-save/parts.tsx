@@ -1,12 +1,13 @@
 /** Small cloud-save visuals shared by the page, the game panel and the overview. */
 import { CircleStop, CloudUpload } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { cancelBackup, isActivePhase, isCancellablePhase, STATE_TONE } from "@/app/cloud";
+import { cancelBackup, STATE_TONE } from "@/app/cloud";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
+import { isActivePhase, isCancellablePhase } from "@/lib/cloud-sync";
 import type { SaveState, SyncProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 

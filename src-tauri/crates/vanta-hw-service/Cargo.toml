@@ -20,7 +20,7 @@ default = ["service"]
 # What can be measured as a standard user: NVIDIA (NVML), CPU load, memory. Vanta Deck uses the library with only this.
 driverless = ["dep:nvml-wrapper", "dep:sysinfo"]
 # The binary's adapters: PawnIO, the named pipe, the Windows service. Never part of the app.
-service = ["driverless", "dep:windows-service", "dep:windows-sys", "dep:ctrlc", "dep:sha2"]
+service = ["driverless", "dep:windows-service", "dep:windows-sys", "dep:ctrlc", "dep:sha2", "dep:winreg"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -44,6 +44,7 @@ windows-sys = { version = "0.61", optional = true, features = [
 ] }
 ctrlc = { version = "3", optional = true }                     # `--console`: Ctrl+C without unsafe code
 sha2 = { version = "0.11", optional = true }                   # the PawnIO modules are loaded only with the pinned hash
+winreg = { version = "0.56", optional = true }                 # which start of Windows this is (`BootId`), read only
 
 # Not `workspace = true`: the workspace forbids unsafe code, and `forbid` cannot be lifted. Here it is denied everywhere
 # and allowed in exactly two modules, `pawnio/ffi.rs` and `pipe/ffi.rs`. The library forbids it again.

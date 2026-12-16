@@ -12,10 +12,18 @@
 //! 7. the profile; a lost sensor → the safe duty.
 //!
 //! Safety never waits for the ramp. Everything else does.
+//!
+//! # Standing still
+//! A fan is stopped only when a duty of 0 is asked for, or by a curve that may
+//! ([`FanSettings::zero_rpm`]). Any other duty is at least the fan's floor:
+//! the configured one, the one calibration found, or the one learned from a
+//! fan that kept stopping. The processor's own fans ([`FanReading::cpu`]) are
+//! never stopped and have a floor of [`CPU_FLOOR`] that no setting lowers.
 
 pub mod calibration;
 pub mod curve;
 pub mod sensors;
+pub mod tach;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,12 +32,15 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, FanMode, FanSettings, Profile};
 use crate::error::{HwError, HwResult, ReportedError};
 use crate::model::{FanId, FanReading, Readings};
+use crate::superio::MAX_RPM;
 use calibration::{Calibration, Progress, Run};
 use sensors::{Mixed, Sensors};
 
 pub const IDENTIFY_SECS: u32 = 5;
 pub const IDENTIFY_DUTY: u8 = 80;
 pub const MAX_BOOST_SECS: u32 = 600;
+/// Percent; the slowest for a fan that cools the processor.
+pub const CPU_FLOOR: u8 = 20;
 
 /// Below the critical temperature by this much the fans are normal again.
 const CRITICAL_RELEASE_C: f32 = 3.0;
@@ -45,6 +56,14 @@ const KICK_SECS: f32 = 2.0;
 const KICK_DUTY: u8 = 60;
 /// A fan that is powered, used to turn and shows no speed for this long.
 const STALL_SECS: f32 = 4.0;
+/// One that stopped twice at about the same duty is kept this much faster …
+const LEARN_STEP: u8 = 5;
+/// … up to here. What still stops then is broken or blocked: a push once in a
+/// while and not every few seconds.
+const LEARN_MAX: u8 = 50;
+const RARE_PUSH_SECS: f32 = 60.0;
+/// Faster than at 100 % by this much (tenths) is no speed of this fan.
+const OVER_TOP_TENTHS: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -74,6 +93,11 @@ pub enum Control {
 pub struct FanStatus {
     pub control: Control,
     pub target_duty: Option<u8>,
+    /// Where the ramp is going; what it will be in the end.
+    pub goal_duty: Option<u8>,
+    /// The slowest it turns (see "Standing still"); `None` from a service that
+    /// does not say.
+    pub floor_duty: Option<u8>,
     /// Where on its curve it stands: smoothed, after hysteresis.
     pub temp_c: Option<f32>,
     pub stalled: bool,
@@ -97,9 +121,21 @@ struct Fan {
     smoothed: Option<f32>,
     held: Option<f32>,
     kick_left: f32,
-    has_turned: bool,
     still_for: f32,
+    known: Known,
     status: FanStatus,
+}
+
+/// What was found out about the fan itself, whoever has it. In memory only.
+#[derive(Debug, Clone, Copy, Default)]
+struct Known {
+    has_turned: bool,
+    /// The duty it last stopped at although it was powered.
+    stopped_at: Option<u8>,
+    /// 0: nothing learned.
+    floor: u8,
+    /// Until the next push of one that stops whatever it gets.
+    rest: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -241,6 +277,16 @@ impl Engine {
         }
     }
 
+    /// The fastest the fan can turn. Not bound by its old calibration while it
+    /// is calibrated: it may have been replaced by a faster one.
+    pub fn rpm_limit(&self, fan: &str) -> u32 {
+        let measured = self.calibration.as_ref().and_then(Run::duty).is_some_and(|(current, _)| current == fan);
+        match self.calibrations.get(fan) {
+            Some(found) if found.connected && !measured => (found.max_rpm.saturating_mul(OVER_TOP_TENTHS) / 10).min(MAX_RPM),
+            _ => MAX_RPM,
+        }
+    }
+
     pub fn calibrations(&self) -> &BTreeMap<FanId, Calibration> {
         &self.calibrations
     }
@@ -329,6 +375,12 @@ impl Engine {
         let Some(run) = self.calibration.take() else { return };
         let results = run.into_results();
         self.calibration_changed |= !results.is_empty();
+        for fan in results.keys() {
+            // Measured now, not guessed any more.
+            if let Some(fan) = self.fans.get_mut(fan) {
+                fan.known = Known { has_turned: fan.known.has_turned, ..Known::default() };
+            }
+        }
         self.calibrations.extend(results);
     }
 
@@ -339,8 +391,11 @@ impl Engine {
         let settings = self.profile.fan(id);
         let calibration = self.calibrations.get(id).copied().filter(|found| found.connected).unwrap_or_default();
 
+        fan.status.temp_c = None;
         let wanted = self.wanted(id, settings, &mut fan, dt);
-        fan.status.target_duty = None;
+        fan.learn();
+        let limits = Limits::of(reading, settings, calibration, &fan.known, wanted);
+        (fan.status.target_duty, fan.status.goal_duty) = (None, None);
         let command = match wanted {
             Wanted::Bios => {
                 fan.release();
@@ -349,14 +404,15 @@ impl Engine {
             Wanted::Now(duty, control) => {
                 fan.duty = Some(f32::from(duty));
                 fan.kick_left = 0.0;
-                fan.status.control = control;
+                (fan.status.control, fan.status.goal_duty) = (control, Some(duty));
                 Command::Duty(duty)
             }
             Wanted::Ramped(target, control) => {
                 fan.status.control = control;
-                Command::Duty(fan.follow(target, reading, settings, calibration, dt))
+                Command::Duty(fan.follow(limits.apply(target), limits, reading, settings, calibration, dt))
             }
         };
+        fan.status.floor_duty = Some(limits.floor);
         if let Command::Duty(duty) = command {
             fan.status.target_duty = Some(duty);
         }
@@ -415,31 +471,76 @@ impl Engine {
     }
 }
 
-impl Fan {
-    fn release(&mut self) {
-        let has_turned = self.has_turned;
-        *self = Self { has_turned, ..Self::default() };
+/// How slow a fan may turn, and whether it may stand still.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    floor: u8,
+    may_stop: bool,
+}
+
+impl Limits {
+    fn of(reading: &FanReading, settings: &FanSettings, calibration: Calibration, known: &Known, wanted: Wanted) -> Self {
+        let own = if reading.cpu { CPU_FLOOR } else { 0 };
+        let asked = match wanted {
+            Wanted::Ramped(_, Control::Curve) => settings.zero_rpm,
+            Wanted::Ramped(target, _) => target <= 0.0,
+            _ => false,
+        };
+        Self { floor: settings.min_duty.max(calibration.min_spin_duty).max(known.floor).max(own), may_stop: asked && !reading.cpu }
     }
 
-    /// One step along the ramp.
-    fn follow(&mut self, target: f32, reading: &FanReading, settings: &FanSettings, calibration: Calibration, dt: f32) -> u8 {
-        let floor = f32::from(settings.min_duty.max(calibration.min_spin_duty));
-        let target = if target >= floor {
+    fn apply(self, target: f32) -> f32 {
+        let floor = f32::from(self.floor);
+        if target >= floor {
             target
-        } else if settings.zero_rpm {
+        } else if self.may_stop {
             0.0
         } else {
             floor
-        };
+        }
+    }
+}
+
+impl Fan {
+    fn release(&mut self) {
+        *self = Self { known: self.known, ..Self::default() };
+    }
+
+    /// Powered, used to turn, and stands still for too long.
+    fn is_stuck(&self) -> bool {
+        self.still_for > STALL_SECS
+    }
+
+    /// A fan that stops, is pushed, and stops again at the same duty would do
+    /// so forever: from the second time on it is kept faster.
+    fn learn(&mut self) {
+        let Some(duty) = self.duty.filter(|duty| *duty > 0.0 && self.is_stuck()) else { return };
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0-100")]
+        let duty = duty.round() as u8;
+        let again = self.known.stopped_at.replace(duty).is_some_and(|before| before.abs_diff(duty) < LEARN_STEP);
+        if again && duty < LEARN_MAX {
+            self.known.floor = (duty + LEARN_STEP).min(LEARN_MAX);
+        }
+    }
+
+    /// One step along the ramp. `target` is within `limits`.
+    fn follow(&mut self, target: f32, limits: Limits, reading: &FanReading, settings: &FanSettings, calibration: Calibration, dt: f32) -> u8 {
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0-100")]
+        let goal = target.round().clamp(0.0, 100.0) as u8;
+        self.status.goal_duty = Some(goal);
         // Taken over from the BIOS: go on from where it is.
         let current = self.duty.or(reading.duty_percent).unwrap_or(target).clamp(0.0, 100.0);
         let next = curve::ramp(current, target, f32::from(settings.ramp_up), f32::from(settings.ramp_down), dt);
-        let next = curve::above_floor(next, target, floor);
+        let next = curve::above_floor(next, target, f32::from(limits.floor));
         self.duty = Some(next);
 
-        let starts = next > 0.0 && (current <= 0.0 || self.still_for > STALL_SECS);
-        if starts && settings.kick_start && self.kick_left <= 0.0 {
+        self.known.rest = (self.known.rest - dt).max(0.0);
+        let stuck = self.is_stuck() && self.known.rest <= 0.0;
+        if next > 0.0 && (current <= 0.0 || stuck) && settings.kick_start && self.kick_left <= 0.0 {
             self.kick_left = KICK_SECS;
+            if stuck && next >= f32::from(LEARN_MAX) {
+                self.known.rest = RARE_PUSH_SECS;
+            }
         }
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0-100")]
         let duty = next.round().clamp(0.0, 100.0) as u8;
@@ -453,15 +554,15 @@ impl Fan {
 
     fn watch_stall(&mut self, command: Command, reading: &FanReading, wanted: Wanted, dt: f32) {
         let turns = reading.rpm.is_some_and(|rpm| rpm > 0);
-        self.has_turned |= turns;
+        self.known.has_turned |= turns;
         let calibrating = matches!(wanted, Wanted::Now(_, Control::Calibrating));
         let powered = matches!(command, Command::Duty(duty) if duty > 0);
-        if turns || !powered || calibrating || !self.has_turned || reading.rpm.is_none() {
+        if turns || !powered || calibrating || !self.known.has_turned || reading.rpm.is_none() {
             self.still_for = 0.0;
             self.status.stalled = false;
             return;
         }
-        if self.still_for > STALL_SECS {
+        if self.is_stuck() {
             // The push was just given; wait again before the next one.
             self.still_for = 0.0;
             self.status.stalled = true;
@@ -520,7 +621,7 @@ mod tests {
     }
 
     fn fan(id: &str) -> FanReading {
-        FanReading { id: id.into(), label: id.into(), rpm: Some(900), duty_percent: Some(40.0), controllable: true }
+        FanReading { id: id.into(), label: id.into(), rpm: Some(900), duty_percent: Some(40.0), controllable: true, cpu: false }
     }
 
     fn readings(cpu: Option<f32>, gpu: Option<f32>) -> Readings {
@@ -674,6 +775,94 @@ mod tests {
         world.readings.fans.iter_mut().for_each(|fan| fan.rpm = Some(700));
         world.tick();
         assert!(!world.warns("hardware.fanStalled"));
+        Ok(())
+    }
+
+    /// Turns from `stall` percent on, as a real fan would; 60 % starts it.
+    fn turns_from(world: &mut World, stall: u8, command: Option<Command>) {
+        for fan in &mut world.readings.fans {
+            let turning = fan.rpm.is_some_and(|rpm| rpm > 0);
+            let needs = if turning { stall } else { 60 };
+            fan.rpm = Some(if matches!(command, Some(Command::Duty(duty)) if duty >= needs) { 600 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn a_fan_that_keeps_stopping_is_kept_faster_instead_of_being_pushed_forever() -> HwResult<()> {
+        let mut world = World::new(FanSettings { mode: FanMode::Fixed { duty: 20 }, ..direct() })?;
+        let mut pushes = 0;
+        for _ in 0..120 {
+            let command = world.tick();
+            turns_from(&mut world, 33, command);
+            pushes += u32::from(command == Some(Command::Duty(60)));
+        }
+        assert!(pushes <= 16, "{pushes} seconds of pushing");
+        assert_eq!(world.run(1), Some(Command::Duty(35)), "20, 25 and 30 % did not keep it turning");
+        let status = world.engine.status().fans.remove(FAN).unwrap_or_default();
+        assert_eq!((status.floor_duty, status.goal_duty, status.stalled), (Some(35), Some(35), false));
+        Ok(())
+    }
+
+    #[test]
+    fn a_blocked_fan_is_pushed_once_a_minute_and_stays_reported() -> HwResult<()> {
+        let mut world = World::new(FanSettings { mode: FanMode::Fixed { duty: 50 }, ..direct() })?;
+        world.run(2);
+        world.readings.fans.iter_mut().for_each(|fan| fan.rpm = Some(0));
+        world.run(10);
+        assert!(world.warns("hardware.fanStalled"));
+        let pushes = (0..120).filter(|_| world.tick() == Some(Command::Duty(60))).count();
+        assert!((2..=6).contains(&pushes), "{pushes}");
+        assert!(world.warns("hardware.fanStalled"));
+        Ok(())
+    }
+
+    #[test]
+    fn off_means_off_only_for_a_fixed_duty_of_zero() -> HwResult<()> {
+        let fixed = |duty, zero_rpm| FanSettings { mode: FanMode::Fixed { duty }, zero_rpm, ..direct() };
+        let mut world = World::new(fixed(0, false))?;
+        assert_eq!(world.run(3), Some(Command::Duty(0)));
+        world.readings.fans.iter_mut().for_each(|fan| fan.rpm = Some(0));
+        world.run(20);
+        assert!(!world.warns("hardware.fanStalled"), "it was told to");
+        assert_eq!(World::new(fixed(12, true))?.run(3), Some(Command::Duty(20)), "what a curve may do is not for a fixed duty");
+        // The curve says 20 % at 30 °C, the floor is 25 %.
+        let curve = |zero_rpm| FanSettings { min_duty: 25, zero_rpm, ..direct() };
+        assert_eq!(World::new(curve(false))?.temps(Some(30.0), None).run(3), Some(Command::Duty(25)));
+        assert_eq!(World::new(curve(true))?.temps(Some(30.0), None).run(3), Some(Command::Duty(0)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_processors_fan_is_never_stopped() -> HwResult<()> {
+        let stopping = [
+            FanSettings { mode: FanMode::Fixed { duty: 0 }, min_duty: 0, ..direct() },
+            FanSettings {
+                mode: FanMode::Curve { points: vec![CurvePoint { temp: 60, duty: 0 }, CurvePoint { temp: 80, duty: 100 }] },
+                min_duty: 0,
+                zero_rpm: true,
+                ..direct()
+            },
+        ];
+        for settings in stopping {
+            let mut world = World::new(settings)?;
+            world.readings.fans.iter_mut().for_each(|fan| fan.cpu = true);
+            assert_eq!(world.run(5), Some(Command::Duty(CPU_FLOOR)));
+            world.engine.set_override(FAN, Some(0))?;
+            assert_eq!(world.run(5), Some(Command::Duty(CPU_FLOOR)), "nor by hand");
+            assert_eq!(world.engine.status().fans.get(FAN).and_then(|fan| fan.floor_duty), Some(CPU_FLOOR));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_fan_cannot_reach_is_known_after_calibration_and_open_during_it() -> HwResult<()> {
+        let mut world = World::new(direct())?;
+        world.tick();
+        assert_eq!(world.engine.rpm_limit(FAN), MAX_RPM);
+        world.engine.calibrations.insert(FAN.into(), Calibration { connected: true, max_rpm: 1500, min_spin_duty: 20, start_duty: 20 });
+        assert_eq!((world.engine.rpm_limit(FAN), world.engine.rpm_limit(OTHER)), (1950, MAX_RPM));
+        world.engine.calibrate(vec![FAN.into()])?;
+        assert_eq!(world.engine.rpm_limit(FAN), MAX_RPM, "a faster fan may be there now");
         Ok(())
     }
 

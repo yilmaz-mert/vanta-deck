@@ -203,11 +203,11 @@ impl<M: Machine> Engine<M> {
             tracing::debug!(error = %err, "left the hardware uninstall script for the next start");
         }
         self.forget_files();
-        installer::uninstalled(code?)?;
+        let restart_needed = installer::uninstalled(code?)?;
         *lock(&self.held) = None;
         let pawnio_left = self.has_pawnio();
-        tracing::info!(pawnio_left, "hardware service removed");
-        Ok(UninstallReport { pawnio_left })
+        tracing::info!(pawnio_left, restart_needed, "hardware service removed");
+        Ok(UninstallReport { pawnio_left, restart_needed })
     }
 
     // ── Starting and stopping ────────────────────────────────────────────
@@ -639,7 +639,7 @@ mod tests {
         *lock(&w.pc.answer) = || Ok(18);
         assert_eq!(code(w.engine.uninstall()).as_deref(), Some("hardware.uninstallFailed"));
         *lock(&w.pc.answer) = || Ok(0);
-        assert_eq!(w.engine.uninstall()?, UninstallReport { pawnio_left: true });
+        assert_eq!(w.engine.uninstall()?, UninstallReport { pawnio_left: true, restart_needed: false });
         let state = w.engine.state()?;
         assert_eq!((state.status, state.profiles.iter().filter(|p| !p.fans.is_empty()).count()), (ServiceStatus::NotInstalled, 1));
         assert_eq!(fs::read_dir(w.root.join("staging"))?.count(), 0, "the script goes too");

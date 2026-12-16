@@ -6,7 +6,6 @@ import {
   cancelAllBackups,
   formatAgo,
   formatDateTime,
-  isActivePhase,
   loadCloudGames,
   mutateCloudGame,
   scanRemote,
@@ -24,6 +23,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
+import { isActivePhase } from "@/lib/cloud-sync";
 import { type BulkProgress, type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";

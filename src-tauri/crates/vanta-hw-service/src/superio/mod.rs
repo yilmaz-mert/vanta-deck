@@ -42,6 +42,14 @@ pub trait LpcPort {
     }
 }
 
+/// No fan for a motherboard's socket turns faster; a counter without pulses
+/// shows such numbers.
+pub const MAX_RPM: u32 = 10_000;
+
+/// The sockets of the processor's cooler, as the chips' makers name them
+/// (ITE only counts: its first one).
+const CPU_SOCKETS: [&str; 4] = ["CPUFAN", "CPU_FAN", "PUMP_FAN", "FAN1"];
+
 const LOGICAL_DEVICE: u8 = 0x07;
 const CHIP_ID: u8 = 0x20;
 const BASE_ADDRESS: u8 = 0x60;
@@ -241,8 +249,9 @@ impl<P: LpcPort> SuperIo<P> {
                     let family = chip.family;
                     fans.extend(chip_fans.into_iter().enumerate().map(|(index, fan)| FanReading {
                         id: format!("{}/{index}", chip.key),
+                        cpu: CPU_SOCKETS.contains(&fan.label.as_str()),
                         label: fan.label,
-                        rpm: fan.rpm,
+                        rpm: fan.rpm.filter(|rpm| *rpm <= MAX_RPM),
                         duty_percent: fan.duty.map(to_percent),
                         controllable: !chip.info.read_only && family.is_some_and(|f| f.control_registers(index).is_some()),
                     }));

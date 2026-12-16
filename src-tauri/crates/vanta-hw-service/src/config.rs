@@ -64,7 +64,8 @@ pub struct FanSettings {
     pub ramp_down: u8,
     /// The slowest the fan may turn.
     pub min_duty: u8,
-    /// Below `min_duty` it stands still instead.
+    /// A curve below `min_duty` stops the fan instead. Read for a curve only:
+    /// a fixed duty says itself whether the fan stands still.
     pub zero_rpm: bool,
     /// A short push when it starts from standstill.
     pub kick_start: bool,
@@ -75,6 +76,7 @@ pub struct FanSettings {
 pub enum FanMode {
     #[default]
     Bios,
+    /// 0 stops the fan; less than it can turn at is the slowest it can.
     Fixed {
         duty: u8,
     },

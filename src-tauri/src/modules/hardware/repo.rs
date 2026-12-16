@@ -1,12 +1,14 @@
-//! SQL of fan profiles (migration 27), and the service's config made of it.
+//! SQL of fan profiles (migrations 27 and 28), and the service's config made of it.
 //! A row that no longer parses is left out: that fan then follows its profile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use vanta_hw_service::config::{Config, FanSettings, Profile};
+use vanta_hw_service::config::{Config, FanMode, FanSettings, Profile};
+use vanta_hw_service::engine::CPU_FLOOR;
 use vanta_hw_service::error::HwError;
+use vanta_hw_service::model::FanId;
 use vanta_hw_service::profiles::{BIOS, builtin};
 
 use super::model::{FanLabel, FanProfile, HardwareError};
@@ -64,7 +66,7 @@ pub fn set_fan(c: &Connection, profile: &str, fan: &str, settings: Option<&FanSe
         return Ok(());
     };
     chosen.fans.insert(fan.to_owned(), settings.clone());
-    config_of(BIOS, &all).validate().map_err(HardwareError::from)?;
+    config_of(BIOS, &all, &BTreeSet::new()).validate().map_err(HardwareError::from)?;
     let json = serde_json::to_string(settings).map_err(|err| HardwareError::from(HwError::InvalidConfig(err.to_string())))?;
     c.execute(
         "INSERT INTO hardware_fan_configs (profile_id, fan_id, settings_json) VALUES (?1, ?2, ?3)
@@ -93,15 +95,37 @@ pub fn set_label(c: &Connection, fan: &str, name: Option<&str>, hidden: bool) ->
     Ok(())
 }
 
-/// What the service reads: the user's profile, and those they changed.
-pub fn config(c: &Connection) -> AppResult<Config> {
-    Ok(config_of(&active_profile(c)?, &profiles(c)?))
+/// Fans the user said must never stand still, e.g. a pump on any socket.
+fn protected(c: &Connection) -> AppResult<BTreeSet<FanId>> {
+    let mut query = c.prepare("SELECT fan_id FROM hardware_fans WHERE protected")?;
+    Ok(query.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
-fn config_of(active: &str, profiles: &[FanProfile]) -> Config {
+/// What the service reads: the user's profile, and those they changed.
+pub fn config(c: &Connection) -> AppResult<Config> {
+    Ok(config_of(&active_profile(c)?, &profiles(c)?, &protected(c)?))
+}
+
+/// A protected fan's settings are written so that no service, however old,
+/// stops it. The database keeps what the user chose.
+fn config_of(active: &str, profiles: &[FanProfile], protected: &BTreeSet<FanId>) -> Config {
     let changed = profiles.iter().filter(|p| p.id != BIOS && (!p.fans.is_empty() || builtin(&p.id).is_none()));
-    let profiles = changed.map(|p| Profile { id: p.id.clone(), fans: p.fans.clone(), others: p.others.clone() }).collect();
+    let profiles = changed
+        .map(|p| {
+            let mut fans = p.fans.clone();
+            fans.iter_mut().filter(|(id, _)| protected.contains(*id)).for_each(|(_, settings)| keep_turning(settings));
+            Profile { id: p.id.clone(), fans, others: p.others.clone() }
+        })
+        .collect();
     Config { active_profile: active.to_owned(), profiles, ..Config::default() }
+}
+
+fn keep_turning(settings: &mut FanSettings) {
+    settings.min_duty = settings.min_duty.max(CPU_FLOOR);
+    settings.zero_rpm = false;
+    if let FanMode::Fixed { duty } = &mut settings.mode {
+        *duty = (*duty).max(CPU_FLOOR);
+    }
 }
 
 #[cfg(test)]
@@ -163,8 +187,36 @@ mod tests {
             assert_eq!(code(set_fan(c, BIOS, "a/1", Some(&fixed(40)))).as_deref(), Some("hardware.profileFixed"));
             assert_eq!(code(set_fan(c, "turbo", "a/1", Some(&fixed(40)))).as_deref(), Some("hardware.unknownProfile"));
             // A row someone edited is not trusted either.
-            c.execute("INSERT INTO hardware_fan_configs VALUES ('silent', 'a/1', '{\"rampUp\": 0}'), ('silent', 'a/2', 'x')", [])?;
+            let rows = "INSERT INTO hardware_fan_configs (profile_id, fan_id, settings_json) VALUES ('silent', 'a/1', '{\"rampUp\": 0}'), ('silent', 'a/2', 'x')";
+            c.execute(rows, [])?;
             assert_eq!(config(c)?, Config::default());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_protected_fan_is_never_told_to_stop_and_the_users_choice_is_kept() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            c.execute("INSERT INTO hardware_fans (fan_id, protected) VALUES ('a/1', 1)", [])?;
+            let points = vec![CurvePoint { temp: 40, duty: 0 }, CurvePoint { temp: 80, duty: 100 }];
+            let curve = FanSettings { mode: FanMode::Curve { points }, min_duty: 5, zero_rpm: true, ..FanSettings::default() };
+            for (chosen, mode) in [(fixed(0), FanMode::Fixed { duty: 20 }), (curve.clone(), curve.mode.clone())] {
+                for fan in ["a/1", "a/2"] {
+                    set_fan(c, SILENT, fan, Some(&chosen))?;
+                }
+                let silent = config(c)?.profile(SILENT).map_err(HardwareError::from)?;
+                let written = silent.fan("a/1");
+                assert_eq!((&written.mode, written.min_duty, written.zero_rpm), (&mode, 20, false));
+                assert_eq!(silent.fan("a/2"), &chosen, "only the one that is protected");
+                assert!(profiles(c)?.iter().any(|p| p.fans.get("a/1") == Some(&chosen)));
+            }
+            // A protected fan without settings of its own follows the profile: that must be safe too.
+            for id in BUILTIN.iter().filter(|id| **id != BIOS) {
+                let others = builtin(id).map(|p| p.others).unwrap_or_default();
+                let mut guarded = others.clone();
+                keep_turning(&mut guarded);
+                assert_eq!(guarded, others, "{id}");
+            }
             Ok(())
         })
     }

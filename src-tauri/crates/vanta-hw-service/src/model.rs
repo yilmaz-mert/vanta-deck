@@ -104,6 +104,9 @@ pub struct FanReading {
     pub rpm: Option<u32>,
     pub duty_percent: Option<f32>,
     pub controllable: bool,
+    /// Cools the processor (its cooler's or pump's own socket): it is never
+    /// stopped, whatever the settings say.
+    pub cpu: bool,
 }
 
 /// What the motherboard part of the telemetry rests on.

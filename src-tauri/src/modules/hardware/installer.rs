@@ -21,6 +21,8 @@ pub const UNINSTALL: &str = include_str!("uninstall.ps1");
 const EXIT_BLOCKED: i32 = 14;
 /// PawnIO's own installer did not succeed.
 const EXIT_PAWNIO: i32 = 19;
+/// Windows' own "done, restart the computer".
+const EXIT_RESTART: i32 = 3010;
 
 /// `files` are already checked and held; the script checks them again at
 /// their destination.
@@ -49,8 +51,13 @@ pub fn installed(code: i32) -> Result<(), HardwareError> {
     }
 }
 
-pub fn uninstalled(code: i32) -> Result<(), HardwareError> {
-    if code == 0 { Ok(()) } else { Err(HardwareError::UninstallFailed(code)) }
+/// Whether the computer must be restarted for the BIOS to have its fans back.
+pub fn uninstalled(code: i32) -> Result<bool, HardwareError> {
+    match code {
+        0 => Ok(false),
+        EXIT_RESTART => Ok(true),
+        step => Err(HardwareError::UninstallFailed(step)),
+    }
 }
 
 #[cfg(test)]
@@ -126,6 +133,7 @@ mod tests {
     fn a_service_that_does_not_stop_is_not_removed() {
         let at = |text: &str| UNINSTALL.find(text).unwrap_or(usize::MAX);
         assert!(at("exit 18") < at("& $sc delete") && at("& $sc delete") < at("Remove-Folder $bin"));
+        assert!(at("ReadAllText($data + '\\bios-backup.json')") < at("Remove-Folder $settings"), "looked at while it is there");
         assert_eq!(UNINSTALL.matches("[IO.Directory]::Delete($path, $false)").count(), 1, "never a whole tree");
         assert!(!UNINSTALL.contains('@') && UNINSTALL.is_ascii());
     }
@@ -134,7 +142,7 @@ mod tests {
     fn exit_codes_say_what_happened() {
         assert_eq!((installed(0), installed(14), installed(19)), (Ok(()), Err(HardwareError::Antivirus), Err(HardwareError::PawnIoFailed)));
         assert_eq!(installed(16), Err(HardwareError::InstallFailed(16)));
-        assert_eq!((uninstalled(0), uninstalled(18)), (Ok(()), Err(HardwareError::UninstallFailed(18))));
+        assert_eq!((uninstalled(0), uninstalled(3010), uninstalled(18)), (Ok(false), Ok(true), Err(HardwareError::UninstallFailed(18))));
     }
 
     /// Parses only: nothing in the scripts runs.

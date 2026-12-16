@@ -138,6 +138,7 @@ export const errors = {
     noController: "Anakartta tanınan bir fan denetleyicisi yok. Sıcaklıklar gösterilir, fanlar BIOS'ta kalır.",
     controllerFailed: "Anakartın fan denetleyicisi yanıt vermiyor; fanlar BIOS'ta kaldı.",
     foreignBackup: "Kayıtlı BIOS fan ayarı bu anakartın değil; fanlara dokunulmadı. Onar, kaydı yeniler.",
+    noBackup: "Yeni tanınan bir fan soketinin BIOS ayarı daha önce kaydedilmemiş; o fan BIOS'ta kaldı. Bilgisayarı yeniden başlatınca yönetilebilir.",
     serviceFailed: "Donanım servisi beklenmedik biçimde durdu. Yeniden başlat; sürerse onar.",
     pipeFailed: "Servis, Vanta Deck ile konuşacağı kanalı açamadı. Yeniden başlat; sürerse onar.",
     critical: "İşlemci ya da ekran kartı kritik sıcaklıkta. Kontrol edilen bütün fanlar tam hızda dönüyor.",

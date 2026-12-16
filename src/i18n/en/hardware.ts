@@ -188,6 +188,7 @@ export const hardware: Messages["hardware"] = {
     repairFailed: "Couldn't repair the hardware service",
     uninstalled: "Hardware service removed",
     pawnioLeft: "The PawnIO driver stayed; you can remove it in Windows Settings → Apps.",
+    restartNeeded: "The service had ended unexpectedly before. Restart the computer to give the fans back to the BIOS.",
     uninstallFailed: "Couldn't remove the hardware service",
     startFailed: "Couldn't start the hardware service",
     stopFailed: "Couldn't stop the hardware service",

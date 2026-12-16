@@ -1,12 +1,13 @@
 import { Archive, ChevronDown, HardDriveDownload, History, ScanSearch } from "lucide-react";
 import { useEffect, useState } from "react";
-import { backupGame, formatAgo, formatDateTime, isActivePhase, scanDisk, useCloud } from "@/app/cloud";
+import { backupGame, formatAgo, formatDateTime, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { isActivePhase } from "@/lib/cloud-sync";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";

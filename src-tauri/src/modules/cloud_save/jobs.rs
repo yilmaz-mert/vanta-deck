@@ -190,6 +190,15 @@ impl Jobs {
         ids
     }
 
+    /// Ids of the games whose backup waits, sorted. One that starts is in both
+    /// lists for a moment, never in neither.
+    pub fn waiting(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.state().waiting.iter().map(|q| q.game.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     pub fn bulk(&self) -> Option<BulkProgress> {
         self.state().bulk.as_ref().map(|bulk| bulk.progress)
     }
@@ -318,6 +327,21 @@ mod tests {
         let mut titles: Vec<String> = jobs.busy().into_iter().map(|b| b.title).collect();
         titles.sort();
         assert_eq!(titles, ["A", "B"]);
+        Ok(())
+    }
+
+    /// The window drops a job that is in neither list.
+    #[test]
+    fn a_waiting_backup_is_listed_until_it_is_over() -> AppResult<()> {
+        let jobs = Jobs::default();
+        let (waiting, again) = (jobs.wait(&game("b")), jobs.wait(&game("b")));
+        let _other = jobs.wait(&game("a"));
+        assert_eq!(jobs.waiting(), ["a", "b"]);
+        assert!(jobs.active().is_empty());
+        let job = jobs.begin_backup(&game("b"), &waiting.cancel)?;
+        assert_eq!((jobs.active(), jobs.waiting()), (vec!["b".to_owned()], vec!["a".to_owned(), "b".to_owned()]));
+        drop((job, waiting, again));
+        assert_eq!(jobs.waiting(), ["a"]);
         Ok(())
     }
 }

@@ -190,6 +190,7 @@ export const hardware = {
     repairFailed: "Donanım servisi onarılamadı",
     uninstalled: "Donanım servisi kaldırıldı",
     pawnioLeft: "PawnIO sürücüsü kaldı; istersen Windows Ayarları → Uygulamalar'dan kaldırabilirsin.",
+    restartNeeded: "Servis daha önce beklenmedik biçimde kapanmıştı. Fanların BIOS ayarına dönmesi için bilgisayarı yeniden başlat.",
     uninstallFailed: "Donanım servisi kaldırılamadı",
     startFailed: "Donanım servisi başlatılamadı",
     stopFailed: "Donanım servisi durdurulamadı",

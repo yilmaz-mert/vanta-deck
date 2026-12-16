@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "test": "node --test scripts/format.test.mjs scripts/install-options.test.mjs scripts/catalog-view.test.mjs scripts/error-text.test.mjs scripts/game-extras.test.mjs scripts/move-rules.test.mjs scripts/torrent-summary.test.mjs scripts/network.test.mjs scripts/dpi-view.test.mjs scripts/hardware-view.test.mjs scripts/build-service.test.mjs scripts/outcome.test.mjs",
+    "test": "node --test scripts/format.test.mjs scripts/install-options.test.mjs scripts/catalog-view.test.mjs scripts/error-text.test.mjs scripts/game-extras.test.mjs scripts/move-rules.test.mjs scripts/torrent-summary.test.mjs scripts/network.test.mjs scripts/dpi-view.test.mjs scripts/hardware-view.test.mjs scripts/build-service.test.mjs scripts/outcome.test.mjs scripts/cloud-sync.test.mjs",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
     "sidecar:fetch": "node scripts/fetch-sidecars.mjs",

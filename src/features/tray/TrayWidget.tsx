@@ -1,11 +1,12 @@
 import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, Maximize2, PackageOpen, Pause, Play, Power } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
+import { backupAll, ensureCloudStatus, formatAgo, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
 import { loadServices } from "@/app/network-services";
 import { useNotices } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { isActivePhase } from "@/lib/cloud-sync";
 import { formatSpeed } from "@/lib/format";
 import { GameCover } from "@/components/game/GameCover";
 import { InstallLine } from "@/components/game/InstallLine";

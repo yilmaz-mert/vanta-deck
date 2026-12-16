@@ -6,6 +6,20 @@ use std::rc::Rc;
 
 use super::*;
 
+/// A count of 90 is 15,000 turns a minute: what an unpowered counter showed.
+#[test]
+fn a_count_no_fan_can_reach_is_not_a_speed() {
+    let chip = FakeChip::nct6798d();
+    let (mut io, _) = SuperIo::detect(vec![chip.clone()], "");
+    let read = |io: &mut SuperIo<FakeChip>| io.read().1.into_iter().find(|fan| fan.label == "CPUFAN").map(|fan| (fan.cpu, fan.rpm));
+    assert_eq!(read(&mut io), Some((true, Some(1000))));
+    for (high, low, rpm) in [(90u8 >> 5, 90 & 0x1F, None), (0xFF, 0x1F, Some(0)), (0x04, 0x07, Some(10_000))] {
+        chip.bus.borrow_mut().registers.extend([(0x4B2, high), (0x4B3, low)]);
+        assert_eq!(read(&mut io), Some((true, rpm)), "{high:#x} {low:#x}");
+    }
+    assert!(io.read().1.iter().filter(|fan| fan.label != "CPUFAN").all(|fan| !fan.cpu));
+}
+
 const BASE: u16 = 0x290;
 
 #[derive(Clone, Copy, PartialEq)]

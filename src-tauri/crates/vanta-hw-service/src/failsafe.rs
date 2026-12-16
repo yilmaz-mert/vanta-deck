@@ -10,6 +10,7 @@
 //!   follows one that was killed: it restores those registers before anything
 //!   else, and does not take the killed one's values for the BIOS's. After a
 //!   new start of Windows the BIOS has set its registers itself.
+//! - Only a fan that is in it may be written to ([`Failsafe::fan`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -18,9 +19,29 @@ use crate::error::HwResult;
 use crate::files::{BIOS_BACKUP_FILE, Files};
 use crate::model::FanId;
 
+/// A file of another version is not understood and its fans not given back:
+/// a new field is optional instead.
 const VERSION: u32 = 1;
 /// Windows derives its start time from a clock that may be set.
 const SAME_BOOT_SECS: u64 = 60;
+
+/// Which start of Windows this is.
+#[derive(Debug, Clone, Copy)]
+pub struct Boot {
+    /// When, unix seconds. Moves when the clock is set.
+    pub time: u64,
+    /// Windows' own count of its starts; `None`: it does not say.
+    pub id: Option<u32>,
+}
+
+impl Boot {
+    fn is_of(self, backup: &BiosBackup) -> bool {
+        match (self.id, backup.boot_id) {
+            (Some(this), Some(saved)) => this == saved,
+            _ => backup.boot_time.abs_diff(self.time) <= SAME_BOOT_SECS,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +49,8 @@ pub struct BiosBackup {
     pub version: u32,
     /// When Windows started, unix seconds.
     pub boot_time: u64,
+    #[serde(default)]
+    pub boot_id: Option<u32>,
     pub active: bool,
     pub fans: Vec<FanBackup>,
 }
@@ -53,18 +76,17 @@ pub struct SavedRegister {
 #[derive(Debug)]
 pub struct Failsafe {
     files: Files,
-    boot_time: u64,
+    boot: Boot,
     backup: Option<BiosBackup>,
     /// Of a service that was killed; not undone yet.
     left_behind: Option<BiosBackup>,
 }
 
 impl Failsafe {
-    pub fn new(files: Files, boot_time: u64) -> Self {
-        let left_behind = files
-            .read_data::<BiosBackup>(BIOS_BACKUP_FILE)
-            .filter(|left| left.version == VERSION && left.active && left.boot_time.abs_diff(boot_time) <= SAME_BOOT_SECS);
-        Self { files, boot_time, backup: None, left_behind }
+    pub fn new(files: Files, boot: Boot) -> Self {
+        let left_behind =
+            files.read_data::<BiosBackup>(BIOS_BACKUP_FILE).filter(|left| left.version == VERSION && left.active && boot.is_of(left));
+        Self { files, boot, backup: None, left_behind }
     }
 
     /// Undoes what a killed service left behind. Until that worked no fan is
@@ -82,7 +104,8 @@ impl Failsafe {
     pub fn arm(&mut self, backend: &mut dyn HardwareBackend) -> HwResult<()> {
         self.recover(backend)?;
         if self.backup.is_none() {
-            self.backup = Some(BiosBackup { version: VERSION, boot_time: self.boot_time, active: false, fans: backend.backup()? });
+            let Boot { time, id } = self.boot;
+            self.backup = Some(BiosBackup { version: VERSION, boot_time: time, boot_id: id, active: false, fans: backend.backup()? });
         }
         self.set_active(true)
     }
@@ -115,7 +138,7 @@ mod tests {
     use crate::error::HwError;
     use crate::files::tests::TempDir;
 
-    const BOOT: u64 = 1_700_000_000;
+    const BOOT: Boot = Boot { time: 1_700_000_000, id: Some(176) };
 
     fn saved(dir: &TempDir) -> Option<BiosBackup> {
         dir.files().read_data(BIOS_BACKUP_FILE)
@@ -128,7 +151,7 @@ mod tests {
         let mut failsafe = Failsafe::new(dir.files(), BOOT);
         failsafe.arm(&mut backend)?;
         let first = saved(&dir);
-        assert!(first.as_ref().is_some_and(|b| b.active && b.fans.len() == 2 && b.boot_time == BOOT));
+        assert!(first.as_ref().is_some_and(|b| b.active && b.fans.len() == 2 && b.boot_time == BOOT.time && b.boot_id == BOOT.id));
         backend.set_duty("a/0", 100)?;
         failsafe.arm(&mut backend)?;
         assert_eq!(saved(&dir), first, "not overwritten with our own values");
@@ -159,7 +182,7 @@ mod tests {
         backend.set_duty("a/0", 35)?;
         drop(killed);
 
-        let mut next = Failsafe::new(dir.files(), BOOT + 2);
+        let mut next = Failsafe::new(dir.files(), Boot { time: BOOT.time + 2, ..BOOT });
         next.recover(&mut backend)?;
         assert!(backend.is_bios("a/0"));
         assert!(saved(&dir).is_some_and(|b| !b.active));
@@ -191,10 +214,41 @@ mod tests {
         let dir = TempDir::new("reboot").map_err(HwError::ReadConfig)?;
         let mut backend = MockBackend::with_fans(&["a/0"]);
         Failsafe::new(dir.files(), BOOT).arm(&mut backend)?;
-        let mut next = Failsafe::new(dir.files(), BOOT + 3600);
+        for later in [Boot { time: BOOT.time + 3600, id: Some(177) }, Boot { time: BOOT.time + 3600, id: None }, Boot { time: BOOT.time + 5, id: Some(177) }] {
+            let mut next = Failsafe::new(dir.files(), later);
+            next.recover(&mut backend)?;
+            assert_eq!(backend.restores(), 0);
+            assert!(next.fan("a/0").is_none(), "read anew");
+        }
+        Ok(())
+    }
+
+    /// The time zone, a time server or a person moved the clock meanwhile.
+    #[test]
+    fn a_clock_that_was_set_does_not_hide_a_killed_service() -> HwResult<()> {
+        let dir = TempDir::new("clock").map_err(HwError::ReadConfig)?;
+        let mut backend = MockBackend::with_fans(&["a/0"]);
+        Failsafe::new(dir.files(), BOOT).arm(&mut backend)?;
+        backend.set_duty("a/0", 0)?;
+        let mut next = Failsafe::new(dir.files(), Boot { time: BOOT.time + 3 * 3600, ..BOOT });
         next.recover(&mut backend)?;
-        assert_eq!(backend.restores(), 0);
-        assert!(next.fan("a/0").is_none(), "read anew");
+        assert!(backend.is_bios("a/0") && backend.restores() == 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_backup_of_an_older_version_is_still_put_back() -> HwResult<()> {
+        let dir = TempDir::new("old-backup").map_err(HwError::ReadConfig)?;
+        let mut backend = MockBackend::with_fans(&["a/0"]);
+        Failsafe::new(dir.files(), Boot { id: None, ..BOOT }).arm(&mut backend)?;
+        backend.set_duty("a/0", 35)?;
+        let path = dir.0.join(BIOS_BACKUP_FILE);
+        let text = std::fs::read_to_string(&path).map_err(HwError::ReadConfig)?;
+        let mut old: serde_json::Value = serde_json::from_str(&text).map_err(|err| HwError::InvalidConfig(err.to_string()))?;
+        assert!(old.as_object_mut().is_some_and(|fields| fields.remove("bootId").is_some()));
+        std::fs::write(&path, old.to_string()).map_err(HwError::ReadConfig)?;
+        Failsafe::new(dir.files(), BOOT).recover(&mut backend)?;
+        assert!(backend.is_bios("a/0"));
         Ok(())
     }
 }

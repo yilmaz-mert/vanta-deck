@@ -80,7 +80,7 @@ test("every code Rust sends has a text in both languages", () => {
     // What the service itself reports (crates/vanta-hw-service/src/error.rs and its engine's warnings).
     ...["configInvalid", "configUnreadable", "fileNotSaved", "badRequest", "unknownFan", "unknownProfile", "readOnlyFan", "busy", "tooHot"].map((c) => [`hardware.${c}`, {}]),
     ...["driverMissing", "notElevated", "driverOpenFailed", "moduleMissing", "moduleHash", "moduleRejected", "driverFailed", "busBusy"].map((c) => [`hardware.${c}`, {}]),
-    ...["noController", "controllerFailed", "foreignBackup", "serviceFailed", "pipeFailed"].map((c) => [`hardware.${c}`, {}]),
+    ...["noController", "controllerFailed", "foreignBackup", "noBackup", "serviceFailed", "pipeFailed"].map((c) => [`hardware.${c}`, {}]),
     ...["critical", "calibrationTooHot", "sensorLost", "fanStalled"].map((c) => [`hardware.${c}`, {}]),
   ];
   for (const [code, params] of codes) {

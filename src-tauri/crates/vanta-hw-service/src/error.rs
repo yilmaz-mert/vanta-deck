@@ -57,6 +57,9 @@ pub enum HwError {
     Controller(String),
     #[error("BIOS yedeği bu anakartın değil")]
     ForeignBackup,
+    /// The backup is older than this version, which knows more sockets.
+    #[error("{0}: bu soketin BIOS yedeği yok; bilgisayar yeniden başlayınca yönetilebilir")]
+    NoBackup(String),
 
     #[error("Windows servisi: {0}")]
     Service(String),
@@ -87,6 +90,7 @@ impl HwError {
             Self::NoController => "hardware.noController",
             Self::Controller(_) => "hardware.controllerFailed",
             Self::ForeignBackup => "hardware.foreignBackup",
+            Self::NoBackup(_) => "hardware.noBackup",
             Self::Service(_) => "hardware.serviceFailed",
             Self::Pipe(_) => "hardware.pipeFailed",
         }

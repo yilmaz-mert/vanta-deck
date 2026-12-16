@@ -408,6 +408,7 @@ impl CloudSave {
             account_email: email,
             last_sync_at: last_sync,
             active_jobs: self.jobs.active(),
+            waiting_jobs: self.jobs.waiting(),
             backup_all: self.jobs.bulk(),
             settings,
             manifest: ManifestStatus {

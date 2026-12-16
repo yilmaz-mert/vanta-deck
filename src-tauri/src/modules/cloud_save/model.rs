@@ -167,6 +167,8 @@ pub struct CloudStatus {
     pub last_sync_at: Option<i64>,
     /// Games being backed up or restored right now.
     pub active_jobs: Vec<String>,
+    /// Games whose backup waits for its moment.
+    pub waiting_jobs: Vec<String>,
     /// "Back up all" at work.
     pub backup_all: Option<BulkProgress>,
     pub settings: CloudSettings,

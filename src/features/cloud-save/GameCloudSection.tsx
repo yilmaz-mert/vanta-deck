@@ -1,6 +1,6 @@
 import { CloudUpload, EyeOff, FilePlus2, FolderPlus, FolderSearch, HardDriveDownload, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { backupGame, formatAgo, formatDateTime, isActivePhase, mutateCloudGame, useCloud } from "@/app/cloud";
+import { backupGame, formatAgo, formatDateTime, mutateCloudGame, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
@@ -13,6 +13,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { isActivePhase } from "@/lib/cloud-sync";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { BackupButton, JobBar, SaveStateLabel, SnapshotSlots } from "./parts";

@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use crate::backend::HardwareBackend;
 use crate::config::Config;
+use crate::engine::tach::Tachometer;
 use crate::engine::{Command, Engine};
-use crate::error::{HwResult, ReportedError};
-use crate::failsafe::Failsafe;
+use crate::error::{HwError, HwResult, ReportedError};
+use crate::failsafe::{Boot, Failsafe};
 use crate::files::{CALIBRATION_FILE, Files};
 use crate::model::{FanId, Readings};
 use crate::protocol::{Request, Response, Snapshot};
@@ -35,6 +36,7 @@ pub struct Runtime<B: HardwareBackend> {
     files: Files,
     config: Config,
     engine: Engine,
+    tach: Tachometer,
     failsafe: Failsafe,
     /// The fans taken from the BIOS.
     taken: BTreeMap<FanId, Applied>,
@@ -50,11 +52,10 @@ struct Applied {
 
 impl<B: HardwareBackend> Runtime<B> {
     /// Reads the files and undoes what a killed service left behind.
-    /// `boot_time`: when Windows started, unix seconds.
-    pub fn open(mut backend: B, files: Files, boot_time: u64) -> HwResult<Self> {
+    pub fn open(mut backend: B, files: Files, boot: Boot) -> HwResult<Self> {
         let config = files.read_config()?;
         let engine = Engine::new(&config, files.read_data(CALIBRATION_FILE).unwrap_or_default())?;
-        let mut failsafe = Failsafe::new(files.clone(), boot_time);
+        let mut failsafe = Failsafe::new(files.clone(), boot);
         // Tried again at every tick until it works.
         let recovered = failsafe.recover(&mut backend);
         Ok(Self {
@@ -62,6 +63,7 @@ impl<B: HardwareBackend> Runtime<B> {
             files,
             config,
             engine,
+            tach: Tachometer::default(),
             failsafe,
             taken: BTreeMap::new(),
             readings: Readings::default(),
@@ -96,6 +98,7 @@ impl<B: HardwareBackend> Runtime<B> {
 
     pub fn tick(&mut self, dt: f32) {
         self.readings = self.backend.read();
+        self.tach.settle(&mut self.readings, dt, |fan| self.engine.rpm_limit(fan));
         let commands = self.engine.tick(&self.readings, dt);
         // A fan that vanished from the readings is given back too.
         let gone: Vec<FanId> = self.taken.keys().filter(|id| !commands.contains_key(*id)).cloned().collect();
@@ -203,6 +206,10 @@ impl<B: HardwareBackend> Runtime<B> {
             }
         }
         self.failsafe.arm(&mut self.backend)?;
+        // What could not be given back is not taken.
+        if self.failsafe.fan(id).is_none() {
+            return Err(HwError::NoBackup(id.to_owned()));
+        }
         // Noted before the write: one that fails half way must be undone too.
         self.taken.insert(id.to_owned(), Applied { duty, age: 0.0 });
         self.backend.set_duty(id, duty).inspect_err(|_| {
@@ -237,12 +244,11 @@ mod tests {
 
     use super::*;
     use crate::backend::mock::MockBackend;
-    use crate::error::HwError;
     use crate::failsafe::BiosBackup;
     use crate::files::tests::TempDir;
     use crate::files::{BIOS_BACKUP_FILE, CONFIG_FILE};
 
-    const BOOT: u64 = 1_700_000_000;
+    const BOOT: Boot = Boot { time: 1_700_000_000, id: Some(176) };
     const FANS: [&str; 2] = ["a/0", "a/1"];
 
     struct World {
@@ -312,6 +318,39 @@ mod tests {
         ticks(&mut runtime, 3);
         assert!(world.backend.writes().is_empty());
         assert_eq!(runtime.snapshot().control_error.map(|e| e.code), Some("hardware.fileNotSaved".into()));
+        Ok(())
+    }
+
+    /// A killed older version's backup, put back by one that knows more sockets.
+    #[test]
+    fn a_socket_without_a_backup_is_never_written_to() -> HwResult<()> {
+        let world = World::new("half-backup", MAX_PROFILE)?;
+        let mut one = MockBackend::with_fans(&["a/0"]);
+        Failsafe::new(world.dir.files(), BOOT).arm(&mut one)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 3);
+        assert_eq!(world.backend.duty("a/0"), Some(100));
+        assert!(world.backend.is_bios("a/1") && world.backend.writes().iter().all(|(fan, _)| fan == "a/0"));
+        assert_eq!(runtime.snapshot().control_error.map(|e| e.code), Some("hardware.noBackup".into()));
+        Ok(())
+    }
+
+    /// "Off" in the app, on a socket whose counter then shows noise.
+    #[test]
+    fn a_stopped_fan_shows_standstill_whatever_its_counter_says() -> HwResult<()> {
+        let world = World::new(
+            "noise",
+            r#"{ "activeProfile": "mine", "profiles": [{ "id": "mine", "others": { "mode": { "kind": "fixed", "duty": 0 }, "rampDown": 100 } }] }"#,
+        )?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 3);
+        assert_eq!((world.backend.duty("a/0"), runtime.snapshot().readings.fan("a/0").and_then(|fan| fan.rpm)), (Some(0), Some(0)));
+        for rpm in [None, Some(0), Some(9_800), None, Some(4_100), Some(0)] {
+            world.backend.set_rpm("a/0", rpm);
+            runtime.tick(1.0);
+            assert_eq!(runtime.snapshot().readings.fan("a/0").and_then(|fan| fan.rpm), Some(0), "{rpm:?}");
+        }
+        assert!(runtime.snapshot().engine.warnings.is_empty(), "it was told to stand still");
         Ok(())
     }
 

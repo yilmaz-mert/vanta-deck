@@ -446,6 +446,13 @@ const MIGRATIONS: &[&str] = &[
         name   TEXT,
         hidden INTEGER NOT NULL DEFAULT 0
     );",
+    // 28 — Step 10.1: a fan's place in the list (NULL: after the placed ones),
+    // "must not be stopped" (`repo::config_of` turns it into settings the
+    // service already knows), and the curve a fan on a fixed speed goes back
+    // to (`Vec<CurvePoint>`).
+    "ALTER TABLE hardware_fans ADD COLUMN position INTEGER;
+    ALTER TABLE hardware_fans ADD COLUMN protected INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE hardware_fan_configs ADD COLUMN curve_json TEXT;",
 ];
 
 #[derive(Clone)]

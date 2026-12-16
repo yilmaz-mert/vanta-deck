@@ -21,9 +21,12 @@ use std::process::ExitCode;
 use std::sync::mpsc::channel;
 
 use serde::Serialize;
+use winreg::RegKey;
+use winreg::enums::HKEY_LOCAL_MACHINE;
 use vanta_hw_service::backend::HardwareBackend;
 use vanta_hw_service::driverless::boot_time;
 use vanta_hw_service::error::{HwError, HwResult};
+use vanta_hw_service::failsafe::Boot;
 use vanta_hw_service::files::Files;
 use vanta_hw_service::model::{DriverStatus, Readings};
 use vanta_hw_service::protocol::PIPE_NAME;
@@ -127,7 +130,13 @@ fn machine(modules: Option<&Path>) -> HwResult<Machine> {
 }
 
 fn open(options: &Options) -> HwResult<Runtime<Machine>> {
-    Runtime::open(machine(options.modules.as_deref())?, options.files(), boot_time())
+    Runtime::open(machine(options.modules.as_deref())?, options.files(), Boot { time: boot_time(), id: boot_id() })
+}
+
+/// Windows counts its starts for its prefetcher. Read only.
+fn boot_id() -> Option<u32> {
+    const COUNTER: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
+    RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(COUNTER).and_then(|key| key.get_value("BootId")).ok()
 }
 
 fn console(options: &Options) -> HwResult<()> {
