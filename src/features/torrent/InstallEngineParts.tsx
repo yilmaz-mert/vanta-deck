@@ -1,8 +1,7 @@
-import { ChevronDown, CircleAlert, Info, Package, Trash2 } from "lucide-react";
+import { ChevronDown, CircleAlert, Info, Package } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { formatEta, formatSize } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
@@ -37,12 +36,12 @@ export function ProbeSkeleton() {
 }
 
 /** A plain, quiet strip: why the wizard is used. */
-export function FallbackStrip({ reason }: { reason: "unsupported" | "failed" }) {
+export function FallbackStrip({ reason }: { reason: "unsupported" | "failed" | "failedBefore" }) {
   const e = useT().torrent.install.engine;
   return (
     <p className="flex items-start gap-2 rounded-xl border border-card-border bg-elevated px-4 py-3 text-[12px] leading-relaxed text-muted-foreground">
       <Info className="mt-px size-3.5 shrink-0 text-faint" aria-hidden />
-      {reason === "unsupported" ? e.fallbackUnsupported : e.fallbackFailed}
+      {{ unsupported: e.fallbackUnsupported, failed: e.fallbackFailed, failedBefore: e.fallbackFailedBefore }[reason]}
     </p>
   );
 }
@@ -307,12 +306,14 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
 
 // ── After: the engine's report ────────────────────────────────────────────────────────
 
-/** Foldable list of the last (at most 30) warnings and errors. */
+/** Foldable technical log: what stopped the run, then the last (at most 30) warnings and errors. */
 export function EngineLog({ report }: { report: EngineReport }) {
   const e = useT().torrent.install.engine;
   const [open, setOpen] = useState(false);
   const panel = useId();
-  if (report.messages.length === 0) return null;
+  const lines = [...report.problems.map((text) => ({ level: "error" as const, text })), ...report.messages];
+  if (report.error) lines.unshift({ level: "error", text: report.error });
+  if (lines.length === 0) return null;
   return (
     <div className="mt-3">
       <button
@@ -323,12 +324,12 @@ export function EngineLog({ report }: { report: EngineReport }) {
         className="flex items-center gap-1.5 text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
       >
         <ChevronDown className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")} aria-hidden />
-        {open ? e.hideLog : e.showLog}
-        <span className="numeric text-faint">· {e.warnings(report.messages.length)}</span>
+        {e.logLabel}
+        <span className="numeric text-faint">· {e.logLines(lines.length)}</span>
       </button>
       {open ? (
         <ul id={panel} aria-label={e.logLabel} className="numeric mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-hairline bg-canvas p-2.5 text-[11px] select-text">
-          {report.messages.map((m, idx) => (
+          {lines.map((m, idx) => (
             // The log may repeat a line; its order is the identity.
             // biome-ignore lint/suspicious/noArrayIndexKey: ordered, append-only list
             <li key={idx} className={cn("break-words", m.level === "error" ? "text-destructive" : "text-warning")}>
@@ -339,15 +340,5 @@ export function EngineLog({ report }: { report: EngineReport }) {
         </ul>
       ) : null}
     </div>
-  );
-}
-
-export function CleanPartialButton({ cleaning, onClick }: { cleaning: boolean; onClick: () => void }) {
-  const e = useT().torrent.install.engine;
-  return (
-    <Button onClick={onClick} disabled={cleaning}>
-      {cleaning ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
-      {e.cleanPartial}
-    </Button>
   );
 }

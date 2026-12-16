@@ -679,6 +679,16 @@ export interface CompletedDownload {
   setup: SetupInfo | null;
   /** Installed from here (Unix seconds, the game's folder), and that folder is still there. */
   installed: { at: number; folder: string } | null;
+  /** This engine version could not unpack it: the dialog starts with the wizard. */
+  engineFailed: boolean;
+}
+
+/** `model::UnpackFailure` — an archive the engine has no working decoder for. */
+export interface UnpackFailure {
+  /** Its file name (`fg-02.bin`). */
+  archive: string;
+  /** It holds the game's sound. */
+  audio: boolean;
 }
 
 /** `model::CompletedUpdate` — payload of `vanta://torrent-completed`. */
@@ -753,6 +763,8 @@ export interface EngineReport {
   /** First problems (at most 50); `problemCount` counts them all. */
   problems: string[];
   problemCount: number;
+  /** The archive the engine could not unpack; trying again stops at the same place. */
+  unpackFailure: UnpackFailure | null;
   error: string | null;
   secs: number;
   /** The last warnings and errors (at most 30). */

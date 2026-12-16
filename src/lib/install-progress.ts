@@ -9,7 +9,9 @@
  * - `mergeInstall` keeps the newest snapshot: a larger `runId` is a later
  *   run, a larger `seq` a later snapshot of the same run. A run that ended
  *   never goes back to `running`.
+ * - `wizardFailure` words Inno Setup's exit code of a failed wizard run.
  */
+import type { Messages } from "@/i18n";
 import type { EngineReport, EngineStage, EngineStep, InstallPhase, InstallProgress, StepKind } from "./tauri";
 
 const PHASES: readonly InstallPhase[] = ["running", "completed", "cancelled", "failed", "uncertain"];
@@ -42,6 +44,8 @@ function isEngineReport(v: unknown): v is EngineReport {
     Array.isArray(v.problems) &&
     v.problems.every((p) => typeof p === "string") &&
     isCount(v.problemCount) &&
+    (v.unpackFailure === null ||
+      (isRecord(v.unpackFailure) && typeof v.unpackFailure.archive === "string" && typeof v.unpackFailure.audio === "boolean")) &&
     (v.error === null || typeof v.error === "string") &&
     isCount(v.secs) &&
     Array.isArray(v.messages) &&
@@ -91,6 +95,21 @@ export function mergeInstall(prev: InstallProgress | null, next: InstallProgress
   if (next.seq <= prev.seq) return prev;
   if (prev.phase !== "running" && next.phase === "running") return prev;
   return next;
+}
+
+/** Inno Setup's documented exit codes, for a failed run. */
+export function wizardFailure(i: Messages["torrent"]["install"], code: number | null): string {
+  switch (code) {
+    case 1:
+    case 3:
+    case 4:
+    case 7:
+      return i.failure[code];
+    case 8:
+      return i.failure[7];
+    default:
+      return i.failure.other;
+  }
 }
 
 /** A run that was running in `prev` and ended in `next` (the moment to announce it). */

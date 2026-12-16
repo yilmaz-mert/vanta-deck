@@ -458,6 +458,10 @@ const MIGRATIONS: &[&str] = &[
     // covers recorded as missing are forgotten for the new Steam searches.
     "ALTER TABLE catalog_sources ADD COLUMN cleaner_version INTEGER NOT NULL DEFAULT 0;
     DELETE FROM catalog_covers WHERE status = 'not_found';",
+    // 30 — Step 11.3: the install engine (by its SHA-256) that could not unpack
+    // this download; the same engine stops at the same byte every time, so the
+    // dialog starts with the wizard until another engine version ships.
+    "ALTER TABLE completed_torrents ADD COLUMN engine_failed TEXT;",
 ];
 
 #[derive(Clone)]

@@ -502,6 +502,7 @@ test("engine snapshots (Step 4.6c) pass the guard; malformed engine fields do no
     retries: 1,
     problems: [],
     problemCount: 0,
+    unpackFailure: null,
     error: null,
     secs: 369.5,
     messages: [{ level: "warn", text: "early extraction failed; extracting again" }],

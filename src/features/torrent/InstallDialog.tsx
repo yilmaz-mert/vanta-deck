@@ -44,10 +44,10 @@ import {
   type VerifyReport,
 } from "@/lib/tauri";
 import { formatPercent } from "@/lib/format";
+import { wizardFailure } from "@/lib/install-progress";
 import { cn } from "@/lib/utils";
 import {
   AdvancedDrawer,
-  CleanPartialButton,
   ComponentList,
   durationText,
   EngineLog,
@@ -60,7 +60,6 @@ import {
 import {
   buildOptions,
   canCleanPartial,
-  canRetryWithWizard,
   chooseEngine,
   DEFAULT_PRIORITY,
   defaultInstallRoot,
@@ -73,6 +72,7 @@ import {
   type ProbeState,
   runButtons,
   toggleComponent,
+  wizardStep,
 } from "./install-options";
 
 /**
@@ -209,7 +209,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     };
   }, [validTarget, item.id]);
 
-  const engine: InstallEngine = engineChoice ?? chooseEngine(probe);
+  const engine: InstallEngine = engineChoice ?? chooseEngine(probe, item.engineFailed);
   const probeReport: ProbeReport | null = probe.state === "ready" ? probe.report : null;
   const fallback = fallbackReason(probe);
 
@@ -278,7 +278,7 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
         </div>
 
         {probe.state === "loading" && check.state === "ok" ? <ProbeSkeleton /> : null}
-        {fallback !== null ? <FallbackStrip reason={fallback} /> : null}
+        {fallback !== null ? <FallbackStrip reason={fallback} /> : item.engineFailed && probeReport && engine === "wizard" ? <FallbackStrip reason="failedBefore" /> : null}
         {engine === "arc" && probeReport ? (
           <>
             <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
@@ -628,21 +628,6 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
 
 // ── After: how it ended; add to library, verify, free the setup files ──
 
-/** Inno Setup's documented exit codes, for a failed run. */
-function failureText(i: Messages["torrent"]["install"], code: number | null): string {
-  switch (code) {
-    case 1:
-    case 3:
-    case 4:
-    case 7:
-      return i.failure[code];
-    case 8:
-      return i.failure[7];
-    default:
-      return i.failure.other;
-  }
-}
-
 function cancelText(i: Messages["torrent"]["install"], code: number | null): string {
   if (code === 2) return i.cancelledWizard;
   if (code === 5) return i.cancelledRunning;
@@ -666,6 +651,11 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
   const [retrying, setRetrying] = useState(false);
   const installed = phase === "completed" || phase === "uncertain";
   const empty = install.writtenBytes === 0;
+  const stuck = install.report?.unpackFailure ?? null;
+  const wizard = wizardStep(install);
+  /** Whether the setup files themselves are whole: the first question after a failure. */
+  const canCheckDownload = phase === "failed" && kind !== "interrupted" && item.present && item.setup?.hasMd5 === true;
+  const asking = partial !== null || confirmClean;
 
   const addToLibrary = () => {
     onClose();
@@ -677,7 +667,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     setVerifying(true);
     setReport(null);
     try {
-      setReport(await ipc.torrents.verifyInstalled(item.id));
+      setReport(await (installed ? ipc.torrents.verifyInstalled(item.id) : ipc.torrents.verifySetup(item.id)));
     } catch (e) {
       notify({ tone: "error", title: getT().torrent.install.verifyFailed, message: errorMessage(e) });
     } finally {
@@ -737,6 +727,14 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     }
   };
 
+  const busy = cleaningPartial || retrying || verifying;
+  const wizardButton = (
+    <Button variant={wizard === "recommended" ? "primary" : "secondary"} onClick={() => void retryWithWizard()} disabled={busy}>
+      {retrying ? <VantaLoader size={16} tone="mono" /> : <PackageOpen />}
+      {e.retryWizard}
+    </Button>
+  );
+
   return (
     <>
       <DialogBody className="space-y-4">
@@ -744,7 +742,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
-            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : i.titles[phase]}
+            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : phase === "failed" && stuck ? e.unpackTitle : i.titles[phase]}
             {kind === "interrupted" ? (
               <span className="inline-flex h-[20px] items-center rounded-md border border-warning/40 bg-warning/10 px-1.5 text-[11px] font-medium text-warning">
                 {e.interrupted}
@@ -771,8 +769,12 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             </p>
           ) : null}
           {kind !== "interrupted" && phase === "failed" ? (
-            <p className="mt-2 text-[12px] leading-relaxed text-warning">
-              {engineRun ? `${e.failed} ${e.failedHint}` : `${failureText(i, install.exitCode)}${i.failedHint}`}
+            <p className="mt-2 text-[13px] leading-relaxed text-foreground">
+              {stuck
+                ? e.unpackBody(stuck.archive, stuck.audio)
+                : engineRun
+                  ? `${e.failed} ${e.failedHint}`
+                  : `${wizardFailure(i, install.exitCode)}${canCheckDownload ? i.failedHint : ""}`}
             </p>
           ) : null}
           {kind !== "interrupted" && phase === "uncertain" ? (
@@ -789,8 +791,6 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
               {phase === "completed" ? (
                 <p className="numeric mt-2 text-[12px] text-foreground">{e.completedSummary(install.report.filesOk, durationText(i, install.report.secs))}</p>
               ) : null}
-              {install.report.error ? <p className="numeric mt-2 text-[12px] break-words text-warning select-text">{install.report.error}</p> : null}
-              {install.report.problemCount > 0 ? <p className="mt-2 text-[12px] text-warning">{e.problems(install.report.problemCount)}</p> : null}
               <EngineLog report={install.report} />
             </>
           ) : null}
@@ -806,6 +806,41 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             onVerify={() => void verify()}
           />
         ) : null}
+        {!asking && canCleanPartial(install) ? (
+          <ActionRow title={e.partialRow} value={empty ? null : formatSize(install.writtenBytes)}>
+            <Button size="sm" onClick={() => void askCleanPartial()} disabled={cleaningPartial || retrying}>
+              {cleaningPartial ? <VantaLoader size={14} tone="mono" /> : <Trash2 />}
+              {i.clean}
+            </Button>
+          </ActionRow>
+        ) : null}
+        {!asking && canCheckDownload ? (
+          <VerifySection
+            completedId={item.id}
+            title={i.checkDownloadTitle}
+            hint={i.checkDownloadHint}
+            verifying={verifying}
+            report={report}
+            onVerify={() => void verify()}
+          />
+        ) : null}
+        {!asking && installed && item.present ? (
+          <ActionRow title={i.setupFiles} value={formatSize(item.totalBytes)}>
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(() => {})}
+              aria-label={i.openDownloadFolder}
+              title={i.openDownloadFolder}
+            >
+              <FolderOpen />
+            </Button>
+            <Button size="sm" onClick={() => setConfirmClean(true)} disabled={verifying}>
+              <Trash2 />
+              {i.clean}
+            </Button>
+          </ActionRow>
+        ) : null}
         {confirmClean ? (
           <div className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4 text-[13px] leading-relaxed text-foreground">
             <Rich
@@ -820,7 +855,8 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         ) : null}
         {partial ? <PartialQuestion partial={partial} maybeFinished={phase === "uncertain"} /> : null}
       </DialogBody>
-      <DialogFooter className="flex-wrap justify-end">
+      {/* At most three actions on one line; the recommended one is the filled one on the right. */}
+      <DialogFooter className="justify-end">
         {partial ? (
           <>
             <Button variant="ghost" autoFocus onClick={() => setPartial(null)} disabled={cleaningPartial}>
@@ -847,14 +883,6 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
               <RotateCcw />
               {i.reinstall}
             </Button>
-            <Button onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(() => {})} aria-label={i.openDownloadFolder} size="icon" title={i.openDownloadFolder}>
-              <FolderOpen />
-            </Button>
-            {phase === "uncertain" && canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void askCleanPartial()} /> : null}
-            <Button onClick={() => setConfirmClean(true)} disabled={!item.present || verifying}>
-              <Trash2 />
-              {i.clean(formatSize(item.totalBytes))}
-            </Button>
             <Button variant="primary" onClick={addToLibrary} disabled={empty || verifying}>
               <LibraryBig />
               {i.addToLibrary}
@@ -865,21 +893,29 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button variant="ghost" className="mr-auto" onClick={onClose}>
               {t.common.close}
             </Button>
-            {canCleanPartial(install) ? <CleanPartialButton cleaning={cleaningPartial} onClick={() => void askCleanPartial()} /> : null}
-            {canRetryWithWizard(install) ? (
-              <Button onClick={() => void retryWithWizard()} disabled={retrying}>
-                {retrying ? <VantaLoader size={16} tone="mono" /> : <PackageOpen />}
-                {e.retryWizard}
-              </Button>
-            ) : null}
-            <Button variant="primary" onClick={retry} disabled={cleaningPartial || retrying}>
+            {wizard === "offered" ? wizardButton : null}
+            <Button variant={wizard === "recommended" ? "secondary" : "primary"} onClick={retry} disabled={busy}>
               <RotateCcw />
               {i.reinstall}
             </Button>
+            {wizard === "recommended" ? wizardButton : null}
           </>
         )}
       </DialogFooter>
     </>
+  );
+}
+
+/** One thing the run left behind, and what can be done with it. */
+function ActionRow({ title, value, children }: { title: string; value: string | null; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-card-border px-4 py-3">
+      <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+        {title}
+        {value !== null ? <span className="numeric font-normal text-muted-foreground"> · {value}</span> : null}
+      </p>
+      {children}
+    </div>
   );
 }
 

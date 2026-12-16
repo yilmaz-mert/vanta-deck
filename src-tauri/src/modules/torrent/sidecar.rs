@@ -33,7 +33,7 @@ use crate::core::sidecar::{LockedBinary, Pin, PinnedBinary};
 /// The sidecar's file name next to Vanta Deck (Tauri drops the target triple).
 pub const BINARY: &str = "arc-unpack-vanta.exe";
 /// The pinned SHA-256 (lower-case hex), from the lock file via `build.rs`.
-const PINNED_SHA256: &str = env!("VANTA_ARC_UNPACK_SHA256");
+pub(super) const PINNED_SHA256: &str = env!("VANTA_ARC_UNPACK_SHA256");
 /// Its size in bytes, from the same file.
 const PINNED_SIZE: &str = env!("VANTA_ARC_UNPACK_SIZE");
 /// What the user calls it.

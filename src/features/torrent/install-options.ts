@@ -2,7 +2,9 @@
  * Pure rules of the install dialog (no Tauri/React import, so `pnpm test`
  * runs them under Node).
  * - `chooseEngine`: the probe decides the starting engine; a probe that
- *   fails or says `supported: false` means the repack's own wizard.
+ *   fails or says `supported: false` means the repack's own wizard, and so
+ *   does a download this engine could not unpack before.
+ * - `wizardStep`: whether the wizard is the way on after an engine run.
  * - `initialSelection` / `toggleComponent`: base components are locked,
  *   `exclusive` ones behave like radios, a component whose archive was not
  *   downloaded can never be chosen.
@@ -29,8 +31,8 @@ export function fallbackReason(probe: ProbeState): FallbackReason {
 }
 
 /** The engine a dialog starts with once the probe answered. */
-export function chooseEngine(probe: ProbeState): InstallEngine {
-  return probe.state === "ready" && probe.report.supported ? "arc" : "wizard";
+export function chooseEngine(probe: ProbeState, engineFailed = false): InstallEngine {
+  return probe.state === "ready" && probe.report.supported && !engineFailed ? "arc" : "wizard";
 }
 
 /** Not selectable: its archive was not downloaded. */
@@ -164,9 +166,15 @@ export function endKind(install: Pick<InstallProgress, "phase" | "interrupted">)
   return install.phase === "running" ? "uncertain" : install.phase;
 }
 
-/** Offered after an engine run that did not finish. */
-export const canRetryWithWizard = (install: Pick<InstallProgress, "engine" | "phase" | "interrupted">): boolean =>
-  install.engine === "arc" && (install.phase === "failed" || install.interrupted);
+/**
+ * The wizard after an engine run that did not finish: `recommended` once the
+ * engine failed on its own, `offered` when the run was only cut off.
+ */
+export function wizardStep(install: Pick<InstallProgress, "engine" | "phase" | "interrupted">): "recommended" | "offered" | null {
+  if (install.engine !== "arc") return null;
+  if (install.interrupted) return "offered";
+  return install.phase === "failed" ? "recommended" : null;
+}
 
 export const canCleanPartial = (install: Pick<InstallProgress, "partialCleanable" | "phase">): boolean =>
   install.partialCleanable && install.phase !== "running";

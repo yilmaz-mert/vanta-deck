@@ -4,7 +4,6 @@ import { test } from "node:test";
 import {
   buildOptions,
   canCleanPartial,
-  canRetryWithWizard,
   chooseEngine,
   DEFAULT_PRIORITY,
   defaultInstallRoot,
@@ -16,6 +15,7 @@ import {
   parentFolder,
   runButtons,
   toggleComponent,
+  wizardStep,
 } from "../src/features/torrent/install-options.ts";
 
 const comp = (name, over = {}) => ({ name, description: "", defaultOn: true, archivePresent: true, base: false, exclusive: false, ...over });
@@ -46,6 +46,7 @@ test("probe supported starts with the engine; unsupported or failed falls back t
   assert.equal(chooseEngine({ state: "ready", report: report({ supported: false }) }), "wizard");
   assert.equal(chooseEngine({ state: "error", message: "x" }), "wizard");
   assert.equal(chooseEngine({ state: "loading" }), "wizard");
+  assert.equal(chooseEngine({ state: "ready", report: report() }, true), "wizard", "the engine could not unpack it before");
   assert.equal(fallbackReason({ state: "error", message: "x" }), "failed");
   assert.equal(fallbackReason({ state: "ready", report: report({ supported: false }) }), "unsupported");
   assert.equal(fallbackReason({ state: "ready", report: report() }), null);
@@ -111,8 +112,9 @@ test("uncertain, interrupted and partialCleanable views", () => {
   assert.equal(canCleanPartial({ partialCleanable: true, phase: "cancelled" }), true);
   assert.equal(canCleanPartial({ partialCleanable: true, phase: "uncertain" }), true);
   assert.equal(canCleanPartial({ partialCleanable: false, phase: "failed" }), false);
-  assert.equal(canRetryWithWizard({ engine: "arc", phase: "failed", interrupted: false }), true);
-  assert.equal(canRetryWithWizard({ engine: "wizard", phase: "failed", interrupted: false }), false);
+  assert.equal(wizardStep({ engine: "arc", phase: "failed", interrupted: false }), "recommended");
+  assert.equal(wizardStep({ engine: "arc", phase: "failed", interrupted: true }), "offered");
+  assert.equal(wizardStep({ engine: "wizard", phase: "failed", interrupted: false }), null);
 });
 
 test("the next game is proposed beside the last one, never inside its folder", () => {

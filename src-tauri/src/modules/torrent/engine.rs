@@ -12,6 +12,8 @@
 //!   fills early because input is read ahead).
 //! - [`overall_percent`]: the stages on one bar that never goes back.
 //! - [`classify_engine`]: how a run ended, from `done` and the exit code.
+//! - [`unpack_failure`]: the archive the engine could not decode, from its
+//!   problem lines (the cause behind its exit code 2).
 //! - [`quote_arg`] + [`engine_args`]: the `install …` command line (MSVCRT
 //!   quoting; quotes and control characters are refused, never escaped).
 //! - [`memory_plan`]: RAM limit and heavy jobs for this computer.
@@ -25,7 +27,7 @@ use serde::Deserialize;
 
 use super::model::{
     ComponentOption, EngineMessage, EngineReport, EngineStage, EngineStep, InstallPhase, MessageLevel, MemoryAdvice,
-    ProbeReport, StepKind,
+    ProbeReport, StepKind, UnpackFailure,
 };
 use crate::core::error::{AppError, AppResult};
 
@@ -344,11 +346,26 @@ impl EngineState {
             retries: self.retries,
             problems: done.problems.iter().take(MAX_PROBLEMS).map(|p| clip(p, MAX_MESSAGE_CHARS)).collect(),
             problem_count: done.problem_count.max(done.problems.len() as u64),
+            unpack_failure: unpack_failure(&done.problems),
             error: done.error.as_deref().map(|e| clip(e, MAX_MESSAGE_CHARS)),
             secs: if done.secs.is_finite() { done.secs.max(0.0) } else { 0.0 },
             messages: self.messages.iter().cloned().collect(),
         })
     }
+}
+
+/// The first archive the engine could not decode. Its problem line reads
+/// `fg-02.bin #1: decode fogg+srep:…: decoded stream ended early in …`; the
+/// lines after it only count what is missing because of that.
+fn unpack_failure(problems: &[String]) -> Option<UnpackFailure> {
+    problems.iter().find_map(|line| {
+        let (head, rest) = line.split_once(": decode ")?;
+        let (archive, part) = head.rsplit_once(" #")?;
+        let plain = !archive.is_empty() && !archive.contains(['\\', '/', ':']) && part.bytes().all(|b| b.is_ascii_digit());
+        let codecs = rest.split(':').next().unwrap_or_default();
+        // `fogg` packs FMOD sound banks.
+        plain.then(|| UnpackFailure { archive: clip(archive, MAX_FILE_CHARS), audio: codecs.contains("fogg") || line.contains(".bank ") })
+    })
 }
 
 /// How an engine run ended. `exit` is the engine's exit code when it could
@@ -714,6 +731,12 @@ mod tests {
         assert_eq!(classify_engine(Some(&forced), Some(3)), Cancelled, "forced after a cancel");
         assert_eq!(classify_engine(None, Some(4)), Cancelled);
         assert_eq!(classify_engine(Some(&problems), Some(2)), Failed, "installed with problems");
+        let stopped = [
+            "Game_Data\\Master.bank (MD5 mismatch with the repack's list)".to_owned(),
+            "fg-02.bin #1: decode fogg+srep:m3yf+rzs: decoded stream ended early in Game_Data/Master.bank (1 bytes missing)".to_owned(),
+        ];
+        assert_eq!(unpack_failure(&stopped), Some(UnpackFailure { archive: "fg-02.bin".into(), audio: true }));
+        assert_eq!(unpack_failure(&stopped[..1]), None, "a bad file alone names no archive");
         assert_eq!(classify_engine(None, Some(EXIT_NOT_ELEVATED)), Failed, "not elevated");
         assert_eq!(classify_engine(None, Some(11)), Failed, "events file refused");
         assert_eq!(classify_engine(Some(&ok), Some(1)), Failed, "the exit code wins over a stale ok");

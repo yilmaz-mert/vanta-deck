@@ -178,6 +178,8 @@ pub struct CompletedRecord {
     pub completed_at: i64,
     /// The last install from it that finished (`repo::set_installed`).
     pub installed: Option<Installed>,
+    /// SHA-256 of the install engine that could not unpack it.
+    pub engine_failed: Option<String>,
 }
 
 /// A finished install of a download.
@@ -215,6 +217,9 @@ pub struct CompletedDownload {
     pub setup: Option<SetupInfo>,
     /// Installed from here, and the game's folder is still there.
     pub installed: Option<Installed>,
+    /// This version of the install engine could not unpack it: the dialog
+    /// starts with the repack's wizard.
+    pub engine_failed: bool,
 }
 
 /// Payload of `vanta://torrent-completed`: the whole list, and the names of
@@ -321,6 +326,16 @@ pub struct EngineMessage {
     pub text: String,
 }
 
+/// An archive the engine has no working decoder for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnpackFailure {
+    /// Its file name (`fg-02.bin`).
+    pub archive: String,
+    /// It holds the game's sound.
+    pub audio: bool,
+}
+
 /// How an engine run ended, from its `done` line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -335,6 +350,8 @@ pub struct EngineReport {
     /// The first problems (at most 50); `problem_count` counts them all.
     pub problems: Vec<String>,
     pub problem_count: u64,
+    /// The archive it could not unpack: trying again stops at the same place.
+    pub unpack_failure: Option<UnpackFailure>,
     /// The engine's own error text, when it failed.
     pub error: Option<String>,
     pub secs: f64,

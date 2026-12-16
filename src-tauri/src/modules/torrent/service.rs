@@ -1419,6 +1419,7 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
         files,
         completed_at: now,
         installed: None,
+        engine_failed: None,
     })
 }
 
@@ -1453,11 +1454,13 @@ fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
         }),
         // Uninstalled (or its drive is gone): it can be installed again.
         installed: record.installed.clone().filter(|game| Path::new(&game.folder).is_dir()),
+        engine_failed: record.engine_failed.as_deref() == Some(sidecar::PINNED_SHA256),
     }
 }
 
 /// Every install snapshot: to the windows, to the taskbar button, and a
-/// finished one into the download's record.
+/// finished one (or an archive the engine cannot unpack) into the download's
+/// record.
 fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>) -> impl Fn(&InstallProgress) + Send + Sync + 'static {
     move |progress| {
         if let Err(err) = app.emit(install_run::INSTALL_EVENT, progress) {
@@ -1465,16 +1468,27 @@ fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>) -> impl Fn(&Insta
         }
         taskbar.install(progress);
         if progress.phase == InstallPhase::Completed {
-            remember_install(app.clone(), db.clone(), progress.completed_id, progress.target.clone());
+            let (id, folder, at) = (progress.completed_id, progress.target.clone(), unix_now());
+            let by_engine = progress.engine == InstallEngine::Arc;
+            record(app.clone(), db.clone(), move |c| {
+                if by_engine {
+                    repo::set_engine_failed(c, id, None)?;
+                }
+                repo::set_installed(c, id, &folder, at)
+            });
+        }
+        if progress.phase == InstallPhase::Failed && progress.report.as_ref().is_some_and(|r| r.unpack_failure.is_some()) {
+            let id = progress.completed_id;
+            record(app.clone(), db.clone(), move |c| repo::set_engine_failed(c, id, Some(sidecar::PINNED_SHA256)));
         }
     }
 }
 
-fn remember_install(app: AppHandle, db: Db, id: i64, folder: String) {
-    let at = unix_now();
+/// Writes how a run ended into its download's record and sends the list again.
+fn record(app: AppHandle, db: Db, write: impl FnOnce(&rusqlite::Connection) -> AppResult<()> + Send + 'static) {
     tauri::async_runtime::spawn(async move {
-        if let Err(err) = db.run(move |c| repo::set_installed(c, id, &folder, at)).await {
-            tracing::warn!(error = %err, "could not record a finished install");
+        if let Err(err) = db.run(move |c| write(c)).await {
+            tracing::warn!(error = %err, "could not record how an install ended");
             return;
         }
         let torrents = app.try_state::<Torrents>().map(|state| state.inner().clone());
@@ -1730,6 +1744,7 @@ mod tests {
             files: vec![CompletedFile { path: "setup.exe".into(), bytes: 3 }],
             completed_at: 9,
             installed: Some(Installed { at: 10, folder: r"Z:\definitely\missing\game".into() }),
+            engine_failed: None,
         };
         let shown = describe(4, &record);
         assert_eq!(shown.installed, None, "the game's folder is gone: it can be installed again");

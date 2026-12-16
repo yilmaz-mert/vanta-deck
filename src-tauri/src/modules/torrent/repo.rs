@@ -32,7 +32,8 @@ pub fn set_settings(c: &Connection, download_dir: Option<&str>, seed_on_complete
 }
 
 /// Records a finished download; recording the same torrent again replaces
-/// the old record (a re-download; what was installed from it stays known).
+/// the old record (a re-download; what was installed from it stays known,
+/// that the engine could not unpack the old files does not).
 /// Returns its id.
 pub fn insert_completed(c: &Connection, record: &CompletedRecord) -> AppResult<i64> {
     let files = serde_json::to_string(&record.files).map_err(|e| AppError::Integrity(format!("Dosya listesi yazılamadı: {e}")))?;
@@ -41,7 +42,8 @@ pub fn insert_completed(c: &Connection, record: &CompletedRecord) -> AppResult<i
         "INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, files_json, completed_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(info_hash) DO UPDATE SET name = excluded.name, total_bytes = excluded.total_bytes,
-             output_folder = excluded.output_folder, files_json = excluded.files_json, completed_at = excluded.completed_at",
+             output_folder = excluded.output_folder, files_json = excluded.files_json, completed_at = excluded.completed_at,
+             engine_failed = NULL",
         params![record.info_hash, record.name, total, record.output_folder, files, record.completed_at],
     )?;
     Ok(c.query_row("SELECT id FROM completed_torrents WHERE info_hash = ?1", [&record.info_hash], |r| r.get(0))?)
@@ -61,11 +63,12 @@ fn record_from(row: &Row<'_>) -> rusqlite::Result<(i64, CompletedRecord)> {
             files: serde_json::from_str::<Vec<CompletedFile>>(&files).unwrap_or_default(),
             completed_at: row.get(6)?,
             installed: row.get::<_, Option<i64>>(7)?.zip(row.get::<_, Option<String>>(8)?).map(|(at, folder)| Installed { at, folder }),
+            engine_failed: row.get(9)?,
         },
     ))
 }
 
-const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at, installed_at, install_dir";
+const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at, installed_at, install_dir, engine_failed";
 
 /// Newest first.
 pub fn list_completed(c: &Connection) -> AppResult<Vec<(i64, CompletedRecord)>> {
@@ -82,6 +85,12 @@ pub fn get_completed(c: &Connection, id: i64) -> AppResult<CompletedRecord> {
 /// Download `id` was installed into `folder`.
 pub fn set_installed(c: &Connection, id: i64, folder: &str, at: i64) -> AppResult<()> {
     c.execute("UPDATE completed_torrents SET installed_at = ?2, install_dir = ?3 WHERE id = ?1", params![id, at, folder])?;
+    Ok(())
+}
+
+/// Engine `sha256` could not unpack download `id` (`None`: it could).
+pub fn set_engine_failed(c: &Connection, id: i64, sha256: Option<&str>) -> AppResult<()> {
+    c.execute("UPDATE completed_torrents SET engine_failed = ?2 WHERE id = ?1", params![id, sha256])?;
     Ok(())
 }
 
@@ -104,6 +113,7 @@ mod tests {
             files: vec![CompletedFile { path: "setup.exe".into(), bytes: 10 }, CompletedFile { path: "MD5/a.md5".into(), bytes: 20 }],
             completed_at: at,
             installed: None,
+            engine_failed: None,
         }
     }
 
@@ -132,10 +142,13 @@ mod tests {
             let b = insert_completed(c, &record("bb", 2))?;
             set_installed(c, a, "D:\\Games\\A", 50)?;
             let installed = Some(Installed { at: 50, folder: "D:\\Games\\A".into() });
+            set_engine_failed(c, a, Some("ab"))?;
+            assert_eq!(get_completed(c, a)?.engine_failed.as_deref(), Some("ab"));
             assert_eq!(get_completed(c, a)?.installed, installed);
             assert_eq!(get_completed(c, b)?.installed, None);
             insert_completed(c, &record("aa", 3))?;
             assert_eq!(get_completed(c, a)?.installed, installed);
+            assert_eq!(get_completed(c, a)?.engine_failed, None, "new files, another try");
             set_installed(c, a, "E:\\A", 60)?;
             assert_eq!(get_completed(c, a)?.installed, Some(Installed { at: 60, folder: "E:\\A".into() }), "the last one counts");
             Ok(())

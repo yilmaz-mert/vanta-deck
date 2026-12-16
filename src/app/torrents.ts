@@ -25,7 +25,7 @@ import {
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
 import { formatSpeed } from "@/lib/format";
-import { justEnded, mergeInstall } from "@/lib/install-progress";
+import { justEnded, mergeInstall, wizardFailure } from "@/lib/install-progress";
 import { finishedSince } from "@/lib/speed-history";
 import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
 import { type Notice, notify } from "./notices";
@@ -178,6 +178,15 @@ export function receiveInstall(progress: InstallProgress): void {
   useTorrents.setState({ install: kept });
 }
 
+/** Names the cause, never the exit code. */
+function failureNotice(progress: InstallProgress): { title: string; message: string } {
+  const t = getT().torrent;
+  const stuck = progress.report?.unpackFailure ?? null;
+  if (stuck) return { title: t.install.engine.unpackTitle, message: t.notices.installStuckHint(progress.name, stuck.archive) };
+  const reason = progress.engine === "arc" ? t.install.engine.failed : wizardFailure(t.install, progress.exitCode);
+  return { title: t.notices.installFailed, message: t.notices.installFailedHint(progress.name, reason) };
+}
+
 /** The notice for an installer run that just ended, by how it ended. */
 function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
   const n = getT().torrent.notices;
@@ -187,7 +196,7 @@ function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
     case "cancelled":
       return { tone: "info", title: n.installCancelled, message: n.installCancelledHint(progress.name) };
     case "failed":
-      return { tone: "error", title: n.installFailed, message: n.installFailedHint(progress.name, String(progress.exitCode ?? "?")) };
+      return { tone: "error", ...failureNotice(progress) };
     default:
       return { tone: "info", title: progress.engine === "arc" ? n.installUnsure : n.installClosed, message: n.installClosedHint(progress.name) };
   }
