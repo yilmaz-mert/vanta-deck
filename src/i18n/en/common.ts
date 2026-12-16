@@ -17,5 +17,4 @@ export const common: Messages["common"] = {
   now: "now",
   seconds: (n: number) => `${n} s`,
   percent: (value) => `${value}%`,
-  density: { comfortable: "Comfortable", compact: "Compact" },
 };

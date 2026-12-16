@@ -1,12 +1,14 @@
 import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star } from "lucide-react";
 import { lazy, Suspense, useDeferredValue } from "react";
-import { pickAndScan, selectGames, useLibrary } from "@/app/library";
+import { LIBRARY_SORTS, type LibrarySort, pickAndScan, selectGames, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
-import { Segmented } from "@/components/ui/segmented";
-import { useT } from "@/i18n";
+import { Select } from "@/components/ui/select";
+import { formatCount, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
 
@@ -46,8 +48,6 @@ function LibraryGridView() {
   const setQuery = useLibraryView((s) => s.setQuery);
   const setSort = useLibraryView((s) => s.setSort);
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
-  const cardDensity = useUiStore((s) => s.prefs.cardDensity);
-  const setCardDensity = useUiStore((s) => s.setCardDensity);
   // Typing stays responsive; the grid catches up a frame later.
   const deferredQuery = useDeferredValue(query);
   const visible = selectGames(games, deferredQuery, sort);
@@ -58,13 +58,6 @@ function LibraryGridView() {
       <PageHeader
         title={l.title}
         description={l.description}
-        meta={
-          games.length > 0 ? (
-            <span className="numeric rounded-md border border-hairline px-1.5 py-0.5 text-[12px] text-muted-foreground">
-              {games.length}
-            </span>
-          ) : null
-        }
         actions={
           <>
             <Button disabled={!desktop} onClick={() => setAddOpen(true)}>
@@ -79,23 +72,43 @@ function LibraryGridView() {
         }
       />
 
-      <div className="mt-6 mb-5 flex flex-wrap items-center gap-3">
-        <label className="relative w-full max-w-sm">
-          <span className="sr-only">{l.search}</span>
+      {/* One row at every width, as in the Game Catalog: only the search gives way. */}
+      <div className="mt-6 mb-5 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
-          <input
+          <Input
             type="search"
+            aria-label={l.search}
+            placeholder={l.search}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             disabled={games.length === 0}
-            placeholder={l.search}
-            className="h-9 w-full rounded-lg border border-hairline bg-surface pr-3 pl-9 text-[13px] text-foreground outline-none select-text placeholder:text-faint hover:border-hairline-strong focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60"
+            className="pl-9 @2xl:pr-32"
           />
-        </label>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Segmented label={l.cardDensity} options={t.common.density} value={cardDensity} onChange={setCardDensity} />
-          <Segmented label={l.sorting} options={l.sorts} value={sort} onChange={setSort} disabled={games.length === 0} />
+          {games.length > 0 ? (
+            <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12.5px] text-faint @2xl:block">
+              <Rich
+                text={l.count(games.length)}
+                values={{
+                  count: (
+                    <span className="numeric text-muted-foreground">
+                      {visible.length === games.length ? "" : `${formatCount(visible.length)} / `}
+                      {formatCount(games.length)}
+                    </span>
+                  ),
+                }}
+              />
+            </span>
+          ) : null}
         </div>
+        <Select
+          aria-label={l.sorting}
+          className="w-auto min-w-[158px] shrink-0"
+          value={sort}
+          onValueChange={(v) => setSort(v as LibrarySort)}
+          options={LIBRARY_SORTS.map((s) => ({ value: s, label: l.sorts[s] }))}
+          disabled={games.length === 0}
+        />
       </div>
 
       {load === "loading" ? null : games.length === 0 ? (

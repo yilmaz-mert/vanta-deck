@@ -5,7 +5,7 @@ export const library = {
   addGame: "Oyun ekle",
   scanFolder: "Klasör tara",
   search: "Kütüphanede ara",
-  cardDensity: "Kart yoğunluğu",
+  count: (_total: number) => "{count} oyun",
   sorting: "Sıralama",
   sorts: { recent: "Son oynanan", title: "A–Z", playtime: "En çok oynanan", favorites: "Favoriler" },
   emptyTitle: "Henüz oyun yok",

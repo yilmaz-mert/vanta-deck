@@ -62,8 +62,6 @@ export const settings: Messages["settings"] = {
     scale: "Interface scale",
     scaleHint: "Enlarges or tightens the main window; the mini widget stays fixed.",
     scales: { compact: "Compact", default: "Default", comfortable: "Comfortable" },
-    cardDensity: "Card density",
-    cardDensityHint: "Sets the card spacing in the Library.",
     saveFailed: "Could not save the appearance",
   },
   interface: {

@@ -514,6 +514,7 @@ src/
 - **Komut paleti seam'i:** bir modül palete `registerCommandProvider(id, () => commands)` ile komut ekler; palet UI'ına dokunmaz. Provider'lar her açılışta çağrılır, başlıklar canlı durumu yansıtabilir.
 - Uygulama geneli state `src/app/` altındaki zustand store'larında; feature'a özgü state o feature'ın store'unda. Bileşenler selector ile yalnızca ihtiyaç duydukları dilimi okur.
 - Her pencere yalnızca kendi UI chunk'ını yükler (`React.lazy`); palet ilk açılıştan önce boşta önceden yüklenir. Kütüphane sayfası, detay görünümü ve diyaloglar ayrı chunk'lardır.
+- **Liste sayfasının üst çubuğu (Adım 11.1, 12.1):** Oyun Kataloğu ve Kütüphane aynı düzendedir: tek satır, hiç kırılmaz; yalnızca arama esner (`flex-1 min-w-0`), toplam sayı arama kutusunun içinde durur ve dar alanda kaybolur. Kütüphanenin tek kart ölçüsü vardır (16 px aralık); kart yoğunluğu ayarı kaldırıldı.
 - Kütüphane ızgarası satır bazında sanallaştırılır (`useVirtualGrid`, kaydırma kökü `<main data-scroll-root>`); yalnızca görünen satırlar (± 2) render edilir ve hook yalnızca satır penceresi değişince yeniden render eder.
 - `components/ui` primitive'leri shadcn/ui kalıbını izler (`cva` varyantları + `cn`), `components.json` ile CLI uyumludur.
 
@@ -776,3 +777,4 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-16 | Adım 11.3: motorun açamadığı indirme, motorun SHA-256'sıyla hatırlanır ve sihirbaz önerilir; `fogg` çözücüsü şimdilik düzeltilmez | Hata belirlenimlidir: "Yeniden kur" aynı yerde durur. Kimlik motor sürümüne bağlı olduğundan düzeltilmiş bir motor kendiliğinden yeniden denenir |
 | 2026-12-16 | Adım 11.4: taşıma hattı `library::mover`'dan `core::folder_move`'a alındı; indirmenin türü dosyalarından anlaşılır | Modüller birbirini import edemez, dosya silen kodun ikinci bir kopyası da yazılmaz. Kaynak adı ya da başlık tür için güvenilir değildir; yanlış türde en kötü sonuç klasörü açmaktır |
 | 2026-12-16 | Adım 11.5: vurgu rengi koyu ve açık tema için ayrıldı; açık paletlerin zemini, çizgileri ve kart kenarları koyulaştı | Tek renk iki zeminde birden okunmuyordu: açık temada dolgu ham kalıyor, yazı siyaha dönüyordu. Eski ayar ikisine de başlangıç olur. Koyu paletlerin yüzeyleri değişmedi |
+| 2026-12-16 | Adım 12.1: Kütüphane üst çubuğu Oyun Kataloğu ile aynı düzene geçti; kart yoğunluğu (Rahat / Kompakt) kaldırıldı | Dar pencerede sıralama ve yoğunluk şeritleri alt satıra düşüyordu. İki ölçü arasındaki fark bir ayara değmiyordu; eski kayıt okunurken yok sayılır |

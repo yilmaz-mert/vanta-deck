@@ -17,5 +17,4 @@ export const common = {
   seconds: (n: number) => `${n} sn`,
   /** `%42` in Turkish, `42%` in English. */
   percent: (value: number | string) => `%${value}`,
-  density: { comfortable: "Rahat", compact: "Kompakt" },
 };

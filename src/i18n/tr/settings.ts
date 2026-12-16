@@ -62,8 +62,6 @@ export const settings = {
     scale: "Arayüz ölçeği",
     scaleHint: "Ana pencereyi büyütür ya da sıklaştırır; mini widget sabit kalır.",
     scales: { compact: "Kompakt", default: "Varsayılan", comfortable: "Rahat" },
-    cardDensity: "Kart yoğunluğu",
-    cardDensityHint: "Kütüphanedeki kart aralığını ayarlar.",
     saveFailed: "Görünüm kaydedilemedi",
   },
   interface: {

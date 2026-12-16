@@ -10,11 +10,9 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { PageId } from "./navigation";
 
 export type SettingsTab = "appearance" | "library" | "cloud" | "catalog" | "downloads" | "services" | "system";
-export type CardDensity = "comfortable" | "compact";
 
 interface Prefs {
   sidebarStartsCollapsed: boolean;
-  cardDensity: CardDensity;
   /** The folder the last install put its game's folder in; proposed for the next one. */
   installRoot: string | null;
   /** The hardware page's cards show every value they have. */
@@ -41,25 +39,22 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void;
   togglePalette: () => void;
   setSidebarStartsCollapsed: (value: boolean) => void;
-  setCardDensity: (density: CardDensity) => void;
   setInstallRoot: (folder: string) => void;
   setHardwareDetails: (on: boolean) => void;
 }
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, cardDensity: "comfortable", installRoot: null, hardwareDetails: false };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false };
 
+/** Takes what it knows; a preference that no longer exists is left behind with the next save. */
 function readPrefs(persisted: unknown): Prefs {
   if (typeof persisted !== "object" || persisted === null || !("prefs" in persisted)) return DEFAULT_PREFS;
   const prefs: unknown = persisted.prefs;
   if (typeof prefs !== "object" || prefs === null) return DEFAULT_PREFS;
-  const rawDensity = "cardDensity" in prefs ? prefs.cardDensity : null;
-  const cardDensity: CardDensity = rawDensity === "compact" || rawDensity === "comfortable" ? rawDensity : DEFAULT_PREFS.cardDensity;
   return {
     sidebarStartsCollapsed:
       "sidebarStartsCollapsed" in prefs && typeof prefs.sidebarStartsCollapsed === "boolean"
         ? prefs.sidebarStartsCollapsed
         : DEFAULT_PREFS.sidebarStartsCollapsed,
-    cardDensity,
     installRoot: "installRoot" in prefs && typeof prefs.installRoot === "string" && prefs.installRoot !== "" ? prefs.installRoot : null,
     hardwareDetails: "hardwareDetails" in prefs && prefs.hardwareDetails === true,
   };
@@ -83,7 +78,6 @@ export const useUiStore = create<UiState>()(
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),
       setSidebarStartsCollapsed: (value) => set((s) => ({ prefs: { ...s.prefs, sidebarStartsCollapsed: value } })),
-      setCardDensity: (cardDensity) => set((s) => ({ prefs: { ...s.prefs, cardDensity } })),
       setInstallRoot: (installRoot) => set((s) => ({ prefs: { ...s.prefs, installRoot } })),
       setHardwareDetails: (hardwareDetails) => set((s) => ({ prefs: { ...s.prefs, hardwareDetails } })),
     }),

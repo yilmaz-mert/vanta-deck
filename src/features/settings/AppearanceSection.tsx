@@ -11,7 +11,6 @@ import {
   systemLocale,
   useAppearance,
 } from "@/app/appearance";
-import { useUiStore } from "@/app/ui-store";
 import { LOCALE_NAMES, useT } from "@/i18n";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
@@ -23,11 +22,8 @@ import { cn } from "@/lib/utils";
 
 export function AppearanceSection() {
   const a = useAppearance((s) => s.appearance);
-  const cardDensity = useUiStore((s) => s.prefs.cardDensity);
-  const setCardDensity = useUiStore((s) => s.setCardDensity);
   const m = useT();
   const t = m.settings.appearance;
-  const density = m.common.density;
   const languages: Record<Language, string> = {
     system: t.systemLanguage(LOCALE_NAMES[systemLocale]),
     tr: LOCALE_NAMES.tr,
@@ -79,9 +75,6 @@ export function AppearanceSection() {
         </Row>
         <Row label={t.scale} hint={t.scaleHint}>
           <Segmented label={t.scale} options={t.scales} value={a.scale} onChange={(scale) => void changeAppearance({ scale })} />
-        </Row>
-        <Row label={t.cardDensity} hint={t.cardDensityHint}>
-          <Segmented label={t.cardDensity} options={density} value={cardDensity} onChange={setCardDensity} />
         </Row>
       </div>
     </Panel>

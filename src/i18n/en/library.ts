@@ -8,7 +8,7 @@ export const library: Messages["library"] = {
   addGame: "Add game",
   scanFolder: "Scan folder",
   search: "Search the library",
-  cardDensity: "Card density",
+  count: (total) => (total === 1 ? "{count} game" : "{count} games"),
   sorting: "Sort order",
   sorts: { recent: "Recently played", title: "A–Z", playtime: "Most played", favorites: "Favorites" },
   emptyTitle: "No games yet",

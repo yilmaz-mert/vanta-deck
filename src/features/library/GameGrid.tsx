@@ -1,32 +1,22 @@
 import { Play, Star } from "lucide-react";
 import { formatPlaytime, launchGame, mutateGame, useLibrary } from "@/app/library";
 import { getT, useT } from "@/i18n";
-import { type CardDensity, useUiStore } from "@/app/ui-store";
+import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useVirtualGrid } from "./useVirtualGrid";
 
-const DENSITY_METRICS: Record<CardDensity, { gap: number; bodyHeight: number; minWidth: (gridWidth: number) => number }> = {
-  comfortable: {
-    gap: 20,
-    bodyHeight: 50,
-    minWidth: (gridWidth) => Math.min(Math.max(gridWidth / 9, 156), 210),
-  },
-  compact: {
-    gap: 12,
-    bodyHeight: 42,
-    minWidth: (gridWidth) => Math.min(Math.max(gridWidth / 11, 128), 168),
-  },
-};
+const GAP = 16;
+/** Title and playtime under a cover. */
+const BODY_HEIGHT = 50;
+const minCardWidth = (gridWidth: number) => Math.min(Math.max(gridWidth / 9, 156), 210);
 
 /** Virtualized 2:3 cover grid. */
 export function GameGrid({ games }: { games: readonly Game[] }) {
   const t = useT();
-  const density = useUiStore((s) => s.prefs.cardDensity);
-  const { gap, bodyHeight, minWidth } = DENSITY_METRICS[density];
-  const grid = useVirtualGrid({ count: games.length, minColumnWidth: minWidth, gap, ratio: 1.5, bodyHeight });
+  const grid = useVirtualGrid({ count: games.length, minColumnWidth: minCardWidth, gap: GAP, ratio: 1.5, bodyHeight: BODY_HEIGHT });
 
   const rows: number[] = [];
   for (let r = grid.firstRow; r <= grid.lastRow; r++) rows.push(r);
@@ -40,12 +30,12 @@ export function GameGrid({ games }: { games: readonly Game[] }) {
           style={{
             top: row * grid.stride,
             height: grid.rowHeight,
-            columnGap: gap,
+            columnGap: GAP,
             gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`,
           }}
         >
           {games.slice(row * grid.columns, (row + 1) * grid.columns).map((game) => (
-            <GameCard key={game.id} game={game} compact={density === "compact"} bodyHeight={bodyHeight} />
+            <GameCard key={game.id} game={game} />
           ))}
         </div>
       ))}
@@ -53,7 +43,7 @@ export function GameGrid({ games }: { games: readonly Game[] }) {
   );
 }
 
-function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean; bodyHeight: number }) {
+function GameCard({ game }: { game: Game }) {
   const openGame = useUiStore((s) => s.openGame);
   // Per-card boolean: a status change re-renders only the card it concerns.
   const running = useLibrary((s) => game.id in s.running);
@@ -119,11 +109,11 @@ function GameCard({ game, compact, bodyHeight }: { game: Game; compact: boolean;
         )}
       </div>
 
-      <div className={cn("px-0.5", compact ? "pt-1.5" : "pt-2.5")} style={{ height: bodyHeight }}>
-        <h3 className={cn("truncate font-medium text-foreground", compact ? "text-[12.5px]" : "text-[13px]")} title={game.title}>
+      <div className="px-0.5 pt-2.5" style={{ height: BODY_HEIGHT }}>
+        <h3 className="truncate text-[13px] font-medium text-foreground" title={game.title}>
           {game.title}
         </h3>
-        <p className={cn("truncate text-faint", compact ? "text-[11px]" : "mt-0.5 text-[12px]")}>
+        <p className="mt-0.5 truncate text-[12px] text-faint">
           {playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}
         </p>
       </div>
