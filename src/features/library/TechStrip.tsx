@@ -10,9 +10,9 @@ import { cn } from "@/lib/utils";
 import { type BadgeState, type TechBadge, techBadges } from "./game-extras";
 
 /** Site names are the same in every language. */
-const SITES: readonly { target: ReferenceTarget; name: string }[] = [
-  { target: "pcgw", name: "PCGamingWiki" },
-  { target: "hltb", name: "HowLongToBeat" },
+const SITES: readonly { target: ReferenceTarget; name: string; short: string }[] = [
+  { target: "pcgw", name: "PCGamingWiki", short: "PCGW" },
+  { target: "hltb", name: "HowLongToBeat", short: "HLTB" },
 ];
 
 /** Amber is kept for warnings (01-A): "with a fix" takes the accent colour. */
@@ -51,7 +51,14 @@ function usePcgwInfo(game: Game) {
   return { info, error, loading, refresh: () => setRequest((r) => ({ n: r.n + 1, force: true })) };
 }
 
-/** One row: what PCGamingWiki says about the game, and links to look further. */
+/** Closer together where the strip is short. */
+const TIGHT_BADGE = "@max-5xl:gap-1 @max-5xl:px-1.5";
+
+/**
+ * What PCGamingWiki says about the game, and links to look further. One row as
+ * long as it fits (tighter badges and short site names below 1024 px); after
+ * that the links take a row of their own from its start, with full names again.
+ */
 export function TechStrip({ game }: { game: Game }) {
   const t = useT().library.tech;
   const { info, error, loading, refresh } = usePcgwInfo(game);
@@ -65,48 +72,52 @@ export function TechStrip({ game }: { game: Game }) {
 
   return (
     <Panel className="col-span-12 flex-row flex-wrap items-center gap-x-3 gap-y-2.5 px-5 py-3" aria-labelledby="tech-title">
-      <Cpu className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <h2 id="tech-title" className="text-[13px] font-medium text-foreground">
-        {t.title}
-      </h2>
-      {badges.length > 0 || info?.engine ? (
-        <ul className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {badges.map((badge) => (
-            <li key={badge.feature} className="flex">
-              <FeatureBadge badge={badge} />
-            </li>
-          ))}
-          {info?.engine ? (
-            <li className="flex min-w-0">
-              <Badge className="max-w-[320px] shrink" title={t.engine(info.engine)}>
-                <span className="truncate">{info.engine}</span>
-              </Badge>
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
-      {note ? (
-        <p role="status" className="text-[12px] text-muted-foreground" title={error ?? undefined}>
-          {note}
-        </p>
-      ) : null}
+      <div className="flex min-w-0 grow flex-wrap items-center gap-x-3 gap-y-2">
+        <Cpu className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <h2 id="tech-title" className="text-[13px] font-medium whitespace-nowrap text-foreground @max-3xl:sr-only">
+          {t.title}
+        </h2>
+        {badges.length > 0 || info?.engine ? (
+          <ul className="flex min-w-0 flex-wrap items-center gap-1.5 @max-5xl:gap-1">
+            {badges.map((badge) => (
+              <li key={badge.feature} className="flex">
+                <FeatureBadge badge={badge} />
+              </li>
+            ))}
+            {info?.engine ? (
+              <li className="flex min-w-0">
+                <Badge className={cn("max-w-[320px] shrink @max-5xl:max-w-[180px]", TIGHT_BADGE)} title={t.engine(info.engine)}>
+                  <span className="truncate">{info.engine}</span>
+                </Badge>
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+        {note ? (
+          <p role="status" className="text-[12px] text-muted-foreground" title={error ?? undefined}>
+            {note}
+          </p>
+        ) : null}
+      </div>
 
-      <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        <Button size="icon" variant="ghost" aria-label={t.refresh} title={t.refresh} disabled={loading} onClick={refresh}>
-          <RefreshCw className={cn(loading && "animate-spin")} aria-hidden />
-        </Button>
-        {SITES.map(({ target, name }) => (
+      <div className="flex shrink-0 items-center gap-1.5">
+        {SITES.map(({ target, name, short }) => (
           <Button
             key={target}
             size="sm"
+            className="@2xl:@max-5xl:px-2"
             aria-label={t.open(name)}
             title={t.open(name)}
             onClick={() => void attemptDone(getT().library.notices.pageOpenFailed, () => ipc.library.openReference(game.id, target))}
           >
-            {name}
-            <ExternalLink aria-hidden />
+            <span className="@2xl:@max-5xl:hidden">{name}</span>
+            <span className="hidden @2xl:@max-5xl:inline">{short}</span>
+            <ExternalLink className="@2xl:@max-5xl:hidden" aria-hidden />
           </Button>
         ))}
+        <Button size="icon" variant="ghost" aria-label={t.refresh} title={t.refresh} disabled={loading} onClick={refresh}>
+          <RefreshCw className={cn(loading && "animate-spin")} aria-hidden />
+        </Button>
       </div>
     </Panel>
   );
@@ -117,7 +128,7 @@ function FeatureBadge({ badge }: { badge: TechBadge }) {
   const { icon: Icon, className } = LOOKS[badge.state];
   const name = t.badges[badge.feature];
   return (
-    <Badge className={className} title={t.state(name, t.states[badge.state])}>
+    <Badge className={cn(className, TIGHT_BADGE)} title={t.state(name, t.states[badge.state])}>
       <Icon aria-hidden />
       <span className="tabular-nums">{name}</span>
       <span className="sr-only">: {t.states[badge.state]}</span>

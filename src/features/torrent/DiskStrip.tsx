@@ -53,12 +53,12 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
   };
 
   return (
-    <div className="card-edge mt-3 rounded-xl border border-card-border bg-surface px-4 py-2.5 text-[13px]">
-      {/* The aside's line sits 13 px to its left: between two groups on one row it shows,
-          at the start of a row of its own it falls outside this box and is clipped. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 [clip-path:inset(-8px)]">
+    // One row that never wraps: labels give way to icons, then the path is cut short.
+    // Only below 576 px is it two rows, the limit on its own with both ends used.
+    <div className="card-edge mt-3 flex flex-col gap-2 rounded-xl border border-card-border bg-surface px-4 py-2.5 text-[13px] @xl:flex-row @xl:items-center @xl:gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <p className="flex min-w-0 grow basis-[320px] items-baseline gap-x-2 whitespace-nowrap">
+        <p className="flex min-w-0 flex-1 items-baseline gap-x-2 whitespace-nowrap">
           <span className="numeric min-w-0 truncate text-foreground select-text" title={settings.downloadDir}>
             {settings.downloadDir}
           </span>
@@ -66,26 +66,29 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
             ·
           </span>
           {drive ? (
-            <span className={cn("numeric shrink-0", low ? "text-warning" : "text-muted-foreground")}>
+            <span
+              className={cn("numeric shrink-0", low ? "text-warning" : "text-muted-foreground")}
+              title={low ? `${formatBytes(drive.freeBytes)} ${t.disk.free}${t.disk.almostFull}` : undefined}
+            >
               <span className="font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> {t.disk.free}
-              {low ? t.disk.almostFull : ""}
+              {low ? <span className="@max-5xl:sr-only">{t.disk.almostFull}</span> : null}
             </span>
           ) : (
             <span className="shrink-0 text-faint">{t.disk.readingFree}</span>
           )}
         </p>
-        <div className="mr-3 flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="ghost" onClick={() => void open()}>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button size="sm" variant="ghost" className="@max-4xl:w-8 @max-4xl:px-0" aria-label={t.disk.openFolder} title={t.disk.openFolder} onClick={() => void open()}>
             <FolderOpen aria-hidden />
-            {t.disk.openFolder}
+            <span className="@max-4xl:hidden">{t.disk.openFolder}</span>
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void change()}>
+          <Button size="sm" variant="ghost" className="@max-4xl:w-8 @max-4xl:px-0" aria-label={t.disk.change} title={t.disk.change} onClick={() => void change()}>
             <FolderSync aria-hidden />
-            {t.disk.change}
+            <span className="@max-4xl:hidden">{t.disk.change}</span>
           </Button>
         </div>
-        {aside ? <div className="-ml-[13px] flex shrink-0 items-center gap-2 border-l border-card-border pl-3">{aside}</div> : null}
       </div>
+      {aside ? <div className="shrink-0 @xl:border-l @xl:border-card-border @xl:pl-3">{aside}</div> : null}
     </div>
   );
 }

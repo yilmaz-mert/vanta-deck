@@ -109,8 +109,15 @@ export const systemLocale: Locale = isLocale(window.__VANTA_SYSTEM_LOCALE__)
  * Gives an element that carries `data-palette` (<html>, or a preview) the
  * picked accent, fitted to that palette's surfaces (`accentColors`); `null`
  * leaves it the palette's own colours.
+ *
+ * Palette and accent change in one step. Reading the new surfaces makes the
+ * browser style the page once with the old accent still on it; with transitions
+ * on, button fills would set off from there. They are off until the final
+ * colours are in place.
  */
 export function paintAccent(element: HTMLElement, accent: string | null, dark: boolean): void {
+  const root = document.documentElement;
+  root.dataset.repainting = "";
   const style = getComputedStyle(element);
   const surfaces = ["--canvas", "--surface", "--elevated"].map((token) => style.getPropertyValue(token).trim()).filter(isHexColor);
   const colors = accent === null ? null : accentColors(accent, surfaces, dark);
@@ -125,15 +132,26 @@ export function paintAccent(element: HTMLElement, accent: string | null, dark: b
     if (value) element.style.setProperty(token, value);
     else element.style.removeProperty(token);
   }
+  // Styles the page with the final colours now, so turning transitions back on starts none.
+  void root.offsetWidth;
+  delete root.dataset.repainting;
 }
+
+/** The palette and accent on <html>: Rust echoes every change, and the same colours need no second painting. */
+let painted: string | null = null;
 
 function apply(a: Appearance): void {
   setLocale(resolveLocale(a.language, systemLocale));
   const root = document.documentElement;
   const dark = a.mode === "dark" || (a.mode === "system" && systemDark.matches);
-  root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
   root.dataset.font = a.font;
-  paintAccent(root, dark ? a.accentDark : a.accentLight, dark);
+  const palette = dark ? a.darkPalette : a.lightPalette;
+  const accent = dark ? a.accentDark : a.accentLight;
+  const look = `${palette} ${accent ?? ""}`;
+  if (look === painted) return;
+  painted = look;
+  root.dataset.palette = palette;
+  paintAccent(root, accent, dark);
 }
 
 interface AppearanceState {
@@ -154,8 +172,9 @@ export const useAppearance = create<AppearanceState>()(() => ({
 }));
 
 function set(appearance: Appearance): void {
-  useAppearance.setState({ appearance });
+  // The page first: whatever renders on the change then finds the new colours.
   apply(appearance);
+  useAppearance.setState({ appearance });
 }
 
 let initialized = false;

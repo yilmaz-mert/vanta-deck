@@ -36,6 +36,12 @@ const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ defa
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
+/** Buttons that shrink to their icon where the action row is short; the running badge takes more of it than Play. */
+const LABELLED = {
+  idle: { button: "@max-2xl:w-9 @max-2xl:px-0", text: "@max-2xl:hidden" },
+  running: { button: "@max-4xl:w-9 @max-4xl:px-0", text: "@max-4xl:hidden" },
+} as const;
+
 export function GameDetailView({ id }: { id: string }) {
   const t = useT().library;
   const d = t.detail;
@@ -57,6 +63,7 @@ export function GameDetailView({ id }: { id: string }) {
     );
   }
 
+  const labelled = LABELLED[startedAt === undefined ? "idle" : "running"];
   const accentStyle: CSSProperties & { "--game-accent"?: string } =
     game.accentColor && HEX.test(game.accentColor) ? { "--game-accent": game.accentColor } : {};
 
@@ -83,27 +90,33 @@ export function GameDetailView({ id }: { id: string }) {
           <Title game={game} />
           <div className="flex flex-wrap items-center gap-2">
             <PlayControl game={game} startedAt={startedAt} />
-            <Button
-              onClick={() => void attemptDone(t.notices.folderOpenFailed, () => ipc.library.openFolder(game.id))}
-            >
-              <FolderOpen />
-              {d.openFolder}
-            </Button>
-            <Button onClick={() => setEditing(true)}>
-              <Pencil />
-              {d.edit}
-            </Button>
-            <FavoriteButton game={game} />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={d.remove}
-              title={d.remove}
-              onClick={() => setConfirmRemove(true)}
-              className="hover:text-destructive"
-            >
-              <Trash2 />
-            </Button>
+            {/* One group: should it ever not fit beside Play, it moves as a whole. */}
+            <div className="flex items-center gap-2">
+              <Button
+                className={labelled.button}
+                aria-label={d.openFolder}
+                title={d.openFolder}
+                onClick={() => void attemptDone(t.notices.folderOpenFailed, () => ipc.library.openFolder(game.id))}
+              >
+                <FolderOpen />
+                <span className={labelled.text}>{d.openFolder}</span>
+              </Button>
+              <Button className={labelled.button} aria-label={d.edit} title={d.edit} onClick={() => setEditing(true)}>
+                <Pencil />
+                <span className={labelled.text}>{d.edit}</span>
+              </Button>
+              <FavoriteButton game={game} />
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={d.remove}
+                title={d.remove}
+                onClick={() => setConfirmRemove(true)}
+                className="hover:text-destructive"
+              >
+                <Trash2 />
+              </Button>
+            </div>
           </div>
         </div>
       </div>

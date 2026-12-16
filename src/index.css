@@ -534,6 +534,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * While `paintAccent` changes colours nothing fades: a button's fill would start
+ * its transition from the old accent on the new palette and could stay there.
+ */
+[data-repainting],
+[data-repainting] *,
+[data-repainting] *::before,
+[data-repainting] *::after {
+  transition: none !important;
+}
+
 /* Thin scrollbars (WebView2 / Chromium). */
 * {
   scrollbar-width: thin;

@@ -211,13 +211,14 @@ function LimitControl() {
   const upload = settings?.uploadLimitKbps ?? null;
 
   return (
-    <div className="flex items-center gap-2">
-      <label htmlFor="torrent-quick-limit" className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+    <div className="flex items-center gap-2 @max-xl:justify-between">
+      <label htmlFor="torrent-quick-limit" title={t.downloadLimit} className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-foreground">
         <Gauge className="size-4" aria-hidden />
-        {t.downloadLimit}
+        <span className="@xl:@max-2xl:hidden">{t.downloadLimit}</span>
       </label>
       <Select
         id="torrent-quick-limit"
+        aria-label={t.downloadLimit}
         className="numeric h-8 w-[140px]"
         value={String(limit ?? 0)}
         disabled={!settings}
@@ -225,7 +226,7 @@ function LimitControl() {
         options={presets.map((p) => ({ value: String(p ?? 0), label: formatLimit(p) }))}
       />
       {upload !== null ? (
-        <span className="numeric text-[12px] text-faint" title={t.uploadLimitHint}>
+        <span className="numeric text-[12px] whitespace-nowrap text-faint @max-6xl:hidden" title={t.uploadLimitHint}>
           {t.uploadValue(formatLimit(upload))}
         </span>
       ) : null}
