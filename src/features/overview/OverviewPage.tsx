@@ -12,6 +12,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { isInstalling, rowBarState, rowRatio } from "@/lib/torrent-summary";
+import { useBriefly } from "@/lib/use-briefly";
 import { useUiStore } from "@/app/ui-store";
 import { CoverPlate, GameCover } from "@/components/game/GameCover";
 import { InstallLine } from "@/components/game/InstallLine";
@@ -605,6 +606,7 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
   const jobs = useCloud((s) => s.jobs);
   const navigate = useUiStore((s) => s.navigate);
   const [backingUp, setBackingUp] = useState(false);
+  const [backedUp, showBackedUp] = useBriefly();
 
   const tracked = (games ?? []).filter((g) => !g.ignored && g.paths.length > 0);
   const pending = tracked.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length;
@@ -666,10 +668,13 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
           disabled={backingUp || active !== undefined || tracked.length === 0}
           onClick={() => {
             setBackingUp(true);
-            void backupAll().finally(() => setBackingUp(false));
+            void backupAll().then((ok) => {
+              setBackingUp(false);
+              if (ok) showBackedUp();
+            });
           }}
         >
-          {backingUp ? <VantaLoader tone="mono" /> : <CloudUpload />}
+          {backingUp || backedUp ? <VantaLoader tone="mono" done={!backingUp} /> : <CloudUpload />}
           {c.backupAll}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => navigate("cloud-save")}>

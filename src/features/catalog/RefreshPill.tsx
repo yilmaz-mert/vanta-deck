@@ -6,8 +6,8 @@ import { formatCount, useT } from "@/i18n";
 /**
  * How a refresh is going, floating over the grid: the cards stay where they
  * are and stay usable. Its own box is 0 px high and sticks to the window's
- * lower edge, so the page never moves. When the refresh ends well the brush
- * stroke completes and it says how many games are new, then it goes.
+ * lower edge, so the page never moves. When the refresh ends well the loader
+ * turns into a tick and it says how many games are new, then it goes.
  */
 export function RefreshPill() {
   const p = useT().catalog.page;
@@ -26,7 +26,7 @@ export function RefreshPill() {
             transition={{ duration: 0.2, ease: "easeOut" }}
             className="flex h-8 max-w-full shrink-0 items-center gap-2.5 rounded-full border border-card-border bg-surface pr-3.5 pl-2.5 text-[12.5px] whitespace-nowrap text-foreground shadow-[0_8px_24px_-12px_rgb(0_0_0/0.5)]"
           >
-            <VantaLoader size={18} settled={!refreshing} />
+            <VantaLoader size={20} done={!refreshing} />
             {refreshing ? (
               <>
                 <span>{p.refreshing}</span>

@@ -74,7 +74,7 @@ export function TrayWidget() {
 
       <header className="relative flex h-14 shrink-0 items-center gap-3 px-4">
         <div className="grid size-8 place-items-center rounded-lg border border-card-border bg-surface">
-          <LogoMark className="size-4 text-foreground" />
+          <LogoMark size={20} />
         </div>
         <div className="min-w-0">
           <p className="text-[13px] font-semibold leading-tight text-foreground">Vanta Deck</p>

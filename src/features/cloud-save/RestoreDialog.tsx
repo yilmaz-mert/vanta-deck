@@ -1,5 +1,5 @@
 import { CircleAlert, History } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatDateTime, restoreSnapshot } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -21,17 +21,31 @@ export interface RestoreRequest {
   fromOtherRecord?: string | undefined;
 }
 
+/** How long the tick is seen before the dialog goes. */
+const DONE_MS = 900;
+
 /** Confirmation before overwriting local saves. Closing is blocked while it runs. */
 export function RestoreDialog({ request, onClose }: { request: RestoreRequest | null; onClose: () => void }) {
   const t = useT();
   const r = t.cloud.restore;
   const [running, setRunning] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
 
   const close = () => {
     setFailure(null);
+    setDone(false);
     onClose();
   };
+  const latestClose = useRef(close);
+  useEffect(() => {
+    latestClose.current = close;
+  });
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => latestClose.current(), DONE_MS);
+    return () => window.clearTimeout(timer);
+  }, [done]);
 
   const run = async () => {
     if (!request) return;
@@ -39,7 +53,7 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
     setFailure(null);
     const failed = await restoreSnapshot({ gameId: request.gameId, title: request.title }, request.snapshotId);
     setRunning(false);
-    if (failed === null) close();
+    if (failed === null) setDone(true);
     else setFailure(failed);
   };
 
@@ -97,10 +111,10 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
           </DialogBody>
           <DialogFooter className="justify-end">
             <Button onClick={close} disabled={running}>
-              {failure !== null ? t.common.close : t.common.cancel}
+              {failure !== null || done ? t.common.close : t.common.cancel}
             </Button>
-            <Button variant="primary" onClick={() => void run()} disabled={running}>
-              {running ? <VantaLoader tone="mono" /> : <History />}
+            <Button variant="primary" onClick={() => void run()} disabled={running || done}>
+              {running || done ? <VantaLoader tone="mono" done={done} /> : <History />}
               {failure !== null ? t.common.retry : r.restore}
             </Button>
           </DialogFooter>

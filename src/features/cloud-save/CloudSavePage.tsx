@@ -26,6 +26,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { type BulkProgress, type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { useBriefly } from "@/lib/use-briefly";
 import { getT, lower, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { cn } from "@/lib/utils";
@@ -95,9 +96,11 @@ function HeaderActions() {
   // Wherever it was started: here, the overview, the palette or the tray.
   const bulk = useCloud((s) => s.status?.backupAll ?? null);
   const [running, setRunning] = useState<"all" | "scan" | null>(null);
+  const [backedUp, showBackedUp] = useBriefly();
   const run = async (kind: "all" | "scan") => {
     setRunning(kind);
-    await (kind === "all" ? backupAll() : scanRemote());
+    if (kind === "scan") await scanRemote();
+    else if (await backupAll()) showBackedUp();
     setRunning(null);
   };
   return (
@@ -110,7 +113,7 @@ function HeaderActions() {
         <BulkRun bulk={bulk} />
       ) : (
         <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
-          {running === "all" ? <VantaLoader tone="mono" /> : <CloudUpload />}
+          {running === "all" || backedUp ? <VantaLoader tone="mono" done={running !== "all"} /> : <CloudUpload />}
           {p.backupAll}
         </Button>
       )}

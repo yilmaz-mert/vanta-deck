@@ -213,7 +213,8 @@ export async function cancelAllBackups(): Promise<boolean> {
   }
 }
 
-export async function backupAll(): Promise<void> {
+/** `true` when every game that had something to save is safe: nothing failed, nobody stopped it. */
+export async function backupAll(): Promise<boolean> {
   ownRuns += 1;
   try {
     const r = await ipc.cloud.backupAll();
@@ -229,8 +230,10 @@ export async function backupAll(): Promise<void> {
     if (r.failed > 0) notify({ tone: "error", title: t.someFailed, message });
     else if (r.stopped) notify({ tone: "info", title: t.backupCancelled, message: message || undefined });
     else notify({ tone: "success", title: r.cancelled > 0 ? t.restDone : t.allDone, message: message || t.nothing });
+    return r.failed === 0 && !r.stopped && r.cancelled === 0;
   } catch (e) {
     notify({ tone: "error", title: getT().cloud.notices.bulkFailed, message: errorMessage(e) });
+    return false;
   } finally {
     // The last game's event may arrive just after the command resolves.
     window.setTimeout(() => {

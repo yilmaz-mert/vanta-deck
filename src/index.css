@@ -403,7 +403,9 @@
  * fill where it needs no label to be seen, ≥3:1 on every surface (a switch's
  * edge, a checkbox); differs from it only when the fill is bright
  * (`paintAccent`, Warm Paper). `--switch-off`: the thumb of a switch that is off.
- * `--shade`: the shadow under menus and dialogs.
+ * `--shade`: the shadow under menus and dialogs. `--ink-*`: the logo's and
+ * the loader's stroke and dot; `--ink-text*` the same inside a button, where
+ * the stroke is the label's colour (filled buttons set the dot to it too).
  */
 :root,
 [data-palette] {
@@ -411,6 +413,10 @@
   --brand-control: var(--brand-strong);
   --switch-off: #ffffff;
   --shade: rgb(0 0 0 / 0.6);
+  --ink-stroke: var(--text);
+  --ink-dot: var(--brand);
+  --ink-text: currentColor;
+  --ink-text-dot: var(--brand);
 }
 [data-palette="daylight"],
 [data-palette="glacier-glass"],
@@ -664,123 +670,145 @@
 }
 
 /*
- * VantaLoader (components/brand/VantaLoader.tsx): the logo's brush stroke is
- * drawn by a mask guide's `stroke-dashoffset` — the one documented exception
- * to the transform/opacity rule (a tiny SVG; paused with the window and off
- * under reduced motion). 0–63 % draw · 61–72 % the dot drops · breath ·
- * 80–96 % wipe in the same direction.
+ * The mark (components/brand, lib/brush.ts). The stroke is painted by a mask
+ * guide's `stroke-dashoffset`, the one documented exception to the
+ * transform/opacity rule (a tiny SVG; paused with the window, still under
+ * reduced motion). One cycle: 0–48 % the stroke is drawn · 45–69 % the dot
+ * seeps through the paper from its centre · rest · 78–94 % the stroke is wiped
+ * in the same direction and the dot dries up. `.vl-done`: the ring closes and
+ * the dot runs into the tick; the rules without an animation are its end.
  */
 .vl-guide {
   stroke-dasharray: 1 2;
   stroke-dashoffset: 0;
 }
-.vl-ink {
-  transform-box: fill-box;
-  transform-origin: center;
-}
 /*
- * The dot is drawn at (0, 0) inside its own `<g transform="translate(x y)">`,
- * so scaling about the user-space origin is scaling about its centre —
- * whatever the webview does with `fill-box` on an SVG circle.
+ * Drawn at (0, 0) inside their own `<g transform="translate(x y)">`, so scaling
+ * about the user-space origin is scaling about the dot's centre, whatever the
+ * webview does with `fill-box` on an SVG group.
  */
-.vl-dot {
+.vl-seep,
+.vl-travel,
+.ink-dot,
+.ink-ring {
   transform-box: view-box;
   transform-origin: 0 0;
 }
+.vl-rim { opacity: 0; }
+.vl-disc { opacity: 0.13; }
+.vl-ring { opacity: 0.94; }
+.vl-ring,
+.vl-tick {
+  stroke-dasharray: 1 2;
+}
+.vl-done .vl-stroke,
+.vl-done .vl-travel { opacity: 0; }
+
 @keyframes vl-draw {
   0% {
     stroke-dashoffset: 1.02;
-    animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1);
+    animation-timing-function: cubic-bezier(0.42, 0.1, 0.42, 0.96);
   }
-  63% { stroke-dashoffset: 0; }
-  80% {
+  48% { stroke-dashoffset: 0; }
+  78% {
     stroke-dashoffset: 0;
-    animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  96%,
+  94%,
   100% { stroke-dashoffset: -1.02; }
 }
-@keyframes vl-ink {
-  0% {
-    opacity: 1;
-    transform: scale(0.55);
-    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
+/* Fast through the paper, slower towards its full size. */
+@keyframes vl-seep {
+  0%,
+  45% {
+    transform: scale(0);
+    animation-timing-function: cubic-bezier(0.16, 0.72, 0.4, 1);
   }
-  9% {
-    opacity: 1;
-    transform: scale(1.16);
-  }
-  18% {
-    opacity: 1;
+  69%,
+  81% {
     transform: scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  22%,
-  100% {
-    opacity: 0;
-    transform: scale(1);
-  }
+  93%,
+  100% { transform: scale(0.55); }
 }
-/*
- * The dot is pressed, not spawned: from nothing (scale 0, opacity 0) the
- * brush tip touches down, presses (0.55), the ink swells a touch past its
- * size (1.12) and settles (1) — 20 % of the cycle (360 ms), ease-in-out.
- * Lifting off, it fades and shrinks back to 0.35.
- */
 @keyframes vl-dot {
   0%,
-  60% {
-    opacity: 0;
-    transform: scale(0);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-  66% {
-    opacity: 0.75;
-    transform: scale(0.55);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-  74% {
-    opacity: 1;
-    transform: scale(1.12);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-  80%,
-  84% {
-    opacity: 1;
-    transform: scale(1);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-  97%,
-  100% { opacity: 0; transform: scale(0.35); }
+  45% { opacity: 0; }
+  52% { opacity: 0.45; }
+  62%,
+  81% { opacity: 1; }
+  93%,
+  100% { opacity: 0; }
 }
-/* The same press once, for a determinate loader reaching 100 %. */
-@keyframes vl-dot-press {
-  0% {
-    opacity: 0;
-    transform: scale(0);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-  30% {
-    opacity: 0.75;
-    transform: scale(0.55);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-  70% {
+@keyframes vl-rim {
+  0%,
+  45% { opacity: 0; }
+  52% { opacity: 0.8; }
+  69%,
+  100% { opacity: 0; }
+}
+@keyframes vl-leave {
+  from { opacity: 1; }
+}
+@keyframes vl-travel {
+  from {
     opacity: 1;
-    transform: scale(1.12);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+    transform: none;
   }
-  100% { opacity: 1; transform: scale(1); }
+  70% { opacity: 1; }
+}
+@keyframes vl-ring {
+  from {
+    opacity: 0;
+    stroke-dashoffset: 0.22;
+  }
+}
+@keyframes vl-tick {
+  from { stroke-dashoffset: 1.02; }
+}
+@keyframes vl-disc {
+  from { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .vl-anim .vl-guide { animation: vl-draw var(--vl-duration, 1.8s) linear infinite; }
-  .vl-anim .vl-ink { animation: vl-ink var(--vl-duration, 1.8s) linear infinite; }
-  .vl-anim .vl-dot { animation: vl-dot var(--vl-duration, 1.8s) linear infinite; }
+  .vl-anim .vl-guide { animation: vl-draw 1.95s linear infinite; }
+  .vl-anim .vl-seep { animation: vl-seep 1.95s linear infinite; }
+  .vl-anim .vl-dot { animation: vl-dot 1.95s linear infinite; }
+  .vl-anim .vl-rim { animation: vl-rim 1.95s linear infinite; }
   .vl-det .vl-guide { transition: stroke-dashoffset 600ms cubic-bezier(0.45, 0.05, 0.35, 1); }
-  .vl-det .vl-dot { transition: opacity 240ms ease-out, transform 240ms cubic-bezier(0.45, 0, 0.55, 1); }
-  .vl-det .vl-dot[data-on] { animation: vl-dot-press 360ms linear 450ms both; }
+  .vl-det .vl-seep[data-on] { transition: transform 420ms cubic-bezier(0.16, 0.72, 0.4, 1) 420ms; }
+  /* The loop stands where the job ended; the tick takes over from there. */
+  .vl-done :is(.vl-guide, .vl-seep, .vl-dot, .vl-rim) { animation-play-state: paused; }
+  .vl-done .vl-stroke { animation: vl-leave 300ms ease-out; }
+  .vl-done .vl-travel { animation: vl-travel 320ms cubic-bezier(0.45, 0, 0.3, 1); }
+  .vl-ring { animation: vl-ring 460ms cubic-bezier(0.3, 0.7, 0.3, 1); }
+  .vl-disc { animation: vl-disc 460ms ease-out; }
+  .vl-tick { animation: vl-tick 320ms cubic-bezier(0.25, 0.7, 0.3, 1) 220ms backwards; }
 }
-.vl-det .vl-dot { opacity: 0; transform: scale(0); }
-.vl-det .vl-dot[data-on] { opacity: 1; transform: none; }
+.vl-det .vl-seep { transform: scale(0); }
+.vl-det .vl-seep[data-on] { transform: none; }
+
+/* The logo while something runs in the background: its dot breathes, a thin ring leaves it. */
+@keyframes ink-breath {
+  25% { transform: scale(1.055); }
+  75% { transform: scale(0.945); }
+}
+@keyframes ink-ring {
+  0% {
+    opacity: 0.2;
+    transform: scale(1.02);
+  }
+  42%,
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+.ink-ring { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ink-live .ink-dot { animation: ink-breath 3.2s ease-in-out infinite; }
+  .ink-live .ink-ring { animation: ink-ring 3.2s ease-out infinite; }
+}
 
 /* Zero game-FPS overhead while the window is minimized or occluded. */
 [data-window-hidden="true"] *,

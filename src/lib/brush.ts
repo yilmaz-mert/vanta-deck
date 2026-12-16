@@ -1,10 +1,12 @@
 /**
- * Pure geometry of the VantaLoader brush stroke. It mirrors the LogoMark: a
- * thick, soft touchdown at 12 o'clock, then counter-clockwise
- * 12 → 9 → 6 → 3, tapering to a fine tip that lifts off near 1:30; a
- * detached dot lands just ahead of it (~1:00–1:15). 14–16 px keeps the dot,
- * with a bolder stroke so the signature reads at that size. Angles `a` are degrees counter-clockwise from 12 o'clock.
- * No runtime imports: also run by Node's test runner (`pnpm test`).
+ * Pure geometry of the Vanta Deck mark up to 96 px: the app icon, `LogoMark`
+ * and `VantaLoader` all draw this one outline (the splash paints the same arc
+ * with bristles, `features/splash/ink-renderer.ts`). A brush touches down at
+ * 12 o'clock, runs counter-clockwise 12 → 9 → 6 → 3 and lifts off past 3; the
+ * ink dot sits in the gap it leaves, near 1:30. Below 36 px the stroke and the
+ * dot grow a little bolder, so the mark still reads at 12 px. Angles are
+ * degrees counter-clockwise from 12 o'clock.
+ * No runtime imports: also run by Node (`pnpm test`, `scripts/make-icon.mjs`).
  */
 
 export interface BrushGeometry {
@@ -15,9 +17,9 @@ export interface BrushGeometry {
   radius: number;
   head: number;
   tip: number;
-  /** Dot radius (every size has the logo's dot). */
+  /** Dot radius. */
   dot: number;
-  /** Degrees the stroke sweeps from 12 o'clock. */
+  /** Degrees the stroke sweeps from its start. */
   sweep: number;
   /** Outline of the tapered stroke (filled). */
   body: string;
@@ -27,72 +29,34 @@ export interface BrushGeometry {
   /** Guide length before the stroke start and after its tip, as a share of the guide. */
   lead: number;
   span: number;
-  headPoint: readonly [number, number];
   dotPoint: readonly [number, number];
 }
 
 /** Dash offset that hides the whole guide (the dash sits just before its start). */
 export const GUIDE_HIDDEN = 1.02;
 
-/** Sizes up to this use the bolder mini stroke and a flat (unshaded) dot. */
-export const MINI_MAX = 16;
+/** The stroke starts a little past 12, so its round head is what stands at the top. */
+const START = 3;
+const SAMPLES = 60;
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const smoothstep = (from: number, to: number, x: number) => {
+  const t = clamp01((x - from) / (to - from));
+  return t * t * (3 - 2 * t);
+};
+const deg = (rad: number) => (rad * 180) / Math.PI;
+const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
+
+type Point = readonly [number, number];
 
 /** `list[i]` for indices the loops keep in range (no `!` in this codebase). */
 function ix<T>(list: ReadonlyArray<T>, i: number): T {
   return list[i] as T;
 }
 
-// [size, head, tip, dot radius] — tuned so small sizes stay solid instead of spindly.
-const TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
-  [20, 3.4, 1.0, 1.2],
-  [24, 3.8, 1.1, 1.35],
-  [32, 4.5, 1.2, 1.55],
-  [40, 4.6, 1.2, 1.7],
-];
-
-// Taper profile 4.6 → 3 → 1.5 → 1.2 px (t = 0 · 0.35 · 0.70 · 1), monotone Hermite.
-const KX = [0, 0.35, 0.7, 1] as const;
-const KY = [1, 0.529, 0.088, 0] as const;
-const KT = (() => {
-  const m = [0, 1, 2].map((i) => (ix(KY, i + 1) - ix(KY, i)) / (ix(KX, i + 1) - ix(KX, i)));
-  const t = [ix(m, 0), 0, 0, ix(m, 2)];
-  for (let i = 1; i < 3; i++) t[i] = ix(m, i - 1) * ix(m, i) <= 0 ? 0 : (ix(m, i - 1) + ix(m, i)) / 2;
-  return t;
-})();
-
-function taper(x: number): number {
-  const i = x < 0.35 ? 0 : x < 0.7 ? 1 : 2;
-  const h = ix(KX, i + 1) - ix(KX, i);
-  const u = (x - ix(KX, i)) / h;
-  const u2 = u * u;
-  const u3 = u2 * u;
-  return (2 * u3 - 3 * u2 + 1) * ix(KY, i) + (u3 - 2 * u2 + u) * h * ix(KT, i) + (-2 * u3 + 3 * u2) * ix(KY, i + 1) + (u3 - u2) * h * ix(KT, i + 1);
-}
-
-const deg = (rad: number) => (rad * 180) / Math.PI;
-const f = (n: number) => (Math.round(n * 100) / 100).toString();
-
-/** Stroke width at `t` (0 = touchdown, 1 = tip); a soft ink swell just after touchdown. */
-export function brushWidth(t: number, head: number, tip: number): number {
-  const swell = t < 0.2 ? 1 + 0.09 * Math.sin(Math.PI * (t / 0.2)) : 1;
-  return (tip + (head - tip) * taper(t)) * swell;
-}
-
-function dims(size: number): { head: number; tip: number; dot: number } {
-  // Mini sizes keep the logo's signature (stroke + dot), drawn a little bolder so 14–16 px stays crisp.
-  if (size <= MINI_MAX) return { head: size * 0.17, tip: size * 0.08, dot: size * 0.078 };
-  if (size >= 48) return { head: size * 0.115, tip: size * 0.03, dot: size * 0.042 };
-  let i = 0;
-  while (i < TABLE.length - 2 && size > ix(TABLE, i + 1)[0]) i++;
-  const a = ix(TABLE, i);
-  const b = ix(TABLE, i + 1);
-  const k = Math.max(0, Math.min(1, (size - a[0]) / (b[0] - a[0])));
-  const lerp = (j: 1 | 2 | 3) => a[j] + (b[j] - a[j]) * k;
-  return { head: lerp(1), tip: lerp(2), dot: lerp(3) };
-}
-
 /** Catmull-Rom through `points` as cubic Béziers (the first point is assumed current). */
-function smooth(points: ReadonlyArray<readonly [number, number]>): string {
+function smooth(points: ReadonlyArray<Point>): string {
   let d = "";
   for (let i = 0; i < points.length - 1; i++) {
     const p0 = ix(points, Math.max(0, i - 1));
@@ -111,50 +75,54 @@ export function brushGeometry(requested: number): BrushGeometry {
   const hit = cache.get(size);
   if (hit) return hit;
 
-  const { head, tip, dot } = dims(size);
+  /** 1 up to 20 px, 0 from 36 px: how much bolder the mark is drawn. */
+  const bold = clamp01((36 - size) / 16);
   const c = size / 2;
-  const radius = c - 0.6 - head * 0.62;
-  const at = (a: number, r: number): [number, number] => {
+  const headWidth = size * lerp(0.18, 0.208, bold);
+  const radius = size * lerp(0.354, 0.364, bold);
+  const sweep = lerp(281, 274, bold);
+  const thinnest = size <= 24 ? 1.5 : 1.15;
+  /** Stroke width at `u` (0 = touchdown, 1 = tip). */
+  const width = (u: number) => {
+    const floor = lerp(0.14, 0.28, bold);
+    const press = 0.88 + 0.15 * Math.sin(Math.PI * 0.5 * smoothstep(0, 0.1, u));
+    const lift = smoothstep(0.72, 1, u);
+    const share = (floor + (1 - floor) * (1 - u) ** 1.04) * press * lerp(1, lerp(0.56, 0.72, bold), lift * lift);
+    return Math.max(thinnest, headWidth * share);
+  };
+  const at = (a: number, r: number): Point => {
     const t = (a * Math.PI) / 180;
     return [c - r * Math.sin(t), c - r * Math.cos(t)];
   };
 
-  const guideWidth = head * 1.25 + 0.5;
-  const capDeg = deg(guideWidth / 2 / radius);
-  const headDeg = deg((0.6 * head) / radius);
-  const tipDeg = deg(tip / 2 / radius);
-  // The guide starts behind the head; its rounded rear end must never reach the tip early.
-  const pre = headDeg + capDeg + 1;
-  const sweep = Math.min(size < 32 ? 305 : 315, Math.floor(360 - pre - capDeg - tipDeg - 0.5));
-  const post = tipDeg + 1;
+  const head = width(0);
+  const tip = width(1);
+  const guideWidth = headWidth * 1.25 + 0.5;
+  // The guide starts behind the head; its rounded ends must never reach the other end of the stroke early.
+  const pre = deg((head * 0.6 + guideWidth / 2) / radius) + 1;
+  const post = deg(tip / 2 / radius) + 1;
   const total = pre + sweep + post;
 
-  const n = size >= 64 ? 72 : 48;
-  const outer: Array<[number, number]> = [];
-  const inner: Array<[number, number]> = [];
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const w = brushWidth(t, head, tip);
-    outer.push(at(sweep * t, radius + w / 2));
-    inner.push(at(sweep * t, radius - w / 2));
+  const outer: Point[] = [];
+  const inner: Point[] = [];
+  for (let i = 0; i <= SAMPLES; i++) {
+    const u = i / SAMPLES;
+    const half = width(u) / 2;
+    outer.push(at(START + sweep * u, radius + half));
+    inner.push(at(START + sweep * u, radius - half));
   }
-  const first = outer[0] ?? [c, c];
-  const innerEnd = inner[n] ?? [c, c];
+  const first = ix(outer, 0);
+  const last = ix(inner, SAMPLES);
   // Counter-clockwise on screen: both round caps use sweep-flag 0.
   const body =
     `M${f(first[0])} ${f(first[1])}${smooth(outer)}` +
-    `A${f(tip / 2)} ${f(tip / 2)} 0 0 0 ${f(innerEnd[0])} ${f(innerEnd[1])}` +
+    `A${f(tip / 2)} ${f(tip / 2)} 0 0 0 ${f(last[0])} ${f(last[1])}` +
     `${smooth([...inner].reverse())}` +
     `A${f(head / 2)} ${f(head / 2)} 0 0 0 ${f(first[0])} ${f(first[1])}Z`;
 
-  const g0 = at(-pre, radius);
-  const g1 = at(sweep + post, radius);
-  const guide = `M${f(g0[0])} ${f(g0[1])}A${f(radius)} ${f(radius)} 0 ${total > 180 ? 1 : 0} 0 ${f(g1[0])} ${f(g1[1])}`;
-
-  // The dot sits in the gap between the tip and the head, nearer the tip ("just ahead of it").
-  const tipEnd = sweep + tipDeg;
-  const headBack = 360 - headDeg;
-  const dotAngle = tipEnd + (headBack - tipEnd) * (size >= 32 ? 0.32 : size <= MINI_MAX ? 0.5 : 0.45);
+  const g0 = at(START - pre, radius);
+  const g1 = at(START + sweep + post, radius);
+  const guide = `M${f(g0[0])} ${f(g0[1])}A${f(radius)} ${f(radius)} 0 1 0 ${f(g1[0])} ${f(g1[1])}`;
 
   const geometry: BrushGeometry = {
     size,
@@ -162,15 +130,14 @@ export function brushGeometry(requested: number): BrushGeometry {
     radius,
     head,
     tip,
-    dot,
+    dot: size * lerp(0.12, 0.126, bold) * 1.03,
     sweep,
     body,
     guide,
     guideWidth,
     lead: pre / total,
     span: sweep / total,
-    headPoint: at(0, radius),
-    dotPoint: at(dotAngle, radius + head * 0.15),
+    dotPoint: at(lerp(315.5, 314.5, bold), radius * 0.99),
   };
   cache.set(size, geometry);
   return geometry;

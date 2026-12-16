@@ -472,6 +472,7 @@ src/
 │   ├── core-status.ts    # app_info + core_status anlık görüntüsü, pencere başına bir kez yüklenir
 │   ├── library.ts        # oyunlar + çalışan oyunlar + SteamGridDB anahtar durumu; Rust olaylarıyla canlı
 │   ├── appearance.ts     # tema/palet/vurgu/yazı tipi/ölçek; Rust ile eşitlenir
+│   ├── at-work.ts        # useAtWork(): oyun, indirme, kurulum ya da yedekleme sürüyor mu (logonun nefesi)
 │   ├── torrents.ts       # indirme listesi (vanta://torrent-progress) + ekrandaki önizleme (vanta://torrent-confirm)
 │   ├── catalog.ts        # JSON katalog kaynakları (vanta://catalog-changed), yenileme
 │   ├── automation.ts     # otomasyon kuralları + son loglar (vanta://automation-changed), bildirim eylemi → notices
@@ -482,8 +483,9 @@ src/
 ├── lib/
 │   ├── tauri.ts          # Tipli IPC seam'i (ipc, events, dialogs, appWindow, assetUrl, currentWindowLabel)
 │   ├── use-subscription.ts # Async Tauri aboneliği için güvenli hook
+│   ├── use-briefly.ts    # kendiliğinden sönen bayrak: iş iyi bitince düğmedeki ✓
 │   ├── motion.ts         # useMotionGate(): pencere gizli / azaltılmış hareket → animasyon yok (html[data-window-hidden])
-│   ├── brush.ts          # VantaLoader'ın saf fırça geometrisi (testli)
+│   ├── brush.ts          # logonun 96 px'e kadarki saf geometrisi: LogoMark, VantaLoader, uygulama simgesi (testli)
 │   ├── format.ts         # boyut, hız, yüzde, kalan süre — arayüz dilinde (testli)
 │   ├── outcome.ts        # bir komutun sonucu: başarı, hata, sonuçsuz başarı (testli)
 │   ├── torrent-summary.ts # indirme/kurulum sayıları ve çubuk durumları, her ekran için tek (testli)
@@ -586,7 +588,8 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 - **Palet önizlemesi:** takma adlar (`--foreground`, `--ring`…) ve türetilen token'lar `:root` ile birlikte her `[data-palette]` öğesinde tanımlanır; yalnızca `:root`'ta tanımlanan bir takma ad önizlemede etkin temanın rengini gösterir.
 - **Ekran okuyucu (Adım 7.3):** akan sayılar `aria-live` içinde durmaz; başlayan/biten iş ayrı bir `role="status"` satırında söylenir (Genel Bakış, tepsi).
 - **Rakamlar:** tüm telemetri `numeric`; lejant değerleri sağa hizalı mono.
-- **`VantaLoader`:** logonun fırça darbesi gerçekten çizilir — incelen gövde (Catmull-Rom → kübik Bézier, `lib/brush.ts`) bir SVG maskesinin altındadır; maskenin orta çizgi kılavuzu `pathLength=1` ile `stroke-dashoffset` animasyonu alır: 12:00'de tok başlar, saat yönünün tersine 9 → 6 → 3 ve ~1:30'da kalkar; ayrık nokta (yumuşak `radialGradient` küre, neon yok) ~1:00–1:15'e fırça bastırmasıyla kendi merkezinden oluşur (`scale 0 → 0.55 → 1.12 → 1`, 360 ms ease-in-out; nokta kendi `<g transform="translate(x y)">` grubunda (0, 0)'da çizilir, böylece ölçek WebView2'nin `transform-box` davranışından bağımsız olarak merkezden büyür), döngü sonunda `1 → .35` sönerek kalkar; gövde nefes alır, aynı yönde silinir (1,8 sn). ≤ 16 px'te de imza korunur: biraz daha tok gövde + düz renkli, net nokta. `value` ile belirli ilerleme, `settled` ile logo pozunda durur, `tone="mono"` düğme içinde `currentColor`. Pencere gizliyken (`data-window-hidden`) ya da azaltılmış harekette animasyon tamamen durur.
+- **Mürekkep logosu (Adım 14.2):** `LogoMark`, `VantaLoader` ve uygulama simgesi 96 px'e kadar tek geometriyi çizer (`lib/brush.ts`): 12:00'de tok başlayan, saat yönünün tersine inceliş ve 1:30'da mürekkep damlası; 36 px'in altında çizgi ve damla biraz toklaşır. Renkler `--ink-stroke` ve `--ink-dot`'tur; düğme içinde (`tone="mono"`) çizgi yazının rengini alır, dolu düğmede damla da (`--ink-text*`). Üst çubuktaki logonun damlası arkada iş sürerken (`useAtWork`) ±%5,5 nefes alır ve ince bir halka bırakır.
+- **`VantaLoader`:** çizgi gerçekten boyanır: gövde bir SVG maskesinin altındadır, maskenin orta çizgi kılavuzu `pathLength=1` ile `stroke-dashoffset` animasyonu alır. 1,95 sn'lik döngü: %0–48 çizim, %45–69 damla kâğıdın arkasından merkezden dışa emilir, %78–94 aynı yönde silinir. Prototipteki canvas yerine SVG + CSS'tir: yükleyici onlarca yerde kullanılır, her birine ayrı çizim döngüsü gerekmez. `done` ✓'e dönüştürür (halka kapanır, damla işaretin başladığı yere akar); yalnızca iyi biten işte verilir: katalog yenileme, yedekleme, "tümünü yedekle", geri yükleme. `value` belirli ilerlemedir. Pencere gizliyken duraklar, azaltılmış harekette durgun logo ya da bitmiş ✓ görünür.
 - **`SpeedSparkline`:** monoton kübik (Fritsch–Carlson) spline — 0 eksenin altına inmez, tepe abartılmaz; hover cetveli en yakın saniyeye oturur (↓/↑). **`SegmentedStorageBar` + `StorageLegend`:** kategori bölümleri, boş alan iz. **`ScanBeam`:** ölçüm/tarama sürerken kartın üst kenarında 1,5 px ışık (yalnızca `transform`).
 
 **Genişlik:** sayfalar §3.7'deki `MainShell.pageWidth`; kütüphane ızgarasında kapak ~156–210 px, pencereyle büyür; ayarlar modalı ≤1040 px.
@@ -793,3 +796,4 @@ Tokenların tek kaynağı `src/index.css`'tir; bileşenler ham hex değil semant
 | 2026-12-16 | Adım 13.3: Cloud Save diğer sayfalarla aynı genişlikte, bekleyenler başta, konumu bilinmeyenler katlı ve aranabilir; DNS "Uygula" değişecek bir şey yoksa kapalı | Uzun "konumu bilinmeyen" listesi asıl içeriği aşağı itiyordu. Rust `profile` eşleşmesi yalnızca IPv4 adreslerine bakar; düğme ona göre kapansaydı eksik IPv6 uygulanamazdı |
 | 2026-12-16 | Adım 13.4: tema değişirken CSS geçişleri kapalı; indirme klasörü şeridi, oyunun eylem satırı ve teknik bilgi şeridi dar pencerede tek satır kalır | Palet okunurken sayfa bir an eski vurguyla hesaplanıyor, düğme dolgusunun geçişi oradan başlıyordu; yalnızca geçişi olan dolgular eski temanın renginde kalıyordu. Şeritler içeriğe göre kırıldığı için tek düğme ve boşta çizgi alt satıra düşüyordu |
 | 2026-12-16 | Adım 14.1: açık temada vurgu bilinçli olarak iki tondur: dolu yüzeyler canlı, zeminin üstündekiler derin | 13.4 öncesindeki tesadüfi görünüm beğenildi: koyulaştırılmış kehribar düğmede kahverengiye dönüyor, açık tema cansız kalıyordu. Yakut, kobalt ve indigoda beyaz yazı okunsun diye dolgu 4,5:1 tonunda kalır |
+| 2026-12-16 | Adım 14.2: logo ve yükleyici tek mürekkep geometrisinden çizilir; yükleyici iyi biten işte ✓ olur, arkada iş sürerken logonun damlası nefes alır | Logo PNG maskesi, yükleyici ayrı oranlı bir çizimdi; ikisi yan yana farklı duruyordu. Yükleyici canvas değil SVG kalır: onlarca yerde çizim döngüsü açmak boşuna yüktür |

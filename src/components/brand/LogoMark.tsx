@@ -1,23 +1,22 @@
-import type { CSSProperties } from "react";
+import { brushGeometry } from "@/lib/brush";
 import { cn } from "@/lib/utils";
-import logoMaskUrl from "./logo-mark-mask.png";
-
-const MASK_STYLE: CSSProperties = {
-  WebkitMaskImage: `url(${logoMaskUrl})`,
-  maskImage: `url(${logoMaskUrl})`,
-  WebkitMaskRepeat: "no-repeat",
-  maskRepeat: "no-repeat",
-  WebkitMaskPosition: "center",
-  maskPosition: "center",
-  WebkitMaskSize: "contain",
-  maskSize: "contain",
-};
 
 /**
- * Vanta Deck emblem: Command Orbit rendered via a 1024→128 Lanczos-supersampled
- * alpha mask + `bg-current`, keeping outer edges smooth at 16–24 px across all
- * DPI scales while inheriting the active theme's font color.
+ * Vanta Deck's mark, drawn for its size: the brush stroke and the ink dot in
+ * the two ink tones (`--ink-stroke`, `--ink-dot`). `live`: something is going
+ * on in the background, and the dot breathes very lightly (`.ink-live`, paused
+ * with the window).
  */
-export function LogoMark({ className }: { className?: string }) {
-  return <span aria-hidden style={MASK_STYLE} className={cn("inline-block size-4 shrink-0 bg-current", className)} />;
+export function LogoMark({ size = 24, live = false, className }: { size?: number; live?: boolean; className?: string }) {
+  const g = brushGeometry(size);
+  return (
+    <svg aria-hidden width={size} height={size} viewBox={`0 0 ${g.size} ${g.size}`} className={cn("shrink-0 overflow-visible", className)}>
+      <path d={g.body} style={{ fill: "var(--ink-stroke)" }} />
+      {/* Its own origin at the dot's centre: the breath scales about (0, 0). */}
+      <g transform={`translate(${g.dotPoint[0]} ${g.dotPoint[1]})`} className={live ? "ink-live" : undefined} style={{ fill: "var(--ink-dot)", stroke: "var(--ink-dot)" }}>
+        {live ? <circle className="ink-ring" r={g.dot} fill="none" strokeWidth={1} /> : null}
+        <circle className="ink-dot" r={g.dot} stroke="none" />
+      </g>
+    </svg>
+  );
 }

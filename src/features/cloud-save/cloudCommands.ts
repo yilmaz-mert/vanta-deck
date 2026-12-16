@@ -46,7 +46,7 @@ registerCommandProvider("cloud-save", () => {
       group: GROUP,
       icon: CloudUpload,
       keywords: c.backupAllKeywords,
-      perform: backupAll,
+      perform: () => void backupAll(),
     },
     {
       id: "cloud:scan",

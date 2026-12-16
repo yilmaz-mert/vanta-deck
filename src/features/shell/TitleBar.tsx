@@ -1,5 +1,6 @@
 import { Copy, Minus, Search, Square, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
+import { useAtWork } from "@/app/at-work";
 import { useUiStore } from "@/app/ui-store";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { KeyCombo } from "@/components/ui/kbd";
@@ -25,7 +26,7 @@ export function TitleBar() {
       className="pointer-events-auto relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline bg-canvas"
     >
       <div data-tauri-drag-region className="flex h-full items-center gap-2.5 pl-4">
-        <LogoMark className="pointer-events-none size-[21px] text-foreground" />
+        <LiveLogo />
         <span className="pointer-events-none text-[13px] font-semibold tracking-[-0.01em] text-foreground">
           Vanta Deck
         </span>
@@ -86,6 +87,11 @@ function WindowButton({ label, onClick, children }: { label: string; onClick: ()
 }
 
 /** Tracks maximize state; resize events are coalesced to one IPC call per frame. */
+/** Its dot breathes while a game, a download, an install or a backup runs. */
+function LiveLogo() {
+  return <LogoMark live={useAtWork()} className="pointer-events-none" />;
+}
+
 function useIsMaximized(): boolean {
   const [isMaximized, setIsMaximized] = useState(false);
   const frame = useRef(0);

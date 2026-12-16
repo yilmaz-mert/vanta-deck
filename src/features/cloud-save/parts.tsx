@@ -76,7 +76,8 @@ export function JobBar({ job, className }: { job: SyncProgress | undefined; clas
 
 /**
  * A game's backup button. While its backup runs it is the button that stops
- * it; a restore cannot be stopped, so then it only turns.
+ * it; a restore cannot be stopped, so then it only turns. A job that went well
+ * leaves a tick for as long as it lingers in the store.
  */
 export function BackupButton({
   gameId,
@@ -100,9 +101,10 @@ export function BackupButton({
   if (active && job && isCancellablePhase(job.phase)) {
     return <CancelButton gameId={gameId} title={title} size={button.size} className={button.className} />;
   }
+  const done = !active && (job?.phase === "done" || job?.phase === "restored");
   return (
     <Button {...button} title={hint} disabled={active || disabled} onClick={onBackup}>
-      {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
+      {active || done ? <VantaLoader tone="mono" done={done} /> : <CloudUpload />}
       {children}
     </Button>
   );

@@ -362,37 +362,25 @@ test("the speed curve never overshoots: a zero stays on the axis, a peak stays t
   assert.ok(flat.every((y) => y === 50));
 });
 
-const { brushGeometry, guideOffset, GUIDE_HIDDEN, MINI_MAX } = await import("../src/lib/brush.ts");
+const { brushGeometry, guideOffset, GUIDE_HIDDEN } = await import("../src/lib/brush.ts");
 
 /** Clock position (hours, 12 = 0) of a point around the loader's centre. */
 function clock(g, [x, y]) {
   return (((Math.atan2(x - g.c, g.c - y) * 180) / Math.PI + 360) % 360) / 30;
 }
 
-test("the brush stroke mirrors the logo: head at 12, counter-clockwise, dot at ~1:00–1:15", () => {
-  for (const size of [14, 16, 20, 24, 32, 40, 64]) {
+test("one mark at every size: the dot near 1:30, inside the canvas, clear of the stroke's head and tip", () => {
+  for (const size of [12, 14, 16, 20, 24, 32, 40, 64, 96]) {
     const g = brushGeometry(size);
-    assert.ok(g.dot > 0, `${size}px has a dot`);
-    assert.ok(g.sweep <= 315, `${size}px lifts off at or after 1:30`);
-    assert.ok(Math.abs(g.headPoint[0] - g.c) < 1e-9 && g.headPoint[1] < g.c, `${size}px starts at 12 o'clock`);
-    const dot = clock(g, g.dotPoint);
-    assert.ok(dot >= 1 && dot <= 1.3, `${size}px dot at ${dot.toFixed(2)} h`);
     assert.ok(!/NaN|undefined/.test(g.body + g.guide), `${size}px path is clean`);
-  }
-});
-
-test("mini loaders (14–16 px) keep the stroke + dot signature, dot clear of tip and head", () => {
-  for (const size of [14, 16]) {
-    assert.ok(size <= MINI_MAX);
-    const g = brushGeometry(size);
-    assert.ok(g.dot >= 1, `${size}px dot is at least 1 px`);
-    assert.ok(g.tip >= 1.1, "the tip stays solid, not spindly");
+    assert.ok(g.tip >= 1.1, `${size}px: the tip stays solid`);
     const dot = clock(g, g.dotPoint);
-    assert.ok(dot >= 1 && dot <= 1.4, `${size}px dot at ${dot.toFixed(2)} h`);
-    // The dot stays inside the canvas and apart from the stroke's tip (lift-off) end.
-    assert.ok(Math.hypot(g.dotPoint[0] - g.c, g.dotPoint[1] - g.c) + g.dot <= g.c);
-    const tipClock = (360 - g.sweep) / 30;
-    assert.ok(tipClock > dot, "the tip lifts off after (below) the dot");
+    assert.ok(dot >= 1.4 && dot <= 1.6, `${size}px dot at ${dot.toFixed(2)} h`);
+    assert.ok(Math.hypot(g.dotPoint[0] - g.c, g.dotPoint[1] - g.c) + g.dot <= g.c, `${size}px: inside`);
+    const to = (degrees) => 2 * g.radius * Math.sin((degrees * Math.PI) / 360);
+    assert.ok(to(dot * 30 + 3) - g.dot - g.head / 2 > 0, `${size}px: clear of the head`);
+    assert.ok(to(357 - g.sweep - dot * 30) - g.dot - g.tip / 2 > 0, `${size}px: clear of the tip`);
+    assert.ok(g.lead + g.span < 1 && g.lead > 0);
   }
 });
 
