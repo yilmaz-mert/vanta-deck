@@ -388,6 +388,29 @@ const MIGRATIONS: &[&str] = &[
         doh_before_json TEXT NOT NULL DEFAULT '[]',
         saved_at        INTEGER NOT NULL
     );",
+    // 25 — Step 8.2b: the DPI engine's settings (one row) and what differs
+    // from its built-in domain lists: the user's own names, and built-in ones
+    // they switched off (`is_builtin = 1, enabled = 0`). `stopped_by_rule` =
+    // an automation rule stopped the running service for a game; it is started
+    // again when that game closes, or at the next start after a crash.
+    "CREATE TABLE network_dpi_settings (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        profile           TEXT NOT NULL DEFAULT 'turkey_balanced',
+        scope_mode        TEXT NOT NULL DEFAULT 'list_only' CHECK (scope_mode IN ('list_only', 'all_except_excluded')),
+        auto_learn        INTEGER NOT NULL DEFAULT 1,
+        quic_drop         INTEGER NOT NULL DEFAULT 0,
+        discord_udp_voice INTEGER NOT NULL DEFAULT 0,
+        start_on_boot     INTEGER NOT NULL DEFAULT 0,
+        stopped_by_rule   INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO network_dpi_settings (id) VALUES (1);
+    CREATE TABLE network_dpi_domains (
+        domain     TEXT NOT NULL COLLATE NOCASE,
+        tier       TEXT NOT NULL CHECK (tier IN ('exclude', 'include')),
+        is_builtin INTEGER NOT NULL DEFAULT 0,
+        enabled    INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (domain, is_builtin)
+    );",
 ];
 
 #[derive(Clone)]
@@ -599,6 +622,35 @@ mod tests {
             let backup = "INSERT INTO network_dns_backups (interface_guid, previous_json, applied_json, saved_at) VALUES (?1, '{}', '{}', 1)";
             c.execute(backup, ["{ABC}"])?;
             assert!(c.execute(backup, ["{abc}"]).is_err(), "one row per adapter, whatever the GUID's case");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_25_adds_the_dpi_settings_next_to_existing_data() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..24] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 24)?;
+        conn.execute("UPDATE network_settings SET profile = 'quad9'", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let dns: String = c.query_row("SELECT profile FROM network_settings", [], |r| r.get(0))?;
+            assert_eq!(dns, "quad9", "earlier settings kept");
+            let start: (String, String, bool, bool, bool, bool, bool) = c.query_row(
+                "SELECT profile, scope_mode, auto_learn, quic_drop, discord_udp_voice, start_on_boot, stopped_by_rule FROM network_dpi_settings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )?;
+            assert_eq!(start, ("turkey_balanced".to_owned(), "list_only".to_owned(), true, false, false, false, false));
+            assert!(c.execute("INSERT INTO network_dpi_settings (id) VALUES (2)", []).is_err(), "one row only");
+            assert!(c.execute("UPDATE network_dpi_settings SET scope_mode = 'everything'", []).is_err());
+            c.execute("INSERT INTO network_dpi_domains (domain, tier) VALUES ('a.example', 'include')", [])?;
+            assert!(c.execute("INSERT INTO network_dpi_domains (domain, tier) VALUES ('A.example', 'exclude')", []).is_err(), "an own name is on one list");
+            assert!(c.execute("INSERT INTO network_dpi_domains (domain, tier) VALUES ('b.example', 'maybe')", []).is_err());
             Ok(())
         })
     }

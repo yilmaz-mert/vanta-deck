@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::domains::{DomainMatcher, ScopeMode, normalize_domain};
 use crate::error::{DpiError, DpiResult};
 use crate::profiles::Profile;
-use crate::strategy::{QuicDropMode, Strategy};
+use crate::strategy::{DiscordUdpVoice, QuicDropMode, Strategy};
 
 const VERSION: u32 = 1;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -20,11 +20,16 @@ pub struct Config {
     pub strategy: Option<Strategy>,
     /// Overrides the profile's choice.
     pub quic_drop_mode: Option<QuicDropMode>,
+    /// Overrides the profile's choice: `true` gives a profile without the
+    /// technique the usual values, `false` takes it away.
+    pub discord_udp_voice: Option<bool>,
     pub scope_mode: ScopeMode,
     pub auto_learn: bool,
     /// On top of the built-in lists.
     pub exclude: Vec<String>,
     pub include: Vec<String>,
+    /// Built-in entries (of either list) the user switched off.
+    pub disabled_defaults: Vec<String>,
 }
 
 impl Default for Config {
@@ -34,10 +39,12 @@ impl Default for Config {
             profile: Profile::default(),
             strategy: None,
             quic_drop_mode: None,
+            discord_udp_voice: None,
             scope_mode: ScopeMode::default(),
             auto_learn: true,
             exclude: Vec::new(),
             include: Vec::new(),
+            disabled_defaults: Vec::new(),
         }
     }
 }
@@ -74,12 +81,18 @@ impl Config {
             (None, None) => return Err(DpiError::InvalidConfig("profile \"custom\" için strategy gerekli".into())),
         };
         strategy.quic_drop_mode = self.quic_drop_mode.unwrap_or(strategy.quic_drop_mode);
+        strategy.discord_udp_voice = match self.discord_udp_voice {
+            Some(true) => strategy.discord_udp_voice.or(Some(DiscordUdpVoice::USUAL)),
+            Some(false) => None,
+            None => strategy.discord_udp_voice,
+        };
         strategy.validate().map_err(DpiError::InvalidConfig)?;
         let exclude = normalized("exclude", &self.exclude)?;
         let include = normalized("include", &self.include)?;
+        let disabled = normalized("disabledDefaults", &self.disabled_defaults)?;
         Ok(Policy {
             strategy,
-            matcher: DomainMatcher::new(&exclude, &include, self.scope_mode),
+            matcher: DomainMatcher::new(&exclude, &include, &disabled, self.scope_mode),
             auto_learn: self.auto_learn,
         })
     }
@@ -137,6 +150,21 @@ mod tests {
     }
 
     #[test]
+    fn discord_voice_and_the_defaults_can_be_overridden() -> DpiResult<()> {
+        let voice = |json: &str| Ok::<_, DpiError>(policy(json)?.strategy.discord_udp_voice);
+        assert_eq!(voice("{}")?, None);
+        assert_eq!(voice(r#"{ "discordUdpVoice": true }"#)?, Some(DiscordUdpVoice::USUAL));
+        let low = r#"{ "profile": "turkey_fake_ttl_low", "discordUdpVoice": false }"#;
+        assert_eq!(voice(low)?, None);
+        assert!(voice(&low.replace("false", "true"))?.is_some() && voice(&low.replace("false", "null"))?.is_some());
+
+        let policy = policy(r#"{ "disabledDefaults": ["ea.com"] }"#)?;
+        assert_eq!(policy.matcher.decide("www.ea.com"), Decision::Unlisted);
+        assert_eq!(policy.matcher.decide("ubisoft.com"), Decision::Excluded);
+        Ok(())
+    }
+
+    #[test]
     fn mistakes_are_refused_not_guessed_at() {
         for json in [
             "",
@@ -148,6 +176,8 @@ mod tests {
             r#"{ "exclude": ["gov tr"] }"#,
             r#"{ "include": ["10.0.0.1"] }"#,
             r#"{ "quicDropMode": "games" }"#,
+            r#"{ "discordUdpVoice": "on" }"#,
+            r#"{ "disabledDefaults": ["gov tr"] }"#,
             r#"{ "profile": "custom", "strategy": { "tlsFake": {} } }"#,
             r#"{ "profile": "custom", "strategy": { "tlsFake": { "fakeTtl": 64 } } }"#,
             r#"{ "profile": "custom", "strategy": { "tlsSplit": { "splitOffset": 0 } } }"#,

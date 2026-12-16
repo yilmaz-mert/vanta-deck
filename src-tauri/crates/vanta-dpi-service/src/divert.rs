@@ -14,8 +14,8 @@ use vanta_dpi_service::pump::{Captured, PacketPort};
 use vanta_dpi_service::supervisor::OpenPort;
 use windivert::address::WinDivertAddress;
 use windivert::prelude::{
-    CloseAction, NetworkLayer, WinDivert, WinDivertError, WinDivertFlags, WinDivertPacket, WinDivertRecvError,
-    WinDivertShutdownMode,
+    CloseAction, NetworkLayer, WinDivert, WinDivertError, WinDivertFlags, WinDivertOpenError, WinDivertPacket,
+    WinDivertRecvError, WinDivertShutdownMode,
 };
 
 const FILES: [&str; 2] = ["WinDivert.dll", "WinDivert64.sys"];
@@ -30,7 +30,25 @@ impl OpenPort for Driver {
         require_files()?;
         WinDivert::network(filter, PRIORITY, WinDivertFlags::new())
             .map(|handle| DivertPort { handle })
-            .map_err(|err| DpiError::DriverOpen(err.to_string()))
+            .map_err(open_error)
+    }
+}
+
+/// What a user can act on is told apart; the rest keeps the driver's words.
+/// 2 comes from a missing `.sys` (an antivirus may have taken it), 225/226
+/// are "contains a virus", 1275 is Windows' own driver blocklist.
+fn open_error(err: WinDivertError) -> DpiError {
+    let os = |err: &std::io::Error| err.raw_os_error();
+    match &err {
+        WinDivertError::Open(WinDivertOpenError::MissingSYS) => DpiError::DriverMissing("WinDivert64.sys".into()),
+        WinDivertError::Open(WinDivertOpenError::AccessDenied) => DpiError::NotElevated,
+        WinDivertError::Open(WinDivertOpenError::InvalidImageHash) => DpiError::DriverSignature,
+        WinDivertError::Open(WinDivertOpenError::IncompatibleVersion) => DpiError::DriverConflict,
+        WinDivertError::Open(WinDivertOpenError::DriverBlocked) => DpiError::DriverBlocked(1257),
+        WinDivertError::IOError(source) if matches!(os(source), Some(225 | 226 | 1275)) => {
+            DpiError::DriverBlocked(os(source).unwrap_or_default())
+        }
+        _ => DpiError::DriverOpen(err.to_string()),
     }
 }
 

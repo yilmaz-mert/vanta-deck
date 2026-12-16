@@ -60,6 +60,12 @@ sys-locale = "0.3"                                              # i18n: Windows 
 # Step 4.2 — storage: multi-core parallel directory walk (never follows links; see storage/walk.rs)
 jwalk = "0.8"
 
+# Step 8.2b — DPI engine. The library only (config, lists, status file): without its `service` feature neither WinDivert nor
+# its import library is part of the app. `windows-service`: query / start / stop of `VantaDeckDpi` through a safe API.
+vanta-dpi-service = { path = "crates/vanta-dpi-service", default-features = false }
+windows-service = "0.8"
+flate2 = "1"                                                   # the two files of the pinned WinDivert archive (already in the tree)
+
 [dev-dependencies]
 anyhow = "1"                                                   # already in the tree; librqbit's storage trait, which a test implements, is written in it
 
@@ -67,7 +73,7 @@ anyhow = "1"                                                   # already in the 
 workspace = true
 
 # 8.2a: `vanta-dpi-service` is its own package so that WinDivert never becomes a dependency of the app. Plain
-# `cargo build` / `pnpm tauri …` still build only the app; `--workspace` covers both.
+# `cargo build` builds the app and the service's library; `--workspace` (and `pnpm tauri dev|build`) the service too.
 [workspace]
 members = ["crates/vanta-dpi-service"]
 

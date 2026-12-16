@@ -19,6 +19,9 @@ export interface ErrorCode {
   params: Record<string, number>;
 }
 
+type DpiTexts = Messages["errors"]["dpi"];
+type PlainDpiText = { [K in keyof DpiTexts]: DpiTexts[K] extends string ? K : never }[keyof DpiTexts];
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** The `code`/`params` pair of an IPC error or event payload, if it has one. */
@@ -128,6 +131,49 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.dns.notApplied;
     case "dns.noAutomatic":
       return e.dns.noAutomatic;
+    case "dpi.installFailed":
+      return withValue("step", e.dpi.installFailed);
+    case "dpi.uninstallFailed":
+      return withValue("step", e.dpi.uninstallFailed);
+    case "dpi.bootNotChanged":
+      return withValue("step", e.dpi.bootNotChanged);
+    case "dpi.startFailed":
+      return withValue("code", e.dpi.startFailed);
+    case "dpi.stopFailed":
+      return withValue("code", e.dpi.stopFailed);
+    case "dpi.domainLimit":
+      return withValue("max", e.dpi.domainLimit);
+    case "dpi.busy":
+    case "dpi.notInstalled":
+    case "dpi.notRunning":
+    case "dpi.serviceFileMissing":
+    case "dpi.archiveMismatch":
+    case "dpi.antivirus":
+    case "dpi.userUnknown":
+    case "dpi.denied":
+    case "dpi.timeout":
+    case "dpi.conflict":
+    case "dpi.configNotWritten":
+    case "dpi.listNotWritten":
+    case "dpi.domainInvalid":
+    case "dpi.domainBuiltin":
+    case "dpi.domainProtected":
+    case "dpi.profileInvalid":
+    case "dpi.configInvalid":
+    case "dpi.configUnreadable":
+    case "dpi.autoListUnreadable":
+    case "dpi.autoListNotSaved":
+    case "dpi.dataDirUnsafe":
+    case "dpi.driverMissing":
+    case "dpi.driverOpenFailed":
+    case "dpi.notElevated":
+    case "dpi.driverBlocked":
+    case "dpi.driverSignature":
+    case "dpi.driverConflict":
+    case "dpi.captureStopped":
+    case "dpi.serviceFailed":
+      // Texts without a value are named like their code.
+      return e.dpi[coded.code.slice("dpi.".length) as PlainDpiText];
     default:
       return null;
   }

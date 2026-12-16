@@ -8,6 +8,9 @@
 //! sends. Around it, [`runtime`] keeps the config, the learned list and
 //! `status.json` in step with the disk, and [`supervisor`] swaps the capture
 //! session when the kernel filter has to change.
+//!
+//! Vanta Deck links this library too (without the `service` feature): what it
+//! writes to and reads from the service's folder is the same code.
 
 pub mod auto_list;
 pub mod bounded_map;

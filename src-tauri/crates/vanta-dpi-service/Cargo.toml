@@ -10,6 +10,17 @@ publish = false
 # Everything that can be decided without a driver: packets, lists, detector, hot reload. No WinDivert in here.
 name = "vanta_dpi_service"
 
+[[bin]]
+name = "vanta-dpi-service"
+path = "src/main.rs"
+required-features = ["service"]
+
+[features]
+default = ["service"]
+# The binary's adapters. Vanta Deck uses this library *without* it (`default-features = false`) for the config, the lists
+# and the status file, so neither WinDivert nor its import library is ever part of the app.
+service = ["dep:windivert", "dep:windows-service", "dep:ctrlc"]
+
 [dependencies]
 etherparse = "0.21"                                            # IP/TCP/UDP headers and checksums
 serde = { version = "1", features = ["derive"] }
@@ -19,9 +30,9 @@ thiserror = "2"
 # The binary's adapters (src/divert.rs, src/service.rs).
 # WinDivert is linked dynamically, never `static` (LGPLv3; the driver must be the signed one). `vendored` only builds the
 # *import library* from WinDivert's own source: at run time the official 2.2.2-A DLL and driver beside the exe are used.
-windivert = { version = "0.6", features = ["vendored"] }
-windows-service = "0.8"
-ctrlc = "3"                                                    # `--console`: Ctrl+C without unsafe code
+windivert = { version = "0.6", features = ["vendored"], optional = true }
+windows-service = { version = "0.8", optional = true }
+ctrlc = { version = "3", optional = true }                                          # `--console`: Ctrl+C without unsafe code
 
 [lints]
 workspace = true

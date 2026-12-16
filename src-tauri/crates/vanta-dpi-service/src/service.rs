@@ -1,8 +1,9 @@
 //! The Windows service `VantaDeckDpi`. Installing it, and deciding who may
-//! write its folder, is Vanta Deck's job (Step 8.2b).
+//! write its folder, is Vanta Deck's job (`modules/network/dpi`).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -22,11 +23,15 @@ const WAIT_HINT: Duration = Duration::from_secs(10);
 /// The service's own exit code; the reason is in `status.json`.
 const FAILED: u32 = 1;
 
+/// From the command line: Windows calls `service_main` without it.
+static CONFIG: OnceLock<PathBuf> = OnceLock::new();
+
 define_windows_service!(ffi_service_main, service_main);
 
 /// Blocks until the service has stopped. Fails at once when the process was
 /// not started by the service control manager.
-pub fn dispatch() -> DpiResult<()> {
+pub fn dispatch(config: PathBuf) -> DpiResult<()> {
+    CONFIG.set(config).map_err(|_| DpiError::Service("iki kez başlatıldı".into()))?;
     service_dispatcher::start(NAME, ffi_service_main).map_err(service_error)
 }
 
@@ -50,8 +55,9 @@ fn serve() -> DpiResult<()> {
     .map_err(service_error)?;
 
     report(&handle, ServiceState::StartPending, ServiceExitCode::NO_ERROR)?;
-    let result = config_path().and_then(|path| {
-        let mut runtime = Runtime::open(&path, unix_now()).inspect_err(|err| write_failed_start(&path, unix_now(), err))?;
+    let path = CONFIG.get().ok_or_else(|| DpiError::Service("yapılandırma yolu yok".into()));
+    let result = path.and_then(|path| {
+        let mut runtime = Runtime::open(path, unix_now()).inspect_err(|err| write_failed_start(path, unix_now(), err))?;
         supervisor::run(&mut runtime, &Driver, &stopped, TICK, || {
             report(&handle, ServiceState::Running, ServiceExitCode::NO_ERROR)
         })
@@ -78,13 +84,6 @@ fn report(handle: &ServiceStatusHandle, state: ServiceState, exit_code: ServiceE
             process_id: None,
         })
         .map_err(service_error)
-}
-
-/// `%ProgramData%\Vanta Deck\dpi\config.json`
-fn config_path() -> DpiResult<PathBuf> {
-    std::env::var_os("ProgramData")
-        .map(|root| PathBuf::from(root).join("Vanta Deck").join("dpi").join("config.json"))
-        .ok_or_else(|| DpiError::Service("ProgramData tanımlı değil".into()))
 }
 
 fn service_error(err: windows_service::Error) -> DpiError {

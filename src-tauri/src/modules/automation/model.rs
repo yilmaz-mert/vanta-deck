@@ -2,8 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use vanta_dpi_service::profiles::Profile;
+
 use super::focus;
 use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::NetworkDpiCommand;
 use crate::core::power::ActivePlan;
 
 /// The domain events a rule can react to.
@@ -67,9 +70,9 @@ impl PowerPlan {
 }
 
 /// What a rule does. Torrent and power actions hold while the game runs
-/// and are undone when it closes; `Notify`, `CloudBackup`, `SystemSleep` and
-/// `CloseProcesses` happen once, when the rule fires. The Phase 3 hardware
-/// actions are reserved (the enum is the extension point) and cannot be
+/// and are undone when it closes, and so are those of the DPI engine;
+/// `Notify`, `CloudBackup`, `SystemSleep` and `CloseProcesses` happen once,
+/// when the rule fires. `FanProfile` is reserved (Phase 3B) and cannot be
 /// saved yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -90,12 +93,13 @@ pub enum Action {
     /// Focus mode: close these background programs (`name.exe`) when the game
     /// starts. Critical Windows and anti-cheat programs are refused (`focus`).
     CloseProcesses { names: Vec<String> },
-    /// Phase 3 (hardware sidecar): a fan curve profile.
+    /// Phase 3B (hardware sidecar): a fan curve profile.
     FanProfile { profile: String },
-    /// Phase 3 (Step 8.2): a **network** DPI bypass profile — deep packet
-    /// inspection, GoodbyeDPI / Zapret lists. Nothing to do with a mouse's
-    /// dots per inch. Was `dpiProfile` before Step 8.1; a stored rule of that
-    /// name still reads.
+    /// The **network** DPI engine (Step 8.2b): `stop` it while the game runs,
+    /// or use another of its ready-made profiles ([`dpi_command`]); undone when
+    /// the game closes. Does nothing when the engine is not installed or not
+    /// running. Nothing to do with a mouse's dots per inch. Was `dpiProfile`
+    /// before Step 8.1; a stored rule of that name still reads.
     #[serde(alias = "dpiProfile")]
     NetworkDpiProfile { profile: String },
 }
@@ -107,6 +111,30 @@ pub enum Effect {
     PauseDownloads,
     LimitDownloads,
     PowerPlan,
+    NetworkDpi,
+}
+
+/// What a `networkDpiProfile` action's value asks of the DPI engine: `stop`,
+/// or one of its ready-made profiles.
+pub fn dpi_command(profile: &str) -> Option<NetworkDpiCommand> {
+    if profile == "stop" {
+        return Some(NetworkDpiCommand::Stop);
+    }
+    let profile = serde_json::from_value::<Profile>(serde_json::Value::String(profile.to_owned())).ok()?;
+    Profile::READY_MADE.contains(&profile).then_some(NetworkDpiCommand::UseProfile(profile))
+}
+
+/// The engine's profiles as the history names them.
+pub fn dpi_label(command: NetworkDpiCommand) -> &'static str {
+    match command {
+        NetworkDpiCommand::UseProfile(Profile::TurkeyBalanced) => "Dengeli",
+        NetworkDpiCommand::UseProfile(Profile::TurkeyDisorder) => "Ters Sıra",
+        NetworkDpiCommand::UseProfile(Profile::TurkeyFakeTtlLow) => "Düşük TTL",
+        NetworkDpiCommand::UseProfile(Profile::TurkeyMinimal) => "Hafif",
+        NetworkDpiCommand::UseProfile(Profile::Custom) => "Özel",
+        NetworkDpiCommand::Stop => "Durdur",
+        NetworkDpiCommand::Restore => "Geri al",
+    }
 }
 
 impl Action {
@@ -115,7 +143,8 @@ impl Action {
             Self::PauseDownloads => Some(Effect::PauseDownloads),
             Self::LimitDownloads { .. } => Some(Effect::LimitDownloads),
             Self::PowerPlan { .. } => Some(Effect::PowerPlan),
-            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } | Self::FanProfile { .. } | Self::NetworkDpiProfile { .. } => None,
+            Self::NetworkDpiProfile { .. } => Some(Effect::NetworkDpi),
+            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } | Self::FanProfile { .. } => None,
         }
     }
 
@@ -297,9 +326,8 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
     }
     let mut action = input.action;
     match &mut action {
-        Action::FanProfile { .. } | Action::NetworkDpiProfile { .. } => {
-            return bad("Fan ve ağ DPI profilleri Faz 3'teki servislerle gelecek");
-        }
+        Action::FanProfile { .. } => return bad("Fan profilleri Faz 3'teki servisle gelecek"),
+        Action::NetworkDpiProfile { profile } if dpi_command(profile).is_none() => return bad("Bilinmeyen DPI profili"),
         Action::CloseProcesses { names } => {
             if input.trigger != Trigger::GameLaunched {
                 return bad("Odak Modu yalnızca \"Oyun açıldığında\" çalışır");
@@ -320,7 +348,7 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
             )));
         }
         action if action.effect().is_some() && input.trigger != Trigger::GameLaunched => {
-            return bad("İndirme ve güç planı eylemleri yalnızca \"Oyun açıldığında\" çalışır; oyun kapanınca geri alınır");
+            return bad("İndirme, güç planı ve DPI eylemleri yalnızca \"Oyun açıldığında\" çalışır; oyun kapanınca geri alınır");
         }
         _ => {}
     }
@@ -346,7 +374,14 @@ mod tests {
         assert!(validated(input(Trigger::GameLaunched, Action::LimitDownloads { kbps: 10 })).is_err());
         assert!(validated(input(Trigger::GameLaunched, Action::LimitDownloads { kbps: 1024 })).is_ok());
         assert!(validated(input(Trigger::GameLaunched, Action::FanProfile { profile: "Quiet".into() })).is_err(), "Phase 3");
-        assert!(validated(input(Trigger::GameLaunched, Action::NetworkDpiProfile { profile: "tr".into() })).is_err(), "Phase 3");
+        let dpi = |profile: &str| Action::NetworkDpiProfile { profile: profile.into() };
+        for profile in ["stop", "turkey_balanced", "turkey_disorder", "turkey_fake_ttl_low", "turkey_minimal"] {
+            assert!(validated(input(Trigger::GameLaunched, dpi(profile))).is_ok(), "{profile}");
+            assert!(validated(input(Trigger::GameExited, dpi(profile))).is_err(), "undone when the game closes, so it needs a launch");
+        }
+        for profile in ["custom", "tr", "", "restore", "Stop"] {
+            assert!(validated(input(Trigger::GameLaunched, dpi(profile))).is_err(), "{profile}");
+        }
         let blank = RuleInput { name: "   ".into(), ..input(Trigger::GameLaunched, Action::Notify) };
         assert!(validated(blank).is_err());
         Ok(())

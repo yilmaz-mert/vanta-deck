@@ -34,7 +34,8 @@ export const automation: Messages["automation"] = {
     systemSleep: "Put the PC to sleep (after a 60 s cancellable countdown)",
     closeProcesses: (names) => `Close programs: ${names}`,
     fanProfile: (profile) => `Fan profile: ${profile}`,
-    networkDpiProfile: (profile) => `Network DPI profile: ${profile}`,
+    networkDpiProfile: (profile) => `DPI profile: ${profile}`,
+    dpiStop: "Stop the DPI engine",
   },
   chips: {
     pauseDownloads: "Pause downloads",
@@ -46,7 +47,6 @@ export const automation: Messages["automation"] = {
     close: (first) => `Close: ${first}`,
     closeMore: (first, more) => `Close: ${first} +${more}`,
     fanProfile: "Fan profile",
-    networkDpiProfile: "Network DPI profile",
   },
   undo: { onExit: "Undo on close", sleep: "60 s to cancel", close: "Not reopened" },
   band: {
@@ -124,6 +124,9 @@ export const automation: Messages["automation"] = {
     what: "What to do",
     rateLimit: "Speed limit",
     powerPlan: "Power plan",
+    dpi: "DPI engine",
+    dpiNote:
+      "Goes back when the game closes. If you stop it, your Discord connection may drop during the game. Does nothing when the DPI engine is not installed or not running.",
     programs: "Programs to close",
     protectedWarning: (hint) =>
       `Only the programs you name are closed when the game starts; unsaved work may be lost and the program is not reopened. System and anti-cheat processes are never closed (${hint}).`,
@@ -141,8 +144,8 @@ export const automation: Messages["automation"] = {
       cloudBackup: "Back up with Cloud Save",
       systemSleep: "Sleep the PC (60 s countdown)",
       closeProcesses: "Focus Mode: close programs",
-      fanProfile: "Fan profile (Phase 3)",
-      networkDpiProfile: "Network DPI profile (Phase 3)",
+      fanProfile: "Fan profile (a later version)",
+      networkDpiProfile: "Stop the DPI engine or switch its profile",
     },
   },
 };

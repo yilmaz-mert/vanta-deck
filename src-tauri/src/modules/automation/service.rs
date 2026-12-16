@@ -19,7 +19,7 @@ use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::event_bus::{DomainEvent, EventBus, TorrentAutomationCommand};
+use crate::core::event_bus::{DomainEvent, EventBus, NetworkDpiCommand, TorrentAutomationCommand};
 use crate::core::power;
 
 /// Rules or the history changed; every window reloads them.
@@ -202,7 +202,10 @@ impl Automation {
                 (Happened::SaveFailed { game_id }, label)
             }
             DomainEvent::AllDownloadsCompleted { completed } => (Happened::DownloadsDone, format!("Tüm indirmeler bitti ({completed} tamamlandı)")),
-            DomainEvent::DownloadRequested { .. } | DomainEvent::TorrentAutomation { .. } | DomainEvent::CloudBackupRequested { .. } => return None,
+            DomainEvent::DownloadRequested { .. }
+            | DomainEvent::TorrentAutomation { .. }
+            | DomainEvent::CloudBackupRequested { .. }
+            | DomainEvent::NetworkDpiAutomation { .. } => return None,
         })
     }
 
@@ -255,12 +258,16 @@ impl Automation {
                 Ok(format!("İndirme hızı geçici olarak {} ile sınırlandı", format_rate(*kbps)))
             }
             Action::PowerPlan { plan } => self.switch_power(*plan).await,
-            Action::Notify
-            | Action::CloudBackup
-            | Action::SystemSleep
-            | Action::CloseProcesses { .. }
-            | Action::FanProfile { .. }
-            | Action::NetworkDpiProfile { .. } => Ok(String::new()),
+            Action::NetworkDpiProfile { profile } => {
+                let command = model::dpi_command(profile).ok_or_else(|| AppError::InvalidInput("Bilinmeyen DPI profili".into()))?;
+                self.dpi(command);
+                // Whether the engine is there is the network module's to know.
+                Ok(match command {
+                    NetworkDpiCommand::Stop => "Çalışıyorsa DPI motorunun durması istendi".into(),
+                    command => format!("Çalışıyorsa DPI motorunun \"{}\" profiline geçmesi istendi", model::dpi_label(command)),
+                })
+            }
+            Action::Notify | Action::CloudBackup | Action::SystemSleep | Action::CloseProcesses { .. } | Action::FanProfile { .. } => Ok(String::new()),
         }
     }
 
@@ -477,11 +484,19 @@ impl Automation {
             Effect::PowerPlan => self.restore_power().await.map(|restored| {
                 if restored { "Önceki güç planı geri yüklendi".into() } else { "Güç planı zaten önceki halindeydi".into() }
             }),
+            Effect::NetworkDpi => {
+                self.dpi(NetworkDpiCommand::Restore);
+                Ok("DPI motorunun önceki durumuna dönmesi istendi".into())
+            }
         }
     }
 
     fn torrents(&self, command: TorrentAutomationCommand) {
         self.inner.bus.publish(DomainEvent::TorrentAutomation { command });
+    }
+
+    fn dpi(&self, command: NetworkDpiCommand) {
+        self.inner.bus.publish(DomainEvent::NetworkDpiAutomation { command });
     }
 
     // ── Power plan ───────────────────────────────────────────────────────

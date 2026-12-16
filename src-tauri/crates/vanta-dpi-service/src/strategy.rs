@@ -66,6 +66,10 @@ pub struct DiscordUdpVoice {
     pub repeats: u8,
 }
 
+impl DiscordUdpVoice {
+    pub const USUAL: Self = Self { fake_ttl: 3, repeats: 2 };
+}
+
 /// The server name inside a QUIC Initial is encrypted, so there is no "only
 /// these domains" mode to offer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

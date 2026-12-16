@@ -34,7 +34,8 @@ export const automation = {
     systemSleep: "Sistemi uyut (60 sn iptal edilebilir geri sayımla)",
     closeProcesses: (names: string) => `Programları kapat: ${names}`,
     fanProfile: (profile: string) => `Fan profili: ${profile}`,
-    networkDpiProfile: (profile: string) => `Ağ DPI profili: ${profile}`,
+    networkDpiProfile: (profile: string) => `DPI profili: ${profile}`,
+    dpiStop: "DPI motorunu durdur",
   },
   chips: {
     pauseDownloads: "İndirmeleri duraklat",
@@ -46,7 +47,6 @@ export const automation = {
     close: (first: string) => `Kapat: ${first}`,
     closeMore: (first: string, more: number) => `Kapat: ${first} +${more}`,
     fanProfile: "Fan profili",
-    networkDpiProfile: "Ağ DPI profili",
   },
   undo: { onExit: "Kapanınca geri al", sleep: "60 sn iptal süresi", close: "Geri açılmaz" },
   band: {
@@ -125,6 +125,9 @@ export const automation = {
     what: "Ne yapılsın",
     rateLimit: "Hız sınırı",
     powerPlan: "Güç planı",
+    dpi: "DPI motoru",
+    dpiNote:
+      "Oyun kapanınca önceki duruma döner. Durdurursan oyun süresince Discord bağlantısı da kesilebilir. DPI motoru kurulu değilse ya da çalışmıyorsa kural hiçbir şey yapmaz.",
     programs: "Kapatılacak programlar",
     protectedWarning: (hint: string) =>
       `Yalnızca adını yazdığın programlar, oyun açılırken kapatılır; kaydedilmemiş işler kaybolabilir ve program geri açılmaz. Sistem ve anti-hile süreçleri hiçbir zaman kapatılmaz (${hint}).`,
@@ -142,8 +145,8 @@ export const automation = {
       cloudBackup: "Cloud Save yedeği al",
       systemSleep: "Sistemi uyut (60 sn geri sayım)",
       closeProcesses: "Odak Modu: programları kapat",
-      fanProfile: "Fan profili (Faz 3)",
-      networkDpiProfile: "Ağ DPI profili (Faz 3)",
+      fanProfile: "Fan profili (sonraki sürüm)",
+      networkDpiProfile: "DPI motorunu durdur ya da profilini değiştir",
     },
   },
 };

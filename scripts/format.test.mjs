@@ -280,7 +280,7 @@ test("only .torrent files are offered to the preview; the rest is refused polite
 // ── Automation wording ────────────────────────────────────────────────────
 
 const { powerPlanName } = await import("../src/lib/power-plan.ts");
-const { actionFits, engineBand, parseProgramNames, ruleFlow } = await import("../src/app/automation-copy.ts");
+const { actionFits, describeAction, DPI_CHOICES, engineBand, parseProgramNames, ruleFlow } = await import("../src/app/automation-copy.ts");
 
 test("a rule's flow reads trigger, action and how it is undone", () => {
   assert.deepEqual(ruleFlow("gameLaunched", { kind: "powerPlan", plan: "highPerformance" }), {
@@ -300,7 +300,22 @@ test("actions are offered only with the triggers they work with", () => {
   assert.equal(actionFits("cloudBackup", "gameLaunched"), false);
   assert.equal(actionFits("systemSleep", "allDownloadsCompleted"), true);
   assert.equal(actionFits("notify", "saveSyncFailed"), true);
-  assert.equal(actionFits("fanProfile", "gameLaunched"), false, "Phase 3");
+  assert.equal(actionFits("fanProfile", "gameLaunched"), false, "Phase 3B");
+});
+
+test("a DPI rule needs a game, says what it does and is undone", () => {
+  assert.equal(actionFits("networkDpiProfile", "gameLaunched"), true);
+  assert.equal(actionFits("networkDpiProfile", "gameExited"), false);
+  assert.deepEqual(
+    DPI_CHOICES.map((profile) => describeAction({ kind: "networkDpiProfile", profile })),
+    ["DPI motorunu durdur", "DPI profili: Dengeli", "DPI profili: Ters Sıra", "DPI profili: Düşük TTL", "DPI profili: Hafif"],
+  );
+  assert.deepEqual(ruleFlow("gameLaunched", { kind: "networkDpiProfile", profile: "stop" }), {
+    trigger: "Oyun açılır",
+    action: "DPI motorunu durdur",
+    undo: "Kapanınca geri al",
+  });
+  assert.equal(describeAction({ kind: "networkDpiProfile", profile: "eski" }), "DPI profili: eski", "a rule stored before Step 8.2b");
 });
 
 test("program names are split by comma, semicolon or line and trimmed", () => {

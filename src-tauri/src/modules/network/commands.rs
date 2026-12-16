@@ -4,6 +4,7 @@
 use tauri::State;
 
 use super::Network;
+use super::dpi::Dpi;
 use super::model::{CustomInput, DnsChange, DnsState, NetworkServices, ProbeReport, ProfileId};
 use crate::core::error::AppResult;
 
@@ -33,8 +34,9 @@ pub async fn network_probe_dns(network: State<'_, Network>) -> AppResult<ProbeRe
     network.probe().await
 }
 
-/// Whether the DPI engine and the fan service are installed and running (read-only).
+/// Whether the DPI engine and the fan service (Phase 3B, not there yet) are
+/// installed and running. Read-only; also for the tray widget.
 #[tauri::command]
-pub fn network_service_status(network: State<'_, Network>) -> NetworkServices {
-    network.services()
+pub async fn network_service_status(dpi: State<'_, Dpi>) -> AppResult<NetworkServices> {
+    Ok(NetworkServices { dpi: dpi.status().await?, ..NetworkServices::default() })
 }

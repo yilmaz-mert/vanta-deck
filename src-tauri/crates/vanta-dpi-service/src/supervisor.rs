@@ -95,7 +95,7 @@ fn supervise<O: OpenPort>(
         if session.thread.is_finished() {
             return Err(session.failure());
         }
-        runtime.tick(Instant::now(), unix_now());
+        let config_changed = runtime.tick(Instant::now(), unix_now());
         if runtime.filter() != session.filter {
             // Both run for a moment; the old one changes nothing any more.
             match Session::start(opener, runtime) {
@@ -110,7 +110,8 @@ fn supervise<O: OpenPort>(
             runtime.set_capture_error(None);
         }
         ticks = ticks.wrapping_add(1);
-        if ticks.is_multiple_of(TICKS_PER_STATUS) {
+        // A new config is confirmed at once: Vanta Deck waits for it.
+        if config_changed || ticks.is_multiple_of(TICKS_PER_STATUS) {
             runtime.write_status();
         }
     }

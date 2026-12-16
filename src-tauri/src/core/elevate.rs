@@ -36,18 +36,28 @@
 //!   line: the caller builds it from fixed text and values that went through
 //!   a strict parser (numbers, IP addresses, GUIDs, checked URLs), and
 //!   anything that could end the argument early is refused here.
+//! - [`run_elevated_script_file`] (Step 8.2b) is the same for a script too long
+//!   for a command line: it goes to a file, and the command line carries only
+//!   that file's path and SHA-256. The elevated PowerShell reads the file
+//!   once, compares the hash of the bytes it holds and runs those bytes, so
+//!   changing the file meanwhile only makes it refuse ([`SCRIPT_CHANGED`]).
 //! - A declined prompt is [`AppError::ElevationCancelled`]; nothing runs.
 //! - [`needs_elevation`] recognises CreateProcess refusing an exe whose
 //!   manifest demands admin (Win32 740): the caller's cue to come here.
 //!
 //! Used by the library (games that need admin), the torrent installer
 //! assistant (repack `setup.exe`, and the install engine sidecar) and the
-//! network module (DNS servers), always after an explicit user action.
+//! network module (DNS servers, the DPI service), always after an explicit
+//! user action.
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
 
 use super::error::{AppError, AppResult};
 
@@ -306,6 +316,41 @@ pub fn run_elevated_script(script: &str) -> AppResult<i32> {
         .ok_or_else(|| AppError::Remote("Yönetici işleminin sonucu okunamadı".into()))
 }
 
+/// The elevated script file could not be read.
+const SCRIPT_UNREADABLE: i32 = 190;
+/// The elevated script file was not the one its SHA-256 was taken from.
+const SCRIPT_CHANGED: i32 = 191;
+
+/// Runs the bytes of the file at `path` if they have the SHA-256 of `script`.
+/// `exit` in the script is PowerShell's exit code.
+fn script_file_loader(script: &str, path: &Path) -> AppResult<String> {
+    let path = path.to_str().ok_or_else(|| AppError::InvalidInput("Klasör adı okunamadı".into()))?;
+    let sha256: String = Sha256::digest(script.as_bytes()).iter().map(|b| format!("{b:02X}")).collect();
+    Ok(format!(
+        "$ErrorActionPreference='Stop';$u=[Text.Encoding]::UTF8;\
+         try{{$b=[IO.File]::ReadAllBytes($u.GetString([Convert]::FromBase64String('{}')))}}catch{{exit {SCRIPT_UNREADABLE}}};\
+         $h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-','');\
+         if($h -ne '{sha256}'){{exit {SCRIPT_CHANGED}}};\
+         & ([ScriptBlock]::Create($u.GetString($b)));exit 0",
+        STANDARD.encode(path)
+    ))
+}
+
+/// [`run_elevated_script`] for a long script: written to the new file `path`
+/// (the caller removes it), which is checked before anything in it runs.
+/// Blocking.
+pub fn run_elevated_script_file(script: &str, path: &Path) -> AppResult<i32> {
+    let loader = script_file_loader(script, path)?;
+    io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, script.as_bytes())?;
+    match run_elevated_script(&loader)? {
+        code @ (SCRIPT_UNREADABLE | SCRIPT_CHANGED) => {
+            tracing::warn!(code, "the elevated script file was not usable; nothing ran");
+            Err(AppError::Integrity("Yönetici betiği doğrulanamadı; hiçbir şey değiştirilmedi".into()))
+        }
+        code => Ok(code),
+    }
+}
+
 /// Runs the waiting script and reads up to its `started` line.
 fn wait_for_start(mut command: Command) -> AppResult<ElevatedProcess> {
     let mut waiter = command.stdout(Stdio::piped()).spawn().map_err(|e| powershell_failed(&e))?;
@@ -399,6 +444,24 @@ mod tests {
         for bad in ["", "exit 0\" & calc \"", "exit 0\n", "a\r\nb", "x\0", "x\t", "'İ'", "\u{2018}x\u{2019}", "$PSHOME\\"] {
             assert!(matches!(script_args(bad), Err(AppError::InvalidInput(_))), "{bad:?}");
         }
+        Ok(())
+    }
+
+    /// The loader itself, in an ordinary PowerShell: no UAC prompt here.
+    #[test]
+    fn a_script_file_runs_only_as_the_bytes_that_were_hashed() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("script ğ file")?;
+        let path = dir.join("setup.ps1");
+        let script = "function Leave($code) { exit $code }\n# \"quotes\" and `backticks` are fine here\nif ('İ'.Length -eq 1) { Leave 37 }\n";
+        let loader = script_file_loader(script, &path)?;
+        script_args(&loader)?;
+        let run = || -> AppResult<Option<i32>> { Ok(Command::new(powershell()).args(["-NoProfile", "-NonInteractive", "-Command", &loader]).output()?.status.code()) };
+        assert_eq!(run()?, Some(SCRIPT_UNREADABLE), "not there yet");
+        std::fs::write(&path, script)?;
+        assert_eq!(run()?, Some(37));
+        std::fs::write(&path, script.replace("37", "38"))?;
+        assert_eq!(run()?, Some(SCRIPT_CHANGED));
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 

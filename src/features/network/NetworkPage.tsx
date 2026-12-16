@@ -1,14 +1,16 @@
-import { Fan, RefreshCw, ShieldCheck } from "lucide-react";
+import { Fan, RefreshCw } from "lucide-react";
 import { useEffect } from "react";
+import { loadServices, useServices } from "@/app/network-services";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { PageHeader } from "@/components/ui/page-header";
 import { StripAction, TAB_BADGE, TabStrip } from "@/components/ui/tab-strip";
 import { useT } from "@/i18n";
 import { DnsTab } from "./DnsTab";
-import { loadDns, loadServices, NETWORK_TABS, type NetworkTab, useNetwork } from "./network-store";
+import { DpiTab } from "./DpiTab";
+import { loadDns, NETWORK_TABS, type NetworkTab, useNetwork } from "./network-store";
 import { ServiceCard } from "./ServiceCard";
 
-/** Ağ & Fanlar: encrypted DNS now; the DPI engine and the fan service report their state here. */
+/** Ağ & Fanlar: encrypted DNS, the DPI engine, and later the fan service. */
 export function NetworkPage() {
   const m = useT();
   const t = m.network;
@@ -16,7 +18,7 @@ export function NetworkPage() {
   const setTab = useNetwork((s) => s.setTab);
   const loading = useNetwork((s) => s.loading);
   const changing = useNetwork((s) => s.changing !== null);
-  const services = useNetwork((s) => s.services);
+  const services = useServices((s) => s.services);
 
   // Adapters come and go: read them again at every visit.
   useEffect(() => {
@@ -49,7 +51,7 @@ export function NetworkPage() {
         {tab === "dns" ? (
           <DnsTab />
         ) : tab === "dpi" ? (
-          <ServiceCard icon={ShieldCheck} copy={t.dpi} status={services?.dpi ?? null} />
+          <DpiTab />
         ) : (
           <ServiceCard icon={Fan} copy={t.fans} status={services?.fan ?? null} />
         )}

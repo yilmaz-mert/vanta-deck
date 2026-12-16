@@ -19,7 +19,7 @@ use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::maintenance::{self, commands as maint_cmd};
-use crate::modules::network::{self, commands as network_cmd};
+use crate::modules::network::{self, commands as network_cmd, dpi::commands as dpi_cmd};
 use crate::modules::storage::{self, commands as storage_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
 
@@ -60,7 +60,7 @@ pub fn run() {
                 torrent::init(app.handle(), db.clone(), bus.clone(), &busy, &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
                 maintenance::init(app.handle(), db.clone(), &data_dir);
-                network::init(app.handle(), db.clone());
+                network::init(app.handle(), db.clone(), &bus)?;
                 automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
                 cloud_save::init(app.handle(), db, bus.clone(), &busy, &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
@@ -209,6 +209,16 @@ pub fn run() {
             network_cmd::network_reset_dns,
             network_cmd::network_probe_dns,
             network_cmd::network_service_status,
+            dpi_cmd::network_get_dpi_state,
+            dpi_cmd::network_install_dpi,
+            dpi_cmd::network_uninstall_dpi,
+            dpi_cmd::network_start_dpi,
+            dpi_cmd::network_stop_dpi,
+            dpi_cmd::network_update_dpi_config,
+            dpi_cmd::network_set_dpi_domain,
+            dpi_cmd::network_manage_auto_learned,
+            dpi_cmd::network_test_dpi_access,
+            dpi_cmd::network_find_best_dpi_profile,
         ])
         .build(tauri::generate_context!());
 
@@ -217,6 +227,8 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 // A power plan a running game switched goes back first.
                 automation::shutdown(app);
+                // So does a DPI service a rule stopped or switched (asked only, not waited for).
+                network::shutdown(app);
                 storage::shutdown(app);
                 // Saves being put back are finished, never left half replaced (bounded to 5 s).
                 tauri::async_runtime::block_on(cloud_save::shutdown(app));

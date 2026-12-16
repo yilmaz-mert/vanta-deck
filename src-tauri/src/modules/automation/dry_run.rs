@@ -6,8 +6,9 @@
 use serde::Serialize;
 
 use super::focus;
-use super::model::{Action, Rule, Trigger, format_rate};
+use super::model::{Action, Rule, Trigger, dpi_command, dpi_label, format_rate};
 use super::sleep::COUNTDOWN_SECS;
+use crate::core::event_bus::NetworkDpiCommand;
 
 /// Facts about this PC the preview needs; `None` = could not be checked.
 #[derive(Debug, Clone, Default)]
@@ -87,7 +88,15 @@ pub fn describe(rule: &Rule, probe: &Probe) -> DryRun {
                 }
             }
         }
-        Action::FanProfile { .. } | Action::NetworkDpiProfile { .. } => lines.push(line(false, "Bu eylem Faz 3'te gelecek; çalışmaz")),
+        Action::NetworkDpiProfile { profile } => {
+            lines.push(match dpi_command(profile) {
+                Some(NetworkDpiCommand::Stop) => line(true, "DPI motoru çalışıyorsa durdurulur; oyun kapanınca yeniden başlatılır"),
+                Some(command) => line(true, format!("DPI motoru çalışıyorsa \"{}\" profiline geçer; oyun kapanınca önceki profile döner", dpi_label(command))),
+                None => line(false, "Bilinmeyen DPI profili; çalışmaz"),
+            });
+            lines.push(line(true, "DPI motoru kurulu değilse ya da çalışmıyorsa bu kural hiçbir şey yapmaz"));
+        }
+        Action::FanProfile { .. } => lines.push(line(false, "Bu eylem Faz 3'te gelecek; çalışmaz")),
     }
     lines.push(line(true, "Hiçbir şey değiştirilmedi (kuru çalıştırma)"));
     DryRun { rule_name: rule.name.clone(), ok: lines.iter().all(|l| l.ok), lines }
@@ -156,5 +165,14 @@ mod tests {
         off.enabled = false;
         assert!(texts(&describe(&off, &Probe::default())).iter().any(|t| t.contains("şu an kapalı")));
         assert!(!describe(&rule(Trigger::GameLaunched, Action::FanProfile { profile: "q".into() }), &Probe::default()).ok);
+    }
+
+    #[test]
+    fn the_dpi_preview_says_what_happens_and_when_nothing_does() {
+        let dpi = |profile: &str| describe(&rule(Trigger::GameLaunched, Action::NetworkDpiProfile { profile: profile.into() }), &Probe::default());
+        let stop = dpi("stop");
+        assert!(stop.ok && texts(&stop).iter().any(|t| t.contains("durdurulur")) && texts(&stop).iter().any(|t| t.contains("kurulu değilse")));
+        assert!(texts(&dpi("turkey_minimal")).iter().any(|t| t.contains("\"Hafif\"")));
+        assert!(!dpi("tr").ok, "a rule stored before Step 8.2b");
     }
 }

@@ -244,6 +244,19 @@ mod tests {
         assert!(plan(&exited("a"), &rules, &mut holds).is_empty(), "nothing was applied, nothing to undo");
     }
 
+    /// No rule, no command: nothing is ever asked of the DPI engine on its own.
+    #[test]
+    fn the_dpi_engine_is_asked_only_by_a_rule_and_for_its_game() {
+        let dpi = |profile: &str| Action::NetworkDpiProfile { profile: profile.into() };
+        let mut holds = Holds::default();
+        assert!(plan(&launched("valorant"), &[], &mut holds).is_empty() && plan(&exited("valorant"), &[], &mut holds).is_empty());
+
+        let rules = vec![rule("stop", Trigger::GameLaunched, Some("valorant"), dpi("stop")), rule("light", Trigger::GameLaunched, None, dpi("turkey_minimal"))];
+        assert_eq!(ids(&plan(&launched("valorant"), &rules, &mut holds)), ["apply:stop", "skip:light"], "one of them at a time");
+        assert_eq!(ids(&plan(&exited("valorant"), &rules, &mut holds)), ["revert:NetworkDpi"]);
+        assert_eq!(ids(&plan(&launched("hades"), &rules, &mut holds)), ["apply:light"]);
+    }
+
     #[test]
     fn save_events_fire_their_rules() {
         let rules = vec![

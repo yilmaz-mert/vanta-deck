@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
+import { loadServices } from "@/app/network-services";
 import { useNotices } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { formatSpeed } from "@/lib/format";
@@ -10,6 +11,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { InstallLine } from "@/components/game/InstallLine";
 import { SessionClock } from "@/components/game/SessionClock";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
+import { DpiBadge } from "@/components/network/DpiBadge";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { Button } from "@/components/ui/button";
@@ -48,10 +50,12 @@ export function TrayWidget() {
     ensureCoreStatus();
     ensureLibrary();
     ensureCloudStatus(false);
+    void loadServices();
     // The webview stays alive while hidden; refresh live numbers each time it is shown.
     const onFocus = () => {
       void useCoreStatus.getState().refresh();
       void useCloud.getState().refreshStatus();
+      void loadServices();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") ipc.toggleTrayWidget().catch((err: unknown) => console.error("hide widget failed", err));
@@ -78,7 +82,8 @@ export function TrayWidget() {
             {running ? w.runningInBackground : snapshot.state === "loading" ? w.connecting : w.preview}
           </p>
         </div>
-        <Button variant="ghost" size="icon" className="ml-auto" aria-label={w.openMain} title={w.openMain} onClick={openMain}>
+        <DpiBadge compact className="ml-auto" />
+        <Button variant="ghost" size="icon" className="ml-auto [[role=img]+&]:ml-0" aria-label={w.openMain} title={w.openMain} onClick={openMain}>
           <Maximize2 />
         </Button>
       </header>

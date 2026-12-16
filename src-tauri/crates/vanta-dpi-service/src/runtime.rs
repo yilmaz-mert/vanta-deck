@@ -5,12 +5,12 @@
 //! - `status.json`, written here, read by Vanta Deck.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::auto_list::AutoList;
 use crate::config::{Config, Policy};
@@ -22,21 +22,26 @@ use crate::filter::filter_for;
 use crate::profiles::Profile;
 
 pub const AUTO_LIST_FILE: &str = "auto-learned.json";
-const STATUS_FILE: &str = "status.json";
+pub const STATUS_FILE: &str = "status.json";
+pub const CONFIG_FILE: &str = "config.json";
+/// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not what it points to.
+#[cfg(windows)]
+const OPEN_THE_LINK: u32 = 0x0020_0000;
 /// More than either file may hold; the parsers refuse what is cut off.
 const MAX_READ: u64 = 2 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// `status.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Status {
+pub struct Status {
     /// Unix seconds.
-    started_at: u64,
-    active_profile: Profile,
-    scope_mode: ScopeMode,
-    bypassed_connections: u64,
-    auto_learned_count: usize,
-    excluded_skipped: u64,
-    last_error: Option<ReportedError>,
+    pub started_at: u64,
+    pub active_profile: Profile,
+    pub scope_mode: ScopeMode,
+    pub bypassed_connections: u64,
+    pub auto_learned_count: usize,
+    pub excluded_skipped: u64,
+    pub last_error: Option<ReportedError>,
 }
 
 pub struct Runtime {
@@ -113,8 +118,10 @@ impl Runtime {
         self.capture_error.as_ref().or(self.config_error.as_ref()).or(self.list_error.as_ref())
     }
 
-    /// Once a second: follow both files, write down what was learned.
-    pub fn tick(&mut self, now: Instant, unix_now: u64) {
+    /// Once a second: follow both files, write down what was learned. `true`
+    /// when a new config is in force (or was refused).
+    pub fn tick(&mut self, now: Instant, unix_now: u64) -> bool {
+        let refused = self.config_error.clone();
         let config_changed = self.follow_config();
         let list_changed = self.follow_auto_list();
         let detected = self.lock_engine().take_detected(now);
@@ -124,6 +131,7 @@ impl Runtime {
         if config_changed || list_changed || learned {
             self.apply();
         }
+        config_changed || self.config_error != refused
     }
 
     /// Writes `status.json`, unless it already says the same. A failure is
@@ -255,13 +263,35 @@ fn data_dir(config_path: &Path) -> DpiResult<&Path> {
     Ok(dir)
 }
 
-/// Readers see the old file or the new one, never half of it.
-fn write_json(path: &Path, value: &impl Serialize) -> io::Result<Vec<u8>> {
+/// Readers see the old file or the new one, never half of it. The temporary
+/// file is always a new one: this runs as LocalSystem in a folder the user may
+/// write to, and a link left there under its name must not be followed.
+/// Returns what was written.
+pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<Vec<u8>> {
     let bytes = serde_json::to_vec_pretty(value)?;
-    let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, &bytes)?;
-    fs::rename(&temporary, path)?;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    match fs::remove_file(&temporary) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?.write_all(&bytes)?;
+    fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })?;
     Ok(bytes)
+}
+
+/// Opens a data file for reading; a link in its place is an error.
+pub fn open_data_file(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(OPEN_THE_LINK);
+    }
+    let file = options.open(path)?;
+    if file.metadata()?.is_file() { Ok(file) } else { Err(io::Error::other("a link, not a file")) }
 }
 
 enum Change {
@@ -284,7 +314,7 @@ impl WatchedFile {
     }
 
     fn stamp(&self) -> io::Result<Option<(SystemTime, u64)>> {
-        match fs::metadata(&self.path) {
+        match fs::symlink_metadata(&self.path) {
             Ok(meta) => Ok(Some((meta.modified()?, meta.len()))),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
@@ -303,7 +333,7 @@ impl WatchedFile {
             return Ok(Change::Removed);
         }
         let mut content = Vec::new();
-        fs::File::open(&self.path)?.take(MAX_READ).read_to_end(&mut content)?;
+        open_data_file(&self.path)?.take(MAX_READ).read_to_end(&mut content)?;
         let first_time = self.stamp.is_none();
         self.stamp = stamp;
         if content == self.content && !first_time {
@@ -493,7 +523,33 @@ mod tests {
         runtime.set_capture_error(Some(&DpiError::DriverMissing("WinDivert.dll".into())));
         runtime.write_status();
         assert_eq!(dir.json("status.json")?["lastError"]["code"], "dpi.driverMissing");
-        assert!(!dir.file("status.json.tmp").exists());
+        assert_eq!(fs::read_dir(dir.file(""))?.count(), 1, "no temporary file stays");
+        Ok(())
+    }
+
+    #[test]
+    fn what_lies_under_the_temporary_name_is_not_written_through() -> TestResult {
+        let dir = TestDir::new()?;
+        let (victim, path) = (dir.file("victim.txt"), dir.file("status.json"));
+        fs::write(&victim, "precious")?;
+        fs::hard_link(&victim, path.with_extension(format!("{}.tmp", std::process::id())))?;
+        write_json(&path, &json!({ "a": 1 }))?;
+        assert_eq!(fs::read_to_string(&victim)?, "precious");
+        assert_eq!(dir.json("status.json")?["a"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tick_says_when_a_new_config_is_in_force() -> TestResult {
+        let dir = TestDir::new()?;
+        let mut runtime = Runtime::open(&dir.config(), 1)?;
+        assert!(!runtime.tick(Instant::now(), 2));
+        fs::write(dir.config(), r#"{"profile":"turkey_minimal"}"#)?;
+        assert!(runtime.tick(Instant::now(), 3));
+        assert!(!runtime.tick(Instant::now(), 4));
+        fs::write(dir.config(), r#"{"profile":"nope"}"#)?;
+        assert!(runtime.tick(Instant::now(), 5), "refused: worth reporting as well");
+        assert!(!runtime.tick(Instant::now(), 6));
         Ok(())
     }
 

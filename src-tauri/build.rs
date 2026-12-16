@@ -9,6 +9,10 @@
 //! before every start (`core::sidecar`). A release build
 //! fails when `binaries/arc-unpack-vanta-<target>.exe` is missing or differs
 //! (`pnpm sidecar:fetch` puts the pinned one there).
+//!
+//! The DPI service (Step 8.2b) is our own build, so its pin is taken from the
+//! file itself: `pnpm tauri dev|build` builds it into `binaries/` first. Plain
+//! `cargo` does not need it: the app then says that it was built without it.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -152,6 +156,17 @@ const COMMANDS: &[&str] = &[
     "network_reset_dns",
     "network_probe_dns",
     "network_service_status",
+    // network: the DPI engine (Step 8.2b)
+    "network_get_dpi_state",
+    "network_install_dpi",
+    "network_uninstall_dpi",
+    "network_start_dpi",
+    "network_stop_dpi",
+    "network_update_dpi_config",
+    "network_set_dpi_domain",
+    "network_manage_auto_learned",
+    "network_test_dpi_access",
+    "network_find_best_dpi_profile",
 ];
 
 /// The only target the lock file pins a binary for.
@@ -191,10 +206,32 @@ fn pin_sidecar() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Takes the SHA-256 and size of the DPI service `pnpm tauri …` built; empty
+/// when there is none.
+fn pin_dpi_service() -> Result<(), Box<dyn Error>> {
+    let binary = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("binaries").join(format!("vanta-dpi-service-{SIDECAR_TARGET}.exe"));
+    println!("cargo:rerun-if-changed={}", binary.display());
+    println!("cargo:rustc-env=VANTA_DPI_SERVICE_DEV_PATH={}", binary.display());
+    let (sha256, size) = match std::fs::read(&binary) {
+        Ok(bytes) => (Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect(), bytes.len().to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if std::env::var("PROFILE")? == "release" {
+                println!("cargo:warning={} is missing: this build cannot install the DPI service (`pnpm tauri build` builds it)", binary.display());
+            }
+            (String::new(), String::new())
+        }
+        Err(err) => return Err(format!("{}: {err}", binary.display()).into()),
+    };
+    println!("cargo:rustc-env=VANTA_DPI_SERVICE_SHA256={sha256}");
+    println!("cargo:rustc-env=VANTA_DPI_SERVICE_SIZE={size}");
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     // The icons are embedded into the exe; without this a changed icon keeps the old one.
     println!("cargo:rerun-if-changed=icons");
     pin_sidecar()?;
+    pin_dpi_service()?;
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )?;

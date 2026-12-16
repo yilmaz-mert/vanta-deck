@@ -66,7 +66,6 @@ test("every provider, state and warning has a text in both languages", () => {
     for (const id of ["cloudflare", "cloudflare_malware", "quad9", "adguard", "google", "custom"]) assert.ok(network.dns.profiles[id].name && network.dns.profiles[id].text, id);
     for (const s of ["notInstalled", "stopped", "needsElevation", "running", "error"]) assert.ok(network.states[s], s);
     for (const mode of ["on", "auto", "off"]) assert.ok(network.dns.doh[mode] && network.dns.dohHint[mode], mode);
-    assert.equal(network.dpi.points.length, 3);
     assert.equal(network.fans.points.length, 3);
   }
   assert.equal(tr.shell.pages["network-fan"], "Ağ (DPI/DNS) & Fanlar");

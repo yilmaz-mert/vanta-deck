@@ -7,7 +7,7 @@ import { create } from "zustand";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { getT } from "@/i18n";
-import { type DnsChange, type DnsProfileId, type DnsState, errorMessage, IpcCallError, ipc, type NetworkServices, type ProbeReport } from "@/lib/tauri";
+import { type DnsChange, type DnsProfileId, type DnsState, errorMessage, IpcCallError, ipc, type ProbeReport } from "@/lib/tauri";
 import { type CustomForm, customInput, EMPTY_FORM, formOf, refusedField } from "./dns-view";
 
 export type NetworkTab = "dns" | "dpi" | "fans";
@@ -31,8 +31,6 @@ interface NetworkState {
   warning: "noAnswer" | "ipv6Skipped" | null;
   probe: ProbeReport | null;
   probing: boolean;
-  /** `null` until read. */
-  services: NetworkServices | null;
   setTab: (tab: NetworkTab) => void;
   pickAdapter: (guid: string) => void;
   pickProfile: (id: DnsProfileId) => void;
@@ -52,7 +50,6 @@ export const useNetwork = create<NetworkState>()((set) => ({
   warning: null,
   probe: null,
   probing: false,
-  services: null,
   setTab: (tab) => set({ tab }),
   pickAdapter: (adapter) => set({ adapter, profile: null, warning: null }),
   pickProfile: (profile) => set({ profile, formError: null }),
@@ -75,14 +72,6 @@ export async function loadDns(): Promise<void> {
     useNetwork.setState({ loadError: errorMessage(e) });
   } finally {
     useNetwork.setState({ loading: false });
-  }
-}
-
-export async function loadServices(): Promise<void> {
-  try {
-    useNetwork.setState({ services: await ipc.network.serviceStatus() });
-  } catch (e) {
-    console.error("service status failed", e);
   }
 }
 

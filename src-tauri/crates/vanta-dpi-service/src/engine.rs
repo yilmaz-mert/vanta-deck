@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::bounded_map::BoundedMap;
 use crate::config::Policy;
-use crate::detector::{Detected, Detector, FlowKey};
+use crate::detector::{Detected, Detector, FlowKey, Watch};
 use crate::domains::{Decision, normalize_domain};
 use crate::filter::{HTTP_PORT, TLS_PORT, is_quic_initial, is_voice_discovery};
 use crate::packet::http::parse_host;
@@ -152,17 +152,21 @@ impl Engine {
         match self.policy.matcher.decide(host) {
             Decision::Excluded => {
                 self.counters.excluded_skipped += 1;
+                if watch && self.policy.auto_learn {
+                    // Only its answer counts: it shows that the network is up.
+                    self.detector.client_hello(key, host, Watch::AnswerOnly, now);
+                }
                 false
             }
             Decision::Bypass => {
-                if self.detector.client_hello(key, host, true, now) {
+                if self.detector.client_hello(key, host, Watch::AnswerOnly, now) {
                     self.counters.bypassed_connections += 1;
                 }
                 true
             }
             Decision::Unlisted => {
                 if watch && self.policy.auto_learn {
-                    self.detector.client_hello(key, host, false, now);
+                    self.detector.client_hello(key, host, Watch::Block, now);
                 }
                 false
             }
@@ -352,15 +356,61 @@ mod tests {
         Ok(())
     }
 
+    fn hello_from(local_port: u16, host: &str) -> Vec<u8> {
+        Tcp { local_port, ..Default::default() }.bytes(&client_hello(host, 0))
+    }
+
+    fn reply_to(local_port: u16) -> Vec<u8> {
+        Tcp { local_port, outbound: false, ..Default::default() }.bytes(&[0x16, 3, 3, 0, 90, 2, 0])
+    }
+
     #[test]
-    fn a_server_reply_clears_the_suspicion() -> TestResult {
+    fn silence_teaches_a_name_only_while_another_site_answers() -> TestResult {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(5);
+        // An excluded site, a bypassed one and a plain one all prove it.
+        for other in ["turkiye.gov.tr", "discord.com", "example.org"] {
+            let mut engine = engine("{}")?;
+            engine.process(true, &hello_from(1, "silent.net"), now);
+            engine.process(true, &hello_from(2, "silent.net"), now);
+            engine.process(true, &hello_from(3, other), now);
+            assert!(engine.take_detected(later).is_empty(), "{other} has not answered");
+            assert_eq!(engine.process(false, &reply_to(3), later), Verdict::Pass);
+            let expected = Detected { domain: "silent.net".into(), sign: BlockSign::NoAnswer };
+            assert_eq!(engine.take_detected(later), [expected], "{other}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_clears_the_suspicion() -> TestResult {
         let mut engine = engine("{}")?;
         let now = Instant::now();
-        engine.process(true, &hello("fine.net"), now);
-        engine.process(true, &hello("fine.net"), now);
-        let reply = Tcp { outbound: false, ..Default::default() }.bytes(&[0x16, 3, 3, 0, 90, 2, 0]);
-        assert_eq!(engine.process(false, &reply, now), Verdict::Pass);
+        for (port, host) in [(1, "fine.net"), (2, "fine.net"), (3, "example.org")] {
+            engine.process(true, &hello_from(port, host), now);
+        }
+        for port in [2, 3] {
+            engine.process(false, &reply_to(port), now);
+        }
         assert!(engine.take_detected(now + Duration::from_secs(5)).is_empty());
+        Ok(())
+    }
+
+    /// What the field test of Step 8.2a got wrong: one connection of Defender
+    /// that was repeated. Windows' own services are excluded as well now.
+    #[test]
+    fn windows_services_are_never_learned() -> TestResult {
+        let mut engine = engine("{}")?;
+        let now = Instant::now();
+        for host in ["wdcp.microsoft.com", "windowsupdate.com", "settings-win.data.microsoft.com", "www.msftconnecttest.com"] {
+            for port in 1..=4 {
+                engine.process(true, &hello_from(port, host), now);
+            }
+            engine.process(true, &hello_from(9, "example.org"), now);
+            engine.process(false, &reply_to(9), now);
+            engine.process(false, &Tcp { local_port: 1, outbound: false, rst: true, ..Default::default() }.bytes(b""), now);
+            assert!(engine.take_detected(now + Duration::from_secs(5)).is_empty(), "{host}");
+        }
         Ok(())
     }
 

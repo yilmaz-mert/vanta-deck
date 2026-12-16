@@ -48,12 +48,12 @@ impl<K: Eq + Hash + Clone, V> BoundedMap<K, V> {
         self.entries.retain(|_, (at, _)| now.saturating_duration_since(*at) < ttl);
     }
 
-    /// Takes out the entries `ready` accepts, given their age and value.
-    pub fn extract(&mut self, now: Instant, ready: impl Fn(Duration, &V) -> bool) -> Vec<K> {
+    /// Takes out the entries `ready` accepts, given their key, start and value.
+    pub fn extract(&mut self, ready: impl Fn(&K, Instant, &V) -> bool) -> Vec<K> {
         let keys: Vec<K> = self
             .entries
             .iter()
-            .filter(|(_, (at, value))| ready(now.saturating_duration_since(*at), value))
+            .filter(|(key, (at, value))| ready(key, *at, value))
             .map(|(key, _)| key.clone())
             .collect();
         for key in &keys {

@@ -1,9 +1,13 @@
-//! Network (Phase 3A): encrypted DNS through Windows' own DNS client. No
-//! driver, no service, nothing running in the background.
+//! Network (Phase 3A): encrypted DNS through Windows' own DNS client (no
+//! driver, no service, nothing running in the background) and, in [`dpi`], the
+//! optional DPI engine with a Windows service of its own.
 //!
 //! # Interface
-//! - [`init`] manages the [`Network`] state the `commands` use.
-//! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
+//! - [`init`] manages the [`Network`] and [`dpi::Dpi`] states the `commands` use.
+//! - [`shutdown`] undoes what an automation rule still holds (app exit).
+//! - `commands::*` and `dpi::commands::*` are the IPC surface (registered in
+//!   `lib.rs`), `main` window only — except `network_service_status`, which the
+//!   tray widget may read.
 //!
 //! Reading needs no admin rights. A change is one fixed PowerShell script
 //! behind one Windows UAC prompt (`core::elevate::run_elevated_script`), built
@@ -15,6 +19,7 @@
 //! read back) · `probe` (answer times) · `repo` (SQL). Depends only on `core`.
 
 pub mod commands;
+pub mod dpi;
 mod dns;
 mod doh_presets;
 mod model;
@@ -30,8 +35,10 @@ use tauri::{AppHandle, Manager};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
+use crate::core::event_bus::EventBus;
 use dns::System;
-use model::{CustomInput, DnsChange, DnsError, DnsProfile, DnsState, NetworkServices, ProbeReport, ProfileId};
+use dpi::DohWatch;
+use model::{CustomInput, DnsChange, DnsError, DnsProfile, DnsState, ProbeReport, ProfileId};
 
 /// Windows' own "is there DNS?" name.
 const CHECK_NAME: &str = "dns.msftncsi.com:80";
@@ -42,16 +49,27 @@ pub struct Network {
     db: Db,
     /// One change (and one UAC prompt) at a time.
     changing: Arc<tokio::sync::Mutex<()>>,
+    /// Every answer about DNS seen here saves the DPI page a question.
+    doh: DohWatch,
 }
 
-pub fn init(app: &AppHandle, db: Db) {
-    app.manage(Network { db, changing: Arc::default() });
+pub fn init(app: &AppHandle, db: Db, bus: &EventBus) -> AppResult<()> {
+    let doh = DohWatch::default();
+    app.manage(Network { db: db.clone(), changing: Arc::default(), doh: doh.clone() });
+    dpi::init(app, db, bus, doh)
+}
+
+/// Called once on `RunEvent::Exit`.
+pub fn shutdown(app: &AppHandle) {
+    dpi::shutdown(app);
 }
 
 impl Network {
     pub async fn state(&self) -> AppResult<DnsState> {
         let db = self.db.clone();
-        blocking(move || service::state(&db, &System)).await
+        let state = blocking(move || service::state(&db, &System)).await?;
+        self.doh.note(&state);
+        Ok(state)
     }
 
     pub async fn apply(&self, index: u32, id: ProfileId, custom: Option<CustomInput>) -> AppResult<DnsChange> {
@@ -73,6 +91,7 @@ impl Network {
             work()
         })
         .await?;
+        self.doh.note(&change.state);
         change.resolves = resolves().await;
         Ok(change)
     }
@@ -82,11 +101,6 @@ impl Network {
         let mut profiles = doh_presets::all();
         profiles.extend(custom);
         Ok(probe::run(profiles).await)
-    }
-
-    /// Neither exists yet: Step 8.2 (DPI) and Phase 3B (fans) report here.
-    pub fn services(&self) -> NetworkServices {
-        NetworkServices::default()
     }
 }
 

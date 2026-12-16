@@ -1,17 +1,10 @@
 import { Check, type LucideIcon } from "lucide-react";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
+import { SERVICE_TONES } from "@/components/network/DpiBadge";
+import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
 import type { ServiceStatus } from "@/lib/tauri";
-
-const TONES: Record<ServiceStatus["state"], StatusTone> = {
-  notInstalled: "idle",
-  stopped: "idle",
-  needsElevation: "warn",
-  running: "ok",
-  error: "warn",
-};
 
 /** A Phase 3 component: its state, what it does and what it promises. Nothing to press until it can be installed. */
 export function ServiceCard({
@@ -33,7 +26,7 @@ export function ServiceCard({
         aside={
           status ? (
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-              <StatusDot tone={TONES[status.state]} />
+              <StatusDot tone={SERVICE_TONES[status.state]} />
               {t.network.states[status.state]}
             </span>
           ) : null

@@ -55,6 +55,21 @@ pub enum DomainEvent {
     /// closed, even if automatic backup is off in the settings. The cloud-save
     /// module still needs a connected account and skips an ignored game.
     CloudBackupRequested { game_id: String },
+    /// The automation engine asks the DPI service to step aside (or to use
+    /// another profile) while a game runs, and to go back afterwards. The
+    /// network module does nothing when the service is not installed or not
+    /// running, and undoes only what such a command did.
+    NetworkDpiAutomation { command: NetworkDpiCommand },
+}
+
+/// What the automation engine may ask of the DPI service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkDpiCommand {
+    Stop,
+    UseProfile(vanta_dpi_service::profiles::Profile),
+    /// Back to what it was before the last command.
+    Restore,
 }
 
 /// What the automation engine may ask of the torrent client.
@@ -202,6 +217,9 @@ mod tests {
         );
         let pause = DomainEvent::TorrentAutomation { command: TorrentAutomationCommand::PauseAll };
         assert_eq!(serde_json::to_value(&pause)?["command"], "pauseAll");
+        let profile = NetworkDpiCommand::UseProfile(vanta_dpi_service::profiles::Profile::TurkeyMinimal);
+        let dpi = DomainEvent::NetworkDpiAutomation { command: profile };
+        assert_eq!(serde_json::to_value(&dpi)?, serde_json::json!({ "type": "networkDpiAutomation", "command": { "useProfile": "turkey_minimal" } }));
         Ok(())
     }
 

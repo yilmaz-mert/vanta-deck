@@ -5,6 +5,7 @@ import { useAutomation } from "@/app/automation";
 import { useCatalog } from "@/app/catalog";
 import { backupAll, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
+import { loadServices } from "@/app/network-services";
 import { formatEta, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { formatPercent, formatSpeed } from "@/lib/format";
@@ -13,6 +14,7 @@ import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { InstallLine } from "@/components/game/InstallLine";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
+import { DpiBadge } from "@/components/network/DpiBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
@@ -30,6 +32,7 @@ import {
   MaintenanceSummaryCard,
   useSystem,
 } from "@/features/maintenance-hub";
+import { openNetwork } from "@/features/network/network-store";
 import { assetUrl, type CatalogItem, type CloudGame, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { formatCount, getT, useT } from "@/i18n";
@@ -50,11 +53,13 @@ export function OverviewPage() {
   const [playIntro] = useState(() => !introPlayed);
   useEffect(() => {
     introPlayed = true;
+    // The service may have been started or stopped since: at every visit.
+    void loadServices();
   }, []);
 
   return (
     <>
-      <PageHeader title={t.overview.title} description={t.overview.description} />
+      <PageHeader title={t.overview.title} description={t.overview.description} meta={<DpiBadge onOpen={() => openNetwork("dpi")} />} />
       <motion.div className="mt-6 grid grid-cols-12 gap-3" variants={grid} initial={playIntro ? "hidden" : false} animate="show">
         {/* Top row: last played hero + live activity */}
         <Cell className="@4xl:col-span-8">

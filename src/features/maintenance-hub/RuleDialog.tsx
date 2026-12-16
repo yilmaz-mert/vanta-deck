@@ -5,6 +5,8 @@ import {
   actionFits,
   AUTOMATION_TRIGGERS,
   addRule,
+  DPI_CHOICES,
+  dpiChoiceLabel,
   formatRate,
   LASTING_ACTIONS,
   parseProgramNames,
@@ -55,6 +57,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
   const [kind, setKind] = useState<ActionKind>("pauseDownloads");
   const [kbps, setKbps] = useState(1024);
   const [plan, setPlan] = useState<PowerPlan>("highPerformance");
+  const [dpi, setDpi] = useState("stop");
   const [programs, setPrograms] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -77,9 +80,11 @@ function RuleForm({ onDone }: { onDone: () => void }) {
         ? { kind, plan }
         : kind === "closeProcesses"
           ? { kind, names }
-          : kind === "fanProfile" || kind === "networkDpiProfile"
-            ? { kind, profile: "" }
-            : { kind };
+          : kind === "networkDpiProfile"
+            ? { kind, profile: dpi }
+            : kind === "fanProfile"
+              ? { kind, profile: "" }
+              : { kind };
 
   const hasGame = triggerHasGame(trigger);
   const incomplete = name.trim() === "" || (kind === "closeProcesses" && names.length === 0);
@@ -132,8 +137,8 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               options={ACTION_KINDS.map((k) => ({
                 value: k,
                 label: d.actionLabels[k],
-                // A one-off action switches the trigger itself; only the lasting ones and Phase 3 stay locked.
-                disabled: k === "fanProfile" || k === "networkDpiProfile" || (LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched"),
+                // A one-off action switches the trigger itself; only the lasting ones and Phase 3B stay locked.
+                disabled: k === "fanProfile" || (LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched"),
               }))}
             />
           </div>
@@ -162,6 +167,13 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               />
             </div>
           ) : null}
+          {kind === "networkDpiProfile" ? (
+            <div className={field}>
+              <span>{d.dpi}</span>
+              <Select aria-label={d.dpi} value={dpi} onValueChange={setDpi} options={DPI_CHOICES.map((c) => ({ value: c, label: dpiChoiceLabel(c) }))} />
+              <p className="text-[12px] leading-relaxed text-faint">{d.dpiNote}</p>
+            </div>
+          ) : null}
           {kind === "closeProcesses" ? (
             <div className={field}>
               <label htmlFor="focus-programs">{d.programs}</label>
@@ -178,7 +190,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               </p>
             </div>
           ) : null}
-          {LASTING_ACTIONS.includes(kind) ? (
+          {LASTING_ACTIONS.includes(kind) && kind !== "networkDpiProfile" ? (
             <p className="text-[12px] leading-relaxed text-faint">{d.lastingNote}</p>
           ) : null}
           {kind === "cloudBackup" ? (

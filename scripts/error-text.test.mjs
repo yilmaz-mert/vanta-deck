@@ -59,6 +59,15 @@ test("every code Rust sends has a text in both languages", () => {
     ["move.io", { os: 32 }],
     ...["busy", "adapterGone", "ipv4", "ipv6", "template", "read", "notApplied", "noAutomatic"].map((c) => [`dns.${c}`, {}]),
     ["dns.failed", { step: 12 }],
+    ...["busy", "notInstalled", "notRunning", "serviceFileMissing", "archiveMismatch", "antivirus", "userUnknown", "denied", "timeout", "conflict"].map((c) => [`dpi.${c}`, {}]),
+    ...["configNotWritten", "listNotWritten", "domainInvalid", "domainBuiltin", "domainProtected", "profileInvalid"].map((c) => [`dpi.${c}`, {}]),
+    // What the service itself reports (crates/vanta-dpi-service/src/error.rs).
+    ...["configInvalid", "configUnreadable", "autoListUnreadable", "autoListNotSaved", "dataDirUnsafe", "driverMissing", "driverOpenFailed"].map((c) => [`dpi.${c}`, {}]),
+    ...["notElevated", "driverBlocked", "driverSignature", "driverConflict", "captureStopped", "serviceFailed"].map((c) => [`dpi.${c}`, {}]),
+    ...["installFailed", "uninstallFailed", "bootNotChanged"].map((c) => [`dpi.${c}`, { step: 12 }]),
+    ["dpi.startFailed", { code: 5 }],
+    ["dpi.stopFailed", { code: 5 }],
+    ["dpi.domainLimit", { max: 500 }],
   ];
   for (const [code, params] of codes) {
     for (const m of [tr, en]) assert.equal(typeof codedText({ code, params }, m), "string", code);

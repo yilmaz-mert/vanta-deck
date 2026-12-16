@@ -1035,7 +1035,10 @@ export interface Readiness {
 export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "saveSyncFailed" | "allDownloadsCompleted";
 export type PowerPlan = "balanced" | "highPerformance";
 
-/** `automation::model::Action`. The fan and network DPI (GoodbyeDPI/Zapret) profiles are reserved for Phase 3 and cannot be saved yet. */
+/**
+ * `automation::model::Action`. `networkDpiProfile`: `stop` the DPI engine or use one of its profiles ({@link DpiProfileId})
+ * while the game runs. `fanProfile` is reserved for Phase 3B and cannot be saved yet.
+ */
 export type AutomationAction =
   | { kind: "pauseDownloads" }
   | { kind: "limitDownloads"; kbps: number }
@@ -1212,6 +1215,86 @@ export interface ProbeReport {
   fastest: DnsProfileId | null;
 }
 
+// ── DPI engine (`network::dpi::model`) ────────────────────────────────────
+
+/** `vanta_dpi_service::profiles::Profile`, the ready-made ones. */
+export type DpiProfileId = "turkey_balanced" | "turkey_disorder" | "turkey_fake_ttl_low" | "turkey_minimal";
+export type DpiScopeMode = "list_only" | "all_except_excluded";
+/** `exclude` beats `include` and everything learned. */
+export type DpiTier = "exclude" | "include";
+export type DpiDomainEdit = "add" | "remove" | "enable" | "disable";
+export type DpiLearnedAction = "promote" | "exclude" | "remove";
+
+export interface DpiSettings {
+  profile: DpiProfileId;
+  scopeMode: DpiScopeMode;
+  autoLearn: boolean;
+  /** Drop QUIC handshakes, so browsers fall back to TCP. */
+  quicDrop: boolean;
+  discordUdpVoice: boolean;
+  /** Changing it shows a UAC prompt. */
+  startOnBoot: boolean;
+}
+
+/** `vanta_dpi_service::auto_list::LearnedDomain` */
+export interface DpiLearnedDomain {
+  domain: string;
+  /** Unix seconds. */
+  learnedAt: number;
+  reason: "tcp_reset" | "no_answer";
+}
+
+export interface DpiDomainList {
+  builtin: Array<{ id: string; domains: Array<{ domain: string; enabled: boolean }> }>;
+  own: string[];
+}
+
+export interface DpiState {
+  status: ServiceStatus;
+  /** In force now; differs from the settings while a rule asks for another one. `null` = not running. */
+  activeProfile: DpiProfileId | null;
+  /** Since the service started; `handled` says nothing about whether a site opened. */
+  counters: { startedAt: number; handled: number; excluded: number; learned: number } | null;
+  /** What bothers a running service. */
+  warning: ErrorCode | null;
+  settings: DpiSettings;
+  /** An automation rule stopped the service or switched its profile. */
+  heldByRule: boolean;
+  /** Newest first. */
+  autoLearned: DpiLearnedDomain[];
+  include: DpiDomainList;
+  exclude: DpiDomainList;
+  conflictingProcesses: string[];
+  /** DNS is encrypted on every connected adapter; `null` = not known (yet). */
+  dohActive: boolean | null;
+  updateAvailable: boolean;
+  filesMissing: boolean;
+}
+
+export interface DpiUninstallReport {
+  /** Another program uses the shared WinDivert driver, so it stayed. */
+  driverLeft: boolean;
+}
+
+export interface DpiAccessResult {
+  target: "discord" | "eDevlet";
+  /** Exactly one of the two is set. */
+  latencyMs: number | null;
+  error: ErrorCode | null;
+}
+
+export interface DpiAccessReport {
+  results: DpiAccessResult[];
+  engineRunning: boolean;
+}
+
+export interface DpiProfileSearch {
+  /** Empty `results`: the service did not take the profile in time. */
+  trials: Array<{ profile: DpiProfileId; results: DpiAccessResult[] }>;
+  /** Only a suggestion; `null` = none opened Discord. */
+  best: DpiProfileId | null;
+}
+
 export type IpcErrorKind =
   | "io"
   | "tauri"
@@ -1370,6 +1453,16 @@ interface Commands {
   network_reset_dns: { args: { interfaceIndex: number }; result: DnsChange };
   network_probe_dns: { args: NoArgs; result: ProbeReport };
   network_service_status: { args: NoArgs; result: NetworkServices };
+  network_get_dpi_state: { args: NoArgs; result: DpiState };
+  network_install_dpi: { args: NoArgs; result: DpiState };
+  network_uninstall_dpi: { args: NoArgs; result: DpiUninstallReport };
+  network_start_dpi: { args: { despiteOthers: boolean }; result: DpiState };
+  network_stop_dpi: { args: NoArgs; result: DpiState };
+  network_update_dpi_config: { args: { settings: DpiSettings }; result: DpiState };
+  network_set_dpi_domain: { args: { domain: string; tier: DpiTier; edit: DpiDomainEdit }; result: DpiState };
+  network_manage_auto_learned: { args: { domain: string; action: DpiLearnedAction }; result: DpiState };
+  network_test_dpi_access: { args: NoArgs; result: DpiAccessReport };
+  network_find_best_dpi_profile: { args: NoArgs; result: DpiProfileSearch };
 }
 
 export class IpcCallError extends Error {
@@ -1661,7 +1754,23 @@ export const ipc = {
     resetDns: (interfaceIndex: number) => call("network_reset_dns", { interfaceIndex }),
     /** Asks every encrypted provider a real question and times it. */
     probeDns: () => call("network_probe_dns", {}),
+    /** Also for the tray widget (read-only). */
     serviceStatus: () => call("network_service_status", {}),
+    dpiState: () => call("network_get_dpi_state", {}),
+    /** One UAC prompt; also repairs and updates. */
+    installDpi: () => call("network_install_dpi", {}),
+    /** One UAC prompt. */
+    uninstallDpi: () => call("network_uninstall_dpi", {}),
+    /** No prompt. Refused (`dpi.conflict`) while another tool of the kind runs, unless `despiteOthers`. */
+    startDpi: (despiteOthers: boolean) => call("network_start_dpi", { despiteOthers }),
+    stopDpi: () => call("network_stop_dpi", {}),
+    updateDpi: (settings: DpiSettings) => call("network_update_dpi_config", { settings }),
+    setDpiDomain: (domain: string, tier: DpiTier, edit: DpiDomainEdit) => call("network_set_dpi_domain", { domain, tier, edit }),
+    manageLearned: (domain: string, action: DpiLearnedAction) => call("network_manage_auto_learned", { domain, action }),
+    /** At most four seconds. */
+    testDpiAccess: () => call("network_test_dpi_access", {}),
+    /** About twenty seconds; needs the running service. */
+    findBestDpiProfile: () => call("network_find_best_dpi_profile", {}),
   },
 } as const;
 

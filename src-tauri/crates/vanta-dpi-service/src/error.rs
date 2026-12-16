@@ -4,7 +4,7 @@
 
 use std::io;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub type DpiResult<T> = Result<T, DpiError>;
@@ -25,6 +25,16 @@ pub enum DpiError {
     DriverMissing(String),
     #[error("WinDivert açılamadı: {0}")]
     DriverOpen(String),
+    #[error("WinDivert için yönetici yetkisi gerekiyor")]
+    NotElevated,
+    /// Deleted, quarantined or refused by an antivirus or Windows' own driver
+    /// blocklist; carries the Windows error code.
+    #[error("WinDivert güvenlik yazılımı tarafından engellendi ({0})")]
+    DriverBlocked(i32),
+    #[error("WinDivert sürücüsünün imzası kabul edilmedi")]
+    DriverSignature,
+    #[error("Başka bir programın farklı sürüm WinDivert sürücüsü yüklü")]
+    DriverConflict,
     #[error("Paket yakalama durdu: {0}")]
     CaptureStopped(String),
     #[error("Windows servisi: {0}")]
@@ -41,6 +51,10 @@ impl DpiError {
             Self::UnsafeDataDir(_) => "dpi.dataDirUnsafe",
             Self::DriverMissing(_) => "dpi.driverMissing",
             Self::DriverOpen(_) => "dpi.driverOpenFailed",
+            Self::NotElevated => "dpi.notElevated",
+            Self::DriverBlocked(_) => "dpi.driverBlocked",
+            Self::DriverSignature => "dpi.driverSignature",
+            Self::DriverConflict => "dpi.driverConflict",
             Self::CaptureStopped(_) => "dpi.captureStopped",
             Self::Service(_) => "dpi.serviceFailed",
         }
@@ -52,7 +66,7 @@ impl DpiError {
 }
 
 /// `lastError` in `status.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportedError {
     pub code: String,
     pub message: String,

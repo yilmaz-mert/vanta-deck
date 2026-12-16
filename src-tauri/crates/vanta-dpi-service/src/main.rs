@@ -1,5 +1,6 @@
 //! `vanta-dpi-service.exe`
-//! - without arguments: the Windows service `VantaDeckDpi`;
+//! - `--service --config <path>`: the Windows service `VantaDeckDpi` (only the
+//!   service control manager starts it like this);
 //! - `--console --config <path>`: the same engine in a console, until Ctrl+C;
 //! - `--validate-config <path>`: checks a config and its learned list without
 //!   the driver and without an administrator.
@@ -24,12 +25,12 @@ use divert::Driver;
 
 const USAGE: &str = "\
 Kullanım:
-  vanta-dpi-service                             Windows servisi (VantaDeckDpi)
+  vanta-dpi-service --service --config <yol>    Windows servisi (VantaDeckDpi); yalnızca Windows başlatır
   vanta-dpi-service --console --config <yol>    konsolda çalıştır (yönetici), Ctrl+C ile durur
   vanta-dpi-service --validate-config <yol>     yapılandırmayı sürücü açmadan doğrula";
 
 enum Mode {
-    Service,
+    Service(PathBuf),
     Console(PathBuf),
     Validate(PathBuf),
 }
@@ -38,7 +39,7 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let mode = match arguments[..] {
-        [] => Mode::Service,
+        ["--service", "--config", path] => Mode::Service(path.into()),
         ["--console", "--config", path] | ["--config", path, "--console"] => Mode::Console(path.into()),
         ["--validate-config", path] => Mode::Validate(path.into()),
         _ => {
@@ -47,7 +48,7 @@ fn main() -> ExitCode {
         }
     };
     let result = match mode {
-        Mode::Service => service::dispatch(),
+        Mode::Service(config) => service::dispatch(config),
         Mode::Console(config) => console(&config),
         Mode::Validate(config) => validate(&config),
     };
