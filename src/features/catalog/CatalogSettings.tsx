@@ -1,4 +1,4 @@
-import { Boxes, ChevronDown, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Boxes, ChevronDown, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { useCatalog } from "@/app/catalog";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { parseAddresses } from "./bulk-add";
 import { useBulkAdd } from "./bulk-store";
 
-/** Settings › Repack Oyunlar › JSON catalog sources: add, switch, refresh one, remove (asked first). */
+/** Settings › Katalog Kaynakları: add, switch, refresh one, remove (asked first). */
 export function CatalogSourcesPanel() {
   const t = useT();
   const s = t.catalog.settings;
@@ -103,8 +103,9 @@ function Verifying({ step }: { step?: string }) {
 
 /** Folded away: several addresses at once, added in turn, with a summary of what failed and why. */
 function BulkAdd({ disabled }: { disabled: boolean }) {
-  const s = useT().catalog.settings;
-  const { text, running, result, setText, start } = useBulkAdd();
+  const t = useT();
+  const s = t.catalog.settings;
+  const { text, running, result, setText, dismiss, start } = useBulkAdd();
   const [open, setOpen] = useState(running !== null || result !== null || text !== "");
   const panel = useId();
   const count = parseAddresses(text).length;
@@ -137,10 +138,15 @@ function BulkAdd({ disabled }: { disabled: boolean }) {
             </Button>
           </div>
           {result ? (
-            <div role="status" className="mt-3 rounded-lg border border-card-border px-3 py-2.5 text-[12px]">
-              <p className="font-medium text-foreground">{s.bulkDone(result.added, result.failed.length)}</p>
+            <div role="status" className="mt-3 rounded-lg border border-card-border py-2.5 pr-2 pl-3 text-[12px]">
+              <div className="flex items-center gap-2">
+                <p className="min-w-0 flex-1 font-medium text-foreground">{s.bulkDone(result.added, result.failed.length)}</p>
+                <Button size="icon" variant="ghost" aria-label={t.common.close} title={t.common.close} onClick={dismiss} className="-my-1.5 size-7">
+                  <X aria-hidden />
+                </Button>
+              </div>
               {result.failed.length > 0 ? (
-                <ul className="mt-1.5 flex max-h-40 flex-col gap-1.5 overflow-y-auto">
+                <ul className="mt-1.5 flex max-h-40 flex-col gap-1.5 overflow-y-auto pr-1">
                   {result.failed.map((f) => (
                     <li key={f.url} className="min-w-0">
                       <p className="numeric truncate text-muted-foreground select-text" title={f.url}>
@@ -195,6 +201,7 @@ function SourceRow({ source }: { source: CatalogSource }) {
           ) : (
             <>
               <Rich text={s.items} values={{ count: <span className="numeric">{formatCount(source.itemCount)}</span> }} /> ·{" "}
+              {source.hasMagnets || source.itemCount === 0 ? null : <span title={s.linksOnlyHint}>{s.linksOnly} · </span>}
               {source.lastFetchedAt === null ? s.neverRefreshed : s.refreshedAgo(formatAgo(source.lastFetchedAt))}
             </>
           )}
@@ -278,5 +285,5 @@ function RemoveSourceDialog({
 async function refreshOne(source: CatalogSource): Promise<void> {
   const report = await ipc.catalog.refresh(source.id);
   const t = getT().catalog.notices;
-  if (report.failed === 0) notify({ tone: "success", title: t.refreshed, message: t.refreshedDetail(report.updated, report.unchanged) });
+  if (report.failed === 0) notify({ tone: "success", title: t.refreshed, message: t.refreshedDetail(report.updated, report.unchanged, report.added) });
 }

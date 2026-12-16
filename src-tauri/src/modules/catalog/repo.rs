@@ -65,11 +65,13 @@ fn item_key(title: &str, upload_date: Option<&str>) -> String {
 pub struct SourceRow {
     pub id: i64,
     pub url: String,
+    pub name: String,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, name, enabled, item_count, last_error, last_fetched_at, created_at, last_error_code";
+const SOURCE_COLUMNS: &str = "id, url, name, enabled, item_count, last_error, last_fetched_at, created_at, last_error_code,
+    EXISTS (SELECT 1 FROM catalog_items i WHERE i.source_id = catalog_sources.id AND i.magnet_uri IS NOT NULL)";
 
 fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
     Ok(CatalogSource {
@@ -78,6 +80,7 @@ fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
         name: r.get(2)?,
         enabled: r.get(3)?,
         item_count: r.get(4)?,
+        has_magnets: r.get(9)?,
         last_error: r.get(5)?,
         // Unreadable JSON (never written so) falls back to the text.
         last_error_code: r.get::<_, Option<String>>(8)?.and_then(|json| serde_json::from_str(&json).ok()),
@@ -105,10 +108,12 @@ pub fn source_exists(c: &Connection, url: &str) -> AppResult<bool> {
 /// Sources to refresh: `only` (even when switched off), or every enabled one.
 pub fn source_rows(c: &Connection, only: Option<i64>) -> AppResult<Vec<SourceRow>> {
     let mut stmt = c.prepare(
-        "SELECT id, url, etag, last_modified FROM catalog_sources
+        "SELECT id, url, name, etag, last_modified FROM catalog_sources
          WHERE (?1 IS NULL AND enabled = 1) OR id = ?1 ORDER BY created_at, id",
     )?;
-    let rows = stmt.query_map([only], |r| Ok(SourceRow { id: r.get(0)?, url: r.get(1)?, etag: r.get(2)?, last_modified: r.get(3)? }))?;
+    let rows = stmt.query_map([only], |r| {
+        Ok(SourceRow { id: r.get(0)?, url: r.get(1)?, name: r.get(2)?, etag: r.get(3)?, last_modified: r.get(4)? })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -138,7 +143,7 @@ pub fn insert_source(
 
 /// Replaces a source's entries in one transaction: entries keep their id
 /// (same key), changed ones are updated, the ones gone are deleted (the
-/// search index follows through triggers). Returns how many are stored.
+/// search index follows through triggers). Returns how many are new.
 pub fn replace_items(
     c: &mut Connection,
     id: i64,
@@ -149,11 +154,12 @@ pub fn replace_items(
     now: i64,
 ) -> AppResult<u32> {
     let tx = c.transaction()?;
-    let count = store_items(&tx, id, name, items, etag, modified, now)?;
+    let added = store_items(&tx, id, name, items, etag, modified, now)?;
     tx.commit()?;
-    Ok(count)
+    Ok(added)
 }
 
+/// Returns how many entries were not there before.
 fn store_items(
     tx: &Transaction<'_>,
     id: i64,
@@ -164,6 +170,8 @@ fn store_items(
     now: i64,
 ) -> AppResult<u32> {
     tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS catalog_seen (item_key TEXT PRIMARY KEY); DELETE FROM catalog_seen;")?;
+    // A new row always gets a higher id than every row there is.
+    let last_id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM catalog_items", [], |r| r.get(0))?;
     {
         let mut upsert = tx.prepare(
             "INSERT INTO catalog_items (source_id, item_key, title, clean_title, cover_key, version_hint, file_size,
@@ -202,14 +210,17 @@ fn store_items(
     }
     tx.execute("DELETE FROM catalog_items WHERE source_id = ?1 AND item_key NOT IN (SELECT item_key FROM catalog_seen)", [id])?;
     tx.execute("DELETE FROM catalog_seen", [])?;
-    let count: u32 = tx.query_row("SELECT COUNT(*) FROM catalog_items WHERE source_id = ?1", [id], |r| r.get(0))?;
+    let (count, added): (u32, u32) =
+        tx.query_row("SELECT COUNT(*), COUNT(*) FILTER (WHERE id > ?2) FROM catalog_items WHERE source_id = ?1", [id, last_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
     tx.execute(
         "UPDATE catalog_sources SET name = ?2, item_count = ?3, etag = ?4, last_modified = ?5, last_fetched_at = ?6, last_error = NULL,
              last_error_code = NULL
          WHERE id = ?1",
         params![id, name, count, etag, modified, now],
     )?;
-    Ok(count)
+    Ok(added)
 }
 
 /// The source answered "not modified".
@@ -262,11 +273,10 @@ pub fn fts_query(text: &str) -> Option<String> {
 
 const PAGE_FROM: &str = "FROM catalog_items i JOIN catalog_sources s ON s.id = i.source_id";
 const PAGE_FILTER: &str = "WHERE s.enabled = 1
-           AND (?1 IS NULL OR i.source_id = ?1)
-           AND (?2 = 0 OR i.magnet_uri IS NOT NULL)
-           AND (?3 IS NULL OR i.id IN (SELECT rowid FROM catalog_items_fts WHERE catalog_items_fts MATCH ?3))";
+           AND (?1 IS NULL OR i.source_id IN (SELECT value FROM json_each(?1)))
+           AND (?2 IS NULL OR i.id IN (SELECT rowid FROM catalog_items_fts WHERE catalog_items_fts MATCH ?2))";
 
-/// The entries of one page: source, magnet only, FTS expression, limit, offset.
+/// The entries of one page: source ids (JSON list), FTS expression, limit, offset.
 fn page_sql(sort: CatalogSort) -> String {
     let order = match sort {
         // Unknown dates come last by themselves (SQLite sorts NULL lowest).
@@ -283,16 +293,17 @@ fn page_sql(sort: CatalogSort) -> String {
          {PAGE_FROM}
          LEFT JOIN catalog_covers cv ON cv.normalized_title = i.cover_key
          {PAGE_FILTER}
-         ORDER BY {order} LIMIT ?4 OFFSET ?5"
+         ORDER BY {order} LIMIT ?3 OFFSET ?4"
     )
 }
 
 /// One page of entries of enabled sources, with the cover each has cached.
 pub fn query(c: &Connection, q: &CatalogQuery, fts: Option<&str>, offset: u32, limit: u32, now: i64) -> AppResult<(Vec<CatalogItem>, u32)> {
+    let sources = q.source_ids.as_ref().map(serde_json::to_string).transpose().map_err(|e| AppError::InvalidInput(e.to_string()))?;
     let count = format!("SELECT COUNT(*) {PAGE_FROM} {PAGE_FILTER}");
-    let total: u32 = c.query_row(&count, params![q.source_id, q.only_magnet, fts], |r| r.get(0))?;
+    let total: u32 = c.query_row(&count, params![sources, fts], |r| r.get(0))?;
     let mut stmt = c.prepare(&page_sql(q.sort))?;
-    let rows = stmt.query_map(params![q.source_id, q.only_magnet, fts, limit, offset], |r| {
+    let rows = stmt.query_map(params![sources, fts, limit, offset], |r| {
         let links: String = r.get(10)?;
         let image: Option<String> = r.get(12)?;
         let status: Option<String> = r.get(13)?;
@@ -476,8 +487,11 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let id = with_source(c)?;
-            let magnet_only = page(c, CatalogQuery { only_magnet: true, ..Default::default() })?;
-            assert_eq!(magnet_only.1, 3, "the hoster-only entry is left out");
+            let other = insert_source(c, "https://b.test/c.json", "B", &prepare(vec![entry("Stardew Valley", "x", 1, None, false)]), None, None, 10)?;
+            let of = |ids: &[i64]| CatalogQuery { source_ids: Some(ids.to_vec()), ..Default::default() };
+            assert_eq!((page(c, of(&[other]))?.1, page(c, of(&[id, other]))?.1, page(c, of(&[]))?.1), (1, 5, 0), "several sources, or none at all");
+            assert_eq!((source(c, id)?.has_magnets, source(c, other)?.has_magnets), (true, false));
+            delete_source(c, other)?;
             let by_size = page(c, CatalogQuery { sort: CatalogSort::SizeDesc, ..Default::default() })?.0;
             assert_eq!(by_size, ["Elden Ring", "Hades II", "Hollow Knight: Silksong", "Pokémon Legends Z-A"], "unknown size last");
             let small = page(c, CatalogQuery { sort: CatalogSort::SizeAsc, ..Default::default() })?.0;
@@ -492,7 +506,7 @@ mod tests {
 
             set_enabled(c, id, false)?;
             assert_eq!(page(c, CatalogQuery::default())?.1, 0, "a switched-off source is not listed");
-            assert_eq!(page(c, CatalogQuery { source_id: Some(id + 1), ..Default::default() })?.1, 0);
+            assert_eq!(page(c, CatalogQuery { source_ids: Some(vec![id + 1]), ..Default::default() })?.1, 0);
             Ok(())
         })
     }
@@ -515,7 +529,7 @@ mod tests {
 
             let sql = format!("EXPLAIN QUERY PLAN {}", page_sql(CatalogSort::Newest));
             let mut stmt = c.prepare(&sql)?;
-            let plan = stmt.query_map(params![None::<i64>, false, None::<&str>, 24, 0], |r| r.get::<_, String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let plan = stmt.query_map(params![None::<&str>, None::<&str>, 24, 0], |r| r.get::<_, String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
             assert!(plan.iter().any(|step| step.contains("idx_catalog_items_newest")), "{plan:#?}");
             assert!(!plan.iter().any(|step| step.ends_with("TEMP B-TREE FOR ORDER BY")), "nothing is sorted from scratch: {plan:#?}");
             Ok(())
@@ -534,7 +548,7 @@ mod tests {
             next.remove(3); // Elden Ring left the catalog
             next[0].file_size_bytes = Some(6_000); // Silksong changed size
             next.push(entry("Stardew Valley v1.6.8 [GOG]", "2025-11-01", 500, Some(1), true));
-            assert_eq!(replace_items(c, id, "A2", &prepare(next), Some("e2"), None, 20)?, 4);
+            assert_eq!(replace_items(c, id, "A2", &prepare(next), Some("e2"), None, 20)?, 1, "one entry is new");
 
             let (after, total) = query(c, &CatalogQuery::default(), None, 0, 24, 0)?;
             assert_eq!(total, 4);

@@ -6,11 +6,13 @@ import {
   cardAction,
   changeFilter,
   coversToAsk,
+  cyclePick,
   DEFAULT_FILTER,
   MAX_COVER_TITLES,
   PAGE_SIZE,
   pageCount,
   pageWindow,
+  visibleSources,
   withCover,
 } from "../src/features/catalog/catalog-view.ts";
 
@@ -34,18 +36,28 @@ const item = (id, over = {}) => ({
 });
 
 test("the query carries trimmed words, the filters and a fixed page size", () => {
-  const q = buildQuery({ text: "  hollow   knight ", sourceId: 3, onlyMagnet: true, sort: "size_desc", page: 2 });
-  assert.deepEqual(q, { query: "hollow knight", sourceId: 3, onlyMagnet: true, sort: "size_desc", page: 2, limit: PAGE_SIZE });
-  assert.equal(buildQuery({ ...DEFAULT_FILTER, page: 0 }).page, 1);
-  assert.equal(buildQuery({ ...DEFAULT_FILTER, page: Number.NaN }).page, 1);
-  assert.equal(buildQuery(DEFAULT_FILTER).query, "", "blank = newest of everything");
+  const q = buildQuery({ text: "  hollow   knight ", picks: { 3: "only" }, sort: "size_desc", page: 2 }, [1, 3]);
+  assert.deepEqual(q, { query: "hollow knight", sourceIds: [3], sort: "size_desc", page: 2, limit: PAGE_SIZE });
+  assert.equal(buildQuery({ ...DEFAULT_FILTER, page: 0 }, []).page, 1);
+  assert.equal(buildQuery({ ...DEFAULT_FILTER, page: Number.NaN }, []).page, 1);
+  assert.equal(buildQuery(DEFAULT_FILTER, [1]).query, "", "blank = newest of everything");
 });
 
 test("changing a filter goes back to page 1", () => {
   const onPage4 = { ...DEFAULT_FILTER, page: 4 };
-  assert.equal(changeFilter(onPage4, { onlyMagnet: true }).page, 1);
-  assert.equal(changeFilter(onPage4, { sourceId: 2 }).sourceId, 2);
+  assert.equal(changeFilter(onPage4, { picks: { 2: "hide" } }).page, 1);
   assert.equal(changeFilter(onPage4, { text: "x" }).page, 1);
+});
+
+test('a source chip goes only → hidden → none, and "only" wins over "hide"', () => {
+  const once = cyclePick({}, 2);
+  const twice = cyclePick(once, 2);
+  assert.deepEqual([once, twice, cyclePick(twice, 2)], [{ 2: "only" }, { 2: "hide" }, {}]);
+  assert.equal(visibleSources([1, 2, 3], {}), null, "nothing is filtered");
+  assert.deepEqual(visibleSources([1, 2, 3], { 2: "hide" }), [1, 3]);
+  assert.deepEqual(visibleSources([1, 2, 3], { 1: "only", 2: "hide", 3: "only" }), [1, 3]);
+  assert.deepEqual(visibleSources([1], { 1: "hide" }), [], "everything is hidden");
+  assert.equal(visibleSources([1], { 9: "only" }), null, "a switched-off source counts for nothing");
 });
 
 test("pages and the pager window", () => {

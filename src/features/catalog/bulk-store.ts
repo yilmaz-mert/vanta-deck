@@ -10,7 +10,9 @@ interface BulkState {
   /** Which address is being added (from 1). */
   running: { index: number; total: number } | null;
   result: BulkResult | null;
+  /** Typing starts something new: the last run's summary goes. */
   setText: (text: string) => void;
+  dismiss: () => void;
   start: () => Promise<void>;
 }
 
@@ -18,7 +20,8 @@ export const useBulkAdd = create<BulkState>()((set, get) => ({
   text: "",
   running: null,
   result: null,
-  setText: (text) => set({ text }),
+  setText: (text) => set({ text, result: null }),
+  dismiss: () => set({ result: null }),
   start: async () => {
     const urls = parseAddresses(get().text);
     if (get().running || urls.length === 0) return;

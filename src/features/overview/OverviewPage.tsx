@@ -1,5 +1,5 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, PackageOpen, Play, Activity } from "lucide-react";
+import { ArrowRight, Boxes, CloudUpload, Download, Gamepad2, PackageOpen, Play, Activity } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
 import { useCatalog } from "@/app/catalog";
@@ -440,7 +440,7 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
   );
 }
 
-// ── Latest repacks ────────────────────────────────────────────────────────
+// ── Latest in the catalog ────────────────────────────────────────────────────────
 
 const REPACKS_SHOWN = 4;
 
@@ -459,7 +459,7 @@ function RepackLatestCard() {
   useEffect(() => {
     let cancelled = false;
     ipc.catalog
-      .query({ query: "", sourceId: null, onlyMagnet: false, sort: "newest", page: 1, limit: REPACKS_SHOWN })
+      .query({ query: "", sourceIds: null, sort: "newest", page: 1, limit: REPACKS_SHOWN })
       .then((page) => {
         if (cancelled) return;
         setItems(page.items);
@@ -488,7 +488,7 @@ function RepackLatestCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={Newspaper}
+        icon={Boxes}
         title={p.title}
         aside={
           <Button variant="ghost" size="sm" onClick={() => navigate("catalog")}>
@@ -541,7 +541,7 @@ function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) 
           {src ? (
             <img src={src} alt="" width={80} height={120} loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
           ) : (
-            <Newspaper className="absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 text-faint" strokeWidth={1.5} aria-hidden />
+            <Gamepad2 className="absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 text-faint" strokeWidth={1.5} aria-hidden />
           )}
         </span>
         <span className="min-w-0">

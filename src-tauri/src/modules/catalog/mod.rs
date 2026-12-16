@@ -5,7 +5,8 @@
 //! # Interface
 //! - [`init`] manages the [`Catalog`] state the `commands` use.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`; `main` only).
-//! - Pushes `vanta://catalog-changed` and `vanta://catalog-covers-updated`.
+//! - Pushes `vanta://catalog-changed`, `vanta://catalog-refresh-progress`
+//!   and `vanta://catalog-covers-updated`.
 //! - Publishes `DomainEvent::DownloadRequested` when the user sends an
 //!   entry's magnet to the torrent client (`catalog_download_item`).
 //!

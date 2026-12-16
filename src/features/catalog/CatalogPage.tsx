@@ -2,7 +2,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useT } from "@/i18n";
 import { CatalogView } from "./CatalogView";
 
-/** Repack Oyunlar: the user's JSON catalogs. */
+/** Oyun Kataloğu: the user's JSON catalogs. */
 export function CatalogPage() {
   const t = useT();
   return (

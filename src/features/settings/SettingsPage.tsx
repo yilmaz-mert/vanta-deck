@@ -1,4 +1,4 @@
-import { AppWindow, CloudUpload, Download, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Newspaper, Palette, PanelLeft, ServerCog } from "lucide-react";
+import { AppWindow, Boxes, CloudUpload, Download, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Palette, PanelLeft, ServerCog } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
@@ -25,7 +25,7 @@ const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
   { id: "appearance", icon: Palette },
   { id: "library", icon: Gamepad2 },
   { id: "cloud", icon: CloudUpload },
-  { id: "catalog", icon: Newspaper },
+  { id: "catalog", icon: Boxes },
   { id: "downloads", icon: Download },
   { id: "services", icon: ServerCog },
   { id: "system", icon: Keyboard },

@@ -50,14 +50,14 @@ export const overview: Messages["overview"] = {
     totalPrefix: ", total ",
   },
   repacks: {
-    title: "Latest from Repack Games",
+    title: "Latest in the catalog",
     seeAll: "See all",
     noSources: "No catalog sources yet. Add a JSON catalog address and the newest games show up here.",
     addSource: "Add source",
     reading: "Reading…",
     empty: "The catalogs have no games to show.",
     total: (count: string) => `${count} games in the catalog`,
-    openIn: (title: string) => `Open ${title} in Repack Games`,
+    openIn: (title: string) => `Open ${title} in the Game Catalog`,
     open: "Open",
   },
   cloudCard: {

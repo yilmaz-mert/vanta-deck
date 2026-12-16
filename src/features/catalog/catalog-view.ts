@@ -1,6 +1,7 @@
 /**
  * Pure rules of the catalog view (no Tauri/React import, so `pnpm test`
  * runs them under Node).
+ * - `cyclePick` / `visibleSources`: the three-state source filter.
  * - `buildQuery`: what the page asks Rust for (trimmed words, a 1-based page, fixed size).
  * - `pageCount` / `pageWindow`: the pager.
  * - `cardAction`: a magnet goes to the torrent dialog; without one, the card offers its links.
@@ -16,21 +17,42 @@ export const MAX_COVER_TITLES = 24;
 export const SEARCH_DELAY_MS = 150;
 export const SORTS: readonly CatalogSort[] = ["newest", "title", "size_desc", "size_asc"];
 
+/** What the user asked of a source: show only it, or hide it. Untouched sources have none. */
+export type SourcePick = "only" | "hide";
+export type SourcePicks = Readonly<Record<number, SourcePick>>;
+
 export interface CatalogFilter {
   text: string;
-  sourceId: number | null;
-  onlyMagnet: boolean;
+  picks: SourcePicks;
   sort: CatalogSort;
   page: number;
 }
 
-export const DEFAULT_FILTER: CatalogFilter = { text: "", sourceId: null, onlyMagnet: false, sort: "newest", page: 1 };
+export const DEFAULT_FILTER: CatalogFilter = { text: "", picks: {}, sort: "newest", page: 1 };
 
-export function buildQuery(filter: CatalogFilter): CatalogQuery {
+/** One click further: none → only this → hidden → none. */
+export function cyclePick(picks: SourcePicks, id: number): SourcePicks {
+  const { [id]: current, ...rest } = picks;
+  if (current === "hide") return rest;
+  return { ...rest, [id]: current === "only" ? "hide" : "only" };
+}
+
+/**
+ * The sources a filter leaves: the "only" ones when there are any, otherwise
+ * everything but the hidden ones. `null` = nothing is filtered. A pick on a
+ * source that is switched off (not in `enabled`) counts for nothing.
+ */
+export function visibleSources(enabled: readonly number[], picks: SourcePicks): number[] | null {
+  const only = enabled.filter((id) => picks[id] === "only");
+  if (only.length > 0) return only;
+  const shown = enabled.filter((id) => picks[id] !== "hide");
+  return shown.length === enabled.length ? null : shown;
+}
+
+export function buildQuery(filter: CatalogFilter, enabled: readonly number[]): CatalogQuery {
   return {
     query: filter.text.trim().replace(/\s+/g, " "),
-    sourceId: filter.sourceId,
-    onlyMagnet: filter.onlyMagnet,
+    sourceIds: visibleSources(enabled, filter.picks),
     sort: filter.sort,
     page: Number.isFinite(filter.page) && filter.page >= 1 ? Math.floor(filter.page) : 1,
     limit: PAGE_SIZE,

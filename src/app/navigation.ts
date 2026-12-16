@@ -5,13 +5,13 @@
  * dictionary (`shell.pages`, `shell.groups`, `shell.keywords`).
  */
 import {
+  Boxes,
   CloudUpload,
   Cpu,
   Gamepad2,
   Download,
   LayoutGrid,
   type LucideIcon,
-  Newspaper,
   Radar,
   Settings,
   Wrench,
@@ -46,7 +46,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { id: "library", icon: Gamepad2 },
       { id: "cloud-save", icon: CloudUpload },
-      { id: "catalog", icon: Newspaper },
+      { id: "catalog", icon: Boxes },
       { id: "downloads", icon: Download },
     ],
   },

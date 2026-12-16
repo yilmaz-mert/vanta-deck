@@ -1,34 +1,39 @@
-import { Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, Gamepad2, RefreshCw, RotateCcw, Search, Settings2, Sparkles } from "lucide-react";
+import { Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, Gamepad2, RefreshCw, RotateCcw, Search, Settings2, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { dateFormat, formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { formatBytes } from "@/lib/format";
-import { assetUrl, type CatalogItem, type CatalogSort, errorMessage, ipc, type LibraryMatch } from "@/lib/tauri";
+import { assetUrl, type CatalogItem, type CatalogSort, type CatalogSource, errorMessage, ipc, type LibraryMatch } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import {
   buildQuery,
   cardAction,
   changeFilter,
+  cyclePick,
   DEFAULT_FILTER,
   pageCount,
   pageWindow,
   SEARCH_DELAY_MS,
   SORTS,
+  type SourcePick,
+  type SourcePicks,
+  visibleSources,
 } from "./catalog-view";
+import { RefreshPill } from "./RefreshPill";
 import { useCatalogCovers } from "./useCatalogCovers";
 
 /** At most this many hoster links on a card without a magnet. */
 const MAX_LINKS_SHOWN = 3;
 
-/** The Repack Oyunlar list: instant local search over the user's JSON catalogs. */
+/** The Oyun Kataloğu list: instant local search over the user's JSON catalogs. */
 export function CatalogView() {
   const t = useT();
   const p = t.catalog.page;
@@ -49,6 +54,8 @@ export function CatalogView() {
   const listTop = useRef<HTMLDivElement>(null);
 
   const enabled = (sources ?? []).filter((s) => s.enabled);
+  /** What the query depends on of the sources: which are on. */
+  const enabledIds = enabled.map((s) => s.id).join(",");
 
   // Typing pauses briefly, then the local search runs (no Enter needed).
   useEffect(() => {
@@ -58,17 +65,10 @@ export function CatalogView() {
     return () => window.clearTimeout(timer);
   }, [text]);
 
-  // A chosen source may have been switched off or removed in Settings meanwhile.
-  useEffect(() => {
-    if (sources && filter.sourceId !== null && !sources.some((s) => s.id === filter.sourceId && s.enabled)) {
-      setFilter((f) => changeFilter(f, { sourceId: null }));
-    }
-  }, [sources, filter.sourceId]);
-
   useEffect(() => {
     let cancelled = false;
     ipc.catalog
-      .query(buildQuery(filter))
+      .query(buildQuery(filter, enabledIds === "" ? [] : enabledIds.split(",").map(Number)))
       .then((page) => {
         if (cancelled) return;
         setItems(page.items);
@@ -82,7 +82,7 @@ export function CatalogView() {
     return () => {
       cancelled = true;
     };
-  }, [filter, revision, attempt]);
+  }, [filter, enabledIds, revision, attempt]);
 
   useCatalogCovers(items, setItems, revision);
 
@@ -133,11 +133,14 @@ export function CatalogView() {
   }
 
   const pages = pageCount(total);
+  const setPicks = (picks: SourcePicks) => setFilter((f) => changeFilter(f, { picks }));
+  const allHidden = visibleSources(enabled.map((s) => s.id), filter.picks)?.length === 0;
 
   return (
     <>
-      <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-3">
-        <div className="relative w-full max-w-[420px]">
+      {/* One row at every width: the search gives way, then the refresh button's word. */}
+      <div className="mt-6 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
           <Input
             type="search"
@@ -145,42 +148,31 @@ export function CatalogView() {
             placeholder={p.searchPlaceholder}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            className="pl-9"
+            className="pl-9 @2xl:pr-32"
           />
+          <span
+            aria-live="polite"
+            className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12.5px] text-faint @2xl:block"
+          >
+            <Rich text={p.total} values={{ count: <span className="numeric text-muted-foreground">{formatCount(total)}</span> }} />
+          </span>
         </div>
         <Select
           aria-label={p.sort}
-          className="w-auto min-w-[150px]"
+          className="w-auto min-w-[128px] shrink-0"
           value={filter.sort}
           onValueChange={(v) => setFilter((f) => changeFilter(f, { sort: v as CatalogSort }))}
           options={SORTS.map((s) => ({ value: s, label: p.sorts[s] }))}
         />
-        <label className="flex cursor-pointer items-center gap-2 text-[13px] text-muted-foreground select-none">
-          <Switch checked={filter.onlyMagnet} onCheckedChange={(onlyMagnet) => setFilter((f) => changeFilter(f, { onlyMagnet }))} />
-          {p.onlyMagnet}
-        </label>
-        <div className="ml-auto flex items-center gap-3">
-          <span aria-live="polite" className="text-[13px] text-muted-foreground">
-            <Rich text={p.total} values={{ count: <span className="numeric text-foreground">{formatCount(total)}</span> }} />
-          </span>
-          <Button size="sm" disabled={refreshing} onClick={() => void refreshCatalog()}>
-            <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />
-            {p.refresh}
-          </Button>
-        </div>
+        {/* The loader takes the arrow's place in the same 16 px; nothing moves. */}
+        <Button disabled={refreshing} aria-label={p.refresh} title={p.refresh} onClick={() => void refreshCatalog()} className="disabled:opacity-100">
+          {refreshing ? <VantaLoader size={16} /> : <RefreshCw aria-hidden />}
+          <span className="hidden @2xl:inline">{p.refresh}</span>
+        </Button>
       </div>
 
       {enabled.length > 1 ? (
-        <div role="group" aria-label={p.sources} className="mt-3 flex flex-wrap gap-1.5">
-          {[{ id: null, name: p.all }, ...enabled.map((s) => ({ id: s.id, name: s.name }))].map((s) => (
-            <SourceChip
-              key={s.id ?? "all"}
-              label={s.name}
-              active={filter.sourceId === s.id}
-              onClick={() => setFilter((f) => changeFilter(f, { sourceId: s.id }))}
-            />
-          ))}
-        </div>
+        <SourceFilter sources={enabled} picks={filter.picks} onChange={setPicks} />
       ) : null}
 
       <div ref={listTop} className="scroll-mt-4" />
@@ -196,10 +188,21 @@ export function CatalogView() {
             </li>
           ))}
         </ul>
+      ) : allHidden ? (
+        <EmptyState className="mt-6" icon={EyeOff} title={p.allHidden} description={p.allHiddenBody}>
+          <Button className="mt-5" onClick={() => setPicks({})}>
+            {p.clearPicks}
+          </Button>
+        </EmptyState>
       ) : items.length === 0 ? (
         <EmptyState className="mt-6" icon={Search} title={p.nothing} description={p.nothingBody} />
       ) : (
-        <ul className="mt-5 grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
+        <ul
+          className={cn(
+            "mt-5 grid grid-cols-2 gap-3 transition-opacity duration-300 ease-out @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6",
+            refreshing && "opacity-70",
+          )}
+        >
           {items.map((item) => (
             <CatalogCard key={item.id} item={item} />
           ))}
@@ -207,6 +210,7 @@ export function CatalogView() {
       )}
 
       {loaded && readError === null && pages > 1 ? <Pager page={filter.page} pages={pages} onGo={goToPage} /> : null}
+      <RefreshPill />
     </>
   );
 }
@@ -224,18 +228,75 @@ function ReadFailed({ message, onRetry }: { message: string; onRetry: () => void
   );
 }
 
-function SourceChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+/** The three-state source chips, and in words what they leave on screen. */
+function SourceFilter({ sources, picks, onChange }: { sources: CatalogSource[]; picks: SourcePicks; onChange: (picks: SourcePicks) => void }) {
+  const p = useT().catalog.page;
+  const named = (pick: SourcePick) => sources.filter((s) => picks[s.id] === pick).map((s) => s.name);
+  const only = named("only");
+  const hidden = named("hide");
+  const list = (names: string[]) => (names.length > 2 ? p.sourcesOf(names.length) : names.join(", "));
+  const summary = only.length > 0 ? p.showingOnly(list(only)) : hidden.length > 0 ? p.hiding(list(hidden)) : null;
+  return (
+    <div className="mt-2.5 flex items-center gap-3">
+      <div role="group" aria-label={p.sources} className="-m-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-1">
+        {sources.map((s) => (
+          <SourceChip
+            key={s.id}
+            name={s.name}
+            pick={picks[s.id] ?? null}
+            left={only.length > 0 && picks[s.id] !== "only"}
+            onClick={() => onChange(cyclePick(picks, s.id))}
+          />
+        ))}
+      </div>
+      {summary === null ? (
+        <span className="hidden shrink-0 text-[12px] text-faint @4xl:block">{p.pickHint}</span>
+      ) : (
+        <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted-foreground">
+          <span role="status" className="hidden max-w-[260px] truncate @2xl:block">
+            {summary}
+          </span>
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onChange({})}>
+            {p.clearPicks}
+          </Button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Nothing → only this (✓) → hidden (eye off, struck through) → nothing. The
+ * mark keeps its own slot and the weight never changes, so no chip moves.
+ * `left`: another source is shown alone, this one is not on screen.
+ */
+function SourceChip({ name, pick, left, onClick }: { name: string; pick: SourcePick | null; left: boolean; onClick: () => void }) {
+  const p = useT().catalog.page;
   return (
     <button
       type="button"
-      aria-pressed={active}
+      aria-label={`${name}: ${p.pickState[pick ?? "none"]}`}
+      title={`${name}\n${p.pickHint}`}
       onClick={onClick}
       className={cn(
-        "h-7 max-w-[220px] truncate rounded-md border px-2.5 text-[12.5px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        active ? "border-brand/40 bg-brand/10 font-medium text-foreground" : "border-hairline text-muted-foreground hover:text-foreground",
+        "flex h-7 max-w-[220px] min-w-[64px] items-center gap-1.5 rounded-md border px-2 text-[12.5px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        pick === "only"
+          ? "border-brand/55 bg-brand/12 text-foreground"
+          : pick === "hide"
+            ? "border-dashed border-hairline-strong text-faint hover:text-muted-foreground"
+            : cn("border-hairline text-muted-foreground hover:border-hairline-strong hover:text-foreground", left && "text-faint"),
       )}
     >
-      {label}
+      <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
+        {pick === "only" ? (
+          <Check className="size-3.5 text-brand" strokeWidth={2.5} />
+        ) : pick === "hide" ? (
+          <EyeOff className="size-3.5" />
+        ) : (
+          <span className="size-1 rounded-full bg-current opacity-60" />
+        )}
+      </span>
+      <span className={cn("min-w-0 truncate", pick === "hide" && "line-through")}>{name}</span>
     </button>
   );
 }

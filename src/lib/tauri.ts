@@ -492,6 +492,8 @@ export interface CatalogSource {
   name: string;
   enabled: boolean;
   itemCount: number;
+  /** Some entry has a magnet; `false` = every entry only opens a web page. */
+  hasMagnets: boolean;
   /** The last refresh's failure (Rust's Turkish text)… */
   lastError: string | null;
   /** …and its code when it has one: show `describeError(lastError, lastErrorCode, t)`. */
@@ -531,8 +533,8 @@ export type CatalogSort = "newest" | "title" | "size_desc" | "size_asc";
 export interface CatalogQuery {
   /** Words every title must contain (prefix match); blank = everything, newest first. */
   query: string;
-  sourceId: number | null;
-  onlyMagnet: boolean;
+  /** Only entries of these sources; `null` = every enabled one, empty = none. */
+  sourceIds: number[] | null;
   sort: CatalogSort;
   /** 1-based. */
   page: number;
@@ -552,6 +554,15 @@ export interface CatalogRefreshReport {
   updated: number;
   unchanged: number;
   failed: number;
+  /** Entries that were not listed before. */
+  added: number;
+}
+
+/** Which source a refresh is at (`index` from 1). */
+export interface CatalogRefreshProgress {
+  index: number;
+  total: number;
+  name: string;
 }
 
 /** A cover lookup finished: the local file, or `null` for none. */
@@ -2078,6 +2089,13 @@ const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
 /** Mirrors `catalog::service::CATALOG_CHANGED_EVENT`; broadcast to every window. */
 const CATALOG_CHANGED_EVENT = "vanta://catalog-changed";
 
+/** Mirrors `catalog::service::CATALOG_REFRESH_EVENT`. */
+const CATALOG_REFRESH_EVENT = "vanta://catalog-refresh-progress";
+
+function isCatalogRefreshProgress(p: unknown): p is CatalogRefreshProgress {
+  return isRecord(p) && typeof p.index === "number" && typeof p.total === "number" && typeof p.name === "string";
+}
+
 /** Mirrors `catalog::covers::COVERS_UPDATED_EVENT`. */
 const CATALOG_COVERS_UPDATED_EVENT = "vanta://catalog-covers-updated";
 
@@ -2362,6 +2380,12 @@ export const events = {
     isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onCatalogChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(CATALOG_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onCatalogRefresh: (handler: (progress: CatalogRefreshProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(CATALOG_REFRESH_EVENT, (e) => {
+          if (isCatalogRefreshProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
   onCatalogCoversUpdated: (handler: (cover: CatalogCover) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(CATALOG_COVERS_UPDATED_EVENT, (e) => {

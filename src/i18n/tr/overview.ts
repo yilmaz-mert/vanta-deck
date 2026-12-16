@@ -50,14 +50,14 @@ export const overview = {
     totalPrefix: ", toplam ",
   },
   repacks: {
-    title: "Repack Oyunlar'dan son düşenler",
+    title: "Katalogdan son düşenler",
     seeAll: "Tümünü gör",
     noSources: "Henüz katalog kaynağı yok. Bir JSON katalog adresi eklediğinde en yeni oyunlar burada görünür.",
     addSource: "Kaynak ekle",
     reading: "Okunuyor…",
     empty: "Kataloglarda gösterilecek oyun yok.",
     total: (count: string) => `Katalogda ${count} oyun`,
-    openIn: (title: string) => `${title}, Repack Oyunlar'da aç`,
+    openIn: (title: string) => `${title}, Oyun Kataloğu'nda aç`,
     open: "Aç",
   },
   cloudCard: {

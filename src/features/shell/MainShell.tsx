@@ -40,7 +40,7 @@ const NetworkPage = lazy(() => import("@/features/network/NetworkPage").then((m)
 const HardwarePage = lazy(() => import("@/features/hardware/HardwarePage").then((m) => ({ default: m.HardwarePage })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
-/** Pages that fill a wide screen like Repack Oyunlar does; the rest keep the reading width. */
+/** Pages that fill a wide screen like the Game Catalog does; the rest keep the reading width. */
 const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance", "network", "hardware"]);
 
 /** Consistent max-width standard across pages; only the cover grid widens further. */

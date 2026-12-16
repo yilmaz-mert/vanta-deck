@@ -13,6 +13,8 @@ pub struct CatalogSource {
     pub name: String,
     pub enabled: bool,
     pub item_count: u32,
+    /// Some entry has a magnet; `false` = every entry only opens a web page.
+    pub has_magnets: bool,
     /// The last refresh's failure (Turkish fallback text)…
     pub last_error: Option<String>,
     /// …and its code, when it has one: the frontend words that instead.
@@ -73,8 +75,8 @@ pub enum CatalogSort {
 pub struct CatalogQuery {
     /// Words every result's title must contain (prefix match); blank = all.
     pub query: String,
-    pub source_id: Option<i64>,
-    pub only_magnet: bool,
+    /// Only entries of these sources; `None` = every enabled one, empty = none.
+    pub source_ids: Option<Vec<i64>>,
     pub sort: CatalogSort,
     /// 1-based.
     pub page: u32,
@@ -101,6 +103,17 @@ pub struct CatalogRefreshReport {
     /// Sources that answered "not modified".
     pub unchanged: u32,
     pub failed: u32,
+    /// Entries that were not listed before.
+    pub added: u32,
+}
+
+/// Which source a refresh is at (`index` from 1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogRefreshProgress {
+    pub index: u32,
+    pub total: u32,
+    pub name: String,
 }
 
 /// A cover lookup finished: `image_path` is the local file, `None` = no cover.

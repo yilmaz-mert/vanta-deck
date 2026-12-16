@@ -14,7 +14,8 @@ use tokio::sync::Mutex;
 use super::browser_fetch::{self, BrowserFetcher};
 use super::covers::Covers;
 use super::model::{
-    CatalogPage, CatalogQuery, CatalogRefreshReport, CatalogSource, CoverResolved, DEFAULT_PAGE_SIZE, MAX_COVER_TITLES, MAX_PAGE_SIZE,
+    CatalogPage, CatalogQuery, CatalogRefreshProgress, CatalogRefreshReport, CatalogSource, CoverResolved, DEFAULT_PAGE_SIZE,
+    MAX_COVER_TITLES, MAX_PAGE_SIZE,
 };
 use super::parse::{self, ParsedCatalog};
 use super::repo::{self, Prepared, SourceRow};
@@ -28,6 +29,8 @@ use crate::core::title::normalize_title;
 
 /// Pushed to every window when sources or entries change.
 pub const CATALOG_CHANGED_EVENT: &str = "vanta://catalog-changed";
+/// Pushed as a refresh moves from one source to the next.
+pub const CATALOG_REFRESH_EVENT: &str = "vanta://catalog-refresh-progress";
 
 /// Catalogs can be large: up to this much JSON per source (either path).
 const MAX_CATALOG_BYTES: usize = browser_fetch::MAX_CATALOG_BYTES as usize;
@@ -128,11 +131,19 @@ impl Catalog {
             return Err(AppError::NotFound("Katalog kaynağı".into()));
         }
         let mut report = CatalogRefreshReport::default();
+        let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
         for row in rows {
             report.sources += 1;
+            let progress = CatalogRefreshProgress { index: report.sources, total, name: row.name.clone() };
+            if let Err(err) = self.inner.app.emit(CATALOG_REFRESH_EVENT, progress) {
+                tracing::warn!(error = %err, "could not emit catalog-refresh-progress");
+            }
             match self.refresh_one(&row).await {
-                Ok(true) => report.updated += 1,
-                Ok(false) => report.unchanged += 1,
+                Ok(Some(added)) => {
+                    report.updated += 1;
+                    report.added += added;
+                }
+                Ok(None) => report.unchanged += 1,
                 Err(err) => {
                     report.failed += 1;
                     tracing::info!(source_id = row.id, error = %err, "catalog refresh failed");
@@ -149,8 +160,9 @@ impl Catalog {
         Ok(report)
     }
 
-    /// `true` when the catalog changed and was stored again.
-    async fn refresh_one(&self, row: &SourceRow) -> AppResult<bool> {
+    /// How many entries are new when the catalog changed and was stored
+    /// again; `None` = not modified.
+    async fn refresh_one(&self, row: &SourceRow) -> AppResult<Option<u32>> {
         let validators = Validators { etag: row.etag.clone(), last_modified: row.last_modified.clone() };
         let fetched = self.fetch_catalog(&row.url, &validators).await?;
         let id = row.id;
@@ -158,14 +170,15 @@ impl Catalog {
             let etag = fetched.etag.or_else(|| row.etag.clone());
             let modified = fetched.last_modified.or_else(|| row.last_modified.clone());
             self.db().run(move |c| repo::set_not_modified(c, id, etag.as_deref(), modified.as_deref(), unix_now())).await?;
-            return Ok(false);
+            return Ok(None);
         };
         let (parsed, items) = read(body).await?;
         let name = name_of(&parsed, &row.url);
-        self.db()
+        let added = self
+            .db()
             .run(move |c| repo::replace_items(c, id, &name, &items, fetched.etag.as_deref(), fetched.last_modified.as_deref(), unix_now()))
             .await?;
-        Ok(true)
+        Ok(Some(added))
     }
 
     /// The catalog at `url`: directly, or — when Cloudflare answers with its
