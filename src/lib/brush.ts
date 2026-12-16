@@ -6,6 +6,11 @@
  * ink dot sits in the gap it leaves, near 1:30. Below 36 px the stroke and the
  * dot grow a little bolder, so the mark still reads at 12 px. Angles are
  * degrees counter-clockwise from 12 o'clock.
+ *
+ * The outline is a few long cubic Béziers with exact tangents, not a chain of
+ * sampled points: the width follows one smooth function (no floor it runs
+ * into), and the round ends leave the edges in their own direction, so there
+ * is no corner anywhere.
  * No runtime imports: also run by Node (`pnpm test`, `scripts/make-icon.mjs`).
  */
 
@@ -37,35 +42,57 @@ export const GUIDE_HIDDEN = 1.02;
 
 /** The stroke starts a little past 12, so its round head is what stands at the top. */
 const START = 3;
-const SAMPLES = 60;
+/** Where the Béziers of an edge meet (0 = touchdown, 1 = tip): closer together where the head swells into the stroke. */
+const KNOTS = [0, 0.05, 0.12, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9, 1] as const;
+/** The head keeps its full width this far before the stroke starts to thin. */
+const HEAD_HOLD = 0.05;
+/** A quarter circle as one cubic. */
+const QUARTER = 0.5523;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-const smoothstep = (from: number, to: number, x: number) => {
-  const t = clamp01((x - from) / (to - from));
-  return t * t * (3 - 2 * t);
-};
 const deg = (rad: number) => (rad * 180) / Math.PI;
-const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
+const f = (n: number) => (Math.round(n * 1e4) / 1e4).toString();
 
 type Point = readonly [number, number];
 
-/** `list[i]` for indices the loops keep in range (no `!` in this codebase). */
-function ix<T>(list: ReadonlyArray<T>, i: number): T {
-  return list[i] as T;
+const add = (p: Point, v: Point, by: number): Point => [p[0] + v[0] * by, p[1] + v[1] * by];
+const unit = (v: Point): Point => {
+  const length = Math.hypot(v[0], v[1]);
+  return [v[0] / length, v[1] / length];
+};
+const cubic = (a: Point, b: Point, to: Point) => `C${f(a[0])} ${f(a[1])} ${f(b[0])} ${f(b[1])} ${f(to[0])} ${f(to[1])}`;
+
+type Curve = (u: number) => Point;
+
+/** The direction and speed of a curve at `u` (also a hair beyond its ends). */
+function velocity(curve: Curve, u: number): Point {
+  const h = 1e-4;
+  const [a, b] = [curve(u - h), curve(u + h)];
+  return [(b[0] - a[0]) / (2 * h), (b[1] - a[1]) / (2 * h)];
 }
 
-/** Catmull-Rom through `points` as cubic Béziers (the first point is assumed current). */
-function smooth(points: ReadonlyArray<Point>): string {
+/** A curve through `knots` as cubic Béziers with its own tangents there (the first point is assumed current). */
+function trace(curve: Curve, knots: ReadonlyArray<number>): string {
   let d = "";
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = ix(points, Math.max(0, i - 1));
-    const p1 = ix(points, i);
-    const p2 = ix(points, i + 1);
-    const p3 = ix(points, Math.min(points.length - 1, i + 2));
-    d += `C${f(p1[0] + (p2[0] - p0[0]) / 6)} ${f(p1[1] + (p2[1] - p0[1]) / 6)} ${f(p2[0] - (p3[0] - p1[0]) / 6)} ${f(p2[1] - (p3[1] - p1[1]) / 6)} ${f(p2[0])} ${f(p2[1])}`;
+  let from: number | undefined;
+  for (const to of knots) {
+    if (from !== undefined) {
+      const third = (to - from) / 3;
+      d += cubic(add(curve(from), velocity(curve, from), third), add(curve(to), velocity(curve, to), -third), curve(to));
+    }
+    from = to;
   }
   return d;
+}
+
+/** A round end from `a` over `apex` to `b`: it leaves `a` along `out` and arrives at `b` along `into`, so both joints are seamless. */
+function cap(a: Point, out: Point, apex: Point, b: Point, into: Point): string {
+  const across: Point = [b[0] - a[0], b[1] - a[1]];
+  const r = Math.hypot(across[0], across[1]) / 2;
+  const side = unit(across);
+  const k = r * QUARTER;
+  return cubic(add(a, unit(out), k), add(apex, side, -k), apex) + cubic(add(apex, side, k), add(b, unit(into), -k), b);
 }
 
 const cache = new Map<number, BrushGeometry>();
@@ -82,13 +109,14 @@ export function brushGeometry(requested: number): BrushGeometry {
   const radius = size * lerp(0.354, 0.364, bold);
   const sweep = lerp(281, 274, bold);
   const thinnest = size <= 24 ? 1.5 : 1.15;
-  /** Stroke width at `u` (0 = touchdown, 1 = tip). */
+  const full = headWidth * 0.95;
+  /** The tip's width as a share of the head's. */
+  const end = Math.max(thinnest / full, lerp(0.1, 0.215, bold));
+  const ramp = (u: number) => Math.hypot(u, HEAD_HOLD) - HEAD_HOLD;
+  /** Stroke width at `u` (0 = touchdown, 1 = tip): full over the head, then an even, slightly full-bodied taper. */
   const width = (u: number) => {
-    const floor = lerp(0.14, 0.28, bold);
-    const press = 0.88 + 0.15 * Math.sin(Math.PI * 0.5 * smoothstep(0, 0.1, u));
-    const lift = smoothstep(0.72, 1, u);
-    const share = (floor + (1 - floor) * (1 - u) ** 1.04) * press * lerp(1, lerp(0.56, 0.72, bold), lift * lift);
-    return Math.max(thinnest, headWidth * share);
+    const t = ramp(u) / ramp(1);
+    return full * (end + (1 - end) * (1 - t) * (1 + 0.16 * t));
   };
   const at = (a: number, r: number): Point => {
     const t = (a * Math.PI) / 180;
@@ -103,22 +131,15 @@ export function brushGeometry(requested: number): BrushGeometry {
   const post = deg(tip / 2 / radius) + 1;
   const total = pre + sweep + post;
 
-  const outer: Point[] = [];
-  const inner: Point[] = [];
-  for (let i = 0; i <= SAMPLES; i++) {
-    const u = i / SAMPLES;
-    const half = width(u) / 2;
-    outer.push(at(START + sweep * u, radius + half));
-    inner.push(at(START + sweep * u, radius - half));
-  }
-  const first = ix(outer, 0);
-  const last = ix(inner, SAMPLES);
-  // Counter-clockwise on screen: both round caps use sweep-flag 0.
+  const outer: Curve = (u) => at(START + sweep * u, radius + width(u) / 2);
+  const inner: Curve = (u) => at(START + sweep * u, radius - width(u) / 2);
+  const backwards: Curve = (u) => inner(1 - u);
+  const beyond = (u: number, by: number) => add(at(START + sweep * u, radius), unit(velocity((v) => at(START + sweep * v, radius), u)), by);
   const body =
-    `M${f(first[0])} ${f(first[1])}${smooth(outer)}` +
-    `A${f(tip / 2)} ${f(tip / 2)} 0 0 0 ${f(last[0])} ${f(last[1])}` +
-    `${smooth([...inner].reverse())}` +
-    `A${f(head / 2)} ${f(head / 2)} 0 0 0 ${f(first[0])} ${f(first[1])}Z`;
+    `M${f(outer(0)[0])} ${f(outer(0)[1])}${trace(outer, KNOTS)}` +
+    cap(outer(1), velocity(outer, 1), beyond(1, tip / 2), inner(1), velocity(backwards, 0)) +
+    trace(backwards, KNOTS.map((u) => 1 - u).toReversed()) +
+    `${cap(inner(0), velocity(backwards, 1), beyond(0, -head / 2), outer(0), velocity(outer, 0))}Z`;
 
   const g0 = at(START - pre, radius);
   const g1 = at(START + sweep + post, radius);

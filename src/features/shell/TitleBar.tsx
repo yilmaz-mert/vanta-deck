@@ -23,7 +23,7 @@ export function TitleBar() {
     <header
       data-tauri-drag-region
       data-beside-dialog
-      className="pointer-events-auto relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline bg-canvas"
+      className="pointer-events-auto relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline"
     >
       <div data-tauri-drag-region className="flex h-full items-center gap-2.5 pl-4">
         <LiveLogo />
@@ -86,12 +86,12 @@ function WindowButton({ label, onClick, children }: { label: string; onClick: ()
   );
 }
 
-/** Tracks maximize state; resize events are coalesced to one IPC call per frame. */
 /** Its dot breathes while a game, a download, an install or a backup runs. */
 function LiveLogo() {
   return <LogoMark live={useAtWork()} className="pointer-events-none" />;
 }
 
+/** Tracks maximize state; resize events are coalesced to one IPC call per frame. */
 function useIsMaximized(): boolean {
   const [isMaximized, setIsMaximized] = useState(false);
   const frame = useRef(0);

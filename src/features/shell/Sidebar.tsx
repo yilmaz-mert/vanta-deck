@@ -43,7 +43,7 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "relative z-10 flex shrink-0 flex-col border-r border-hairline bg-canvas",
+        "relative z-10 flex shrink-0 flex-col border-r border-hairline",
         "transition-[width] duration-200 ease-out motion-reduce:transition-none",
         collapsed ? "w-[60px]" : "w-[240px]",
       )}

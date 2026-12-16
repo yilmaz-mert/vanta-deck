@@ -1,0 +1,13 @@
+/*
+ * The page of the `splash` window: transparent, the card in the middle. The
+ * window is shown once the card is painted, so there is nothing to flash.
+ */
+html,
+body {
+  background: transparent;
+}
+body {
+  display: grid;
+  place-items: center;
+  cursor: default;
+}

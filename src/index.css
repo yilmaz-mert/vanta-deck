@@ -568,6 +568,19 @@
   transition: opacity 220ms ease-out;
 }
 
+/*
+ * The app's ground (`MainShell`): the canvas, and on the light theme with
+ * "paper texture" (`data-paper`) a still picture of cold-press paper on it
+ * (`pnpm paper`). Only here: cards, fields and dialogs stay smooth.
+ */
+@utility paper-ground {
+  background-color: var(--canvas);
+  [data-paper] & {
+    background-image: url("./assets/paper.png");
+    background-size: 256px 256px;
+  }
+}
+
 /* All numeric telemetry (durations, sizes, temps, speeds) uses this. */
 @utility numeric {
   font-family: var(--font-mono);

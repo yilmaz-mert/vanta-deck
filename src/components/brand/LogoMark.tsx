@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 export function LogoMark({ size = 24, live = false, className }: { size?: number; live?: boolean; className?: string }) {
   const g = brushGeometry(size);
   return (
-    <svg aria-hidden width={size} height={size} viewBox={`0 0 ${g.size} ${g.size}`} className={cn("shrink-0 overflow-visible", className)}>
+    <svg aria-hidden shapeRendering="geometricPrecision" width={size} height={size} viewBox={`0 0 ${g.size} ${g.size}`} className={cn("shrink-0 overflow-visible", className)}>
       <path d={g.body} style={{ fill: "var(--ink-stroke)" }} />
       {/* Its own origin at the dot's centre: the breath scales about (0, 0). */}
       <g transform={`translate(${g.dotPoint[0]} ${g.dotPoint[1]})`} className={live ? "ink-live" : undefined} style={{ fill: "var(--ink-dot)", stroke: "var(--ink-dot)" }}>

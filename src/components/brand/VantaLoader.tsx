@@ -48,6 +48,7 @@ export function VantaLoader({ size = 16, value, done = false, tone = "brand", la
 
   return (
     <svg
+      shapeRendering="geometricPrecision"
       width={size}
       height={size}
       viewBox={`0 0 ${s} ${s}`}

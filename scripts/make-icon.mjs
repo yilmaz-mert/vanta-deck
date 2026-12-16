@@ -2,7 +2,9 @@
  * Draws the app icon from the mark's own geometry (`src/lib/brush.ts`) and
  * writes every file in `src-tauri/icons`: `pnpm icon`. `tauri icon` turns the
  * SVGs into pictures; the small layers of `icon.ico` are each drawn for their
- * size (bolder stroke, tighter tile), not scaled down from the big one.
+ * size (bolder stroke, tighter margin), not scaled down from the big one.
+ * The background is transparent: a thin dark edge and a soft shadow carry the
+ * light mark on a light taskbar and disappear on a dark one.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,8 +17,8 @@ import { brushGeometry } from "../src/lib/brush.ts";
 
 /** The ink dot. Ruby would be "#f43f5e". */
 const DOT = "#f59e0b";
-const PAPER = { from: "#1b1d24", to: "#0b0c10", edge: "#ffffff" };
-const BRUSH = "#f4f2ee";
+const BRUSH = "#f6f4f0";
+const EDGE = "#14161d";
 
 /** Windows picks the first layer for the window and the tray (32 px), the rest by size. */
 const LAYERS = [32, 16, 20, 24, 40, 48, 64, 256];
@@ -24,24 +26,37 @@ const LAYERS = [32, 16, 20, 24, 40, 48, 64, 256];
 const ICONS = fileURLToPath(new URL("../src-tauri/icons/", import.meta.url));
 const CLI = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
 
+/** What the mark covers of its own square (the control points lie a hair outside the curve). */
+function bounds(g) {
+  const [xs, ys] = [[], []];
+  for (const [i, n] of [...g.body.matchAll(/-?\d+(?:\.\d+)?/g)].entries()) (i % 2 ? ys : xs).push(Number(n[0]));
+  const [x, y] = g.dotPoint;
+  xs.push(x + g.dot);
+  ys.push(y - g.dot);
+  const [left, top] = [Math.min(...xs), Math.min(...ys)];
+  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+}
+
 /** The icon as it should look at `size` px, on a square of that side. */
 function drawing(size) {
-  const small = size <= 48;
-  const margin = small ? 0 : size * 0.04;
-  const tile = size - margin * 2;
-  const radius = tile * (size <= 24 ? 0.2 : 0.225);
-  const share = size <= 24 ? 0.84 : size <= 48 ? 0.78 : 0.68;
-  const mark = tile * share;
+  const small = size <= 32;
+  // Below this the edge would only be a haze; above, it is a hairline.
+  const edge = Math.max(size / 128, small ? 0.75 : 0.9);
+  const blur = size <= 24 ? 0 : size / 56;
+  const room = size - (edge + blur) * 2;
   // The outline for the size it is seen at; anything above 96 px has its proportions.
-  const g = brushGeometry(Math.min(96, mark));
-  const scale = mark / g.size;
-  const at = (size - mark) / 2;
-  const line = Math.max(size / 256, 0.5);
+  const g = brushGeometry(Math.min(96, room * 1.16));
+  const box = bounds(g);
+  const scale = room / Math.max(box.width, box.height);
+  const at = [size / 2 - (box.left + box.width / 2) * scale, size / 2 - (box.top + box.height / 2) * scale];
+  const shapes = `<path d="${g.body}"/><circle cx="${g.dotPoint[0]}" cy="${g.dotPoint[1]}" r="${g.dot}"/>`;
+  const place = `translate(${at.join(" ")}) scale(${scale})`;
+  const rim = `fill="${EDGE}" stroke="${EDGE}" stroke-width="${(edge * 2) / scale}" stroke-linejoin="round"`;
+  const shadow = `<filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${blur / scale}"/></filter>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-  <defs><linearGradient id="t" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${PAPER.from}"/><stop offset="1" stop-color="${PAPER.to}"/></linearGradient></defs>
-  <rect x="${margin}" y="${margin}" width="${tile}" height="${tile}" rx="${radius}" fill="url(#t)"/>
-  <rect x="${margin + line / 2}" y="${margin + line / 2}" width="${tile - line}" height="${tile - line}" rx="${radius - line / 2}" fill="none" stroke="${PAPER.edge}" stroke-opacity="0.14" stroke-width="${line}"/>
-  <g transform="translate(${at} ${at}) scale(${scale})"><path d="${g.body}" fill="${BRUSH}"/><circle cx="${g.dotPoint[0]}" cy="${g.dotPoint[1]}" r="${g.dot}" fill="${DOT}"/></g>
+  ${blur ? `<defs>${shadow}</defs><g transform="translate(0 ${blur * 0.6}) ${place}" filter="url(#s)" opacity="0.34" ${rim}>${shapes}</g>` : ""}
+  <g transform="${place}" opacity="${small ? 0.76 : 0.5}" ${rim}>${shapes}</g>
+  <g transform="${place}"><path d="${g.body}" fill="${BRUSH}"/><circle cx="${g.dotPoint[0]}" cy="${g.dotPoint[1]}" r="${g.dot}" fill="${DOT}"/></g>
 </svg>`;
 }
 

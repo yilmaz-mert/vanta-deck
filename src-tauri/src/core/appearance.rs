@@ -182,6 +182,8 @@ pub struct Appearance {
     pub splash: bool,
     pub splash_finish: SplashFinish,
     pub ink: InkStyle,
+    /// The light theme's ground shows a paper's relief behind the cards.
+    pub paper_texture: bool,
 }
 
 impl Default for Appearance {
@@ -199,6 +201,7 @@ impl Default for Appearance {
             splash: true,
             splash_finish: SplashFinish::default(),
             ink: InkStyle::default(),
+            paper_texture: false,
         }
     }
 }
@@ -297,6 +300,7 @@ impl Appearance {
     root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
     root.dataset.font = a.font;
     root.dataset.ink = a.ink;
+    root.toggleAttribute("data-paper", a.paperTexture && !dark);
     {arriving}
   }};
   if (document.documentElement) return apply();
@@ -441,6 +445,7 @@ mod tests {
             light_palette: LightPalette::WarmPaper,
             accent_light: Some("#FF8800".into()),
             scale: UiScale::Compact,
+            paper_texture: true,
             ..Appearance::default()
         };
         AppearanceStore::open(&dir).save(chosen)?;
@@ -450,6 +455,7 @@ mod tests {
         assert_eq!(reopened.accent_light.as_deref(), Some("#ff8800"));
         assert_eq!(reopened.accent_dark, None, "the other theme keeps its own");
         assert_eq!(reopened.scale, UiScale::Compact);
+        assert!(reopened.paper_texture);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -477,6 +483,7 @@ mod tests {
         assert_eq!((got.accent_dark.as_deref(), got.accent_light.as_deref()), (Some("#f43f5e"), Some("#f43f5e")), "one accent starts both themes");
         assert_eq!((got.mode, got.font, got.language), (ThemeMode::Light, UiFont::Inter, Language::System));
         assert_eq!((got.splash, got.splash_finish, got.ink), (true, SplashFinish::Absorb, InkStyle::Mono), "the opening animation is on until it is turned off");
+        assert!(!got.paper_texture, "the paper texture is asked for");
         AppearanceStore::open(&dir).save(Appearance { language: Language::En, accent_light: None, ..got })?;
         let saved = AppearanceStore::open(&dir).get();
         assert_eq!((saved.language, saved.accent_light), (Language::En, None), "the old accent does not come back");

@@ -23,6 +23,9 @@ pnpm-debug.log*
 .env.*
 !.env.example
 
+# Design prototypes: local only
+design-lab/
+
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json

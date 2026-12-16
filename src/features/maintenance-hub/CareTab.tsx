@@ -187,9 +187,10 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
             {versionsOpen ? (
               <ul className="mt-2 flex flex-col gap-1.5 border-t border-hairline pt-2.5 text-[12px]">
                 {runtimes.map((r) => (
-                  <li key={r.id} className="flex items-baseline gap-3">
-                    <span className="min-w-0 flex-1 truncate text-foreground">{r.name}</span>
-                    <span className="numeric shrink-0 text-muted-foreground">{r.detail}</span>
+                  // Two columns that wrap inside themselves; where the card is narrow, one under the other.
+                  <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 leading-relaxed">
+                    <span className="min-w-0 flex-[1_1_120px] break-words text-foreground">{r.name}</span>
+                    <span className="numeric min-w-0 flex-[2_1_170px] break-words text-muted-foreground">{r.detail}</span>
                   </li>
                 ))}
               </ul>

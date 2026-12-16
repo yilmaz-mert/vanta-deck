@@ -331,6 +331,8 @@ export interface Appearance {
   splash: boolean;
   splashFinish: SplashFinish;
   ink: InkStyle;
+  /** The light theme's ground shows a paper's relief behind the cards. */
+  paperTexture: boolean;
 }
 
 // ── Cloud save (mirror `modules::cloud_save::model`) ───────────────────────

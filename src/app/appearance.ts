@@ -76,6 +76,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   splash: true,
   splashFinish: "absorb",
   ink: "mono",
+  paperTexture: false,
 };
 
 function pick<K extends string>(allowed: Record<K, string> | readonly K[], value: unknown, fallback: K): K {
@@ -100,6 +101,7 @@ export function parseAppearance(value: unknown): Appearance {
     splash: typeof v.splash === "boolean" ? v.splash : d.splash,
     splashFinish: pick(SPLASH_FINISHES, v.splashFinish, d.splashFinish),
     ink: pick(INK_STYLES, v.ink, d.ink),
+    paperTexture: typeof v.paperTexture === "boolean" ? v.paperTexture : d.paperTexture,
   };
 }
 
@@ -121,6 +123,7 @@ function apply(a: Appearance): void {
   const dark = a.mode === "dark" || (a.mode === "system" && systemDark.matches);
   root.dataset.font = a.font;
   root.dataset.ink = a.ink;
+  root.toggleAttribute("data-paper", a.paperTexture && !dark);
   const palette = dark ? a.darkPalette : a.lightPalette;
   const accent = dark ? a.accentDark : a.accentLight;
   const look = `${palette} ${accent ?? ""}`;

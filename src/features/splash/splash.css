@@ -1,17 +1,7 @@
 /*
- * The opening animation's window: transparent, with a sheet of paper in the
- * theme's `--canvas` in the middle (the same colour `main` opens with). The
- * window is shown once this is painted, so there is nothing to flash.
+ * The opening animation's card (`splash-card.ts`): a sheet of paper in the
+ * theme's `--canvas`, the same colour `main` opens with.
  */
-html,
-body {
-  background: transparent;
-}
-body {
-  display: grid;
-  place-items: center;
-  cursor: default;
-}
 .splash-card {
   position: relative;
   display: flex;
@@ -25,7 +15,7 @@ body {
   border-radius: 24px;
   background: var(--canvas);
 }
-[data-leaving] .splash-card {
+.splash-card[data-leaving] {
   opacity: 0;
   transition: opacity 180ms ease-out;
 }
@@ -38,7 +28,7 @@ body {
   mix-blend-mode: multiply;
 }
 /* Multiplying a near-black sheet shows nothing. */
-[data-dark] .splash-grain {
+[data-dark] > .splash-grain {
   opacity: 0.035;
   mix-blend-mode: soft-light;
 }
@@ -50,24 +40,44 @@ body {
   width: 244px;
   height: 244px;
 }
+
+/*
+ * The signature follows the brush: VANTA is the full stroke, DECK its thin,
+ * airy end. Both halves come out about equally wide. The last letter's spacing
+ * is taken back, so the line stands centred under the ring.
+ */
 .splash-wordmark {
   position: relative;
+  display: flex;
+  align-items: baseline;
   margin-top: -4px;
   height: 28px;
-  padding-left: 0.34em;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 15px;
   line-height: 28px;
-  letter-spacing: 0.34em;
-  text-transform: uppercase;
+}
+.splash-wordmark > span {
   opacity: 0;
   transform: translateY(6px);
 }
-.splash-wordmark[data-shown] {
+.splash-vanta {
+  color: var(--text);
+  font-weight: 650;
+  letter-spacing: 0.2em;
+}
+.splash-deck {
+  margin-right: -0.44em;
+  margin-left: 0.42em;
+  color: color-mix(in srgb, var(--text) 74%, var(--canvas));
+  font-weight: 300;
+  letter-spacing: 0.44em;
+}
+.splash-wordmark[data-shown] > span {
   opacity: 1;
   transform: none;
   transition:
     opacity 480ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.splash-wordmark[data-shown] > .splash-deck {
+  transition-delay: 90ms;
 }

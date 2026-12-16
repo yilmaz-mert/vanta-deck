@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
     "icon": "node scripts/make-icon.mjs",
+    "paper": "node scripts/make-paper.mjs",
     "sidecar:fetch": "node scripts/fetch-sidecars.mjs",
     "hw:probe": "node scripts/hw-probe.mjs"
   },

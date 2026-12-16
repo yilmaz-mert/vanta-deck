@@ -1,5 +1,5 @@
-import { Check, Palette } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { Check, Palette, Play } from "lucide-react";
+import { type FormEvent, lazy, type ReactNode, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ACCENT_PRESETS,
   changeAppearance,
@@ -12,6 +12,7 @@ import {
 import { LogoMark } from "@/components/brand/LogoMark";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { LOCALE_NAMES, useT } from "@/i18n";
+import { useMotionGate } from "@/lib/motion";
 import { isHexColor, paintAccent } from "@/lib/palette";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,11 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
+const SplashPreview = lazy(() => import("@/features/splash/SplashPreview").then((m) => ({ default: m.SplashPreview })));
+
 export function AppearanceSection() {
+  const [previewing, setPreviewing] = useState(false);
+  const { reducedMotion } = useMotionGate();
   const a = useAppearance((s) => s.appearance);
   const m = useT();
   const t = m.settings.appearance;
@@ -71,6 +76,9 @@ export function AppearanceSection() {
             )}
           </div>
         </Row>
+        <Row id="paper" label={t.paper} hint={t.paperHint}>
+          <Switch aria-label={t.paper} checked={a.paperTexture} disabled={a.mode === "dark"} onCheckedChange={(paperTexture) => void changeAppearance({ paperTexture })} />
+        </Row>
         <Row id="font" label={t.font}>
           <Segmented label={t.font} options={FONT_LABELS} value={a.font} onChange={(font) => void changeAppearance({ font })} />
         </Row>
@@ -87,7 +95,13 @@ export function AppearanceSection() {
           </div>
         </Row>
         <Row id="splash" label={t.splash} hint={t.splashHint}>
-          <Switch aria-label={t.splash} checked={a.splash} onCheckedChange={(splash) => void changeAppearance({ splash })} />
+          <div className="flex items-center gap-4">
+            <Switch aria-label={t.splash} checked={a.splash} onCheckedChange={(splash) => void changeAppearance({ splash })} />
+            <Button size="sm" disabled={reducedMotion || previewing} title={reducedMotion ? t.splashNoMotion : t.splashPreviewHint} onClick={() => setPreviewing(true)}>
+              <Play aria-hidden />
+              {t.splashPreview}
+            </Button>
+          </div>
         </Row>
         <Row id="splash-finish" label={t.splashFinish} hint={t.splashFinishHint}>
           <Segmented
@@ -99,6 +113,7 @@ export function AppearanceSection() {
           />
         </Row>
       </div>
+      <Suspense fallback={null}>{previewing ? <SplashPreview finish={a.splashFinish} onOpenChange={setPreviewing} /> : null}</Suspense>
     </Panel>
   );
 }

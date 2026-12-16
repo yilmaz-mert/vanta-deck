@@ -24,8 +24,11 @@ import {
   TILE,
 } from "./ink";
 
-/** Seconds. The phases of the prototype, overlapped: the wave and the soaking keep the most room. */
-export const TIMELINE = { drawn: 0.62, drop: 0.58, impact: 0.82, wordmark: 0.95, soak: 1.16, end: 1.78 } as const;
+/**
+ * Seconds. The phases of the prototype, overlapped: the wave and the soaking
+ * keep the most room. `hold`: how long the finished mark stands after `end`.
+ */
+export const TIMELINE = { drawn: 0.62, drop: 0.58, impact: 0.82, wordmark: 0.95, soak: 1.16, end: 1.78, hold: 0.62 } as const;
 
 /** CSS px: the mark, and the room around it for the falling drop. */
 const MARK = 196;
