@@ -61,7 +61,6 @@ export function CareTab() {
       <FirstScan />
     ) : (
       <EmptyState
-        className="mt-6"
         icon={ScanSearch}
         title={c.scanFailedTitle}
         description={c.scanFailedBody}
@@ -76,7 +75,7 @@ export function CareTab() {
 
   const missing = missingRuntimes(care.runtimes);
   return (
-    <div className="mt-5 flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <HealthHero runtimes={care.runtimes} caches={care.caches} />
 
       {/* Only when something is missing: every runtime with its official download. */}
@@ -110,7 +109,7 @@ function FirstScan() {
   const c = useT().maintenance.care;
   const steps = useSystem((s) => s.scanSteps);
   return (
-    <Panel className="mt-6" aria-live="polite">
+    <Panel aria-live="polite">
       <ScanBeam active />
       <div className="flex items-start gap-4 px-6 py-6">
         <VantaLoader size={24} className="shrink-0" />
@@ -171,10 +170,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
               {c.missingCount(missing)}
             </span>
           ) : (
-            <span className="numeric inline-flex h-6 items-center gap-1.5 rounded-md border border-brand-alt/30 bg-brand-alt/10 px-2 text-[12px] font-medium text-brand-alt">
-              <CheckCircle2 className="size-3.5" aria-hidden />
-              {ready}/{total} {c.ready}
-            </span>
+            <CheckCircle2 className="size-4 self-center text-brand-alt" aria-hidden />
           )}
         </p>
         {missing === 0 ? (
@@ -389,13 +385,16 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
   const largest = Math.max(1, ...present.map((x) => x.bytes));
   const chosen = caches.filter((x) => isCleanable(x) && selected.has(x.id));
   const chosenBytes = chosen.reduce((sum, x) => sum + x.bytes, 0);
-  const toggle = (id: CacheId, on: boolean) =>
+  const toggle = (id: CacheId, on: boolean) => {
+    // A new selection is about the next run: the footer says its size again, not what the last one freed.
+    setReport(null);
     setSelected((s) => {
       const next = new Set(s);
       if (on) next.add(id);
       else next.delete(id);
       return next;
     });
+  };
 
   const clean = () => {
     setCleaning(true);

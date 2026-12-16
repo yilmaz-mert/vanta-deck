@@ -121,7 +121,7 @@ export function AutomationTab() {
   const names = new Set(rules?.map((r) => r.name));
 
   return (
-    <div className="mt-6 flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <EngineBand />
 
       <div className="grid grid-cols-12 gap-3">
@@ -151,20 +151,24 @@ export function AutomationTab() {
           )}
         </Panel>
 
-        <Panel className="col-span-12 @4xl:col-span-5">
-          <PanelHeader icon={History} title={a.recentRuns} />
-          {logs.length === 0 ? (
-            <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">
-              {a.noLogs}
-            </p>
-          ) : (
-            <ol className="px-5 pt-1 pb-4">
-              {logs.slice(0, LOGS_SHOWN).map((l) => (
-                <LogRow key={l.id} log={l} />
-              ))}
-            </ol>
-          )}
-        </Panel>
+        {logs.length === 0 ? (
+          <Panel className="col-span-12 @4xl:col-span-5">
+            <PanelHeader icon={History} title={a.recentRuns} />
+            <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{a.noLogs}</p>
+          </Panel>
+        ) : (
+          // As tall as the rules beside it (360 px at least), never taller: the panel is out of the flow and its list scrolls.
+          <div className="relative col-span-12 min-h-[360px] @4xl:col-span-5">
+            <Panel className="absolute inset-0">
+              <PanelHeader className="shrink-0" icon={History} title={a.recentRuns} />
+              <ol className="mb-2 min-h-0 flex-1 overflow-y-auto px-5 pt-1">
+                {logs.slice(0, LOGS_SHOWN).map((l) => (
+                  <LogRow key={l.id} log={l} />
+                ))}
+              </ol>
+            </Panel>
+          </div>
+        )}
       </div>
 
       {/* The user's own rules come first; the ready-made ones are there to add from. */}

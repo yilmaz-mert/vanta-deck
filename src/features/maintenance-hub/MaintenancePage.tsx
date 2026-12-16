@@ -17,7 +17,7 @@ export function MaintenancePage() {
         description={t.maintenance.description}
       />
       <HubTabs />
-      <div id="hub-panel" role="tabpanel" aria-labelledby={`hub-tab-${tab}`} className="flex min-h-0 flex-1 flex-col">
+      <div id="hub-panel" role="tabpanel" aria-labelledby={`hub-tab-${tab}`} className="flex min-h-0 flex-1 flex-col pt-5">
         {tab === "storage" ? <StorageTab /> : tab === "care" ? <CareTab /> : <AutomationTab />}
       </div>
     </div>

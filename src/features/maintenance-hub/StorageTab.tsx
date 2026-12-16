@@ -47,7 +47,7 @@ export function StorageTab() {
   }, []);
 
   return (
-    <div className="mt-6 flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <DrivesSection />
       {/* Tall window: the two panels share what the drive cards leave and scroll inside themselves. */}
       <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-12 @5xl:tall:min-h-[380px] @5xl:tall:flex-1 @5xl:tall:grid-rows-[minmax(0,1fr)]">
