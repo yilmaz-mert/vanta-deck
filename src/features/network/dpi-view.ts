@@ -93,3 +93,27 @@ export function merge(previous: DpiState | null, next: DpiState): DpiState {
   };
   return (Object.keys(merged) as Array<keyof DpiState>).every((key) => merged[key] === previous[key]) ? previous : merged;
 }
+
+/** `dpi::lock::ARCHIVE_URL` */
+export const WINDIVERT_VERSION = "2.2.2-A";
+
+/**
+ * What to send along when the engine does not do what it should: versions,
+ * settings and numbers, the same in every language. No domain: those say where
+ * somebody goes.
+ */
+export function dpiDiagnosis(app: string, state: DpiState): string {
+  const { status, settings, counters } = state;
+  const yes = (on: boolean | null) => (on === null ? "unknown" : on ? "yes" : "no");
+  const on = (["autoLearn", "discordUdpVoice", "quicDrop"] as const).filter((key) => settings[key]);
+  return [
+    `Vanta Deck ${app}`,
+    `VantaDeckDpi: ${status.state}${status.state === "error" ? ` (${status.code})` : ""}`,
+    `  version: ${state.updateAvailable ? "another build" : state.serviceVersion}, files missing: ${yes(state.filesMissing)}, starts with Windows: ${yes(settings.startOnBoot)}`,
+    `  WinDivert: ${WINDIVERT_VERSION}`,
+    `  profile: ${settings.profile}${state.activeProfile === null || state.activeProfile === settings.profile ? "" : `, in force: ${state.activeProfile}`}, scope: ${settings.scopeMode}, on: ${on.join(", ") || "nothing"}`,
+    `  warning: ${state.warning?.code ?? "none"}, encrypted DNS: ${yes(state.dohActive)}, held by a rule: ${yes(state.heldByRule)}`,
+    `  other tools: ${state.conflictingProcesses.join(", ") || "none"}`,
+    `  connections: ${counters === null ? "not running" : `${counters.handled} handled, ${counters.excluded} left alone`}, learned: ${state.autoLearned.length}`,
+  ].join("\n");
+}

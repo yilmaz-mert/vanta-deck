@@ -13,8 +13,9 @@ import { FanInspector } from "./FanInspector";
 import { FanList, FanListSkeleton } from "./FanList";
 import { profileName } from "./fan-text";
 import { startHardware, useHardwarePage } from "./hardware-store";
-import { BOARD, fanName, type FanRow, profileOf, sceneOf } from "./hardware-view";
+import { BOARD, fanName, type FanRow, firstFan, profileOf, sceneOf } from "./hardware-view";
 import { RepairButton } from "./Notices";
+import { StartWithWindows } from "./StartWithWindows";
 
 /** From here on the list and a fan's settings stand side by side (`@4xl`); below, the settings are a drawer. */
 const SIDE_BY_SIDE = 896;
@@ -48,10 +49,8 @@ function Fans({ state, rows, starting }: { state: HardwareState; rows: readonly 
   const selected = useHardwarePage((s) => s.selected);
   const drawer = useHardwarePage((s) => s.drawer);
   const closeDrawer = useHardwarePage((s) => s.closeDrawer);
-  const visible = rows.filter((fan) => !fan.hidden);
   // Where there is room beside the list, it is never empty.
-  const first = visible.find((fan) => fan.controllable && !fan.empty) ?? visible[0];
-  const picked = rows.find((fan) => fan.id === selected) ?? (wide ? first : undefined);
+  const picked = rows.find((fan) => fan.id === selected) ?? (wide ? firstFan(rows) : undefined);
   return (
     <div ref={box} className={wide ? "grid grid-cols-[minmax(0,1fr)_clamp(460px,48%,560px)] items-start gap-4" : "grid"}>
       {starting ? <FanListSkeleton /> : <FanList rows={rows} selected={wide || drawer ? (picked?.id ?? null) : null} />}
@@ -83,25 +82,32 @@ function OffPanel({ state, silent }: { state: HardwareState; silent: boolean }) 
   const { status, activeProfile } = state;
   const problem = status.state === "error" ? describeError(status.message, { code: status.code, params: {} }, m) : null;
   return (
-    <Panel className="flex-row flex-wrap items-center gap-x-8 gap-y-4 px-5 py-5">
-      <div className="min-w-0 flex-1 basis-[360px]">
-        <h2 className="text-[15px] font-medium text-foreground">{silent ? t.silentTitle : t.title}</h2>
-        {problem === null ? null : (
-          <p role="alert" className="mt-1.5 max-w-[68ch] text-[13px] leading-relaxed text-destructive select-text">
-            {problem}
+    <Panel className="px-5 py-5">
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+        <div className="min-w-0 flex-1 basis-[360px]">
+          <h2 className="text-[15px] font-medium text-foreground">{silent ? t.silentTitle : t.title}</h2>
+          {problem === null ? null : (
+            <p role="alert" className="mt-1.5 max-w-[68ch] text-[13px] leading-relaxed text-destructive select-text">
+              {problem}
+            </p>
+          )}
+          <p className="mt-1.5 max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">
+            {silent ? t.silentBody : `${t.body} ${activeProfile === BOARD ? t.nextBoard : t.next(profileName(m, profileOf(state, activeProfile)))}`}
           </p>
+        </div>
+        {silent ? (
+          <RepairButton label={m.hardware.setup.repair} />
+        ) : (
+          <Button variant="primary" disabled={busy !== null} onClick={() => void startHardware()}>
+            {busy === "start" ? <VantaLoader size={16} tone="mono" /> : <Play aria-hidden />}
+            {busy === "start" ? m.hardware.starting : m.hardware.start}
+          </Button>
         )}
-        <p className="mt-1.5 max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">
-          {silent ? t.silentBody : `${t.body} ${activeProfile === BOARD ? t.nextBoard : t.next(profileName(m, profileOf(state, activeProfile)))}`}
-        </p>
       </div>
-      {silent ? (
-        <RepairButton label={m.hardware.setup.repair} />
-      ) : (
-        <Button variant="primary" disabled={busy !== null} onClick={() => void startHardware()}>
-          {busy === "start" ? <VantaLoader size={16} tone="mono" /> : <Play aria-hidden />}
-          {busy === "start" ? m.hardware.starting : m.hardware.start}
-        </Button>
+      {silent ? null : (
+        <div className="mt-5 border-t border-hairline pt-4">
+          <StartWithWindows on={state.startOnBoot} />
+        </div>
       )}
     </Panel>
   );

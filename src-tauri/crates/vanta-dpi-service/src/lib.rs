@@ -26,3 +26,5 @@ pub mod pump;
 pub mod runtime;
 pub mod strategy;
 pub mod supervisor;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

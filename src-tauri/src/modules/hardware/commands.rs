@@ -72,6 +72,24 @@ pub async fn hardware_set_fan_label(hardware: State<'_, Hardware>, fan: String, 
     hardware.set_label(fan, name, hidden).await
 }
 
+/// The list's order, by fan id. Fans it does not name come last.
+#[tauri::command]
+pub async fn hardware_set_fan_order(hardware: State<'_, Hardware>, fans: Vec<String>) -> AppResult<HardwareState> {
+    hardware.set_order(fans).await
+}
+
+/// A fan that must never stand still, in no profile.
+#[tauri::command]
+pub async fn hardware_set_fan_protected(hardware: State<'_, Hardware>, fan: String, on: bool) -> AppResult<HardwareState> {
+    hardware.set_protected(fan, on).await
+}
+
+/// Whether Windows starts the service itself, behind one UAC prompt.
+#[tauri::command]
+pub async fn hardware_set_start_on_boot(hardware: State<'_, Hardware>, on: bool) -> AppResult<HardwareState> {
+    hardware.set_start_on_boot(on).await
+}
+
 /// Every controllable fan at full speed for a while; 0 ends it.
 #[tauri::command]
 pub async fn hardware_boost(hardware: State<'_, Hardware>, seconds: u32) -> AppResult<()> {

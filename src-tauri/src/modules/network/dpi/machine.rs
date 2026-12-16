@@ -16,7 +16,7 @@ use crate::core::error::AppResult;
 use crate::core::setup_files::sha256_hex;
 use crate::core::win_service::{Found, UserSid, WindowsService, program_files};
 
-const SERVICE: WindowsService = WindowsService("VantaDeckDpi");
+pub const SERVICE: WindowsService = WindowsService("VantaDeckDpi");
 
 /// The three files in Program Files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

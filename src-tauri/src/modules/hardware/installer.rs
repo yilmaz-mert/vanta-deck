@@ -1,8 +1,8 @@
 //! The elevated scripts: what goes into them and what their exit codes mean.
 //!
 //! `install.ps1` and `uninstall.ps1` are fixed text. What is filled in is
-//! base64 (file paths, the config), hex (SHA-256) and the user's SID after a
-//! strict check. They travel as a file whose hash is on the elevated command
+//! base64 (file paths, the config), hex (SHA-256), the user's SID after a
+//! strict check, and one of two words. They travel as a file whose hash is on the elevated command
 //! line (`core::elevate::run_elevated_script_file`).
 
 use base64::Engine as _;
@@ -12,7 +12,7 @@ use vanta_hw_service::config::Config;
 
 use super::model::HardwareError;
 use crate::core::setup_files::Checked;
-use crate::core::win_service::UserSid;
+use crate::core::win_service::{StartMode, UserSid};
 
 const INSTALL: &str = include_str!("install.ps1");
 pub const UNINSTALL: &str = include_str!("uninstall.ps1");
@@ -26,7 +26,7 @@ const EXIT_RESTART: i32 = 3010;
 
 /// `files` are already checked and held; the script checks them again at
 /// their destination.
-pub fn install_script(files: &[&Checked], sid: &UserSid, config: &Config) -> Result<String, HardwareError> {
+pub fn install_script(files: &[&Checked], sid: &UserSid, config: &Config, mode: StartMode) -> Result<String, HardwareError> {
     let mut list = Vec::new();
     for file in files {
         // A path Windows can hold but text cannot: nothing to be done with it here.
@@ -37,6 +37,7 @@ pub fn install_script(files: &[&Checked], sid: &UserSid, config: &Config) -> Res
     Ok(INSTALL
         .replace("@FILES@", &list.join("\n"))
         .replace("@CONFIG@", &STANDARD.encode(config))
+        .replace("@MODE@", mode.word())
         .replace("@USER@", sid.as_str())
         .replace("@SERVICE_SDDL@", &sid.service_sddl())
         .replace("@DATA_SDDL@", &sid.data_sddl()))
@@ -80,10 +81,10 @@ mod tests {
         UserSid::parse(USER).ok_or(HardwareError::UserUnknown)
     }
 
-    fn sample(config: &Config) -> AppResult<String> {
+    fn sample(config: &Config, mode: StartMode) -> AppResult<String> {
         let dir = scratch("hw ğ 'quote'")?;
         let file = checked(dir.join("vanta-hw-service.exe"))?;
-        let script = install_script(&[&file], &sid()?, config)?;
+        let script = install_script(&[&file], &sid()?, config, mode)?;
         drop(file);
         fs::remove_dir_all(dir)?;
         Ok(script)
@@ -92,19 +93,20 @@ mod tests {
     #[test]
     fn the_install_script_holds_only_checked_values() -> AppResult<()> {
         let evil = Profile { id: "a'; calc; '".into(), fans: Default::default(), others: Default::default() };
-        let script = sample(&Config { profiles: vec![evil], ..Config::default() })?;
+        let script = sample(&Config { profiles: vec![evil], ..Config::default() }, StartMode::Demand)?;
         assert!(!script.contains("calc") && !script.contains("'quote'"), "config and paths travel as base64");
         assert!(script.lines().filter(|l| l.contains('@')).all(|l| l.contains("@(") || l.contains("@{") || l.trim_start().starts_with('#')), "every place is filled");
         assert!(script.is_ascii() && !script.contains('`'));
         assert!(script.contains(&sid()?.service_sddl()) && script.contains(&sid()?.data_sddl()));
         assert!(script.contains(&format!("$user = '{USER}'")) && is_user_sid(USER), "the service takes the same form");
+        assert!(script.contains("$mode = 'Manual'") && sample(&Config::default(), StartMode::WithWindows)?.contains("$mode = 'Automatic'"));
         Ok(())
     }
 
     /// The order and the places the whole protection rests on.
     #[test]
     fn programs_lie_where_the_user_cannot_write_and_pawnio_is_never_replaced() -> AppResult<()> {
-        let script = sample(&Config::default())?;
+        let script = sample(&Config::default(), StartMode::Demand)?;
         for line in [
             "$exe = $bin + '\\vanta-hw-service.exe'",
             "$to = $bin + '\\' + $f.Name",
@@ -113,7 +115,8 @@ mod tests {
             "Set-Folder $data $dataAcl",
             "$dataAcl = $binAcl",
             "if (-not (Test-PawnIo)) {",
-            "-StartupType 'Manual'",
+            "-StartupType $mode",
+            "StartMode = $mode;",
             "restart/1000/restart/10000/restart/60000",
         ] {
             assert!(script.contains(line), "{line}");
@@ -148,7 +151,7 @@ mod tests {
     /// Parses only: nothing in the scripts runs.
     #[test]
     fn powershell_parses_both_scripts_and_windows_every_descriptor() -> AppResult<()> {
-        let install = sample(&Config::default())?;
+        let install = sample(&Config::default(), StartMode::WithWindows)?;
         for script in [install.as_str(), UNINSTALL] {
             let parse = "$e = $null; [void][Management.Automation.Language.Parser]::ParseInput($env:VANTA_TEST, [ref]$null, [ref]$e); $e.Count; $e";
             let output = Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", parse]).env("VANTA_TEST", script).output()?;

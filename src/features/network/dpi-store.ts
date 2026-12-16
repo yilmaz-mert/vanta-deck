@@ -97,6 +97,16 @@ export function useLiveDpi(): void {
   }, []);
 }
 
+/** The state while the component is on screen, without the live numbers. */
+export function useFreshDpi(): void {
+  useEffect(() => {
+    const look = () => void loadDpi();
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, []);
+}
+
 /** Failures that stay on the page; the others are a passing notice. */
 const LASTING: readonly DpiAction[] = ["install", "uninstall", "start", "stop"];
 

@@ -117,6 +117,7 @@ export const errors = {
     unreachable: "Servise bağlanılamadı. Durdurup yeniden başlat; sürerse onar.",
     configNotWritten: "Fan ayarları servisin klasörüne yazılamadı. Onar, klasörü ve izinlerini yeniler.",
     profileFixed: "Anakart profili değiştirilemez; önce başka bir profil seç.",
+    bootNotChanged: (step: number) => `Windows açılış ayarı değiştirilemedi (adım ${step}).`,
     nameTooLong: (max: number) => `Fan adı en fazla ${max} karakter olabilir.`,
     configInvalid: "Servis bu ayarı geçersiz buldu; önceki ayar geçerli.",
     configUnreadable: "Servis ayar dosyasını okuyamadı. Onar, dosyayı yeniler.",

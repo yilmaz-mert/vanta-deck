@@ -1,6 +1,6 @@
-import { ChevronDown, Copy, Ellipsis, Eye, EyeOff, Pencil, Square, Undo2, Volume2, Wrench, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Copy, Ellipsis, Eye, EyeOff, Pencil, Square, Undo2, Volume2, Wrench, X } from "lucide-react";
 import { motion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useHardware } from "@/app/hardware";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,8 @@ import { cn } from "@/lib/utils";
 import { CurveEditor } from "./CurveEditor";
 import { Why } from "./FanList";
 import { profileName } from "./fan-text";
-import { calibrate, canUndo, identifyFan, setFanLabel, setFans, setProfile, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, copyTargets, CPU_FLOOR, FAN_PROFILES, type FanModeKind, fanName, type FanRow, floorOf, profileOf, rpmScale, snapDuty, sourceOf, withMode, withSource } from "./hardware-view";
+import { calibrate, canUndo, identifyFan, setFanLabel, setFanProtected, setFans, setProfile, stepFan, undoFan, useHardwarePage, useLive } from "./hardware-store";
+import { BOARD, copyTargets, CPU_FLOOR, FAN_PROFILES, type FanModeKind, fanName, type FanRow, floorOf, moveFan, mustTurn, profileOf, rpmScale, snapDuty, sourceOf, withMode, withSource } from "./hardware-view";
 import { Range, type Touch } from "./Range";
 
 /** `hardware::repo::MAX_NAME_CHARS` */
@@ -48,6 +48,7 @@ function Header({ fan, rows, state, onClose }: { fan: FanRow; rows: readonly Fan
   const profile = state.activeProfile;
   const history = useHardwarePage((s) => s.history[profile]);
   const ask = useHardwarePage((s) => s.ask);
+  const showHidden = useHardwarePage((s) => s.showHidden);
   const quiet = useLive((telemetry) => {
     const engine = telemetry?.service?.engine;
     return engine !== undefined && engine.calibration === null && engine.boostSecsLeft === 0;
@@ -80,6 +81,16 @@ function Header({ fan, rows, state, onClose }: { fan: FanRow; rows: readonly Fan
             <MenuSeparator />
           </>
         ) : null}
+        {fan.auto ? null : (
+          <>
+            <MenuItem icon={ArrowUp} disabled={moveFan(rows, fan.id, -1, showHidden) === null} onSelect={() => stepFan(fan.id, -1)}>
+              {t.fan.moveUp}
+            </MenuItem>
+            <MenuItem icon={ArrowDown} disabled={moveFan(rows, fan.id, 1, showHidden) === null} onSelect={() => stepFan(fan.id, 1)}>
+              {t.fan.moveDown}
+            </MenuItem>
+          </>
+        )}
         <MenuItem icon={fan.hidden ? Eye : EyeOff} onSelect={() => void setFanLabel(fan.id, fan.name, !fan.hidden)}>
           {fan.hidden ? t.fan.show : t.fan.hide}
         </MenuItem>
@@ -236,6 +247,7 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
   // The motherboard has it, whatever its settings say.
   const boards = profile === BOARD || !fan.controllable;
   const kind = boards ? "bios" : mode.kind;
+  const slowest = mustTurn(fan) ? CPU_FLOOR : 0;
   const patch = (next: Partial<FanSettings>, touch: Touch) => change({ ...settings, ...next }, touch);
 
   const changeMode = (next: FanModeKind) => {
@@ -288,7 +300,7 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
             </>
           ) : mode.kind === "fixed" && !boards ? (
             <>
-              <FixedSpeed duty={mode.duty} floor={floor} mayStop={!fan.cpu} onChange={(duty, touch) => patch({ mode: { kind: "fixed", duty } }, touch)} onRelease={release} />
+              <FixedSpeed duty={mode.duty} floor={floor} mayStop={!mustTurn(fan)} onChange={(duty, touch) => patch({ mode: { kind: "fixed", duty } }, touch)} onRelease={release} />
               <LastMinute fan={fan} />
             </>
           ) : (
@@ -300,19 +312,22 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
         </motion.div>
       </div>
 
-      <div className={cn("mt-3", kind === "bios" && "invisible")}>
-        <Button size="sm" variant="ghost" className="-ml-2.5" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>
-          <ChevronDown className={cn("transition-transform duration-150", tuning && "rotate-180")} aria-hidden />
-          {t.fineTuning}
-        </Button>
+      <div className="mt-3">
+        <div className="flex h-8 items-center justify-between gap-4">
+          <Button size="sm" variant="ghost" className={cn("-ml-2.5", kind === "bios" && "invisible")} aria-expanded={tuning} onClick={() => setTuning(!tuning)}>
+            <ChevronDown className={cn("transition-transform duration-150", tuning && "rotate-180")} aria-hidden />
+            {t.fineTuning}
+          </Button>
+          {fan.controllable ? <KeepTurning key={fan.id} fan={fan} /> : null}
+        </div>
         {tuning && kind !== "bios" ? (
           <div className="grid gap-x-8 gap-y-5 pt-2 pb-2 @[480px]:grid-cols-2">
-            <Range label={t.minDuty} hint={t.minDutyHint} value={settings.minDuty} min={0} max={100} format={formatWholePercent} onChange={(minDuty, touch) => patch({ minDuty }, touch)} onRelease={release} />
+            <Range label={t.minDuty} hint={t.minDutyHint} value={Math.max(settings.minDuty, slowest)} min={slowest} max={100} format={formatWholePercent} onChange={(minDuty, touch) => patch({ minDuty }, touch)} onRelease={release} />
             {kind === "curve" ? (
               <>
                 <Range label={t.hysteresis} hint={t.hysteresisHint} value={settings.hysteresisC} min={0} max={20} format={(v) => `${v} °C`} onChange={(hysteresisC, touch) => patch({ hysteresisC }, touch)} onRelease={release} />
                 <Range label={t.smoothing} hint={t.smoothingHint} value={settings.smoothingSecs} min={0} max={60} format={m.common.seconds} onChange={(smoothingSecs, touch) => patch({ smoothingSecs }, touch)} onRelease={release} />
-                {fan.cpu ? null : (
+                {mustTurn(fan) ? null : (
                   <div>
                     <div className="flex items-center justify-between gap-4">
                       <span className="text-[12px] text-muted-foreground" aria-hidden>
@@ -328,6 +343,27 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** For a pump, or any fan that must never stand still: the same in every profile. The processor's always is. */
+function KeepTurning({ fan }: { fan: FanRow }) {
+  const t = useT().hardware.fan;
+  const id = useId();
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const change = async (on: boolean) => {
+    setAsked(on);
+    await setFanProtected(fan.id, on);
+    setAsked(null);
+  };
+  const floor = formatWholePercent(CPU_FLOOR);
+  return (
+    <div className="flex items-center gap-2.5" title={fan.cpu ? t.notes.cpu(floor) : t.keepTurningHint(floor)}>
+      <span id={id} className="text-[12px] text-muted-foreground">
+        {t.keepTurning}
+      </span>
+      <Switch aria-labelledby={id} checked={asked ?? mustTurn(fan)} disabled={fan.cpu} onCheckedChange={(on) => void change(on)} />
     </div>
   );
 }

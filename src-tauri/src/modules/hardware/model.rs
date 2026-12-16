@@ -25,11 +25,16 @@ pub struct HardwareState {
     /// The one an automation rule uses instead right now.
     pub held_profile: Option<String>,
     pub profiles: Vec<FanProfile>,
-    /// Fans the user renamed or hid; the others keep the chip's name.
+    /// What the user said about fans, in their order; the others keep the
+    /// chip's name and come last.
     pub fans: Vec<FanLabel>,
+    /// Windows starts the service itself. Windows keeps this, not the database.
+    pub start_on_boot: bool,
     /// A program file is gone: an antivirus, or a hand.
     pub files_missing: bool,
-    /// Another build of the service is installed than the one this app brings.
+    /// Of the service this app brings.
+    pub service_version: &'static str,
+    /// Another build of it is installed.
     pub update_available: bool,
     /// The installed PawnIO driver's version. Shared with other programs.
     pub pawnio_version: Option<String>,
@@ -59,6 +64,10 @@ pub struct FanLabel {
     pub fan_id: FanId,
     pub name: Option<String>,
     pub hidden: bool,
+    /// Its place in the list; `None`: after the placed ones.
+    pub position: Option<u32>,
+    /// Must never stand still, e.g. a pump (`repo::config_of`).
+    pub protected: bool,
 }
 
 /// One second of measurements. Flows through a `watch` channel, never the
@@ -130,6 +139,8 @@ pub enum HardwareError {
     InstallFailed(i32),
     #[error("Donanım servisi tam kaldırılamadı (adım {0})")]
     UninstallFailed(i32),
+    #[error("Windows açılışında başlatma ayarı değiştirilemedi (adım {0})")]
+    BootNotChanged(i32),
     /// The user's right to start and stop is missing: installing again puts
     /// it back.
     #[error("Bu Windows kullanıcısının donanım servisini denetleme yetkisi yok; Onar ile yeniden kurun")]
@@ -168,6 +179,7 @@ impl HardwareError {
             Self::PawnIoFailed => ErrorCode::new("hardware.pawnioFailed"),
             Self::InstallFailed(step) => ErrorCode::with("hardware.installFailed", "step", number(step)),
             Self::UninstallFailed(step) => ErrorCode::with("hardware.uninstallFailed", "step", number(step)),
+            Self::BootNotChanged(step) => ErrorCode::with("hardware.bootNotChanged", "step", number(step)),
             Self::Denied => ErrorCode::new("hardware.denied"),
             Self::StartFailed(code) => ErrorCode::with("hardware.startFailed", "code", number(code)),
             Self::StopFailed(code) => ErrorCode::with("hardware.stopFailed", "code", number(code)),

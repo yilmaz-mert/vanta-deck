@@ -16,9 +16,9 @@ use vanta_dpi_service::domains::{DEFAULT_EXCLUDE, DEFAULT_INCLUDE, Decision, Def
 use vanta_dpi_service::profiles::Profile;
 
 use super::config::{self, DataDir};
-use super::installer::{self, StartMode};
+use super::installer;
 use super::lock;
-use super::machine::{InstalledFiles, Machine};
+use super::machine::{InstalledFiles, Machine, SERVICE};
 use super::model::{
     DomainEdit, DomainList, DomainRow, DpiCounters, DpiSettings, DpiSetupError, DpiState, LearnedAction, Tier, UninstallReport,
 };
@@ -28,7 +28,7 @@ use crate::core::error::{AppResult, ErrorCode};
 use crate::core::event_bus::NetworkDpiCommand;
 use crate::core::service_status::ServiceStatus;
 use crate::core::setup_files::{BLOCKED_CODES, Checked};
-use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, UserSid};
+use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, StartMode, UserSid};
 
 const POLL: Duration = Duration::from_millis(150);
 
@@ -158,6 +158,7 @@ impl<M: Machine> Engine<M> {
             exclude: DomainList::of(Tier::Exclude, DEFAULT_EXCLUDE, &rows),
             conflicting_processes: self.machine.other_tools(),
             doh_active,
+            service_version: vanta_dpi_service::VERSION,
             update_available: lock::service_sha256().is_some_and(|ours| files.service_sha256.as_deref().is_some_and(|theirs| theirs != ours)),
             files_missing: files.missing,
         })
@@ -355,7 +356,7 @@ impl<M: Machine> Engine<M> {
         }
         let before = self.db.run_blocking(|c| repo::settings(c))?;
         if settings.start_on_boot != before.start_on_boot && self.machine.find() != Found::NotInstalled {
-            match self.machine.run_elevated(&installer::start_mode_script(StartMode::from_setting(settings.start_on_boot)), None)? {
+            match self.machine.run_elevated(&SERVICE.start_mode_script(StartMode::from_setting(settings.start_on_boot)), None)? {
                 0 => {}
                 code => return Err(DpiSetupError::BootNotChanged(code).into()),
             }

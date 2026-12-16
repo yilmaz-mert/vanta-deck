@@ -1292,6 +1292,8 @@ export interface DpiState {
   conflictingProcesses: string[];
   /** DNS is encrypted on every connected adapter; `null` = not known (yet). */
   dohActive: boolean | null;
+  /** Of the service this app brings; `updateAvailable` = another build of it is installed. */
+  serviceVersion: string;
   updateAvailable: boolean;
   filesMissing: boolean;
 }
@@ -1341,11 +1343,15 @@ export interface FanProfile {
 /** What one save changes in a profile; `null`: that fan follows the profile's `others` again. */
 export type FanChanges = Record<string, FanSettings | null>;
 
-/** The user's own name for a fan, and whether its socket is hidden. */
+/** What the user said about a fan. */
 export interface FanLabel {
   fanId: string;
   name: string | null;
   hidden: boolean;
+  /** Its place in the list; `null` = after the placed ones. */
+  position: number | null;
+  /** Must never stand still, e.g. a pump. */
+  protected: boolean;
 }
 
 /** `hardware_get_state`: what changes when somebody changes it. */
@@ -1357,7 +1363,11 @@ export interface HardwareState {
   heldProfile: string | null;
   profiles: FanProfile[];
   fans: FanLabel[];
+  /** Windows starts the service itself. Changing it shows a UAC prompt. */
+  startOnBoot: boolean;
   filesMissing: boolean;
+  /** Of the service this app brings; `updateAvailable` = another build of it is installed. */
+  serviceVersion: string;
   updateAvailable: boolean;
   /** The installed PawnIO driver's version; `null` = none. */
   pawnioVersion: string | null;
@@ -1687,6 +1697,9 @@ interface Commands {
   hardware_set_profile: { args: { profile: string }; result: HardwareState };
   hardware_set_fans: { args: { profile: string; changes: FanChanges }; result: HardwareState };
   hardware_set_fan_label: { args: { fan: string; name: string | null; hidden: boolean }; result: HardwareState };
+  hardware_set_fan_order: { args: { fans: string[] }; result: HardwareState };
+  hardware_set_fan_protected: { args: { fan: string; on: boolean }; result: HardwareState };
+  hardware_set_start_on_boot: { args: { on: boolean }; result: HardwareState };
   hardware_boost: { args: { seconds: number }; result: null };
   hardware_identify_fan: { args: { fan: string }; result: null };
   hardware_calibrate: { args: { fans: string[] }; result: null };
@@ -2027,13 +2040,17 @@ export const ipc = {
     stop: () => call("hardware_stop", {}),
     /** Also ends a pause and a rule's profile. */
     setProfile: (profile: string) => call("hardware_set_profile", { profile }),
-    /** How one fan behaves in one profile; `null` = like the profile's other fans. Not for `bios`. */
-    /** All of the changes or none; the service is told once. */
+    /** How fans behave in one profile; `null` = like the profile's other fans. Not for `bios`. All of the changes or none. */
     setFans: (profile: string, changes: FanChanges) => call("hardware_set_fans", { profile, changes }),
     setFanLabel: (fan: string, name: string | null, hidden: boolean) => call("hardware_set_fan_label", { fan, name, hidden }),
+    /** Fans that are not named come last. */
+    setFanOrder: (fans: string[]) => call("hardware_set_fan_order", { fans }),
+    /** The running service follows at once. */
+    setFanProtected: (fan: string, on: boolean) => call("hardware_set_fan_protected", { fan, on }),
+    /** One UAC prompt. Neither starts nor stops the service now. */
+    setStartOnBoot: (on: boolean) => call("hardware_set_start_on_boot", { on }),
     /** Every controllable fan at 100 % for at most 600 s; 0 ends it. */
     boost: (seconds: number) => call("hardware_boost", { seconds }),
-    /** Every fan to the BIOS until it is lifted or a profile is chosen. */
     /** One fan at 80 % for five seconds. */
     identifyFan: (fan: string) => call("hardware_identify_fan", { fan }),
     /** An empty list ends a running calibration. */

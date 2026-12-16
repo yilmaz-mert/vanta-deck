@@ -5,6 +5,9 @@
 //! # Interface
 //! - [`WindowsService`]: find, start and stop one service by its name. Needs no
 //!   administrator: the installation grants exactly that ([`UserSid::service_sddl`]).
+//! - [`StartMode`]: whether Windows starts it. Everyone may read that
+//!   ([`WindowsService::starts_with_windows`]); changing it is
+//!   [`WindowsService::start_mode_script`], behind one UAC prompt.
 //! - [`UserSid`]: the one form of a user's identity that may go into a security
 //!   descriptor or an elevated script; [`UserSid::current`] is the user the app
 //!   runs as.
@@ -41,6 +44,28 @@ pub enum Found {
     Stopped,
     /// Stopped by a failure of its own.
     Failed,
+}
+
+/// When Windows starts a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartMode {
+    /// Only when asked.
+    Demand,
+    WithWindows,
+}
+
+impl StartMode {
+    pub fn from_setting(start_on_boot: bool) -> Self {
+        if start_on_boot { Self::WithWindows } else { Self::Demand }
+    }
+
+    /// PowerShell's and WMI's word for it, for an installation script.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Demand => "Manual",
+            Self::WithWindows => "Automatic",
+        }
+    }
 }
 
 /// One service, by its name.
@@ -99,6 +124,16 @@ impl WindowsService {
     pub fn starts_with_windows(self) -> Option<bool> {
         let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{}", self.0)).ok()?;
         key.get_value::<u32, _>("Start").ok().map(|start| start == START_AUTOMATICALLY)
+    }
+
+    /// An elevated script that changes only this. Fixed text, short enough for
+    /// the command line; exit code 0 = done.
+    pub fn start_mode_script(self, mode: StartMode) -> String {
+        let mode = match mode {
+            StartMode::Demand => "demand",
+            StartMode::WithWindows => "auto",
+        };
+        format!("$sc=[Environment]::SystemDirectory+'\\sc.exe';& $sc config {} start= {mode}|Out-Null;exit $LASTEXITCODE", self.0)
     }
 }
 
@@ -187,6 +222,14 @@ mod tests {
             assert!(!rights.iter().any(|r| r == refused), "{refused}");
         }
         assert!(aces.iter().all(|ace| ["SY", "BA", USER].iter().any(|who| ace.ends_with(who))), "nobody else: {sddl}");
+    }
+
+    #[test]
+    fn the_start_mode_script_changes_nothing_else() {
+        let script = |on| WindowsService("VantaDeckDpi").start_mode_script(StartMode::from_setting(on));
+        assert_eq!(script(true), "$sc=[Environment]::SystemDirectory+'\\sc.exe';& $sc config VantaDeckDpi start= auto|Out-Null;exit $LASTEXITCODE");
+        assert_eq!(script(false), script(true).replace("auto", "demand"));
+        assert_eq!((StartMode::from_setting(true).word(), StartMode::from_setting(false).word()), ("Automatic", "Manual"));
     }
 
     /// Read-only: works on whatever PC runs the tests and changes nothing.

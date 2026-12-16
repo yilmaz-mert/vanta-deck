@@ -1,6 +1,7 @@
-import { Ellipsis, Gauge, Play, Square, Undo2, Wrench } from "lucide-react";
+import { Ellipsis, Gauge, Play, ServerCog, Square, Undo2, Wrench } from "lucide-react";
 import { useId } from "react";
 import { useHardware } from "@/app/hardware";
+import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
@@ -11,7 +12,7 @@ import type { HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { profileName } from "./fan-text";
 import { boost, calibrate, canUndo, resetProfile, setProfile, startHardware, stopHardware, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, FAN_PROFILES, type FanRow, profileOf, type Situation, situationOf } from "./hardware-view";
+import { BOARD, calibratable, FAN_PROFILES, type FanRow, profileOf, type Situation, situationOf } from "./hardware-view";
 
 const TONES: Record<Situation, StatusTone> = {
   stopped: "idle",
@@ -156,15 +157,17 @@ function BoostButton({ running }: { running: boolean }) {
 }
 
 function ServiceMenu({ state, rows }: { state: HardwareState; rows: readonly FanRow[] }) {
-  const t = useT().hardware;
+  const m = useT();
+  const t = m.hardware;
   const busy = useHardwarePage((s) => s.busy);
   const ask = useHardwarePage((s) => s.ask);
+  const openSettings = useUiStore((s) => s.openSettings);
   const quiet = useLive((telemetry) => {
     const engine = telemetry?.service?.engine;
     return engine !== undefined && engine.calibration === null && engine.boostSecsLeft === 0;
   });
   const running = state.status.state === "running";
-  const fans = rows.filter((fan) => fan.controllable && !fan.empty && !fan.hidden && !fan.cpu).map((fan) => fan.id);
+  const fans = calibratable(rows);
   return (
     <Menu
       trigger={
@@ -186,6 +189,9 @@ function ServiceMenu({ state, rows }: { state: HardwareState; rows: readonly Fan
           {t.commands.start}
         </MenuItem>
       )}
+      <MenuItem icon={ServerCog} onSelect={() => openSettings("services")}>
+        {m.settings.services.open}
+      </MenuItem>
     </Menu>
   );
 }

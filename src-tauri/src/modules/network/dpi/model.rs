@@ -167,7 +167,9 @@ pub struct DpiState {
     pub conflicting_processes: Vec<String>,
     /// Windows encrypts DNS on every connected adapter. `None`: not known.
     pub doh_active: Option<bool>,
-    /// The installed service is not the one this Vanta Deck brings.
+    /// Of the service this Vanta Deck brings.
+    pub service_version: &'static str,
+    /// The installed service is not that one.
     pub update_available: bool,
     /// One of the three files is gone (often an antivirus).
     pub files_missing: bool,

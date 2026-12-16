@@ -1,6 +1,6 @@
 import { CircleAlert } from "lucide-react";
-import { useEffect, useMemo } from "react";
-import { loadHardware, useHardware, useLiveHardware } from "@/app/hardware";
+import { useMemo } from "react";
+import { loadHardware, useFreshHardware, useHardware, useLiveHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { useShownHardware } from "./hardware-store";
 import { fanRows } from "./hardware-view";
 import { LiveCards } from "./LiveCards";
 import { Notices } from "./Notices";
-import { RemovePanel, SetupCard } from "./ServicePanels";
+import { SetupCard } from "./SetupCard";
 import { TopBar } from "./TopBar";
 
 /**
@@ -47,19 +47,12 @@ function Content() {
   const m = useT();
   const t = m.hardware;
   useLiveHardware();
+  useFreshHardware();
   const state = useShownHardware();
   const loadError = useHardware((s) => s.loadError);
   const sockets = useHardware((s) => s.sockets);
   const stale = useHardware((s) => s.stale);
   const rows = useMemo(() => (state === null ? [] : fanRows(state, sockets)), [state, sockets]);
-
-  useEffect(() => {
-    void loadHardware();
-    // Another program may have started or stopped the service meanwhile.
-    const onFocus = () => void loadHardware();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, []);
 
   if (state === null) {
     return loadError === null ? (
@@ -82,14 +75,7 @@ function Content() {
       {installed ? <TopBar state={state} rows={rows} /> : null}
       <Notices state={state} />
       <LiveCards />
-      {installed ? (
-        <>
-          <FanArea state={state} rows={rows} />
-          <RemovePanel />
-        </>
-      ) : (
-        <SetupCard pawnioVersion={state.pawnioVersion} />
-      )}
+      {installed ? <FanArea state={state} rows={rows} /> : <SetupCard pawnioVersion={state.pawnioVersion} />}
     </div>
   );
 }

@@ -33,3 +33,5 @@ pub mod protocol;
 pub mod runtime;
 pub mod storage;
 pub mod superio;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

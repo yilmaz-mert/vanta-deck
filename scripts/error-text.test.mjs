@@ -75,6 +75,7 @@ test("every code Rust sends has a text in both languages", () => {
     ["hardware.installFailed", { step: 16 }],
     ["hardware.uninstallFailed", { step: 18 }],
     ["hardware.startFailed", { code: 5 }],
+    ["hardware.bootNotChanged", { step: 3 }],
     ["hardware.stopFailed", { code: 5 }],
     ["hardware.nameTooLong", { max: 40 }],
     // What the service itself reports (crates/vanta-hw-service/src/error.rs and its engine's warnings).

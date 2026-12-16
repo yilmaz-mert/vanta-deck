@@ -20,7 +20,7 @@ use crate::core::error::AppResult;
 use crate::core::setup_files::sha256_hex;
 use crate::core::win_service::{Found, UserSid, WindowsService, program_files};
 
-const SERVICE: WindowsService = WindowsService(SERVICE_NAME);
+pub const SERVICE: WindowsService = WindowsService(SERVICE_NAME);
 /// Where PawnIO's own installer notes itself, in this order.
 const PAWNIO_KEYS: [&str; 2] = [
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO",
@@ -40,14 +40,16 @@ pub trait Machine: Send + Sync + 'static {
     /// `Err`: a Windows error code. Only asks; it does not wait.
     fn start(&self) -> Result<(), i32>;
     fn stop(&self) -> Result<(), i32>;
+    /// Whether Windows starts the service itself; `None` when it is not there.
+    fn starts_with_windows(&self) -> Option<bool>;
     fn files(&self) -> InstalledFiles;
     /// The installed PawnIO driver's version, whoever installed it.
     fn pawnio(&self) -> Option<String>;
     /// The user the app runs as.
     fn user(&self) -> Option<UserSid>;
-    /// Runs a script behind one UAC prompt, through the new file `at`; its
-    /// exit code.
-    fn run_elevated(&self, script: &str, at: &Path) -> AppResult<i32>;
+    /// Runs a script behind one UAC prompt, through the new file `at` when it
+    /// is too long for a command line; its exit code.
+    fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32>;
     /// One request to the running service.
     fn ask(&self, request: &Request) -> Result<Snapshot, HardwareError>;
 }
@@ -65,6 +67,10 @@ impl Machine for ThisPc {
 
     fn stop(&self) -> Result<(), i32> {
         SERVICE.stop()
+    }
+
+    fn starts_with_windows(&self) -> Option<bool> {
+        SERVICE.starts_with_windows()
     }
 
     fn files(&self) -> InstalledFiles {
@@ -87,8 +93,11 @@ impl Machine for ThisPc {
         UserSid::current()
     }
 
-    fn run_elevated(&self, script: &str, at: &Path) -> AppResult<i32> {
-        elevate::run_elevated_script_file(script, at)
+    fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32> {
+        match at {
+            Some(path) => elevate::run_elevated_script_file(script, path),
+            None => elevate::run_elevated_script(script),
+        }
     }
 
     fn ask(&self, request: &Request) -> Result<Snapshot, HardwareError> {

@@ -38,7 +38,7 @@ export function Notices({ state }: { state: HardwareState }) {
 }
 
 /** Why the last action failed; stays until the next one. */
-function Failure() {
+export function Failure() {
   const t = useT().hardware.setup;
   const failure = useHardwarePage((s) => s.failure);
   if (failure === null) return null;

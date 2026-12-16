@@ -1,8 +1,10 @@
 // Run with `pnpm test`: the hardware page's rules, its curve editor and its words in both languages.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hardwareDiagnosis } from "../src/features/hardware/diagnosis.ts";
 import {
   addPoint,
+  calibratable,
   canRepair,
   copyCurve,
   copyTargets,
@@ -11,9 +13,14 @@ import {
   fanLine,
   fanName,
   fanRows,
+  firstFan,
   floorOf,
+  inOrder,
   MAX_POINTS,
+  moveFan,
   movePoint,
+  mustTurn,
+  orderToSave,
   problems,
   removePoint,
   sceneOf,
@@ -58,10 +65,14 @@ const state = (patch = {}) => ({
   ],
   fans: [],
   filesMissing: false,
+  serviceVersion: "0.1.0",
   updateAvailable: false,
   pawnioVersion: "2.2.0",
+  startOnBoot: false,
   ...patch,
 });
+/** What the user said about a socket. */
+const label = (id, patch = {}) => ({ fanId: `nct6793d/${id}`, name: null, hidden: false, position: null, protected: false, ...patch });
 const fan = (id, patch = {}) => ({ id: `nct6793d/${id}`, label: `FAN${id}`, rpm: 900, dutyPercent: 40, controllable: true, ...patch });
 const engine = (patch = {}) => ({ paused: false, critical: false, boostSecsLeft: 0, calibration: null, fans: {}, warnings: [], ...patch });
 const service = (patch = {}) => ({ profile: "balanced", engine: engine(), driver: { connected: true, problems: [] }, calibrations: {}, controlError: null, ...patch });
@@ -183,9 +194,40 @@ test("every socket has its settings in the chosen profile; an empty read-only on
   ]);
   const ruled = fanRows(state({ heldProfile: "gaming" }), sockets);
   assert.deepEqual([ruled[0].settings.sensors, ruled[0].following.sensors], [["cpu", "gpu"], ["gpu"]], "a rule's profile is used, the user's own is edited");
-  const named = state({ fans: [{ fanId: "nct6793d/1", name: "Ön üst", hidden: true }, { fanId: "nct6793d/3", name: null, hidden: false }] });
+  const named = state({ fans: [label(1, { name: "Ön üst", hidden: true }), label(3)] });
   const [first, , third] = fanRows(named, sockets);
   assert.deepEqual([fanName(first), first.hidden, third.hidden, fanName(third)], ["Ön üst", true, false, "FAN3"], "the user's word counts");
+});
+
+const ids = (rows) => rows.map((row) => Number((row.id ?? row).split("/")[1]));
+
+test("the fans stand where the user put them; a new socket comes last", () => {
+  const sockets = socketsOf(telemetry());
+  const placed = fanRows(state({ fans: [label(2, { position: 0 }), label(1, { position: 1, name: "Arka" })] }), sockets);
+  assert.deepEqual(ids(placed), [2, 1, 3, 4]);
+  assert.deepEqual([placed[2].auto, placed[0].auto], [true, false], "nobody said anything about the empty one");
+  assert.deepEqual(ids(orderToSave(placed)), [2, 1, 4], "or it would be shown from then on");
+  assert.deepEqual(ids(inOrder(placed, ["nct6793d/4", "nct6793d/2", "nct6793d/1"])), [4, 2, 1, 3], "one that came while another was dragged");
+  assert.equal(inOrder(placed, null), placed);
+  assert.equal(firstFan(placed)?.id, "nct6793d/2");
+  assert.equal(firstFan([]), undefined);
+});
+
+test("one press moves a fan one place on the screen, past the hidden ones", () => {
+  const rows = fanRows(state({ fans: [label(2, { hidden: true })] }), socketsOf(telemetry()));
+  assert.deepEqual(ids(rows), [1, 2, 3, 4], "2 is hidden, 3 hid itself");
+  assert.deepEqual(ids(moveFan(rows, "nct6793d/1", 1, false)), [4, 2, 3, 1], "the hidden ones keep their places");
+  assert.deepEqual(ids(moveFan(rows, "nct6793d/1", 1, true)), [2, 1, 3, 4]);
+  assert.deepEqual([moveFan(rows, "nct6793d/1", -1, true), moveFan(rows, "nct6793d/4", 1, false), moveFan(rows, "nct6793d/2", 1, false)], [null, null, null], "at the end, or not on the screen");
+});
+
+test("a fan the user protects is treated like the processor's", () => {
+  const t = telemetry({}, { fans: [fan(1), fan(2), fan(3, { cpu: true }), fan(4)] });
+  const rows = fanRows(state({ fans: [label(2, { protected: true }), label(4, { hidden: true })] }), socketsOf(t));
+  assert.deepEqual(rows.map(mustTurn), [false, true, true, false]);
+  assert.deepEqual(ids(calibratable(rows)), [1], "calibration stops a fan");
+  assert.deepEqual(copyTargets(rows, "nct6793d/1").map((target) => target.locked), [true, true]);
+  assert.equal(floorOf(rows[1], { ...rows[1].settings, minDuty: 0 }, null), 20);
 });
 
 /** What each fan's line says: a status, and what is running besides. */
@@ -304,6 +346,26 @@ test("points are added at the curve's height and removed down to two", () => {
   assert.equal(addPoint(full, 99), null);
   assert.equal(removePoint(BALANCED, 0).length, 4);
   assert.equal(removePoint(curve([30, 30], [80, 90]), 0).length, 2);
+});
+
+// ── To send along ─────────────────────────────────────────────────────────
+
+test("the copied diagnosis has the versions and the sockets, and nothing the user wrote", () => {
+  const boardFans = [fan(1, { cpu: true }), fan(2, { rpm: null })];
+  const chips = [{ name: "NCT6793D", id: 0xd121, revision: 1, baseAddress: 0x290, readOnly: false }];
+  const live = service({
+    engine: engine({ critical: true, fans: { "nct6793d/1": { control: "curve", targetDuty: 40, goalDuty: 45, floorDuty: 20, tempC: 50, stalled: true } }, warnings: [{ code: "hardware.fanStalled", message: "Ahmet'in fanı" }] }),
+    calibrations: { "nct6793d/1": { connected: true, maxRpm: 1500, minSpinDuty: 22, startDuty: 30 } },
+  });
+  const named = state({ fans: [label(1, { name: "Ahmet'in fanı", protected: true })], status: { state: "running" } });
+  const text = hardwareDiagnosis("0.1.0", named, telemetry({ service: live }, { fans: boardFans, board: { name: "ROG STRIX", chips, temps: [] } }));
+  for (const part of ["Vanta Deck 0.1.0", "VantaDeckHw: running", "PawnIO: 2.2.0", "profile: balanced", "critical", "hardware.fanStalled", "NCT6793D, id 0xd121, revision 0x1, at 0x290", "nct6793d/1 FAN1: 900 RPM, 40%, curve -> 45%, floor 20%, calibrated 22-100% up to 1500 RPM [CPU, protected, stalled]", "nct6793d/2 FAN2: ?, 40%"]) {
+    assert.ok(text.includes(part), `${part}\n${text}`);
+  }
+  for (const own of ["Ahmet", "ROG", "\\", "undefined", "null"]) assert.ok(!text.includes(own), own);
+  const stopped = hardwareDiagnosis("0.1.0", state({ status: { state: "error", code: "hardware.serviceFailed", message: "C:\\Users\\x" }, pawnioVersion: null, updateAvailable: true }), null);
+  assert.match(stopped, /error \(hardware\.serviceFailed\)\n.*another build.*\n.*PawnIO: none/);
+  assert.ok(!stopped.includes("Users"));
 });
 
 // ── Words ─────────────────────────────────────────────────────────────────

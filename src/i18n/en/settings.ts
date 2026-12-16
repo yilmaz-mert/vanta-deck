@@ -2,7 +2,7 @@ import type { Messages } from "../tr/index.ts";
 
 export const settings: Messages["settings"] = {
   title: "Settings",
-  description: "Interface preferences, library sources, cloud backup, catalog sources, downloads, shortcuts and app data.",
+  description: "Interface preferences, library sources, cloud backup, catalog sources, downloads, system services, shortcuts and app data.",
   categories: "Settings categories",
   tabs: {
     appearance: "Appearance",
@@ -10,7 +10,35 @@ export const settings: Messages["settings"] = {
     cloud: "Cloud Save",
     catalog: "Repack Games",
     downloads: "Downloads",
+    services: "System Services",
     system: "Shortcuts & System",
+  },
+  services: {
+    intro: "These two services run apart from Vanta Deck. Remove them here before you uninstall Vanta Deck: the app's uninstaller doesn't delete them.",
+    version: "Version",
+    outdated: "Update available",
+    pawnio: "PawnIO driver",
+    pawnioHint: "Shared with other programs; an installed driver is left alone.",
+    windivert: "WinDivert driver",
+    windivertHint: "Loaded when the DPI engine starts; other DPI tools may use the same driver.",
+    noDriver: "Not installed",
+    startOnBoot: "Start with Windows",
+    startOnBootHint: {
+      hardware: "The fans follow your profile even before Vanta Deck is opened. Windows asks for administrator approval when you change this.",
+      dpi: "The engine runs even before Vanta Deck is opened. Windows asks for administrator approval when you change this.",
+    },
+    absent: {
+      hardware: "If you want Vanta Deck to run the fans, install it on the Hardware & Fans page.",
+      dpi: "If you need to reach sites your provider blocks, install it on the Network page.",
+    },
+    remove: "Remove…",
+    copyInfo: "Copy Diagnostics",
+    copyInfoHint: {
+      hardware: "Versions, status, error codes and fan sockets. No names you gave, folder paths or account details.",
+      dpi: "Versions, settings, status and error codes. No domains, folder paths or account details.",
+    },
+    copyFailed: "Couldn't copy",
+    open: "Service Settings",
   },
   appearance: {
     title: "Appearance",

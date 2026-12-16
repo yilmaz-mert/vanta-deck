@@ -19,6 +19,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use winreg::RegKey;
@@ -124,13 +125,24 @@ fn parse(arguments: &[String]) -> Option<Mode> {
     }
 }
 
-fn machine(modules: Option<&Path>) -> HwResult<Machine> {
+fn machine(modules: Option<&Path>, patience: Duration) -> HwResult<Machine> {
     let program = std::env::current_exe().map_err(|err| HwError::Service(err.to_string()))?;
-    Ok(Machine::open(modules.or(program.parent()).unwrap_or(Path::new("."))))
+    Ok(Machine::open(modules.or(program.parent()).unwrap_or(Path::new(".")), patience))
 }
 
 fn open(options: &Options) -> HwResult<Runtime<Machine>> {
-    Runtime::open(machine(options.modules.as_deref())?, options.files(), Boot { time: boot_time(), id: boot_id() })
+    let booted = boot_time();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_secs()).unwrap_or_default();
+    Runtime::open(machine(options.modules.as_deref(), patience(booted, now))?, options.files(), Boot { time: booted, id: boot_id() })
+}
+
+/// Windows starts drivers and services side by side: one that starts with it
+/// may be here before PawnIO is, and looks for the fans only once. Later on a
+/// driver that is not there is not coming.
+fn patience(booted: u64, now: u64) -> Duration {
+    const STARTING_SECS: u64 = 180;
+    let starting = booted > 0 && now.saturating_sub(booted) < STARTING_SECS;
+    if starting { Duration::from_secs(10) } else { Duration::ZERO }
 }
 
 /// Windows counts its starts for its prefetcher. Read only.
@@ -166,10 +178,10 @@ struct Probe {
 }
 
 fn probe(modules: Option<&Path>) -> HwResult<()> {
-    let mut machine = machine(modules)?;
+    let mut machine = machine(modules, Duration::ZERO)?;
     machine.settle();
     let readings = machine.read();
-    let report = Probe { version: env!("CARGO_PKG_VERSION"), driver: machine.driver(), readings };
+    let report = Probe { version: vanta_hw_service::VERSION, driver: machine.driver(), readings };
     say(serde_json::to_string_pretty(&report).map_err(|err| HwError::Service(err.to_string()))?);
     Ok(())
 }
@@ -222,6 +234,14 @@ mod tests {
         ] {
             assert_eq!(mode(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn the_driver_is_waited_for_only_while_windows_starts() {
+        let long = patience(1_000, 1_020);
+        assert!(long > Duration::ZERO && long < Duration::from_secs(20), "Windows is told to wait twenty seconds at most");
+        assert_eq!((patience(1_000, 1_180), patience(0, 20)), (Duration::ZERO, Duration::ZERO), "later, or when the start is not known");
+        assert_eq!(patience(1_000, 900), long, "the clock was set back");
     }
 
     #[test]

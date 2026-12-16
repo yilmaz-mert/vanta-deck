@@ -14,7 +14,7 @@ use vanta_dpi_service::config::Config;
 
 use super::model::DpiSetupError;
 use crate::core::setup_files::Checked;
-use crate::core::win_service::UserSid;
+use crate::core::win_service::{StartMode, UserSid};
 
 const INSTALL: &str = include_str!("install.ps1");
 const UNINSTALL: &str = include_str!("uninstall.ps1");
@@ -30,20 +30,6 @@ const EXIT_DRIVER_LEFT: i32 = 40;
 pub const OTHER_TOOLS: &[&str] =
     &["breeze-flow", "goodbyedpi", "winws", "winws2", "zapret", "ciadpi", "byedpi", "spoofdpi", "greentunnel", "powertunnel"];
 
-/// When Windows starts the service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartMode {
-    /// Only when asked.
-    Demand,
-    WithWindows,
-}
-
-impl StartMode {
-    pub fn from_setting(start_on_boot: bool) -> Self {
-        if start_on_boot { Self::WithWindows } else { Self::Demand }
-    }
-}
-
 fn base64_path(path: &Path) -> Result<String, DpiSetupError> {
     // A path Windows can hold but text cannot: nothing to be done with it here.
     path.to_str().map(|text| STANDARD.encode(text)).ok_or(DpiSetupError::InstallFailed(0))
@@ -57,14 +43,10 @@ pub fn install_script(files: &[&Checked], sid: &UserSid, config: &Config, mode: 
         list.push(format!("  @{{ Name = '{}'; Sha256 = '{}'; From = '{}' }}", file.name, file.sha256, base64_path(file.path())?));
     }
     let config = serde_json::to_vec_pretty(config).map_err(|_| DpiSetupError::ConfigNotWritten)?;
-    let mode = match mode {
-        StartMode::Demand => "Manual",
-        StartMode::WithWindows => "Automatic",
-    };
     Ok(INSTALL
         .replace("@FILES@", &list.join("\n"))
         .replace("@CONFIG@", &STANDARD.encode(config))
-        .replace("@MODE@", mode)
+        .replace("@MODE@", mode.word())
         .replace("@SERVICE_SDDL@", &sid.service_sddl())
         .replace("@DATA_SDDL@", &sid.data_sddl()))
 }
@@ -72,15 +54,6 @@ pub fn install_script(files: &[&Checked], sid: &UserSid, config: &Config, mode: 
 pub fn uninstall_script() -> String {
     let tools: Vec<String> = OTHER_TOOLS.iter().map(|name| format!("'{name}'")).collect();
     UNINSTALL.replace("@TOOLS@", &tools.join(", "))
-}
-
-/// Short enough for the command line.
-pub fn start_mode_script(mode: StartMode) -> String {
-    let mode = match mode {
-        StartMode::Demand => "demand",
-        StartMode::WithWindows => "auto",
-    };
-    format!("$sc=[Environment]::SystemDirectory+'\\sc.exe';& $sc config VantaDeckDpi start= {mode}|Out-Null;exit $LASTEXITCODE")
 }
 
 pub fn installed(code: i32) -> Result<(), DpiSetupError> {
@@ -105,6 +78,7 @@ mod tests {
     use std::fs;
     use std::process::Command;
 
+    use super::super::machine::SERVICE;
     use super::*;
     use crate::core::elevate;
     use crate::core::error::AppResult;
@@ -167,8 +141,8 @@ mod tests {
         let scripts = [
             sample(&Config::default(), StartMode::Demand)?,
             uninstall_script(),
-            start_mode_script(StartMode::Demand),
-            start_mode_script(StartMode::WithWindows),
+            SERVICE.start_mode_script(StartMode::Demand),
+            SERVICE.start_mode_script(StartMode::WithWindows),
         ];
         for script in scripts {
             let parse = "$e = $null; [void][Management.Automation.Language.Parser]::ParseInput($env:VANTA_TEST, [ref]$null, [ref]$e); $e.Count; $e";

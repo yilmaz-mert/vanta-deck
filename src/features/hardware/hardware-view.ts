@@ -107,6 +107,10 @@ export interface FanRow extends FanSocket {
   /** The user's. */
   name: string | null;
   hidden: boolean;
+  /** Hidden by itself: nobody said so. */
+  auto: boolean;
+  /** The user said it must never stand still. */
+  protected: boolean;
   /** In the profile the user chose. */
   settings: FanSettings;
   /** It has settings of its own in that profile. */
@@ -122,20 +126,26 @@ export interface FanRow extends FanSocket {
 export const profileOf = (state: HardwareState, id: string): FanProfile | null => state.profiles.find((p) => p.id === id) ?? null;
 
 /**
- * Every fan the chip has, in its order. A socket that can only be read and
- * stands still is hidden by itself: there is nothing to see and nothing to set.
+ * Every fan the chip has: the ones the user placed, then the others in the
+ * chip's order. A socket that can only be read and stands still is hidden by
+ * itself: there is nothing to see and nothing to set.
  */
 export function fanRows(state: HardwareState, sockets: readonly FanSocket[]): FanRow[] {
   const profile = profileOf(state, state.activeProfile);
   if (profile === null) return [];
   const used = profileOf(state, state.heldProfile ?? state.activeProfile) ?? profile;
-  return sockets.map((socket) => {
+  const labels = new Map(state.fans.map((label) => [label.fanId, label]));
+  const place = ({ id }: FanSocket) => labels.get(id)?.position ?? Number.MAX_SAFE_INTEGER;
+  return [...sockets].sort((a, b) => place(a) - place(b)).map((socket) => {
     const { id, controllable, empty } = socket;
-    const label = state.fans.find((f) => f.fanId === id);
+    const label = labels.get(id);
+    const auto = label === undefined && !controllable && empty;
     return {
       ...socket,
       name: label?.name ?? null,
-      hidden: label?.hidden ?? (!controllable && empty),
+      hidden: label?.hidden ?? auto,
+      auto,
+      protected: label?.protected ?? false,
       settings: profile.fans[id] ?? profile.others,
       custom: profile.fans[id] !== undefined,
       shared: profile.others,
@@ -146,6 +156,39 @@ export function fanRows(state: HardwareState, sockets: readonly FanSocket[]): Fa
 }
 
 export const fanName = (fan: Pick<FanRow, "name" | "label">): string => fan.name ?? fan.label;
+
+/** The fan to show while the user has picked none. */
+export function firstFan(rows: readonly FanRow[]): FanRow | undefined {
+  const seen = rows.filter((fan) => !fan.hidden);
+  return seen.find((fan) => fan.controllable && !fan.empty) ?? seen[0];
+}
+
+/** It must not stand still: it cools the processor, or the user said so. */
+export const mustTurn = (fan: Pick<FanRow, "cpu" | "protected">): boolean => fan.cpu || fan.protected;
+
+// ── Their order ───────────────────────────────────────────────────────────
+
+/** The rows as they lie under the user's hand; `null` = nothing is moved right now. */
+export function inOrder(rows: readonly FanRow[], order: readonly string[] | null): readonly FanRow[] {
+  if (order === null) return rows;
+  const place = (fan: FanRow) => (order.includes(fan.id) ? order.indexOf(fan.id) : order.length);
+  return [...rows].sort((a, b) => place(a) - place(b));
+}
+
+/**
+ * The order after one fan changed places with its neighbour on the screen.
+ * Hidden ones between the two stay where they are. `null` = it is at the end.
+ */
+export function moveFan(rows: readonly FanRow[], fan: string, by: -1 | 1, showHidden: boolean): string[] | null {
+  const seen = rows.filter((row) => showHidden || !row.hidden).map((row) => row.id);
+  const at = seen.indexOf(fan);
+  const other = at < 0 ? undefined : seen[at + by];
+  if (other === undefined) return null;
+  return rows.map(({ id }) => (id === fan ? other : id === other ? fan : id));
+}
+
+/** What is saved: a socket that hid itself has no place, or it would be shown from then on. */
+export const orderToSave = (rows: readonly FanRow[]): string[] => rows.filter((fan) => !fan.auto).map((fan) => fan.id);
 
 /** Why a fan turns as it does, for one line of text. */
 export interface FanLine {
@@ -204,10 +247,13 @@ function hotter(settings: FanSettings, readings: HardwareReadings): { source: "c
   return gpu === null || (cpu !== null && cpu >= gpu) ? { source: "cpu", temp: cpu } : { source: "gpu", temp: gpu };
 }
 
-/** What can be done with another fan's curve: fans that must not stop keep theirs. */
+/** Where a fan's curve can go: fans that must not stop keep theirs. */
 export function copyTargets(rows: readonly FanRow[], from: string): Array<{ fan: FanRow; locked: boolean }> {
-  return rows.filter((fan) => fan.id !== from && fan.controllable && !fan.empty && !fan.hidden).map((fan) => ({ fan, locked: fan.cpu }));
+  return rows.filter((fan) => fan.id !== from && fan.controllable && !fan.empty && !fan.hidden).map((fan) => ({ fan, locked: mustTurn(fan) }));
 }
+
+/** "Calibrate all": calibration stops a fan, so those that must turn are left out. */
+export const calibratable = (rows: readonly FanRow[]): string[] => rows.filter((fan) => fan.controllable && !fan.empty && !fan.hidden && !mustTurn(fan)).map((fan) => fan.id);
 
 /** The top of a fan's own graph: a round number above everything in it. */
 export const rpmScale = (top: number): number => Math.max(1000, Math.ceil(top / 500) * 500);
@@ -240,17 +286,17 @@ export function withMode({ settings, shared, kept }: Pick<FanRow, "settings" | "
   }
 }
 
-/** `vanta_hw_service::engine::CPU_FLOOR` */
+/** `vanta_hw_service::engine::CPU_FLOOR`; also of fans the user protects (`hardware::repo`). */
 export const CPU_FLOOR = 20;
 
 /**
  * The slowest the fan turns with these settings: the setting itself, what
- * calibration found, what cools the processor, or what the service learned
+ * calibration found, what must not stop, or what the service learned
  * from a fan that kept stopping (only the service knows that one).
  */
 export function floorOf(fan: FanRow, settings: FanSettings, service: LiveHardwareService | null): number {
   const calibration = service?.calibrations[fan.id];
-  const own = Math.max(calibration?.connected ? calibration.minSpinDuty : 0, fan.cpu ? CPU_FLOOR : 0);
+  const own = Math.max(calibration?.connected ? calibration.minSpinDuty : 0, mustTurn(fan) ? CPU_FLOOR : 0);
   const told = service?.engine.fans[fan.id]?.floorDuty ?? 0;
   const learned = told > Math.max(own, fan.following.minDuty) ? told : 0;
   return Math.max(settings.minDuty, own, learned);

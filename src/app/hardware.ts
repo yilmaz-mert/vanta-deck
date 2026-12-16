@@ -46,6 +46,16 @@ export async function loadHardware(): Promise<void> {
   }
 }
 
+/** The service's state while the component is on screen. Another program may have started or stopped it meanwhile. */
+export function useFreshHardware(): void {
+  useEffect(() => {
+    const look = () => void loadHardware();
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, []);
+}
+
 const RETRY_MS = 3000;
 /** While the two disagree for longer (the service is starting), not every second. */
 const RELOAD_MS = 4000;

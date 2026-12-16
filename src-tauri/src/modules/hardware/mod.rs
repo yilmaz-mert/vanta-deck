@@ -15,8 +15,9 @@
 //! and only while a page asks (`telemetry`) — never over the event bus.
 //!
 //! Vanta Deck itself is never elevated and never touches the driver.
-//! Installing and removing are one fixed script behind one UAC prompt each;
-//! everything else needs none, because the installation gives this Windows
+//! Installing, removing and "start with Windows" (off until the user asks for
+//! it) are one fixed script behind one UAC prompt each; everything else needs
+//! none, because the installation gives this Windows
 //! user exactly the rights for it: start, stop and query on the service, its
 //! pipe, and one config file. Programs lie in
 //! `%ProgramFiles%\Vanta Deck\hardware\`, where only administrators may write.
@@ -227,6 +228,21 @@ impl Hardware {
 
     pub async fn set_label(&self, fan: FanId, name: Option<String>, hidden: bool) -> AppResult<HardwareState> {
         self.with(self.turn().await?, move |engine| engine.set_label(&fan, name.as_deref(), hidden)).await?;
+        self.state().await
+    }
+
+    pub async fn set_order(&self, fans: Vec<FanId>) -> AppResult<HardwareState> {
+        self.with(self.turn().await?, move |engine| engine.set_order(&fans)).await?;
+        self.state().await
+    }
+
+    pub async fn set_protected(&self, fan: FanId, on: bool) -> AppResult<HardwareState> {
+        self.tell(move |engine| engine.set_protected(&fan, on)).await?;
+        self.state().await
+    }
+
+    pub async fn set_start_on_boot(&self, on: bool) -> AppResult<HardwareState> {
+        self.with(self.turn().await?, move |engine| engine.set_start_on_boot(on)).await?;
         self.state().await
     }
 

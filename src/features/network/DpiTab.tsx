@@ -1,5 +1,6 @@
-import { Check, CircleAlert, Download, Gauge, Play, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { Check, CircleAlert, Download, Gauge, Play, Search, ServerCog, ShieldCheck, SlidersHorizontal, Square, X } from "lucide-react";
 import { useId } from "react";
+import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { SERVICE_TONES } from "@/components/network/DpiBadge";
 import { Button } from "@/components/ui/button";
@@ -9,13 +10,14 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Strip } from "@/components/ui/strip";
-import { Switch } from "@/components/ui/switch";
+import { ToggleRow } from "@/components/ui/toggle-row";
 import { formatCount, useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
 import type { DpiAccessResult, DpiProfileId, DpiSettings, DpiState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { DomainLists } from "./DpiDomains";
-import { changeSettings, findBestProfile, installDpi, loadDpi, startDpi, stopDpi, testAccess, uninstallDpi, useDpi, useLiveDpi } from "./dpi-store";
+import { Failure, RepairButton } from "./DpiNotices";
+import { changeSettings, findBestProfile, installDpi, loadDpi, startDpi, stopDpi, testAccess, useDpi, useLiveDpi } from "./dpi-store";
 import { advice, DPI_PROFILES, type DpiStrip, resultOf, strips } from "./dpi-view";
 import { useNetwork } from "./network-store";
 
@@ -51,7 +53,6 @@ export function DpiTab() {
       ))}
       <SettingsPanel settings={state.settings} activeProfile={state.activeProfile} />
       <DomainLists learned={state.autoLearned} include={state.include} exclude={state.exclude} autoLearn={state.settings.autoLearn} />
-      <RemovePanel />
       <ConflictDialog others={state.conflictingProcesses} />
     </div>
   );
@@ -98,6 +99,7 @@ function StatusPanel({ state }: { state: DpiState }) {
   const busy = useDpi((s) => s.busy);
   const access = useDpi((s) => s.access);
   const search = useDpi((s) => s.search);
+  const openSettings = useUiStore((s) => s.openSettings);
   const { status, counters } = state;
   const running = status.state === "running";
   const problem =
@@ -139,6 +141,9 @@ function StatusPanel({ state }: { state: DpiState }) {
               {busy === "start" ? t.starting : t.start}
             </Button>
           )}
+          <Button size="icon" variant="ghost" className="-mr-1.5" aria-label={m.settings.services.open} title={m.settings.services.open} onClick={() => openSettings("services")}>
+            <ServerCog aria-hidden />
+          </Button>
         </div>
       </div>
 
@@ -253,29 +258,6 @@ function SearchResult({ state }: { state: DpiState }) {
 
 // ── Strips ────────────────────────────────────────────────────────────────
 
-function RepairButton({ label }: { label: string }) {
-  const t = useT().network.dpi;
-  const busy = useDpi((s) => s.busy);
-  return (
-    <Button size="sm" disabled={busy !== null} title={t.setup.repairHint} onClick={() => void installDpi()}>
-      {busy === "install" ? <VantaLoader size={16} tone="mono" /> : <RefreshCw aria-hidden />}
-      {busy === "install" ? t.setup.installing : label}
-    </Button>
-  );
-}
-
-function Failure() {
-  const t = useT().network.dpi;
-  const failure = useDpi((s) => s.failure);
-  if (failure === null) return null;
-  return (
-    <Strip tone="error" action={failure.repair ? <RepairButton label={t.setup.repair} /> : undefined}>
-      <p className="font-medium">{failure.title}</p>
-      <p className="text-muted-foreground select-text">{failure.message}</p>
-    </Strip>
-  );
-}
-
 function StateStrip({ id, others }: { id: DpiStrip; others: readonly string[] }) {
   const t = useT().network.dpi;
   const setTab = useNetwork((s) => s.setTab);
@@ -355,8 +337,8 @@ function SettingsPanel({ settings, activeProfile }: { settings: DpiSettings; act
         </div>
 
         <div className="grid gap-x-8 gap-y-4 border-t border-hairline pt-4 @3xl:grid-cols-2">
-          {(["autoLearn", "discordUdpVoice", "quicDrop", "startOnBoot"] as const).map((key) => (
-            <Toggle key={key} title={s.switches[key].title} hint={s.switches[key].hint} checked={settings[key]} disabled={busy} onChange={(on) => void changeSettings({ [key]: on })} />
+          {(["autoLearn", "discordUdpVoice", "quicDrop"] as const).map((key) => (
+            <ToggleRow key={key} title={s.switches[key].title} hint={s.switches[key].hint} checked={settings[key]} disabled={busy} onChange={(on) => void changeSettings({ [key]: on })} />
           ))}
         </div>
       </div>
@@ -364,61 +346,7 @@ function SettingsPanel({ settings, activeProfile }: { settings: DpiSettings; act
   );
 }
 
-function Toggle({ title, hint, checked, disabled, onChange }: { title: string; hint: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
-  const id = useId();
-  return (
-    <div className="flex items-start gap-4">
-      <div className="min-w-0 flex-1">
-        <p id={id} className="text-[13px] font-medium text-foreground">
-          {title}
-        </p>
-        <p id={`${id}-hint`} className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-          {hint}
-        </p>
-      </div>
-      <Switch className="mt-0.5" aria-labelledby={id} aria-describedby={`${id}-hint`} checked={checked} disabled={disabled} onCheckedChange={onChange} />
-    </div>
-  );
-}
-
-// ── Removing, and starting next to another tool ───────────────────────────
-
-function RemovePanel() {
-  const m = useT();
-  const t = m.network.dpi.remove;
-  const busy = useDpi((s) => s.busy);
-  const open = useDpi((s) => s.asking === "uninstall");
-  const ask = useDpi((s) => s.ask);
-  return (
-    <Panel className="flex-row flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4">
-      <p className="min-w-0 flex-1 basis-[320px] text-[13px] leading-relaxed text-muted-foreground">{t.hint}</p>
-      <Button className="text-destructive" disabled={busy !== null} onClick={() => ask("uninstall")}>
-        {busy === "uninstall" ? <VantaLoader size={16} tone="mono" /> : <Trash2 aria-hidden />}
-        {busy === "uninstall" ? t.running : t.action}
-      </Button>
-      <Dialog open={open} onOpenChange={(on) => ask(on ? "uninstall" : null)}>
-        <DialogContent size="sm" title={t.title} description={t.body}>
-          <DialogBody>
-            <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[13px] leading-relaxed text-muted-foreground">
-              {t.points.map((point) => (
-                <li key={point}>{point}</li>
-              ))}
-            </ul>
-          </DialogBody>
-          <DialogFooter className="justify-end">
-            <DialogClose asChild>
-              <Button variant="ghost">{m.common.cancel}</Button>
-            </DialogClose>
-            <Button className="text-destructive" onClick={() => void uninstallDpi()}>
-              <Trash2 aria-hidden />
-              {t.action}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </Panel>
-  );
-}
+// ── Starting next to another tool ─────────────────────────────────────────
 
 function ConflictDialog({ others }: { others: readonly string[] }) {
   const m = useT();

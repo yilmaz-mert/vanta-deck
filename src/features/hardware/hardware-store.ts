@@ -16,13 +16,13 @@ import { notify } from "@/app/notices";
 import { getT } from "@/i18n";
 import { errorMessage, type FanChanges, type HardwareState, type HardwareTelemetry, IpcCallError, ipc } from "@/lib/tauri";
 import { createSaver, type FanHistory, NOTHING_UNSAVED, remembered, sameSettings, takeBack, type Unsaved, withUnsaved } from "./fan-saver";
-import { BOOST_SECONDS, canRepair, profileOf } from "./hardware-view";
+import { BOOST_SECONDS, canRepair, type FanRow, fanRows, firstFan, inOrder, moveFan, orderToSave, profileOf } from "./hardware-view";
 
 /** One at a time; Rust refuses a second one too. */
-export type ServiceAction = "install" | "uninstall" | "start" | "stop";
+export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "boot";
 
 /** Passes by itself; the measurements show it. */
-export type FanAction = "boost" | "identify" | "calibrate" | "label";
+export type FanAction = "boost" | "identify" | "calibrate" | "label" | "protect";
 
 interface HardwarePageStore {
   busy: ServiceAction | null;
@@ -36,6 +36,10 @@ interface HardwarePageStore {
   /** In a narrow window they lie over the page. */
   drawer: boolean;
   showHidden: boolean;
+  /** The list as it lies under the user's hand, until Rust has it. */
+  order: string[] | null;
+  /** The fan moved last, for screen readers. */
+  placed: { fan: string; place: number; count: number } | null;
   unsaved: Unsaved;
   /** Of this session, by profile. */
   history: Partial<Record<string, FanHistory>>;
@@ -55,6 +59,8 @@ export const useHardwarePage = create<HardwarePageStore>()((set) => ({
   selected: null,
   drawer: false,
   showHidden: false,
+  order: null,
+  placed: null,
   unsaved: NOTHING_UNSAVED,
   history: {},
   reset: {},
@@ -135,6 +141,9 @@ export const startHardware = () => run("start", getT().hardware.notices.startFai
 
 export const stopHardware = () => run("stop", getT().hardware.notices.stopFailed, async () => acceptHardware(await ipc.hardware.stop()));
 
+/** Windows asks for administrator approval. */
+export const setStartOnBoot = (on: boolean) => run("boot", getT().hardware.notices.bootFailed, async () => acceptHardware(await ipc.hardware.setStartOnBoot(on)));
+
 // ── Profiles and fans ─────────────────────────────────────────────────────
 
 const saver = createSaver({
@@ -188,6 +197,56 @@ export function resetProfile(profileId: string): void {
   setFans(profileId, Object.fromEntries(fans.map((fan) => [fan, null])));
 }
 
+// ── The list's order ──────────────────────────────────────────────────────
+
+function listed(): readonly FanRow[] {
+  const { state: real, sockets } = useHardware.getState();
+  const { unsaved, order } = useHardwarePage.getState();
+  const state = shown(real, unsaved);
+  return state === null ? [] : inOrder(fanRows(state, sockets), order);
+}
+
+/** While a fan is dragged: only the page knows. The fan that is shown stays the same one, also when nobody picked it. */
+export function dragFans(order: string[]): void {
+  useHardwarePage.setState((s) => ({ order, selected: s.selected ?? firstFan(listed())?.id ?? null }));
+}
+
+/** Where the fan was let go. */
+export function dropFan(fan: string): void {
+  if (useHardwarePage.getState().order === null) return;
+  const seen = listed().filter((row) => useHardwarePage.getState().showHidden || !row.hidden);
+  useHardwarePage.setState({ placed: { fan, place: seen.findIndex((row) => row.id === fan) + 1, count: seen.length } });
+  void saveOrder();
+}
+
+/** One place up (-1) or down (1). */
+export function stepFan(fan: string, by: -1 | 1): void {
+  const order = moveFan(listed(), fan, by, useHardwarePage.getState().showHidden);
+  if (order === null) return;
+  dragFans(order);
+  dropFan(fan);
+}
+
+let savingOrder = false;
+
+/** One after the other: what is moved meanwhile is saved next, and only the last of it. */
+async function saveOrder(): Promise<void> {
+  if (savingOrder) return;
+  savingOrder = true;
+  try {
+    let saved: string[] | null = null;
+    for (let order = useHardwarePage.getState().order; order !== saved; order = useHardwarePage.getState().order) {
+      saved = order;
+      acceptHardware(await ipc.hardware.setFanOrder(orderToSave(listed())));
+    }
+  } catch (e) {
+    report(getT().hardware.notices.orderFailed, e);
+  } finally {
+    savingOrder = false;
+    useHardwarePage.setState({ order: null });
+  }
+}
+
 // ── What passes by itself ─────────────────────────────────────────────────
 
 /** A second press while the first is under way does nothing. */
@@ -205,6 +264,9 @@ async function tell(action: FanAction, title: string, work: () => Promise<unknow
 
 export const setFanLabel = (fan: string, name: string | null, hidden: boolean) =>
   tell("label", getT().hardware.notices.labelFailed, async () => acceptHardware(await ipc.hardware.setFanLabel(fan, name, hidden)));
+
+export const setFanProtected = (fan: string, on: boolean) =>
+  tell("protect", getT().hardware.notices.protectFailed, async () => acceptHardware(await ipc.hardware.setFanProtected(fan, on)));
 
 export const boost = (on: boolean) => tell("boost", getT().hardware.notices.commandFailed, () => ipc.hardware.boost(on ? BOOST_SECONDS : 0));
 

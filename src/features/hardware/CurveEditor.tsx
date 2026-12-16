@@ -7,7 +7,7 @@ import { formatTemp, formatWholePercent } from "@/lib/format";
 import type { CurvePoint, FanSettings } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useLive } from "./hardware-store";
-import { addPoint, CRITICAL_TEMP, dutyAt, type FanRow, MAX_POINTS, MIN_POINTS, movePoint, removePoint, slowsBelow, sourceOf, sourceTemp, widestGap } from "./hardware-view";
+import { addPoint, CRITICAL_TEMP, dutyAt, type FanRow, MAX_POINTS, MIN_POINTS, movePoint, mustTurn, removePoint, slowsBelow, sourceOf, sourceTemp, widestGap } from "./hardware-view";
 import type { Touch } from "./Range";
 
 const HEIGHT = 244;
@@ -117,7 +117,7 @@ export function CurveEditor({
   };
 
   const line = linePath(points, x, y);
-  const stops = settings.zeroRpm && !fan.cpu;
+  const stops = settings.zeroRpm && !mustTurn(fan);
 
   return (
     <div className="min-w-0">

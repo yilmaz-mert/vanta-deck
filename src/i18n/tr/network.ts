@@ -175,7 +175,6 @@ export const network = {
         },
         discordUdpVoice: { title: "Discord Ses (UDP)", hint: "Ses kanalı \"Bağlanıyor\"da kalıyorsa aç. Yazışma ve sesin çalışıyorsa gerekmez." },
         quicDrop: { title: "QUIC'i Kapat", hint: "Tarayıcıyı QUIC yerine TCP'ye döndürür. Bir site yalnızca tarayıcıda açılmıyorsa dene; bütün siteleri etkiler." },
-        startOnBoot: { title: "Windows Açılışında Başlat", hint: "Motor, Vanta Deck açılmadan da çalışır. Değiştirirken Windows yönetici onayı ister." },
       },
     },
     /** `vanta_dpi_service::profiles::Profile` */
@@ -227,7 +226,6 @@ export const network = {
       startAnyway: "Yine de Başlat",
     },
     remove: {
-      hint: "Servisi ve dosyalarını bu bilgisayardan kaldırır. Vanta Deck'i kaldırmadan önce de bunu yap: uygulamanın kaldırıcısı servisi silmez.",
       action: "DPI Motorunu Kaldır",
       running: "Kaldırılıyor…",
       title: "DPI motoru kaldırılsın mı?",

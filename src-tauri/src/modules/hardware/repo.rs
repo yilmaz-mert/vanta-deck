@@ -1,11 +1,11 @@
-//! SQL of fan profiles (migrations 27 and 28), and the service's config made of it.
+//! SQL of fan profiles and fans (migrations 27 and 28), and the service's config made of it.
 //! A row that no longer parses is left out: that fan then follows its profile.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use vanta_hw_service::config::{Config, CurvePoint, FanMode, FanSettings, Profile};
+use vanta_hw_service::config::{Config, CurvePoint, FanMode, FanSettings, Profile, is_id};
 use vanta_hw_service::engine::CPU_FLOOR;
 use vanta_hw_service::error::HwError;
 use vanta_hw_service::model::FanId;
@@ -101,21 +101,48 @@ pub fn set_fans(c: &mut Connection, profile: &str, changes: &FanChanges) -> AppR
 }
 
 pub fn labels(c: &Connection) -> AppResult<Vec<FanLabel>> {
-    let mut query = c.prepare("SELECT fan_id, name, hidden FROM hardware_fans ORDER BY fan_id")?;
-    let labels = query.query_map([], |r| Ok(FanLabel { fan_id: r.get(0)?, name: r.get(1)?, hidden: r.get(2)? }))?;
+    let mut query = c.prepare("SELECT fan_id, name, hidden, position, protected FROM hardware_fans ORDER BY position IS NULL, position, fan_id")?;
+    let labels = query.query_map([], |r| Ok(FanLabel { fan_id: r.get(0)?, name: r.get(1)?, hidden: r.get(2)?, position: r.get(3)?, protected: r.get(4)? }))?;
     Ok(labels.collect::<Result<_, _>>()?)
 }
 
-/// An empty name gives the fan its own back.
+fn known_form(fan: &str) -> AppResult<()> {
+    if is_id(fan) { Ok(()) } else { Err(HardwareError::from(HwError::UnknownFan(fan.to_owned())).into()) }
+}
+
+/// An empty name gives the fan its own back. The row stays: the page shows a
+/// socket the user said something about, even one it would hide by itself.
 pub fn set_label(c: &Connection, fan: &str, name: Option<&str>, hidden: bool) -> AppResult<()> {
+    known_form(fan)?;
     let name = name.map(str::trim).filter(|name| !name.is_empty());
     if name.is_some_and(|name| name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control)) {
         return Err(HardwareError::NameTooLong(MAX_NAME_CHARS as u64).into());
     }
-    c.execute("DELETE FROM hardware_fans WHERE fan_id = ?1", [fan])?;
-    if name.is_some() || hidden {
-        c.execute("INSERT INTO hardware_fans (fan_id, name, hidden) VALUES (?1, ?2, ?3)", params![fan, name, hidden])?;
+    c.execute(
+        "INSERT INTO hardware_fans (fan_id, name, hidden) VALUES (?1, ?2, ?3)
+         ON CONFLICT (fan_id) DO UPDATE SET name = excluded.name, hidden = excluded.hidden",
+        params![fan, name, hidden],
+    )?;
+    Ok(())
+}
+
+/// The list's new order. Fans it does not name come after the ones it does.
+pub fn set_order(c: &mut Connection, fans: &[FanId]) -> AppResult<()> {
+    fans.iter().try_for_each(|fan| known_form(fan))?;
+    let tx = c.transaction()?;
+    tx.execute("UPDATE hardware_fans SET position = NULL", [])?;
+    for (place, fan) in (0u32..).zip(fans) {
+        tx.execute(
+            "INSERT INTO hardware_fans (fan_id, position) VALUES (?1, ?2) ON CONFLICT (fan_id) DO UPDATE SET position = excluded.position",
+            params![fan, place],
+        )?;
     }
+    Ok(tx.commit()?)
+}
+
+pub fn set_protected(c: &Connection, fan: &str, on: bool) -> AppResult<()> {
+    known_form(fan)?;
+    c.execute("INSERT INTO hardware_fans (fan_id, protected) VALUES (?1, ?2) ON CONFLICT (fan_id) DO UPDATE SET protected = excluded.protected", params![fan, on])?;
     Ok(())
 }
 
@@ -263,7 +290,7 @@ mod tests {
     #[test]
     fn a_protected_fan_is_never_told_to_stop_and_the_users_choice_is_kept() -> AppResult<()> {
         Db::open_in_memory()?.run_blocking(|c| {
-            c.execute("INSERT INTO hardware_fans (fan_id, protected) VALUES ('a/1', 1)", [])?;
+            set_protected(c, "a/1", true)?;
             let curve = FanSettings { min_duty: 5, zero_rpm: true, ..curve(&[(40, 0), (80, 100)]) };
             for (chosen, mode) in [(fixed(0), FanMode::Fixed { duty: 20 }), (curve.clone(), curve.mode.clone())] {
                 for fan in ["a/1", "a/2"] {
@@ -275,6 +302,8 @@ mod tests {
                 assert_eq!(silent.fan("a/2"), &chosen, "only the one that is protected");
                 assert!(profiles(c)?.iter().any(|p| p.fans.get("a/1") == Some(&chosen)));
             }
+            set_protected(c, "a/1", false)?;
+            assert_eq!(config(c)?.profile(SILENT).map_err(HardwareError::from)?.fan("a/1"), &curve);
             // A protected fan without settings of its own follows the profile: that must be safe too.
             for id in BUILTIN.iter().filter(|id| **id != BIOS) {
                 let others = builtin(id).map(|p| p.others).unwrap_or_default();
@@ -291,12 +320,34 @@ mod tests {
         Db::open_in_memory()?.run_blocking(|c| {
             set_label(c, "a/1", Some("  Ön üst "), false)?;
             set_label(c, "a/2", None, true)?;
-            let label = |fan: &str, name: Option<&str>, hidden| FanLabel { fan_id: fan.into(), name: name.map(str::to_owned), hidden };
+            let label = |fan: &str, name: Option<&str>, hidden| FanLabel { fan_id: fan.into(), name: name.map(str::to_owned), hidden, position: None, protected: false };
             assert_eq!(labels(c)?, [label("a/1", Some("Ön üst"), false), label("a/2", None, true)]);
             assert_eq!(code(set_label(c, "a/1", Some(&"x".repeat(41)), false)).as_deref(), Some("hardware.nameTooLong"));
+            assert_eq!(code(set_label(c, "C:\\x", None, true)).as_deref(), Some("hardware.unknownFan"));
             set_label(c, "a/1", Some(" "), false)?;
             set_label(c, "a/2", None, false)?;
-            assert!(labels(c)?.is_empty());
+            assert_eq!(labels(c)?, [label("a/1", None, false), label("a/2", None, false)], "shown on purpose is not the same as never asked");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn fans_keep_the_users_order_and_everything_else_said_about_them() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            let order = |c: &Connection| -> AppResult<Vec<(String, Option<u32>)>> { Ok(labels(c)?.into_iter().map(|l| (l.fan_id, l.position)).collect()) };
+            set_label(c, "a/1", Some("Arka"), true)?;
+            set_protected(c, "a/3", true)?;
+            set_order(c, &["a/3".into(), "a/2".into(), "a/1".into()])?;
+            assert_eq!(order(c)?, [("a/3".into(), Some(0)), ("a/2".into(), Some(1)), ("a/1".into(), Some(2))]);
+            // Renaming or showing a fan leaves it where it is.
+            set_label(c, "a/1", Some("Arka"), false)?;
+            // One that is not named goes to the end, and nothing is forgotten.
+            set_order(c, &["a/1".into(), "a/2".into()])?;
+            assert_eq!(order(c)?, [("a/1".into(), Some(0)), ("a/2".into(), Some(1)), ("a/3".into(), None)]);
+            let found = labels(c)?;
+            assert!(found.iter().any(|l| l.name.as_deref() == Some("Arka") && !l.hidden) && found.iter().any(|l| l.fan_id == "a/3" && l.protected));
+            assert_eq!(code(set_order(c, &["a/2".into(), "a 1".into()])).as_deref(), Some("hardware.unknownFan"));
+            assert_eq!(labels(c)?, found, "all of it or nothing");
             Ok(())
         })
     }

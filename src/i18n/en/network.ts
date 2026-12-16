@@ -172,7 +172,6 @@ export const network: Messages["network"] = {
         autoLearn: { title: "Learn Blocks Automatically", hint: "Adds sites whose connection is reset, or that don't answer over several tries, to the list." },
         discordUdpVoice: { title: "Discord Voice (UDP)", hint: "Turn it on if a voice channel stays at \"Connecting\". Not needed when chat and voice already work." },
         quicDrop: { title: "Turn Off QUIC", hint: "Makes browsers use TCP instead of QUIC. Try it when a site fails only in the browser; it affects every site." },
-        startOnBoot: { title: "Start with Windows", hint: "The engine runs even before Vanta Deck is opened. Windows asks for administrator approval when you change this." },
       },
     },
     profiles: {
@@ -222,7 +221,6 @@ export const network: Messages["network"] = {
       startAnyway: "Start Anyway",
     },
     remove: {
-      hint: "Removes the service and its files from this computer. Do this before you uninstall Vanta Deck too: the app's uninstaller doesn't delete the service.",
       action: "Remove DPI Engine",
       running: "Removing…",
       title: "Remove the DPI engine?",

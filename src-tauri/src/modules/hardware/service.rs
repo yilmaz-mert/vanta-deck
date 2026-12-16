@@ -21,7 +21,7 @@ use vanta_hw_service::protocol::{Request, Snapshot};
 
 use super::installer;
 use super::lock::{self, Downloads};
-use super::machine::{InstalledFiles, Machine};
+use super::machine::{InstalledFiles, Machine, SERVICE};
 use super::model::{FanChanges, HardwareError, HardwareState, UninstallReport};
 use super::repo;
 use crate::core::db::Db;
@@ -29,7 +29,7 @@ use crate::core::error::AppResult;
 use crate::core::event_bus::FanCommand;
 use crate::core::service_status::ServiceStatus;
 use crate::core::setup_files::{BLOCKED_CODES, Checked};
-use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, UserSid};
+use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, StartMode, UserSid};
 
 const POLL: Duration = Duration::from_millis(150);
 /// Stopping gives every fan back first, starting looks for the chip.
@@ -90,10 +90,16 @@ impl<M: Machine> Engine<M> {
             held_profile: lock(&self.held).clone(),
             profiles,
             fans,
+            start_on_boot: self.starts_with_windows(),
             files_missing: files.missing,
+            service_version: vanta_hw_service::VERSION,
             update_available: lock::service_sha256().is_some_and(|ours| files.service_sha256.as_deref().is_some_and(|theirs| theirs != ours)),
             pawnio_version: self.machine.pawnio(),
         })
+    }
+
+    fn starts_with_windows(&self) -> bool {
+        self.machine.starts_with_windows().unwrap_or(false)
     }
 
     pub fn has_pawnio(&self) -> bool {
@@ -177,8 +183,10 @@ impl<M: Machine> Engine<M> {
 
     fn run_install(&self, files: &[&Checked], sid: &UserSid, script_path: &Path) -> AppResult<()> {
         let was_running = matches!(self.machine.find(), Found::Running | Found::Starting);
-        let script = installer::install_script(files, sid, &self.db.run_blocking(|c| repo::config(c))?)?;
-        let code = self.machine.run_elevated(&script, script_path)?;
+        // A first installation waits for the user; a repair keeps what they chose.
+        let mode = StartMode::from_setting(self.starts_with_windows());
+        let script = installer::install_script(files, sid, &self.db.run_blocking(|c| repo::config(c))?, mode)?;
+        let code = self.machine.run_elevated(&script, Some(script_path))?;
         self.forget_files();
         if code != 0 {
             tracing::warn!(code, "the hardware installation script did not finish");
@@ -198,7 +206,7 @@ impl<M: Machine> Engine<M> {
     pub fn uninstall(&self) -> AppResult<UninstallReport> {
         fs::create_dir_all(&self.staging)?;
         let path = self.staging.join(format!("{}.ps1", uuid::Uuid::new_v4().simple()));
-        let code = self.machine.run_elevated(installer::UNINSTALL, &path);
+        let code = self.machine.run_elevated(installer::UNINSTALL, Some(&path));
         if let Err(err) = fs::remove_file(&path) {
             tracing::debug!(error = %err, "left the hardware uninstall script for the next start");
         }
@@ -211,6 +219,23 @@ impl<M: Machine> Engine<M> {
     }
 
     // ── Starting and stopping ────────────────────────────────────────────
+
+    /// Whether Windows starts the service by itself. One UAC prompt, and none
+    /// when nothing would change.
+    pub fn set_start_on_boot(&self, on: bool) -> AppResult<()> {
+        match self.machine.starts_with_windows() {
+            None => return Err(HardwareError::NotInstalled.into()),
+            Some(now) if now == on => return Ok(()),
+            Some(_) => {}
+        }
+        match self.machine.run_elevated(&SERVICE.start_mode_script(StartMode::from_setting(on)), None)? {
+            0 => {
+                tracing::info!(on, "the hardware service's start with Windows was changed");
+                Ok(())
+            }
+            code => Err(HardwareError::BootNotChanged(code).into()),
+        }
+    }
 
     /// No UAC prompt: the installation gave this user the right.
     pub fn start(&self) -> AppResult<()> {
@@ -294,6 +319,16 @@ impl<M: Machine> Engine<M> {
 
     pub fn set_label(&self, fan: &str, name: Option<&str>, hidden: bool) -> AppResult<()> {
         self.db.run_blocking(|c| repo::set_label(c, fan, name, hidden))
+    }
+
+    pub fn set_order(&self, fans: &[FanId]) -> AppResult<()> {
+        self.db.run_blocking(|c| repo::set_order(c, fans))
+    }
+
+    /// The running service follows at once: the fan may stand still right now.
+    pub fn set_protected(&self, fan: &str, on: bool) -> AppResult<Option<Snapshot>> {
+        self.db.run_blocking(|c| repo::set_protected(c, fan, on))?;
+        self.follow_config()
     }
 
     // ── What passes by itself ────────────────────────────────────────────
@@ -388,6 +423,8 @@ mod tests {
         files: Mutex<InstalledFiles>,
         answer: Mutex<fn() -> AppResult<i32>>,
         scripts: Mutex<Vec<String>>,
+        /// Only means something while there is a service.
+        with_windows: Mutex<bool>,
         pawnio: Mutex<Option<String>>,
         config: PathBuf,
         live: Mutex<Snapshot>,
@@ -420,6 +457,10 @@ mod tests {
             }
         }
 
+        fn starts_with_windows(&self) -> Option<bool> {
+            (self.find() != Found::NotInstalled).then(|| *lock(&self.with_windows))
+        }
+
         fn files(&self) -> InstalledFiles {
             lock(&self.files).clone()
         }
@@ -432,12 +473,21 @@ mod tests {
             UserSid::parse("S-1-5-21-1-2-3-1001")
         }
 
-        fn run_elevated(&self, script: &str, at: &Path) -> AppResult<i32> {
-            fs::write(at, script)?;
+        fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32> {
+            if let Some(path) = at {
+                fs::write(path, script)?;
+            }
             let code = (*lock(&self.answer))()?;
             lock(&self.scripts).push(script.to_owned());
-            if code == 0 {
-                *lock(&self.found) = if script.contains("New-Service") { Found::Stopped } else { Found::NotInstalled };
+            if code != 0 {
+                return Ok(code);
+            }
+            if script.contains("New-Service") {
+                (*lock(&self.found), *lock(&self.with_windows)) = (Found::Stopped, script.contains("$mode = 'Automatic'"));
+            } else if script.contains(" start= ") {
+                *lock(&self.with_windows) = script.contains(" start= auto");
+            } else {
+                *lock(&self.found) = Found::NotInstalled;
             }
             Ok(code)
         }
@@ -475,6 +525,7 @@ mod tests {
                 files: Mutex::default(),
                 answer: Mutex::new(|| Ok(0)),
                 scripts: Mutex::default(),
+                with_windows: Mutex::default(),
                 pawnio: Mutex::default(),
                 config: root.join("data").join(CONFIG_DIR).join(CONFIG_FILE),
                 live: Mutex::new(Snapshot { profile: BIOS.into(), ..Snapshot::default() }),
@@ -611,6 +662,53 @@ mod tests {
         assert_eq!(w.status()?, ServiceStatus::Running);
         lock(&w.pc.files).missing = true;
         assert_eq!(code(install(&w)).as_deref(), Some("hardware.antivirus"), "taken away right after the copy");
+        Ok(())
+    }
+
+    #[test]
+    fn starting_with_windows_is_the_users_choice_and_survives_a_repair() -> AppResult<()> {
+        let w = World::new(Found::NotInstalled)?;
+        assert_eq!(code(w.engine.set_start_on_boot(true)).as_deref(), Some("hardware.notInstalled"));
+        let file = checked(w.root.join("service.exe"))?;
+        let sid = w.pc.user().ok_or(HardwareError::UserUnknown)?;
+        let install = |w: &World| w.engine.run_install(&[&file], &sid, &w.root.join("setup.ps1"));
+        let on = |w: &World| -> AppResult<bool> { Ok(w.engine.state()?.start_on_boot) };
+        install(&w)?;
+        assert!(!on(&w)?, "off until somebody asks for it");
+        w.engine.set_start_on_boot(false)?;
+        assert_eq!(lock(&w.pc.scripts).len(), 1, "nothing to change, no prompt");
+
+        *lock(&w.pc.answer) = || Err(AppError::ElevationCancelled);
+        assert!(matches!(w.engine.set_start_on_boot(true), Err(AppError::ElevationCancelled)));
+        *lock(&w.pc.answer) = || Ok(5);
+        assert_eq!(code(w.engine.set_start_on_boot(true)).as_deref(), Some("hardware.bootNotChanged"));
+        assert!(!on(&w)?);
+
+        *lock(&w.pc.answer) = || Ok(0);
+        w.engine.set_start_on_boot(true)?;
+        assert_eq!((on(&w)?, w.status()?), (true, ServiceStatus::Stopped), "from the next start of Windows on");
+        install(&w)?;
+        assert!(on(&w)?, "a repair or an update keeps it");
+        w.engine.uninstall()?;
+        install(&w)?;
+        assert!(!on(&w)?, "a new installation does not bring it back");
+        Ok(())
+    }
+
+    #[test]
+    fn a_fan_that_must_not_stop_turns_again_at_once() -> AppResult<()> {
+        let w = World::new(Found::Running)?;
+        w.engine.set_profile(SILENT)?;
+        w.engine.set_fans(SILENT, &changes(&["a/1", "a/2"], 0))?;
+        let asked = lock(&w.pc.asked).len();
+        assert!(w.engine.set_protected("a/1", true)?.is_some());
+        assert_eq!(lock(&w.pc.asked).get(asked..), Some(&[Request::ReloadConfig][..]));
+        let silent = w.pc.config().and_then(|c| c.profile(SILENT)).map_err(HardwareError::from)?;
+        assert_eq!((&silent.fan("a/1").mode, &silent.fan("a/2").mode), (&FanMode::Fixed { duty: 20 }, &FanMode::Fixed { duty: 0 }));
+        // Names and order are the page's business only.
+        w.engine.set_order(&["a/2".into(), "a/1".into()])?;
+        assert_eq!(lock(&w.pc.asked).len(), asked + 1);
+        assert_eq!(w.engine.state()?.fans.iter().map(|f| (f.fan_id.as_str(), f.protected)).collect::<Vec<_>>(), [("a/2", false), ("a/1", true)]);
         Ok(())
     }
 

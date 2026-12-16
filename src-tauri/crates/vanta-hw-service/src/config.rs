@@ -227,7 +227,7 @@ fn validate_curve(points: &[CurvePoint]) -> HwResult<()> {
 }
 
 /// Ids come from files and the pipe and end up in messages and as map keys.
-fn is_id(text: &str) -> bool {
+pub fn is_id(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_/.".contains(&b))
 }
 

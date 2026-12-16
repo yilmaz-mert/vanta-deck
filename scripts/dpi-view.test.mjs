@@ -1,7 +1,7 @@
 // Run with `pnpm test`: the DPI tab's rules and its words in both languages.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advice, canRepair, DPI_PROFILES, domainOf, merge, resultOf, strips } from "../src/features/network/dpi-view.ts";
+import { advice, canRepair, DPI_PROFILES, domainOf, dpiDiagnosis, merge, resultOf, strips, WINDIVERT_VERSION } from "../src/features/network/dpi-view.ts";
 import { en } from "../src/i18n/en/index.ts";
 import { tr } from "../src/i18n/tr/index.ts";
 
@@ -18,6 +18,7 @@ const state = (patch = {}) => ({
   exclude: list(),
   conflictingProcesses: [],
   dohActive: true,
+  serviceVersion: "0.1.0",
   updateAvailable: false,
   filesMissing: false,
   ...patch,
@@ -69,6 +70,15 @@ test("a poll keeps what did not change", () => {
 test("repair is offered where installing again can help", () => {
   for (const code of ["dpi.denied", "dpi.antivirus", "dpi.driverMissing", "dpi.configNotWritten"]) assert.ok(canRepair(code), code);
   for (const code of ["dpi.conflict", "dpi.timeout", "dpi.domainInvalid", undefined]) assert.ok(!canRepair(code), String(code));
+});
+
+test("the copied diagnosis names no site", () => {
+  const learned = [{ domain: "gizli.example", learnedAt: 1, reason: "tcp_reset" }];
+  const text = dpiDiagnosis("0.1.0", state({ autoLearned: learned, include: { ...list(), own: ["benim.example"] }, conflictingProcesses: ["winws"], dohActive: null, activeProfile: "turkey_minimal", warning: { code: "dpi.driverBlocked", params: {} } }));
+  for (const part of ["VantaDeckDpi: running", "version: 0.1.0", `WinDivert: ${WINDIVERT_VERSION}`, "profile: turkey_balanced, in force: turkey_minimal", "on: autoLearn", "dpi.driverBlocked", "encrypted DNS: unknown", "other tools: winws", "5 handled, 2 left alone", "learned: 1"]) {
+    assert.ok(text.includes(part), `${part}\n${text}`);
+  }
+  for (const site of ["gizli", "benim", "discord.com"]) assert.ok(!text.includes(site), site);
 });
 
 test("profiles, groups, reasons and switches have a text in both languages", () => {

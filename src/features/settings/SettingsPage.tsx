@@ -1,4 +1,4 @@
-import { AppWindow, CloudUpload, Download, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Newspaper, Palette, PanelLeft } from "lucide-react";
+import { AppWindow, CloudUpload, Download, EyeOff, Gamepad2, HardDrive, Keyboard, type LucideIcon, Newspaper, Palette, PanelLeft, ServerCog } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
@@ -12,6 +12,8 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { CloudSettingsSection } from "@/features/cloud-save";
 import { CatalogSourcesPanel } from "@/features/catalog";
+import { HardwareServiceSection } from "@/features/hardware";
+import { DpiServiceSection } from "@/features/network";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -25,6 +27,7 @@ const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
   { id: "cloud", icon: CloudUpload },
   { id: "catalog", icon: Newspaper },
   { id: "downloads", icon: Download },
+  { id: "services", icon: ServerCog },
   { id: "system", icon: Keyboard },
 ];
 
@@ -110,6 +113,8 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       return <CatalogSourcesPanel />;
     case "downloads":
       return <DownloadsSettingsSection />;
+    case "services":
+      return <ServicesTab />;
     case "system":
       return (
         <>
@@ -121,6 +126,18 @@ function TabContent({ tab }: { tab: SettingsTab }) {
         </>
       );
   }
+}
+
+/** What runs apart from the app. Their own pages start and stop them. */
+function ServicesTab() {
+  const t = useT().settings.services;
+  return (
+    <>
+      <p className="max-w-[76ch] px-1 pb-1 text-[13px] leading-relaxed text-muted-foreground">{t.intro}</p>
+      <HardwareServiceSection />
+      <DpiServiceSection />
+    </>
+  );
 }
 
 function InterfaceSection() {

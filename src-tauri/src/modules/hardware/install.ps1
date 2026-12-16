@@ -28,6 +28,8 @@ $files = @(
 @FILES@
 )
 $configBytes = [Convert]::FromBase64String('@CONFIG@')
+# 'Manual', or 'Automatic' when the user wants it to start with Windows.
+$mode = '@MODE@'
 # The one user who may talk to the service besides administrators.
 $user = '@USER@'
 # That user may start, stop and query the service - not change or delete it.
@@ -143,14 +145,15 @@ try {
 # 5. The service. Every path is quoted; nothing in the line comes from outside.
 $q = [string][char]34
 $line = $q + $exe + $q + ' --service --config ' + $q + $config + $q + ' --data ' + $q + $data + $q + ' --user ' + $user
-$about = 'Vanta Deck hardware sensors and fan control. Runs only while started from Vanta Deck; stopping it gives the fans back to the BIOS.'
+$about = 'Vanta Deck hardware sensors and fan control. Runs while started from Vanta Deck (or with Windows, if chosen there); stopping it gives the fans back to the BIOS.'
 try {
   if ($old) {
-    $change = @{ PathName = $line; StartMode = 'Manual'; ServiceType = [byte]16; ErrorControl = [byte]1; StartName = 'LocalSystem'; DisplayName = 'Vanta Deck Hardware' }
+    $change = @{ PathName = $line; StartMode = $mode; ServiceType = [byte]16; ErrorControl = [byte]1; StartName = 'LocalSystem'; DisplayName = 'Vanta Deck Hardware' }
     $result = Get-CimInstance -ClassName Win32_Service -Filter "Name='VantaDeckHw'" | Invoke-CimMethod -MethodName Change -Arguments $change
     if ($result.ReturnValue -ne 0) { Leave 16 }
+    try { Set-Service -Name $name -Description $about } catch { }
   } else {
-    [void](New-Service -Name $name -BinaryPathName $line -DisplayName 'Vanta Deck Hardware' -Description $about -StartupType 'Manual')
+    [void](New-Service -Name $name -BinaryPathName $line -DisplayName 'Vanta Deck Hardware' -Description $about -StartupType $mode)
   }
   if ((Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $name)).ImagePath -ne $line) { Leave 16 }
 } catch { Leave 16 }

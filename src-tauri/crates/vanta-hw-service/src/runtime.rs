@@ -133,7 +133,7 @@ impl<B: HardwareBackend> Runtime<B> {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: crate::VERSION.to_owned(),
             profile: self.engine.profile_id().to_owned(),
             readings: self.readings.clone(),
             engine: self.engine.status(),

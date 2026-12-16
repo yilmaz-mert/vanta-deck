@@ -185,6 +185,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("step", e.hardware.installFailed);
     case "hardware.uninstallFailed":
       return withValue("step", e.hardware.uninstallFailed);
+    case "hardware.bootNotChanged":
+      return withValue("step", e.hardware.bootNotChanged);
     case "hardware.startFailed":
       return withValue("code", e.hardware.startFailed);
     case "hardware.stopFailed":

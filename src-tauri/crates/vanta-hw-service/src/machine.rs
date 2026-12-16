@@ -27,6 +27,7 @@ use crate::pawnio::ffi::device_io_control;
 
 const SLOTS: [u8; 2] = [0, 1];
 const MAX_DRIVES: u32 = 16;
+const DRIVER_POLL: Duration = Duration::from_millis(500);
 
 pub struct Machine {
     slow: SlowSensors,
@@ -40,13 +41,14 @@ pub struct Machine {
 
 impl Machine {
     /// Never fails: what does not work is in [`HardwareBackend::driver`].
-    /// `modules`: the folder with PawnIO's `.bin` files.
-    pub fn open(modules: &Path) -> Self {
+    /// `modules`: the folder with PawnIO's `.bin` files. `patience`: how long
+    /// the driver may take to appear.
+    pub fn open(modules: &Path, patience: Duration) -> Self {
         let slow = SlowSensors::start();
         let first = slow.wait_for(1, Duration::from_secs(10));
         let mut machine =
             Self { slow, cpu: None, superio: None, driver: DriverStatus::default(), board_problem: None, started: Instant::now() };
-        if let Err(err) = machine.connect(modules, &first) {
+        if let Err(err) = machine.connect(modules, &first, patience) {
             machine.driver.problems.push(err.report());
         }
         machine
@@ -58,10 +60,17 @@ impl Machine {
         self.slow.wait_for(3, Duration::from_secs(5));
     }
 
-    fn connect(&mut self, modules: &Path, first: &Readings) -> HwResult<()> {
+    fn connect(&mut self, modules: &Path, first: &Readings, patience: Duration) -> HwResult<()> {
         let pins = pins()?;
+        let until = Instant::now() + patience;
         // The first module that loads also tells whether the driver is there.
-        let ports = SLOTS.iter().map(|slot| LpcModule::open(modules, &pins, *slot)).collect::<HwResult<Vec<_>>>();
+        let ports = loop {
+            let ports = SLOTS.iter().map(|slot| LpcModule::open(modules, &pins, *slot)).collect::<HwResult<Vec<_>>>();
+            if !matches!(ports, Err(HwError::DriverMissing)) || Instant::now() >= until {
+                break ports;
+            }
+            thread::sleep(DRIVER_POLL);
+        };
         match ports {
             Ok(ports) => {
                 self.driver.connected = true;

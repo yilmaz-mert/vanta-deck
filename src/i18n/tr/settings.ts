@@ -1,7 +1,7 @@
 /** Settings page: tabs, appearance, interface, shortcuts, window, data, core. */
 export const settings = {
   title: "Ayarlar",
-  description: "Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, katalog kaynakları, indirmeler, kısayollar ve uygulama verisi.",
+  description: "Arayüz tercihleri, kütüphane kaynakları, bulut yedekleme, katalog kaynakları, indirmeler, sistem servisleri, kısayollar ve uygulama verisi.",
   categories: "Ayar kategorileri",
   tabs: {
     appearance: "Görünüm",
@@ -9,7 +9,36 @@ export const settings = {
     cloud: "Cloud Save",
     catalog: "Repack Oyunlar",
     downloads: "İndirmeler",
+    services: "Sistem Servisleri",
     system: "Kısayollar & Sistem",
+  },
+  /** The two Windows services of ours; also where a page offers to start its own with Windows. */
+  services: {
+    intro: "Bu iki servis Vanta Deck'ten ayrı çalışır. Vanta Deck'i kaldırmadan önce onları buradan kaldır: uygulamanın kaldırıcısı servisleri silmez.",
+    version: "Sürüm",
+    outdated: "Güncelleme var",
+    pawnio: "PawnIO sürücüsü",
+    pawnioHint: "Başka programlarla ortak kullanılır; kurulu bir sürücüye dokunulmaz.",
+    windivert: "WinDivert sürücüsü",
+    windivertHint: "DPI motoru başlarken yüklenir; başka DPI araçları da aynı sürücüyü kullanabilir.",
+    noDriver: "Kurulu değil",
+    startOnBoot: "Windows açılışında başlat",
+    startOnBootHint: {
+      hardware: "Fanlar, Vanta Deck açılmadan da seçtiğin profille döner. Değiştirirken Windows yönetici onayı ister.",
+      dpi: "Motor, Vanta Deck açılmadan da çalışır. Değiştirirken Windows yönetici onayı ister.",
+    },
+    absent: {
+      hardware: "Fanları Vanta Deck'in yönetmesini istersen Donanım & Fanlar sayfasından kurabilirsin.",
+      dpi: "Sağlayıcının kapattığı sitelere ulaşman gerekirse Ağ sayfasından kurabilirsin.",
+    },
+    remove: "Kaldır…",
+    copyInfo: "Tanı Bilgisini Kopyala",
+    copyInfoHint: {
+      hardware: "Sürümler, durum, hata kodları ve fan soketleri. Verdiğin adlar, klasör yolları ve hesap bilgisi yoktur.",
+      dpi: "Sürümler, ayarlar, durum ve hata kodları. Alan adları, klasör yolları ve hesap bilgisi yoktur.",
+    },
+    copyFailed: "Kopyalanamadı",
+    open: "Servis Ayarları",
   },
   appearance: {
     title: "Görünüm",
