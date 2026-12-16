@@ -664,12 +664,23 @@
 }
 @keyframes vl-ink {
   0% {
+    opacity: 1;
     transform: scale(0.55);
     animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
   }
-  9% { transform: scale(1.16); }
-  20%,
-  100% { transform: scale(1); }
+  9% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  22%,
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
 }
 /*
  * The dot is pressed, not spawned: from nothing (scale 0, opacity 0) the

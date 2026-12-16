@@ -124,7 +124,6 @@ export function VantaLoader({ size = 16, value, settled = false, tone = "brand",
       width={size}
       height={size}
       viewBox={`0 0 ${g.size} ${g.size}`}
-      shapeRendering="geometricPrecision"
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
@@ -138,12 +137,13 @@ export function VantaLoader({ size = 16, value, settled = false, tone = "brand",
               <stop offset="0" style={{ stopColor: "var(--brand-alt)" }} />
               <stop offset="1" style={{ stopColor: "var(--brand)" }} />
             </linearGradient>
-            {/* A faint tube: inner edge a touch darker, outer edge a touch lighter. No outer glow. */}
+            {/* A faint tube: shading fades back to 0 at both rims so it never fringes anti-aliased edge pixels. */}
             <radialGradient id={`${id}-s`} gradientUnits="userSpaceOnUse" cx={g.c} cy={g.c} r={rimOuter}>
-              <stop offset={(g.radius - g.head / 2) / rimOuter} style={{ stopColor: "#000", stopOpacity: 0.2 }} />
+              <stop offset={Math.max(0, (g.radius - g.head / 2) / rimOuter)} style={{ stopColor: "#000", stopOpacity: 0 }} />
+              <stop offset={Math.max(0, (g.radius - g.head * 0.34) / rimOuter)} style={{ stopColor: "#000", stopOpacity: 0.14 }} />
               <stop offset={g.radius / rimOuter} style={{ stopColor: "#000", stopOpacity: 0 }} />
-              <stop offset={g.radius / rimOuter + 0.001} style={{ stopColor: "#fff", stopOpacity: 0 }} />
-              <stop offset="1" style={{ stopColor: "#fff", stopOpacity: 0.18 }} />
+              <stop offset={Math.min(0.96, (g.radius + g.head * 0.28) / rimOuter)} style={{ stopColor: "#fff", stopOpacity: 0.14 }} />
+              <stop offset="1" style={{ stopColor: "#fff", stopOpacity: 0 }} />
             </radialGradient>
             {/* The dot is a small sphere, lit from the top left. */}
             <radialGradient id={`${id}-d`} cx="0.36" cy="0.32" r="0.72">
@@ -154,7 +154,7 @@ export function VantaLoader({ size = 16, value, settled = false, tone = "brand",
           </>
         )}
         {masked ? (
-          <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={g.size} height={g.size}>
+          <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={-4} y={-4} width={g.size + 8} height={g.size + 8}>
             <path
               className="vl-guide"
               d={g.guide}
