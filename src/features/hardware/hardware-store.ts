@@ -31,10 +31,8 @@ interface HardwarePageStore {
   failure: { title: string; message: string; repair: boolean } | null;
   /** The open question. */
   asking: { what: "uninstall" } | { what: "calibrate"; fans: string[] } | { what: "copy"; fan: string } | null;
-  /** The fan whose settings are shown; `null` = the first one, where there is room beside the list. */
+  /** The fan whose settings are shown; `null` = the first one. */
   selected: string | null;
-  /** In a narrow window they lie over the page. */
-  drawer: boolean;
   showHidden: boolean;
   /** The list as it lies under the user's hand, until Rust has it. */
   order: string[] | null;
@@ -47,7 +45,6 @@ interface HardwarePageStore {
   reset: Partial<Record<string, string>>;
   ask: (asking: HardwarePageStore["asking"]) => void;
   select: (fan: string | null) => void;
-  closeDrawer: () => void;
   setShowHidden: (on: boolean) => void;
 }
 
@@ -57,7 +54,6 @@ export const useHardwarePage = create<HardwarePageStore>()((set) => ({
   failure: null,
   asking: null,
   selected: null,
-  drawer: false,
   showHidden: false,
   order: null,
   placed: null,
@@ -65,8 +61,7 @@ export const useHardwarePage = create<HardwarePageStore>()((set) => ({
   history: {},
   reset: {},
   ask: (asking) => set({ asking }),
-  select: (selected) => set({ selected, drawer: selected !== null }),
-  closeDrawer: () => set({ drawer: false }),
+  select: (selected) => set({ selected }),
   setShowHidden: (showHidden) => set({ showHidden }),
 }));
 
@@ -219,7 +214,7 @@ export function dropFan(fan: string): void {
   void saveOrder();
 }
 
-/** One place up (-1) or down (1). */
+/** One place back (-1) or on (1). */
 export function stepFan(fan: string, by: -1 | 1): void {
   const order = moveFan(listed(), fan, by, useHardwarePage.getState().showHidden);
   if (order === null) return;

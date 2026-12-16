@@ -10,29 +10,34 @@ import { useLive } from "./hardware-store";
 import { addPoint, CRITICAL_TEMP, dutyAt, type FanRow, MAX_POINTS, MIN_POINTS, movePoint, mustTurn, removePoint, slowsBelow, sourceOf, sourceTemp, widestGap } from "./hardware-view";
 import type { Touch } from "./Range";
 
-const HEIGHT = 244;
 const PAD = { left: 44, right: 14, top: 10, bottom: 26 };
 const TEMP_TICKS = [0, 20, 40, 60, 80, 100];
+/** Where there is room for them. */
+const FINE_TEMP_TICKS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const FINE_FROM = 620;
 const DUTY_TICKS = [0, 25, 50, 75, 100];
 /** Of where the fan stands now, in words. */
 const LABEL_WIDTH = 124;
 /** The pointer only has to come near. */
 const REACH = 15;
 
-/** The element's width, so that the plot is drawn in real pixels and its text keeps its size. */
-function useWidth(): [RefObject<HTMLDivElement | null>, number] {
+/** The element's size, so that the plot is drawn in real pixels and its text keeps its size. */
+function useSize(): [RefObject<HTMLDivElement | null>, { width: number; height: number }] {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
-    const look = () => setWidth(element.clientWidth);
+    const look = () => {
+      const { clientWidth: width, clientHeight: height } = element;
+      setSize((was) => (was.width === width && was.height === height ? was : { width, height }));
+    };
     look();
     const observer = new ResizeObserver(look);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, width];
+  return [ref, size];
 }
 
 /** Flat before the first and after the last point, as the service reads it. */
@@ -70,15 +75,15 @@ export function CurveEditor({
   onRelease: () => void;
 }) {
   const t = useT().hardware.curve;
-  const [box, width] = useWidth();
+  const [box, { width, height }] = useSize();
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ index: number; origin: readonly CurvePoint[] } | null>(null);
   const [picked, setPicked] = useState(0);
   const id = useId();
 
   const plotWidth = Math.max(1, width - PAD.left - PAD.right);
-  const plotHeight = HEIGHT - PAD.top - PAD.bottom;
-  const bottom = HEIGHT - PAD.bottom;
+  const plotHeight = height - PAD.top - PAD.bottom;
+  const bottom = height - PAD.bottom;
   const right = PAD.left + plotWidth;
   const x = (temp: number) => PAD.left + (temp / 100) * plotWidth;
   const y = (duty: number) => PAD.top + (1 - duty / 100) * plotHeight;
@@ -121,12 +126,12 @@ export function CurveEditor({
 
   return (
     <div className="min-w-0">
-      <div ref={box} style={{ height: HEIGHT }}>
+      <div ref={box} className="h-[284px] @4xl:h-[320px]">
         {width > 0 ? (
           <svg
             ref={svg}
             width={width}
-            height={HEIGHT}
+            height={height}
             role="group"
             aria-label={t.label}
             aria-describedby={`${id}-help`}
@@ -157,10 +162,13 @@ export function CurveEditor({
                 </text>
               </g>
             ))}
-            {TEMP_TICKS.map((temp) => (
-              <text key={temp} x={x(temp)} y={HEIGHT - 7} textAnchor={temp === 100 ? "end" : temp === 0 ? "start" : "middle"} className="numeric fill-faint text-[11px]">
-                {temp === 100 ? "100 °C" : temp}
-              </text>
+            {(width >= FINE_FROM ? FINE_TEMP_TICKS : TEMP_TICKS).map((temp) => (
+              <g key={temp}>
+                {temp > 0 ? <line x1={x(temp)} x2={x(temp)} y1={PAD.top} y2={bottom} stroke="var(--hairline)" /> : null}
+                <text x={x(temp)} y={height - 7} textAnchor={temp === 100 ? "end" : temp === 0 ? "start" : "middle"} className="numeric fill-faint text-[11px]">
+                  {temp === 100 ? "100 °C" : temp}
+                </text>
+              </g>
             ))}
 
             <line x1={x(CRITICAL_TEMP)} x2={x(CRITICAL_TEMP)} y1={PAD.top} y2={bottom} stroke="var(--text-faint)" strokeDasharray="3 4" />

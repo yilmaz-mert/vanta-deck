@@ -378,5 +378,5 @@ test("profiles, calibration and the promises of the setup card have a text in bo
     assert.ok(hardware.remove.points.join(" ").includes("PawnIO"), "says that the shared driver stays");
   }
   assert.deepEqual(Object.values(tr.hardware.profiles), ["Anakart", "Sessiz", "Dengeli", "Oyun", "Maks"]);
-  assert.equal(tr.hardware.boost.on, "60 sn Boost");
+  assert.match(tr.hardware.boost.hint, /bir dakika/, "the button only says Boost");
 });

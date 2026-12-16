@@ -2,7 +2,6 @@ import { Reorder, useDragControls } from "framer-motion";
 import { ChevronDown, GripVertical, Wrench } from "lucide-react";
 import { type KeyboardEvent, memo, type PointerEvent, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Panel } from "@/components/ui/panel";
 import { formatCount, useT } from "@/i18n";
 import { formatWholePercent } from "@/lib/format";
 import type { HardwareTelemetry } from "@/lib/tauri";
@@ -13,10 +12,14 @@ import { calibratable, fanLine, fanName, type FanRow, inOrder } from "./hardware
 
 const readingOf = (telemetry: HardwareTelemetry | null, fan: string) => telemetry?.readings.fans.find((f) => f.id === fan);
 
+const GRID = "grid grid-cols-[repeat(auto-fit,minmax(212px,1fr))] gap-3";
+/** Always as high as the others, whatever the fan does. */
+const CARD = "h-[108px] rounded-[12px] border bg-surface";
+
 /**
- * The motherboard's sockets, one line each: which fan, why it turns as it
- * does, how fast. A line is always as high as the others; only its numbers
- * are drawn every second. The order is the user's, by the grip.
+ * The motherboard's sockets as equal cards: which fan, why it turns as it
+ * does, how fast. Only a card's numbers are drawn every second. The order is
+ * the user's, by the grip, along the rows and between them.
  */
 export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected: string | null }) {
   const t = useT().hardware.fans;
@@ -29,28 +32,26 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
   const hidden = rows.filter((fan) => fan.hidden).length;
   const visible = showHidden ? placed : placed.filter((fan) => !fan.hidden);
   return (
-    <Panel className="self-start overflow-hidden">
-      <div className="flex h-12 items-center justify-between gap-3 pr-2.5 pl-8">
-        <h2 className="text-[13px] font-medium text-foreground">{t.title}</h2>
+    <section aria-label={t.title}>
+      <div className="mb-2 flex h-8 items-center gap-1">
+        <h2 className="mr-auto pl-1 text-[13px] font-medium text-foreground">{t.title}</h2>
         <CalibrateAll rows={rows} />
+        {hidden > 0 ? (
+          <Button size="sm" variant="ghost" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
+            {showHidden ? t.hideHidden : t.hiddenCount(hidden)}
+            <ChevronDown className={cn("transition-transform duration-150", showHidden && "rotate-180")} aria-hidden />
+          </Button>
+        ) : null}
       </div>
       {/* It knows the hidden ones too: they keep their places. */}
-      <Reorder.Group as="ul" axis="y" values={placed.map((fan) => fan.id)} onReorder={dragFans} className="divide-y divide-hairline border-t border-hairline">
+      <Reorder.Group as="ul" axis="xy" values={placed.map((fan) => fan.id)} onReorder={dragFans} className={GRID}>
         {visible.map((fan) => (
-          <Row key={fan.id} fan={fan} selected={fan.id === selected} />
+          <Card key={fan.id} fan={fan} selected={fan.id === selected} />
         ))}
       </Reorder.Group>
       <Placed rows={rows} />
-      {visible.length === 0 ? <p className="py-4 pr-5 pl-8 text-[13px] text-muted-foreground">{rows.length === 0 ? t.none : t.noneShown}</p> : null}
-      {hidden > 0 ? (
-        <div className="border-t border-hairline py-1.5 pr-2.5 pl-[22px]">
-          <Button size="sm" variant="ghost" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
-            <ChevronDown className={cn("transition-transform duration-150", showHidden && "rotate-180")} aria-hidden />
-            {showHidden ? t.hideHidden : t.hiddenCount(hidden)}
-          </Button>
-        </div>
-      ) : null}
-    </Panel>
+      {visible.length === 0 ? <p className="px-1 py-3 text-[13px] text-muted-foreground">{rows.length === 0 ? t.none : t.noneShown}</p> : null}
+    </section>
   );
 }
 
@@ -83,7 +84,7 @@ function Placed({ rows }: { rows: readonly FanRow[] }) {
 }
 
 /** Does not read the measurements: its parts do. */
-const Row = memo(function Row({ fan, selected }: { fan: FanRow; selected: boolean }) {
+const Card = memo(function Card({ fan, selected }: { fan: FanRow; selected: boolean }) {
   const t = useT().hardware.fans;
   const select = useHardwarePage((s) => s.select);
   const controls = useDragControls();
@@ -104,32 +105,33 @@ const Row = memo(function Row({ fan, selected }: { fan: FanRow; selected: boolea
       dragControls={controls}
       onDragStart={() => setHeld(true)}
       onDragEnd={drop}
-      className={cn("group/row relative", fan.hidden && "opacity-60", held && "rounded-lg bg-elevated shadow-lg")}
+      className={cn(
+        CARD,
+        "group/card relative",
+        // `card-edge` and a ring are both shadows: one of them.
+        selected ? "border-brand ring-1 ring-brand/50" : "card-edge border-card-border hover:border-hairline-strong",
+        fan.hidden && "opacity-60",
+        held && "bg-elevated",
+      )}
     >
       <button
         type="button"
         aria-current={selected}
         onClick={() => select(fan.id)}
-        className={cn(
-          "grid h-16 w-full cursor-pointer grid-cols-[minmax(0,1fr)_minmax(136px,36%)] items-center gap-5 pr-5 pl-8 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-          selected ? "bg-elevated" : "hover:bg-highlight",
-        )}
+        className="flex h-full w-full cursor-pointer flex-col rounded-[11px] px-3.5 pt-3 pb-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {selected ? <span aria-hidden className="absolute inset-y-3 left-0 w-[3px] rounded-r-full bg-brand" /> : null}
-        <span className="min-w-0">
-          <span className="flex items-baseline gap-2">
-            <span className="truncate text-[14px] font-medium text-foreground">{name}</span>
-            {fan.custom && fan.controllable ? (
-              <span className="shrink-0 text-[11px] text-faint" title={t.ownHint}>
-                {t.own}
-              </span>
-            ) : null}
-          </span>
-          <Why fan={fan} />
+        <span className={cn("flex w-full items-baseline gap-2", !fan.auto && "pr-6")}>
+          <span className="truncate text-[13.5px] font-medium text-foreground">{name}</span>
+          {fan.custom && fan.controllable ? (
+            <span className="shrink-0 text-[11px] text-faint" title={t.ownHint}>
+              {t.own}
+            </span>
+          ) : null}
         </span>
-        <span className="block transition-opacity duration-150 group-data-stale/hardware:opacity-45">
+        <Why fan={fan} className="w-full" />
+        <span className="mt-auto block w-full transition-opacity duration-150 group-data-stale/hardware:opacity-45">
           <Speed fan={fan} />
-          <DutyBar fan={fan.id} label={t.speed(name)} className="mt-2.5" />
+          <DutyBar fan={fan.id} label={t.speed(name)} className="mt-2" />
         </span>
       </button>
       {fan.auto ? null : <Grip fan={fan.id} label={t.reorder(name)} onGrab={(event) => controls.start(event)} />}
@@ -137,13 +139,16 @@ const Row = memo(function Row({ fan, selected }: { fan: FanRow; selected: boolea
   );
 });
 
-/** The only part of a line that drags it: pressing the rest picks the fan. The arrow keys move it too. */
+const STEPS: Partial<Record<string, -1 | 1>> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
+
+/** The only part of a card that drags it: pressing the rest picks the fan. The arrow keys move it too. */
 function Grip({ fan, label, onGrab }: { fan: string; label: string; onGrab: (event: PointerEvent) => void }) {
   const t = useT().hardware.fans;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const step = STEPS[event.key];
+    if (step === undefined) return;
     event.preventDefault();
-    stepFan(fan, event.key === "ArrowUp" ? -1 : 1);
+    stepFan(fan, step);
   };
   return (
     <button
@@ -152,7 +157,7 @@ function Grip({ fan, label, onGrab }: { fan: string; label: string; onGrab: (eve
       title={t.reorderHint}
       onPointerDown={onGrab}
       onKeyDown={onKeyDown}
-      className="absolute inset-y-2 left-1 grid w-6 cursor-grab touch-none place-items-center rounded-md text-faint opacity-50 outline-none transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+      className="absolute top-2 right-1.5 grid size-7 cursor-grab touch-none place-items-center rounded-md text-faint opacity-50 outline-none transition-opacity duration-150 group-hover/card:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
     >
       <GripVertical className="size-4" strokeWidth={1.75} aria-hidden />
     </button>
@@ -207,25 +212,23 @@ export function DutyBar({ fan, label, className }: { fan: string; label: string;
   );
 }
 
-/** As many lines as fans usually have, while the service looks for them. */
+/** As many cards as fans usually are, while the service looks for them. */
 export function FanListSkeleton() {
   const t = useT().hardware;
   return (
-    <Panel className="self-start overflow-hidden" aria-busy>
-      <h2 className="flex h-12 items-center pr-5 pl-8 text-[13px] font-medium text-foreground">{t.fans.title}</h2>
-      <ul className="divide-y divide-hairline border-t border-hairline" aria-label={t.situations.starting}>
-        {[132, 96, 148, 112, 124].map((width) => (
-          <li key={width}>
-            <span className="grid h-16 grid-cols-[minmax(0,1fr)_minmax(136px,36%)] items-center gap-5 pr-5 pl-8">
-              <span className="flex flex-col gap-2">
-                <span className="h-3 rounded bg-elevated" style={{ width }} />
-                <span className="h-2.5 w-24 rounded bg-elevated" />
-              </span>
-              <span className="h-1 rounded-full bg-track" />
-            </span>
+    <section aria-busy aria-label={t.situations.starting}>
+      <div className="mb-2 flex h-8 items-center">
+        <h2 className="pl-1 text-[13px] font-medium text-foreground">{t.fans.title}</h2>
+      </div>
+      <ul className={GRID}>
+        {[132, 96, 148, 112].map((width) => (
+          <li key={width} className={cn(CARD, "card-edge flex flex-col border-card-border px-3.5 pt-4 pb-3.5")}>
+            <span className="h-3 max-w-full rounded bg-elevated" style={{ width }} />
+            <span className="mt-2.5 h-2.5 w-24 rounded bg-elevated" />
+            <span className="mt-auto h-1 rounded-full bg-track" />
           </li>
         ))}
       </ul>
-    </Panel>
+    </section>
   );
 }

@@ -112,7 +112,7 @@ export const hardware = {
     ownHint: "Bu profilde kendi ayarı var.",
     speed: (name: string) => `${name}: hız`,
     reorder: (name: string) => `${name}: sırasını değiştir`,
-    reorderHint: "Sürükle ya da ↑ ↓ tuşlarıyla taşı",
+    reorderHint: "Sürükle ya da ok tuşlarıyla taşı",
     placed: (name: string, place: number, count: number) => `${name}: ${count} soket içinde ${place}. sırada`,
     /** Why a fan turns as it does (`hardware-view.ts` `fanLine`). */
     lines: {
@@ -139,7 +139,6 @@ export const hardware = {
     pick: "Ayarlamak için bir fan seç.",
     rename: (name: string) => `${name}: adını değiştir`,
     nameLabel: "Fan adı",
-    close: "Fan ayarlarını kapat",
     mode: (name: string) => `${name}: çalışma biçimi`,
     modes: { curve: "Eğri", fixed: "Sabit", bios: "Anakart" },
     handOver: "Vanta yönetsin:",
@@ -149,8 +148,8 @@ export const hardware = {
     calibrated: (min: string, rpm: string) => `En az ${min} ile dönüyor, en çok ${rpm} RPM`,
     copy: "Eğriyi Kopyala…",
     useShared: "Profilin Ortak Ayarına Dön",
-    moveUp: "Yukarı Taşı",
-    moveDown: "Aşağı Taşı",
+    moveBack: "Öne Taşı",
+    moveOn: "Arkaya Taşı",
     hide: "Listede Gizle",
     show: "Listede Göster",
     keepTurning: "Durdurulmasın",

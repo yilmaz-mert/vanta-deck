@@ -1,9 +1,7 @@
 import { Play } from "lucide-react";
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { useHardware } from "@/app/hardware";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
-import { Drawer } from "@/components/ui/drawer";
 import { Panel } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
@@ -13,27 +11,9 @@ import { FanInspector } from "./FanInspector";
 import { FanList, FanListSkeleton } from "./FanList";
 import { profileName } from "./fan-text";
 import { startHardware, useHardwarePage } from "./hardware-store";
-import { BOARD, fanName, type FanRow, firstFan, profileOf, sceneOf } from "./hardware-view";
+import { BOARD, type FanRow, firstFan, profileOf, sceneOf } from "./hardware-view";
 import { RepairButton } from "./Notices";
 import { StartWithWindows } from "./StartWithWindows";
-
-/** From here on the list and a fan's settings stand side by side (`@4xl`); below, the settings are a drawer. */
-const SIDE_BY_SIDE = 896;
-
-function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
-  const ref = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(true);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (element === null) return;
-    const look = () => setWide(element.clientWidth >= SIDE_BY_SIDE);
-    look();
-    const observer = new ResizeObserver(look);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, wide];
-}
 
 /** The fans of an installed service, or why there are none to see. */
 export function FanArea({ state, rows }: { state: HardwareState; rows: readonly FanRow[] }) {
@@ -43,34 +23,25 @@ export function FanArea({ state, rows }: { state: HardwareState; rows: readonly 
   return <Fans state={state} rows={rows} starting={scene === "starting"} />;
 }
 
+/** The fans as cards, and under them one panel, at every width, for the one that is picked. It is never empty. */
 function Fans({ state, rows, starting }: { state: HardwareState; rows: readonly FanRow[]; starting: boolean }) {
   const t = useT().hardware.fan;
-  const [box, wide] = useWide();
   const selected = useHardwarePage((s) => s.selected);
-  const drawer = useHardwarePage((s) => s.drawer);
-  const closeDrawer = useHardwarePage((s) => s.closeDrawer);
-  // Where there is room beside the list, it is never empty.
-  const picked = rows.find((fan) => fan.id === selected) ?? (wide ? firstFan(rows) : undefined);
+  const picked = rows.find((fan) => fan.id === selected) ?? firstFan(rows);
   return (
-    <div ref={box} className={wide ? "grid grid-cols-[minmax(0,1fr)_clamp(460px,48%,560px)] items-start gap-4" : "grid"}>
-      {starting ? <FanListSkeleton /> : <FanList rows={rows} selected={wide || drawer ? (picked?.id ?? null) : null} />}
-      {wide ? (
-        <Panel className="@container sticky top-4 min-h-[580px]">
-          {starting ? (
-            <VantaLoader size={20} className="m-auto" />
-          ) : picked === undefined ? (
-            <p className="m-auto p-5 text-[13px] text-muted-foreground">{t.pick}</p>
-          ) : (
-            <FanInspector fan={picked} rows={rows} state={state} />
-          )}
-        </Panel>
-      ) : (
-        <Drawer open={drawer && picked !== undefined && !starting} onClose={closeDrawer} title={picked === undefined ? "" : fanName(picked)}>
-          {picked === undefined ? null : <FanInspector fan={picked} rows={rows} state={state} onClose={closeDrawer} />}
-        </Drawer>
-      )}
+    <>
+      {starting ? <FanListSkeleton /> : <FanList rows={rows} selected={picked?.id ?? null} />}
+      <Panel className="@container min-h-[520px]">
+        {starting ? (
+          <VantaLoader size={20} className="m-auto" />
+        ) : picked === undefined ? (
+          <p className="m-auto p-5 text-[13px] text-muted-foreground">{t.pick}</p>
+        ) : (
+          <FanInspector fan={picked} rows={rows} state={state} />
+        )}
+      </Panel>
       <FanDialogs rows={rows} profile={state.activeProfile} />
-    </div>
+    </>
   );
 }
 
