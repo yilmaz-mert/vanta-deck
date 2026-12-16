@@ -190,16 +190,34 @@ pub struct Installed {
     pub folder: String,
 }
 
-/// A repack installer found in a finished download.
+/// What a finished download is (`payload::detect`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PayloadKind {
+    /// `setup.exe` (FitGirl, DODI, KaOs…): the Vanta engine or its wizard.
+    Repack,
+    /// `setup_<game>.exe` (GOG…): its own wizard.
+    Installer,
+    /// An installed or portable game: only has to be put in its place.
+    Ready,
+    /// `rar`, `7z`, `zip`, `iso`…: the user unpacks it.
+    Archive,
+    Unknown,
+}
+
+/// An installer found in a finished download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupInfo {
-    /// `setup.exe` relative to the download's folder (for display).
+    /// Relative to the download's folder; names it in `InstallOptionsInput`.
     pub relative_path: String,
     /// MD5 manifests are there to verify against.
     pub has_md5: bool,
-    /// Folder name proposed for the installed game.
-    pub suggested_name: String,
+    /// It takes the install folder from us; otherwise the user picks the same
+    /// folder in its window.
+    pub inno: bool,
+    /// With its parts.
+    pub bytes: u64,
 }
 
 /// A finished download the engine no longer holds (its files are free).
@@ -214,9 +232,16 @@ pub struct CompletedDownload {
     pub completed_at: i64,
     /// The folder is still on disk.
     pub present: bool,
-    pub setup: Option<SetupInfo>,
+    pub kind: PayloadKind,
+    /// The installers to choose from, the biggest first.
+    pub setups: Vec<SetupInfo>,
+    /// Folder name proposed for the game.
+    pub suggested_name: String,
     /// Installed from here, and the game's folder is still there.
     pub installed: Option<Installed>,
+    /// The download's folder is the game's own (it was ready to play): its
+    /// files are not setup files and are never deleted from here.
+    pub in_place: bool,
     /// This version of the install engine could not unpack it: the dialog
     /// starts with the repack's wizard.
     pub engine_failed: bool,
@@ -229,6 +254,15 @@ pub struct CompletedDownload {
 pub struct CompletedUpdate {
     pub items: Vec<CompletedDownload>,
     pub just_finished: Vec<String>,
+}
+
+/// A ready game was put in its place (or left where it is).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacedGame {
+    pub folder: String,
+    /// The old folder, when something in it could not be moved or deleted.
+    pub leftover: Option<String>,
 }
 
 /// A checked install folder and the room on its drive.
@@ -507,6 +541,10 @@ pub struct InstallOptionsInput {
     /// How the install competes with the rest of the desktop.
     #[serde(default)]
     pub priority_mode: PriorityMode,
+    /// Wizard: which installer to start (`SetupInfo.relative_path`), when the
+    /// download has several. Checked against those found there.
+    #[serde(default)]
+    pub setup: Option<String>,
 }
 
 /// `InstallOptionsInput.priorityMode`.

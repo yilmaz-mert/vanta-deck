@@ -16,7 +16,8 @@
 //!   the last minute and this session's total; looked at every second, sent
 //!   only when something changed and a window is shown),
 //!   `vanta://torrent-completed` (finished downloads out of the engine),
-//!   `vanta://install-verify` and `vanta://install-progress` (installer).
+//!   `vanta://install-verify` and `vanta://install-progress` (installer) and
+//!   `vanta://download-move-progress` (a ready game being moved).
 //! - At launch, an engine install that ended while the app was closed is
 //!   shown again (`sidecar::RunDir`), and old run folders are pruned.
 //!
@@ -30,7 +31,7 @@
 //! pinned `arc-unpack-vanta` sidecar, checked against its SHA-256 before
 //! every start (`sidecar`, `engine`).
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
@@ -45,6 +46,7 @@ mod install_run;
 mod installer;
 mod model;
 mod paths;
+mod payload;
 mod pieces;
 mod progress;
 mod repo;

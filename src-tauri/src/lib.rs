@@ -181,6 +181,8 @@ pub fn run() {
             torrent_cmd::torrent_completed_remove,
             torrent_cmd::torrent_completed_open_folder,
             torrent_cmd::torrent_install_target,
+            torrent_cmd::torrent_place_ready,
+            torrent_cmd::torrent_cancel_place,
             torrent_cmd::torrent_verify_setup,
             torrent_cmd::torrent_install_start,
             torrent_cmd::torrent_install_status,

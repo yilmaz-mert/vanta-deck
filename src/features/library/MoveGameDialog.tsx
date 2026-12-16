@@ -1,17 +1,14 @@
 import { CircleAlert, CircleCheck, FolderOpen, FolderSearch, HardDriveUpload, Info } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { cancelGameMove, clearGameMove, startGameMove, useGameMove } from "@/app/game-move";
 import { attemptDone, formatBytes } from "@/app/library";
-import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Fact, MoveProgress } from "@/components/game/MoveProgress";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
-import { ProgressBar } from "@/components/ui/progress-bar";
-import { ScanBeam } from "@/components/ui/scan-beam";
 import { formatCount, getT, useT } from "@/i18n";
-import { formatPercent, formatSpeed } from "@/lib/format";
-import { dialogs, type Drive, type Game, type GameMoveProgress, type GameMoveReport, ipc } from "@/lib/tauri";
+import { dialogs, type Drive, type Game, type GameMoveReport, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { canCancelMove, destinationOf, driveFor, missingSpace, moveRatio } from "./move-rules";
+import { destinationOf, driveFor, missingSpace } from "./move-rules";
 
 type MovableGame = Pick<Game, "id" | "title" | "installDir">;
 
@@ -23,6 +20,8 @@ type MovableGame = Pick<Game, "id" | "title" | "installDir">;
 export function MoveGameDialog({ game, onClose }: { game: MovableGame; onClose: () => void }) {
   const t = useT().library.move;
   const moving = useGameMove((s) => s.movingId === game.id);
+  const progress = useGameMove((s) => (s.movingId === game.id ? s.progress : null));
+  const cancelling = useGameMove((s) => s.cancelling);
   const report = useGameMove((s) => (s.report?.game.id === game.id ? s.report : null));
   // Kept here: a cancelled or failed move comes back to the same choice.
   const [target, setTarget] = useState<string | null>(null);
@@ -41,7 +40,7 @@ export function MoveGameDialog({ game, onClose }: { game: MovableGame; onClose: 
         title={moving ? t.movingTitle(game.title) : report ? t.doneTitle(game.title) : t.title(game.title)}
         description={moving ? t.background : report ? undefined : t.intro}
       >
-        {moving ? <MovingView /> : report ? <DoneView report={report} onClose={onClose} /> : <PickView game={game} target={target} onTarget={setTarget} onClose={onClose} />}
+        {moving ? <MoveProgress progress={progress} cancelling={cancelling} onCancel={() => void cancelGameMove()} /> : report ? <DoneView report={report} onClose={onClose} /> : <PickView game={game} target={target} onTarget={setTarget} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   );
@@ -158,71 +157,6 @@ function PickView({
         <Button variant="primary" disabled={target === null || needed !== null} onClick={() => target !== null && void startGameMove(game, target)}>
           <HardDriveUpload />
           {m.start}
-        </Button>
-      </DialogFooter>
-    </>
-  );
-}
-
-function Fact({ term, className, children }: { term: string; className?: string; children: ReactNode }) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 text-[13px] text-foreground">{children}</dd>
-    </div>
-  );
-}
-
-// ── While it runs ─────────────────────────────────────────────────────────
-
-const WAITING: GameMoveProgress = {
-  gameId: "",
-  phase: "scanning",
-  copiedBytes: 0,
-  totalBytes: 0,
-  copiedFiles: 0,
-  totalFiles: 0,
-  bytesPerSec: null,
-};
-
-function MovingView() {
-  const t = useT();
-  const m = t.library.move;
-  const p = useGameMove((s) => s.progress) ?? WAITING;
-  const cancelling = useGameMove((s) => s.cancelling);
-  const ratio = moveRatio(p);
-  const cancellable = canCancelMove(p.phase);
-  const listed = p.phase !== "scanning";
-
-  return (
-    <>
-      <DialogBody>
-        <div className="relative rounded-xl border border-card-border px-5 py-4">
-          <ScanBeam active={!cancelling} />
-          <div className="flex items-end justify-between gap-4">
-            <p className="numeric text-[34px] leading-none font-medium text-foreground">{listed ? formatPercent(ratio) : "—"}</p>
-            <p className="min-w-0 text-right text-[13px] font-medium text-foreground" aria-live="polite">
-              {cancelling ? m.cancelling : m.phases[p.phase]}
-            </p>
-          </div>
-          <ProgressBar
-            className="mt-3"
-            label={m.progressLabel}
-            value={listed ? ratio : null}
-            state={cancelling ? "muted" : p.phase === "verifying" ? "neutral" : "normal"}
-          />
-          <dl className="mt-4 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-4">
-            <Fact term={m.copied}>{listed ? `${formatBytes(p.copiedBytes)} / ${formatBytes(p.totalBytes)}` : "—"}</Fact>
-            <Fact term={m.files}>{listed ? `${formatCount(p.copiedFiles)} / ${formatCount(p.totalFiles)}` : "—"}</Fact>
-            <Fact term={m.speed}>{p.bytesPerSec === null || cancelling ? "—" : formatSpeed(p.bytesPerSec)}</Fact>
-          </dl>
-          <p className="mt-4 text-[12px] leading-relaxed text-faint">{cancellable ? m.cancelHint : m.noCancel}</p>
-        </div>
-      </DialogBody>
-      <DialogFooter className="justify-end">
-        <Button onClick={() => void cancelGameMove()} disabled={cancelling || !cancellable}>
-          {cancelling ? <VantaLoader size={16} tone="mono" /> : null}
-          {cancelling ? m.cancelling : m.cancel}
         </Button>
       </DialogFooter>
     </>

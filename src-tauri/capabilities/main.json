@@ -110,6 +110,8 @@
     "allow-torrent-completed-remove",
     "allow-torrent-completed-open-folder",
     "allow-torrent-install-target",
+    "allow-torrent-place-ready",
+    "allow-torrent-cancel-place",
     "allow-torrent-verify-setup",
     "allow-torrent-install-start",
     "allow-torrent-install-status",

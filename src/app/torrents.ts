@@ -155,6 +155,14 @@ export function ensureTorrents(): void {
   void events.onInstallVerify((verify) => useTorrents.setState({ verify }));
 }
 
+/** Looks at the finished downloads' folders again. */
+export function refreshCompleted(): void {
+  ipc.torrents
+    .completed()
+    .then((completed) => useTorrents.setState({ completed }))
+    .catch(() => {});
+}
+
 /** A finished download left the engine: the list is replaced; ones the app watched finish are announced once. */
 function applyCompleted(update: CompletedUpdate): void {
   const n = getT().torrent.notices;

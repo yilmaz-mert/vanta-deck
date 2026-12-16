@@ -123,6 +123,8 @@ const COMMANDS: &[&str] = &[
     "torrent_completed_remove",
     "torrent_completed_open_folder",
     "torrent_install_target",
+    "torrent_place_ready",
+    "torrent_cancel_place",
     "torrent_verify_setup",
     "torrent_install_start",
     "torrent_install_status",

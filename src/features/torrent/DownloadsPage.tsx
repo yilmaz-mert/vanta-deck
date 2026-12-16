@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
-import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
+import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import { classifyDrop, rejectionMessage } from "./drop";
 import { DiskStrip } from "./DiskStrip";
 import { InstallDialog } from "./InstallDialog";
 import { PieceMapBar } from "./PieceMapBar";
+import { ReadyGameDialog } from "./ReadyGameDialog";
 
 /**
  * A `.torrent` file dropped on the page opens the same confirmation dialog as
@@ -72,6 +73,13 @@ export function DownloadsPage() {
   const dragging = useTorrentDrop();
   useDownloadShortcuts();
 
+  // What is in the folders may have changed outside (an archive unpacked, a game deleted).
+  useEffect(() => {
+    refreshCompleted();
+    window.addEventListener("focus", refreshCompleted);
+    return () => window.removeEventListener("focus", refreshCompleted);
+  }, []);
+
   return (
     <div className="relative w-full">
       {dragging ? (
@@ -116,7 +124,8 @@ export function DownloadsPage() {
       </p>
 
       <RemoveDialog row={removing} onClose={() => setRemoving(null)} />
-      <InstallDialog item={installing} onClose={() => setInstallFor(null)} />
+      <InstallDialog item={installing?.kind === "ready" ? null : installing} onClose={() => setInstallFor(null)} />
+      <ReadyGameDialog item={installing?.kind === "ready" ? installing : null} onClose={() => setInstallFor(null)} />
     </div>
   );
 }

@@ -3,14 +3,18 @@
 //! process — the service does, only after the user's click.
 //!
 //! # Interface
-//! - [`find_setup`]: `setup.exe` (any case) in a finished download's folder
-//!   or one folder below, and the MD5 manifests next to it (`MD5\*.md5`).
+//! - [`find_setups`]: the installers in a finished download's folder or one
+//!   folder below: `setup.exe` (any case), else every `setup_*.exe` and the
+//!   like, the biggest first; with the MD5 manifests next to it (`MD5\*.md5`)
+//!   and whether Inno Setup made it. [`is_game_program`] and
+//!   [`is_support_folder`] tell a game's own program from the rest.
 //! - [`parse_manifest`] + [`resolve_entry`] + [`verify`]: a pure-Rust MD5
 //!   check of the files a manifest lists, streamed (1 MiB buffer). An entry
 //!   that would leave the download's folder (`..` past it, absolute paths,
 //!   drive letters, alternate data streams) is refused, never read.
-//! - [`inno_args`]: the only argument line `setup.exe` is ever given (its
-//!   own wizard, folder set, no shortcuts, no restart).
+//! - [`inno_args`]: the only argument line an installer is ever given (its
+//!   own wizard, folder set, no shortcuts, no restart), and only one that is
+//!   known to be Inno Setup's.
 //! - [`classify`]: how a run ended, from the exit code and what it left in
 //!   the folder ([`fresh_uninstaller`]); [`helper_kind`] names the redist
 //!   installers and the file checker a repack may start meanwhile.
@@ -49,6 +53,11 @@ const MD5_DIR: &str = "md5";
 /// A manifest larger than this is not a manifest.
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 const READ_BUFFER: usize = 1024 * 1024;
+/// How far into an installer its maker is looked for (measured: within the
+/// first 150 KB; icons can push it further back).
+const MAKER_WITHIN: u64 = 4 * 1024 * 1024;
+/// Inno Setup's own name in its installers: the manifest, or the data's header.
+const INNO_MARKS: [&[u8]; 2] = [b"JR.Inno.Setup", b"Inno Setup Setup Data"];
 /// Progress is reported at most every this many bytes within a file.
 const PROGRESS_EVERY: u64 = 32 * 1024 * 1024;
 /// Names in a verify report are capped so a broken repack cannot flood IPC.
@@ -62,33 +71,111 @@ const INNO_CANCELLED_DURING: i32 = 5;
 /// than the start still counts as written by this run.
 const FRESH_SLACK_SECS: i64 = 2;
 
-/// Where a repack's installer is.
+/// An installer in a finished download.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupLocation {
     pub setup: PathBuf,
-    /// `*.md5` files in the `MD5` folder next to `setup.exe`.
+    /// `*.md5` files in the `MD5` folder next to it.
     pub manifests: Vec<PathBuf>,
+    /// Made with Inno Setup: it understands [`inno_args`].
+    pub inno: bool,
+    /// Its own size and that of its parts (`<name>-1.bin`).
+    pub bytes: u64,
 }
 
-/// A folder entry that is a real file or folder, never a link.
-fn entries(dir: &Path) -> Vec<(PathBuf, String, fs::FileType)> {
+impl SetupLocation {
+    fn new(setup: PathBuf, bytes: u64) -> Self {
+        let manifests = setup.parent().map(|dir| manifests_in(dir, &[MD5_DIR])).unwrap_or_default();
+        Self { inno: is_inno(&setup), manifests, setup, bytes }
+    }
+
+    /// A plain `setup.exe`.
+    pub fn is_repack(&self) -> bool {
+        self.setup.file_name().is_some_and(|name| name.eq_ignore_ascii_case(SETUP_NAME))
+    }
+
+    /// Its path inside the download's folder.
+    pub fn relative_to(&self, root: &Path) -> String {
+        self.setup.strip_prefix(root).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// Whether Inno Setup made this installer. Reads only its beginning.
+fn is_inno(setup: &Path) -> bool {
+    let Ok(file) = fs::File::open(setup) else { return false };
+    let mut head = Vec::new();
+    if file.take(MAKER_WITHIN).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    INNO_MARKS.iter().any(|mark| head.windows(mark.len()).any(|part| part == *mark))
+}
+
+/// The entries of a folder that are real files or folders, never links, by name.
+pub fn entries(dir: &Path) -> Vec<(PathBuf, String, fs::Metadata)> {
     let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
-    let mut found: Vec<(PathBuf, String, fs::FileType)> = read
+    let mut found: Vec<(PathBuf, String, fs::Metadata)> = read
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let meta = entry.metadata().ok()?;
             if is_link(&meta) {
                 return None;
             }
-            Some((entry.path(), entry.file_name().to_string_lossy().into_owned(), meta.file_type()))
+            Some((entry.path(), entry.file_name().to_string_lossy().into_owned(), meta))
         })
         .collect();
     found.sort_by_key(|a| a.1.to_lowercase());
     found
 }
 
-fn setup_in(dir: &Path) -> Option<PathBuf> {
-    entries(dir).into_iter().find(|(_, name, kind)| kind.is_file() && name.eq_ignore_ascii_case(SETUP_NAME)).map(|e| e.0)
+/// `setup.exe` in this folder.
+fn setup_in(dir: &Path) -> Option<SetupLocation> {
+    let found = entries(dir).into_iter().find(|(_, name, meta)| meta.is_file() && name.eq_ignore_ascii_case(SETUP_NAME));
+    found.map(|(path, _, meta)| SetupLocation::new(path, meta.len()))
+}
+
+/// The installers in this folder that are named after what they install.
+fn named_setups_in(dir: &Path) -> Vec<SetupLocation> {
+    let files: Vec<(PathBuf, String, u64)> =
+        entries(dir).into_iter().filter(|(_, _, meta)| meta.is_file()).map(|(path, name, meta)| (path, name.to_lowercase(), meta.len())).collect();
+    let parts = |stem: &str| -> u64 {
+        files.iter().filter(|(_, name, _)| name.ends_with(".bin") && name.starts_with(stem)).map(|(_, _, len)| len).sum()
+    };
+    files
+        .iter()
+        .filter(|(_, name, _)| is_installer_name(name))
+        .map(|(path, name, len)| SetupLocation::new(path.clone(), len.saturating_add(parts(name.trim_end_matches(".exe")))))
+        .collect()
+}
+
+/// `setup_hades_1.38.exe`, `install.exe`, `hades_setup.exe` (lower case);
+/// never a redistributable's.
+fn is_installer_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".exe") else { return false };
+    let first = ["setup_", "setup-", "setup ", "install_", "install-"].iter().any(|p| stem.starts_with(p));
+    let last = ["_setup", "-setup", " setup", "installer"].iter().any(|s| stem.ends_with(s));
+    (first || last || matches!(stem, "setup" | "install")) && helper_kind(name).is_none() && !stem.contains("redist")
+}
+
+/// A folder of runtimes or tools, not of the game.
+pub fn is_support_folder(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains("redist") || matches!(name.as_str(), "__installer" | "directx" | "dotnet" | "dotnetfx")
+}
+
+/// Programs that come with games and repacks but are not the game.
+const TOOL_PROGRAMS: &[&str] = &[
+    "unins", "unitycrash", "crashreport", "crashhandler", "crashpad", "crashsender", "ueprereq", "ue4prereq", "directx", "dotnet", "patch_",
+    "verify", "autorun",
+];
+
+/// An `.exe` that can be the game itself.
+pub fn is_game_program(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.ends_with(".exe")
+        && helper_kind(&name).is_none()
+        && !is_installer_name(&name)
+        && !TOOL_PROGRAMS.iter().any(|tool| name.starts_with(tool))
+        && !matches!(name.as_str(), "7z.exe" | "7za.exe" | "winrar.exe" | "unrar.exe")
 }
 
 /// `*.md5` files in the folders of `dir` named one of `folders` (any case).
@@ -108,17 +195,20 @@ pub fn installed_manifests(target: &Path) -> Vec<PathBuf> {
     manifests_in(target, &INSTALLED_MD5_DIRS)
 }
 
-/// `setup.exe` in `root` itself, else in one of its folders (alphabetical).
-pub fn find_setup(root: &Path) -> Option<SetupLocation> {
-    let meta = fs::symlink_metadata(root).ok()?;
-    if !meta.is_dir() || is_link(&meta) {
-        return None;
+/// `setup.exe` in `root` itself, else in one of its folders (alphabetical);
+/// without one, every other installer there, the biggest first.
+pub fn find_setups(root: &Path) -> Vec<SetupLocation> {
+    if !fs::symlink_metadata(root).is_ok_and(|meta| meta.is_dir() && !is_link(&meta)) {
+        return Vec::new();
     }
-    let below = entries(root).into_iter().filter(|(_, _, kind)| kind.is_dir()).map(|e| e.0);
-    std::iter::once(root.to_path_buf()).chain(below).find_map(|dir| {
-        let setup = setup_in(&dir)?;
-        Some(SetupLocation { setup, manifests: manifests_in(&dir, &[MD5_DIR]) })
-    })
+    let below = entries(root).into_iter().filter(|(_, name, kind)| kind.is_dir() && !is_support_folder(name)).map(|e| e.0);
+    let dirs: Vec<PathBuf> = std::iter::once(root.to_path_buf()).chain(below).collect();
+    if let Some(setup) = dirs.iter().find_map(|dir| setup_in(dir)) {
+        return vec![setup];
+    }
+    let mut found: Vec<SetupLocation> = dirs.iter().flat_map(|dir| named_setups_in(dir)).collect();
+    found.sort_by_key(|setup| std::cmp::Reverse(setup.bytes));
+    found
 }
 
 /// One line of an MD5 manifest.
@@ -389,7 +479,7 @@ fn split_list(value: &str) -> Vec<String> {
 }
 
 /// The same folder, written either way (case, trailing `\`).
-fn same_folder(a: &str, b: &str) -> bool {
+pub fn same_folder(a: &str, b: &str) -> bool {
     let clean = |p: &str| p.trim().trim_end_matches(['\\', '/']).to_lowercase();
     clean(a) == clean(b)
 }
@@ -691,21 +781,21 @@ mod tests {
         write(&root.join("SETUP.EXE"), b"x")?;
         write(&root.join("MD5").join("fitgirl-bins.md5"), b"")?;
         write(&root.join("MD5").join("QuickSFV.exe"), b"")?;
-        let found = find_setup(&root).ok_or_else(|| AppError::NotFound("setup".into()))?;
+        let found = find_setups(&root).pop().ok_or_else(|| AppError::NotFound("setup".into()))?;
         assert_eq!(found.setup, root.join("SETUP.EXE"));
         assert_eq!(found.manifests, [root.join("MD5").join("fitgirl-bins.md5")]);
 
         let nested = scratch("setup-nested")?;
         write(&nested.join("Game [FitGirl Repack]").join("setup.exe"), b"x")?;
-        let found = find_setup(&nested).ok_or_else(|| AppError::NotFound("setup".into()))?;
+        let found = find_setups(&nested).pop().ok_or_else(|| AppError::NotFound("setup".into()))?;
         assert!(found.setup.ends_with(r"Game [FitGirl Repack]\setup.exe"));
         assert!(found.manifests.is_empty());
 
         let deep = scratch("setup-deep")?;
         write(&deep.join("a").join("b").join("setup.exe"), b"x")?;
-        assert_eq!(find_setup(&deep), None, "two levels down is not looked at");
+        assert_eq!(find_setups(&deep), [], "two levels down is not looked at");
         write(&deep.join("setup.exe.txt"), b"x")?;
-        assert_eq!(find_setup(&deep), None);
+        assert_eq!(find_setups(&deep), []);
         for dir in [root, nested, deep] {
             fs::remove_dir_all(dir)?;
         }

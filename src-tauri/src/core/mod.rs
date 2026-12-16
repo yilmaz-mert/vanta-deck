@@ -9,6 +9,7 @@ pub mod db;
 pub mod elevate;
 pub mod error;
 pub mod event_bus;
+pub mod folder_move;
 pub mod links;
 pub mod magnet;
 pub mod markup;

@@ -88,6 +88,16 @@ pub fn set_installed(c: &Connection, id: i64, folder: &str, at: i64) -> AppResul
     Ok(())
 }
 
+/// The game of download `id` is ready to play in `folder`: the download's
+/// folder and the game's are one from now on. `false` = the record is gone.
+pub fn set_in_place(c: &Connection, id: i64, folder: &str, at: i64) -> AppResult<bool> {
+    let changed = c.execute(
+        "UPDATE completed_torrents SET output_folder = ?3, installed_at = ?2, install_dir = ?3 WHERE id = ?1",
+        params![id, at, folder],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Engine `sha256` could not unpack download `id` (`None`: it could).
 pub fn set_engine_failed(c: &Connection, id: i64, sha256: Option<&str>) -> AppResult<()> {
     c.execute("UPDATE completed_torrents SET engine_failed = ?2 WHERE id = ?1", params![id, sha256])?;

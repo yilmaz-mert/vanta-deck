@@ -2,8 +2,8 @@ import {
   CircleAlert,
   CircleCheck,
   FileCheck,
+  Folder,
   FolderOpen,
-  FolderSearch,
   LibraryBig,
   Link2Off,
   MemoryStick,
@@ -14,14 +14,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { requestScan, useLibrary } from "@/app/library";
+import { requestScan } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatSize, receiveInstall, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { getT, type Messages, useT } from "@/i18n";
@@ -29,13 +28,11 @@ import { Rich } from "@/i18n/rich";
 import {
   type CompletedDownload,
   type ComponentAudit,
-  dialogs,
   errorMessage,
   type InstallEngine,
   type InstallOptionsInput,
   type InstallPriority,
   type InstallProgress,
-  type InstallTarget,
   IpcCallError,
   ipc,
   type PartialInstall,
@@ -57,16 +54,15 @@ import {
   ProbeSkeleton,
   RuntimeBadge,
 } from "./InstallEngineParts";
+import { TargetField, useTargetFolder } from "./InstallTarget";
 import {
   buildOptions,
   canCleanPartial,
   chooseEngine,
   DEFAULT_PRIORITY,
-  defaultInstallRoot,
   endKind,
   fallbackReason,
   initialSelection,
-  joinPath,
   type MemoryMode,
   parentFolder,
   type ProbeState,
@@ -76,37 +72,36 @@ import {
 } from "./install-options";
 
 /**
- * The repack installer assistant. Nothing runs until "Kurulumu Başlat":
- * Rust finds the download's own `setup.exe` by id, checks the install
- * folder and builds the Inno Setup arguments itself. The repack's own
+ * The install assistant. Nothing runs until "Kurulumu Başlat": Rust finds
+ * the download's own installer by id (the user picks one when there are
+ * several), checks the install folder and builds the Inno Setup arguments
+ * itself; another maker's installer gets none. The repack's own
  * wizard stays visible: its component page is the one reliable place to
  * untick DirectX / Visual C++, and Vanta audits the result afterwards.
  */
 export function InstallDialog({ item, onClose }: { item: CompletedDownload | null; onClose: () => void }) {
   const t = useT().torrent.install;
-  const setup = item?.setup ?? null;
+  const ready = item !== null && item.setups.length > 0;
   return (
-    <Dialog open={item !== null && setup !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
-      {item && setup ? (
+    <Dialog open={ready} onOpenChange={(open) => (open ? undefined : onClose())}>
+      {ready ? (
         <DialogContent title={t.title} description={item.name} size="md">
-          <InstallFlow key={item.id} item={item} setup={setup} onClose={onClose} />
+          <InstallFlow key={item.id} item={item} onClose={onClose} />
         </DialogContent>
       ) : null}
     </Dialog>
   );
 }
 
-function InstallFlow({ item, setup, onClose }: { item: CompletedDownload; setup: SetupInfo; onClose: () => void }) {
+function InstallFlow({ item, onClose }: { item: CompletedDownload; onClose: () => void }) {
   const install = useTorrents((s) => (s.install?.completedId === item.id ? s.install : null));
   if (install?.phase === "running")
     return install.engine === "arc" ? <EngineRunningView install={install} onClose={onClose} /> : <RunningView install={install} onClose={onClose} />;
   if (install) return <FinishedView item={item} install={install} onClose={onClose} />;
-  return <SetupView item={item} setup={setup} onClose={onClose} />;
+  return <SetupView item={item} onClose={onClose} />;
 }
 
 // ── Before: folder, wizard checklist, optional MD5 check ──────────────────────────────
-
-type TargetCheck = { state: "idle" } | { state: "checking" } | { state: "ok"; target: InstallTarget } | { state: "error"; message: string };
 
 /** Starts an install; a denied UAC prompt is a calm notice, anything else an error. */
 async function startInstall(id: number, target: string, options: InstallOptionsInput): Promise<boolean> {
@@ -126,15 +121,18 @@ async function startInstall(id: number, target: string, options: InstallOptionsI
   }
 }
 
-function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: SetupInfo; onClose: () => void }) {
+function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => void }) {
   const t = useT();
   const i = t.torrent.install;
-  const [target, setTarget] = useState("");
-  const [check, setCheck] = useState<TargetCheck>({ state: "idle" });
+  const repack = item.kind === "repack";
+  const [chosen, setChosen] = useState(0);
+  const setup = item.setups[chosen] ?? item.setups[0];
+  const folder = useTargetFolder(item.suggestedName);
+  const { check } = folder;
   const [report, setReport] = useState<VerifyReport | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [probe, setProbe] = useState<ProbeState>({ state: "loading" });
+  const [probe, setProbe] = useState<ProbeState>({ state: repack ? "loading" : "none" });
   const [engineChoice, setEngineChoice] = useState<InstallEngine | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [memoryMode, setMemoryMode] = useState<MemoryMode>("auto");
@@ -143,49 +141,11 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   const navigate = useUiStore((s) => s.navigate);
   const probedFor = useRef<string | null>(null);
 
-  // Default: the folder the last game went into (before any: the library's own), plus a clean game name.
-  useEffect(() => {
-    let gone = false;
-    ipc.library
-      .scanRoots()
-      .catch(() => [])
-      .then((roots) => {
-        const games = (useLibrary.getState().games ?? []).map((g) => g.installDir);
-        const installed = (useTorrents.getState().completed ?? []).flatMap((c) => (c.installed ? [c.installed.folder] : []));
-        const root = defaultInstallRoot(useUiStore.getState().prefs.installRoot, roots, [...games, ...installed]);
-        if (!gone && root !== null) setTarget((t) => (t === "" ? joinPath(root, setup.suggestedName) : t));
-      });
-    return () => {
-      gone = true;
-    };
-  }, [setup.suggestedName]);
-
-  // Rust checks every typed folder (after a short pause) and reads the drive's free space.
-  useEffect(() => {
-    const path = target.trim();
-    if (path === "") {
-      setCheck({ state: "idle" });
-      return;
-    }
-    let gone = false;
-    setCheck({ state: "checking" });
-    const timer = window.setTimeout(() => {
-      ipc.torrents
-        .installTarget(path)
-        .then((t) => !gone && setCheck({ state: "ok", target: t }))
-        .catch((e: unknown) => !gone && setCheck({ state: "error", message: errorMessage(e) }));
-    }, 300);
-    return () => {
-      gone = true;
-      window.clearTimeout(timer);
-    };
-  }, [target]);
-
   // The probe is read-only and runs once for the first valid folder, held for
   // a moment so the skeleton does not flash.
   const validTarget = check.state === "ok" ? check.target.path : null;
   useEffect(() => {
-    if (validTarget === null || probedFor.current !== null) return;
+    if (!repack || validTarget === null || probedFor.current !== null) return;
     probedFor.current = validTarget;
     let gone = false;
     let answered = false;
@@ -207,18 +167,11 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
       // Cancelled before it answered (folder edited, strict mode): probe again.
       if (!answered) probedFor.current = null;
     };
-  }, [validTarget, item.id]);
+  }, [validTarget, item.id, repack]);
 
   const engine: InstallEngine = engineChoice ?? chooseEngine(probe, item.engineFailed);
   const probeReport: ProbeReport | null = probe.state === "ready" ? probe.report : null;
   const fallback = fallbackReason(probe);
-
-  const pick = async () => {
-    const picked = await dialogs.pickFolder(i.pickFolder);
-    if (!picked) return;
-    const named = picked.replace(/[\\/]+$/, "").toLowerCase().endsWith(`\\${setup.suggestedName.toLowerCase()}`);
-    setTarget(named ? picked : joinPath(picked, setup.suggestedName));
-  };
 
   const verify = async () => {
     if (verifying) return;
@@ -237,7 +190,8 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
     if (check.state !== "ok" || starting) return;
     setStarting(true);
     try {
-      await startInstall(item.id, check.target.path, buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }, priority));
+      const options = buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }, priority);
+      await startInstall(item.id, check.target.path, { ...options, setup: setup?.relativePath ?? null });
     } finally {
       setStarting(false);
     }
@@ -248,34 +202,36 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   return (
     <>
       <DialogBody className="space-y-5">
-        <p className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
-          <PackageOpen className="size-4 shrink-0 text-brand" aria-hidden />
-          <span className="numeric truncate select-text" title={setup.relativePath}>
-            {setup.relativePath}
-          </span>
-          <span className="numeric ml-auto shrink-0 text-faint">{formatSize(item.totalBytes)}</span>
-        </p>
+        {item.setups.length > 1 ? (
+          <SetupChoice setups={item.setups} chosen={chosen} onChoose={setChosen} />
+        ) : (
+          <p className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+            <PackageOpen className="size-4 shrink-0 text-brand" aria-hidden />
+            <span className="numeric truncate select-text" title={setup?.relativePath}>
+              {setup?.relativePath}
+            </span>
+            <span className="numeric ml-auto shrink-0 text-faint">{formatSize(item.totalBytes)}</span>
+          </p>
+        )}
 
-        <div>
-          <div className="flex items-end gap-2">
-            <Field id="install-target" label={i.target} className="min-w-0 flex-1">
-              <Input
-                id="install-target"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder={i.targetPlaceholder}
-                spellCheck={false}
-                autoComplete="off"
-                className="numeric"
-              />
-            </Field>
-            <Button onClick={() => void pick()}>
-              <FolderSearch />
-              {i.pick}
-            </Button>
-          </div>
-          <TargetLine check={check} need={item.totalBytes} />
-        </div>
+        <TargetField
+          folder={folder}
+          label={i.target}
+          pickTitle={i.pickFolder}
+          note={({ freeBytes, exists }) => {
+            const tight = freeBytes !== null && freeBytes < item.totalBytes;
+            return {
+              warn: tight,
+              content: (
+                <>
+                  <span>{i.freeSpace(freeBytes === null ? i.unknown : formatSize(freeBytes))}</span>
+                  <span className="text-faint">{exists ? i.folderExists : i.folderNew}</span>
+                  {tight ? <span>{i.tight(formatSize(item.totalBytes))}</span> : null}
+                </>
+              ),
+            };
+          }}
+        />
 
         {probe.state === "loading" && check.state === "ok" ? <ProbeSkeleton /> : null}
         {fallback !== null ? <FallbackStrip reason={fallback} /> : item.engineFailed && probeReport && engine === "wizard" ? <FallbackStrip reason="failedBefore" /> : null}
@@ -307,9 +263,9 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
             onWizard={(w) => setEngineChoice(w ? "wizard" : "arc")}
           />
         ) : null}
-        {engine === "wizard" && probe.state !== "loading" ? <WizardChecklist /> : null}
+        {engine === "wizard" && probe.state !== "loading" ? <WizardChecklist repack={repack} inno={setup?.inno === true} several={item.setups.length > 1} /> : null}
 
-        {setup.hasMd5 ? (
+        {setup?.hasMd5 ? (
           <VerifySection
             completedId={item.id}
             title={i.verifyTitle}
@@ -318,9 +274,9 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
             report={report}
             onVerify={() => void verify()}
           />
-        ) : (
+        ) : repack ? (
           <p className="text-[12px] text-faint">{i.noMd5}</p>
-        )}
+        ) : null}
 
         <p className="flex items-start gap-2 border-t border-hairline pt-4 text-[12px] leading-relaxed text-muted-foreground">
           <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
@@ -340,28 +296,63 @@ function SetupView({ item, setup, onClose }: { item: CompletedDownload; setup: S
   );
 }
 
-/** What to do in the repack's own wizard; Vanta cannot untick these for you. */
-function WizardChecklist() {
+/** Several installers in one download (GOG: the game and its extras): which one runs now. */
+function SetupChoice({ setups, chosen, onChoose }: { setups: readonly SetupInfo[]; chosen: number; onChoose: (index: number) => void }) {
+  const i = useT().torrent.install;
+  return (
+    <fieldset className="min-w-0 rounded-xl border border-card-border px-4 py-3.5">
+      <legend className="sr-only">{i.chooseSetup}</legend>
+      <p className="text-[13px] font-medium text-foreground" aria-hidden>
+        {i.chooseSetup}
+      </p>
+      <div className="mt-2 max-h-40 overflow-y-auto">
+        {setups.map((s, index) => (
+          <label key={s.relativePath} className="flex min-w-0 cursor-pointer items-center gap-2.5 py-1 text-[12px]">
+            <input type="radio" name="install-setup" checked={index === chosen} onChange={() => onChoose(index)} className="size-3.5 shrink-0 accent-brand" />
+            <span className="numeric min-w-0 flex-1 truncate text-foreground" title={s.relativePath}>
+              {s.relativePath}
+            </span>
+            <span className="numeric shrink-0 text-faint">{formatSize(s.bytes)}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** What to do in the installer's own window; Vanta cannot do these for you. */
+function WizardChecklist({ repack, inno, several }: { repack: boolean; inno: boolean; several: boolean }) {
   const i = useT().torrent.install;
   return (
     <div className="rounded-xl border border-card-border px-4 py-3.5">
       <p className="text-[13px] font-medium text-foreground">{i.wizard}</p>
       <ul className="mt-2.5 space-y-2 text-[12px] leading-relaxed text-muted-foreground">
-        <ChecklistRow icon={<PackageMinus />}>
-          <Rich
-            text={i.untickRedist}
-            values={{
-              directx: <span className="text-foreground">DirectX</span>,
-              vc: <span className="text-foreground">Visual C++</span>,
-              physx: <span className="text-foreground">PhysX</span>,
-            }}
-          />
-        </ChecklistRow>
-        <ChecklistRow icon={<Link2Off />}>
-          <Rich text={i.shortcutsOff} values={{ switches: <span className="numeric">/NOICONS /TASKS=""</span> }} />
-        </ChecklistRow>
-        <ChecklistRow icon={<MemoryStick />}>{i.ramLimit}</ChecklistRow>
-        <ChecklistRow icon={<FileCheck />}>{i.quickSfv}</ChecklistRow>
+        {inno ? null : <ChecklistRow icon={<Folder />}>{i.pickSameFolder}</ChecklistRow>}
+        {inno && !repack ? <ChecklistRow icon={<Folder />}>{i.folderSet}</ChecklistRow> : null}
+        {several ? <ChecklistRow icon={<PackageOpen />}>{i.gameFirst}</ChecklistRow> : null}
+        {repack ? (
+          <ChecklistRow icon={<PackageMinus />}>
+            <Rich
+              text={i.untickRedist}
+              values={{
+                directx: <span className="text-foreground">DirectX</span>,
+                vc: <span className="text-foreground">Visual C++</span>,
+                physx: <span className="text-foreground">PhysX</span>,
+              }}
+            />
+          </ChecklistRow>
+        ) : null}
+        {inno ? (
+          <ChecklistRow icon={<Link2Off />}>
+            <Rich text={i.shortcutsOff} values={{ switches: <span className="numeric">/NOICONS /TASKS=""</span> }} />
+          </ChecklistRow>
+        ) : null}
+        {repack && inno ? (
+          <>
+            <ChecklistRow icon={<MemoryStick />}>{i.ramLimit}</ChecklistRow>
+            <ChecklistRow icon={<FileCheck />}>{i.quickSfv}</ChecklistRow>
+          </>
+        ) : null}
       </ul>
     </div>
   );
@@ -375,33 +366,6 @@ function ChecklistRow({ icon, children }: { icon: ReactNode; children: ReactNode
       </span>
       <span>{children}</span>
     </li>
-  );
-}
-
-function TargetLine({ check, need }: { check: TargetCheck; need: number }) {
-  const i = useT().torrent.install;
-  if (check.state === "idle") return <p className="mt-2 text-[12px] text-faint">{i.targetIdle}</p>;
-  if (check.state === "checking")
-    return (
-      <p className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
-        <VantaLoader size={12} /> {i.checking}
-      </p>
-    );
-  if (check.state === "error")
-    return (
-      <p className="mt-2 flex items-start gap-1.5 text-[12px] text-destructive">
-        <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-        {check.message}
-      </p>
-    );
-  const free = check.target.freeBytes;
-  const tight = free !== null && free < need;
-  return (
-    <p className={cn("numeric mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]", tight ? "text-warning" : "text-muted-foreground")}>
-      <span>{i.freeSpace(free === null ? i.unknown : formatSize(free))}</span>
-      <span className="text-faint">{check.target.exists ? i.folderExists : i.folderNew}</span>
-      {tight ? <span>{i.tight(formatSize(need))}</span> : null}
-    </p>
   );
 }
 
@@ -595,7 +559,7 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
           <div className="mt-4 grid grid-cols-3 gap-4">
             <Stat label={i.written}>{formatSize(install.writtenBytes)}</Stat>
             <Stat label={i.duration}>{elapsed(i, install.startedAt, now)}</Stat>
-            <Stat label={i.process}>{install.elevated ? i.elevated : install.pid !== null ? `setup.exe · ${install.pid}` : "setup.exe"}</Stat>
+            <Stat label={i.process}>{install.elevated ? i.elevated : install.pid !== null ? `PID ${install.pid}` : "—"}</Stat>
           </div>
           <p className="numeric mt-4 truncate text-[12px] text-faint select-text" title={install.target}>
             {install.target}
@@ -654,7 +618,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
   const stuck = install.report?.unpackFailure ?? null;
   const wizard = wizardStep(install);
   /** Whether the setup files themselves are whole: the first question after a failure. */
-  const canCheckDownload = phase === "failed" && kind !== "interrupted" && item.present && item.setup?.hasMd5 === true;
+  const canCheckDownload = phase === "failed" && kind !== "interrupted" && item.present && item.setups[0]?.hasMd5 === true;
   const asking = partial !== null || confirmClean;
 
   const addToLibrary = () => {

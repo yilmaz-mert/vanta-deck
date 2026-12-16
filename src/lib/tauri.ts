@@ -195,7 +195,7 @@ export interface IgnoredPath {
 /** `mover::MovePhase` */
 export type GameMovePhase = "scanning" | "copying" | "verifying" | "finalizing";
 
-/** `mover::MoveProgress` — payload of `vanta://game-move-progress` (at most 4 a second). */
+/** `folder_move::MoveProgress` — payload of `vanta://game-move-progress` (at most 4 a second). */
 export interface GameMoveProgress {
   gameId: string;
   phase: GameMovePhase;
@@ -655,14 +655,30 @@ export interface TorrentRow {
 
 // ── Finished downloads & repack installer (Step 4.5) ──────────────────────
 
-/** `model::SetupInfo` — a repack installer found in a finished download. */
+/**
+ * `model::PayloadKind` — what a finished download is, told from its files:
+ * `repack` = `setup.exe`, `installer` = `setup_<game>.exe` (GOG), `ready` = a
+ * game that only has to be put in its place, `archive` = the user unpacks it.
+ */
+export type PayloadKind = "repack" | "installer" | "ready" | "archive" | "unknown";
+
+/** `model::SetupInfo` — an installer found in a finished download. */
 export interface SetupInfo {
-  /** `setup.exe` relative to the download's folder (display only). */
+  /** Relative to the download's folder; names it in `InstallOptionsInput`. */
   relativePath: string;
   /** MD5 manifests are there to verify against. */
   hasMd5: boolean;
-  /** Folder name proposed for the installed game. */
-  suggestedName: string;
+  /** It takes the install folder from us; otherwise the user picks it in its window. */
+  inno: boolean;
+  /** With its parts. */
+  bytes: number;
+}
+
+/** `model::PlacedGame`. */
+export interface PlacedGame {
+  folder: string;
+  /** The old folder, when something in it could not be moved or deleted. */
+  leftover: string | null;
 }
 
 /** `model::CompletedDownload` — a finished download out of the engine (its files are free). */
@@ -676,9 +692,15 @@ export interface CompletedDownload {
   completedAt: number;
   /** Its folder is still there. */
   present: boolean;
-  setup: SetupInfo | null;
+  kind: PayloadKind;
+  /** The installers to choose from, the biggest first. */
+  setups: SetupInfo[];
+  /** Folder name proposed for the game. */
+  suggestedName: string;
   /** Installed from here (Unix seconds, the game's folder), and that folder is still there. */
   installed: { at: number; folder: string } | null;
+  /** The download's folder is the game's own: its files are never deleted from here. */
+  inPlace: boolean;
   /** This engine version could not unpack it: the dialog starts with the wizard. */
   engineFailed: boolean;
 }
@@ -878,6 +900,8 @@ export interface InstallOptionsInput {
   memoryLimitGb?: number | null;
   /** Omit for `balanced`. */
   priorityMode?: InstallPriority;
+  /** Wizard: which installer to start (`SetupInfo.relativePath`); omit for the first. */
+  setup?: string | null;
 }
 
 /** `model::PriorityMode` — `balanced`: below normal priority, so the computer stays usable. */
@@ -1663,6 +1687,8 @@ interface Commands {
   torrent_completed_remove: { args: { id: number; deleteFiles: boolean }; result: number };
   torrent_completed_open_folder: { args: { id: number }; result: null };
   torrent_install_target: { args: { path: string }; result: InstallTarget };
+  torrent_place_ready: { args: { id: number; target: string | null }; result: PlacedGame };
+  torrent_cancel_place: { args: { id: number }; result: null };
   torrent_verify_setup: { args: { id: number }; result: VerifyReport };
   torrent_install_probe: { args: { id: number; target: string }; result: ProbeReport };
   torrent_install_start: { args: { id: number; target: string; options: InstallOptionsInput }; result: InstallProgress };
@@ -1957,6 +1983,13 @@ export const ipc = {
     openCompletedFolder: (id: number) => call("torrent_completed_open_folder", { id }),
     /** Checks an install folder in Rust and reads its drive's free space. */
     installTarget: (path: string) => call("torrent_install_target", { path }),
+    /**
+     * Moves a ready game into `target`, or leaves it where it is (`null`); either way its
+     * folder is the game's from then on (progress on `events.onDownloadMove`). Rejects with
+     * a `move.*` code and the original untouched when it is refused, cancelled or fails.
+     */
+    placeReady: (id: number, target: string | null) => call("torrent_place_ready", { id, target }),
+    cancelPlace: (id: number) => call("torrent_cancel_place", { id }),
     /** Read-only MD5 check; progress through `events.onInstallVerify`. */
     verifySetup: (id: number) => call("torrent_verify_setup", { id }),
     /**
@@ -2093,6 +2126,8 @@ const GAME_STATUS_EVENT = "vanta://game-status";
 const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
 /** Mirrors `library::service::GAME_MOVE_EVENT`. */
 const GAME_MOVE_EVENT = "vanta://game-move-progress";
+/** Mirrors `torrent::service::PLACE_EVENT`; `gameId` is the finished download's id. */
+const DOWNLOAD_MOVE_EVENT = "vanta://download-move-progress";
 /** Mirrors `cloud_save::service::CLOUD_SYNC_EVENT`; broadcast to every window. */
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
@@ -2288,9 +2323,12 @@ function isSetupInfo(p: unknown): p is SetupInfo {
     isRecord(p) &&
     typeof p.relativePath === "string" &&
     typeof p.hasMd5 === "boolean" &&
-    typeof p.suggestedName === "string"
+    typeof p.inno === "boolean" &&
+    typeof p.bytes === "number"
   );
 }
+
+const PAYLOAD_KINDS: readonly PayloadKind[] = ["repack", "installer", "ready", "archive", "unknown"];
 
 function isCompletedDownload(p: unknown): p is CompletedDownload {
   return (
@@ -2302,7 +2340,11 @@ function isCompletedDownload(p: unknown): p is CompletedDownload {
     typeof p.fileCount === "number" &&
     typeof p.completedAt === "number" &&
     typeof p.present === "boolean" &&
-    (p.setup === null || isSetupInfo(p.setup)) &&
+    PAYLOAD_KINDS.some((kind) => kind === p.kind) &&
+    Array.isArray(p.setups) &&
+    p.setups.every(isSetupInfo) &&
+    typeof p.suggestedName === "string" &&
+    typeof p.inPlace === "boolean" &&
     (p.installed === null || (isRecord(p.installed) && typeof p.installed.at === "number" && typeof p.installed.folder === "string"))
   );
 }
@@ -2379,6 +2421,12 @@ export const events = {
   onGameMove: (handler: (progress: GameMoveProgress) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(GAME_MOVE_EVENT, (e) => {
+          if (isGameMoveProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onDownloadMove: (handler: (progress: GameMoveProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(DOWNLOAD_MOVE_EVENT, (e) => {
           if (isGameMoveProgress(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),

@@ -3,7 +3,7 @@
 //!
 //! Nothing starts on its own: a source is first previewed (metadata only),
 //! and only a preview the user confirmed is added. Downloaded files are never
-//! opened or run on their own: the only exception is a repack's `setup.exe`,
+//! opened or run on their own: the only exception is a download's installer,
 //! started after the user clicked "Kurulumu Başlat" and confirmed the folder.
 //!
 //! A finished download leaves the engine (`completed_torrents` keeps it):
@@ -34,9 +34,10 @@ use super::inspect::{Inspections, Ready};
 use super::engine::{self, EngineArgs};
 use super::install_run::{self, EngineRun, Installs, Started};
 use super::installer::{self, VerifyProgress, VerifyReport};
+use super::payload;
 use super::model::{
     CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DestinationSpace, DownloadFailure, InspectSource, InspectState,
-    InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, PartialInstall,
+    InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame,
     ProbeReport, Preview, PreviewFile, SetupInfo, TorrentProgress, TorrentRow, TorrentSettings, TorrentSettingsInput, TorrentStatus,
     VerifyUpdate, MAX_LIMIT_KBPS,
 };
@@ -50,9 +51,11 @@ use std::num::NonZeroU32;
 use super::repo;
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::clock::unix_now;
-use crate::core::db::Db;
+use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
+use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
+use crate::core::links::is_link;
 use crate::core::sidecar::LockedBinary;
 use crate::core::{magnet, shell};
 
@@ -65,6 +68,8 @@ pub const PROGRESS_EVENT: &str = "vanta://torrent-progress";
 pub const COMPLETED_EVENT: &str = "vanta://torrent-completed";
 /// MD5 verification progress (`VerifyUpdate`), a few times a second.
 pub const VERIFY_EVENT: &str = "vanta://install-verify";
+/// A ready game being moved (`MoveProgress`, `gameId` = the download's id).
+pub const PLACE_EVENT: &str = "vanta://download-move-progress";
 
 /// `$APPDATA/torrent-session/`: the session's own state (list, resume data, DHT).
 pub const SESSION_DIR: &str = "torrent-session";
@@ -122,6 +127,8 @@ struct Inner {
     sent: Mutex<Option<TorrentProgress>>,
     /// Completed records being verified (one run per record).
     verifying: Mutex<HashSet<i64>>,
+    /// The ready game being moved into its place.
+    placing: Mutex<Option<Placing>>,
     /// What the taskbar button shows of all this.
     taskbar: Arc<Feed>,
     /// The installer run on screen: one at a time (`install_run`).
@@ -131,6 +138,25 @@ struct Inner {
     /// The last engine probe of each finished download (the allow-list its
     /// install's components are checked against).
     probes: Mutex<HashMap<i64, ProbeReport>>,
+}
+
+/// A ready game being moved.
+struct Placing {
+    id: i64,
+    name: String,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Holds `Inner::placing` for one move; free again when dropped.
+struct PlacingSlot {
+    inner: Arc<Inner>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for PlacingSlot {
+    fn drop(&mut self) {
+        *lock(&self.inner.placing) = None;
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -168,6 +194,7 @@ impl Torrents {
                 meter: Mutex::new(Meter::default()),
                 sent: Mutex::new(None),
                 verifying: Mutex::new(HashSet::new()),
+                placing: Mutex::new(None),
                 runs_root,
                 probes: Mutex::new(HashMap::new()),
             }),
@@ -265,6 +292,7 @@ impl Torrents {
     /// Stops the session (pauses everything, writes resume data). Bounded, so
     /// closing the app never hangs on the network.
     pub async fn shutdown(&self) {
+        self.stop_placing().await;
         let Some(session) = self.inner.session.get() else { return };
         // Downloads automation paused for a game must not stay paused in the
         // saved session: the next run would find them stopped for no reason.
@@ -447,7 +475,8 @@ impl Torrents {
             let stats = h.stats();
             matches!(stats.state, TorrentStatsState::Live) && !stats.finished
         });
-        install.into_iter().chain(downloads.map(|h| BusyItem { kind: BusyKind::Download, title: name_of(h) })).collect()
+        let placing = lock(&self.inner.placing).as_ref().map(|p| BusyItem { kind: BusyKind::GameMove, title: p.name.clone() });
+        install.into_iter().chain(placing).chain(downloads.map(|h| BusyItem { kind: BusyKind::Download, title: name_of(h) })).collect()
     }
 
     fn handle(&self, id: usize) -> AppResult<(Arc<Session>, Arc<ManagedTorrent>)> {
@@ -714,8 +743,14 @@ impl Torrents {
         }
     }
 
-    /// Refuses while this record is being verified or installed from.
+    fn ensure_not_moving(&self, id: i64) -> AppResult<()> {
+        let moving = lock(&self.inner.placing).as_ref().is_some_and(|p| p.id == id);
+        if moving { Err(MoveError::InProgress.into()) } else { Ok(()) }
+    }
+
+    /// Refuses while this record is being verified, moved or installed from.
     fn ensure_idle(&self, id: i64) -> AppResult<()> {
+        self.ensure_not_moving(id)?;
         if self.inner.installs.is_running_for(id) || lock(&self.inner.verifying).contains(&id) {
             return Err(AppError::Conflict("Doğrulama ya da kurulum sürerken bu indirmeye dokunulamaz".into()));
         }
@@ -728,6 +763,9 @@ impl Torrents {
         self.ensure_idle(id)?;
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
         let freed = if delete_files {
+            if in_place(&record) {
+                return Err(AppError::Conflict("Bu klasör oyunun kendisi; dosyaları buradan silinmez".into()));
+            }
             blocking(move || installer::delete_listed(Path::new(&record.output_folder), &record.files)).await?
         } else {
             0
@@ -783,11 +821,12 @@ impl Torrents {
         if self.inner.installs.is_running_for(id) {
             return Err(AppError::Conflict("Kurulum sürerken doğrulanamaz".into()));
         }
+        self.ensure_not_moving(id)?;
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
         let progress = verify_emitter(self.inner.app.clone(), id);
         blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
-            let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
+            let setup = payload::detect(&folder).setup(&folder, None)?;
             installer::verify(&folder, &setup.manifests, progress)
         })
         .await
@@ -825,6 +864,108 @@ impl Torrents {
         self.inner.installs.dismiss(id)
     }
 
+    /// Puts the ready game of record `id` into `target` — only ever from the
+    /// user's confirmed dialog — or, without one, leaves it where it is. From
+    /// then on the download's folder is the game's own. Moving is instant on
+    /// the same drive; to another one the game is copied, checked and only
+    /// then deleted (`core::folder_move`), progress as [`PLACE_EVENT`].
+    pub async fn place_ready(&self, id: i64, target: Option<String>) -> AppResult<PlacedGame> {
+        // No install may start meanwhile: it could be into or from this folder.
+        let installing = self.inner.installs.claim()?;
+        self.ensure_idle(id)?;
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        let slot = self.begin_placing(id, &record.name)?;
+        self.release_engine_lock(&record.info_hash).await;
+        // The folder all downloads go into, and the other downloads' own.
+        let shared = self.preview_destination().await?;
+        let others = self.inner.db.run(|c| repo::list_completed(c)).await?;
+        let others: Vec<PathBuf> =
+            others.into_iter().filter(|(other, _)| *other != id).map(|(_, r)| PathBuf::from(r.output_folder)).collect();
+        let torrents = self.clone();
+        let placed = blocking(move || {
+            // Both are given back when the work ends, whichever way.
+            let (_installing, slot) = (installing, slot);
+            let source = ready_folder(&record, &shared, &others)?;
+            torrents.place_blocking(id, source, target.as_deref(), &slot.cancel)
+        })
+        .await
+        .inspect_err(|err| tracing::info!(completed_id = id, error = %err, "a ready game was not put in its place"))?;
+        tracing::info!(completed_id = id, leftover = placed.leftover.is_some(), "a ready game is in its place");
+        self.publish_completed(Vec::new()).await;
+        Ok(placed)
+    }
+
+    fn begin_placing(&self, id: i64, name: &str) -> AppResult<PlacingSlot> {
+        let mut placing = lock(&self.inner.placing);
+        if placing.is_some() {
+            return Err(MoveError::Busy.into());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *placing = Some(Placing { id, name: name.to_owned(), cancel: cancel.clone() });
+        Ok(PlacingSlot { inner: self.inner.clone(), cancel })
+    }
+
+    fn place_blocking(&self, id: i64, source: PathBuf, target: Option<&str>, cancel: &AtomicBool) -> AppResult<PlacedGame> {
+        let commit = |folder: &Path| -> AppResult<()> {
+            let folder = folder.to_string_lossy();
+            // On the disk before the original goes: a power cut must not bring
+            // back a record that points at the deleted folder.
+            let known = self.inner.db.run_blocking(|c| db::durably(c, |c| repo::set_in_place(c, id, &folder, unix_now())))?;
+            if known { Ok(()) } else { Err(MoveError::RecordChanged.into()) }
+        };
+        let Some(target) = target else {
+            commit(&source)?;
+            return Ok(PlacedGame { folder: source.to_string_lossy().into_owned(), leftover: None });
+        };
+        let dest = installer::check_target(target, &self.inner.forbidden)?;
+        if installer::overlaps(&dest, &source) {
+            return Err(MoveError::Overlap.into());
+        }
+        let parent = dest.parent().ok_or(MoveError::TargetInvalid)?.to_path_buf();
+        let made = !parent.exists();
+        std::fs::create_dir_all(&parent)?;
+        let route = Route { source, dest };
+        let emit = |progress: &MoveProgress| {
+            if let Err(err) = self.inner.app.emit(PLACE_EVENT, progress) {
+                tracing::warn!(error = %err, "could not emit download-move-progress");
+            }
+        };
+        let leftover = folder_move::rename(&route, &commit).and_then(|done| {
+            if done {
+                return Ok(None);
+            }
+            folder_move::transfer(&id.to_string(), &route, cancel, &space::free_space, &emit, &commit).map(|moved| moved.leftover)
+        });
+        if leftover.is_err() && made {
+            drop(std::fs::remove_dir(&parent));
+        }
+        Ok(PlacedGame {
+            leftover: leftover?.map(|dir| dir.to_string_lossy().into_owned()),
+            folder: route.dest.to_string_lossy().into_owned(),
+        })
+    }
+
+    pub fn cancel_place(&self, id: i64) -> AppResult<()> {
+        match lock(&self.inner.placing).as_ref().filter(|p| p.id == id) {
+            Some(placing) => {
+                placing.cancel.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            None => Err(AppError::NotFound("Süren taşıma".into())),
+        }
+    }
+
+    /// The app is closing: stops a move and waits for its clean-up.
+    async fn stop_placing(&self) {
+        if let Some(placing) = lock(&self.inner.placing).as_ref() {
+            placing.cancel.store(true, Ordering::SeqCst);
+        }
+        let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
+        while lock(&self.inner.placing).is_some() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// What installing record `id` into `target` with the Vanta install
     /// engine would be (`arc-unpack-vanta probe`, as the user, changes
     /// nothing). The binary is checked against its pin first (`Integrity`);
@@ -835,7 +976,7 @@ impl Torrents {
         let forbidden = self.inner.forbidden.clone();
         let report = blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
-            let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
+            let setup = repack_setup(&folder)?;
             let target = installer::check_target(&target, &forbidden)?;
             let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or(folder);
             let binary = LockedBinary::open(&sidecar::locate()?)?;
@@ -870,7 +1011,10 @@ impl Torrents {
         let name = record.name.clone();
         let engine_kind = options.engine;
         let (target, started) = blocking(move || {
-            let setup = installer::find_setup(&folder).ok_or_else(|| AppError::NotFound("Kurulum dosyası (setup.exe)".into()))?;
+            let setup = match options.engine {
+                InstallEngine::Arc => repack_setup(&folder)?,
+                InstallEngine::Wizard => payload::detect(&folder).setup(&folder, options.setup.as_deref())?,
+            };
             let target = installer::check_target(&target, &forbidden)?;
             if installer::overlaps(&target, &folder) {
                 return Err(AppError::Conflict(
@@ -881,7 +1025,8 @@ impl Torrents {
             let started = match options.engine {
                 InstallEngine::Wizard => {
                     std::fs::create_dir_all(&target)?;
-                    let args = installer::inno_args(&target)?;
+                    // Another maker's installer gets no switches: they could mean anything to it.
+                    let args = if setup.inno { installer::inno_args(&target)? } else { String::new() };
                     Started::Wizard(install_run::start_setup(&setup.setup, &repack, &args, options.priority_mode.start_priority())?)
                 }
                 InstallEngine::Arc => {
@@ -1434,11 +1579,44 @@ fn relative_path(path: &Path) -> String {
         .join("/")
 }
 
-/// A record as the list shows it, with the installer found in its folder. Blocking.
+/// The `setup.exe` of a repack: the only kind the Vanta engine reads.
+fn repack_setup(folder: &Path) -> AppResult<installer::SetupLocation> {
+    let found = payload::detect(folder);
+    if found.kind != PayloadKind::Repack {
+        return Err(AppError::NotFound("Kurulum dosyası (setup.exe)".into()));
+    }
+    found.setup(folder, None)
+}
+
+/// The folder of a ready game that may be given a new place: a real one of its
+/// own, holding neither the downloads folder (`shared`) nor another download.
+fn ready_folder(record: &CompletedRecord, shared: &Path, others: &[PathBuf]) -> AppResult<PathBuf> {
+    let stored = Path::new(&record.output_folder);
+    let meta = std::fs::symlink_metadata(stored).map_err(|_| MoveError::SourceMissing)?;
+    if is_link(&meta) {
+        return Err(MoveError::SourceLink.into());
+    }
+    if payload::detect(stored).kind != PayloadKind::Ready {
+        return Err(AppError::InvalidInput("Bu indirme oynanmaya hazır bir oyun klasörü değil".into()));
+    }
+    let source = folder_move::resolved(stored)?;
+    let holds_shared = installer::overlaps(shared, &source) && shared.components().count() >= source.components().count();
+    if source.file_name().is_none() || holds_shared || others.iter().any(|other| installer::overlaps(other, &source)) {
+        return Err(MoveError::SourceShared.into());
+    }
+    Ok(source)
+}
+
+/// The download's folder is the game's own (`repo::set_in_place`).
+fn in_place(record: &CompletedRecord) -> bool {
+    record.installed.as_ref().is_some_and(|game| installer::same_folder(&game.folder, &record.output_folder))
+}
+
+/// A record as the list shows it, with what was found in its folder. Blocking.
 fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
     let folder = PathBuf::from(&record.output_folder);
     let present = folder.is_dir();
-    let setup = if present { installer::find_setup(&folder) } else { None };
+    let found = payload::detect(&folder);
     CompletedDownload {
         id,
         name: record.name.clone(),
@@ -1447,11 +1625,19 @@ fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
         file_count: record.files.len(),
         completed_at: record.completed_at,
         present,
-        setup: setup.map(|found| SetupInfo {
-            relative_path: found.setup.strip_prefix(&folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-            has_md5: !found.manifests.is_empty(),
-            suggested_name: installer::suggested_name(&record.name),
-        }),
+        kind: found.kind,
+        setups: found
+            .setups
+            .iter()
+            .map(|setup| SetupInfo {
+                relative_path: setup.relative_to(&folder),
+                has_md5: !setup.manifests.is_empty(),
+                inno: setup.inno,
+                bytes: setup.bytes,
+            })
+            .collect(),
+        suggested_name: installer::suggested_name(&record.name),
+        in_place: in_place(record),
         // Uninstalled (or its drive is gone): it can be installed again.
         installed: record.installed.clone().filter(|game| Path::new(&game.folder).is_dir()),
         engine_failed: record.engine_failed.as_deref() == Some(sidecar::PINNED_SHA256),
@@ -1748,7 +1934,7 @@ mod tests {
         };
         let shown = describe(4, &record);
         assert_eq!(shown.installed, None, "the game's folder is gone: it can be installed again");
-        assert_eq!((shown.id, shown.present, shown.file_count, shown.setup), (4, false, 1, None));
+        assert_eq!((shown.id, shown.present, shown.file_count, shown.kind), (4, false, 1, PayloadKind::Unknown));
         let installed = Some(Installed { at: 10, folder: std::env::temp_dir().to_string_lossy().into_owned() });
         assert_eq!(describe(4, &CompletedRecord { installed: installed.clone(), ..record }).installed, installed, "known after a restart");
     }
@@ -1805,7 +1991,7 @@ mod tests {
         let installs = Installs::with_emitter(move |p| lock(&log).push((Instant::now(), p.clone())));
         let slot = installs.claim()?;
         let started_at = unix_now();
-        let options = InstallOptionsInput { engine: InstallEngine::Arc, components: None, memory_limit_gb: None, priority_mode: PriorityMode::default() };
+        let options = InstallOptionsInput { engine: InstallEngine::Arc, components: None, memory_limit_gb: None, priority_mode: PriorityMode::default(), setup: None };
         let start = EngineStart { id: 1, name: "Game".into(), repack: &repack, target: &target, started_at, runs_root: &runs };
         let run = start_engine(&start, &options, None)?;
         let pid = run.process.pid();

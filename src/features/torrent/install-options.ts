@@ -17,6 +17,8 @@
 import type { ComponentOption, InstallEngine, InstallOptionsInput, InstallPriority, InstallProgress, ProbeReport } from "../../lib/tauri.ts";
 
 export type ProbeState =
+  /** No repack: only its own wizard can install it, nothing to ask the engine. */
+  | { state: "none" }
   | { state: "loading" }
   | { state: "ready"; report: ProbeReport }
   | { state: "error"; message: string };

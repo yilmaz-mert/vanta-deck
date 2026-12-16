@@ -28,6 +28,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 ## Klasör yapısı
 - `src-tauri/src/core/` — ortak yapı taşları (`error`, `event_bus`, `busy`, `db`, `secrets`, `shell`, `tray`, `elevate`, `sidecar`, `service_status`…). Modüllere bağımlı olamaz.
   - `core/sidecar.rs`: çalıştırılan her dış ikili `LockedBinary` ile açılır (SHA-256 + boyut, başlatma onaylanana dek kilitli). Modül kendi doğrulamasını yazmaz.
+  - `core/folder_move.rs`: oyun dosyası taşıyan ve silen tek kod (kopyala → doğrula → kaydı değiştir → sil); `library::mover` ve `torrent` kendi kapılarını koyup onu çağırır.
   - `core/service_status.rs`: Faz 3 bileşenlerinin (DPI, fan) tek durum tipi `ServiceStatus`; menü, sayfa, tepsi ve otomasyon yenisini icat etmez.
   - `core/win_service.rs` + `core/setup_files.rs`: servis bulma/başlatma/durdurma, SID denetimi ve SDDL'ler; kurulum dosyalarının hash kilidi ve geçici klasörü. İki servis de bunları kullanır; haklar (`LCRPWPLO`, asla `DC`, `SD`, `WD`, `WO`) yalnızca burada yazılır.
 - `src-tauri/src/modules/<domain>/` — `mod.rs` (küçük interface) + `commands.rs` (ince) + iç dosyalar. Örnek: `library/` (`service.rs` davranış, `repo.rs` SQL, saf `scanner`/`tracker` mantığı testli).

@@ -3,13 +3,12 @@
  * `pnpm test` runs them under Node). Rust checks everything again
  * (`library::mover`); these only word and disable what it would refuse.
  */
-import type { Drive, Game, GameMovePhase, GameMoveProgress } from "../../lib/tauri.ts";
+import type { Drive, Game } from "../../lib/tauri.ts";
+
+export { canCancelMove, missingSpace, moveRatio, SPACE_MARGIN } from "../../lib/folder-move.ts";
 
 /** Why a game cannot be moved right now. */
 export type MoveBlock = "running" | "steam" | "busy" | "noFolder";
-
-/** Mirrors `mover::SPACE_MARGIN`. */
-export const SPACE_MARGIN = 512 * 1024 * 1024;
 
 const STEAM_LIBRARY = /[\\/]steamapps[\\/]common[\\/]+[^\\/]/i;
 
@@ -45,20 +44,3 @@ export function driveFor<D extends Pick<Drive, "mount">>(path: string, drives: r
   const letter = path.slice(0, 2).toLowerCase();
   return drives.find((d) => d.mount.slice(0, 2).toLowerCase() === letter) ?? null;
 }
-
-/** Bytes the move needs (margin included) when the drive has less; `null` = enough, or not known. */
-export function missingSpace(sizeBytes: number | null, freeBytes: number | null): number | null {
-  if (sizeBytes === null || freeBytes === null) return null;
-  const needed = sizeBytes + SPACE_MARGIN;
-  return freeBytes < needed ? needed : null;
-}
-
-/** Share of the bytes copied, 0–1. A game of empty files is done once they are all there. */
-export function moveRatio(p: Pick<GameMoveProgress, "phase" | "copiedBytes" | "totalBytes">): number {
-  if (p.phase === "scanning") return 0;
-  if (p.phase !== "copying") return 1;
-  return p.totalBytes > 0 ? Math.min(1, p.copiedBytes / p.totalBytes) : 0;
-}
-
-/** Once the library points at the copy there is nothing left to cancel. */
-export const canCancelMove = (phase: GameMovePhase): boolean => phase !== "finalizing";

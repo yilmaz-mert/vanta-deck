@@ -1,6 +1,8 @@
-import { CircleAlert, CircleCheck, FolderOpen, PackageOpen, RotateCcw, Trash2, Unlock } from "lucide-react";
-import { useState } from "react";
+import { CircleAlert, CircleCheck, FileArchive, FolderInput, FolderOpen, Gamepad2, LibraryBig, PackageOpen, RotateCcw, Trash2, Unlock } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { requestScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
+import { useReadyMove } from "@/app/ready-move";
 import { formatSize, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { InstallLine } from "@/components/game/InstallLine";
@@ -9,6 +11,8 @@ import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { dateFormat, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { moveRatio } from "@/lib/folder-move";
+import { formatPercent } from "@/lib/format";
 import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +23,8 @@ const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour:
 /**
  * Finished downloads that left the torrent engine: their files are no longer
  * held open, so they can be installed, moved or deleted. Nothing in them runs
- * unless the user starts the installer from its dialog.
+ * unless the user starts the installer from its dialog. `onInstall` opens the
+ * dialog that fits: the install assistant, or the one for a ready game.
  */
 export function CompletedDownloads({ items, onInstall }: { items: CompletedDownload[]; onInstall: (item: CompletedDownload) => void }) {
   const t = useT().torrent.completed;
@@ -45,12 +50,35 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
   );
 }
 
+/** Whether a game of the library lives in `folder`. */
+function holdsLibraryGame(games: readonly { installDir: string }[], folder: string): boolean {
+  const key = (path: string) => `${path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()}\\`;
+  const own = key(folder);
+  return games.some((g) => key(g.installDir).startsWith(own));
+}
+
+/** What was found in the folder, in one line. */
+function Found({ icon, title, children }: { icon?: ReactNode; title?: string | undefined; children: ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={title}>
+      {icon}
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
 function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload; onInstall: () => void; onRemove: () => void }) {
   const t = useT().torrent;
   const install = useTorrents((s) => (s.install?.completedId === item.id ? s.install : null));
   const verifying = useTorrents((s) => s.verify?.completedId === item.id && s.verify.filesDone < s.verify.filesTotal);
   const running = install?.phase === "running";
-  const busy = running || verifying;
+  const moving = useReadyMove((s) => s.movingId === item.id);
+  const moved = useReadyMove((s) => (s.movingId === item.id && s.progress ? formatPercent(moveRatio(s.progress)) : ""));
+  const inLibrary = useLibrary((s) => item.kind === "ready" && holdsLibraryGame(s.games, item.folder));
+  const busy = running || verifying || moving;
+  const working = running || moving;
+  const setup = item.setups[0] ?? null;
+  const openFolder = () => void ipc.torrents.openCompletedFolder(item.id).catch(fail(t.notices.folderOpenFailed));
   // Remembered with the download, so it is known after a restart too. A later
   // run that did not finish has its own line.
   const installed = item.installed;
@@ -67,11 +95,19 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             <span
               className={cn(
                 "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 font-sans font-medium text-foreground",
-                running ? "border-brand/35 bg-brand/10" : "border-brand-alt/35 bg-brand-alt/10",
+                working ? "border-brand/35 bg-brand/10" : "border-brand-alt/35 bg-brand-alt/10",
               )}
             >
-              {running ? <VantaLoader size={14} /> : installed ? <CircleCheck className="size-3.5 text-brand-alt" aria-hidden /> : null}
-              {running ? t.completed.installingBadge : installed ? t.completed.installedBadge : t.completed.badge}
+              {working ? <VantaLoader size={14} /> : installed ? <CircleCheck className="size-3.5 text-brand-alt" aria-hidden /> : null}
+              {running
+                ? t.completed.installingBadge
+                : moving
+                  ? t.completed.movingBadge
+                  : item.inPlace
+                    ? t.completed.inPlaceBadge
+                    : installed
+                      ? t.completed.installedBadge
+                      : t.completed.badge}
             </span>
             <span className="truncate">
               {t.completed.meta(formatSize(item.totalBytes), item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))}
@@ -85,7 +121,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             aria-label={t.page.openFolder}
             title={t.page.openFolder}
             disabled={!item.present}
-            onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(fail(t.notices.folderOpenFailed))}
+            onClick={openFolder}
           >
             <FolderOpen />
           </Button>
@@ -111,23 +147,50 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             <CircleAlert className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">{t.completed.interrupted}</span>
           </span>
+        ) : moving ? (
+          <span className="numeric min-w-0 truncate text-faint">{t.completed.movingBadge}… {moved}</span>
+        ) : item.inPlace ? (
+          <span className="numeric min-w-0 truncate text-faint" title={item.folder}>
+            {item.folder}
+          </span>
         ) : installed ? (
           <span className="flex min-w-0 items-baseline gap-2 text-muted-foreground" title={installed.folder}>
             <span className="numeric shrink-0">{t.completed.installedOn(dateFormat(DATE).format(new Date(installed.at * 1000)))}</span>
             <span className="numeric min-w-0 truncate text-faint">{installed.folder}</span>
           </span>
-        ) : item.setup ? (
-          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={item.setup.relativePath}>
-            <PackageOpen className="size-3.5 shrink-0 text-brand" aria-hidden />
-            <span className="truncate">
-              {t.completed.setupFound}
-              {item.setup.hasMd5 ? t.completed.hasMd5 : ""}
-            </span>
-          </span>
+        ) : setup ? (
+          <Found icon={<PackageOpen className="size-3.5 shrink-0 text-brand" aria-hidden />} title={setup.relativePath}>
+            {item.setups.length > 1 ? t.completed.setupsFound(item.setups.length) : t.completed.setupFound}
+            {setup.hasMd5 ? t.completed.hasMd5 : ""}
+          </Found>
+        ) : item.kind === "ready" ? (
+          <Found icon={<Gamepad2 className="size-3.5 shrink-0 text-brand" aria-hidden />}>{inLibrary ? t.completed.inLibrary : t.completed.ready}</Found>
+        ) : item.kind === "archive" ? (
+          <Found icon={<FileArchive className="size-3.5 shrink-0" aria-hidden />} title={t.completed.archive}>
+            {t.completed.archive}
+          </Found>
         ) : (
-          <span className="text-faint">{t.completed.noSetup}</span>
+          <Found>{t.completed.unknown}</Found>
         )}
-        {item.present && item.setup ? (
+        {item.present && !setup && item.kind !== "ready" ? (
+          <Button size="sm" className="ml-auto shrink-0" onClick={openFolder}>
+            <FolderOpen />
+            {t.completed.openFolder}
+          </Button>
+        ) : null}
+        {item.present && item.inPlace && !moving && !inLibrary ? (
+          <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => requestScan(item.folder)}>
+            <LibraryBig />
+            {t.completed.addToLibrary}
+          </Button>
+        ) : null}
+        {moving || (item.present && item.kind === "ready" && !item.inPlace && !inLibrary) ? (
+          <Button size="sm" variant={moving ? "secondary" : "primary"} className="ml-auto shrink-0" onClick={onInstall}>
+            <FolderInput />
+            {moving ? t.completed.watchMove : t.completed.moveReady}
+          </Button>
+        ) : null}
+        {item.present && setup && !item.inPlace ? (
           <Button size="sm" variant={running || install ? "secondary" : installed ? "ghost" : "primary"} className="ml-auto shrink-0" onClick={onInstall}>
             {installed && !install ? <RotateCcw /> : <PackageOpen />}
             {running ? t.completed.watchInstall : install ? t.completed.installResult : installed ? t.completed.reinstall : t.completed.startInstall}
@@ -182,7 +245,9 @@ function RemoveCompletedDialog({ item, onClose }: { item: CompletedDownload | nu
       {item ? (
         <DialogContent title={confirming ? c.confirmDeleteTitle : c.removeTitle} description={item.name} size="sm">
           <DialogBody>
-            {confirming ? (
+            {item.inPlace ? (
+              <p className="text-[13px] leading-relaxed text-foreground">{c.inPlaceRemove}</p>
+            ) : confirming ? (
               <p className="text-[13px] leading-relaxed text-foreground">
                 <Rich
                   text={c.deleteBody}

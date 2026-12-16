@@ -5,7 +5,7 @@ use tauri::State;
 
 use super::installer::VerifyReport;
 use super::model::{
-    CompletedDownload, DestinationSpace, InspectSource, InstallOptionsInput, InstallProgress, InstallTarget, PartialInstall,
+    CompletedDownload, DestinationSpace, InspectSource, InstallOptionsInput, InstallProgress, InstallTarget, PartialInstall, PlacedGame,
     ProbeReport, TorrentRow, TorrentSettings, TorrentSettingsInput,
 };
 use super::service::Torrents;
@@ -108,6 +108,20 @@ pub async fn torrent_install_target(torrents: State<'_, Torrents>, path: String)
 #[tauri::command]
 pub async fn torrent_verify_setup(torrents: State<'_, Torrents>, id: i64) -> AppResult<VerifyReport> {
     torrents.verify_setup(id).await
+}
+
+/// Puts a ready game into `target` (moved, only from the user's confirmed
+/// dialog), or with no target leaves it where it is; either way its folder is
+/// the game's from then on.
+#[tauri::command]
+pub async fn torrent_place_ready(torrents: State<'_, Torrents>, id: i64, target: Option<String>) -> AppResult<PlacedGame> {
+    torrents.place_ready(id, target).await
+}
+
+/// Asks the running move of a ready game to stop; the copy is removed.
+#[tauri::command]
+pub fn torrent_cancel_place(torrents: State<'_, Torrents>, id: i64) -> AppResult<()> {
+    torrents.cancel_place(id)
 }
 
 /// What the Vanta install engine would do with this repack (runs its
