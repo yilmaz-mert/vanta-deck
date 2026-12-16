@@ -6,16 +6,18 @@
  * `initAppearance()` once per window, before the first render.
  */
 import { create } from "zustand";
-import { accentColors } from "@/lib/contrast";
+import { paintAccent, readAccent } from "@/lib/palette";
 import { getT, isLocale, type Locale, resolveLocale, setLocale } from "@/i18n";
 import {
   type Appearance,
   type DarkPalette,
   errorMessage,
   events,
+  type InkStyle,
   ipc,
   type Language,
   type LightPalette,
+  type SplashFinish,
   type ThemeMode,
   type UiFont,
   type UiScale,
@@ -25,6 +27,8 @@ import { notify } from "./notices";
 export const THEME_MODES: readonly ThemeMode[] = ["system", "dark", "light"];
 export const UI_SCALES: readonly UiScale[] = ["compact", "default", "comfortable"];
 export const LANGUAGES: readonly Language[] = ["system", "tr", "en"];
+export const INK_STYLES: readonly InkStyle[] = ["mono", "tinted"];
+export const SPLASH_FINISHES: readonly SplashFinish[] = ["absorb", "wet"];
 /** Palette names are proper names: the same in every language. */
 export const DARK_PALETTES: Record<DarkPalette, string> = {
   vanta: "Vanta",
@@ -60,9 +64,6 @@ export const ACCENT_PRESETS = [
   { id: "rose", dark: "#f43f5e", light: "#e11d48" },
 ] as const;
 
-/** Presets of the light theme before 14.1, one deep tone for everything: kept choices move to their bright fill. */
-const FORMER_LIGHT_PRESETS: Record<string, string> = { "#0f766e": "#14b8a6", "#15803d": "#22c55e", "#a16207": "#f59e0b" };
-
 export const DEFAULT_APPEARANCE: Appearance = {
   mode: "dark",
   darkPalette: "vanta",
@@ -72,11 +73,10 @@ export const DEFAULT_APPEARANCE: Appearance = {
   font: "geist",
   scale: "default",
   language: "system",
+  splash: true,
+  splashFinish: "absorb",
+  ink: "mono",
 };
-
-export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
-
-const hexOrNull = (value: unknown): string | null => (typeof value === "string" && isHexColor(value) ? value : null);
 
 function pick<K extends string>(allowed: Record<K, string> | readonly K[], value: unknown, fallback: K): K {
   if (typeof value !== "string") return fallback;
@@ -88,16 +88,18 @@ function pick<K extends string>(allowed: Record<K, string> | readonly K[], value
 export function parseAppearance(value: unknown): Appearance {
   const v: Record<string, unknown> = typeof value === "object" && value !== null ? { ...value } : {};
   const d = DEFAULT_APPEARANCE;
-  const accentLight = hexOrNull(v.accentLight);
   return {
     mode: pick(THEME_MODES, v.mode, d.mode),
     darkPalette: pick(DARK_PALETTES, v.darkPalette, d.darkPalette),
     lightPalette: pick(LIGHT_PALETTES, v.lightPalette, d.lightPalette),
-    accentDark: hexOrNull(v.accentDark),
-    accentLight: accentLight === null ? null : (FORMER_LIGHT_PRESETS[accentLight] ?? accentLight),
+    accentDark: readAccent(v.accentDark, "dark"),
+    accentLight: readAccent(v.accentLight, "light"),
     font: pick(FONT_LABELS, v.font, d.font),
     scale: pick(UI_SCALES, v.scale, d.scale),
     language: pick(LANGUAGES, v.language, d.language),
+    splash: typeof v.splash === "boolean" ? v.splash : d.splash,
+    splashFinish: pick(SPLASH_FINISHES, v.splashFinish, d.splashFinish),
+    ink: pick(INK_STYLES, v.ink, d.ink),
   };
 }
 
@@ -110,38 +112,6 @@ export const systemLocale: Locale = isLocale(window.__VANTA_SYSTEM_LOCALE__)
     ? "tr"
     : "en";
 
-/**
- * Gives an element that carries `data-palette` (<html>, or a preview) the
- * picked accent, fitted to that palette's surfaces (`accentColors`); `null`
- * leaves it the palette's own colours.
- *
- * Palette and accent change in one step. Reading the new surfaces makes the
- * browser style the page once with the old accent still on it; with transitions
- * on, button fills would set off from there. They are off until the final
- * colours are in place.
- */
-export function paintAccent(element: HTMLElement, accent: string | null, dark: boolean): void {
-  const root = document.documentElement;
-  root.dataset.repainting = "";
-  const style = getComputedStyle(element);
-  const surfaces = ["--canvas", "--surface", "--elevated"].map((token) => style.getPropertyValue(token).trim()).filter(isHexColor);
-  const colors = accent === null ? null : accentColors(accent, surfaces, dark);
-  const overrides: Record<string, string | undefined> = {
-    "--brand": colors?.ink,
-    "--brand-strong": colors?.fill,
-    "--brand-strong-hover": colors?.fillHover,
-    "--brand-control": colors?.control,
-    "--primary-foreground": colors?.onFill,
-  };
-  for (const [token, value] of Object.entries(overrides)) {
-    if (value) element.style.setProperty(token, value);
-    else element.style.removeProperty(token);
-  }
-  // Styles the page with the final colours now, so turning transitions back on starts none.
-  void root.offsetWidth;
-  delete root.dataset.repainting;
-}
-
 /** The palette and accent on <html>: Rust echoes every change, and the same colours need no second painting. */
 let painted: string | null = null;
 
@@ -150,6 +120,7 @@ function apply(a: Appearance): void {
   const root = document.documentElement;
   const dark = a.mode === "dark" || (a.mode === "system" && systemDark.matches);
   root.dataset.font = a.font;
+  root.dataset.ink = a.ink;
   const palette = dark ? a.darkPalette : a.lightPalette;
   const accent = dark ? a.accentDark : a.accentLight;
   const look = `${palette} ${accent ?? ""}`;

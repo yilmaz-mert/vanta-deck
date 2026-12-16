@@ -21,6 +21,7 @@ pub mod service_status;
 pub mod setup_files;
 pub mod shell;
 pub mod sidecar;
+pub mod splash;
 pub mod taskbar;
 #[cfg(test)]
 pub mod test_support;

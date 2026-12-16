@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "splash",
+  "description": "Opening animation (Step 14.4). It only says that its first frame is drawn (splash_show) and that the animation has played (splash_done), and hears when it has to fade (event listen). No app data, no other window, no dialogs, files or links.",
+  "windows": [
+    "splash"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-splash-show",
+    "allow-splash-done"
+  ]
+}

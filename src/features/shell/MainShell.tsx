@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { announceMain } from "@/app/arrival";
 import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
@@ -56,6 +57,7 @@ export function MainShell() {
   const scrollRoot = usePageScroll();
 
   useEffect(() => {
+    announceMain();
     ensureCoreStatus();
     ensureLibrary();
     ensureCatalog();

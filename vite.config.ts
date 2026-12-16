@@ -25,5 +25,9 @@ export default defineConfig({
     // WebView2 is evergreen Chromium.
     target: "es2022",
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // The splash is a page of its own, without React: it is drawn while the app loads.
+    rolldownOptions: {
+      input: ["index.html", "splash.html"].map((page) => fileURLToPath(new URL(page, import.meta.url))),
+    },
   },
 });

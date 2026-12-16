@@ -12,6 +12,24 @@
   "app": {
     "windows": [
       {
+        "label": "splash",
+        "create": false,
+        "url": "splash.html",
+        "title": "Vanta Deck",
+        "width": 360,
+        "height": 376,
+        "visible": false,
+        "center": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true
+      },
+      {
         "label": "main",
         "create": false,
         "title": "Vanta Deck",

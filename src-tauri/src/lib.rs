@@ -13,7 +13,7 @@ use tracing_subscriber::EnvFilter;
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
-use crate::core::{app_info, appearance, retired, secrets, shell, taskbar, tray};
+use crate::core::{app_info, appearance, retired, secrets, shell, splash, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -78,6 +78,7 @@ pub fn run() {
         .manage(taskbar::Taskbar::default())
         .on_window_event(|window, event| {
             shell::on_window_event(window, event);
+            splash::on_window_event(window, event);
             tray::on_window_event(window, event);
             taskbar::on_window_event(window, event);
             appearance::on_window_event(window, event);
@@ -92,6 +93,9 @@ pub fn run() {
             shell::hide_main_window,
             shell::quit_app,
             shell::confirm_quit,
+            splash::splash_show,
+            splash::splash_done,
+            splash::main_ready,
             tray::toggle_tray_widget,
             lib_cmd::list_games,
             lib_cmd::scan_folder,

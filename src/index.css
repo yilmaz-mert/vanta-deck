@@ -432,6 +432,18 @@
   --brand-control: #b66a18;
 }
 
+/*
+ * "Full colour" ink (`data-ink`, Ayarlar → Görünüm): the stroke is a deeper
+ * tone of the accent. Inside a button too, except on a filled one.
+ */
+[data-ink="tinted"][data-palette],
+[data-ink="tinted"] [data-palette] {
+  --ink-stroke: light-dark(color-mix(in srgb, var(--brand) 64%, black), color-mix(in srgb, var(--brand) 80%, black));
+  --ink-dot: light-dark(var(--brand), color-mix(in srgb, var(--brand) 84%, white));
+  --ink-text: var(--ink-stroke);
+  --ink-text-dot: var(--ink-dot);
+}
+
 /* `data-font` is always set before the first paint; this is the preview default. */
 :root,
 [data-font="geist"] {
@@ -537,6 +549,23 @@
   ::selection {
     background: color-mix(in srgb, var(--brand) 35%, transparent);
   }
+}
+
+/* `main` behind the opening animation (`app/arrival.ts`): its content waits on the canvas, then fades in. */
+[data-arriving] #root {
+  opacity: 0;
+  /* Should the shell never mount, its error must still be seen. */
+  animation: arrive 1ms 6s forwards;
+}
+@keyframes arrive {
+  to {
+    opacity: 1;
+  }
+}
+[data-arriving="now"] #root {
+  opacity: 1;
+  animation: none;
+  transition: opacity 220ms ease-out;
 }
 
 /* All numeric telemetry (durations, sizes, temps, speeds) uses this. */

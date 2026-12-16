@@ -31,6 +31,9 @@ const COMMANDS: &[&str] = &[
     "hide_main_window",
     "quit_app",
     "confirm_quit",
+    "splash_show",
+    "splash_done",
+    "main_ready",
     "toggle_tray_widget",
     // library
     "list_games",

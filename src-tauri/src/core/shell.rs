@@ -26,6 +26,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 use super::busy::Busy;
 use super::error::{AppError, AppResult};
+use super::splash;
 
 pub const MAIN_WINDOW: &str = "main";
 /// Emitted to `main` when the global shortcut fires. Mirrored in `src/lib/tauri.ts`.
@@ -79,8 +80,9 @@ fn open_command_palette(app: &AppHandle) {
     }
 }
 
-/// Restores, shows and focuses `main`.
+/// Restores, shows and focuses `main`; the opening animation makes way.
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    splash::dismiss(app);
     let Some(main) = app.get_webview_window(MAIN_WINDOW) else {
         tracing::warn!("main window missing");
         return Ok(());

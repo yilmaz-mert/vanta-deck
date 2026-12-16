@@ -5,13 +5,14 @@ import {
   changeAppearance,
   DARK_PALETTES,
   FONT_LABELS,
-  isHexColor,
   LIGHT_PALETTES,
-  paintAccent,
   systemLocale,
   useAppearance,
 } from "@/app/appearance";
+import { LogoMark } from "@/components/brand/LogoMark";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { LOCALE_NAMES, useT } from "@/i18n";
+import { isHexColor, paintAccent } from "@/lib/palette";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +76,27 @@ export function AppearanceSection() {
         </Row>
         <Row id="scale" label={t.scale} hint={t.scaleHint}>
           <Segmented label={t.scale} options={t.scales} value={a.scale} onChange={(scale) => void changeAppearance({ scale })} />
+        </Row>
+        <Row id="ink" label={t.ink} hint={t.inkHint}>
+          <div className="flex flex-wrap items-center gap-4">
+            <Segmented label={t.ink} options={t.inks} value={a.ink} onChange={(ink) => void changeAppearance({ ink })} />
+            <div aria-hidden className="flex items-center gap-3">
+              <LogoMark size={28} />
+              <VantaLoader size={24} />
+            </div>
+          </div>
+        </Row>
+        <Row id="splash" label={t.splash} hint={t.splashHint}>
+          <Switch aria-label={t.splash} checked={a.splash} onCheckedChange={(splash) => void changeAppearance({ splash })} />
+        </Row>
+        <Row id="splash-finish" label={t.splashFinish} hint={t.splashFinishHint}>
+          <Segmented
+            label={t.splashFinish}
+            options={t.splashFinishes}
+            value={a.splashFinish}
+            disabled={!a.splash}
+            onChange={(splashFinish) => void changeAppearance({ splashFinish })}
+          />
         </Row>
       </div>
     </Panel>

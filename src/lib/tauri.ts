@@ -312,6 +312,11 @@ export type UiScale = "compact" | "default" | "comfortable";
 /** Interface language: `system` follows Windows (English when not translated). */
 export type Language = "system" | "tr" | "en";
 
+/** The logo's and the loader's ink: `mono` = stroke in the text's colour, dot in the accent; `tinted` = both in the accent. */
+export type InkStyle = "mono" | "tinted";
+/** The drop at the end of the opening animation: soaked into the paper, or still a wet dome. */
+export type SplashFinish = "absorb" | "wet";
+
 export interface Appearance {
   mode: ThemeMode;
   darkPalette: DarkPalette;
@@ -322,6 +327,10 @@ export interface Appearance {
   font: UiFont;
   scale: UiScale;
   language: Language;
+  /** The opening animation plays when the app starts. */
+  splash: boolean;
+  splashFinish: SplashFinish;
+  ink: InkStyle;
 }
 
 // ── Cloud save (mirror `modules::cloud_save::model`) ───────────────────────
@@ -1595,6 +1604,9 @@ interface Commands {
   toggle_tray_widget: { args: NoArgs; result: void };
   quit_app: { args: NoArgs; result: void };
   confirm_quit: { args: NoArgs; result: void };
+  splash_show: { args: NoArgs; result: void };
+  splash_done: { args: NoArgs; result: void };
+  main_ready: { args: NoArgs; result: boolean };
   // library
   list_games: { args: NoArgs; result: Game[] };
   scan_folder: { args: { path: string }; result: ScanReport };
@@ -1825,6 +1837,15 @@ export const ipc = {
   /** Main window only: the user's answer to that question. */
   confirmQuit: () => call("confirm_quit", {}),
   openDataDir: () => call("open_data_dir", {}),
+  /** Main window only: the page has rendered. `true` = the opening animation is still up. */
+  mainReady: () => call("main_ready", {}),
+  /** The splash window only. */
+  splash: {
+    /** The first frame is drawn: the window may be seen. */
+    show: () => call("splash_show", {}),
+    /** The animation has played, or is not wanted. */
+    done: () => call("splash_done", {}),
+  },
 
   appearance: {
     get: () => call("get_appearance", {}),
@@ -2173,6 +2194,8 @@ const SLEEP_COUNTDOWN_EVENT = "vanta://sleep-countdown";
 
 /** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
 const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
+/** Mirrors `core::splash::SPLASH_OVER_EVENT`; to the splash and to `main`. */
+const SPLASH_OVER_EVENT = "vanta://splash-over";
 /** Mirrors `core::appearance::APPEARANCE_CHANGED_EVENT`. */
 const APPEARANCE_CHANGED_EVENT = "vanta://appearance-changed";
 
@@ -2395,6 +2418,8 @@ export const events = {
   /** The payload is unchecked: narrow it with `parseAppearance`. */
   onAppearanceChanged: (handler: (payload: unknown) => void): Promise<UnlistenFn> =>
     isTauri() ? listen<unknown>(APPEARANCE_CHANGED_EVENT, (e) => handler(e.payload)) : Promise.resolve(noopUnlisten),
+  /** The opening animation makes way: it fades out, `main` fades in. */
+  onSplashOver: (handler: () => void): Promise<UnlistenFn> => (isTauri() ? listen(SPLASH_OVER_EVENT, () => handler()) : Promise.resolve(noopUnlisten)),
   onOpenCommandPalette: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? getCurrentWindow().listen(OPEN_PALETTE_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onNavigateToDownloads: (handler: () => void): Promise<UnlistenFn> =>

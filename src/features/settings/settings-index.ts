@@ -36,6 +36,9 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "accent", title: a.accent, more: [a.accentHint, a.customAccent, ...Object.values(a.accents)] },
         { id: "font", title: a.font, more: [] },
         { id: "scale", title: a.scale, more: Object.values(a.scales) },
+        { id: "ink", title: a.ink, more: [a.inkHint, ...Object.values(a.inks)] },
+        { id: "splash", title: a.splash, more: ["splash", a.splashHint] },
+        { id: "splash-finish", title: a.splashFinish, more: Object.values(a.splashFinishes) },
         { id: "sidebar", title: s.interface.sidebarCollapsed, more: [s.interface.title] },
       ];
     }

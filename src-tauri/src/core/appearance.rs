@@ -5,6 +5,9 @@
 //! - [`create_windows`] — call once from `setup` (windows are `create: false`
 //!   in `tauri.conf.json`): builds them already themed, so no wrong-colour
 //!   frame is ever painted.
+//! - The opening animation's window (`splash`) is built only when it is wanted;
+//!   `main` then starts hidden (see `splash`). It is transparent and never
+//!   painted with a background colour.
 //! - Commands `get_appearance` / `set_appearance`. A change is applied to the
 //!   native windows and the tray menu (language) and broadcast as `vanta://appearance-changed`.
 //! - A missing or unreadable file means the defaults; an invalid value is
@@ -25,6 +28,7 @@ use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, Webvi
 
 use super::error::{AppError, AppResult};
 use super::shell::MAIN_WINDOW;
+use super::splash::{self, SPLASH_WINDOW};
 use super::tray;
 
 /// Payload: [`Appearance`]. Mirrored in `src/lib/tauri.ts`.
@@ -95,6 +99,28 @@ pub enum Language {
     En,
 }
 
+/// How the logo and the loader are inked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InkStyle {
+    /// The stroke in the text's colour, the dot in the accent.
+    #[default]
+    Mono,
+    /// Both in tones of the accent.
+    Tinted,
+}
+
+/// What becomes of the drop at the end of the opening animation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SplashFinish {
+    /// It soaks into the paper and lies flat.
+    #[default]
+    Absorb,
+    /// It stays a wet dome.
+    Wet,
+}
+
 /// A language the interface is translated into (the pool).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -135,7 +161,7 @@ pub fn system_locale() -> Locale {
 }
 
 /// Mirrored by `Appearance` in `src/lib/tauri.ts`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Appearance {
     pub mode: ThemeMode,
@@ -152,6 +178,29 @@ pub struct Appearance {
     pub font: UiFont,
     pub scale: UiScale,
     pub language: Language,
+    /// The opening animation plays when the app starts.
+    pub splash: bool,
+    pub splash_finish: SplashFinish,
+    pub ink: InkStyle,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            mode: ThemeMode::default(),
+            dark_palette: DarkPalette::default(),
+            light_palette: LightPalette::default(),
+            accent_dark: None,
+            accent_light: None,
+            accent: None,
+            font: UiFont::default(),
+            scale: UiScale::default(),
+            language: Language::default(),
+            splash: true,
+            splash_finish: SplashFinish::default(),
+            ink: InkStyle::default(),
+        }
+    }
 }
 
 fn hex_color(value: &str) -> AppResult<String> {
@@ -229,10 +278,12 @@ impl Appearance {
 
     /// Hands the preferences (and the system's language) to the webview
     /// before any of its scripts run.
-    fn init_script(&self, system: Locale) -> AppResult<String> {
+    /// `held_back`: the window keeps its content hidden until the splash is over.
+    fn init_script(&self, system: Locale, held_back: bool) -> AppResult<String> {
         let json = serde_json::to_string(self).map_err(|e| AppError::InvalidInput(e.to_string()))?;
         let system_tag = system.tag();
         let lang = self.locale(system).tag();
+        let arriving = if held_back { r#"root.dataset.arriving = "wait";"# } else { "" };
         // The attributes `src/index.css` themes by must be on <html> before the
         // first paint, i.e. before the app's own module scripts run.
         Ok(format!(
@@ -245,6 +296,8 @@ impl Appearance {
     const root = document.documentElement;
     root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
     root.dataset.font = a.font;
+    root.dataset.ink = a.ink;
+    {arriving}
   }};
   if (document.documentElement) return apply();
   new MutationObserver((_, o) => {{
@@ -290,6 +343,9 @@ impl AppearanceStore {
 
 /// In "system" mode, keeps the native background in step with Windows.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() == SPLASH_WINDOW {
+        return;
+    }
     if let WindowEvent::ThemeChanged(theme) = event {
         let appearance = window.state::<AppearanceStore>().get();
         let (r, g, b) = appearance.canvas(*theme != Theme::Light);
@@ -301,6 +357,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 
 fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
     window.set_theme(appearance.window_theme())?;
+    if window.label() == SPLASH_WINDOW {
+        return Ok(());
+    }
     let system_is_dark = window.theme().map_or(true, |t| t != Theme::Light);
     let (r, g, b) = appearance.canvas(system_is_dark);
     window.set_background_color(Some(Color(r, g, b, 255)))?;
@@ -313,11 +372,20 @@ fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
 pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
     let store = AppearanceStore::open(data_dir);
     let appearance = store.get();
-    let script = appearance.init_script(system_locale())?;
+    let system = system_locale();
     app.manage(store);
+    if appearance.splash {
+        splash::begin(app.handle());
+    }
+    // The splash first (it stands first in the config): it has to be drawn soonest.
     for config in &app.config().app.windows {
+        if config.label == SPLASH_WINDOW && !appearance.splash {
+            continue;
+        }
+        let held_back = appearance.splash && config.label == MAIN_WINDOW;
         let window = WebviewWindowBuilder::from_config(app.handle(), config)?
-            .initialization_script(&script)
+            .initialization_script(appearance.init_script(system, held_back)?)
+            .visible(config.visible && !held_back)
             .theme(appearance.window_theme())
             // Zoom set before the first navigation is dropped by WebView2:
             // apply it again whenever a page finishes loading.
@@ -408,6 +476,7 @@ mod tests {
         let got = AppearanceStore::open(&dir).get();
         assert_eq!((got.accent_dark.as_deref(), got.accent_light.as_deref()), (Some("#f43f5e"), Some("#f43f5e")), "one accent starts both themes");
         assert_eq!((got.mode, got.font, got.language), (ThemeMode::Light, UiFont::Inter, Language::System));
+        assert_eq!((got.splash, got.splash_finish, got.ink), (true, SplashFinish::Absorb, InkStyle::Mono), "the opening animation is on until it is turned off");
         AppearanceStore::open(&dir).save(Appearance { language: Language::En, accent_light: None, ..got })?;
         let saved = AppearanceStore::open(&dir).get();
         assert_eq!((saved.language, saved.accent_light), (Language::En, None), "the old accent does not come back");
