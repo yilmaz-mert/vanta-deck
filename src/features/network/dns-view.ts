@@ -27,6 +27,17 @@ export function suggestedProfile(state: DnsState, adapter: DnsAdapter | null): D
   return adapter?.profile ?? state.selected;
 }
 
+/**
+ * Whether applying the provider would change nothing: both families are on it
+ * and every address is encrypted. `adapter.profile` alone does not say so, it
+ * looks at IPv4 only. The custom one can always be applied, its form may differ.
+ */
+export function alreadyApplied(state: DnsState, adapter: DnsAdapter, id: DnsProfileId): boolean {
+  const preset = state.presets.find((p) => p.id === id);
+  const same = (wanted: readonly string[], used: readonly string[]) => wanted.length === used.length && wanted.every((ip) => used.includes(ip));
+  return preset !== undefined && adapter.doh === "on" && same(preset.ipv4, adapter.ipv4.servers) && same(preset.ipv6, adapter.ipv6.servers);
+}
+
 /** The stored custom profile, to go on editing it. */
 export function formOf(custom: DnsProfile | null): CustomForm {
   if (custom === null) return EMPTY_FORM;

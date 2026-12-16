@@ -82,6 +82,8 @@ export const cloud: Messages["cloud"] = {
     noGamesBody: "When you add games to the library, their save locations are found from PCGamingWiki data and listed here.",
     openLibrary: "Open library",
     backedUpGames: "Backed-up games",
+    searchGames: "Search games",
+    noMatch: "No game in this list matches.",
     located: (n) => `Save location known for {count} ${n === 1 ? "game" : "games"}`,
     noneLocated:
       "No game has a save location yet. Use \"Find location\" in the list below to use PCGamingWiki data, or add the folder by hand from the game's page.",

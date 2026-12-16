@@ -10,7 +10,7 @@ import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import type { DnsAdapter, DnsProfile, DnsProfileId, DnsState, DohMode, FamilyDns } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { type CustomForm, probeOf, shownAdapter, suggestedProfile } from "./dns-view";
+import { alreadyApplied, type CustomForm, probeOf, shownAdapter, suggestedProfile } from "./dns-view";
 import { applyDns, loadDns, probeDns, resetDns, useNetwork } from "./network-store";
 
 /** DNS & DoH: what the adapter uses now, the providers, one button each way. */
@@ -140,6 +140,7 @@ function Providers({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) {
   const selected = picked ?? suggestedProfile(dns, adapter);
   // Every preset has both families and DoH; what a custom one has is up to the form.
   const complete = dns.dohSupported && selected !== "custom";
+  const nothingToDo = alreadyApplied(dns, adapter, selected);
   const profiles: ReadonlyArray<{ id: DnsProfileId; profile: DnsProfile | null }> = [
     ...dns.presets.map((profile) => ({ id: profile.id, profile })),
     { id: "custom", profile: dns.custom },
@@ -166,7 +167,12 @@ function Providers({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) {
       {selected === "custom" ? <CustomFields disabled={changing !== null} /> : null}
 
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <Button variant="primary" disabled={changing !== null} onClick={() => void applyDns(adapter.interfaceIndex, selected)}>
+        <Button
+          variant="primary"
+          disabled={changing !== null || nothingToDo}
+          title={nothingToDo ? t.alreadyApplied : undefined}
+          onClick={() => void applyDns(adapter.interfaceIndex, selected)}
+        >
           {changing === "apply" ? <VantaLoader size={16} tone="mono" /> : <ShieldCheck aria-hidden />}
           {changing === "apply" ? t.applying : complete ? t.apply : t.applyPlain}
         </Button>

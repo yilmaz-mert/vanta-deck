@@ -73,6 +73,7 @@ export const network: Messages["network"] = {
     },
     apply: "Apply (IPv4 + IPv6 DoH)",
     applyPlain: "Apply",
+    alreadyApplied: "This provider is already in use and your queries are encrypted.",
     applying: "Applying…",
     reset: "Back to Automatic (DHCP)",
     resetting: "Going back…",

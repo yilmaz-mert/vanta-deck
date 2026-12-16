@@ -1,4 +1,4 @@
-import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Settings2, Unlink } from "lucide-react";
+import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Search, Settings2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   backupAll,
@@ -18,6 +18,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -25,7 +26,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { type BulkProgress, type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
-import { getT, useT } from "@/i18n";
+import { getT, lower, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
@@ -37,6 +38,7 @@ export function CloudSavePage() {
   const t = useT().cloud;
   const status = useCloud((s) => s.status);
   const load = useCloud((s) => s.load);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     loadCloudGames();
@@ -69,10 +71,10 @@ export function CloudSavePage() {
     <>
       <Header actions={<HeaderActions />} />
       <AccountStrip />
-      <GamesPanel />
+      <GamesPanel query={query} onQuery={setQuery} />
       <ArchivesPanel />
       <UnmatchedPanel />
-      <IgnoredPanel />
+      <IgnoredPanel query={query} />
     </>
   );
 }
@@ -192,11 +194,23 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 
 // ── Games ─────────────────────────────────────────────────────────────────
 
-function GamesPanel() {
+/** The games whose title contains what was typed, as in the library. */
+function matching(games: CloudGame[], query: string): CloudGame[] {
+  const needle = lower(query.trim());
+  return needle === "" ? games : games.filter((g) => lower(g.title).includes(needle));
+}
+
+const isPending = (game: CloudGame) => game.state === "changed" || game.state === "neverBackedUp";
+
+function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
   const p = useT().cloud.page;
   const games = useCloud((s) => s.games);
   const libraryCount = useLibrary((s) => s.games.length);
   const navigate = useUiStore((s) => s.navigate);
+  // What waited for a backup when the page opened comes first, and stays there:
+  // a row does not move away while its backup runs.
+  const [first, setFirst] = useState<ReadonlySet<string> | null>(null);
+  if (games !== null && first === null) setFirst(new Set(games.filter(isPending).map((g) => g.gameId)));
 
   if (games === null) return null;
   if (libraryCount === 0) {
@@ -216,7 +230,9 @@ function GamesPanel() {
 
   const followed = games.filter((g) => !g.ignored);
   const located = followed.filter((g) => g.paths.length > 0);
-  const unlocated = followed.filter((g) => g.paths.length === 0);
+  const unlocated = matching(followed.filter((g) => g.paths.length === 0), query);
+  const found = matching(located, query);
+  const rows = [...found.filter((g) => first?.has(g.gameId)), ...found.filter((g) => !first?.has(g.gameId))];
   return (
     <>
       <Panel className="mt-3">
@@ -224,25 +240,57 @@ function GamesPanel() {
           icon={CloudUpload}
           title={p.backedUpGames}
           aside={
-            <span className="text-[12px] text-muted-foreground">
-              <Rich text={p.located(located.length)} values={{ count: <span className="numeric text-foreground">{located.length}</span> }} />
-            </span>
+            <div className="flex items-center gap-4">
+              <span className="hidden text-[12px] text-muted-foreground @2xl:inline">
+                <Rich text={p.located(located.length)} values={{ count: <span className="numeric text-foreground">{located.length}</span> }} />
+              </span>
+              <div className="relative w-[220px]">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" aria-hidden />
+                <Input type="search" className="h-8 pl-8" aria-label={p.searchGames} placeholder={p.searchGames} value={query} onChange={(e) => onQuery(e.target.value)} />
+              </div>
+            </div>
           }
         />
         {located.length === 0 ? (
           <p className="max-w-[68ch] px-5 pt-1 pb-5 text-[13px] leading-relaxed text-muted-foreground">
             {p.noneLocated}
           </p>
+        ) : rows.length === 0 ? (
+          <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{p.noMatch}</p>
         ) : (
-          <ul className="px-3 pb-3">
-            {located.map((g) => (
+          <ul className="px-3 pt-1 pb-3">
+            {rows.map((g) => (
               <GameRow key={g.gameId} game={g} />
             ))}
           </ul>
         )}
       </Panel>
-      {unlocated.length > 0 ? <UnlocatedPanel games={unlocated} /> : null}
+      {unlocated.length > 0 ? <UnlocatedPanel games={unlocated} searching={query.trim() !== ""} startsOpen={located.length === 0} /> : null}
     </>
+  );
+}
+
+/**
+ * A section that opens from its title. While the page is searched it is open:
+ * what it holds is then a result, not a list to keep out of the way.
+ */
+function FoldPanel({ title, searching, startsOpen = false, children }: { title: ReactNode; searching: boolean; startsOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startsOpen);
+  const shown = open || searching;
+  return (
+    <Panel className="mt-3">
+      <button
+        type="button"
+        aria-expanded={shown}
+        disabled={searching}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-2 rounded-[14px] px-5 py-4 text-left text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ChevronDown className={cn("size-4 shrink-0 text-faint transition-transform", shown && "rotate-180")} aria-hidden />
+        {title}
+      </button>
+      {shown ? children : null}
+    </Panel>
   );
 }
 
@@ -318,7 +366,7 @@ function GameRow({ game }: { game: CloudGame }) {
   );
 }
 
-function UnlocatedPanel({ games }: { games: CloudGame[] }) {
+function UnlocatedPanel({ games, searching, startsOpen }: { games: CloudGame[]; searching: boolean; startsOpen: boolean }) {
   const p = useT().cloud.page;
   const [finding, setFinding] = useState<string | null>(null);
   const find = async (game: CloudGame) => {
@@ -331,13 +379,17 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
   };
   const openGame = useUiStore((s) => s.openGame);
   return (
-    <Panel className="mt-3">
-      <PanelHeader
-        icon={FolderSearch}
-        title={p.unlocatedTitle}
-        aside={<span className="numeric text-[12px] text-muted-foreground">{games.length}</span>}
-      />
-      <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
+    <FoldPanel
+      searching={searching}
+      startsOpen={startsOpen}
+      title={
+        <>
+          {p.unlocatedTitle}
+          <span className="numeric ml-auto text-[12px] font-normal text-muted-foreground">{games.length}</span>
+        </>
+      }
+    >
+      <p className="max-w-[72ch] px-5 text-[13px] leading-relaxed text-muted-foreground">
         {p.unlocatedBody}
       </p>
       <ul className="px-5 pt-2 pb-3">
@@ -363,7 +415,7 @@ function UnlocatedPanel({ games }: { games: CloudGame[] }) {
           </li>
         ))}
       </ul>
-    </Panel>
+    </FoldPanel>
   );
 }
 
@@ -372,31 +424,33 @@ function setIgnored(game: CloudGame, ignored: boolean) {
 }
 
 /** Ignored games, collapsed at the bottom of the page. */
-function IgnoredPanel() {
+function IgnoredPanel({ query }: { query: string }) {
   const games = useCloud((s) => s.games);
   const p = useT().cloud.page;
-  const ignored = games?.filter((g) => g.ignored) ?? [];
+  const ignored = matching(games?.filter((g) => g.ignored) ?? [], query);
   if (ignored.length === 0) return null;
   return (
-    <Panel className="mt-3">
-      <details className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-5 py-4 text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <ChevronDown className="size-4 text-faint transition-transform group-open:rotate-180" aria-hidden />
+    <FoldPanel
+      searching={query.trim() !== ""}
+      // One text, so the spaces around the number survive the row's flex layout.
+      title={
+        <span>
           <Rich text={p.ignoredGames} values={{ count: <span className="numeric">{ignored.length}</span> }} />
-        </summary>
-        <ul className="px-5 pb-3">
-          {ignored.map((g) => (
-            <li key={g.gameId} className="flex items-center gap-3 border-b border-hairline py-2.5 last:border-b-0">
-              <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{g.title}</span>
-              <Button size="sm" variant="ghost" onClick={() => void setIgnored(g, false)}>
-                <Undo2 />
-                {p.undo}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </details>
-    </Panel>
+        </span>
+      }
+    >
+      <ul className="px-5 pb-3">
+        {ignored.map((g) => (
+          <li key={g.gameId} className="flex items-center gap-3 border-b border-hairline py-2.5 last:border-b-0">
+            <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{g.title}</span>
+            <Button size="sm" variant="ghost" onClick={() => void setIgnored(g, false)}>
+              <Undo2 />
+              {p.undo}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </FoldPanel>
   );
 }
 

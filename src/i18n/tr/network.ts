@@ -73,6 +73,7 @@ export const network = {
     },
     apply: "Uygula (IPv4 + IPv6 DoH)",
     applyPlain: "Uygula",
+    alreadyApplied: "Bu sağlayıcı zaten kullanımda ve sorguların şifreli.",
     applying: "Uygulanıyor…",
     reset: "Otomatiğe Dön (DHCP)",
     resetting: "Geri alınıyor…",

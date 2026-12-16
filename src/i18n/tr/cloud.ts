@@ -79,6 +79,8 @@ export const cloud = {
     noGamesBody: "Kütüphaneye oyun eklediğinde kayıt konumları PCGamingWiki verisinden bulunur ve burada listelenir.",
     openLibrary: "Kütüphaneyi aç",
     backedUpGames: "Yedeklenen oyunlar",
+    searchGames: "Oyun ara",
+    noMatch: "Bu listede eşleşen oyun yok.",
     located: (_n: number) => "{count} oyunun kayıt konumu biliniyor",
     noneLocated:
       "Henüz hiçbir oyunun kayıt konumu yok. Aşağıdaki listeden \"Konum bul\" ile PCGamingWiki verisini kullanabilir ya da oyun detayından klasörü elle ekleyebilirsin.",

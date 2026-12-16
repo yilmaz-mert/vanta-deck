@@ -43,14 +43,10 @@ const NetworkPage = lazy(() => import("@/features/network/NetworkPage").then((m)
 const HardwarePage = lazy(() => import("@/features/hardware/HardwarePage").then((m) => ({ default: m.HardwarePage })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
-/** Pages that fill a wide screen like the Game Catalog does; the rest keep the reading width. */
-const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance", "network", "hardware"]);
-
-/** Consistent max-width standard across pages; only the cover grid widens further. */
+/** One width for every page; the cover grid widens further, a game's page keeps the reading width. */
 function pageWidth(page: PageId, inDetail: boolean): string {
-  if (page === "library" && !inDetail) return "max-w-[1800px]";
-  if (WIDE_PAGES.has(page)) return "max-w-[1600px]";
-  return "max-w-[1440px]";
+  if (page === "library") return inDetail ? "max-w-[1440px]" : "max-w-[1800px]";
+  return "max-w-[1600px]";
 }
 
 export function MainShell() {

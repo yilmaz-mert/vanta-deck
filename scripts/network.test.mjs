@@ -1,7 +1,7 @@
 // Run with `pnpm test`: the DNS tab's rules and the Phase 3 words in both languages.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { customInput, EMPTY_FORM, formOf, probeOf, refusedField, shownAdapter, suggestedProfile } from "../src/features/network/dns-view.ts";
+import { alreadyApplied, customInput, EMPTY_FORM, formOf, probeOf, refusedField, shownAdapter, suggestedProfile } from "../src/features/network/dns-view.ts";
 import { en } from "../src/i18n/en/index.ts";
 import { tr } from "../src/i18n/tr/index.ts";
 
@@ -21,6 +21,17 @@ test("the card marked first is what the adapter uses, else what was applied last
   assert.equal(suggestedProfile(state([using], "google"), using), "quad9");
   assert.equal(suggestedProfile(state([adapter("{E}")], "google"), adapter("{E}")), "google");
   assert.equal(suggestedProfile(state([]), null), "cloudflare");
+});
+
+test("a provider in use can be applied again only while something is missing", () => {
+  const preset = { id: "quad9", ipv4: ["9.9.9.9", "149.112.112.112"], ipv6: ["2620:fe::fe"], dohTemplate: "https://dns.quad9.net/dns-query" };
+  const using = (over = {}) => ({ ...adapter("{E}", "quad9"), doh: "on", ipv4: { servers: ["149.112.112.112", "9.9.9.9"] }, ipv6: { servers: ["2620:fe::fe"] }, ...over });
+  const dns = { ...state([]), presets: [preset] };
+  assert.equal(alreadyApplied(dns, using(), "quad9"), true);
+  assert.equal(alreadyApplied(dns, using({ doh: "auto" }), "quad9"), false, "may still go out unencrypted");
+  assert.equal(alreadyApplied(dns, using({ ipv6: { servers: ["fe80::1"] } }), "quad9"), false, "IPv6 still asks the router");
+  assert.equal(alreadyApplied(dns, using(), "google"), false);
+  assert.equal(alreadyApplied(dns, using(), "custom"), false);
 });
 
 test("the custom form sends only what is filled in", () => {
