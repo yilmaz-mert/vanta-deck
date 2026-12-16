@@ -184,6 +184,13 @@ export interface ScanRoot {
   addedAt: number;
 }
 
+/** `model::IgnoredPath` — a folder the user called "not a game"; scans leave it out. */
+export interface IgnoredPath {
+  id: number;
+  path: string;
+  addedAt: number;
+}
+
 /** `mover::MovePhase` */
 export type GameMovePhase = "scanning" | "copying" | "verifying" | "finalizing";
 
@@ -243,6 +250,8 @@ export interface ScanReport {
   candidates: ScanCandidate[];
   foldersChecked: number;
   exesIgnored: number;
+  /** Left out because the user said they are not games. */
+  foldersHidden: number;
   limitReached: boolean;
 }
 
@@ -387,6 +396,8 @@ export interface CloudStatus {
   accountEmail: string | null;
   lastSyncAt: number | null;
   activeJobs: string[];
+  /** "Back up all" at work. */
+  backupAll: BulkProgress | null;
   settings: CloudSettings;
   manifest: ManifestStatus;
 }
@@ -404,12 +415,22 @@ export interface BackupResult {
   pruned: number;
 }
 
+/** `model::BulkProgress` */
+export interface BulkProgress {
+  done: number;
+  total: number;
+}
+
 /** `model::BackupAllReport` */
 export interface BackupAllReport {
   uploaded: number;
   unchanged: number;
   failed: number;
   skipped: number;
+  /** Games whose own backup the user stopped. */
+  cancelled: number;
+  /** The user stopped the whole run. */
+  stopped: boolean;
 }
 
 /** `model::UnmatchedBackup` — backups on Drive whose game is not in this library. */
@@ -445,6 +466,7 @@ export type SyncPhase =
   | "unchanged"
   | "done"
   | "failed"
+  | "cancelled"
   | "downloading"
   | "restoring"
   | "restored";
@@ -1307,6 +1329,7 @@ export type IpcErrorKind =
   | "invalidInput"
   | "conflict"
   | "elevationCancelled"
+  | "cancelled"
   | "remote"
   | "authRequired"
   | "integrity"
@@ -1345,7 +1368,11 @@ interface Commands {
   running_games: { args: NoArgs; result: GameStatus[] };
   open_game_folder: { args: { id: string }; result: void };
   list_scan_roots: { args: NoArgs; result: ScanRoot[] };
-  remove_scan_root: { args: { id: number }; result: void };
+  remove_scan_root: { args: { id: number }; result: ScanRoot[] };
+  library_ignored_paths: { args: NoArgs; result: IgnoredPath[] };
+  library_ignore_path: { args: { path: string }; result: IgnoredPath[] };
+  library_ignore_game: { args: { gameId: string }; result: IgnoredPath[] };
+  library_unignore_path: { args: { id: number }; result: IgnoredPath[] };
   search_artwork_games: { args: { term: string }; result: SgdbGame[] };
   list_artwork: { args: { sgdbGameId: number; kind: ArtworkKind }; result: ArtworkOption[] };
   apply_artwork: {
@@ -1386,6 +1413,8 @@ interface Commands {
   cloud_set_game_auto: { args: { gameId: string; enabled: boolean }; result: CloudGame };
   cloud_backup_game: { args: { gameId: string; force: boolean }; result: BackupResult };
   cloud_backup_all: { args: NoArgs; result: BackupAllReport };
+  cloud_save_cancel_backup: { args: { gameId: string }; result: boolean };
+  cloud_save_cancel_all_backups: { args: NoArgs; result: boolean };
   cloud_scan_remote: { args: NoArgs; result: RemoteScanReport };
   cloud_unmatched: { args: NoArgs; result: UnmatchedBackup[] };
   cloud_restore: { args: { gameId: string; snapshotId: string }; result: RestoreReport };
@@ -1560,7 +1589,14 @@ export const ipc = {
     running: () => call("running_games", {}),
     openFolder: (id: string) => call("open_game_folder", { id }),
     scanRoots: () => call("list_scan_roots", {}),
+    /** Returns the folders that are left; nothing on the disk is touched. */
     removeScanRoot: (id: number) => call("remove_scan_root", { id }),
+    ignoredPaths: () => call("library_ignored_paths", {}),
+    /** "Not a game": the folder stays out of later scans. */
+    ignorePath: (path: string) => call("library_ignore_path", { path }),
+    /** The same for a library entry: its record goes too. */
+    ignoreGame: (gameId: string) => call("library_ignore_game", { gameId }),
+    unignorePath: (id: number) => call("library_unignore_path", { id }),
     patchNotes: (gameId: string, forceRefresh: boolean) => call("get_game_patch_notes", { gameId, forceRefresh }),
     /** Opens a cached item's page; Rust picks the URL. */
     openPatchNote: (gameId: string, itemId: string) => call("open_patch_note", { gameId, itemId }),
@@ -1629,6 +1665,10 @@ export const ipc = {
     setGameAuto: (gameId: string, enabled: boolean) => call("cloud_set_game_auto", { gameId, enabled }),
     backupGame: (gameId: string, force: boolean) => call("cloud_backup_game", { gameId, force }),
     backupAll: () => call("cloud_backup_all", {}),
+    /** Stops the game's backup, running or waiting, which then rejects `cancelled`. `false`: there was none. */
+    cancelBackup: (gameId: string) => call("cloud_save_cancel_backup", { gameId }),
+    /** Stops "back up all" and every other backup. `false`: there was none. */
+    cancelAllBackups: () => call("cloud_save_cancel_all_backups", {}),
     scanRemote: () => call("cloud_scan_remote", {}),
     unmatched: () => call("cloud_unmatched", {}),
     /** Overwrites (never deletes) after a local safety backup of every overwritten file. */

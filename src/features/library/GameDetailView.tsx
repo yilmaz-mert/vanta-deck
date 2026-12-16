@@ -1,7 +1,8 @@
-import { ArrowLeft, Clock, FolderOpen, HardDrive, Pencil, Play, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, Clock, FolderOpen, HardDrive, Pencil, Play, Star, Trash2 } from "lucide-react";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useState } from "react";
 import {
   attempt,
+  attemptDone,
   formatDate,
   mutateGame,
   formatLastPlayed,
@@ -83,7 +84,7 @@ export function GameDetailView({ id }: { id: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <PlayControl game={game} startedAt={startedAt} />
             <Button
-              onClick={() => void attempt(t.notices.folderOpenFailed, () => ipc.library.openFolder(game.id))}
+              onClick={() => void attemptDone(t.notices.folderOpenFailed, () => ipc.library.openFolder(game.id))}
             >
               <FolderOpen />
               {d.openFolder}
@@ -298,15 +299,29 @@ function PathStat({ term, value }: { term: string; value: string }) {
 function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useT();
   const d = t.library.detail;
-  const [removing, setRemoving] = useState(false);
-  const remove = async () => {
-    setRemoving(true);
-    const done = await attempt(getT().library.detail.removeFailed, () => ipc.library.remove(game.id));
-    setRemoving(false);
-    if (done === null) return;
+  const [working, setWorking] = useState<"remove" | "ignore" | null>(null);
+  const removing = working !== null;
+
+  const leave = () => {
     onOpenChange(false);
     useUiStore.getState().closeGame();
+  };
+  const remove = async () => {
+    setWorking("remove");
+    const done = await attemptDone(getT().library.detail.removeFailed, () => ipc.library.remove(game.id));
+    setWorking(null);
+    if (!done) return;
+    leave();
     notify({ tone: "success", title: getT().library.detail.removed(game.title) });
+  };
+  /** Forgets the entry and keeps its folder out of later scans. */
+  const ignore = async () => {
+    setWorking("ignore");
+    const left = await attempt(getT().library.ignore.failed, () => ipc.library.ignoreGame(game.id));
+    setWorking(null);
+    if (!left) return;
+    leave();
+    notify({ tone: "info", title: getT().library.ignore.done(game.title), message: getT().library.ignore.undoHint });
   };
 
   return (
@@ -320,8 +335,13 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
           <p className="numeric truncate rounded-lg border border-hairline bg-canvas px-3 py-2 text-[12px] text-muted-foreground" title={game.installDir}>
             {game.installDir}
           </p>
+          <p className="mt-3 text-[12px] leading-relaxed text-faint">{t.library.ignore.dialogHint}</p>
         </DialogBody>
         <DialogFooter className="justify-end">
+          <Button variant="ghost" className="mr-auto" disabled={removing} onClick={() => void ignore()}>
+            {working === "ignore" ? <VantaLoader tone="mono" /> : <Ban />}
+            {t.library.ignore.action}
+          </Button>
           <Button onClick={() => onOpenChange(false)} disabled={removing}>
             {t.common.cancel}
           </Button>
@@ -330,7 +350,7 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
             disabled={removing}
             onClick={() => void remove()}
           >
-            {removing ? <VantaLoader tone="mono" /> : <Trash2 />}
+            {working === "remove" ? <VantaLoader tone="mono" /> : <Trash2 />}
             {d.remove}
           </Button>
         </DialogFooter>

@@ -15,7 +15,7 @@ import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { JobBar, SaveStateLabel, SnapshotSlots } from "./parts";
+import { BackupButton, JobBar, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Live detail of one game; refetches whenever Rust reports a cloud change. */
@@ -212,15 +212,18 @@ function SummaryPanel({
           </p>
         ) : null}
         <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3">
-          <Button
+          <BackupButton
+            gameId={game.gameId}
+            title={game.title}
+            job={job}
+            active={active}
             variant="primary"
             size="sm"
-            disabled={active || game.paths.length === 0}
-            onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
+            disabled={game.paths.length === 0}
+            onBackup={() => void backupGame({ gameId: game.gameId, title: game.title })}
           >
-            {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
             {t.game.backupNow}
-          </Button>
+          </BackupButton>
           <label className="flex items-center gap-2.5 text-[12px] text-muted-foreground">
             <Switch checked={game.autoBackup} onCheckedChange={(v) => void toggleAuto(v)} aria-label={t.game.autoLabel} />
             {t.game.auto}

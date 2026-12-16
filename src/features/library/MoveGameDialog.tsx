@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, FolderOpen, FolderSearch, HardDriveUpload, Info } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { cancelGameMove, clearGameMove, startGameMove, useGameMove } from "@/app/game-move";
-import { attempt, formatBytes } from "@/app/library";
+import { attemptDone, formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -256,7 +256,7 @@ function DoneView({ report, onClose }: { report: GameMoveReport; onClose: () => 
       </DialogBody>
       <DialogFooter className="justify-end">
         {old !== null ? (
-          <Button className="mr-auto" onClick={() => void attempt(getT().library.notices.folderOpenFailed, () => ipc.storage.openFolder(old))}>
+          <Button className="mr-auto" onClick={() => void attemptDone(getT().library.notices.folderOpenFailed, () => ipc.storage.openFolder(old))}>
             <FolderOpen />
             {m.openOld}
           </Button>

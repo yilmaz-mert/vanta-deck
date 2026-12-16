@@ -15,6 +15,10 @@ export const errors: Messages["errors"] = {
   launchArgsQuote: "A quote in the launch arguments is never closed",
   launchArgsTooLong: (max) => `Launch arguments can be at most ${max} characters`,
   notesTooLong: (max) => `A note can be at most ${max} characters`,
+  library: {
+    ignoreInvalid: "The folder to ignore must be a full folder path; a whole drive can't be ignored.",
+    ignoreHoldsGames: "Another game of the library is in this folder; ignoring it would hide that game from scans too.",
+  },
   move: {
     running: "A running game can't be moved; close the game first.",
     busy: "Another game is being moved; wait for it to finish.",

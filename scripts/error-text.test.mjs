@@ -53,6 +53,8 @@ test("every code Rust sends has a text in both languages", () => {
     ["verify.cancelled", {}],
     ["verify.timeout", { secs: 90 }],
     ["torrent.metadataTimeout", { secs: 25 }],
+    ["library.ignoreInvalid", {}],
+    ["library.ignoreHoldsGames", {}],
     ...["running", "busy", "inProgress", "steam", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "targetInvalid"].map((c) => [`move.${c}`, {}]),
     ...["targetSystem", "sameFolder", "overlap", "targetExists", "spaceUnknown", "cancelled", "verifyFailed", "recordChanged"].map((c) => [`move.${c}`, {}]),
     ["move.noSpace", { needed: 10, free: 5 }],

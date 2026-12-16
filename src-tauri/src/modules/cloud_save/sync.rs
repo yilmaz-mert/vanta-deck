@@ -10,13 +10,23 @@
 //!   SHA-256 as reported by the remote), and only then deletes the oldest
 //!   snapshots beyond `keep`. Any upload/verify failure returns an error and
 //!   deletes nothing old; a failed delete is logged and skipped.
+//! - Both stop at once when their `CancelToken` goes on, until the new copy is
+//!   verified: then the backup is done, and a late cancel changes nothing. A
+//!   cut upload leaves no file behind (Drive makes one only from a complete
+//!   upload); one that was complete in that very moment is deleted again
+//!   (`discard`). Old snapshots are not touched by a cancel.
 //! - [`plan_prune`] is the pure retention rule.
 //! - [`snapshot_name`] / [`folder_name`] / [`utc_stamp`] build Drive names.
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::time::Duration;
 
+use super::cancel::CancelToken;
 use crate::core::error::{AppError, AppResult};
+
+/// How long a cancelled backup looks for a copy to take back.
+const DISCARD_LIMIT: Duration = Duration::from_secs(20);
 
 /// A snapshot as the remote sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,32 +93,72 @@ pub enum Stored {
 ///
 /// This PC forgets what it uploaded when the account is disconnected, also
 /// when Google ends the connection; only the remote can tell then.
-pub async fn store<R, P, F>(remote: &R, folder_id: &str, content_hash: &str, keep: usize, force: bool, prepare: P) -> AppResult<Stored>
+pub async fn store<R, P, F>(
+    remote: &R,
+    folder_id: &str,
+    content_hash: &str,
+    keep: usize,
+    force: bool,
+    cancel: &CancelToken,
+    prepare: P,
+) -> AppResult<Stored>
 where
     R: SnapshotRemote,
     P: FnOnce() -> F,
     F: Future<Output = AppResult<PreparedUpload>>,
 {
     if !force {
-        match remote.list(folder_id).await {
+        match cancel.run(remote.list(folder_id)).await {
             Ok(stored) if newest(&stored).is_some_and(|s| s.content_hash == content_hash) => return Ok(Stored::AlreadyThere(stored)),
             Ok(_) => {}
             // The upload would fail the same way.
-            Err(err @ AppError::AuthRequired) => return Err(err),
+            Err(err @ (AppError::AuthRequired | AppError::Cancelled)) => return Err(err),
             // A second copy is better than no backup.
             Err(err) => tracing::warn!(error = %err, "could not look for an identical snapshot; uploading"),
         }
     }
     let upload = prepare().await?;
-    Ok(Stored::Uploaded(upload_then_prune(remote, &upload, keep).await?))
+    Ok(Stored::Uploaded(upload_then_prune(remote, &upload, keep, cancel).await?))
 }
 
 fn newest(stored: &[RemoteSnapshot]) -> Option<&RemoteSnapshot> {
     stored.iter().max_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.name.cmp(&b.name)))
 }
 
-pub async fn upload_then_prune<R: SnapshotRemote>(remote: &R, upload: &PreparedUpload, keep: usize) -> AppResult<UploadOutcome> {
-    let mut stored = remote.upload(upload).await?;
+/// Deletes what a cancelled upload may have left: only the copy with this
+/// upload's own name, time and contents. Best effort; one that cannot be taken
+/// back is a whole, valid snapshot and is recognised by the next backup.
+async fn discard<R: SnapshotRemote>(remote: &R, upload: &PreparedUpload) {
+    let is_ours =
+        |s: &RemoteSnapshot| s.name == upload.name && s.created_at == upload.created_at && s.content_hash == upload.content_hash;
+    let take_back = async {
+        for copy in remote.list(&upload.folder_id).await?.iter().filter(|s| is_ours(s)) {
+            remote.delete(&copy.id).await?;
+        }
+        AppResult::Ok(())
+    };
+    match tokio::time::timeout(DISCARD_LIMIT, take_back).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::warn!(error = %err, "could not look for what a cancelled upload left"),
+        Err(_) => tracing::warn!("looking for what a cancelled upload left took too long"),
+    }
+}
+
+pub async fn upload_then_prune<R: SnapshotRemote>(
+    remote: &R,
+    upload: &PreparedUpload,
+    keep: usize,
+    cancel: &CancelToken,
+) -> AppResult<UploadOutcome> {
+    // Nothing was sent yet: nothing to take back.
+    cancel.check()?;
+    let mut stored = match cancel.run(remote.upload(upload)).await {
+        Err(AppError::Cancelled) => {
+            discard(remote, upload).await;
+            return Err(AppError::Cancelled);
+        }
+        sent => sent?,
+    };
     let sha_ok = stored.sha256.as_deref().is_none_or(|sha| sha.eq_ignore_ascii_case(&upload.sha256));
     if stored.size != upload.size || !sha_ok {
         // The bad copy goes; the old snapshots stay untouched.
@@ -222,6 +272,11 @@ pub(crate) mod tests {
         fail_list: bool,
         fail_delete: Vec<String>,
         deleted: Mutex<Vec<String>>,
+        /// The upload never answers; `true` = although the copy arrived whole.
+        hang: Option<bool>,
+        hanging: tokio::sync::Notify,
+        /// Cancelled in the moment the upload is done.
+        then_cancel: CancelToken,
     }
 
     impl FakeRemote {
@@ -241,6 +296,15 @@ pub(crate) mod tests {
             let mut s = snap("new", upload.created_at);
             if self.corrupt {
                 s.sha256 = Some("bb".into());
+            }
+            self.then_cancel.cancel();
+            if let Some(arrived) = self.hang {
+                if arrived {
+                    let copy = RemoteSnapshot { name: upload.name.clone(), ..s };
+                    self.stored.lock().map_err(|_| AppError::Remote("lock".into()))?.push(copy);
+                }
+                self.hanging.notify_one();
+                return std::future::pending().await;
             }
             self.stored.lock().map_err(|_| AppError::Remote("lock".into()))?.push(s.clone());
             Ok(s)
@@ -272,7 +336,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_verified_upload_rotates_down_to_keep() -> AppResult<()> {
         let remote = FakeRemote::with((1..=5).map(|i| snap(&format!("s{i}"), i)).collect());
-        let outcome = upload_then_prune(&remote, &upload(), 5).await?;
+        let outcome = upload_then_prune(&remote, &upload(), 5, &CancelToken::default()).await?;
         assert_eq!(outcome.snapshot.id, "new");
         assert_eq!(outcome.pruned, vec!["s1".to_owned()]);
         assert_eq!(remote.ids(), vec!["s2", "s3", "s4", "s5", "new"]);
@@ -284,41 +348,96 @@ pub(crate) mod tests {
     /// five real versions were gone.
     #[tokio::test]
     async fn saves_the_newest_snapshot_already_holds_are_not_uploaded_again() -> AppResult<()> {
+        let go = CancelToken::default();
         let version = |id: &str, at: i64, hash: &str| RemoteSnapshot { content_hash: hash.into(), ..snap(id, at) };
         let history = || vec![version("s2", 2, "older"), version("s3", 3, "now"), version("s1", 1, "oldest")];
         let remote = FakeRemote::with(history());
         for _ in 0..5 {
-            let stored = store(&remote, "folder", "now", 3, false, || async { Err(AppError::Remote("must not even be packed".into())) }).await?;
+            let stored = store(&remote, "folder", "now", 3, false, &go, || async { Err(AppError::Remote("must not even be packed".into())) }).await?;
             assert!(matches!(stored, Stored::AlreadyThere(all) if all.len() == 3), "every version is reported back");
         }
         assert_eq!(remote.ids(), ["s2", "s3", "s1"], "nothing uploaded, nothing pruned");
 
         // The user went back to older saves: the newest snapshot is another one, so they go up.
-        let stored = store(&remote, "folder", "older", 3, false, || async { Ok(upload()) }).await?;
+        let stored = store(&remote, "folder", "older", 3, false, &go, || async { Ok(upload()) }).await?;
         assert!(matches!(stored, Stored::Uploaded(o) if o.pruned == ["s1"]));
 
         // Asked for explicitly: uploaded although it is there.
         let remote = FakeRemote::with(history());
-        assert!(matches!(store(&remote, "folder", "now", 9, true, || async { Ok(upload()) }).await?, Stored::Uploaded(_)));
+        assert!(matches!(store(&remote, "folder", "now", 9, true, &go, || async { Ok(upload()) }).await?, Stored::Uploaded(_)));
         assert_eq!(remote.ids().len(), 4);
 
         // The list cannot be read: the backup matters more than a second copy, and nothing is deleted.
         let remote = FakeRemote { fail_list: true, ..FakeRemote::with(history()) };
-        assert!(matches!(store(&remote, "folder", "now", 1, false, || async { Ok(upload()) }).await?, Stored::Uploaded(o) if o.pruned.is_empty()));
+        let stored = store(&remote, "folder", "now", 1, false, &go, || async { Ok(upload()) }).await?;
+        assert!(matches!(stored, Stored::Uploaded(o) if o.pruned.is_empty()));
+        Ok(())
+    }
+
+    /// Cancels while the upload hangs. More versions are there than are kept.
+    async fn cancelled_while_uploading(arrived: bool) -> AppResult<FakeRemote> {
+        let remote = FakeRemote { hang: Some(arrived), ..FakeRemote::with((1..=4).map(|i| snap(&format!("s{i}"), i)).collect()) };
+        let cancel = CancelToken::default();
+        let upload = upload();
+        let stop = async {
+            remote.hanging.notified().await;
+            cancel.cancel();
+        };
+        let both = async { tokio::join!(upload_then_prune(&remote, &upload, 2, &cancel), stop).0 };
+        let ended = tokio::time::timeout(Duration::from_secs(5), both).await;
+        assert!(matches!(ended, Ok(Err(AppError::Cancelled))), "ends at once");
+        Ok(remote)
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_upload_leaves_every_version() -> AppResult<()> {
+        assert_eq!(cancelled_while_uploading(false).await?.ids(), ["s1", "s2", "s3", "s4"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_arrived_in_the_moment_of_the_cancel_is_taken_back() -> AppResult<()> {
+        let remote = cancelled_while_uploading(true).await?;
+        assert_eq!(remote.ids(), ["s1", "s2", "s3", "s4"]);
+        assert_eq!(remote.deleted.lock().map(|d| d.clone()).unwrap_or_default(), ["new"], "only this upload's own copy");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_before_the_upload_sends_nothing() {
+        let remote = FakeRemote::with(vec![snap("s1", 1)]);
+        let cancel = CancelToken::default();
+        // While packing: the archive may be whole, it is not sent.
+        let packed = store(&remote, "folder", "now", 5, false, &cancel, || async {
+            cancel.cancel();
+            Ok(upload())
+        });
+        assert!(matches!(packed.await, Err(AppError::Cancelled)));
+        assert_eq!(remote.ids(), ["s1"]);
+    }
+
+    /// The new copy is there and verified: the backup is done.
+    #[tokio::test]
+    async fn a_cancel_after_the_upload_is_too_late() -> AppResult<()> {
+        let remote = FakeRemote::with((1..=3).map(|i| snap(&format!("s{i}"), i)).collect());
+        let outcome = upload_then_prune(&remote, &upload(), 2, &remote.then_cancel).await?;
+        assert!(remote.then_cancel.is_cancelled());
+        assert_eq!(outcome.snapshot.id, "new");
+        assert_eq!(remote.ids(), ["s3", "new"]);
         Ok(())
     }
 
     #[tokio::test]
     async fn a_failed_upload_deletes_nothing() {
         let remote = FakeRemote { fail_upload: true, ..FakeRemote::with((1..=6).map(|i| snap(&format!("s{i}"), i)).collect()) };
-        assert!(upload_then_prune(&remote, &upload(), 5).await.is_err());
+        assert!(upload_then_prune(&remote, &upload(), 5, &CancelToken::default()).await.is_err());
         assert_eq!(remote.ids().len(), 6);
     }
 
     #[tokio::test]
     async fn a_corrupt_upload_is_removed_and_old_snapshots_stay() {
         let remote = FakeRemote { corrupt: true, ..FakeRemote::with((1..=5).map(|i| snap(&format!("s{i}"), i)).collect()) };
-        let result = upload_then_prune(&remote, &upload(), 5).await;
+        let result = upload_then_prune(&remote, &upload(), 5, &CancelToken::default()).await;
         assert!(matches!(result, Err(AppError::Integrity(_))));
         assert_eq!(remote.ids(), vec!["s1", "s2", "s3", "s4", "s5"]);
     }
@@ -326,11 +445,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn delete_and_list_failures_do_not_fail_the_backup() -> AppResult<()> {
         let remote = FakeRemote { fail_delete: vec!["s1".into()], ..FakeRemote::with((1..=6).map(|i| snap(&format!("s{i}"), i)).collect()) };
-        let outcome = upload_then_prune(&remote, &upload(), 5).await?;
+        let outcome = upload_then_prune(&remote, &upload(), 5, &CancelToken::default()).await?;
         assert_eq!(outcome.pruned, vec!["s2".to_owned()], "s1 failed and is reported as not pruned");
 
         let remote = FakeRemote { fail_list: true, ..FakeRemote::with(vec![snap("s1", 1)]) };
-        assert!(upload_then_prune(&remote, &upload(), 1).await?.pruned.is_empty());
+        assert!(upload_then_prune(&remote, &upload(), 1, &CancelToken::default()).await?.pruned.is_empty());
         Ok(())
     }
 

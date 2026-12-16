@@ -1,9 +1,9 @@
 import type { Messages } from "../tr/index.ts";
 
 export const network: Messages["network"] = {
-  description: "Encrypted DNS, the DPI engine and fan control. Vanta Deck never runs as administrator; Windows asks you for each change that needs it.",
-  tabsLabel: "Network and fan sections",
-  tabs: { dns: "DNS & DoH", dpi: "DPI Engine", fans: "Fan Control" },
+  description: "Encrypted DNS and the DPI engine. Vanta Deck never runs as administrator; Windows asks you for each change that needs it.",
+  tabsLabel: "Network sections",
+  tabs: { dns: "DNS & DoH", dpi: "DPI Engine" },
   refresh: "Refresh",
   refreshing: "Reading…",
   commands: {
@@ -249,15 +249,5 @@ export const network: Messages["network"] = {
       listFailed: "Couldn't change the list",
       testFailed: "Couldn't run the test",
     },
-  },
-  fans: {
-    title: "Fan control",
-    summary: "Reads temperatures and runs your fans on the curve you pick.",
-    points: [
-      "LibreHardwareMonitor reads the sensors; only the signed PawnIO driver touches the hardware.",
-      "Failsafe: if the service or Vanta Deck stops, the fans go back to the BIOS's own setting.",
-      "Runs in a separate service; this window never gets administrator rights.",
-    ],
-    later: "Coming in a later version.",
   },
 };

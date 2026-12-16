@@ -10,6 +10,8 @@
 //!   cache in the background and catches up on backups an earlier run of the
 //!   app still owed. Reports its jobs to `core::busy`.
 //! - [`shutdown`] lets a restore that is replacing files finish (at most 5 s).
+//! - A backup can be stopped at any point before it is verified on Drive
+//!   (`cancel`, `jobs`); what was there before stays, and it is no failure.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`).
 //! - Publishes `DomainEvent::SaveSynced` / `DomainEvent::SaveSyncFailed`;
 //!   pushes `vanta://cloud-sync` (progress) and `vanta://cloud-changed` to
@@ -18,6 +20,7 @@
 //! Inside: `paths` (portable templates) · `manifest` (Ludusavi index) ·
 //! `archive` (collect, hash, tar+zstd, safe unpack) · `discovery` (saves of games
 //! that are not in the library) · `online` (games with nothing to back up)
+//! · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
 //! · `sync` (rotation seam) · `swap` (replaces files, all or none)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
@@ -26,9 +29,11 @@
 //! `docs/ARCHITECTURE.md`).
 
 mod archive;
+mod cancel;
 pub mod commands;
 mod discovery;
 mod drive;
+mod jobs;
 mod manifest;
 mod model;
 mod oauth;

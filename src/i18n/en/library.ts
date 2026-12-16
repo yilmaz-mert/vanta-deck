@@ -261,6 +261,16 @@ export const library: Messages["library"] = {
     playVideo: "Play video",
     playVideoOf: (title) => `${title}: play video`,
   },
+  ignore: {
+    action: "Not a game (Ignore)",
+    actionOf: (title) => `${title}: not a game, ignore`,
+    actionHint: "Not a game (Ignore): later scans leave it out too",
+    failed: "Couldn't ignore the folder",
+    done: (title) => `${title} ignored`,
+    undoHint: "Later scans leave it out. Undo it in Settings → Library.",
+    dialogHint: "If this isn't a game, choose \"Not a game\": the record is deleted and later scans leave the folder out.",
+    hidden: (n) => `${n} ${n === 1 ? "folder" : "folders"} ignored (Settings → Library).`,
+  },
   scan: {
     importFailed: "Couldn't add the games",
     added: (n) => `${games(n)} added to the library`,

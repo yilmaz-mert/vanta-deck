@@ -1,5 +1,5 @@
 /**
- * State of the Network & fans page. Kept outside the page: a change waits for
+ * State of the Network page. Kept outside the page: a change waits for
  * a UAC prompt and a speed test takes a second, and neither is lost when the
  * user looks at another page meanwhile.
  */
@@ -10,8 +10,8 @@ import { getT } from "@/i18n";
 import { type DnsChange, type DnsProfileId, type DnsState, errorMessage, IpcCallError, ipc, type ProbeReport } from "@/lib/tauri";
 import { type CustomForm, customInput, EMPTY_FORM, formOf, refusedField } from "./dns-view";
 
-export type NetworkTab = "dns" | "dpi" | "fans";
-export const NETWORK_TABS: readonly NetworkTab[] = ["dns", "dpi", "fans"];
+export type NetworkTab = "dns" | "dpi";
+export const NETWORK_TABS: readonly NetworkTab[] = ["dns", "dpi"];
 
 interface NetworkState {
   tab: NetworkTab;
@@ -143,5 +143,5 @@ export async function probeDns(): Promise<void> {
 /** Shows the page on `tab`. */
 export function openNetwork(tab: NetworkTab): void {
   useNetwork.getState().setTab(tab);
-  useUiStore.getState().navigate("network-fan");
+  useUiStore.getState().navigate("network");
 }

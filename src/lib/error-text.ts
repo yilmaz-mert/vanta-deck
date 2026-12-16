@@ -73,6 +73,10 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("max", e.launchArgsTooLong);
     case "notes.tooLong":
       return withValue("max", e.notesTooLong);
+    case "library.ignoreInvalid":
+      return e.library.ignoreInvalid;
+    case "library.ignoreHoldsGames":
+      return e.library.ignoreHoldsGames;
     case "move.running":
       return e.move.running;
     case "move.busy":

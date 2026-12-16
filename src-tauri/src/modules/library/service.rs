@@ -19,8 +19,8 @@ use super::launcher::{self, Started, Target};
 use super::mover::{self, Fence, MoveError, Mover};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
-    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GamePatch, GameStatus, ImportReport,
-    LibrarySettings, MAX_NOTES_CHARS, NewGame, ScanRoot, SessionSource, missing_artwork,
+    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GamePatch, GameStatus, IgnoredPath,
+    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, ScanRoot, SessionSource, missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::repo::{self, SlotOutcome, SlotWrite};
@@ -156,6 +156,27 @@ fn checked_launch_args(raw: &str) -> AppResult<String> {
     Ok(raw.to_owned())
 }
 
+/// `path` as it is stored in the list of hidden folders. Refused when hiding
+/// it would hide more than one wrong result: a whole drive, or a folder that
+/// holds another game of the library. `but` = the game being hidden itself.
+fn hideable(path: &str, games: &[Game], but: Option<&str>) -> AppResult<String> {
+    let refused = |message: &str, code: &str| AppError::InvalidCoded { message: message.into(), code: ErrorCode::new(code) };
+    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    let folder = Path::new(trimmed);
+    if trimmed.chars().any(char::is_control) || !folder.is_absolute() || folder.file_name().is_none() {
+        return Err(refused("Yoksayılacak klasör tam bir klasör yolu olmalı", "library.ignoreInvalid"));
+    }
+    let key = scanner::path_key(trimmed);
+    let inside = |game: &Game| {
+        let dir = scanner::path_key(&game.install_dir);
+        dir == key || dir.strip_prefix(&key).is_some_and(|rest| rest.starts_with('\\'))
+    };
+    if games.iter().any(|g| Some(g.id.as_str()) != but && inside(g)) {
+        return Err(refused("Bu klasörde kütüphanedeki başka bir oyun var; yoksayılamaz", "library.ignoreHoldsGames"));
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn clean_title(title: &str, exe: &Path) -> String {
     let title = title.trim();
     if title.is_empty() {
@@ -222,13 +243,19 @@ impl Library {
     /// Scans `path` and remembers it as a scan root. Writes no games.
     pub async fn scan(&self, path: String) -> AppResult<ScanReport> {
         let root = PathBuf::from(path.trim());
-        let known: HashSet<String> = self.db.run(|c| repo::known_exe_paths(c)).await?.into_iter().collect();
+        let (known, hidden) = self
+            .db
+            .run(|c| {
+                let hidden: HashSet<String> = repo::list_ignored_paths(c)?.iter().map(|p| scanner::path_key(&p.path)).collect();
+                Ok((repo::known_exe_paths(c)?.into_iter().collect::<HashSet<_>>(), hidden))
+            })
+            .await?;
         let scan_root = root.clone();
         let report = blocking(move || {
             if !scan_root.is_absolute() || !scan_root.is_dir() {
                 return Err(AppError::NotFound("Klasör".into()));
             }
-            Ok(scanner::scan(&scan_root, &known))
+            Ok(scanner::scan(&scan_root, &known, &hidden))
         })
         .await?;
         let root_text = root.to_string_lossy().into_owned();
@@ -360,12 +387,22 @@ impl Library {
     /// Forgets the game: its record, sessions and cached artwork. The game's
     /// own files on disk are never touched.
     pub async fn remove(&self, id: String) -> AppResult<()> {
-        self.not_moving(&id)?;
+        self.removable(&id)?;
+        let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
+        self.forget_cached(removed).await
+    }
+
+    fn removable(&self, id: &str) -> AppResult<()> {
+        self.not_moving(id)?;
         // Its exit must still be recorded and announced (cloud save listens).
-        if self.tracker.is_busy(&id) {
+        if self.tracker.is_busy(id) {
             return Err(AppError::Conflict("Oyun çalışırken kütüphaneden kaldırılamaz".into()));
         }
-        let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
+        Ok(())
+    }
+
+    /// What is left of a game whose record is gone: its scan ids and cached pictures.
+    async fn forget_cached(&self, removed: Game) -> AppResult<()> {
         self.scanned().remove(&removed.id);
         let (store, previews) = (self.store.clone(), self.previews.clone());
         blocking(move || {
@@ -392,8 +429,50 @@ impl Library {
         self.db.run(|c| repo::list_scan_roots(c)).await
     }
 
-    pub async fn remove_scan_root(&self, id: i64) -> AppResult<()> {
+    /// Forgets a scanned folder; nothing on the disk is touched. Returns what is left.
+    pub async fn remove_scan_root(&self, id: i64) -> AppResult<Vec<ScanRoot>> {
         self.db.run(move |c| repo::remove_scan_root(c, id)).await
+    }
+
+    // ── Folders that are not games ───────────────────────────────────────
+
+    pub async fn ignored_paths(&self) -> AppResult<Vec<IgnoredPath>> {
+        self.db.run(|c| repo::list_ignored_paths(c)).await
+    }
+
+    /// "Not a game" for a scan result: later scans leave the folder out.
+    pub async fn ignore_path(&self, path: String) -> AppResult<Vec<IgnoredPath>> {
+        self.db
+            .run(move |c| {
+                let path = hideable(&path, &repo::list_games(c)?, None)?;
+                repo::add_ignored_path(c, &path, unix_now())?;
+                repo::list_ignored_paths(c)
+            })
+            .await
+    }
+
+    /// "Not a game" for a library entry: its record goes (like [`Self::remove`])
+    /// and its folder is hidden from scans, both or neither.
+    pub async fn ignore_game(&self, id: String) -> AppResult<Vec<IgnoredPath>> {
+        self.removable(&id)?;
+        let (removed, left) = self
+            .db
+            .run(move |c| {
+                let tx = c.transaction()?;
+                let path = hideable(&repo::get_game(&tx, &id)?.install_dir, &repo::list_games(&tx)?, Some(&id))?;
+                repo::add_ignored_path(&tx, &path, unix_now())?;
+                let removed = repo::delete_game(&tx, &id)?;
+                let left = repo::list_ignored_paths(&tx)?;
+                tx.commit()?;
+                Ok((removed, left))
+            })
+            .await?;
+        self.forget_cached(removed).await?;
+        Ok(left)
+    }
+
+    pub async fn unignore_path(&self, id: i64) -> AppResult<Vec<IgnoredPath>> {
+        self.db.run(move |c| repo::remove_ignored_path(c, id)).await
     }
 
     // ── Moving to another drive ──────────────────────────────────────────
@@ -1152,5 +1231,48 @@ impl Library {
 
     pub async fn delete_api_key(&self) -> AppResult<()> {
         blocking(|| secrets::delete(SecretKey::SteamGridDbApiKey)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library(dirs: &[&str]) -> AppResult<Vec<Game>> {
+        let games: Vec<NewGame> = dirs
+            .iter()
+            .map(|d| NewGame { title: (*d).into(), exe_path: format!("{d}\\game.exe"), install_dir: (*d).into() })
+            .collect();
+        Db::open_in_memory()?.run_blocking(|c| {
+            repo::insert_games(c, &games, 1)?;
+            repo::list_games(c)
+        })
+    }
+
+    fn code(result: AppResult<String>) -> Option<String> {
+        result.err().and_then(|e| e.code()).map(|c| c.code)
+    }
+
+    #[test]
+    fn one_wrong_result_is_hidden_and_nothing_wider() -> AppResult<()> {
+        let games = library(&["D:\\Games\\Hades", "D:\\Games\\Tool"])?;
+        assert_eq!(hideable(" D:\\Games\\OBS Studio\\ ", &games, None)?, "D:\\Games\\OBS Studio");
+        // A sibling whose name only starts the same is no reason to refuse.
+        assert_eq!(hideable("D:\\Games\\Had", &games, None)?, "D:\\Games\\Had");
+        for wide in ["D:\\Games", "d:/games/", "D:\\Games\\HADES"] {
+            assert_eq!(code(hideable(wide, &games, None)).as_deref(), Some("library.ignoreHoldsGames"), "{wide}");
+        }
+        for invalid in ["D:\\", "D:", "", "Games\\Tool", "D:\\Games\\a\nb"] {
+            assert_eq!(code(hideable(invalid, &games, None)).as_deref(), Some("library.ignoreInvalid"), "{invalid:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_entry_being_hidden_does_not_stand_in_its_own_way() -> AppResult<()> {
+        let games = library(&["D:\\Games\\Hades", "D:\\Games\\Tool"])?;
+        let tool = games.iter().find(|g| g.title.ends_with("Tool")).map(|g| g.id.clone());
+        assert_eq!(hideable("D:\\Games\\Tool", &games, tool.as_deref())?, "D:\\Games\\Tool");
+        Ok(())
     }
 }

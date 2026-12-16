@@ -16,6 +16,8 @@
 //! - [`pack`] writes `vanta-manifest.json` then `files/<root>/<path>` into a
 //!   zstd tar and returns the archive's own SHA-256 and size. A file that
 //!   changes between [`digest`] and [`pack`] fails the pack (`Integrity`).
+//!   Both end at once with `Cancelled` when their `CancelToken` is on; the
+//!   caller removes the half written archive, as after any other error.
 //! - [`unpack`] is the only reader. It trusts nothing in the archive: the
 //!   manifest comes first, every entry must be a regular file the manifest
 //!   declares, every path is checked by [`safe_components`] (no `..`, no
@@ -35,6 +37,7 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::cancel::CancelToken;
 use super::paths::KnownFolders;
 use super::swap;
 use crate::core::error::{AppError, AppResult};
@@ -424,12 +427,13 @@ fn content_hash(roots: &[String], files: &[ManifestFile]) -> String {
     hex(&h.finalize())
 }
 
-fn hash_file(path: &Path) -> AppResult<(u64, String)> {
+fn hash_file(path: &Path, cancel: &CancelToken) -> AppResult<(u64, String)> {
     let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut size = 0u64;
     loop {
+        cancel.check()?;
         let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
@@ -441,10 +445,10 @@ fn hash_file(path: &Path) -> AppResult<(u64, String)> {
 }
 
 /// Reads every collected file once; one that cannot be read fails it all.
-pub fn digest(c: &Collected) -> AppResult<ContentDigest> {
+pub fn digest(c: &Collected, cancel: &CancelToken) -> AppResult<ContentDigest> {
     let mut files = Vec::with_capacity(c.files.len());
     for f in &c.files {
-        let (size, sha256) = hash_file(&f.abs).map_err(|err| match err {
+        let (size, sha256) = hash_file(&f.abs, cancel).map_err(|err| match err {
             AppError::Io(io) if is_gone(&io) => changed_during_backup(),
             AppError::Io(io) => {
                 tracing::warn!(error = %io, "a save file could not be read");
@@ -478,17 +482,22 @@ impl<W: Write> Write for HashingWriter<W> {
     }
 }
 
-/// Yields exactly `expected` bytes or fails, hashing them on the way.
-struct ExactReader<R: Read> {
+/// Yields exactly `expected` bytes or fails, hashing them on the way. Also
+/// fails once `cancel` is on.
+struct ExactReader<'a, R: Read> {
     inner: R,
+    cancel: &'a CancelToken,
     remaining: u64,
     hasher: Sha256,
 }
 
-impl<R: Read> Read for ExactReader<R> {
+impl<R: Read> Read for ExactReader<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.remaining == 0 {
             return Ok(0);
+        }
+        if self.cancel.is_cancelled() {
+            return Err(io::Error::other("cancelled"));
         }
         let max = usize::try_from(self.remaining).unwrap_or(usize::MAX).min(buf.len());
         let n = self.inner.read(&mut buf[..max])?;
@@ -516,7 +525,13 @@ fn entry_header(size: u64, mtime: i64) -> tar::Header {
 
 /// Writes the snapshot to `dest`. `digest` must come from the same
 /// `collected`; a file whose bytes no longer match fails the pack.
-pub fn pack(collected: &Collected, digest: &ContentDigest, manifest: &ArchiveManifest, dest: &Path) -> AppResult<PackInfo> {
+pub fn pack(
+    collected: &Collected,
+    digest: &ContentDigest,
+    manifest: &ArchiveManifest,
+    dest: &Path,
+    cancel: &CancelToken,
+) -> AppResult<PackInfo> {
     let file = File::create(dest)?;
     let writer = HashingWriter { inner: BufWriter::new(file), hasher: Sha256::new(), written: 0 };
     let mut encoder = zstd::Encoder::new(writer, ZSTD_LEVEL)?;
@@ -528,12 +543,14 @@ pub fn pack(collected: &Collected, digest: &ContentDigest, manifest: &ArchiveMan
     builder.append_data(&mut header, MANIFEST_ENTRY, json.as_slice())?;
 
     for (file, expected) in collected.files.iter().zip(&digest.files) {
-        let mut reader =
-            ExactReader { inner: BufReader::new(File::open(&file.abs)?), remaining: expected.size, hasher: Sha256::new() };
+        cancel.check()?;
+        let inner = BufReader::new(File::open(&file.abs)?);
+        let mut reader = ExactReader { inner, cancel, remaining: expected.size, hasher: Sha256::new() };
         let mut header = entry_header(expected.size, file.modified);
         let name = format!("{FILES_PREFIX}{}/{}", file.root, file.rel);
         match builder.append_data(&mut header, &name, &mut reader) {
             Ok(()) => {}
+            Err(_) if cancel.is_cancelled() => return Err(AppError::Cancelled),
             Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => return Err(changed_during_backup()),
             Err(err) => return Err(err.into()),
         }
@@ -553,7 +570,7 @@ pub fn pack(collected: &Collected, digest: &ContentDigest, manifest: &ArchiveMan
 
 /// SHA-256 of a file on disk (downloaded archives).
 pub fn sha256_file(path: &Path) -> AppResult<String> {
-    Ok(hash_file(path)?.1)
+    Ok(hash_file(path, &CancelToken::default())?.1)
 }
 
 // ── Unpacking ─────────────────────────────────────────────────────────────
@@ -859,13 +876,13 @@ mod tests {
 
         // A file another program holds exclusively.
         let held = fs::OpenOptions::new().read(true).share_mode(0).open(t.0.join(r"Roaming\Hades\Profile1.sav"))?;
-        let refused = digest(&collect(&f, &templates)?);
+        let refused = digest(&collect(&f, &templates)?, &CancelToken::default());
         assert!(matches!(&refused, Err(AppError::Integrity(m)) if m.contains("Profile1.sav")), "{refused:?}");
         drop(held);
         // One that was deleted between listing and reading is a changing save, not an unreadable one.
         let listed = collect(&f, &templates)?;
         fs::remove_file(t.0.join(r"Roaming\Hades\Profile1.sav"))?;
-        assert!(matches!(digest(&listed), Err(AppError::Integrity(m)) if m.contains("yedekleme sırasında değişti")));
+        assert!(matches!(digest(&listed, &CancelToken::default()), Err(AppError::Integrity(m)) if m.contains("yedekleme sırasında değişti")));
         Ok(())
     }
 
@@ -906,13 +923,13 @@ mod tests {
         let t = TempDir::new()?;
         let templates = saves(&t)?;
         let f = folders(&t.0);
-        let first = digest(&collect(&f, &templates)?)?;
+        let first = digest(&collect(&f, &templates)?, &CancelToken::default())?;
         let mut again = collect(&f, &templates)?;
         again.files.iter_mut().for_each(|file| file.modified += 100);
-        assert_eq!(digest(&again)?.content_hash, first.content_hash, "same bytes, same hash");
+        assert_eq!(digest(&again, &CancelToken::default())?.content_hash, first.content_hash, "same bytes, same hash");
 
         write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"profile ONE")?;
-        assert_ne!(digest(&collect(&f, &templates)?)?.content_hash, first.content_hash);
+        assert_ne!(digest(&collect(&f, &templates)?, &CancelToken::default())?.content_hash, first.content_hash);
         Ok(())
     }
 
@@ -931,9 +948,9 @@ mod tests {
         let t = TempDir::new()?;
         let templates = saves(&t)?;
         let c = collect(&folders(&t.0), &templates)?;
-        let d = digest(&c)?;
+        let d = digest(&c, &CancelToken::default())?;
         let archive = t.0.join("snap.tar.zst");
-        let info = pack(&c, &d, &manifest_for(&c, &d), &archive)?;
+        let info = pack(&c, &d, &manifest_for(&c, &d), &archive, &CancelToken::default())?;
         assert_eq!(info.sha256, sha256_file(&archive)?);
         assert_eq!(info.size, fs::metadata(&archive)?.len());
 
@@ -946,16 +963,38 @@ mod tests {
     }
 
     #[test]
+    fn reading_and_packing_stop_when_cancelled() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let c = collect(&folders(&t.0), &templates)?;
+        let (go, stop) = (CancelToken::default(), CancelToken::default());
+        let d = digest(&c, &go)?;
+        stop.cancel();
+        assert!(matches!(digest(&c, &stop), Err(AppError::Cancelled)));
+        let packed = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("x.tar.zst"), &stop);
+        assert!(matches!(packed, Err(AppError::Cancelled)), "not an integrity or I/O failure");
+
+        // In the middle of a file: the read itself ends it.
+        let half = CancelToken::default();
+        let mut reader = ExactReader { inner: io::repeat(1), cancel: &half, remaining: 1 << 20, hasher: Sha256::new() };
+        let mut buf = [0u8; 16];
+        assert_eq!(reader.read(&mut buf)?, 16);
+        half.cancel();
+        assert!(reader.read(&mut buf).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn a_file_changing_mid_backup_fails_the_pack() -> AppResult<()> {
         let t = TempDir::new()?;
         let templates = saves(&t)?;
         let c = collect(&folders(&t.0), &templates)?;
-        let d = digest(&c)?;
+        let d = digest(&c, &CancelToken::default())?;
         write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"profile 1!!")?; // same size, new bytes
-        let err = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("x.tar.zst"));
+        let err = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("x.tar.zst"), &CancelToken::default());
         assert!(matches!(err, Err(AppError::Integrity(_))));
         write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"short")?;
-        let err = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("y.tar.zst"));
+        let err = pack(&c, &d, &manifest_for(&c, &d), &t.0.join("y.tar.zst"), &CancelToken::default());
         assert!(matches!(err, Err(AppError::Integrity(_))));
         Ok(())
     }
@@ -1109,9 +1148,9 @@ mod tests {
         let t = TempDir::new()?;
         let templates = saves(&t)?;
         let c = collect(&folders(&t.0), &templates)?;
-        let d = digest(&c)?;
+        let d = digest(&c, &CancelToken::default())?;
         let archive = t.0.join("snap.tar.zst");
-        pack(&c, &d, &manifest_for(&c, &d), &archive)?;
+        pack(&c, &d, &manifest_for(&c, &d), &archive, &CancelToken::default())?;
 
         // "Another PC": different folders; one save exists already.
         let other = t.0.join("other");

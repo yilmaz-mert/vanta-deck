@@ -15,8 +15,15 @@
 //!   after it. Drive roots and Steam libraries (`…/steamapps/common`) are
 //!   always containers; folders with no playable exe never become candidates.
 //! - Symlinks and junctions are never followed (no cycles); installer,
-//!   runtime, soundtrack, mod and system folders are skipped; the walk is
-//!   bounded by a folder budget and per-game entry budget.
+//!   runtime, anti-cheat, updater, mod manager, soundtrack, mod and system
+//!   folders are skipped ([`is_skipped_dir`]), and so are the folders the user
+//!   called "not a game" ([`path_key`]); the walk is bounded by a folder
+//!   budget and per-game entry budget.
+//! - A folder whose only exes are helper tools (`patcher.exe`, `Trainer.exe`)
+//!   is no game ([`is_helper_tool`]), unless the exe carries the folder's name:
+//!   a small game may be called "Tiny Trainer". A wrong guess that hides a game
+//!   is worse than one that shows a tool: the user can hide a tool with one
+//!   click, but never learns about a hidden game.
 //! - Ranking ([`rank_exes`]) is pure: noise (installers, redistributables,
 //!   crash handlers, anti-cheat, updaters, servers…) is dropped; the rest is
 //!   scored by name similarity to the folder, engine hints (Unreal
@@ -49,25 +56,63 @@ const MAX_OPTIONS: usize = 8;
 /// A name score at or above this means "this exe is named after the folder".
 const SELF_NAMED: i32 = 35;
 
-/// Folder names never descended into: installers, runtimes, extras, user
-/// data and Windows system folders. Compared lower-cased.
+/// Folder names never descended into: installers, runtimes, anti-cheat,
+/// updaters, mod managers, extras, user data and Windows system folders.
+/// Compared as a whole by letters and digits only ([`folder_key`]), so
+/// `_CommonRedist`, `Mod Manager` and `mod-manager` need one entry each, while
+/// `Support Squad` or `Patch Quest` stay games.
 const SKIPPED_DIRS: &[&str] = &[
-    "_commonredist",
+    // Runtimes and installers
     "commonredist",
     "redist",
-    "_redist",
+    "redists",
     "redistributable",
     "redistributables",
     "directx",
     "dotnet",
     "dotnetcore",
+    "dotnetfx",
     "vcredist",
+    "physx",
+    "openal",
     "prereq",
+    "prereqs",
     "prerequisites",
-    "__installer",
+    "ueprereqsetup",
     "installer",
     "installers",
+    "setup",
+    "setups",
+    "uninstall",
+    "uninstaller",
+    "patch",
+    "patches",
+    "updater",
+    "autoupdater",
+    "steamworksshared",
+    "steamworkscommonredistributables",
+    "steamworkssdkredist",
+    // Helpers shipped with games
     "support",
+    "tools",
+    "sdk",
+    "crashpad",
+    "crashhandler",
+    "crashreporter",
+    "easyanticheat",
+    "easyanticheateos",
+    "eaanticheat",
+    "battleye",
+    // Mod managers and trainers
+    "modmanager",
+    "modmanagers",
+    "modorganizer",
+    "modorganizer2",
+    "nexusmodmanager",
+    "vortex",
+    "vortexmods",
+    "wemod",
+    // Extras and user data
     "bonus",
     "extras",
     "soundtrack",
@@ -76,14 +121,14 @@ const SKIPPED_DIRS: &[&str] = &[
     "wallpapers",
     "saves",
     "mods",
-    "tools",
-    "sdk",
-    "easyanticheat",
-    "battleye",
-    "crashpad",
-    "$recycle.bin",
-    "system volume information",
+    // Windows
+    "recyclebin",
+    "systemvolumeinformation",
 ];
+
+/// Folder names never taken for a game themselves. Unlike [`SKIPPED_DIRS`]
+/// their exes still count as a choice of the game around them.
+const NOT_A_GAME_DIRS: &[&str] = &["launcher", "gamelauncher"];
 
 /// Store clients and launchers: never games themselves. Some of them keep the
 /// games they install in a `games` sub-folder, which is still searched.
@@ -141,8 +186,9 @@ const LAUNCHER_EXES: &[&str] = &[
 const SYSTEM_DIRS: &[&str] =
     &["windows", "windowsapps", "wpsystem", "programdata", "perflogs", "recovery", "$windows.~bt", "$windows.~ws", "msocache", "config.msi"];
 
-/// Folder-name prefixes never descended into.
-const SKIPPED_DIR_PREFIXES: &[&str] = &["crashreport", "."];
+/// Folder-name prefixes never descended into ([`folder_key`] form):
+/// `vcredist_x64`, `UnityCrashHandler64`, `DirectX 9.0c Redist`.
+const SKIPPED_DIR_PREFIXES: &[&str] = &["crashreport", "unitycrashhandler", "vcredist", "directxredist", "directxjun", "ueprereq", "dotnetfx"];
 
 /// Engine/binary sub-folders: an exe inside one makes the *parent* the game folder.
 const ENGINE_DIRS: &[&str] = &[
@@ -161,7 +207,14 @@ const NOISE_PREFIXES: &[&str] = &[
     "dxwebsetup",
     "dotnet",
     "ndp",
-    "crash",
+    // Not plain "crash": Crash Bandicoot and Crash Drive are games.
+    "crashdump",
+    "crashmon",
+    "crashserver",
+    "crashservice",
+    "crashupload",
+    "crash_",
+    "crash-",
     "createdump",
     "unitycrashhandler",
     "ueprereq",
@@ -188,8 +241,18 @@ const NOISE_PREFIXES: &[&str] = &[
     "cleanup",
 ];
 
+/// Mod managers and trainers: whole file stems, letters and digits only.
+const MOD_TOOL_EXES: &[&str] = &["vortex", "wemod", "modmanager", "modorganizer", "nexusmodmanager", "nxmhandler"];
+
+/// The last word of exes that help a game but are not one. Only used when a
+/// folder holds nothing else ([`is_helper_tool`]).
+const HELPER_TOOL_WORDS: &[&str] =
+    &["tool", "tools", "patch", "patcher", "trainer", "settings", "configurator", "diagnostics", "modmanager", "keygen", "register", "registration"];
+
 /// Substrings of file stems that mark tooling rather than the game.
 const NOISE_PARTS: &[&str] = &[
+    "anticheat",
+    "uninst",
     "crashhandler",
     "crashreport",
     "crashpad",
@@ -243,6 +306,8 @@ pub struct ScanReport {
     pub folders_checked: usize,
     /// Executables dropped as installers, crash handlers, runtimes…
     pub exes_ignored: usize,
+    /// Folders left out because the user said they are not games.
+    pub folders_hidden: usize,
     /// The folder budget ran out before the whole tree was seen.
     pub limit_reached: bool,
 }
@@ -274,13 +339,34 @@ pub struct ExeFile {
 /// updater or server — never offered as the game.
 pub fn is_noise(file_stem: &str) -> bool {
     let stem = file_stem.to_lowercase();
-    LAUNCHER_EXES.contains(&stem.as_str())
-        || NOISE_PREFIXES.iter().any(|p| stem.starts_with(p)) || NOISE_PARTS.iter().any(|p| stem.contains(p))
+    stem == "crash"
+        || LAUNCHER_EXES.contains(&stem.as_str())
+        || MOD_TOOL_EXES.contains(&compact(&stem).as_str())
+        || NOISE_PREFIXES.iter().any(|p| stem.starts_with(p))
+        || NOISE_PARTS.iter().any(|p| stem.contains(p))
 }
 
+/// `true` for an exe that only helps a game (`patcher`, `GameSettings`):
+/// its last word says so. Not noise: next to a real game it stays a choice.
+fn is_helper_tool(file_stem: &str) -> bool {
+    words(file_stem).last().is_some_and(|last| HELPER_TOOL_WORDS.contains(&last.as_str()))
+}
+
+/// A folder name by its letters and digits: `_CommonRedist` → `commonredist`.
+fn folder_key(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Installers, runtimes, helpers, extras and hidden (`.name`) folders.
 fn is_skipped_dir(name: &str) -> bool {
-    let name = name.to_lowercase();
-    SKIPPED_DIRS.contains(&name.as_str()) || SKIPPED_DIR_PREFIXES.iter().any(|p| name.starts_with(p))
+    let key = folder_key(name);
+    name.starts_with('.') || SKIPPED_DIRS.contains(&key.as_str()) || SKIPPED_DIR_PREFIXES.iter().any(|p| key.starts_with(p))
+}
+
+/// The form in which folder paths are compared: lower-case, backslashes, no
+/// trailing separator.
+pub fn path_key(path: &str) -> String {
+    path.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
 fn is_launcher_dir(dir: &Path) -> bool {
@@ -506,8 +592,8 @@ fn list(dir: &Path) -> Option<Listing> {
         let Ok(file_type) = entry.file_type() else { continue };
         let path = entry.path();
         if file_type.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            let system = is_drive_root(dir) && SYSTEM_DIRS.contains(&name.as_str());
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let system = is_drive_root(dir) && SYSTEM_DIRS.contains(&name.to_lowercase().as_str());
             if !system && !is_skipped_dir(&name) {
                 listing.dirs.push(path);
             }
@@ -539,6 +625,9 @@ fn steam_common(dir: &Path) -> Option<PathBuf> {
 
 struct Walk<'a> {
     known: &'a HashSet<String>,
+    /// Folders the user called "not a game" ([`path_key`] form).
+    hidden: &'a HashSet<String>,
+    hidden_met: HashSet<PathBuf>,
     folders: usize,
     noise: HashSet<PathBuf>,
     limit_reached: bool,
@@ -546,6 +635,21 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    fn is_hidden(&mut self, dir: &Path) -> bool {
+        let hidden = !self.hidden.is_empty() && self.hidden.contains(&path_key(&dir.to_string_lossy()));
+        if hidden {
+            self.hidden_met.insert(dir.to_path_buf());
+        }
+        hidden
+    }
+
+    /// [`list`] without the folders the user hid.
+    fn list(&mut self, dir: &Path) -> Option<Listing> {
+        let mut listing = list(dir)?;
+        listing.dirs.retain(|d| !self.is_hidden(d));
+        Some(listing)
+    }
+
     fn note_noise(&mut self, path: &Path) -> bool {
         let noise = is_noise(&stem_of(path));
         if noise {
@@ -561,7 +665,7 @@ impl Walk<'_> {
         let mut queue = VecDeque::from([(dir.to_path_buf(), 0usize)]);
         let mut visited = 0usize;
         while let Some((current, depth)) = queue.pop_front() {
-            let Some(listing) = list(&current) else { continue };
+            let Some(listing) = self.list(&current) else { continue };
             visited += listing.exes.len() + listing.dirs.len();
             for (path, size) in listing.exes {
                 if self.note_noise(&path) {
@@ -611,7 +715,7 @@ impl Walk<'_> {
     /// `true` when `dir` is a game folder whose own exe is named after it —
     /// strong evidence of an independent game (`Hades/Hades.exe`).
     fn is_self_named_game(&mut self, dir: &Path) -> bool {
-        let Some(listing) = list(dir) else { return false };
+        let Some(listing) = self.list(dir) else { return false };
         if !self.has_game_exe(&listing) {
             return false;
         }
@@ -636,7 +740,7 @@ impl Walk<'_> {
         let engine_evidence = listing.dirs.iter().any(|d| is_engine_dir(&name_of(d)));
         let (mut games, mut self_named) = (0, 0);
         for child in listing.dirs.iter().filter(|d| !is_engine_dir(&name_of(d))) {
-            let Some(child_listing) = list(child) else { continue };
+            let Some(child_listing) = self.list(child) else { continue };
             if !self.has_game_exe(&child_listing) {
                 continue;
             }
@@ -657,6 +761,9 @@ impl Walk<'_> {
             return;
         }
         self.folders += 1;
+        if self.is_hidden(dir) || (depth > 0 && NOT_A_GAME_DIRS.contains(&folder_key(&name_of(dir)).as_str())) {
+            return;
+        }
         let mut container = container || is_drive_root(dir);
         match steam_common(dir) {
             Some(common) if common != dir => {
@@ -667,7 +774,7 @@ impl Walk<'_> {
             Some(_) => container = true,
             None => {}
         }
-        let Some(listing) = list(dir) else { return };
+        let Some(listing) = self.list(dir) else { return };
         if is_launcher_dir(dir) {
             for games in listing.dirs.iter().filter(|d| name_of(d).eq_ignore_ascii_case("games")) {
                 self.discover(games, depth + 1, true);
@@ -692,7 +799,8 @@ impl Walk<'_> {
         let folder_name = name_of(game_dir);
         let exes = self.exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
         let ranked = rank_exes(exes, &folder_name);
-        if ranked.is_empty() {
+        // Nothing but helpers, none named after the folder: no game lives here.
+        if ranked.iter().all(|(f, _)| is_helper_tool(&stem_of(&f.path)) && name_score(&stem_of(&f.path), &folder_name) < SELF_NAMED) {
             return None;
         }
         let already_added = ranked.iter().any(|(f, _)| self.known.contains(&f.path.to_string_lossy().to_lowercase()));
@@ -716,9 +824,19 @@ impl Walk<'_> {
 }
 
 /// Scans `root` for games. `known_exes` are lower-cased exe paths already in
-/// the library; matching candidates are flagged, not hidden. Blocking.
-pub fn scan(root: &Path, known_exes: &HashSet<String>) -> ScanReport {
-    let mut walk = Walk { known: known_exes, folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+/// the library; matching candidates are flagged, not hidden. `hidden` are the
+/// folders the user called "not a game" ([`path_key`] form): neither they nor
+/// anything below them is offered. Blocking.
+pub fn scan(root: &Path, known_exes: &HashSet<String>, hidden: &HashSet<String>) -> ScanReport {
+    let mut walk = Walk {
+        known: known_exes,
+        hidden,
+        hidden_met: HashSet::new(),
+        folders: 0,
+        noise: HashSet::new(),
+        limit_reached: false,
+        found: Vec::new(),
+    };
     walk.discover(root, 0, false);
     let mut candidates = walk.found;
     candidates.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.install_dir.cmp(&b.install_dir)));
@@ -726,6 +844,7 @@ pub fn scan(root: &Path, known_exes: &HashSet<String>) -> ScanReport {
         candidates,
         folders_checked: walk.folders,
         exes_ignored: walk.noise.len(),
+        folders_hidden: walk.hidden_met.len(),
         limit_reached: walk.limit_reached,
     }
 }
@@ -777,10 +896,18 @@ mod tests {
             "launcher-installer-windows_2024.14",
             "windowsdesktop-runtime-6.0.11-win-x64",
             "steamwebhelper",
+            "EAAntiCheat.GameServiceLauncher",
+            "uninst",
+            "CrashDumpTool",
+            "crash_uploader",
+            "Vortex",
+            "WeMod",
+            "Mod Manager",
+            "ModOrganizer",
         ] {
             assert!(is_noise(stem), "{stem} should be noise");
         }
-        for stem in ["Hades", "eldenring", "Cyberpunk2077", "HollowKnight", "Launcher", "BattleBrothers", "PalServer"] {
+        for stem in ["Hades", "eldenring", "Cyberpunk2077", "HollowKnight", "Launcher", "BattleBrothers", "PalServer", "CrashBandicootNSaneTrilogy", "CrashDrive3", "VortexAttack", "ModTool"] {
             assert!(!is_noise(stem), "{stem} should not be noise");
         }
     }
@@ -905,11 +1032,16 @@ mod tests {
         }
 
         fn scan(&self, known: &HashSet<String>) -> ScanReport {
-            scan(&self.0, known)
+            scan(&self.0, known, &HashSet::new())
+        }
+
+        fn scan_hiding(&self, rels: &[&str]) -> ScanReport {
+            let hidden = rels.iter().map(|r| path_key(&self.0.join(r).to_string_lossy())).collect();
+            scan(&self.0, &HashSet::new(), &hidden)
         }
 
         fn scan_sub(&self, rel: &str) -> ScanReport {
-            scan(&self.0.join(rel), &HashSet::new())
+            scan(&self.0.join(rel), &HashSet::new(), &HashSet::new())
         }
 
         fn known(&self, rels: &[&str]) -> HashSet<String> {
@@ -1079,6 +1211,111 @@ mod tests {
         let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
         assert_eq!(titles, ["Hades"]);
         Ok(())
+    }
+
+    /// Every folder of the noise report, each holding an exe whose own name
+    /// would pass as a game.
+    #[test]
+    fn tool_and_redistributable_folders_never_become_games() -> std::io::Result<()> {
+        let folders = [
+            "_CommonRedist",
+            "Redist",
+            "DirectX",
+            "VCRedist",
+            "vcredist_x64",
+            "DotNet",
+            "Support",
+            "Tools",
+            "SDK",
+            "Launcher",
+            "Updater",
+            "CrashHandler",
+            "UnityCrashHandler",
+            "UnityCrashHandler64",
+            "UEPrereqSetup",
+            "EasyAntiCheat",
+            "EasyAntiCheat_EOS",
+            "BattlEye",
+            "Uninstall",
+            "Setup",
+            "Patch",
+            "ModManager",
+            "Mod Manager",
+            "Vortex",
+            "WeMod",
+            "Steamworks Shared",
+            "Steamworks Common Redistributables",
+        ];
+        let files: Vec<String> = folders.iter().map(|f| format!("{f}/app.exe")).collect();
+        let mut entries: Vec<(&str, usize)> = files.iter().map(|f| (f.as_str(), 10)).collect();
+        entries.push(("Hades/Hades.exe", 64));
+        let tree = TempTree::new(&entries)?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Hades"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_with_only_helper_tools_is_not_a_game() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Elden Fixes/patcher.exe", 10),
+            ("Elden Fixes/GraphicsSettings.exe", 10),
+            ("FLiNG/trainer.exe", 10),
+            ("Hades/Hades.exe", 64),
+            ("Hades/HadesPatcher.exe", 64),
+        ])?;
+        let report = tree.scan(&HashSet::new());
+        assert_eq!(summary(&tree, &report), [row("Hades", "Hades", "Hades.exe")]);
+        assert_eq!(report.candidates[0].exe_options.len(), 2, "next to a game a helper stays a choice");
+        Ok(())
+    }
+
+    #[test]
+    fn small_games_whose_names_sound_like_tools_are_kept() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Tiny Trainer/TinyTrainer.exe", 4),
+            ("Patch Quest/PatchQuest.exe", 4),
+            ("Support Squad/game.exe", 4),
+            ("Tools Up!/ToolsUp.exe", 4),
+            ("Crash Drive 3/CrashDrive3.exe", 4),
+            ("Setup Wars/wars.exe", 4),
+            ("a/a.exe", 1),
+            ("Minecraft Launcher/MinecraftLauncher.exe", 4),
+        ])?;
+        let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
+        assert_eq!(
+            titles,
+            ["a", "Crash Drive 3", "Minecraft Launcher", "Patch Quest", "Setup Wars", "Support Squad", "Tiny Trainer", "Tools Up!"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn folders_the_user_hid_stay_hidden_with_everything_below_them() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Hades/Hades.exe", 64),
+            ("OBS Studio/bin/64bit/obs64.exe", 64),
+            ("OBS Studio/bin/obs.exe", 64),
+            ("Emulators/Dolphin/Dolphin.exe", 64),
+            ("Emulators/Games/Celeste/Celeste.exe", 64),
+        ])?;
+        assert_eq!(tree.scan(&HashSet::new()).candidates.len(), 4);
+        let report = tree.scan_hiding(&["obs studio/", "Emulators"]);
+        assert_eq!(summary(&tree, &report), [row("Hades", "Hades", "Hades.exe")]);
+        assert_eq!(report.folders_hidden, 2);
+        // Scanning the hidden folder itself changes nothing: only the user's undo does.
+        let hidden = HashSet::from([path_key(&tree.0.join("Emulators").to_string_lossy())]);
+        let direct = scan(&tree.0.join("Emulators"), &HashSet::new(), &hidden);
+        assert!(direct.candidates.is_empty());
+        assert_eq!(direct.folders_hidden, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn path_keys_ignore_case_separators_and_the_trailing_slash() {
+        assert_eq!(path_key(" D:/Games/Foo\\ "), "d:\\games\\foo");
+        assert_eq!(path_key("D:\\GAMES\\FOO"), path_key("d:\\games\\foo\\"));
+        assert_ne!(path_key("D:\\Games\\Foo 2"), path_key("D:\\Games\\Foo"));
     }
 
     #[test]

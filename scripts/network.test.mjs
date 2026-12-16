@@ -66,8 +66,9 @@ test("every provider, state and warning has a text in both languages", () => {
     for (const id of ["cloudflare", "cloudflare_malware", "quad9", "adguard", "google", "custom"]) assert.ok(network.dns.profiles[id].name && network.dns.profiles[id].text, id);
     for (const s of ["notInstalled", "stopped", "needsElevation", "running", "error"]) assert.ok(network.states[s], s);
     for (const mode of ["on", "auto", "off"]) assert.ok(network.dns.doh[mode] && network.dns.dohHint[mode], mode);
-    assert.equal(network.fans.points.length, 3);
   }
-  assert.equal(tr.shell.pages["network-fan"], "Ağ (DPI/DNS) & Fanlar");
-  assert.equal(en.shell.pages["network-fan"], "Network (DPI/DNS) & Fans");
+  // The sidebar: plain groups, no roadmap phases.
+  assert.deepEqual([tr.shell.groups, en.shell.groups], [{ games: "Oyunlar", system: "Sistem" }, { games: "Games", system: "System" }]);
+  assert.deepEqual([tr.shell.pages.network, tr.shell.pages.hardware], ["Ağ", "Donanım & Fanlar"]);
+  assert.deepEqual([en.shell.pages.network, en.shell.pages.hardware], ["Network", "Hardware & Fans"]);
 });

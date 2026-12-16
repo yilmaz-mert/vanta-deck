@@ -1,5 +1,9 @@
 /** Small cloud-save visuals shared by the page, the game panel and the overview. */
-import { isActivePhase, STATE_TONE } from "@/app/cloud";
+import { CircleStop, CloudUpload } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { cancelBackup, isActivePhase, isCancellablePhase, STATE_TONE } from "@/app/cloud";
+import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
@@ -69,12 +73,62 @@ export function JobBar({ job, className }: { job: SyncProgress | undefined; clas
   );
 }
 
+/**
+ * A game's backup button. While its backup runs it is the button that stops
+ * it; a restore cannot be stopped, so then it only turns.
+ */
+export function BackupButton({
+  gameId,
+  title,
+  job,
+  active,
+  disabled,
+  hint,
+  onBackup,
+  children,
+  ...button
+}: {
+  gameId: string;
+  title: string;
+  job: SyncProgress | undefined;
+  active: boolean;
+  hint?: string | undefined;
+  onBackup: () => void;
+  children: ReactNode;
+} & Omit<ButtonProps, "onClick" | "title" | "children">) {
+  if (active && job && isCancellablePhase(job.phase)) {
+    return <CancelButton gameId={gameId} title={title} size={button.size} className={button.className} />;
+  }
+  return (
+    <Button {...button} title={hint} disabled={active || disabled} onClick={onBackup}>
+      {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
+      {children}
+    </Button>
+  );
+}
+
+/** Mounted only while the backup runs: a press lasts until it has stopped. */
+function CancelButton({ gameId, title, ...props }: { gameId: string; title: string } & Pick<ButtonProps, "className" | "size">) {
+  const p = useT().cloud.page;
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    setStopping(true);
+    if (!(await cancelBackup(gameId))) setStopping(false);
+  };
+  return (
+    <Button {...props} aria-label={p.cancelOf(title)} disabled={stopping} onClick={() => void stop()}>
+      {stopping ? <VantaLoader tone="mono" /> : <CircleStop />}
+      {p.cancel}
+    </Button>
+  );
+}
+
 /** A live job wins over the stored state. */
 export function SaveStateLabel({ state, job, className }: { state: SaveState; job?: SyncProgress | undefined; className?: string }) {
   const t = useT();
   if (job) {
     const active = isActivePhase(job.phase);
-    const tone = job.phase === "failed" ? "warn" : active ? "idle" : "ok";
+    const tone = job.phase === "failed" ? "warn" : active || job.phase === "cancelled" ? "idle" : "ok";
     return (
       <span className={cn("inline-flex items-center gap-1.5 text-[12px]", active ? "text-brand" : "text-muted-foreground", className)}>
         {active ? <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" /> : <StatusDot tone={tone} />}

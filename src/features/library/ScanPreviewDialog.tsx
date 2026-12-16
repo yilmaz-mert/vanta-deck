@@ -1,4 +1,4 @@
-import { FilePlus2, FolderOpen, FolderSearch, SearchX } from "lucide-react";
+import { Ban, FilePlus2, FolderOpen, FolderSearch, SearchX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attempt, formatBytes, pickAndScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -47,6 +47,8 @@ export function ScanPreviewDialog({ path }: { path: string }) {
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
   const [state, setState] = useState<ScanState>({ phase: "scanning" });
   const [importing, setImporting] = useState(false);
+  /** The folder being hidden right now. */
+  const [ignoring, setIgnoring] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,6 +80,25 @@ export function ScanPreviewDialog({ path }: { path: string }) {
         ? { ...s, rows: s.rows.map((r) => (r.candidate.alreadyAdded ? r : { ...r, include: !allSelected })) }
         : s,
     );
+
+  /** "Not a game": the folder goes from this list and from every later scan. */
+  const ignore = async ({ candidate, title }: Row) => {
+    setIgnoring(candidate.installDir);
+    const n = getT().library.ignore;
+    const left = await attempt(n.failed, () => ipc.library.ignorePath(candidate.installDir));
+    setIgnoring(null);
+    if (!left) return;
+    setState((s) =>
+      s.phase === "ready"
+        ? {
+            ...s,
+            stats: { ...s.stats, foldersHidden: s.stats.foldersHidden + 1 },
+            rows: s.rows.filter((r) => r.candidate.installDir !== candidate.installDir),
+          }
+        : s,
+    );
+    notify({ tone: "info", title: n.done(title.trim() || candidate.title), message: n.undoHint });
+  };
 
   const addSingleGame = () => {
     closeScan();
@@ -152,6 +173,7 @@ export function ScanPreviewDialog({ path }: { path: string }) {
                   ) : null}
                 </label>
                 <span className="w-[42%] shrink-0 text-faint">{s.exeColumn}</span>
+                <span className="w-8 shrink-0" aria-hidden />
               </div>
               {state.stats.limitReached ? (
                 <p className="border-b border-hairline bg-elevated px-6 py-2 text-[12px] text-muted-foreground">
@@ -165,6 +187,9 @@ export function ScanPreviewDialog({ path }: { path: string }) {
                     row={row}
                     folder={relativeTo(path, row.candidate.installDir)}
                     onChange={(patch) => updateRow(index, patch)}
+                    onIgnore={() => void ignore(row)}
+                    ignoring={ignoring === row.candidate.installDir}
+                    locked={importing || ignoring !== null}
                   />
                 ))}
               </ul>
@@ -172,7 +197,10 @@ export function ScanPreviewDialog({ path }: { path: string }) {
           )}
         </DialogBody>
         <DialogFooter>
-          <p className="mr-auto text-[12px] text-faint">{s.untouched}</p>
+          <p className="mr-auto text-[12px] text-faint">
+            {s.untouched}
+            {state.phase === "ready" && state.stats.foldersHidden > 0 ? ` ${t.library.ignore.hidden(state.stats.foldersHidden)}` : null}
+          </p>
           <Button onClick={closeScan} disabled={importing}>
             {t.common.cancel}
           </Button>
@@ -188,7 +216,8 @@ export function ScanPreviewDialog({ path }: { path: string }) {
 
 /** Why nothing was found, and the two ways forward. */
 function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () => void }) {
-  const s = useT().library.scan;
+  const t = useT().library;
+  const s = t.scan;
   const reason = stats.exesIgnored > 0 ? s.ignored(stats.exesIgnored) : s.noExe;
 
   return (
@@ -200,6 +229,7 @@ function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () =
         {reason}
         {stats.limitReached ? s.limitShort : null}
       </p>
+      {stats.foldersHidden > 0 ? <p className="text-[12px] text-faint">{t.ignore.hidden(stats.foldersHidden)}</p> : null}
       <p className="max-w-[56ch] text-[12px] leading-relaxed text-faint">
         <Rich text={s.advice} values={{ example: <span className="numeric">D:\Games</span> }} />
       </p>
@@ -217,8 +247,23 @@ function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () =
   );
 }
 
-function ScanRow({ row, folder, onChange }: { row: Row; folder: string; onChange: (patch: Partial<Row>) => void }) {
-  const s = useT().library.scan;
+function ScanRow({
+  row,
+  folder,
+  onChange,
+  onIgnore,
+  ignoring,
+  locked,
+}: {
+  row: Row;
+  folder: string;
+  onChange: (patch: Partial<Row>) => void;
+  onIgnore: () => void;
+  ignoring: boolean;
+  locked: boolean;
+}) {
+  const t = useT().library;
+  const s = t.scan;
   const { candidate } = row;
   const disabled = candidate.alreadyAdded;
   const chosen = candidate.exeOptions.find((o) => o.path === row.exePath) ?? candidate.exeOptions[0];
@@ -276,6 +321,14 @@ function ScanRow({ row, folder, onChange }: { row: Row; folder: string; onChange
             {chosen.relative} · {formatBytes(chosen.sizeBytes)}
           </p>
         ) : null}
+      </div>
+      {/* A game of the library is taken out on its own page, with its history in view. */}
+      <div className="size-8 shrink-0">
+        {disabled ? null : (
+          <Button size="icon" variant="ghost" disabled={locked} aria-label={t.ignore.actionOf(row.title)} title={t.ignore.actionHint} onClick={onIgnore}>
+            {ignoring ? <VantaLoader tone="mono" /> : <Ban aria-hidden />}
+          </Button>
+        )}
       </div>
     </li>
   );

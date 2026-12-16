@@ -36,10 +36,11 @@ const MaintenancePage = lazy(() =>
   import("@/features/maintenance-hub/MaintenancePage").then((m) => ({ default: m.MaintenancePage })),
 );
 const NetworkPage = lazy(() => import("@/features/network/NetworkPage").then((m) => ({ default: m.NetworkPage })));
+const HardwarePage = lazy(() => import("@/features/hardware/HardwarePage").then((m) => ({ default: m.HardwarePage })));
 const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 
 /** Pages that fill a wide screen like Repack Oyunlar does; the rest keep the reading width. */
-const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance", "network-fan"]);
+const WIDE_PAGES: ReadonlySet<PageId> = new Set<PageId>(["overview", "catalog", "downloads", "maintenance", "network", "hardware"]);
 
 /** Consistent max-width standard across pages; only the cover grid widens further. */
 function pageWidth(page: PageId, inDetail: boolean): string {
@@ -122,8 +123,10 @@ function PageView({ page }: { page: PageId }) {
       return <DownloadsPage />;
     case "maintenance":
       return <MaintenancePage />;
-    case "network-fan":
+    case "network":
       return <NetworkPage />;
+    case "hardware":
+      return <HardwarePage />;
     case "settings":
       return <SettingsPage />;
   }

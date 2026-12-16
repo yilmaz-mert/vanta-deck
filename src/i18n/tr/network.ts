@@ -1,8 +1,8 @@
-/** Network & fans page: encrypted DNS, the DPI engine, and the fan service that comes later. */
+/** Network page: encrypted DNS and the DPI engine. */
 export const network = {
-  description: "Şifreli DNS, DPI motoru ve fan kontrolü. Vanta Deck yönetici olarak çalışmaz; yetki gereken her değişiklikte Windows sana sorar.",
-  tabsLabel: "Ağ ve fan bölümleri",
-  tabs: { dns: "DNS & DoH", dpi: "DPI Motoru", fans: "Fan Kontrolü" },
+  description: "Şifreli DNS ve DPI motoru. Vanta Deck yönetici olarak çalışmaz; yetki gereken her değişiklikte Windows sana sorar.",
+  tabsLabel: "Ağ bölümleri",
+  tabs: { dns: "DNS & DoH", dpi: "DPI Motoru" },
   refresh: "Yenile",
   refreshing: "Okunuyor…",
   commands: {
@@ -254,15 +254,5 @@ export const network = {
       listFailed: "Liste değiştirilemedi",
       testFailed: "Test yapılamadı",
     },
-  },
-  fans: {
-    title: "Fan kontrolü",
-    summary: "Sıcaklıkları okur, fanları seçtiğin eğriye göre yönetir.",
-    points: [
-      "Sensörler LibreHardwareMonitor ile okunur; donanıma yalnızca imzalı PawnIO sürücüsü erişir.",
-      "Güvenlik ağı: servis ya da Vanta Deck durursa fanlar BIOS'un kendi ayarına döner.",
-      "Ayrı bir serviste çalışır; bu pencere yönetici yetkisi almaz.",
-    ],
-    later: "Sonraki sürümlerden birinde gelecek.",
   },
 };

@@ -6,7 +6,8 @@ use tauri::State;
 use super::artwork::{ArtworkOption, SgdbGame};
 use super::news::PatchNotes;
 use super::model::{
-    ArtworkBatchReport, ArtworkKind, Game, GameMoveReport, GamePatch, GameStatus, ImportReport, LibrarySettings, NewGame, ScanRoot,
+    ArtworkBatchReport, ArtworkKind, Game, GameMoveReport, GamePatch, GameStatus, IgnoredPath, ImportReport, LibrarySettings, NewGame,
+    ScanRoot,
 };
 use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
@@ -145,8 +146,30 @@ pub async fn list_scan_roots(library: State<'_, Library>) -> AppResult<Vec<ScanR
 }
 
 #[tauri::command]
-pub async fn remove_scan_root(library: State<'_, Library>, id: i64) -> AppResult<()> {
+pub async fn remove_scan_root(library: State<'_, Library>, id: i64) -> AppResult<Vec<ScanRoot>> {
     library.remove_scan_root(id).await
+}
+
+#[tauri::command]
+pub async fn library_ignored_paths(library: State<'_, Library>) -> AppResult<Vec<IgnoredPath>> {
+    library.ignored_paths().await
+}
+
+/// "Not a game": hides a folder of the scan preview from later scans.
+#[tauri::command]
+pub async fn library_ignore_path(library: State<'_, Library>, path: String) -> AppResult<Vec<IgnoredPath>> {
+    library.ignore_path(path).await
+}
+
+/// "Not a game" for a library entry: forgets its record and hides its folder.
+#[tauri::command]
+pub async fn library_ignore_game(library: State<'_, Library>, game_id: String) -> AppResult<Vec<IgnoredPath>> {
+    library.ignore_game(game_id).await
+}
+
+#[tauri::command]
+pub async fn library_unignore_path(library: State<'_, Library>, id: i64) -> AppResult<Vec<IgnoredPath>> {
+    library.unignore_path(id).await
 }
 
 #[tauri::command]

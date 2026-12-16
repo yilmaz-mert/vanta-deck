@@ -88,6 +88,11 @@ pub enum AppError {
     #[error("Yönetici izni verilmedi; işlem yapılmadı")]
     ElevationCancelled,
 
+    /// The user stopped it. An outcome, not a failure: nothing records or
+    /// announces it as one.
+    #[error("İşlem iptal edildi")]
+    Cancelled,
+
     /// A remote service, or an outside program or OS facility the app drives
     /// (the torrent engine, `powercfg`, the disk list), rejected or failed
     /// the request. The message is fixed, user-facing text.
@@ -130,6 +135,7 @@ impl AppError {
             Self::InvalidInput(_) | Self::InvalidCoded { .. } => "invalidInput",
             Self::Conflict(_) => "conflict",
             Self::ElevationCancelled => "elevationCancelled",
+            Self::Cancelled => "cancelled",
             Self::Remote(_) | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
             Self::AuthRequired => "authRequired",
             Self::Integrity(_) => "integrity",
@@ -187,6 +193,7 @@ mod tests {
     fn domain_variants_use_camel_case_kinds() -> Result<(), serde_json::Error> {
         let json = serde_json::to_value(AppError::ElevationCancelled)?;
         assert_eq!(json["kind"], "elevationCancelled");
+        assert_eq!(serde_json::to_value(AppError::Cancelled)?["kind"], "cancelled");
         let json = serde_json::to_value(AppError::RestoreFailed("Yedek: C:\\b.tar.zst".into()))?;
         assert_eq!((&json["kind"], &json["message"]), (&"restoreFailed".into(), &"Yedek: C:\\b.tar.zst".into()));
         let json = serde_json::to_value(AppError::NotFound("Oyun".into()))?;

@@ -19,6 +19,7 @@ import {
   ipc,
 } from "@/lib/tauri";
 import { collator, dateFormat, getT, lower, relativeFormat } from "@/i18n";
+import { succeeded, valueOr } from "@/lib/outcome";
 import { notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -124,14 +125,20 @@ export async function launchGame(game: Pick<Game, "id" | "title">): Promise<void
   }
 }
 
-/** Runs a library mutation; on failure shows a notice and returns `null`. */
-export async function attempt<T>(failureTitle: string, action: () => Promise<T>): Promise<T | null> {
-  try {
-    return await action();
-  } catch (e) {
-    notify({ tone: "error", title: failureTitle, message: errorMessage(e) });
-    return null;
-  }
+const failed = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
+
+/**
+ * Runs a library call that returns something; on failure shows a notice and
+ * returns `null`. A call without a result goes through [`attemptDone`]: it
+ * answers `null` when it succeeded.
+ */
+export async function attempt<T extends object>(failureTitle: string, action: () => Promise<T>): Promise<T | null> {
+  return valueOr(action, failed(failureTitle));
+}
+
+/** Runs a library call for its effect; on failure shows a notice and returns `false`. */
+export async function attemptDone(failureTitle: string, action: () => Promise<unknown>): Promise<boolean> {
+  return succeeded(action, failed(failureTitle));
 }
 
 /** A mutation that returns the updated game: applied to the store at once. */

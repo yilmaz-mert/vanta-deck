@@ -4,7 +4,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::model::{ArtworkKind, Game, GameDetails, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource};
+use super::model::{ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource};
 use super::mover::MoveError;
 use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
@@ -349,9 +349,36 @@ pub fn add_scan_root(conn: &Connection, path: &str, now: i64) -> AppResult<()> {
     Ok(())
 }
 
-pub fn remove_scan_root(conn: &Connection, id: i64) -> AppResult<()> {
+/// Forgets a scanned folder (its record only, never anything on the disk) and
+/// returns the ones that are left. Gone already is fine: the list says so.
+pub fn remove_scan_root(conn: &Connection, id: i64) -> AppResult<Vec<ScanRoot>> {
     conn.execute("DELETE FROM scan_roots WHERE id = ?1", [id])?;
+    list_scan_roots(conn)
+}
+
+// ── Folders that are not games ───────────────────────────────────────────
+
+pub fn list_ignored_paths(conn: &Connection) -> AppResult<Vec<IgnoredPath>> {
+    let mut stmt = conn.prepare_cached("SELECT id, path, added_at FROM library_ignored_paths ORDER BY added_at DESC, id DESC")?;
+    let paths = stmt
+        .query_map([], |r| Ok(IgnoredPath { id: r.get(0)?, path: r.get(1)?, added_at: r.get(2)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paths)
+}
+
+/// Hides a folder from scans. Hiding it twice is a no-op.
+pub fn add_ignored_path(conn: &Connection, path: &str, now: i64) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO library_ignored_paths (path, added_at) VALUES (?1, ?2) ON CONFLICT(path) DO NOTHING",
+        params![path, now],
+    )?;
     Ok(())
+}
+
+/// Scans may offer the folder again. Returns the ones still hidden.
+pub fn remove_ignored_path(conn: &Connection, id: i64) -> AppResult<Vec<IgnoredPath>> {
+    conn.execute("DELETE FROM library_ignored_paths WHERE id = ?1", [id])?;
+    list_ignored_paths(conn)
 }
 
 // ── Patch notes cache ────────────────────────────────────────────────────
@@ -727,8 +754,52 @@ mod tests {
             add_scan_root(c, "d:\\games", 2)?;
             let roots = list_scan_roots(c)?;
             assert_eq!(roots.len(), 1);
-            remove_scan_root(c, roots[0].id)?;
+            assert!(remove_scan_root(c, roots[0].id)?.is_empty());
             assert!(list_scan_roots(c)?.is_empty());
+            Ok(())
+        })
+    }
+
+    /// The folder and everything in it survives; only the record goes, for
+    /// good (the file is opened again), and the answer is the list that is left.
+    #[test]
+    fn removing_a_scan_root_deletes_the_record_and_no_file() -> AppResult<()> {
+        let dir = std::env::temp_dir().join(format!("vanta-root-{}", uuid::Uuid::new_v4()));
+        let games = dir.join("Games");
+        std::fs::create_dir_all(games.join("Hades"))?;
+        std::fs::write(games.join("Hades").join("Hades.exe"), b"game")?;
+        let file = dir.join("library.db");
+        {
+            let db = Db::open(&file)?;
+            db.run_blocking(|c| {
+                add_scan_root(c, &games.to_string_lossy(), 1)?;
+                add_scan_root(c, "E:\\Other", 2)?;
+                let id = list_scan_roots(c)?.into_iter().find(|r| r.path != "E:\\Other").map(|r| r.id).unwrap_or_default();
+                let left = remove_scan_root(c, id)?;
+                assert_eq!(left.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["E:\\Other"]);
+                assert_eq!(remove_scan_root(c, id)?, left, "a second click changes nothing");
+                Ok(())
+            })?;
+        }
+        let left = Db::open(&file)?.run_blocking(|c| list_scan_roots(c))?;
+        assert_eq!(left.len(), 1, "still gone after a restart");
+        assert_eq!(std::fs::read(games.join("Hades").join("Hades.exe"))?, b"game");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn ignored_paths_are_kept_once_and_can_be_taken_back() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            add_ignored_path(c, "D:\\Games\\OBS Studio", 1)?;
+            add_ignored_path(c, "d:\\games\\obs studio", 2)?;
+            add_ignored_path(c, "D:\\Games\\Vortex 2", 3)?;
+            let all = list_ignored_paths(c)?;
+            assert_eq!(all.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["D:\\Games\\Vortex 2", "D:\\Games\\OBS Studio"]);
+            let left = remove_ignored_path(c, all[1].id)?;
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].path, "D:\\Games\\Vortex 2");
             Ok(())
         })
     }

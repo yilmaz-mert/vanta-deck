@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, CloudUpload, HardDriveDownload, History, ScanSearch } from "lucide-react";
+import { Archive, ChevronDown, HardDriveDownload, History, ScanSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, isActivePhase, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
@@ -9,7 +9,7 @@ import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";
+import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Save folders of games that are not in the library: find, back up, restore. */
@@ -108,17 +108,20 @@ function ArchiveRow({
             </Button>
           ) : null}
         </div>
-        <Button
+        <BackupButton
+          gameId={archive.gameId}
+          title={archive.title}
+          job={job}
+          active={active}
           size="sm"
           className={CELL.action}
-          disabled={!connected || active || archive.localFiles === 0}
-          title={connected ? undefined : t.archives.connectToBackup}
+          disabled={!connected || archive.localFiles === 0}
+          hint={connected ? undefined : t.archives.connectToBackup}
           aria-label={t.page.backupOf(archive.title)}
-          onClick={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
+          onBackup={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
         >
-          {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
           {t.page.backup}
-        </Button>
+        </BackupButton>
       </div>
       {open ? <Versions archive={archive} disabled={!connected || active} onRestore={onRestore} /> : null}
     </li>

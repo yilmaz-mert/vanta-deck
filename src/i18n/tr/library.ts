@@ -258,6 +258,17 @@ export const library = {
     playVideo: "Videoyu oynat",
     playVideoOf: (title: string) => `${title}: videoyu oynat`,
   },
+  /** "Not a game": a scan result or a library entry that should never have been one. */
+  ignore: {
+    action: "Oyun değil (Yoksay)",
+    actionOf: (title: string) => `${title}: oyun değil, yoksay`,
+    actionHint: "Oyun değil (Yoksay): sonraki taramalarda da gösterilmez",
+    failed: "Klasör yoksayılamadı",
+    done: (title: string) => `${title} yoksayıldı`,
+    undoHint: "Sonraki taramalarda gösterilmez. Geri almak için: Ayarlar → Kütüphane.",
+    dialogHint: "Bu bir oyun değilse \"Oyun değil\"i seç: kayıt silinir, klasör sonraki taramalarda da gösterilmez.",
+    hidden: (n: number) => `${n} klasör yoksayıldı (Ayarlar → Kütüphane).`,
+  },
   scan: {
     importFailed: "Oyunlar eklenemedi",
     added: (n: number) => `${n} oyun kütüphaneye eklendi`,

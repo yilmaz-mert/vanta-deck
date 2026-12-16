@@ -45,15 +45,13 @@ export function Sidebar() {
     >
       <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
         {NAV_GROUPS.map((group) => (
-          <div key={group.phase} role="group" aria-label={t.phase(group.phase)}>
+          <div key={group.id} role="group" aria-label={group.id === "top" ? undefined : t.groups[group.id]}>
             {/* One height in both states, so the icons below do not jump. */}
-            <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
-              {collapsed ? (
-                <span className="h-px w-full bg-hairline" />
-              ) : (
-                <span className="text-faint">{t.phase(group.phase)}</span>
-              )}
-            </div>
+            {group.id === "top" ? null : (
+              <div aria-hidden className="mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
+                {collapsed ? <span className="h-px w-full bg-hairline" /> : <span className="text-faint">{t.groups[group.id]}</span>}
+              </div>
+            )}
             <ul className="flex flex-col gap-0.5">
               {group.items.map((item) => (
                 <li key={item.id}>

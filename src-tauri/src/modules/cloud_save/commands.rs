@@ -94,6 +94,18 @@ pub async fn cloud_backup_all(cloud: State<'_, CloudSave>) -> AppResult<BackupAl
     cloud.backup_all().await
 }
 
+/// Stops the game's backup, running or waiting. `false`: there was none.
+#[tauri::command]
+pub async fn cloud_save_cancel_backup(cloud: State<'_, CloudSave>, game_id: String) -> AppResult<bool> {
+    Ok(cloud.cancel_backup(&game_id))
+}
+
+/// Stops "back up all" and every other backup, running or waiting.
+#[tauri::command]
+pub async fn cloud_save_cancel_all_backups(cloud: State<'_, CloudSave>) -> AppResult<bool> {
+    Ok(cloud.cancel_all_backups())
+}
+
 #[tauri::command]
 pub async fn cloud_scan_remote(cloud: State<'_, CloudSave>) -> AppResult<RemoteScanReport> {
     cloud.scan_remote().await

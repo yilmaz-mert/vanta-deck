@@ -411,6 +411,13 @@ const MIGRATIONS: &[&str] = &[
         enabled    INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (domain, is_builtin)
     );",
+    // 26 — Step 9.0: folders the user called "not a game". Scans leave them
+    // and everything below them out until they are taken off this list.
+    "CREATE TABLE library_ignored_paths (
+        id       INTEGER PRIMARY KEY,
+        path     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        added_at INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]

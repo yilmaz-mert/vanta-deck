@@ -1,6 +1,6 @@
 import { Camera, ChevronLeft, ChevronRight, FolderSearch, ImageOff, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { attempt, formatDate } from "@/app/library";
+import { attemptDone, formatDate } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
@@ -224,7 +224,7 @@ function ShotViewer({
             ) : null}
             <Button
               size="sm"
-              onClick={() => void attempt(getT().library.notices.folderOpenFailed, () => ipc.library.revealScreenshot(gameId, shot.id))}
+              onClick={() => void attemptDone(getT().library.notices.folderOpenFailed, () => ipc.library.revealScreenshot(gameId, shot.id))}
             >
               <FolderSearch aria-hidden />
               {t.shots.reveal}

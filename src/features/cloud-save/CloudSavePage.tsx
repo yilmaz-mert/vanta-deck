@@ -1,8 +1,9 @@
-import { ChevronDown, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Settings2, Unlink } from "lucide-react";
+import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Settings2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   backupAll,
   backupGame,
+  cancelAllBackups,
   formatAgo,
   formatDateTime,
   isActivePhase,
@@ -21,14 +22,15 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Select } from "@/components/ui/select";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
-import { type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { type BulkProgress, type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
-import { CELL, JobBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
+import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 export function CloudSavePage() {
@@ -88,6 +90,8 @@ function Header({ actions }: { actions?: ReactNode }) {
 
 function HeaderActions() {
   const p = useT().cloud.page;
+  // Wherever it was started: here, the overview, the palette or the tray.
+  const bulk = useCloud((s) => s.status?.backupAll ?? null);
   const [running, setRunning] = useState<"all" | "scan" | null>(null);
   const run = async (kind: "all" | "scan") => {
     setRunning(kind);
@@ -100,11 +104,45 @@ function HeaderActions() {
         {running === "scan" ? <VantaLoader tone="mono" /> : <CloudDownload />}
         {p.scanRemote}
       </Button>
-      <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
-        {running === "all" ? <VantaLoader tone="mono" /> : <CloudUpload />}
-        {p.backupAll}
-      </Button>
+      {bulk ? (
+        <BulkRun bulk={bulk} />
+      ) : (
+        <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
+          {running === "all" ? <VantaLoader tone="mono" /> : <CloudUpload />}
+          {p.backupAll}
+        </Button>
+      )}
     </>
+  );
+}
+
+/** "Back up all" at work: how many games are done, and the button that stops it. */
+function BulkRun({ bulk }: { bulk: BulkProgress }) {
+  const p = useT().cloud.page;
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    setStopping(true);
+    if (!(await cancelAllBackups())) setStopping(false);
+  };
+  return (
+    <div className="flex items-center gap-3">
+      <div className="w-32">
+        <p className="mb-1.5 text-right text-[12px] text-muted-foreground" aria-live="polite">
+          <Rich
+            text={p.bulkProgress(bulk.total)}
+            values={{
+              done: <span className="numeric text-foreground">{bulk.done}</span>,
+              total: <span className="numeric">{bulk.total}</span>,
+            }}
+          />
+        </p>
+        <ProgressBar size="sm" label={p.backupAll} value={bulk.total > 0 ? bulk.done / bulk.total : null} />
+      </div>
+      <Button onClick={() => void stop()} disabled={stopping}>
+        {stopping ? <VantaLoader tone="mono" /> : <CircleStop />}
+        {p.stopAll}
+      </Button>
+    </div>
   );
 }
 
@@ -217,7 +255,6 @@ function GameRow({ game }: { game: CloudGame }) {
   const keep = useCloud((s) => s.status?.settings.keepCount ?? 5);
   const openGame = useUiStore((s) => s.openGame);
   const active = job ? isActivePhase(job.phase) : game.busy;
-  const canBackup = !active && game.state !== "noFiles";
 
   return (
     <li className={cn(ROW_GRID, "rounded-xl px-2 py-2.5 hover:bg-elevated")}>
@@ -264,16 +301,19 @@ function GameRow({ game }: { game: CloudGame }) {
         )}
         <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : p.noBackup}</span>
       </div>
-      <Button
+      <BackupButton
+        gameId={game.gameId}
+        title={game.title}
+        job={job}
+        active={active}
         size="sm"
         className={CELL.action}
-        disabled={!canBackup}
+        disabled={game.state === "noFiles"}
         aria-label={p.backupOf(game.title)}
-        onClick={() => void backupGame({ gameId: game.gameId, title: game.title })}
+        onBackup={() => void backupGame({ gameId: game.gameId, title: game.title })}
       >
-        {active ? <VantaLoader tone="mono" /> : <CloudUpload />}
         {p.backup}
-      </Button>
+      </BackupButton>
     </li>
   );
 }

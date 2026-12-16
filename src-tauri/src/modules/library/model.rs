@@ -78,6 +78,15 @@ pub struct ScanRoot {
     pub added_at: i64,
 }
 
+/// A folder the user called "not a game": scans leave it out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoredPath {
+    pub id: i64,
+    pub path: String,
+    pub added_at: i64,
+}
+
 /// Outcome of `library_move_game`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

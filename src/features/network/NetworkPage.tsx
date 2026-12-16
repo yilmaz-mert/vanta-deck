@@ -1,4 +1,4 @@
-import { Fan, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import { loadServices, useServices } from "@/app/network-services";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -8,9 +8,8 @@ import { useT } from "@/i18n";
 import { DnsTab } from "./DnsTab";
 import { DpiTab } from "./DpiTab";
 import { loadDns, NETWORK_TABS, type NetworkTab, useNetwork } from "./network-store";
-import { ServiceCard } from "./ServiceCard";
 
-/** Ağ & Fanlar: encrypted DNS, the DPI engine, and later the fan service. */
+/** Ağ: encrypted DNS and the DPI engine. */
 export function NetworkPage() {
   const m = useT();
   const t = m.network;
@@ -27,13 +26,13 @@ export function NetworkPage() {
   }, []);
 
   const badge = (id: NetworkTab) => {
-    const status = id === "dpi" ? services?.dpi : id === "fans" ? services?.fan : undefined;
+    const status = id === "dpi" ? services?.dpi : undefined;
     return status ? <span className={`${TAB_BADGE} border border-hairline text-faint`}>{t.states[status.state]}</span> : null;
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title={m.shell.pages["network-fan"]} description={t.description} />
+      <PageHeader title={m.shell.pages.network} description={t.description} />
       <TabStrip
         idPrefix="network"
         label={t.tabsLabel}
@@ -48,13 +47,7 @@ export function NetworkPage() {
         ) : null}
       </TabStrip>
       <div id="network-panel" role="tabpanel" aria-labelledby={`network-tab-${tab}`} className="flex min-h-0 flex-1 flex-col pt-5">
-        {tab === "dns" ? (
-          <DnsTab />
-        ) : tab === "dpi" ? (
-          <DpiTab />
-        ) : (
-          <ServiceCard icon={Fan} copy={t.fans} status={services?.fan ?? null} />
-        )}
+        {tab === "dns" ? <DnsTab /> : <DpiTab />}
       </div>
     </div>
   );

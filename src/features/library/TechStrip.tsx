@@ -1,6 +1,6 @@
 import { Check, Cpu, ExternalLink, Minus, RefreshCw, Wrench, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { attempt, formatDate } from "@/app/library";
+import { attemptDone, formatDate } from "@/app/library";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
@@ -101,7 +101,7 @@ export function TechStrip({ game }: { game: Game }) {
             size="sm"
             aria-label={t.open(name)}
             title={t.open(name)}
-            onClick={() => void attempt(getT().library.notices.pageOpenFailed, () => ipc.library.openReference(game.id, target))}
+            onClick={() => void attemptDone(getT().library.notices.pageOpenFailed, () => ipc.library.openReference(game.id, target))}
           >
             {name}
             <ExternalLink aria-hidden />

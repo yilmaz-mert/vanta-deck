@@ -12,7 +12,7 @@ import {
   type CloudStatus,
   errorMessage,
   events,
-  type IpcCallError,
+  IpcCallError,
   ipc,
   type SaveState,
   type SyncPhase,
@@ -76,11 +76,15 @@ export const useCloud = create<CloudState>()((set) => ({
     set((s) => ({ games: s.games?.map((g) => (g.gameId === game.gameId ? game : g)) ?? null })),
 }));
 
-const TERMINAL: ReadonlySet<SyncPhase> = new Set(["done", "unchanged", "failed", "restored"]);
+const TERMINAL: ReadonlySet<SyncPhase> = new Set(["done", "unchanged", "failed", "cancelled", "restored"]);
+/** A backup in one of these can be stopped; a restore cannot. */
+const CANCELLABLE: ReadonlySet<SyncPhase> = new Set(["queued", "scanning", "packing", "uploading"]);
 const LINGER_MS = 2500;
 
 /** Jobs this window started itself: their outcome is reported by the action, not the event. */
 const ownJobs = new Set<string>();
+/** "Stop all" was pressed: one notice for the run, not one per game. */
+let stoppingAll = false;
 
 let initialized = false;
 let changedTimer: number | undefined;
@@ -113,6 +117,7 @@ function onSync(progress: SyncProgress, withNotices: boolean) {
   if (progress.phase === "failed") {
     notify({ tone: "error", title: t.backupFailed(progress.title), message: progress.message ?? undefined });
   }
+  if (progress.phase === "cancelled" && !stoppingAll) notify({ tone: "info", title: t.backupCancelled, message: progress.title });
 }
 
 /**
@@ -134,7 +139,7 @@ export function loadCloudGames(): void {
 }
 
 function isKind(e: unknown, kind: IpcCallError["kind"]): boolean {
-  return typeof e === "object" && e !== null && "kind" in e && e.kind === kind;
+  return e instanceof IpcCallError && e.kind === kind;
 }
 
 async function ownJob<T>(gameId: string, action: () => Promise<T>): Promise<T> {
@@ -163,7 +168,37 @@ export async function backupGame(game: { gameId: string; title: string }, force 
       notify({ tone: "info", title: t.upToDate(game.title), message: t.upToDateHint });
     }
   } catch (e) {
-    notify({ tone: "error", title: getT().cloud.notices.backupFailed(game.title), message: errorMessage(e) });
+    const t = getT().cloud.notices;
+    if (isKind(e, "cancelled")) notify({ tone: "info", title: t.backupCancelled, message: game.title });
+    else notify({ tone: "error", title: t.backupFailed(game.title), message: errorMessage(e) });
+  }
+}
+
+/** Stops the game's backup; its own outcome then says that it was. `false` = it goes on. */
+export async function cancelBackup(gameId: string): Promise<boolean> {
+  try {
+    // `false` from Rust: it finished in this very moment, and says so itself.
+    await ipc.cloud.cancelBackup(gameId);
+    return true;
+  } catch (e) {
+    notify({ tone: "error", title: getT().cloud.notices.cancelFailed, message: errorMessage(e) });
+    return false;
+  }
+}
+
+/** Stops "back up all" and every other backup. `false` = they go on. */
+export async function cancelAllBackups(): Promise<boolean> {
+  stoppingAll = true;
+  try {
+    await ipc.cloud.cancelAllBackups();
+    return true;
+  } catch (e) {
+    notify({ tone: "error", title: getT().cloud.notices.cancelFailed, message: errorMessage(e) });
+    return false;
+  } finally {
+    window.setTimeout(() => {
+      stoppingAll = false;
+    }, LINGER_MS);
   }
 }
 
@@ -175,13 +210,13 @@ export async function backupAll(): Promise<void> {
       r.uploaded ? t.uploaded(r.uploaded) : null,
       r.unchanged ? t.unchanged(r.unchanged) : null,
       r.skipped ? t.skipped(r.skipped) : null,
+      r.cancelled ? t.cancelled(r.cancelled) : null,
       r.failed ? t.failed(r.failed) : null,
     ].filter((p): p is string => p !== null);
-    notify({
-      tone: r.failed > 0 ? "error" : "success",
-      title: r.failed > 0 ? t.someFailed : t.allDone,
-      message: parts.length > 0 ? parts.join(", ") : t.nothing,
-    });
+    const message = parts.join(", ");
+    if (r.failed > 0) notify({ tone: "error", title: t.someFailed, message });
+    else if (r.stopped) notify({ tone: "info", title: t.backupCancelled, message: message || undefined });
+    else notify({ tone: "success", title: r.cancelled > 0 ? t.restDone : t.allDone, message: message || t.nothing });
   } catch (e) {
     notify({ tone: "error", title: getT().cloud.notices.bulkFailed, message: errorMessage(e) });
   }
@@ -265,6 +300,10 @@ export const STATE_TONE: Record<SaveState, "ok" | "warn" | "idle"> = {
 
 export function isActivePhase(phase: SyncPhase): boolean {
   return !TERMINAL.has(phase);
+}
+
+export function isCancellablePhase(phase: SyncPhase): boolean {
+  return CANCELLABLE.has(phase);
 }
 
 const DATE_TIME: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };

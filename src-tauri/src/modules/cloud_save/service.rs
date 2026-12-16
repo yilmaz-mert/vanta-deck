@@ -26,8 +26,10 @@ use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::archive::{self, ArchiveManifest, Collected, ContentDigest};
+use super::cancel::CancelToken;
 use super::discovery::{self, is_standalone};
 use super::drive::{self, Drive, DriveRemote};
+use super::jobs::{BulkRun, Jobs};
 use super::manifest::{self, ManifestStore};
 use super::model::{
     BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, GameRef, ManifestRefresh, ManifestStatus,
@@ -40,7 +42,7 @@ use super::paths::KnownFolders;
 use super::repo::{self, BackupMark, SnapshotRow};
 use super::swap::Swap;
 use super::sync::{self, PreparedUpload, RemoteSnapshot, Stored};
-use crate::core::busy::{BusyItem, BusyKind};
+use crate::core::busy::BusyItem;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -74,45 +76,6 @@ fn folders_for(game: &GameRef) -> KnownFolders {
     KnownFolders::current().with_install_dir(install)
 }
 
-/// What a game's job does to its saves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum JobKind {
-    Backup,
-    Restore,
-}
-
-struct Job {
-    title: String,
-    kind: JobKind,
-}
-
-/// Releases the per-game lock when the job ends, however it ends.
-struct JobGuard {
-    jobs: Arc<Mutex<HashMap<String, Job>>>,
-    id: String,
-}
-
-impl Drop for JobGuard {
-    fn drop(&mut self) {
-        lock(&self.jobs).remove(&self.id);
-    }
-}
-
-/// A closed game whose backup waits a moment; on the list until dropped.
-struct Waiting {
-    all: Arc<Mutex<Vec<GameRef>>>,
-    id: String,
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        let mut all = lock(&self.all);
-        if let Some(at) = all.iter().position(|game| game.id == self.id) {
-            all.swap_remove(at);
-        }
-    }
-}
-
 /// Counts the restores at work, for [`CloudSave::finish_writing`].
 struct Writing(Arc<AtomicUsize>);
 
@@ -141,10 +104,8 @@ pub struct CloudSave {
     store: SteamStore,
     tmp_dir: PathBuf,
     backups_dir: PathBuf,
-    /// Games with a backup or restore in flight (per-game lock).
-    jobs: Arc<Mutex<HashMap<String, Job>>>,
-    /// Games whose automatic backup waits for its delay.
-    waiting: Arc<Mutex<Vec<GameRef>>>,
+    /// Backups and restores at work or waiting (per-game lock).
+    jobs: Jobs,
     /// Restores at work, and whether none may start replacing files any more.
     writing: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
@@ -178,8 +139,7 @@ impl CloudSave {
             auth,
             tmp_dir: dirs.tmp,
             backups_dir: dirs.backups,
-            jobs: Arc::new(Mutex::new(HashMap::new())),
-            waiting: Arc::new(Mutex::new(Vec::new())),
+            jobs: Jobs::default(),
             writing: Arc::new(AtomicUsize::new(0)),
             stopping: Arc::new(AtomicBool::new(false)),
             running: Arc::new(Mutex::new(HashSet::new())),
@@ -204,37 +164,9 @@ impl CloudSave {
         );
     }
 
-    fn begin_job(&self, game: &GameRef, kind: JobKind) -> AppResult<JobGuard> {
-        let mut jobs = lock(&self.jobs);
-        if jobs.contains_key(&game.id) {
-            return Err(AppError::Conflict("Bu oyun için bir yedekleme ya da geri yükleme zaten sürüyor".into()));
-        }
-        jobs.insert(game.id.clone(), Job { title: game.title.clone(), kind });
-        Ok(JobGuard { jobs: self.jobs.clone(), id: game.id.clone() })
-    }
-
-    fn active_jobs(&self) -> Vec<String> {
-        let mut jobs: Vec<String> = lock(&self.jobs).keys().cloned().collect();
-        jobs.sort();
-        jobs
-    }
-
     /// What cloud save is in the middle of (`core::busy`).
     pub fn busy(&self) -> Vec<BusyItem> {
-        let jobs = lock(&self.jobs);
-        let waiting = lock(&self.waiting);
-        let running = jobs.values().map(|job| BusyItem {
-            kind: match job.kind {
-                JobKind::Backup => BusyKind::SaveBackup,
-                JobKind::Restore => BusyKind::SaveRestore,
-            },
-            title: job.title.clone(),
-        });
-        let queued = waiting
-            .iter()
-            .filter(|game| !jobs.contains_key(&game.id))
-            .map(|game| BusyItem { kind: BusyKind::SaveBackup, title: game.title.clone() });
-        running.chain(queued).collect()
+        self.jobs.busy()
     }
 
     /// The app is closing: from now on no restore starts replacing files, and
@@ -365,29 +297,50 @@ impl CloudSave {
                 Ok(repo::settings(c)?.backup_delay_secs)
             })
             .await?;
-        lock(&self.waiting).push(game.clone());
-        let _waiting = Waiting { all: self.waiting.clone(), id: game.id.clone() };
+        let waiting = self.jobs.wait(&game);
         self.progress(&game, SyncPhase::Queued, None, None);
         // Let the game finish writing (and cloud launchers settle).
-        tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
-        self.back_up_owed(&game).await
+        let settle = async {
+            tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
+            Ok(())
+        };
+        let began = unix_now();
+        if waiting.cancel.run(settle).await.is_err() {
+            self.settle(&game, began).await;
+            self.progress(&game, SyncPhase::Cancelled, None, None);
+            return Ok(());
+        }
+        self.back_up_owed(&game, &waiting.cancel).await
+    }
+
+    /// Nothing is owed to the game any more: it was backed up, had nothing to
+    /// back up, or the user stopped it. An exit after `began` stays owed.
+    async fn settle(&self, game: &GameRef, began: i64) {
+        let id = game.id.clone();
+        if let Err(err) = self.db.run(move |c| repo::settle_backup(c, &id, began)).await {
+            tracing::warn!(error = %err, "could not settle an owed backup");
+        }
     }
 
     /// The backup a closed game is owed. It stays owed while the game runs
     /// again (its next exit asks anew), while another job has the game, and
     /// when it fails.
-    async fn back_up_owed(&self, game: &GameRef) -> AppResult<()> {
+    async fn back_up_owed(&self, game: &GameRef, cancel: &CancelToken) -> AppResult<()> {
         if lock(&self.running).contains(&game.id) {
             self.progress(game, SyncPhase::Unchanged, None, Some("Oyun yeniden başlatıldı".into()));
             return Ok(());
         }
-        if lock(&self.jobs).contains_key(&game.id) {
+        if self.jobs.has(&game.id) {
             // A manual backup (which covers this exit) or a restore is running;
             // settle the queued state instead of leaving it hanging.
             self.progress(game, SyncPhase::Unchanged, None, Some("Bu oyun için başka bir işlem sürüyordu".into()));
             return Ok(());
         }
-        self.run_backup(game, false).await.map(|_| ())
+        match self.run_backup(game, false, cancel).await {
+            // Already shown; the user's own doing is nothing to log as a failure.
+            Err(AppError::Cancelled) => Ok(()),
+            done => done.map(|_| ()),
+        }
     }
 
     /// Backs up, one after another, the games that are still owed it: the app
@@ -410,7 +363,7 @@ impl CloudSave {
             }
             let game = self.game(&game_id).await?;
             tracing::info!(%game_id, "catching up on a backup an earlier run still owed");
-            match self.back_up_owed(&game).await {
+            match self.back_up_owed(&game, &CancelToken::default()).await {
                 // The connection is gone: the rest would fail the same way.
                 Err(err @ AppError::AuthRequired) => return Err(err),
                 Err(err) => tracing::warn!(error = %err, %game_id, "an owed backup failed; it stays owed"),
@@ -454,7 +407,8 @@ impl CloudSave {
             client_configured,
             account_email: email,
             last_sync_at: last_sync,
-            active_jobs: self.active_jobs(),
+            active_jobs: self.jobs.active(),
+            backup_all: self.jobs.bulk(),
             settings,
             manifest: ManifestStatus {
                 available: index.is_some(),
@@ -590,7 +544,7 @@ impl CloudSave {
                 Ok((repo::games(c)?, repo::configs(c)?, repo::snapshot_counts(c)?))
             })
             .await?;
-        let jobs: HashSet<String> = self.active_jobs().into_iter().collect();
+        let jobs: HashSet<String> = self.jobs.active().into_iter().collect();
         blocking(move || {
             let base = KnownFolders::current();
             Ok(games
@@ -614,7 +568,7 @@ impl CloudSave {
                 Ok((repo::game(c, &id)?, repo::config(c, &id)?, count))
             })
             .await?;
-        let busy = lock(&self.jobs).contains_key(game_id);
+        let busy = self.jobs.has(game_id);
         blocking(move || Ok(view(&game, cfg.as_ref(), &folders_for(&game), count, busy))).await
     }
 
@@ -802,7 +756,7 @@ impl CloudSave {
                 Ok((archives, configs, repo::snapshot_counts(c)?))
             })
             .await?;
-        let jobs: HashSet<String> = self.active_jobs().into_iter().collect();
+        let jobs: HashSet<String> = self.jobs.active().into_iter().collect();
         blocking(move || {
             let folders = KnownFolders::current();
             Ok(archives
@@ -819,7 +773,7 @@ impl CloudSave {
     pub async fn backup(&self, game_id: String, force: bool) -> AppResult<BackupResult> {
         let game = self.game(&game_id).await?;
         self.require_connected().await?;
-        self.run_backup(&game, force).await?.ok_or_else(|| {
+        self.run_backup(&game, force, &CancelToken::default()).await?.ok_or_else(|| {
             AppError::NotFound("Yedeklenecek kayıt dosyası (kayıt konumu ekle ya da manifestten bul)".into())
         })
     }
@@ -827,32 +781,62 @@ impl CloudSave {
     pub async fn backup_all(&self) -> AppResult<BackupAllReport> {
         self.require_connected().await?;
         let subjects = self.db.run(|c| backup_all_subjects(c)).await?;
+        let run = self.jobs.begin_bulk(subjects.len())?;
+        let result = self.backup_each(&subjects, &run).await;
+        drop(run);
+        // The last job announced its end while the run still was at work.
+        self.changed();
+        result
+    }
+
+    async fn backup_each(&self, subjects: &[GameRef], run: &BulkRun) -> AppResult<BackupAllReport> {
         let mut report = BackupAllReport::default();
-        for game in subjects {
-            match self.run_backup(&game, false).await {
+        for (done, game) in subjects.iter().enumerate() {
+            run.at(done);
+            if run.cancel.is_cancelled() {
+                report.stopped = true;
+                break;
+            }
+            match self.run_backup(game, false, &run.cancel.child()).await {
                 Ok(Some(r)) if r.uploaded => report.uploaded += 1,
                 Ok(Some(_)) => report.unchanged += 1,
                 Ok(None) | Err(AppError::Conflict(_)) => report.skipped += 1,
                 Err(err @ AppError::AuthRequired) => return Err(err),
+                Err(AppError::Cancelled) if run.cancel.is_cancelled() => {
+                    report.stopped = true;
+                    break;
+                }
+                Err(AppError::Cancelled) => report.cancelled += 1,
                 Err(_) => report.failed += 1,
             }
         }
         Ok(report)
     }
 
+    /// Stops the game's backup, running or waiting. `false`: there was none.
+    pub fn cancel_backup(&self, game_id: &str) -> bool {
+        let stopped = self.jobs.cancel_backup(game_id);
+        tracing::info!(%game_id, stopped, "cancel of a backup asked for");
+        stopped
+    }
+
+    /// Stops "back up all" and every other backup, running or waiting.
+    pub fn cancel_all_backups(&self) -> bool {
+        let stopped = self.jobs.cancel_all_backups();
+        tracing::info!(stopped, "cancel of all backups asked for");
+        stopped
+    }
+
     /// One game's backup under its lock, with progress/bus events and the
     /// error recorded. `None` = nothing to back up (no location / no files).
-    async fn run_backup(&self, game: &GameRef, force: bool) -> AppResult<Option<BackupResult>> {
-        let _job = self.begin_job(game, JobKind::Backup)?;
+    /// `Err(Cancelled)` = `cancel` went on before the new copy was verified.
+    async fn run_backup(&self, game: &GameRef, force: bool, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
+        let _job = self.jobs.begin_backup(game, cancel)?;
         let began = unix_now();
         self.changed();
-        let result = self.backup_locked(game, force).await;
-        if result.is_ok() {
-            // Uploaded, unchanged or nothing to save: nothing is owed any more.
-            let id = game.id.clone();
-            if let Err(err) = self.db.run(move |c| repo::settle_backup(c, &id, began)).await {
-                tracing::warn!(error = %err, "could not settle an owed backup");
-            }
+        let result = self.backup_locked(game, force, cancel).await;
+        if matches!(result, Ok(_) | Err(AppError::Cancelled)) {
+            self.settle(game, began).await;
         }
         match &result {
             Ok(Some(r)) => {
@@ -864,6 +848,10 @@ impl CloudSave {
                 }
             }
             Ok(None) => self.progress(game, SyncPhase::Unchanged, None, Some("Yedeklenecek kayıt dosyası yok".into())),
+            Err(AppError::Cancelled) => {
+                tracing::info!(game_id = %game.id, "backup cancelled");
+                self.progress(game, SyncPhase::Cancelled, None, None);
+            }
             Err(err) => {
                 let message = err.to_string();
                 tracing::warn!(error = %message, game_id = %game.id, "backup failed");
@@ -881,26 +869,28 @@ impl CloudSave {
         result
     }
 
-    async fn backup_locked(&self, game: &GameRef, force: bool) -> AppResult<Option<BackupResult>> {
+    async fn backup_locked(&self, game: &GameRef, force: bool, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
+        cancel.check()?;
         self.require_connected().await?;
         self.progress(game, SyncPhase::Scanning, None, None);
-        let cfg = self.config_or_detect(game).await?;
+        let cfg = cancel.run(self.config_or_detect(game)).await?;
         if cfg.paths.is_empty() {
             return Ok(None);
         }
         let templates = cfg.templates();
         let folders = folders_for(game);
-        let Some((collected, digest)) = blocking(move || {
+        let reading = cancel.clone();
+        // Only reads: what is left of it after a cancel harms nothing.
+        let read = blocking(move || {
             let collected = archive::collect(&folders, &templates)?;
             archive::require_complete(&collected)?;
             if collected.files.is_empty() {
                 return Ok(None);
             }
-            let digest = archive::digest(&collected)?;
+            let digest = archive::digest(&collected, &reading)?;
             Ok(Some((collected, digest)))
-        })
-        .await?
-        else {
+        });
+        let Some((collected, digest)) = cancel.run(read).await? else {
             return Ok(None);
         };
         let fingerprint = archive::fingerprint(&collected);
@@ -913,7 +903,7 @@ impl CloudSave {
         }
 
         let keep = self.db.run(|c| repo::settings(c)).await?.keep_count;
-        let folder_id = self.game_folder(game, cfg.drive_folder_id.as_deref()).await?;
+        let folder_id = cancel.run(self.game_folder(game, cfg.drive_folder_id.as_deref())).await?;
         let created_at = unix_now();
         let tmp = self.tmp_dir.join(format!("{}.tar.zst", uuid::Uuid::new_v4()));
         let report = |sent: u64, total: u64| {
@@ -922,10 +912,11 @@ impl CloudSave {
         };
         let remote = DriveRemote { drive: &self.drive, progress: &report };
         let keep = usize::try_from(keep).unwrap_or(5);
-        let stored = sync::store(&remote, &folder_id, &content_hash, keep, force, || {
-            self.pack(game, &folder_id, collected, digest, created_at, tmp.clone())
+        let stored = sync::store(&remote, &folder_id, &content_hash, keep, force, cancel, || {
+            self.pack(game, &folder_id, Contents { collected, digest, created_at }, tmp.clone(), cancel)
         })
         .await;
+        // Whatever became of it: sent, failed or cancelled half way.
         let _ = blocking(move || {
             let _ = std::fs::remove_file(&tmp);
             Ok(())
@@ -979,10 +970,9 @@ impl CloudSave {
         &self,
         game: &GameRef,
         folder_id: &str,
-        collected: Collected,
-        digest: ContentDigest,
-        created_at: i64,
+        Contents { collected, digest, created_at }: Contents,
         tmp: PathBuf,
+        cancel: &CancelToken,
     ) -> AppResult<PreparedUpload> {
         self.progress(game, SyncPhase::Packing, None, None);
         let content_hash = digest.content_hash.clone();
@@ -997,11 +987,13 @@ impl CloudSave {
             files: digest.files.clone(),
         };
         let path = tmp.clone();
+        let packing = cancel.clone();
+        // Waited for even when cancelled: the caller deletes `tmp` right after.
         let packed = blocking(move || {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            archive::pack(&collected, &digest, &manifest, &path)
+            archive::pack(&collected, &digest, &manifest, &path, &packing)
         })
         .await?;
         self.progress(game, SyncPhase::Uploading, Some(0.0), None);
@@ -1090,7 +1082,7 @@ impl CloudSave {
         }
         let game = self.game(&game_id).await?;
         self.require_connected().await?;
-        let job = self.begin_job(&game, JobKind::Restore)?;
+        let job = self.jobs.begin_restore(&game)?;
         // Not every open game is tracked (a slow Steam start, started outside
         // the app), so the processes are read too. Asked again right before
         // the first file changes.
@@ -1200,7 +1192,7 @@ impl CloudSave {
         let local = blocking(move || {
             let collected = archive::collect(&folders, &templates)?;
             archive::require_complete(&collected)?;
-            Ok((archive::digest(&collected)?.content_hash, archive::fingerprint(&collected)))
+            Ok((archive::digest(&collected, &CancelToken::default())?.content_hash, archive::fingerprint(&collected)))
         })
         .await;
         let same = local.ok().filter(|(hash, _)| *hash == manifest.content_hash);
@@ -1261,6 +1253,13 @@ impl CloudSave {
     }
 }
 
+/// The saves as one backup found them.
+struct Contents {
+    collected: Collected,
+    digest: ContentDigest,
+    created_at: i64,
+}
+
 /// A downloaded snapshot and where it goes.
 struct PutBack {
     game: GameRef,
@@ -1311,7 +1310,9 @@ fn save_first(job: &PutBack, existing: &Collected) -> AppResult<PathBuf> {
     if let Some(dir) = job.safety.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let digest = archive::digest(existing)?;
+    // Part of a restore, which is not cancelled (`jobs`).
+    let go = CancelToken::default();
+    let digest = archive::digest(existing, &go)?;
     let manifest = ArchiveManifest {
         format: archive::FORMAT_VERSION,
         game_id: job.game.id.clone(),
@@ -1321,7 +1322,7 @@ fn save_first(job: &PutBack, existing: &Collected) -> AppResult<PathBuf> {
         roots: existing.roots.clone(),
         files: digest.files.clone(),
     };
-    if let Err(err) = archive::pack(existing, &digest, &manifest, &job.safety) {
+    if let Err(err) = archive::pack(existing, &digest, &manifest, &job.safety, &go) {
         // Half an archive is no backup.
         let _ = std::fs::remove_file(&job.safety);
         return Err(err);
@@ -1584,7 +1585,7 @@ mod tests {
             }
             let archive = base.join("snapshot.tar.zst");
             let collected = archive::collect(&folders, &templates)?;
-            let digest = archive::digest(&collected)?;
+            let digest = archive::digest(&collected, &CancelToken::default())?;
             let manifest = ArchiveManifest {
                 format: archive::FORMAT_VERSION,
                 game_id: "g".into(),
@@ -1594,7 +1595,7 @@ mod tests {
                 roots: collected.roots.clone(),
                 files: digest.files.clone(),
             };
-            let packed = archive::pack(&collected, &digest, &manifest, &archive)?;
+            let packed = archive::pack(&collected, &digest, &manifest, &archive, &CancelToken::default())?;
             // Played on since.
             for (file, text) in [("a.sav", "new a"), ("b.sav", "new b"), ("c.sav", "new c")] {
                 std::fs::write(saves.join(file), text)?;

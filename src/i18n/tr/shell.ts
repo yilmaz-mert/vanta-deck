@@ -6,10 +6,13 @@ export const shell = {
     "cloud-save": "Cloud Save",
     catalog: "Repack Oyunlar",
     downloads: "İndirmeler",
+    hardware: "Donanım & Fanlar",
+    network: "Ağ",
     maintenance: "Bakım & Otomasyon",
-    "network-fan": "Ağ (DPI/DNS) & Fanlar",
     settings: "Ayarlar",
   },
+  /** Labels of the menu groups (`navigation.ts`). */
+  groups: { games: "Oyunlar", system: "Sistem" },
   /** Command palette search terms per page (in addition to the title). */
   keywords: {
     overview: ["dashboard", "ana sayfa", "overview"],
@@ -18,11 +21,11 @@ export const shell = {
     catalog: ["katalog", "json", "hydra", "oyun ara", "sürüm"],
     downloads: ["torrent", "magnet", "indir", "download"],
     maintenance: ["depolama", "disk", "bağımlılık", "önbellek", "temizlik", "otomasyon", "güç planı", "oyun modu"],
-    "network-fan": ["goodbyedpi", "zapret", "dns", "doh", "fan", "sıcaklık", "network"],
+    hardware: ["fan", "sıcaklık", "sensör", "cpu", "gpu", "ekran kartı", "işlemci", "hardware"],
+    network: ["goodbyedpi", "zapret", "dns", "doh", "dpi", "internet", "network"],
     settings: ["tercihler", "kısayollar", "settings", "dil", "language"],
   },
   mainNav: "Ana gezinme",
-  phase: (n: number) => `Faz ${n}`,
   expandSidebar: "Sol menüyü genişlet",
   collapseSidebar: "Sol menüyü daralt",
   totalSpeed: "Toplam indirme hızı",

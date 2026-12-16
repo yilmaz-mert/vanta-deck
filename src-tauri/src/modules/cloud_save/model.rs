@@ -167,6 +167,8 @@ pub struct CloudStatus {
     pub last_sync_at: Option<i64>,
     /// Games being backed up or restored right now.
     pub active_jobs: Vec<String>,
+    /// "Back up all" at work.
+    pub backup_all: Option<BulkProgress>,
     pub settings: CloudSettings,
     pub manifest: ManifestStatus,
 }
@@ -189,6 +191,14 @@ pub struct BackupResult {
     pub pruned: u32,
 }
 
+/// How far "back up all" is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAllReport {
@@ -197,6 +207,10 @@ pub struct BackupAllReport {
     pub failed: u32,
     /// No save location or no files.
     pub skipped: u32,
+    /// Games whose own backup the user stopped.
+    pub cancelled: u32,
+    /// The user stopped the whole run: the games after that were not looked at.
+    pub stopped: bool,
 }
 
 /// Snapshots on Drive whose game is not in this library.
@@ -239,6 +253,8 @@ pub enum SyncPhase {
     Unchanged,
     Done,
     Failed,
+    /// Stopped by the user: not a failure.
+    Cancelled,
     Downloading,
     Restoring,
     Restored,

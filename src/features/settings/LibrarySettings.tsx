@@ -1,7 +1,8 @@
-import { FolderPlus, FolderSearch, KeyRound, Radar, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Ban, FolderPlus, FolderSearch, KeyRound, Radar, RefreshCw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import {
   attempt,
+  attemptDone,
   fetchMissingArtwork,
   formatDate,
   hasMissingArtwork,
@@ -18,7 +19,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { FetchArtworkButton } from "@/features/library";
 import { getT, useT } from "@/i18n";
-import { errorMessage, ipc, type LibrarySettings, type ScanRoot } from "@/lib/tauri";
+import { errorMessage, type IgnoredPath, ipc, type LibrarySettings, type ScanRoot } from "@/lib/tauri";
 
 /**
  * SteamGridDB API key. The key goes to Rust once, is validated against
@@ -57,9 +58,9 @@ export function SteamGridDbSection() {
 
   const remove = async () => {
     setBusy(true);
-    const done = await attempt(t.keyDeleteFailed, () => ipc.steamGridDb.deleteKey());
+    const done = await attemptDone(t.keyDeleteFailed, () => ipc.steamGridDb.deleteKey());
     setBusy(false);
-    if (done === null) return;
+    if (!done) return;
     await refreshKeyStatus();
     notify({ tone: "info", title: t.sgdbDeleted });
   };
@@ -185,24 +186,18 @@ export function ExternalCaptureSection() {
 
 /** Folders scanned before; rescan or forget them. Forgetting never touches the folder. */
 export function ScanRootsSection() {
-  const [roots, setRoots] = useState<ScanRoot[] | null>(null);
-  const [version, setVersion] = useState(0);
+  const { list: roots, error, setList: setRoots } = useList<ScanRoot>(ipc.library.scanRoots);
+  /** The folder being forgotten. */
+  const [removing, setRemoving] = useState<number | null>(null);
   const t = useT().settings.library;
 
-  useEffect(() => {
-    let cancelled = false;
-    ipc.library
-      .scanRoots()
-      .then((list) => !cancelled && setRoots(list))
-      .catch(() => !cancelled && setRoots([]));
-    return () => {
-      cancelled = true;
-    };
-  }, [version]);
-
   const remove = async (root: ScanRoot) => {
-    const done = await attempt(t.removeRootFailed, () => ipc.library.removeScanRoot(root.id));
-    if (done !== null) setVersion((v) => v + 1);
+    setRemoving(root.id);
+    const left = await attempt(t.removeRootFailed, () => ipc.library.removeScanRoot(root.id));
+    setRemoving(null);
+    if (!left) return;
+    setRoots(left);
+    notify({ tone: "info", title: getT().settings.library.rootRemoved, message: root.path });
   };
 
   return (
@@ -217,7 +212,11 @@ export function ScanRootsSection() {
           </Button>
         }
       />
-      {roots === null ? null : roots.length === 0 ? (
+      {error !== null ? (
+        <p role="alert" className="px-5 pt-2 pb-5 text-[13px] text-destructive">
+          {t.rootsFailed(error)}
+        </p>
+      ) : roots === null ? null : roots.length === 0 ? (
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">
           {t.noRoots}
         </p>
@@ -242,14 +241,84 @@ export function ScanRootsSection() {
                 variant="ghost"
                 aria-label={t.removeRoot(root.path)}
                 title={t.removeRootHint}
+                disabled={removing !== null}
                 onClick={() => void remove(root)}
               >
-                <Trash2 />
+                {removing === root.id ? <VantaLoader tone="mono" /> : <Trash2 />}
               </Button>
             </li>
           ))}
         </ul>
       )}
+    </Panel>
+  );
+}
+
+/** A list read once from Rust; a change answers with the new one. */
+function useList<T>(read: () => Promise<T[]>) {
+  const [list, setList] = useState<T[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    read()
+      .then((loaded) => !cancelled && setList(loaded))
+      .catch((e: unknown) => !cancelled && setError(errorMessage(e)));
+    return () => {
+      cancelled = true;
+    };
+    // Read once per visit: `read` is one of the fixed `ipc` calls.
+  }, [read]);
+
+  return { list, error, setList };
+}
+
+/** Folders called "not a game" in a scan or on a game's page; nothing is shown while there is none. */
+export function IgnoredPathsSection() {
+  const { list: paths, error, setList: setPaths } = useList<IgnoredPath>(ipc.library.ignoredPaths);
+  const [restoring, setRestoring] = useState<number | null>(null);
+  const t = useT().settings.library;
+
+  const restore = async (entry: IgnoredPath) => {
+    setRestoring(entry.id);
+    const left = await attempt(t.unignoreFailed, () => ipc.library.unignorePath(entry.id));
+    setRestoring(null);
+    if (!left) return;
+    setPaths(left);
+    notify({ tone: "info", title: getT().settings.library.unignored, message: entry.path });
+  };
+
+  if (error === null && (paths === null || paths.length === 0)) return null;
+  return (
+    <Panel>
+      <PanelHeader icon={Ban} title={t.ignoredFolders} />
+      <div className="px-5 pt-2 pb-2">
+        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.ignoredHint}</p>
+        {error !== null ? (
+          <p role="alert" className="py-3 text-[13px] text-destructive">
+            {t.ignoredFailed(error)}
+          </p>
+        ) : (
+          <ul className="mt-2">
+            {(paths ?? []).map((entry) => (
+              <li key={entry.id} className="flex items-center gap-3 border-b border-hairline py-3 last:border-b-0">
+                <div className="min-w-0 flex-1">
+                  <p className="numeric truncate text-[13px] text-foreground select-text" title={entry.path}>
+                    {entry.path}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-faint">
+                    {t.added} <span className="numeric">{formatDate(entry.addedAt)}</span>
+                  </p>
+                </div>
+                <Button size="sm" disabled={restoring !== null} aria-label={t.unignoreOf(entry.path)} onClick={() => void restore(entry)}>
+                  {restoring === entry.id ? <VantaLoader tone="mono" /> : <Undo2 />}
+                  {t.unignore}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Panel>
   );
 }

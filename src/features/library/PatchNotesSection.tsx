@@ -1,6 +1,6 @@
 import { ChevronDown, ExternalLink, Newspaper, Play, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { attempt, formatDate } from "@/app/library";
+import { attemptDone, formatDate } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { getT, relativeFormat, useT } from "@/i18n";
@@ -139,7 +139,7 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
   const long = text.some(({ block }) => (block.type === "paragraph" ? block.text.length > 160 : false));
   const expandable = lineCount > PREVIEW_LINES || long;
   const openLink = (index: number) =>
-    void attempt(getT().library.notices.pageOpenFailed, () => ipc.library.openPatchLink(gameId, note.id, index));
+    void attemptDone(getT().library.notices.pageOpenFailed, () => ipc.library.openPatchLink(gameId, note.id, index));
 
   return (
     <li className="rounded-xl border border-hairline bg-canvas px-4 py-3">
@@ -196,7 +196,7 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void attempt(getT().library.notices.pageOpenFailed, () => ipc.library.openPatchNote(gameId, note.id))}
+            onClick={() => void attemptDone(getT().library.notices.pageOpenFailed, () => ipc.library.openPatchNote(gameId, note.id))}
           >
             <ExternalLink aria-hidden />
             {p.openInBrowser}

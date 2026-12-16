@@ -9,7 +9,7 @@ import { openNetwork, probeDns } from "./network-store";
 registerCommandProvider("network", () => {
   const m = getT();
   const t = m.network;
-  const group = m.shell.pages["network-fan"];
+  const group = m.shell.pages.network;
   const dpi = useServices.getState().services?.dpi.state;
   return [
     {

@@ -18,6 +18,11 @@ export const errors = {
   launchArgsQuote: "Başlatma argümanlarında kapanmamış tırnak var",
   launchArgsTooLong: (max: number) => `Başlatma argümanları en fazla ${max} karakter olabilir`,
   notesTooLong: (max: number) => `Not en fazla ${max} karakter olabilir`,
+  /** Calling a folder "not a game" (`library::service`). */
+  library: {
+    ignoreInvalid: "Yoksayılacak klasör tam bir klasör yolu olmalı; sürücünün tamamı yoksayılamaz.",
+    ignoreHoldsGames: "Bu klasörde kütüphanedeki başka bir oyun var; yoksayılırsa o da taramalarda görünmezdi.",
+  },
   /** Moving a game to another folder (`library::mover::MoveError`). */
   move: {
     running: "Oyun çalışırken taşınamaz; önce oyunu kapat.",
