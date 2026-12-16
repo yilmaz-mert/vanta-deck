@@ -1,0 +1,58 @@
+[package]
+name = "vanta-hw-service"
+version = "0.1.0"
+description = "Vanta Deck — hardware telemetry and fan control service (VantaDeckHw)"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+# Everything that can be decided without a driver: curves, failsafe, register arithmetic, protocol. `forbid(unsafe_code)`.
+name = "vanta_hw_service"
+
+[[bin]]
+name = "vanta-hw-service"
+path = "src/main.rs"
+required-features = ["service"]
+
+[features]
+default = ["service"]
+# What can be measured as a standard user: NVIDIA (NVML), CPU load, memory. Vanta Deck uses the library with only this.
+driverless = ["dep:nvml-wrapper", "dep:sysinfo"]
+# The binary's adapters: PawnIO, the named pipe, the Windows service. Never part of the app.
+service = ["driverless", "dep:windows-service", "dep:windows-sys", "dep:ctrlc", "dep:sha2"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+nvml-wrapper = { version = "0.13", optional = true }           # loads NVIDIA's own nvml.dll at run time; safe API, none without the driver
+sysinfo = { version = "0.40", default-features = false, features = ["system", "gpu"], optional = true }
+
+windows-service = { version = "0.8", optional = true }
+# The declarations behind the two `ffi.rs` files; nothing else may use it.
+windows-sys = { version = "0.61", optional = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
+ctrlc = { version = "3", optional = true }                     # `--console`: Ctrl+C without unsafe code
+sha2 = { version = "0.11", optional = true }                   # the PawnIO modules are loaded only with the pinned hash
+
+# Not `workspace = true`: the workspace forbids unsafe code, and `forbid` cannot be lifted. Here it is denied everywhere
+# and allowed in exactly two modules, `pawnio/ffi.rs` and `pipe/ffi.rs`. The library forbids it again.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+undocumented_unsafe_blocks = "deny"

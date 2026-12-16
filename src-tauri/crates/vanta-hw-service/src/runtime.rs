@@ -1,0 +1,464 @@
+//! Carries out what the engine decides, and gives every fan back however this
+//! ends: stop, shutdown, Ctrl+C, an error, a panic ([`Runtime`]'s `Drop`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::time::{Duration, Instant};
+
+use crate::backend::HardwareBackend;
+use crate::config::Config;
+use crate::engine::{Command, Engine};
+use crate::error::{HwResult, ReportedError};
+use crate::failsafe::Failsafe;
+use crate::files::{CALIBRATION_FILE, Files};
+use crate::model::{FanId, Readings};
+use crate::protocol::{Request, Response, Snapshot};
+
+pub const TICK: Duration = Duration::from_secs(1);
+/// Written again although nothing changed: sleep and other programs can undo a
+/// setting without it showing in the duty.
+const REFRESH_SECS: f32 = 30.0;
+/// The chip's read-back may lag or round a little.
+const DRIFT_PERCENT: f32 = 4.0;
+const RELEASE_TRIES: usize = 5;
+const RELEASE_PAUSE: Duration = Duration::from_millis(50);
+/// After a tick that came much too late (sleep), the ramps do not jump.
+const MAX_DT: f32 = 5.0;
+
+pub enum Message {
+    Ask(Request, SyncSender<Response>),
+    Stop,
+}
+
+pub struct Runtime<B: HardwareBackend> {
+    backend: B,
+    files: Files,
+    config: Config,
+    engine: Engine,
+    failsafe: Failsafe,
+    /// The fans taken from the BIOS.
+    taken: BTreeMap<FanId, Applied>,
+    readings: Readings,
+    control_error: Option<ReportedError>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Applied {
+    duty: u8,
+    age: f32,
+}
+
+impl<B: HardwareBackend> Runtime<B> {
+    /// Reads the files and undoes what a killed service left behind.
+    /// `boot_time`: when Windows started, unix seconds.
+    pub fn open(mut backend: B, files: Files, boot_time: u64) -> HwResult<Self> {
+        let config = files.read_config()?;
+        let engine = Engine::new(&config, files.read_data(CALIBRATION_FILE).unwrap_or_default())?;
+        let mut failsafe = Failsafe::new(files.clone(), boot_time);
+        // Tried again at every tick until it works.
+        let recovered = failsafe.recover(&mut backend);
+        Ok(Self {
+            backend,
+            files,
+            config,
+            engine,
+            failsafe,
+            taken: BTreeMap::new(),
+            readings: Readings::default(),
+            control_error: recovered.err().map(|err| err.report()),
+        })
+    }
+
+    /// Blocks until [`Message::Stop`] or until nobody can send one any more.
+    pub fn run(&mut self, inbox: &Receiver<Message>) {
+        let mut last = Instant::now();
+        self.tick(TICK.as_secs_f32());
+        let mut next = last + TICK;
+        loop {
+            match inbox.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(Message::Ask(request, answer)) => {
+                    // The client may have gone meanwhile.
+                    let _ = answer.try_send(self.handle(request));
+                }
+                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            // Also between requests: a busy client must not starve the fans.
+            let now = Instant::now();
+            if now >= next {
+                self.tick((now - last).as_secs_f32().min(MAX_DT));
+                last = now;
+                next = now + TICK;
+            }
+        }
+        self.release_all();
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        self.readings = self.backend.read();
+        let commands = self.engine.tick(&self.readings, dt);
+        // A fan that vanished from the readings is given back too.
+        let gone: Vec<FanId> = self.taken.keys().filter(|id| !commands.contains_key(*id)).cloned().collect();
+        let mut result = self.failsafe.recover(&mut self.backend);
+        for id in gone {
+            result = result.and(self.release(&id));
+        }
+        for (id, command) in commands {
+            let done = match command {
+                Command::Bios => self.release(&id),
+                Command::Duty(duty) => self.apply(&id, duty, dt),
+            };
+            // The first reason is the useful one; the others are still tried.
+            result = result.and(done);
+        }
+        if self.taken.is_empty() {
+            result = result.and(self.failsafe.disarm());
+        }
+        self.control_error = result.err().map(|err| err.report());
+        if self.engine.take_calibration_change() {
+            let saved = self.files.write_data(CALIBRATION_FILE, self.engine.calibrations());
+            self.control_error = self.control_error.take().or(saved.err().map(|err| err.report()));
+        }
+    }
+
+    pub fn handle(&mut self, request: Request) -> Response {
+        match self.carry_out(request) {
+            Ok(()) => Response::Status { status: Box::new(self.snapshot()) },
+            Err(err) => Response::Error { error: err.report() },
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            profile: self.engine.profile_id().to_owned(),
+            readings: self.readings.clone(),
+            engine: self.engine.status(),
+            driver: self.backend.driver(),
+            calibrations: self.engine.calibrations().clone(),
+            control_error: self.control_error.clone(),
+        }
+    }
+
+    /// Every fan back to the BIOS. Tries more than once: this is the last
+    /// chance before the process is gone.
+    pub fn release_all(&mut self) {
+        for attempt in 0..RELEASE_TRIES {
+            let fans: BTreeSet<FanId> = self.taken.keys().cloned().collect();
+            for id in fans {
+                // Stays in `taken` when it failed.
+                let _ = self.release(&id);
+            }
+            if self.taken.is_empty() {
+                // If this fails the next start restores once more: harmless.
+                let _ = self.failsafe.disarm();
+                return;
+            }
+            if attempt + 1 < RELEASE_TRIES {
+                std::thread::sleep(RELEASE_PAUSE);
+            }
+        }
+        // `bios-backup.json` still says `active`: the next start restores it.
+    }
+
+    fn carry_out(&mut self, request: Request) -> HwResult<()> {
+        match request {
+            Request::Status => Ok(()),
+            Request::SetProfile { profile } => {
+                self.engine.set_profile(self.config.profile(&profile)?);
+                Ok(())
+            }
+            Request::SetFanOverride { fan, duty } => self.engine.set_override(&fan, duty),
+            Request::IdentifyFan { fan } => self.engine.identify(&fan),
+            Request::Calibrate { fans } => self.engine.calibrate(fans),
+            Request::Boost { seconds } => {
+                self.engine.boost(seconds);
+                Ok(())
+            }
+            Request::PauseBios { paused } => {
+                self.engine.pause(paused);
+                if paused {
+                    // At once, not at the next tick.
+                    self.release_all();
+                }
+                Ok(())
+            }
+            Request::ReloadConfig => {
+                let config = self.files.read_config()?;
+                self.engine.configure(&config)?;
+                self.config = config;
+                Ok(())
+            }
+        }
+    }
+
+    fn apply(&mut self, id: &str, duty: u8, dt: f32) -> HwResult<()> {
+        if let Some(applied) = self.taken.get_mut(id) {
+            applied.age += dt;
+            let measured = self.readings.fan(id).and_then(|fan| fan.duty_percent);
+            // Not readable: the chip decides by itself again.
+            let drifted = measured.is_none_or(|measured| (measured - f32::from(applied.duty)).abs() > DRIFT_PERCENT);
+            if applied.duty == duty && !drifted && applied.age < REFRESH_SECS {
+                return Ok(());
+            }
+        }
+        self.failsafe.arm(&mut self.backend)?;
+        // Noted before the write: one that fails half way must be undone too.
+        self.taken.insert(id.to_owned(), Applied { duty, age: 0.0 });
+        self.backend.set_duty(id, duty).inspect_err(|_| {
+            if let Some(applied) = self.taken.get_mut(id) {
+                applied.age = REFRESH_SECS;
+            }
+        })
+    }
+
+    fn release(&mut self, id: &str) -> HwResult<()> {
+        if !self.taken.contains_key(id) {
+            return Ok(());
+        }
+        if let Some(saved) = self.failsafe.fan(id) {
+            self.backend.restore(saved)?;
+        }
+        self.taken.remove(id);
+        Ok(())
+    }
+}
+
+impl<B: HardwareBackend> Drop for Runtime<B> {
+    fn drop(&mut self) {
+        self.release_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::mpsc::{channel, sync_channel};
+
+    use super::*;
+    use crate::backend::mock::MockBackend;
+    use crate::error::HwError;
+    use crate::failsafe::BiosBackup;
+    use crate::files::tests::TempDir;
+    use crate::files::{BIOS_BACKUP_FILE, CONFIG_FILE};
+
+    const BOOT: u64 = 1_700_000_000;
+    const FANS: [&str; 2] = ["a/0", "a/1"];
+
+    struct World {
+        dir: TempDir,
+        backend: MockBackend,
+    }
+
+    impl World {
+        fn new(name: &str, config: &str) -> HwResult<Self> {
+            let dir = TempDir::new(name).map_err(HwError::ReadConfig)?;
+            let world = Self { dir, backend: MockBackend::with_fans(&FANS) };
+            world.write_config(config)?;
+            Ok(world)
+        }
+
+        fn write_config(&self, config: &str) -> HwResult<()> {
+            std::fs::write(self.dir.0.join(CONFIG_FILE), config).map_err(HwError::ReadConfig)
+        }
+
+        fn open(&self) -> HwResult<Runtime<MockBackend>> {
+            Runtime::open(self.backend.clone(), self.dir.files(), BOOT)
+        }
+
+        fn all_bios(&self) -> bool {
+            FANS.iter().all(|fan| self.backend.is_bios(fan))
+        }
+
+        fn active(&self) -> Option<bool> {
+            self.dir.files().read_data::<BiosBackup>(BIOS_BACKUP_FILE).map(|backup| backup.active)
+        }
+    }
+
+    const MAX_PROFILE: &str = r#"{ "activeProfile": "max" }"#;
+
+    fn ticks<B: HardwareBackend>(runtime: &mut Runtime<B>, count: usize) {
+        for _ in 0..count {
+            runtime.tick(1.0);
+        }
+    }
+
+    #[test]
+    fn the_bios_profile_writes_no_register_and_no_backup() -> HwResult<()> {
+        let world = World::new("bios", "{}")?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 5);
+        assert!(world.backend.writes().is_empty() && world.active().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_backup_is_there_before_the_first_write_and_fans_are_the_bioss_after_the_end() -> HwResult<()> {
+        let world = World::new("end", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 3);
+        assert_eq!((world.backend.duty("a/0"), world.backend.duty("a/1"), world.active()), (Some(100), Some(100), Some(true)));
+        drop(runtime);
+        assert!(world.all_bios());
+        assert_eq!(world.active(), Some(false));
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_backup_file_the_bios_keeps_its_fans() -> HwResult<()> {
+        let world = World::new("no-backup", MAX_PROFILE)?;
+        let files = Files::new(world.dir.0.join(CONFIG_FILE), world.dir.0.join("missing"));
+        let mut runtime = Runtime::open(world.backend.clone(), files, BOOT)?;
+        ticks(&mut runtime, 3);
+        assert!(world.backend.writes().is_empty());
+        assert_eq!(runtime.snapshot().control_error.map(|e| e.code), Some("hardware.fileNotSaved".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_panic_gives_the_fans_back() -> HwResult<()> {
+        let world = World::new("panic", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 2);
+        assert!(!world.all_bios());
+        world.backend.panic_at_next_read();
+        let ended = catch_unwind(AssertUnwindSafe(move || runtime.tick(1.0)));
+        assert!(ended.is_err());
+        assert!(world.all_bios());
+        assert_eq!(world.active(), Some(false));
+        Ok(())
+    }
+
+    #[test]
+    fn a_bus_that_is_busy_at_the_end_is_tried_again() -> HwResult<()> {
+        let world = World::new("busy-end", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 2);
+        world.backend.fail(true);
+        let backend = world.backend.clone();
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(RELEASE_PAUSE * 2);
+            backend.fail(false);
+        });
+        drop(runtime);
+        assert!(later.join().is_ok() && world.all_bios());
+        Ok(())
+    }
+
+    #[test]
+    fn what_could_not_be_given_back_is_restored_by_the_next_start() -> HwResult<()> {
+        let world = World::new("killed", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 2);
+        world.backend.fail(true);
+        drop(runtime);
+        assert_eq!(world.active(), Some(true));
+        world.backend.fail(false);
+        world.write_config("{}")?;
+        let runtime = world.open()?;
+        assert!(world.all_bios());
+        assert_eq!(world.active(), Some(false));
+        drop(runtime);
+        Ok(())
+    }
+
+    #[test]
+    fn a_steady_fan_is_not_written_every_second_but_put_right_when_disturbed() -> HwResult<()> {
+        let world = World::new("drift", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 3);
+        let written = world.backend.writes().len();
+        ticks(&mut runtime, 10);
+        assert_eq!(world.backend.writes().len(), written);
+        world.backend.disturb("a/0", None);
+        runtime.tick(1.0);
+        assert_eq!(world.backend.duty("a/0"), Some(100));
+        ticks(&mut runtime, 31);
+        assert!(world.backend.writes().len() >= written + 3, "and once in a while anyway");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_is_reported_and_tried_again() -> HwResult<()> {
+        let world = World::new("write-fails", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        world.backend.fail(true);
+        ticks(&mut runtime, 2);
+        assert_eq!(runtime.snapshot().control_error.map(|e| e.code), Some("hardware.busBusy".into()));
+        world.backend.fail(false);
+        ticks(&mut runtime, 1);
+        assert_eq!((world.backend.duty("a/0"), runtime.snapshot().control_error), (Some(100), None));
+        Ok(())
+    }
+
+    #[test]
+    fn critical_temperature_reaches_the_fans_within_a_tick() -> HwResult<()> {
+        let world = World::new("critical", r#"{ "activeProfile": "silent" }"#)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 10);
+        assert!(world.backend.duty("a/0").is_some_and(|duty| duty < 50));
+        world.backend.set_temps(Some(50.0), Some(91.0));
+        runtime.tick(1.0);
+        assert_eq!((world.backend.duty("a/0"), world.backend.duty("a/1")), (Some(100), Some(100)));
+        Ok(())
+    }
+
+    #[test]
+    fn requests_change_what_the_fans_do() -> HwResult<()> {
+        let world = World::new("requests", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        ticks(&mut runtime, 2);
+        let ask = |runtime: &mut Runtime<MockBackend>, request: Request| runtime.handle(request).into_result().map_err(|e| e.code);
+
+        assert_eq!(ask(&mut runtime, Request::Status).map(|s| (s.profile, s.readings.fans.len())), Ok(("max".into(), 2)));
+        assert!(ask(&mut runtime, Request::PauseBios { paused: true }).is_ok_and(|s| s.engine.paused));
+        assert!(world.all_bios(), "at once");
+        assert!(ask(&mut runtime, Request::SetProfile { profile: "gaming".into() }).is_ok());
+        ticks(&mut runtime, 2);
+        assert!(!world.all_bios());
+        assert_eq!(ask(&mut runtime, Request::SetProfile { profile: "x".into() }).map(|_| ()), Err("hardware.unknownProfile".into()));
+        assert_eq!(ask(&mut runtime, Request::IdentifyFan { fan: "x/0".into() }).map(|_| ()), Err("hardware.unknownFan".into()));
+
+        world.write_config("{ broken")?;
+        assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|_| ()), Err("hardware.configInvalid".into()));
+        assert_eq!(runtime.snapshot().profile, "gaming", "goes on with what it had");
+        world.write_config("{}")?;
+        assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|s| s.profile), Ok("bios".into()));
+        runtime.tick(1.0);
+        assert!(world.all_bios());
+        Ok(())
+    }
+
+    #[test]
+    fn calibration_results_survive_a_restart() -> HwResult<()> {
+        let world = World::new("calibration", "{}")?;
+        let mut runtime = world.open()?;
+        runtime.tick(1.0);
+        assert!(runtime.handle(Request::Calibrate { fans: vec!["a/0".into()] }).into_result().is_ok());
+        ticks(&mut runtime, 80);
+        let found = runtime.snapshot().calibrations;
+        assert!(found.get("a/0").is_some_and(|c| c.connected && c.max_rpm == 1500 && c.min_spin_duty == 20), "{found:?}");
+        assert!(world.all_bios(), "given back afterwards");
+        drop(runtime);
+        assert_eq!(world.open()?.snapshot().calibrations, found);
+        Ok(())
+    }
+
+    #[test]
+    fn the_loop_answers_and_ends_with_the_fans_given_back() -> HwResult<()> {
+        let world = World::new("loop", MAX_PROFILE)?;
+        let mut runtime = world.open()?;
+        let (inbox, messages) = channel();
+        let asking = std::thread::spawn(move || {
+            let (answer, answered) = sync_channel(1);
+            let sent = inbox.send(Message::Ask(Request::Status, answer)).is_ok();
+            let response = answered.recv_timeout(Duration::from_secs(5)).ok();
+            let _ = inbox.send(Message::Stop);
+            sent && matches!(response, Some(Response::Status { .. }))
+        });
+        runtime.run(&messages);
+        assert!(asking.join().is_ok_and(|ok| ok) && world.all_bios());
+        assert!(!world.backend.writes().is_empty());
+        Ok(())
+    }
+}

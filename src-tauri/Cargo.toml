@@ -74,8 +74,9 @@ workspace = true
 
 # 8.2a: `vanta-dpi-service` is its own package so that WinDivert never becomes a dependency of the app. Plain
 # `cargo build` builds the app and the service's library; `--workspace` (and `pnpm tauri dev|build`) the service too.
+# 9.1: the same for `vanta-hw-service` (PawnIO, fans). It has lints of its own: the only package with `unsafe`, in two files.
 [workspace]
-members = ["crates/vanta-dpi-service"]
+members = ["crates/vanta-dpi-service", "crates/vanta-hw-service"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
