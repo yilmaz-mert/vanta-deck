@@ -12,9 +12,9 @@ Windows-only Tauri v2 masaüstü uygulaması. Mimari, yol haritası ve tasarım 
 pnpm tauri dev                 # uygulamayı geliştirme modunda aç
 pnpm build                     # tsc -b + vite build
 pnpm typecheck                 # yalnızca TS kontrolü
-cd src-tauri && cargo check --all-targets
-cd src-tauri && cargo test
-cd src-tauri && cargo clippy --all-targets
+cd src-tauri && cargo check --workspace --all-targets
+cd src-tauri && cargo test --workspace
+cd src-tauri && cargo clippy --workspace --all-targets
 ```
 `pnpm tauri …` doğrudan CLI değil `scripts/tauri.mjs` sarmalayıcısıdır: Windows'ta MSVC ortamı yoksa x64 C++ araç seti tam olan VS kurulumunun `vcvars64.bat`'ını yükler (bu makinede VS Community 2026'nın C++ araç seti eksik; çıplak `cargo` `LNK1104: msvcrt.lib` verir). Çıplak `cargo` komutlarını "x64 Native Tools Command Prompt" (BuildTools 2026) içinden çalıştır.
 
@@ -33,6 +33,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 - `arc-unpack-vanta` (sessiz kurulum motoru, `modules/torrent/{sidecar,engine,install_run}.rs`): ayrı süreç; `sidecars/arc-unpack.lock.json` ikilinin URL + SHA-256 + boyutunu sabitler, ikili `FILE_SHARE_READ` ile yalnızca okuma için açılıp hash'i doğrulanarak **kilitli** çalıştırılır (uyuşmazlık = `AppError::Integrity`, UAC yok). İlerleme/sonuç çalışma klasöründeki `events.jsonl` ile gelir, iptal `cancel` dosyasıyla; yükseltilmiş yolda `VANTA_PARENT_PID` ortam değişkeni betiğe `--parent-pid` + `--parent-start-time` eklettirir, böylece Vanta ölünce motor sonlanır ve yeniden kullanılan pid onun yerine geçemez. `remove_partial` yalnızca taze/boş klasörde başlamış çalışmanın hedefinde çalışır; bağlantıları izlemez. Kaynak: `JoeyKhd/arc-unpacker` (MIT / Apache-2.0) fork'u; lisans atfı korunur. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.3 (Adım 4.6c).
 - `modules/network/` (Adım 8.1): Windows 11'in kendi DoH istemcisi, sürücü ve servis yok. Okuma yönetici istemez; değişiklik yalnızca `core::elevate::run_elevated_script` ile, tek UAC onayında, sabit metin + ayrıştırılmış değerden (u32 indeks, `IpAddr`, biçimi denetlenmiş GUID, `model::doh_template`) kurulan betikle yapılır. Betiğe denetlenmemiş metin ekleme. Önceki durum değişiklikten önce yazılır; sonuç Windows'tan geri okunur. `EnableAutoDoh` yazılmaz. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.8.
 - Repack Oyunlar'ın tek kaynağı `modules/catalog`'tur (kullanıcının eklediği Hydra biçimli JSON kataloglar; frontend `features/catalog`, sayfa/sekme kimliği `catalog`). Uygulamaya kaynak adresi gömülmez; magnet ve bağlantılar Rust'ta kalır, webview yalnızca kimlik gönderir. Eski RSS modülü (`feeds`) Adım 5.3'te kaldırıldı, geri eklenmez. Kaldırılan bir özelliğin `$APPDATA` klasörü `core/retired.rs` listesine eklenir. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.7.
+- `src-tauri/crates/vanta-dpi-service/` (Adım 8.2a): DPI motoru ve `VantaDeckDpi` servisi, ayrı workspace üyesi. WinDivert yalnızca bu pakette, yalnızca `divert.rs`'te ve dinamik bağlı; `vanta-deck` paketine `windivert` eklenmez. Mantık kütüphanede sürücüsüz sınanır; anlaşılmayan paket olduğu gibi geri gönderilir; `exclude` her katmanı ezer. Servisi kurmak, `--console` ile çalıştırmak ya da sürücü yüklemek geliştiricinin gerçek ağını değiştirir: yalnızca kullanıcı isterse. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.9.
 - Şema değişikliği = `core/db.rs` `MIGRATIONS` dizisine yeni giriş; yayımlanmış migration düzenlenmez.
 - `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`).
 - `src/lib/tauri.ts` — tipli IPC seam'i. `src/app/` — uygulama geneli store'lar ve navigasyon metadatası. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
