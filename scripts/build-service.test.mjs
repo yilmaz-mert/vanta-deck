@@ -3,10 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { placeBinary } from "./build-dpi-service.mjs";
+import { placeBinary } from "./build-service.mjs";
 
 test("a changed service file is newer than the last build, an unchanged one is not touched", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vanta-dpi-place-"));
+  const dir = mkdtempSync(join(tmpdir(), "vanta-service-place-"));
   try {
     const [built, wanted] = [join(dir, "built.exe"), join(dir, "binaries", "service.exe")];
     const old = new Date(Date.now() - 3_600_000);

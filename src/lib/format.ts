@@ -47,6 +47,16 @@ export function formatPercent(share: number): string {
   return getT().common.percent(formatDecimal(percent, percent === 100 ? 0 : 1));
 }
 
+/** A measured share (0–100) in whole percents: `%42` (tr), `42%` (en). Not for progress: it rounds to the nearest. */
+export function formatWholePercent(percent: number): string {
+  return getT().common.percent(String(Math.round(percent)));
+}
+
+/** `54 °C` */
+export function formatTemp(celsius: number): string {
+  return `${Math.round(celsius)} °C`;
+}
+
 /** `45 sn`, `12 dk`, `3 sa 5 dk`, `2 gün` (in the interface language). */
 export function formatEta(secs: number): string {
   const t = getT().torrent.eta;

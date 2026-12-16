@@ -70,6 +70,18 @@ test("every code Rust sends has a text in both languages", () => {
     ["dpi.startFailed", { code: 5 }],
     ["dpi.stopFailed", { code: 5 }],
     ["dpi.domainLimit", { max: 500 }],
+    ...["setupBusy", "notInstalled", "notRunning", "serviceFileMissing", "downloadMismatch", "antivirus", "userUnknown", "pawnioFailed", "denied"].map((c) => [`hardware.${c}`, {}]),
+    ...["timeout", "unreachable", "configNotWritten", "profileFixed"].map((c) => [`hardware.${c}`, {}]),
+    ["hardware.installFailed", { step: 16 }],
+    ["hardware.uninstallFailed", { step: 18 }],
+    ["hardware.startFailed", { code: 5 }],
+    ["hardware.stopFailed", { code: 5 }],
+    ["hardware.nameTooLong", { max: 40 }],
+    // What the service itself reports (crates/vanta-hw-service/src/error.rs and its engine's warnings).
+    ...["configInvalid", "configUnreadable", "fileNotSaved", "badRequest", "unknownFan", "unknownProfile", "readOnlyFan", "busy", "tooHot"].map((c) => [`hardware.${c}`, {}]),
+    ...["driverMissing", "notElevated", "driverOpenFailed", "moduleMissing", "moduleHash", "moduleRejected", "driverFailed", "busBusy"].map((c) => [`hardware.${c}`, {}]),
+    ...["noController", "controllerFailed", "foreignBackup", "serviceFailed", "pipeFailed"].map((c) => [`hardware.${c}`, {}]),
+    ...["critical", "calibrationTooHot", "sensorLost", "fanStalled"].map((c) => [`hardware.${c}`, {}]),
   ];
   for (const [code, params] of codes) {
     for (const m of [tr, en]) assert.equal(typeof codedText({ code, params }, m), "string", code);

@@ -291,6 +291,7 @@ mod tests {
         assert!(!permissions.iter().any(|p| p.starts_with("allow-library-")), "no game extras, links, screenshots or moving games");
         let network: Vec<&str> = permissions.iter().copied().filter(|p| p.starts_with("allow-network-")).collect();
         assert_eq!(network, ["allow-network-service-status"], "one read-only word: no DNS, and nothing that starts, stops or sets up the DPI engine");
+        assert!(!permissions.iter().any(|p| p.starts_with("allow-hardware-")), "no fan control and no service installation");
         assert!(permissions.contains(&"allow-quit-app") && !permissions.contains(&"allow-confirm-quit"), "the widget may ask to quit, not skip the question");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())

@@ -12,8 +12,9 @@ use base64::engine::general_purpose::STANDARD;
 
 use vanta_dpi_service::config::Config;
 
-use super::lock::Checked;
 use super::model::DpiSetupError;
+use crate::core::setup_files::Checked;
+use crate::core::win_service::UserSid;
 
 const INSTALL: &str = include_str!("install.ps1");
 const UNINSTALL: &str = include_str!("uninstall.ps1");
@@ -28,38 +29,6 @@ const EXIT_DRIVER_LEFT: i32 = 40;
 /// share the WinDivert driver.
 pub const OTHER_TOOLS: &[&str] =
     &["breeze-flow", "goodbyedpi", "winws", "winws2", "zapret", "ciadpi", "byedpi", "spoofdpi", "greentunnel", "powertunnel"];
-
-/// A Windows user's security identifier, in the one form the SDDL below takes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserSid(String);
-
-impl UserSid {
-    /// A person's account: local, domain (`S-1-5-21-…`) or Entra ID
-    /// (`S-1-12-1-…`). Nothing else may be given rights: not a group, not
-    /// "Everyone", not a service account.
-    pub fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.trim();
-        let numbers = raw.strip_prefix("S-1-5-21-").or_else(|| raw.strip_prefix("S-1-12-1-"))?;
-        let parts: Vec<&str> = numbers.split('-').collect();
-        let number = |part: &&str| !part.is_empty() && part.len() <= 10 && part.bytes().all(|b| b.is_ascii_digit()) && part.parse::<u32>().is_ok();
-        (parts.len() == 4 && parts.iter().all(number)).then(|| Self(raw.to_owned()))
-    }
-
-    /// `sc sdset`: SYSTEM and administrators as Windows sets them up; this user
-    /// gets `LC` (query status), `RP` (start), `WP` (stop) and `LO`
-    /// (interrogate). Not `DC` (change config), `SD` (delete), `WD`/`WO`
-    /// (rights, owner): any of those would make the user an administrator.
-    pub fn service_sddl(&self) -> String {
-        format!("D:(A;;CCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LCRPWPLO;;;{})", self.0)
-    }
-
-    /// The data folder: the user may list it and add files (not folders), and
-    /// read, change and delete the files in it, but not execute them
-    /// (`0x13019f` has no `FILE_EXECUTE`).
-    pub fn data_sddl(&self) -> String {
-        format!("O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200ab;;;{0})(A;OIIO;0x13019f;;;{0})", self.0)
-    }
-}
 
 /// When Windows starts the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,8 +108,8 @@ mod tests {
     use super::*;
     use crate::core::elevate;
     use crate::core::error::AppResult;
+    use crate::core::setup_files::tests::checked;
     use crate::core::test_support::scratch;
-    use crate::modules::network::dpi::lock;
 
     const USER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 
@@ -150,37 +119,11 @@ mod tests {
 
     fn sample(config: &Config, mode: StartMode) -> AppResult<String> {
         let dir = scratch("dpi ğ 'quote'")?;
-        let file = lock::tests::checked(dir.join("vanta-dpi-service.exe"))?;
+        let file = checked(dir.join("vanta-dpi-service.exe"))?;
         let script = install_script(&[&file], &sid()?, config, mode)?;
         drop(file);
         fs::remove_dir_all(dir)?;
         Ok(script)
-    }
-
-    #[test]
-    fn only_a_persons_sid_is_taken() {
-        assert!(UserSid::parse(" S-1-5-21-1-2-3-1001\r\n").is_some());
-        assert!(UserSid::parse("S-1-12-1-11-22-33-44").is_some(), "an Entra ID account");
-        for bad in [
-            "", "S-1-1-0", "S-1-5-18", "S-1-5-32-545", "S-1-5-21-1-2-3", "S-1-5-21-1-2-3-4-5", "S-1-5-21-1-2-3-", "S-1-5-21-1-2-3-x",
-            "S-1-5-21-1-2-3-4294967296", "S-1-5-21-1-2-3-1001)(A;;GA;;;WD", "S-1-5-21-1-2-3-1'; calc; '", "WD", "BA", "S-1-5-21-1-2-3-+1",
-        ] {
-            assert_eq!(UserSid::parse(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn the_user_may_start_and_stop_the_service_and_nothing_more() -> AppResult<()> {
-        let sddl = sid()?.service_sddl();
-        let aces: Vec<&str> = sddl.trim_start_matches("D:(").trim_end_matches(')').split(")(").collect();
-        let user: Vec<&&str> = aces.iter().filter(|ace| ace.ends_with(USER)).collect();
-        assert_eq!(user, [&format!("A;;LCRPWPLO;;;{USER}").as_str()]);
-        let rights = "LCRPWPLO".as_bytes().chunks(2).map(|r| String::from_utf8_lossy(r).into_owned()).collect::<Vec<_>>();
-        for refused in ["DC", "SD", "WD", "WO", "CC", "GA", "GW", "GX"] {
-            assert!(!rights.iter().any(|r| r == refused), "{refused}");
-        }
-        assert!(aces.iter().all(|ace| ["SY", "BA", USER].iter().any(|who| ace.ends_with(who))), "nobody else: {sddl}");
-        Ok(())
     }
 
     #[test]

@@ -550,6 +550,27 @@
   }
 }
 
+/* A native slider paints its own track white next to our dark accents; track and thumb are ours. `--share`: 0–1. */
+@utility slider {
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  &::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: linear-gradient(to right, var(--brand) calc(8px + (100% - 16px) * var(--share)), var(--track) 0);
+  }
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border: 2px solid var(--surface);
+    border-radius: 9999px;
+    background: var(--brand);
+  }
+}
+
 /* Radix dialogs (command palette, library dialogs) — enter only; exit is instant. */
 @keyframes palette-overlay-in {
   from { opacity: 0; }

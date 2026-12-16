@@ -17,6 +17,7 @@ use crate::core::{app_info, appearance, retired, secrets, shell, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
+use crate::modules::hardware::{self, commands as hw_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::maintenance::{self, commands as maint_cmd};
 use crate::modules::network::{self, commands as network_cmd, dpi::commands as dpi_cmd};
@@ -61,6 +62,7 @@ pub fn run() {
                 storage::init(app.handle(), db.clone(), &data_dir);
                 maintenance::init(app.handle(), db.clone(), &data_dir);
                 network::init(app.handle(), db.clone(), &bus)?;
+                hardware::init(app.handle(), db.clone(), &bus)?;
                 automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
                 cloud_save::init(app.handle(), db, bus.clone(), &busy, &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
@@ -225,6 +227,19 @@ pub fn run() {
             dpi_cmd::network_manage_auto_learned,
             dpi_cmd::network_test_dpi_access,
             dpi_cmd::network_find_best_dpi_profile,
+            hw_cmd::hardware_get_state,
+            hw_cmd::hardware_next_telemetry,
+            hw_cmd::hardware_install,
+            hw_cmd::hardware_uninstall,
+            hw_cmd::hardware_start,
+            hw_cmd::hardware_stop,
+            hw_cmd::hardware_set_profile,
+            hw_cmd::hardware_set_fan_settings,
+            hw_cmd::hardware_set_fan_label,
+            hw_cmd::hardware_boost,
+            hw_cmd::hardware_pause,
+            hw_cmd::hardware_identify_fan,
+            hw_cmd::hardware_calibrate,
         ])
         .build(tauri::generate_context!());
 
@@ -235,6 +250,8 @@ pub fn run() {
                 automation::shutdown(app);
                 // So does a DPI service a rule stopped or switched (asked only, not waited for).
                 network::shutdown(app);
+                // And the fan profile a rule asked for.
+                hardware::shutdown(app);
                 storage::shutdown(app);
                 // Saves being put back are finished, never left half replaced (bounded to 5 s).
                 tauri::async_runtime::block_on(cloud_save::shutdown(app));

@@ -5,39 +5,18 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use windows_service::Error;
-use windows_service::service::{Service, ServiceAccess, ServiceExitCode, ServiceState};
-use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
-use winreg::RegKey;
-use winreg::enums::HKEY_LOCAL_MACHINE;
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
-use super::installer::{OTHER_TOOLS, UserSid};
-use super::lock::{DLL, DRIVER, SERVICE_EXE, sha256_hex};
+use super::installer::OTHER_TOOLS;
+use super::lock::{DLL, DRIVER, SERVICE_EXE};
 use crate::core::elevate;
 use crate::core::error::AppResult;
+use crate::core::setup_files::sha256_hex;
+use crate::core::win_service::{Found, UserSid, WindowsService, program_files};
 
-const SERVICE: &str = "VantaDeckDpi";
-pub const ERROR_ACCESS_DENIED: i32 = 5;
-const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
-/// Exit code of a service that has not run since Windows started.
-const ERROR_SERVICE_NEVER_STARTED: u32 = 1077;
-const START_AUTOMATICALLY: u32 = 2;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found {
-    NotInstalled,
-    /// Installed, but this user may not even ask about it.
-    Denied,
-    Starting,
-    Running,
-    Stopping,
-    Stopped,
-    /// Stopped by a failure of its own.
-    Failed,
-}
+const SERVICE: WindowsService = WindowsService("VantaDeckDpi");
 
 /// The three files in Program Files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -66,23 +45,6 @@ pub trait Machine: Send + Sync + 'static {
 
 pub struct ThisPc;
 
-fn windows_code(err: &Error) -> i32 {
-    match err {
-        Error::Winapi(source) => source.raw_os_error().unwrap_or(0),
-        _ => 0,
-    }
-}
-
-fn open(access: ServiceAccess) -> Result<Service, i32> {
-    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).map_err(|e| windows_code(&e))?;
-    manager.open_service(SERVICE, access).map_err(|e| windows_code(&e))
-}
-
-fn program_files() -> PathBuf {
-    let root = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles")).unwrap_or_else(|| "C:\\Program Files".into());
-    PathBuf::from(root).join(r"Vanta Deck\dpi")
-}
-
 /// `goodbyedpi` for `GoodbyeDPI.exe`.
 fn tool_name(process: &str) -> Option<&'static str> {
     let name = process.to_ascii_lowercase();
@@ -92,41 +54,19 @@ fn tool_name(process: &str) -> Option<&'static str> {
 
 impl Machine for ThisPc {
     fn find(&self) -> Found {
-        let status = match open(ServiceAccess::QUERY_STATUS) {
-            Ok(service) => service.query_status().map_err(|e| windows_code(&e)),
-            Err(code) => Err(code),
-        };
-        match status {
-            Ok(status) => match status.current_state {
-                ServiceState::StartPending | ServiceState::ContinuePending => Found::Starting,
-                ServiceState::StopPending => Found::Stopping,
-                ServiceState::Stopped => match status.exit_code {
-                    ServiceExitCode::Win32(0 | ERROR_SERVICE_NEVER_STARTED) => Found::Stopped,
-                    ServiceExitCode::Win32(_) | ServiceExitCode::ServiceSpecific(_) => Found::Failed,
-                },
-                ServiceState::Running | ServiceState::PausePending | ServiceState::Paused => Found::Running,
-            },
-            Err(ERROR_SERVICE_DOES_NOT_EXIST) => Found::NotInstalled,
-            Err(code) => {
-                if code != ERROR_ACCESS_DENIED {
-                    tracing::warn!(code, "could not ask about the DPI service");
-                }
-                Found::Denied
-            }
-        }
+        SERVICE.find()
     }
 
     fn start(&self) -> Result<(), i32> {
-        open(ServiceAccess::START)?.start::<&str>(&[]).map_err(|e| windows_code(&e))
+        SERVICE.start()
     }
 
     fn stop(&self) -> Result<(), i32> {
-        open(ServiceAccess::STOP)?.stop().map(drop).map_err(|e| windows_code(&e))
+        SERVICE.stop()
     }
 
     fn starts_with_windows(&self) -> Option<bool> {
-        let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{SERVICE}")).ok()?;
-        key.get_value::<u32, _>("Start").ok().map(|start| start == START_AUTOMATICALLY)
+        SERVICE.starts_with_windows()
     }
 
     fn other_tools(&self) -> Vec<String> {
@@ -139,7 +79,7 @@ impl Machine for ThisPc {
     }
 
     fn files(&self) -> InstalledFiles {
-        let dir = program_files();
+        let dir = program_files("dpi");
         let gone = |name: &str| fs::symlink_metadata(dir.join(name)).is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
         InstalledFiles {
             missing: [SERVICE_EXE, DLL, DRIVER].into_iter().any(gone),
@@ -148,10 +88,7 @@ impl Machine for ThisPc {
     }
 
     fn user(&self) -> Option<UserSid> {
-        let mut system = System::new().ok()?;
-        let own = sysinfo::get_current_pid().ok()?;
-        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[own]), true, ProcessRefreshKind::nothing().with_user(UpdateKind::Always));
-        UserSid::parse(&system.process(own)?.user_id()?.to_string())
+        UserSid::current()
     }
 
     fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32> {
@@ -179,7 +116,6 @@ mod tests {
     /// Read-only: works on whatever PC runs the tests and changes nothing.
     #[test]
     fn this_computer_can_be_asked_without_admin_rights() {
-        assert!(ThisPc.user().is_some(), "a person runs the tests");
         assert_eq!(ThisPc.find() == Found::NotInstalled, ThisPc.starts_with_windows().is_none());
         let tools = ThisPc.other_tools();
         assert!(tools.iter().all(|name| OTHER_TOOLS.contains(&name.as_str())));

@@ -64,7 +64,11 @@ jwalk = "0.8"
 # its import library is part of the app. `windows-service`: query / start / stop of `VantaDeckDpi` through a safe API.
 vanta-dpi-service = { path = "crates/vanta-dpi-service", default-features = false }
 windows-service = "0.8"
-flate2 = "1"                                                   # the two files of the pinned WinDivert archive (already in the tree)
+flate2 = "1"                                                   # single files of the pinned WinDivert and PawnIO archives (already in the tree)
+
+# Step 9.2 — hardware and fans. The library only, with what a standard user can measure (`driverless`: NVML, sysinfo): no
+# PawnIO code and no `unsafe` is part of the app. Config, profiles and the pipe's protocol are the service's own types.
+vanta-hw-service = { path = "crates/vanta-hw-service", default-features = false, features = ["driverless"] }
 
 [dev-dependencies]
 anyhow = "1"                                                   # already in the tree; librqbit's storage trait, which a test implements, is written in it

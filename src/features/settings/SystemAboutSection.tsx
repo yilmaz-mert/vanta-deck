@@ -112,7 +112,7 @@ const ROADMAP: ReadonlyArray<{ phase: number; items: ReadonlyArray<{ id: Roadmap
       { id: "dns", status: "done" },
       { id: "dpi", status: "done" },
       { id: "service", status: "done" },
-      { id: "fans", status: "next" },
+      { id: "fans", status: "done" },
     ],
   },
 ];

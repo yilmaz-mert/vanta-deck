@@ -422,6 +422,9 @@ mod tests {
         world.write_config("{ broken")?;
         assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|_| ()), Err("hardware.configInvalid".into()));
         assert_eq!(runtime.snapshot().profile, "gaming", "goes on with what it had");
+        world.write_config(MAX_PROFILE)?;
+        assert!(ask(&mut runtime, Request::PauseBios { paused: true }).is_ok());
+        assert!(ask(&mut runtime, Request::ReloadConfig).is_ok_and(|s| s.profile == "max" && s.engine.paused), "new settings do not lift the pause");
         world.write_config("{}")?;
         assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|s| s.profile), Ok("bios".into()));
         runtime.tick(1.0);

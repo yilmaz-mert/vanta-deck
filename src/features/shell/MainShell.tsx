@@ -15,6 +15,7 @@ import "@/features/catalog/catalogCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import "@/features/maintenance-hub/maintenanceCommands";
+import "@/features/hardware/hardwareCommands";
 import "@/features/network/networkCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";

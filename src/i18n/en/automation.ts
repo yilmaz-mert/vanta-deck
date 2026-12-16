@@ -46,7 +46,7 @@ export const automation: Messages["automation"] = {
     systemSleep: "Sleep the PC",
     close: (first) => `Close: ${first}`,
     closeMore: (first, more) => `Close: ${first} +${more}`,
-    fanProfile: "Fan profile",
+    fanProfile: (profile) => `Fan: ${profile}`,
   },
   undo: { onExit: "Undo on close", sleep: "60 s to cancel", close: "Not reopened" },
   band: {
@@ -127,6 +127,8 @@ export const automation: Messages["automation"] = {
     dpi: "DPI engine",
     dpiNote:
       "Goes back when the game closes. If you stop it, your Discord connection may drop during the game. Does nothing when the DPI engine is not installed or not running.",
+    fan: "Fan profile",
+    fanNote: "Goes back to the earlier profile when the game closes. Does nothing when the hardware service is not installed or not running, or while you leave the fans to the BIOS.",
     programs: "Programs to close",
     protectedWarning: (hint) =>
       `Only the programs you name are closed when the game starts; unsaved work may be lost and the program is not reopened. System and anti-cheat processes are never closed (${hint}).`,
@@ -144,7 +146,7 @@ export const automation: Messages["automation"] = {
       cloudBackup: "Back up with Cloud Save",
       systemSleep: "Sleep the PC (60 s countdown)",
       closeProcesses: "Focus Mode: close programs",
-      fanProfile: "Fan profile (a later version)",
+      fanProfile: "Switch the fan profile",
       networkDpiProfile: "Stop the DPI engine or switch its profile",
     },
   },

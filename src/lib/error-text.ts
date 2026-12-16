@@ -22,6 +22,9 @@ export interface ErrorCode {
 type DpiTexts = Messages["errors"]["dpi"];
 type PlainDpiText = { [K in keyof DpiTexts]: DpiTexts[K] extends string ? K : never }[keyof DpiTexts];
 
+type HardwareTexts = Messages["errors"]["hardware"];
+type PlainHardwareText = { [K in keyof HardwareTexts]: HardwareTexts[K] extends string ? K : never }[keyof HardwareTexts];
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** The `code`/`params` pair of an IPC error or event payload, if it has one. */
@@ -178,6 +181,56 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "dpi.serviceFailed":
       // Texts without a value are named like their code.
       return e.dpi[coded.code.slice("dpi.".length) as PlainDpiText];
+    case "hardware.installFailed":
+      return withValue("step", e.hardware.installFailed);
+    case "hardware.uninstallFailed":
+      return withValue("step", e.hardware.uninstallFailed);
+    case "hardware.startFailed":
+      return withValue("code", e.hardware.startFailed);
+    case "hardware.stopFailed":
+      return withValue("code", e.hardware.stopFailed);
+    case "hardware.nameTooLong":
+      return withValue("max", e.hardware.nameTooLong);
+    case "hardware.setupBusy":
+    case "hardware.notInstalled":
+    case "hardware.notRunning":
+    case "hardware.serviceFileMissing":
+    case "hardware.downloadMismatch":
+    case "hardware.antivirus":
+    case "hardware.userUnknown":
+    case "hardware.pawnioFailed":
+    case "hardware.denied":
+    case "hardware.timeout":
+    case "hardware.unreachable":
+    case "hardware.configNotWritten":
+    case "hardware.profileFixed":
+    case "hardware.configInvalid":
+    case "hardware.configUnreadable":
+    case "hardware.fileNotSaved":
+    case "hardware.badRequest":
+    case "hardware.unknownFan":
+    case "hardware.unknownProfile":
+    case "hardware.readOnlyFan":
+    case "hardware.busy":
+    case "hardware.tooHot":
+    case "hardware.driverMissing":
+    case "hardware.notElevated":
+    case "hardware.driverOpenFailed":
+    case "hardware.moduleMissing":
+    case "hardware.moduleHash":
+    case "hardware.moduleRejected":
+    case "hardware.driverFailed":
+    case "hardware.busBusy":
+    case "hardware.noController":
+    case "hardware.controllerFailed":
+    case "hardware.foreignBackup":
+    case "hardware.serviceFailed":
+    case "hardware.pipeFailed":
+    case "hardware.critical":
+    case "hardware.calibrationTooHot":
+    case "hardware.sensorLost":
+    case "hardware.fanStalled":
+      return e.hardware[coded.code.slice("hardware.".length) as PlainHardwareText];
     default:
       return null;
   }

@@ -12,6 +12,7 @@ use vanta_dpi_service::runtime::{AUTO_LIST_FILE, CONFIG_FILE, STATUS_FILE, Statu
 use vanta_dpi_service::strategy::QuicDropMode;
 
 use super::model::{DomainRow, DpiSettings, DpiSetupError, Tier};
+use crate::core::win_service::program_data;
 
 /// More than any of the files may hold.
 const MAX_READ: u64 = 2 * 1024 * 1024;
@@ -45,8 +46,7 @@ impl DataDir {
 
     /// The installed service's folder.
     pub fn installed() -> Self {
-        let shared = std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into());
-        Self(PathBuf::from(shared).join(r"Vanta Deck\dpi"))
+        Self(program_data("dpi"))
     }
 
     fn read(&self, name: &str) -> io::Result<Vec<u8>> {

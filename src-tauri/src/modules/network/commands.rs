@@ -34,9 +34,9 @@ pub async fn network_probe_dns(network: State<'_, Network>) -> AppResult<ProbeRe
     network.probe().await
 }
 
-/// Whether the DPI engine and the fan service (Phase 3B, not there yet) are
-/// installed and running. Read-only; also for the tray widget.
+/// Whether the DPI engine is installed and running. Read-only; also for the
+/// tray widget.
 #[tauri::command]
 pub async fn network_service_status(dpi: State<'_, Dpi>) -> AppResult<NetworkServices> {
-    Ok(NetworkServices { dpi: dpi.status().await?, ..NetworkServices::default() })
+    Ok(NetworkServices { dpi: dpi.status().await? })
 }

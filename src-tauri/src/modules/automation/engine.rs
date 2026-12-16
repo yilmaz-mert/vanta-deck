@@ -114,10 +114,7 @@ pub fn plan(happened: &Happened, rules: &[Rule], holds: &mut Holds) -> Vec<Step>
         let rule_ref = RuleRef { id: rule.id.clone(), name: rule.name.clone() };
         match rule.action.effect() {
             None if rule.action == Action::Notify => steps.push(Step::Notify { rule: rule_ref }),
-            None if rule.action.is_instant() => {
-                steps.push(Step::Run { rule: rule_ref, action: rule.action.clone(), game_id: game.map(str::to_owned) });
-            }
-            None => steps.push(Step::Skip { rule: rule_ref, reason: "Bu eylem Faz 3'te gelecek" }),
+            None => steps.push(Step::Run { rule: rule_ref, action: rule.action.clone(), game_id: game.map(str::to_owned) }),
             Some(_) if trigger != Trigger::GameLaunched => {
                 steps.push(Step::Skip { rule: rule_ref, reason: "Bu eylem yalnızca oyun açılınca çalışır" });
             }
@@ -233,13 +230,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_apply_is_forgotten_and_phase_three_actions_only_log() {
-        let rules = vec![
-            rule("power", Trigger::GameLaunched, None, Action::PowerPlan { plan: PowerPlan::HighPerformance }),
-            rule("fan", Trigger::GameLaunched, None, Action::FanProfile { profile: "Quiet".into() }),
-        ];
+    fn a_failed_apply_is_forgotten() {
+        let rules = vec![rule("power", Trigger::GameLaunched, None, Action::PowerPlan { plan: PowerPlan::HighPerformance })];
         let mut holds = Holds::default();
-        assert_eq!(ids(&plan(&launched("a"), &rules, &mut holds)), ["apply:power", "skip:fan"]);
+        assert_eq!(ids(&plan(&launched("a"), &rules, &mut holds)), ["apply:power"]);
         holds.forget(Effect::PowerPlan);
         assert!(plan(&exited("a"), &rules, &mut holds).is_empty(), "nothing was applied, nothing to undo");
     }
@@ -255,6 +249,17 @@ mod tests {
         assert_eq!(ids(&plan(&launched("valorant"), &rules, &mut holds)), ["apply:stop", "skip:light"], "one of them at a time");
         assert_eq!(ids(&plan(&exited("valorant"), &rules, &mut holds)), ["revert:NetworkDpi"]);
         assert_eq!(ids(&plan(&launched("hades"), &rules, &mut holds)), ["apply:light"]);
+    }
+
+    #[test]
+    fn a_fan_profile_is_held_by_its_games_like_every_lasting_action() {
+        let fans = |profile: &str| Action::FanProfile { profile: profile.into() };
+        let rules = vec![rule("loud", Trigger::GameLaunched, None, fans("gaming")), rule("quiet", Trigger::GameLaunched, Some("b"), fans("silent"))];
+        let mut holds = Holds::default();
+        assert_eq!(ids(&plan(&launched("a"), &rules, &mut holds)), ["apply:loud"]);
+        assert_eq!(ids(&plan(&launched("b"), &rules, &mut holds)), ["skip:loud", "skip:quiet"], "the first game's profile stays");
+        assert!(plan(&exited("a"), &rules, &mut holds).is_empty());
+        assert_eq!(ids(&plan(&exited("b"), &rules, &mut holds)), ["revert:FanProfile"]);
     }
 
     #[test]

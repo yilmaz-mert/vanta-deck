@@ -3,7 +3,7 @@
  * `trigger → action → undo` flow shown on rule cards. Type-only imports: also
  * run by Node's test runner (`pnpm test`).
  */
-import type { AutomationAction, AutomationTemplate, AutomationTrigger, DpiProfileId } from "@/lib/tauri";
+import type { AutomationAction, AutomationTemplate, AutomationTrigger, DpiProfileId, FanProfileId } from "@/lib/tauri";
 import { getT } from "../i18n/index.ts";
 
 /**
@@ -55,6 +55,14 @@ export function dpiChoiceLabel(choice: string): string {
   return automation.actions.networkDpiProfile(names[choice]?.name ?? choice);
 }
 
+/** The fan profiles a rule may use (`automation::model::fan_label`). */
+export const FAN_CHOICES: readonly FanProfileId[] = ["bios", "silent", "balanced", "gaming", "max"];
+
+export function fanProfileName(profile: string): string {
+  const names: Partial<Record<string, string>> = getT().hardware.profiles;
+  return names[profile] ?? profile;
+}
+
 export function describeAction(action: AutomationAction): string {
   const { actions, plans } = getT().automation;
   switch (action.kind) {
@@ -73,14 +81,14 @@ export function describeAction(action: AutomationAction): string {
     case "closeProcesses":
       return actions.closeProcesses(action.names.join(", "));
     case "fanProfile":
-      return actions.fanProfile(action.profile);
+      return actions.fanProfile(fanProfileName(action.profile));
     case "networkDpiProfile":
       return dpiChoiceLabel(action.profile);
   }
 }
 
 /** Lasting actions hold while the game runs, so they exist only for "game launched" and are undone when it closes. */
-export const LASTING_ACTIONS: readonly AutomationAction["kind"][] = ["pauseDownloads", "limitDownloads", "powerPlan", "networkDpiProfile"];
+export const LASTING_ACTIONS: readonly AutomationAction["kind"][] = ["pauseDownloads", "limitDownloads", "powerPlan", "fanProfile", "networkDpiProfile"];
 
 export function revertsOnExit(action: AutomationAction): boolean {
   return LASTING_ACTIONS.includes(action.kind);
@@ -96,11 +104,9 @@ export const ACTION_TRIGGER: Partial<Record<AutomationAction["kind"], Automation
 /**
  * Whether an action can be saved with a trigger: lasting actions (they are
  * undone when the game closes) need "game launched"; each one-off action
- * has the trigger it makes sense for; a notice fits every trigger; fan
- * profiles (Phase 3B) cannot be saved yet.
+ * has the trigger it makes sense for; a notice fits every trigger.
  */
 export function actionFits(kind: AutomationAction["kind"], trigger: AutomationTrigger): boolean {
-  if (kind === "fanProfile") return false;
   if (kind === "notify") return true;
   const required = ACTION_TRIGGER[kind];
   return required === undefined ? trigger === "gameLaunched" : required === trigger;
@@ -144,7 +150,7 @@ function actionChip(action: AutomationAction): string {
       return rest.length === 0 ? chips.close(first ?? "—") : chips.closeMore(first ?? "—", rest.length);
     }
     case "fanProfile":
-      return chips.fanProfile;
+      return chips.fanProfile(fanProfileName(action.profile));
     case "networkDpiProfile":
       return dpiChoiceLabel(action.profile);
   }

@@ -47,8 +47,8 @@
 //!
 //! Used by the library (games that need admin), the torrent installer
 //! assistant (repack `setup.exe`, and the install engine sidecar) and the
-//! network module (DNS servers, the DPI service), always after an explicit
-//! user action.
+//! network module (DNS servers, the DPI service) and the hardware module (its
+//! service and the PawnIO driver), always after an explicit user action.
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use vanta_dpi_service::profiles::Profile;
+use vanta_hw_service::profiles as fan_profiles;
 
 use super::focus;
 use crate::core::error::{AppError, AppResult};
@@ -70,10 +71,9 @@ impl PowerPlan {
 }
 
 /// What a rule does. Torrent and power actions hold while the game runs
-/// and are undone when it closes, and so are those of the DPI engine;
-/// `Notify`, `CloudBackup`, `SystemSleep` and `CloseProcesses` happen once,
-/// when the rule fires. `FanProfile` is reserved (Phase 3B) and cannot be
-/// saved yet.
+/// and are undone when it closes, and so are those of the DPI engine and the
+/// fans; `Notify`, `CloudBackup`, `SystemSleep` and `CloseProcesses` happen
+/// once, when the rule fires.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Action {
@@ -93,7 +93,9 @@ pub enum Action {
     /// Focus mode: close these background programs (`name.exe`) when the game
     /// starts. Critical Windows and anti-cheat programs are refused (`focus`).
     CloseProcesses { names: Vec<String> },
-    /// Phase 3B (hardware sidecar): a fan curve profile.
+    /// A fan profile (Step 9.2, [`fan_label`]) while the game runs; the user's
+    /// own one returns when it closes. Does nothing when the hardware service
+    /// is not installed or not running.
     FanProfile { profile: String },
     /// The **network** DPI engine (Step 8.2b): `stop` it while the game runs,
     /// or use another of its ready-made profiles ([`dpi_command`]); undone when
@@ -112,6 +114,7 @@ pub enum Effect {
     LimitDownloads,
     PowerPlan,
     NetworkDpi,
+    FanProfile,
 }
 
 /// What a `networkDpiProfile` action's value asks of the DPI engine: `stop`,
@@ -137,20 +140,30 @@ pub fn dpi_label(command: NetworkDpiCommand) -> &'static str {
     }
 }
 
+/// A ready-made fan profile as the history names it; `None`: there is none
+/// of that name.
+pub fn fan_label(profile: &str) -> Option<&'static str> {
+    match profile {
+        fan_profiles::BIOS => Some("BIOS"),
+        fan_profiles::SILENT => Some("Sessiz"),
+        fan_profiles::BALANCED => Some("Dengeli"),
+        fan_profiles::GAMING => Some("Oyun"),
+        fan_profiles::MAX => Some("Maksimum"),
+        _ => None,
+    }
+}
+
 impl Action {
+    /// `None`: done once when the rule fires, nothing to undo.
     pub fn effect(&self) -> Option<Effect> {
         match self {
             Self::PauseDownloads => Some(Effect::PauseDownloads),
             Self::LimitDownloads { .. } => Some(Effect::LimitDownloads),
             Self::PowerPlan { .. } => Some(Effect::PowerPlan),
             Self::NetworkDpiProfile { .. } => Some(Effect::NetworkDpi),
-            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } | Self::FanProfile { .. } => None,
+            Self::FanProfile { .. } => Some(Effect::FanProfile),
+            Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. } => None,
         }
-    }
-
-    /// Done once when the rule fires, nothing to undo.
-    pub fn is_instant(&self) -> bool {
-        matches!(self, Self::Notify | Self::CloudBackup | Self::SystemSleep | Self::CloseProcesses { .. })
     }
 }
 
@@ -326,7 +339,7 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
     }
     let mut action = input.action;
     match &mut action {
-        Action::FanProfile { .. } => return bad("Fan profilleri Faz 3'teki servisle gelecek"),
+        Action::FanProfile { profile } if fan_label(profile).is_none() => return bad("Bilinmeyen fan profili"),
         Action::NetworkDpiProfile { profile } if dpi_command(profile).is_none() => return bad("Bilinmeyen DPI profili"),
         Action::CloseProcesses { names } => {
             if input.trigger != Trigger::GameLaunched {
@@ -348,7 +361,7 @@ pub fn validated(input: RuleInput) -> AppResult<RuleInput> {
             )));
         }
         action if action.effect().is_some() && input.trigger != Trigger::GameLaunched => {
-            return bad("İndirme, güç planı ve DPI eylemleri yalnızca \"Oyun açıldığında\" çalışır; oyun kapanınca geri alınır");
+            return bad("İndirme, güç planı, DPI ve fan eylemleri yalnızca \"Oyun açıldığında\" çalışır; oyun kapanınca geri alınır");
         }
         _ => {}
     }
@@ -373,7 +386,14 @@ mod tests {
         assert!(validated(input(Trigger::GameExited, Action::PauseDownloads)).is_err(), "lasting actions need a launch");
         assert!(validated(input(Trigger::GameLaunched, Action::LimitDownloads { kbps: 10 })).is_err());
         assert!(validated(input(Trigger::GameLaunched, Action::LimitDownloads { kbps: 1024 })).is_ok());
-        assert!(validated(input(Trigger::GameLaunched, Action::FanProfile { profile: "Quiet".into() })).is_err(), "Phase 3");
+        let fans = |profile: &str| Action::FanProfile { profile: profile.into() };
+        for profile in fan_profiles::BUILTIN {
+            assert!(validated(input(Trigger::GameLaunched, fans(profile))).is_ok(), "{profile}");
+            assert!(validated(input(Trigger::GameExited, fans(profile))).is_err(), "undone when the game closes, so it needs a launch");
+        }
+        for profile in ["Quiet", "", "Gaming"] {
+            assert!(validated(input(Trigger::GameLaunched, fans(profile))).is_err(), "{profile}");
+        }
         let dpi = |profile: &str| Action::NetworkDpiProfile { profile: profile.into() };
         for profile in ["stop", "turkey_balanced", "turkey_disorder", "turkey_fake_ttl_low", "turkey_minimal"] {
             assert!(validated(input(Trigger::GameLaunched, dpi(profile))).is_ok(), "{profile}");

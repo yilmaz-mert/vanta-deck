@@ -418,6 +418,34 @@ const MIGRATIONS: &[&str] = &[
         path     TEXT NOT NULL UNIQUE COLLATE NOCASE,
         added_at INTEGER NOT NULL
     );",
+    // 27 — Step 9.2: fan profiles. The five ready-made ones are
+    // `vanta_hw_service::profiles`; `hardware_fan_configs` holds only the fans
+    // the user set differently in one of them (`settings_json` = that crate's
+    // `FanSettings`), `hardware_fans` the names and the empty sockets. `bios`
+    // never has a row in `hardware_fan_configs`: it always means "the BIOS's".
+    "CREATE TABLE hardware_fan_profiles (
+        id       TEXT PRIMARY KEY,
+        name     TEXT NOT NULL,
+        position INTEGER NOT NULL
+    );
+    INSERT INTO hardware_fan_profiles (id, name, position) VALUES
+        ('bios', 'BIOS', 0), ('silent', 'Sessiz', 1), ('balanced', 'Dengeli', 2), ('gaming', 'Oyun', 3), ('max', 'Maksimum', 4);
+    CREATE TABLE hardware_settings (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        active_profile TEXT NOT NULL DEFAULT 'bios' REFERENCES hardware_fan_profiles(id)
+    );
+    INSERT INTO hardware_settings (id) VALUES (1);
+    CREATE TABLE hardware_fan_configs (
+        profile_id    TEXT NOT NULL CHECK (profile_id <> 'bios') REFERENCES hardware_fan_profiles(id) ON DELETE CASCADE,
+        fan_id        TEXT NOT NULL,
+        settings_json TEXT NOT NULL,
+        PRIMARY KEY (profile_id, fan_id)
+    );
+    CREATE TABLE hardware_fans (
+        fan_id TEXT PRIMARY KEY,
+        name   TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0
+    );",
 ];
 
 #[derive(Clone)]
@@ -658,6 +686,35 @@ mod tests {
             c.execute("INSERT INTO network_dpi_domains (domain, tier) VALUES ('a.example', 'include')", [])?;
             assert!(c.execute("INSERT INTO network_dpi_domains (domain, tier) VALUES ('A.example', 'exclude')", []).is_err(), "an own name is on one list");
             assert!(c.execute("INSERT INTO network_dpi_domains (domain, tier) VALUES ('b.example', 'maybe')", []).is_err());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_27_brings_the_five_fan_profiles_and_leaves_the_fans_to_the_bios() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..26] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 26)?;
+        conn.execute("UPDATE network_dpi_settings SET profile = 'turkey_minimal'", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let dpi: String = c.query_row("SELECT profile FROM network_dpi_settings", [], |r| r.get(0))?;
+            assert_eq!(dpi, "turkey_minimal", "earlier settings kept");
+            let mut query = c.prepare("SELECT id, name FROM hardware_fan_profiles ORDER BY position")?;
+            let profiles = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
+            let names: Vec<(&str, &str)> = profiles.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect();
+            assert_eq!(names, [("bios", "BIOS"), ("silent", "Sessiz"), ("balanced", "Dengeli"), ("gaming", "Oyun"), ("max", "Maksimum")]);
+            let active: String = c.query_row("SELECT active_profile FROM hardware_settings", [], |r| r.get(0))?;
+            assert_eq!(active, "bios");
+            assert!(c.execute("INSERT INTO hardware_settings (id) VALUES (2)", []).is_err(), "one row only");
+            assert!(c.execute("UPDATE hardware_settings SET active_profile = 'turbo'", []).is_err());
+            let fan = "INSERT INTO hardware_fan_configs (profile_id, fan_id, settings_json) VALUES (?1, 'a/1', '{}')";
+            assert!(c.execute(fan, ["bios"]).is_err() && c.execute(fan, ["turbo"]).is_err());
+            c.execute(fan, ["silent"])?;
             Ok(())
         })
     }

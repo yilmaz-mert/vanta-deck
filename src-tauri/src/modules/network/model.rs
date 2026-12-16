@@ -204,10 +204,9 @@ pub struct ProbeReport {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkServices {
-    /// DPI bypass engine (Step 8.2).
+    /// DPI bypass engine (Step 8.2). The fan service answers for itself
+    /// (`hardware_get_state`).
     pub dpi: ServiceStatus,
-    /// Fan service (Phase 3B).
-    pub fan: ServiceStatus,
 }
 
 /// Why a DNS action was refused or failed. Coded (`dns.*`), so the frontend

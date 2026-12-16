@@ -17,8 +17,8 @@ use vanta_dpi_service::profiles::Profile;
 
 use super::config::{self, DataDir};
 use super::installer::{self, StartMode};
-use super::lock::{self, Checked, Staging};
-use super::machine::{ERROR_ACCESS_DENIED, Found, InstalledFiles, Machine};
+use super::lock;
+use super::machine::{InstalledFiles, Machine};
 use super::model::{
     DomainEdit, DomainList, DomainRow, DpiCounters, DpiSettings, DpiSetupError, DpiState, LearnedAction, Tier, UninstallReport,
 };
@@ -27,11 +27,9 @@ use crate::core::db::Db;
 use crate::core::error::{AppResult, ErrorCode};
 use crate::core::event_bus::NetworkDpiCommand;
 use crate::core::service_status::ServiceStatus;
+use crate::core::setup_files::{BLOCKED_CODES, Checked};
+use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, UserSid};
 
-const ERROR_SERVICE_ALREADY_RUNNING: i32 = 1056;
-const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
-/// Windows' "virus infected", "virus deleted", "driver blocked from loading".
-const BLOCKED: [i32; 3] = [225, 226, 1275];
 const POLL: Duration = Duration::from_millis(150);
 
 /// How long the service may take. Shorter in tests.
@@ -222,12 +220,12 @@ impl<M: Machine> Engine<M> {
     pub fn install(&self, archive: &[u8], service: &Checked) -> AppResult<()> {
         let sid = self.machine.user().ok_or(DpiSetupError::UserUnknown)?;
         let settings = self.db.run_blocking(|c| repo::settings(c))?;
-        let staging = Staging::unpack(archive, &self.staging)?;
+        let staging = lock::unpack(archive, &self.staging)?;
         let files: Vec<&Checked> = std::iter::once(service).chain(staging.files()).collect();
         self.run_install(&files, &sid, &settings, &staging.script_path())
     }
 
-    fn run_install(&self, files: &[&Checked], sid: &installer::UserSid, settings: &DpiSettings, script_path: &Path) -> AppResult<()> {
+    fn run_install(&self, files: &[&Checked], sid: &UserSid, settings: &DpiSettings, script_path: &Path) -> AppResult<()> {
         let was_running = self.is_running();
         let script = installer::install_script(files, sid, &self.wanted_config()?, StartMode::from_setting(settings.start_on_boot))?;
         let code = self.machine.run_elevated(&script, Some(script_path))?;
@@ -296,7 +294,7 @@ impl<M: Machine> Engine<M> {
                 self.forget_files();
                 return Err(match code {
                     ERROR_ACCESS_DENIED => DpiSetupError::Denied,
-                    code if BLOCKED.contains(&code) || self.files().missing => DpiSetupError::Antivirus,
+                    code if BLOCKED_CODES.contains(&code) || self.files().missing => DpiSetupError::Antivirus,
                     code => DpiSetupError::StartFailed(code),
                 }
                 .into());
@@ -500,8 +498,8 @@ mod tests {
 
     use super::*;
     use crate::core::error::AppError;
+    use crate::core::setup_files::tests::checked;
     use crate::core::test_support::scratch;
-    use crate::modules::network::dpi::installer::UserSid;
 
     /// A computer that does what it is asked: scripts and the service are only
     /// remembered.
@@ -756,7 +754,7 @@ mod tests {
     #[test]
     fn installing_is_one_prompt_and_updating_starts_the_service_again() -> AppResult<()> {
         let w = World::new(Found::NotInstalled)?;
-        let file = lock::tests::checked(w.root.join("service.exe"))?;
+        let file = checked(w.root.join("service.exe"))?;
         let sid = w.pc.user().ok_or(DpiSetupError::UserUnknown)?;
         let install = |w: &World| w.engine.run_install(&[&file], &sid, &w.settings()?, &w.root.join("setup.ps1"));
         *lock(&w.pc.answer) = || Err(AppError::ElevationCancelled);
@@ -779,7 +777,7 @@ mod tests {
     #[test]
     fn an_archive_that_is_not_the_official_one_asks_for_no_prompt() -> AppResult<()> {
         let w = World::new(Found::NotInstalled)?;
-        let file = lock::tests::checked(w.root.join("service.exe"))?;
+        let file = checked(w.root.join("service.exe"))?;
         assert_eq!(code(w.engine.install(b"PK something else", &file)).as_deref(), Some("dpi.archiveMismatch"));
         assert!(lock(&w.pc.scripts).is_empty());
         Ok(())

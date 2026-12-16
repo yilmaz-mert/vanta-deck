@@ -1,0 +1,159 @@
+//! The elevated scripts: what goes into them and what their exit codes mean.
+//!
+//! `install.ps1` and `uninstall.ps1` are fixed text. What is filled in is
+//! base64 (file paths, the config), hex (SHA-256) and the user's SID after a
+//! strict check. They travel as a file whose hash is on the elevated command
+//! line (`core::elevate::run_elevated_script_file`).
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
+use vanta_hw_service::config::Config;
+
+use super::model::HardwareError;
+use crate::core::setup_files::Checked;
+use crate::core::win_service::UserSid;
+
+const INSTALL: &str = include_str!("install.ps1");
+pub const UNINSTALL: &str = include_str!("uninstall.ps1");
+
+/// An antivirus took a file.
+const EXIT_BLOCKED: i32 = 14;
+/// PawnIO's own installer did not succeed.
+const EXIT_PAWNIO: i32 = 19;
+
+/// `files` are already checked and held; the script checks them again at
+/// their destination.
+pub fn install_script(files: &[&Checked], sid: &UserSid, config: &Config) -> Result<String, HardwareError> {
+    let mut list = Vec::new();
+    for file in files {
+        // A path Windows can hold but text cannot: nothing to be done with it here.
+        let from = file.path().to_str().map(|text| STANDARD.encode(text)).ok_or(HardwareError::InstallFailed(0))?;
+        list.push(format!("  @{{ Name = '{}'; Sha256 = '{}'; From = '{from}' }}", file.name, file.sha256));
+    }
+    let config = serde_json::to_vec_pretty(config).map_err(|_| HardwareError::ConfigNotWritten)?;
+    Ok(INSTALL
+        .replace("@FILES@", &list.join("\n"))
+        .replace("@CONFIG@", &STANDARD.encode(config))
+        .replace("@USER@", sid.as_str())
+        .replace("@SERVICE_SDDL@", &sid.service_sddl())
+        .replace("@DATA_SDDL@", &sid.data_sddl()))
+}
+
+pub fn installed(code: i32) -> Result<(), HardwareError> {
+    match code {
+        0 => Ok(()),
+        EXIT_BLOCKED => Err(HardwareError::Antivirus),
+        EXIT_PAWNIO => Err(HardwareError::PawnIoFailed),
+        step => Err(HardwareError::InstallFailed(step)),
+    }
+}
+
+pub fn uninstalled(code: i32) -> Result<(), HardwareError> {
+    if code == 0 { Ok(()) } else { Err(HardwareError::UninstallFailed(code)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::process::Command;
+
+    use vanta_hw_service::config::Profile;
+    use vanta_hw_service::protocol::{SERVICE_NAME, is_user_sid};
+
+    use super::*;
+    use crate::core::elevate;
+    use crate::core::error::AppResult;
+    use crate::core::setup_files::tests::checked;
+    use crate::core::test_support::scratch;
+
+    const USER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+
+    fn sid() -> Result<UserSid, HardwareError> {
+        UserSid::parse(USER).ok_or(HardwareError::UserUnknown)
+    }
+
+    fn sample(config: &Config) -> AppResult<String> {
+        let dir = scratch("hw ğ 'quote'")?;
+        let file = checked(dir.join("vanta-hw-service.exe"))?;
+        let script = install_script(&[&file], &sid()?, config)?;
+        drop(file);
+        fs::remove_dir_all(dir)?;
+        Ok(script)
+    }
+
+    #[test]
+    fn the_install_script_holds_only_checked_values() -> AppResult<()> {
+        let evil = Profile { id: "a'; calc; '".into(), fans: Default::default(), others: Default::default() };
+        let script = sample(&Config { profiles: vec![evil], ..Config::default() })?;
+        assert!(!script.contains("calc") && !script.contains("'quote'"), "config and paths travel as base64");
+        assert!(script.lines().filter(|l| l.contains('@')).all(|l| l.contains("@(") || l.contains("@{") || l.trim_start().starts_with('#')), "every place is filled");
+        assert!(script.is_ascii() && !script.contains('`'));
+        assert!(script.contains(&sid()?.service_sddl()) && script.contains(&sid()?.data_sddl()));
+        assert!(script.contains(&format!("$user = '{USER}'")) && is_user_sid(USER), "the service takes the same form");
+        Ok(())
+    }
+
+    /// The order and the places the whole protection rests on.
+    #[test]
+    fn programs_lie_where_the_user_cannot_write_and_pawnio_is_never_replaced() -> AppResult<()> {
+        let script = sample(&Config::default())?;
+        for line in [
+            "$exe = $bin + '\\vanta-hw-service.exe'",
+            "$to = $bin + '\\' + $f.Name",
+            "$pawnio = $bin + '\\PawnIO_setup.exe'",
+            "Set-Folder $bin $binAcl",
+            "Set-Folder $data $dataAcl",
+            "$dataAcl = $binAcl",
+            "if (-not (Test-PawnIo)) {",
+            "-StartupType 'Manual'",
+            "restart/1000/restart/10000/restart/60000",
+        ] {
+            assert!(script.contains(line), "{line}");
+        }
+        let at = |text: &str| script.find(text).unwrap_or(0);
+        assert!(at("$got -ne $f.Sha256") < at("Start-Process -FilePath $pawnio"), "checked before it is run");
+        assert!(at("Set-Folder $settings $closedAcl") < at("WriteAllBytes($config") && at("WriteAllBytes($config") < at("Set-Folder $settings $settingsAcl"));
+        assert!(script.contains(&format!("$name = '{SERVICE_NAME}'")) && UNINSTALL.contains(&format!("$name = '{SERVICE_NAME}'")));
+        // Shared with other programs: neither script stops, removes or unloads it.
+        for text in [script.as_str(), UNINSTALL] {
+            assert!(!text.contains("-uninstall") && !text.to_lowercase().contains("delete pawnio") && !text.to_lowercase().contains("stop pawnio"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_does_not_stop_is_not_removed() {
+        let at = |text: &str| UNINSTALL.find(text).unwrap_or(usize::MAX);
+        assert!(at("exit 18") < at("& $sc delete") && at("& $sc delete") < at("Remove-Folder $bin"));
+        assert_eq!(UNINSTALL.matches("[IO.Directory]::Delete($path, $false)").count(), 1, "never a whole tree");
+        assert!(!UNINSTALL.contains('@') && UNINSTALL.is_ascii());
+    }
+
+    #[test]
+    fn exit_codes_say_what_happened() {
+        assert_eq!((installed(0), installed(14), installed(19)), (Ok(()), Err(HardwareError::Antivirus), Err(HardwareError::PawnIoFailed)));
+        assert_eq!(installed(16), Err(HardwareError::InstallFailed(16)));
+        assert_eq!((uninstalled(0), uninstalled(18)), (Ok(()), Err(HardwareError::UninstallFailed(18))));
+    }
+
+    /// Parses only: nothing in the scripts runs.
+    #[test]
+    fn powershell_parses_both_scripts_and_windows_every_descriptor() -> AppResult<()> {
+        let install = sample(&Config::default())?;
+        for script in [install.as_str(), UNINSTALL] {
+            let parse = "$e = $null; [void][Management.Automation.Language.Parser]::ParseInput($env:VANTA_TEST, [ref]$null, [ref]$e); $e.Count; $e";
+            let output = Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", parse]).env("VANTA_TEST", script).output()?;
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "0", "{script}");
+        }
+        let descriptors: Vec<&str> = install.lines().filter_map(|l| l.split_once("'O:BAG:SYD:P")).filter_map(|(_, rest)| rest.strip_suffix('\'')).collect();
+        assert_eq!(descriptors.len(), 5, "program, shared, closed, settings, anchor");
+        for dacl in descriptors {
+            let read = "(New-Object Security.AccessControl.RawSecurityDescriptor($env:VANTA_TEST)).DiscretionaryAcl.Count";
+            let sddl = format!("O:BAG:SYD:P{dacl}");
+            let output = Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", read]).env("VANTA_TEST", &sddl).output()?;
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), dacl.matches('(').count().to_string(), "{sddl}");
+        }
+        Ok(())
+    }
+}

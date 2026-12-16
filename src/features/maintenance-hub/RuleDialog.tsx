@@ -7,6 +7,8 @@ import {
   addRule,
   DPI_CHOICES,
   dpiChoiceLabel,
+  FAN_CHOICES,
+  fanProfileName,
   formatRate,
   LASTING_ACTIONS,
   parseProgramNames,
@@ -58,6 +60,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
   const [kbps, setKbps] = useState(1024);
   const [plan, setPlan] = useState<PowerPlan>("highPerformance");
   const [dpi, setDpi] = useState("stop");
+  const [fan, setFan] = useState("gaming");
   const [programs, setPrograms] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -83,7 +86,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
           : kind === "networkDpiProfile"
             ? { kind, profile: dpi }
             : kind === "fanProfile"
-              ? { kind, profile: "" }
+              ? { kind, profile: fan }
               : { kind };
 
   const hasGame = triggerHasGame(trigger);
@@ -137,8 +140,8 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               options={ACTION_KINDS.map((k) => ({
                 value: k,
                 label: d.actionLabels[k],
-                // A one-off action switches the trigger itself; only the lasting ones and Phase 3B stay locked.
-                disabled: k === "fanProfile" || (LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched"),
+                // A one-off action switches the trigger itself; only the lasting ones stay locked.
+                disabled: LASTING_ACTIONS.includes(k) && trigger !== "gameLaunched",
               }))}
             />
           </div>
@@ -167,6 +170,13 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               />
             </div>
           ) : null}
+          {kind === "fanProfile" ? (
+            <div className={field}>
+              <span>{d.fan}</span>
+              <Select aria-label={d.fan} value={fan} onValueChange={setFan} options={FAN_CHOICES.map((c) => ({ value: c, label: fanProfileName(c) }))} />
+              <p className="text-[12px] leading-relaxed text-faint">{d.fanNote}</p>
+            </div>
+          ) : null}
           {kind === "networkDpiProfile" ? (
             <div className={field}>
               <span>{d.dpi}</span>
@@ -190,7 +200,7 @@ function RuleForm({ onDone }: { onDone: () => void }) {
               </p>
             </div>
           ) : null}
-          {LASTING_ACTIONS.includes(kind) && kind !== "networkDpiProfile" ? (
+          {LASTING_ACTIONS.includes(kind) && kind !== "networkDpiProfile" && kind !== "fanProfile" ? (
             <p className="text-[12px] leading-relaxed text-faint">{d.lastingNote}</p>
           ) : null}
           {kind === "cloudBackup" ? (

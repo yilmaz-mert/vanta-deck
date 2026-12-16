@@ -18,10 +18,14 @@
 //!   through `TorrentAutomation`, switches power plans with `powercfg`.
 //! - `network` (Step 8.1, Phase 3A): encrypted DNS per adapter through
 //!   Windows' own client; one UAC prompt per change, no driver or service.
+//!   Step 8.2b: the optional DPI engine with its service `VantaDeckDpi`.
+//! - `hardware` (Step 9.2, Phase 3B): live temperatures and loads without a
+//!   driver; the motherboard's fans through the optional service `VantaDeckHw`.
 
 pub mod automation;
 pub mod catalog;
 pub mod cloud_save;
+pub mod hardware;
 pub mod library;
 pub mod maintenance;
 pub mod network;

@@ -153,12 +153,14 @@ impl Engine {
         })
     }
 
-    /// Keeps the fans' present speed, so a change is a ramp and not a jump.
+    /// Keeps the fans' present speed, so a change is a ramp and not a jump, and
+    /// a pause: only the user lifts that.
     pub fn configure(&mut self, config: &Config) -> HwResult<()> {
         let profile = config.profile(&config.active_profile)?;
         self.critical_temp = f32::from(config.critical_temp_c);
         self.lost_duty = config.lost_sensor_duty;
-        self.set_profile(profile);
+        self.profile = profile;
+        self.overrides.clear();
         Ok(())
     }
 

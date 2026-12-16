@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use super::focus;
-use super::model::{Action, Rule, Trigger, dpi_command, dpi_label, format_rate};
+use super::model::{Action, Rule, Trigger, dpi_command, dpi_label, fan_label, format_rate};
 use super::sleep::COUNTDOWN_SECS;
 use crate::core::event_bus::NetworkDpiCommand;
 
@@ -96,7 +96,13 @@ pub fn describe(rule: &Rule, probe: &Probe) -> DryRun {
             });
             lines.push(line(true, "DPI motoru kurulu değilse ya da çalışmıyorsa bu kural hiçbir şey yapmaz"));
         }
-        Action::FanProfile { .. } => lines.push(line(false, "Bu eylem Faz 3'te gelecek; çalışmaz")),
+        Action::FanProfile { profile } => {
+            lines.push(match fan_label(profile) {
+                Some(label) => line(true, format!("Donanım servisi çalışıyorsa fanlar \"{label}\" profiline geçer; oyun kapanınca kendi profilinize döner")),
+                None => line(false, "Bilinmeyen fan profili; çalışmaz"),
+            });
+            lines.push(line(true, "Servis kurulu değilse, çalışmıyorsa ya da fanları BIOS'a bıraktıysanız bu kural hiçbir şey yapmaz"));
+        }
     }
     lines.push(line(true, "Hiçbir şey değiştirilmedi (kuru çalıştırma)"));
     DryRun { rule_name: rule.name.clone(), ok: lines.iter().all(|l| l.ok), lines }
@@ -160,11 +166,18 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_rule_and_phase_three_actions_are_called_out() {
+    fn a_disabled_rule_is_called_out() {
         let mut off = rule(Trigger::SaveSynced, Action::Notify);
         off.enabled = false;
         assert!(texts(&describe(&off, &Probe::default())).iter().any(|t| t.contains("şu an kapalı")));
-        assert!(!describe(&rule(Trigger::GameLaunched, Action::FanProfile { profile: "q".into() }), &Probe::default()).ok);
+    }
+
+    #[test]
+    fn the_fan_preview_says_what_happens_and_when_nothing_does() {
+        let fans = |profile: &str| describe(&rule(Trigger::GameLaunched, Action::FanProfile { profile: profile.into() }), &Probe::default());
+        let gaming = fans("gaming");
+        assert!(gaming.ok && texts(&gaming).iter().any(|t| t.contains("\"Oyun\"")) && texts(&gaming).iter().any(|t| t.contains("kurulu değilse")));
+        assert!(!fans("Quiet").ok, "a rule stored before Step 9.2");
     }
 
     #[test]

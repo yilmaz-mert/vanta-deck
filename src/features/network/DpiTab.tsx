@@ -1,5 +1,5 @@
-import { Check, CircleAlert, Download, Gauge, Play, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Square, Trash2, TriangleAlert, X } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { Check, CircleAlert, Download, Gauge, Play, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { useId } from "react";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { SERVICE_TONES } from "@/components/network/DpiBadge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
 import { StatusDot } from "@/components/ui/status-dot";
+import { Strip } from "@/components/ui/strip";
 import { Switch } from "@/components/ui/switch";
 import { formatCount, useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
@@ -251,25 +252,6 @@ function SearchResult({ state }: { state: DpiState }) {
 }
 
 // ── Strips ────────────────────────────────────────────────────────────────
-
-function Strip({ tone, children, action }: { tone: "warning" | "info" | "error"; children: ReactNode; action?: ReactNode }) {
-  const Icon = tone === "error" ? CircleAlert : TriangleAlert;
-  return (
-    <div
-      role={tone === "info" ? "status" : "alert"}
-      className={cn(
-        "flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[14px] border px-4 py-3 text-[13px] leading-relaxed text-foreground",
-        tone === "warning" ? "border-warning/40" : tone === "error" ? "border-destructive/40" : "border-hairline",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 basis-[320px] items-start gap-2.5">
-        {tone === "info" ? null : <Icon className={cn("mt-[3px] size-4 shrink-0", tone === "error" ? "text-destructive" : "text-warning")} aria-hidden />}
-        <div className="min-w-0">{children}</div>
-      </div>
-      {action}
-    </div>
-  );
-}
 
 function RepairButton({ label }: { label: string }) {
   const t = useT().network.dpi;

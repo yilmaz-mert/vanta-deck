@@ -1058,8 +1058,8 @@ export type AutomationTrigger = "gameLaunched" | "gameExited" | "saveSynced" | "
 export type PowerPlan = "balanced" | "highPerformance";
 
 /**
- * `automation::model::Action`. `networkDpiProfile`: `stop` the DPI engine or use one of its profiles ({@link DpiProfileId})
- * while the game runs. `fanProfile` is reserved for Phase 3B and cannot be saved yet.
+ * `automation::model::Action`. While the game runs: `networkDpiProfile` stops the DPI engine (`stop`) or uses one of
+ * its profiles ({@link DpiProfileId}), `fanProfile` uses a fan profile ({@link FanProfileId}).
  */
 export type AutomationAction =
   | { kind: "pauseDownloads" }
@@ -1160,7 +1160,6 @@ export type ServiceStatus =
 /** `network::model::NetworkServices` */
 export interface NetworkServices {
   dpi: ServiceStatus;
-  fan: ServiceStatus;
 }
 
 /** `network::model::ProfileId` */
@@ -1292,6 +1291,175 @@ export interface DpiState {
   dohActive: boolean | null;
   updateAvailable: boolean;
   filesMissing: boolean;
+}
+
+// ── Hardware and fans (`hardware::model`, `vanta_hw_service`) ────────────
+
+/** `vanta_hw_service::profiles::BUILTIN` */
+export type FanProfileId = "bios" | "silent" | "balanced" | "gaming" | "max";
+
+/** A temperature (°C) and the duty (%) a fan has there. */
+export interface CurvePoint {
+  temp: number;
+  duty: number;
+}
+
+/** `vanta_hw_service::config::FanMode` */
+export type FanMode = { kind: "bios" } | { kind: "fixed"; duty: number } | { kind: "curve"; points: CurvePoint[] };
+
+/** `vanta_hw_service::config::FanSettings`; the service refuses values out of its bounds. */
+export interface FanSettings {
+  mode: FanMode;
+  /** `cpu`, `gpu` or a board sensor's id. */
+  sensors: string[];
+  combine: "max" | "avg";
+  /** 0–20 °C. */
+  hysteresisC: number;
+  /** 0–60 s. */
+  smoothingSecs: number;
+  /** Percent per second. */
+  rampUp: number;
+  rampDown: number;
+  minDuty: number;
+  zeroRpm: boolean;
+  kickStart: boolean;
+}
+
+export interface FanProfile {
+  id: string;
+  name: string;
+  /** Fans set differently from the rest. */
+  fans: Partial<Record<string, FanSettings>>;
+  others: FanSettings;
+}
+
+/** The user's own name for a fan, and whether its socket is hidden. */
+export interface FanLabel {
+  fanId: string;
+  name: string | null;
+  hidden: boolean;
+}
+
+/** `hardware_get_state`: what changes when somebody changes it. */
+export interface HardwareState {
+  status: ServiceStatus;
+  /** Chosen by the user. */
+  activeProfile: string;
+  /** Used by an automation rule instead, right now. */
+  heldProfile: string | null;
+  profiles: FanProfile[];
+  fans: FanLabel[];
+  filesMissing: boolean;
+  updateAvailable: boolean;
+  /** The installed PawnIO driver's version; `null` = none. */
+  pawnioVersion: string | null;
+}
+
+/** `null` in a reading = not known here, never zero. */
+export interface CpuReading {
+  name: string;
+  /** Needs the service. */
+  tempC: number | null;
+  ccdTempsC: number[];
+  loadPercent: number | null;
+  clockMhz: number | null;
+  /** Needs the service. */
+  powerW: number | null;
+}
+
+export interface GpuReading {
+  name: string;
+  tempC: number | null;
+  coreMhz: number | null;
+  memoryMhz: number | null;
+  powerW: number | null;
+  vramUsedBytes: number | null;
+  vramTotalBytes: number | null;
+  loadPercent: number | null;
+  fanPercent: number | null;
+  fanRpm: number | null;
+}
+
+export interface FanReading {
+  id: string;
+  /** The chip's own name for the socket. */
+  label: string;
+  rpm: number | null;
+  dutyPercent: number | null;
+  controllable: boolean;
+}
+
+/** `vanta_hw_service::model::Readings` */
+export interface HardwareReadings {
+  cpu: CpuReading;
+  gpus: GpuReading[];
+  memory: { usedBytes: number; totalBytes: number };
+  /** Needs the service. */
+  drives: Array<{ name: string; nvme: boolean; tempC: number | null }>;
+  board: {
+    name: string | null;
+    chips: Array<{ name: string; id: number; revision: number; baseAddress: number; readOnly: boolean }>;
+    temps: Array<{ id: string; label: string; tempC: number }>;
+  };
+  fans: FanReading[];
+}
+
+/** An error or warning of the service: a `hardware.*` code and Turkish fallback text. */
+export interface HardwareProblem {
+  code: string;
+  message: string;
+}
+
+/** Why a fan does what it does (`vanta_hw_service::engine::Control`). */
+export type FanControl = "bios" | "fixed" | "curve" | "override" | "identify" | "calibrating" | "boost" | "critical" | "lostSensor";
+
+export interface FanStatus {
+  control: FanControl;
+  targetDuty: number | null;
+  /** Where on its curve the fan stands (smoothed). */
+  tempC: number | null;
+  stalled: boolean;
+}
+
+export interface FanCalibration {
+  /** `false`: the socket is empty, or the fan has no speed signal. */
+  connected: boolean;
+  maxRpm: number;
+  minSpinDuty: number;
+  startDuty: number;
+}
+
+/** What the running service does (`hardware::model::LiveService`). */
+export interface LiveHardwareService {
+  profile: string;
+  engine: {
+    paused: boolean;
+    critical: boolean;
+    boostSecsLeft: number;
+    /** `fraction`: 0–1 over the whole run. */
+    calibration: { fan: string; number: number; total: number; phase: "spinUp" | "slowDown" | "startUp"; fraction: number } | null;
+    fans: Partial<Record<string, FanStatus>>;
+    warnings: HardwareProblem[];
+  };
+  driver: { connected: boolean; problems: HardwareProblem[] };
+  calibrations: Partial<Record<string, FanCalibration>>;
+  /** Why fans are the BIOS's although the profile says otherwise. */
+  controlError: HardwareProblem | null;
+}
+
+/** `hardware::model::Telemetry`: one second of measurements. */
+export interface HardwareTelemetry {
+  /** Only ever grows. */
+  seq: number;
+  readings: HardwareReadings;
+  volumes: Array<{ mount: string; totalBytes: number; freeBytes: number }>;
+  /** `null`: measured by the app itself, without the service. */
+  service: LiveHardwareService | null;
+}
+
+export interface HardwareUninstallReport {
+  /** PawnIO stayed: other programs use it too. */
+  pawnioLeft: boolean;
 }
 
 export interface DpiUninstallReport {
@@ -1493,6 +1661,20 @@ interface Commands {
   network_manage_auto_learned: { args: { domain: string; action: DpiLearnedAction }; result: DpiState };
   network_test_dpi_access: { args: NoArgs; result: DpiAccessReport };
   network_find_best_dpi_profile: { args: NoArgs; result: DpiProfileSearch };
+  // hardware
+  hardware_get_state: { args: NoArgs; result: HardwareState };
+  hardware_next_telemetry: { args: { after: number | null }; result: HardwareTelemetry };
+  hardware_install: { args: NoArgs; result: HardwareState };
+  hardware_uninstall: { args: NoArgs; result: HardwareUninstallReport };
+  hardware_start: { args: NoArgs; result: HardwareState };
+  hardware_stop: { args: NoArgs; result: HardwareState };
+  hardware_set_profile: { args: { profile: string }; result: HardwareState };
+  hardware_set_fan_settings: { args: { profile: string; fan: string; settings: FanSettings | null }; result: HardwareState };
+  hardware_set_fan_label: { args: { fan: string; name: string | null; hidden: boolean }; result: HardwareState };
+  hardware_boost: { args: { seconds: number }; result: null };
+  hardware_pause: { args: { paused: boolean }; result: null };
+  hardware_identify_fan: { args: { fan: string }; result: null };
+  hardware_calibrate: { args: { fans: string[] }; result: null };
 }
 
 export class IpcCallError extends Error {
@@ -1812,6 +1994,35 @@ export const ipc = {
     testDpiAccess: () => call("network_test_dpi_access", {}),
     /** About twenty seconds; needs the running service. */
     findBestDpiProfile: () => call("network_find_best_dpi_profile", {}),
+  },
+  hardware: {
+    state: () => call("hardware_get_state", {}),
+    /**
+     * The latest measurement, once it is another one than `after` (about a second). Rust measures only while
+     * somebody asks, and lets the call wait while the window is hidden.
+     */
+    nextTelemetry: (after: number | null) => call("hardware_next_telemetry", { after }),
+    /** One UAC prompt; also repairs and updates. Does not start the service. */
+    install: () => call("hardware_install", {}),
+    /** One UAC prompt. The fans go back to the BIOS first; PawnIO stays. */
+    uninstall: () => call("hardware_uninstall", {}),
+    /** No prompt. */
+    start: () => call("hardware_start", {}),
+    /** No prompt. The fans go back to the BIOS. */
+    stop: () => call("hardware_stop", {}),
+    /** Also ends a pause and a rule's profile. */
+    setProfile: (profile: string) => call("hardware_set_profile", { profile }),
+    /** How one fan behaves in one profile; `null` = like the profile's other fans. Not for `bios`. */
+    setFan: (profile: string, fan: string, settings: FanSettings | null) => call("hardware_set_fan_settings", { profile, fan, settings }),
+    setFanLabel: (fan: string, name: string | null, hidden: boolean) => call("hardware_set_fan_label", { fan, name, hidden }),
+    /** Every controllable fan at 100 % for at most 600 s; 0 ends it. */
+    boost: (seconds: number) => call("hardware_boost", { seconds }),
+    /** Every fan to the BIOS until it is lifted or a profile is chosen. */
+    pause: (paused: boolean) => call("hardware_pause", { paused }),
+    /** One fan at 80 % for five seconds. */
+    identifyFan: (fan: string) => call("hardware_identify_fan", { fan }),
+    /** An empty list ends a running calibration. */
+    calibrate: (fans: string[]) => call("hardware_calibrate", { fans }),
   },
 } as const;
 

@@ -60,6 +60,22 @@ pub enum DomainEvent {
     /// network module does nothing when the service is not installed or not
     /// running, and undoes only what such a command did.
     NetworkDpiAutomation { command: NetworkDpiCommand },
+    /// The automation engine asks for another fan profile while a game runs,
+    /// and for the user's own one afterwards. The hardware module does nothing
+    /// when its service is not installed or not running, or while the user left
+    /// the fans to the BIOS. Measurements never come this way: they flow
+    /// through a `watch` channel.
+    HardwareFanAutomation { command: FanCommand },
+}
+
+/// What the automation engine may ask of the hardware service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FanCommand {
+    /// One of `vanta_hw_service::profiles::BUILTIN`.
+    UseProfile(String),
+    /// Back to the profile the user chose.
+    Restore,
 }
 
 /// What the automation engine may ask of the DPI service.
@@ -220,6 +236,8 @@ mod tests {
         let profile = NetworkDpiCommand::UseProfile(vanta_dpi_service::profiles::Profile::TurkeyMinimal);
         let dpi = DomainEvent::NetworkDpiAutomation { command: profile };
         assert_eq!(serde_json::to_value(&dpi)?, serde_json::json!({ "type": "networkDpiAutomation", "command": { "useProfile": "turkey_minimal" } }));
+        let fans = DomainEvent::HardwareFanAutomation { command: FanCommand::UseProfile("gaming".into()) };
+        assert_eq!(serde_json::to_value(&fans)?, serde_json::json!({ "type": "hardwareFanAutomation", "command": { "useProfile": "gaming" } }));
         Ok(())
     }
 

@@ -3,6 +3,7 @@ import { ArrowRight, CloudUpload, Download, Gamepad2, Newspaper, PackageOpen, Pl
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
 import { useCatalog } from "@/app/catalog";
+import { loadHardware, useHardware } from "@/app/hardware";
 import { backupAll, formatAgo, isActivePhase, useCloud } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { loadServices } from "@/app/network-services";
@@ -35,6 +36,7 @@ import {
 import { openNetwork } from "@/features/network/network-store";
 import { assetUrl, type CatalogItem, type CloudGame, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { HardwareStrip } from "./HardwareStrip";
 import { formatCount, getT, useT } from "@/i18n";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -53,9 +55,11 @@ export function OverviewPage() {
   const [playIntro] = useState(() => !introPlayed);
   useEffect(() => {
     introPlayed = true;
-    // The service may have been started or stopped since: at every visit.
+    // The services may have been started or stopped since: at every visit.
     void loadServices();
+    void loadHardware();
   }, []);
+  const hardware = useHardware((s) => s.state?.status.state === "running");
 
   return (
     <>
@@ -87,6 +91,13 @@ export function OverviewPage() {
         <Cell className="@4xl:col-span-6">
           <MaintenanceSummaryCard />
         </Cell>
+
+        {/* Last, so that nothing above moves when the answer arrives. */}
+        {hardware ? (
+          <Cell>
+            <HardwareStrip />
+          </Cell>
+        ) : null}
       </motion.div>
     </>
   );

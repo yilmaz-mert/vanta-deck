@@ -8,21 +8,21 @@
  * Before `dev` and `build` it makes sure the pinned `arc-unpack-vanta`
  * sidecar is in `src-tauri/binaries/` (`fetch-sidecars.mjs`: fetched when
  * missing or when its SHA-256 differs from the lock file), and builds
- * `vanta-dpi-service` into the same folder (`build-dpi-service.mjs`), so that
- * `build.rs` can pin it. An installer gets both as `externalBin`; plain
+ * our two services into the same folder (`build-service.mjs`), so that
+ * `build.rs` can pin them. An installer gets all three as `externalBin`; plain
  * `cargo` would refuse to compile without every file listed there, which is
- * why the service is added to that list here and not in `tauri.conf.json`.
+ * why the services are added to that list here and not in `tauri.conf.json`.
  */
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { buildDpiService } from "./build-dpi-service.mjs";
+import { buildService, SERVICES } from "./build-service.mjs";
 import { ensureSidecars } from "./fetch-sidecars.mjs";
 import { msvcEnv } from "./msvc-env.mjs";
 
 const require = createRequire(import.meta.url);
 const tauriCli = require.resolve("@tauri-apps/cli/tauri.js");
 const args = process.argv.slice(2);
-const BUNDLED = ["binaries/arc-unpack-vanta", "binaries/vanta-dpi-service"];
+const BUNDLED = ["binaries/arc-unpack-vanta", ...Object.keys(SERVICES).map((name) => `binaries/${name}`)];
 
 if (args[0] === "dev" || args[0] === "build") {
   try {
@@ -36,11 +36,13 @@ if (args[0] === "dev" || args[0] === "build") {
 const env = msvcEnv();
 
 if (process.platform === "win32" && (args[0] === "dev" || args[0] === "build")) {
-  try {
-    buildDpiService({ env });
-  } catch (err) {
-    console.error(`[tauri wrapper] vanta-dpi-service: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
+  for (const name of Object.keys(SERVICES)) {
+    try {
+      buildService(name, { env });
+    } catch (err) {
+      console.error(`[tauri wrapper] ${name}: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
   }
   // Right after the command: what follows `--` belongs to cargo.
   if (args[0] === "build") args.splice(1, 0, "--config", JSON.stringify({ bundle: { externalBin: BUNDLED } }));

@@ -19,7 +19,7 @@ use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::event_bus::{DomainEvent, EventBus, NetworkDpiCommand, TorrentAutomationCommand};
+use crate::core::event_bus::{DomainEvent, EventBus, FanCommand, NetworkDpiCommand, TorrentAutomationCommand};
 use crate::core::power;
 
 /// Rules or the history changed; every window reloads them.
@@ -205,7 +205,8 @@ impl Automation {
             DomainEvent::DownloadRequested { .. }
             | DomainEvent::TorrentAutomation { .. }
             | DomainEvent::CloudBackupRequested { .. }
-            | DomainEvent::NetworkDpiAutomation { .. } => return None,
+            | DomainEvent::NetworkDpiAutomation { .. }
+            | DomainEvent::HardwareFanAutomation { .. } => return None,
         })
     }
 
@@ -267,7 +268,13 @@ impl Automation {
                     command => format!("Çalışıyorsa DPI motorunun \"{}\" profiline geçmesi istendi", model::dpi_label(command)),
                 })
             }
-            Action::Notify | Action::CloudBackup | Action::SystemSleep | Action::CloseProcesses { .. } | Action::FanProfile { .. } => Ok(String::new()),
+            Action::FanProfile { profile } => {
+                let label = model::fan_label(profile).ok_or_else(|| AppError::InvalidInput("Bilinmeyen fan profili".into()))?;
+                self.fans(FanCommand::UseProfile(profile.clone()));
+                // Whether the service is there is the hardware module's to know.
+                Ok(format!("Donanım servisi çalışıyorsa fanların \"{label}\" profiline geçmesi istendi"))
+            }
+            Action::Notify | Action::CloudBackup | Action::SystemSleep | Action::CloseProcesses { .. } => Ok(String::new()),
         }
     }
 
@@ -488,6 +495,10 @@ impl Automation {
                 self.dpi(NetworkDpiCommand::Restore);
                 Ok("DPI motorunun önceki durumuna dönmesi istendi".into())
             }
+            Effect::FanProfile => {
+                self.fans(FanCommand::Restore);
+                Ok("Fanların kendi profiline dönmesi istendi".into())
+            }
         }
     }
 
@@ -497,6 +508,10 @@ impl Automation {
 
     fn dpi(&self, command: NetworkDpiCommand) {
         self.inner.bus.publish(DomainEvent::NetworkDpiAutomation { command });
+    }
+
+    fn fans(&self, command: FanCommand) {
+        self.inner.bus.publish(DomainEvent::HardwareFanAutomation { command });
     }
 
     // ── Power plan ───────────────────────────────────────────────────────

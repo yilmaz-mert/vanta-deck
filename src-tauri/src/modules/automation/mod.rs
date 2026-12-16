@@ -10,15 +10,16 @@
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
 //! - Publishes `DomainEvent::TorrentAutomation` (the torrent module carries it
 //!   out and undoes only its own changes), `DomainEvent::NetworkDpiAutomation`
-//!   (likewise, by the network module) and `DomainEvent::CloudBackupRequested`
+//!   (likewise, by the network module), `DomainEvent::HardwareFanAutomation`
+//!   (likewise, by the hardware module) and `DomainEvent::CloudBackupRequested`
 //!   (the cloud-save module backs the game up); pushes
 //!   `vanta://automation-changed`, `vanta://automation-notice` and
 //!   `vanta://sleep-countdown`.
 //!
-//! Lasting actions (pause / limit downloads, power plan, DPI engine) run on "game
-//! launched" and are undone when the last game holding them closes
-//! (`engine`). Nothing here needs admin rights: `powercfg` only switches
-//! between existing plans. Fan profiles are reserved for Phase 3B.
+//! Lasting actions (pause / limit downloads, power plan, DPI engine, fan
+//! profile) run on "game launched" and are undone when the last game holding
+//! them closes (`engine`). Nothing here needs admin rights: `powercfg` only
+//! switches between existing plans.
 //!
 //! One-off actions: `notify`, `cloudBackup`, `systemSleep` (never at once: a
 //! 60 s countdown the user can cancel, and not before a running game, install,
