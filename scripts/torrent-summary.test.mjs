@@ -62,10 +62,12 @@ test("a picked accent is darkened on light surfaces only as far as reading it ta
     for (const [surfaces, dark] of [[latte, false], [["#1d222c", "#252b37", "#2f3746"], true]]) {
       const c = accentColors(accent, surfaces, dark);
       assert.ok(contrast(c.onFill, c.fill) >= 4.5, `${accent}: label on ${c.fill}`);
-      assert.ok(contrast(c.onFill, c.fillHover) >= contrast(c.onFill, c.fill), `${accent}: hover`);
+      assert.ok(contrast(c.onFill, c.fillHover) >= 4.5, `${accent}: hover`);
       assert.ok(surfaces.every((b) => contrast(c.ink, b) >= 3 && contrast(c.control, b) >= 3), `${accent}: ring and switch`);
     }
   }
-  assert.equal(accentColors("#f59e0b", latte, false).onFill, "#000000");
+  const amber = accentColors("#f59e0b", latte, false);
+  assert.equal(amber.fill, "#f59e0b", "two tones: the fill stays bright, the ink is deep");
+  assert.ok(contrast(amber.onFill, amber.fill) >= 7 && amber.ink !== amber.fill);
   assert.equal(accentColors("#f43f5e", latte, false).onFill, "#ffffff", "close to readable: darkened, the label stays white");
 });

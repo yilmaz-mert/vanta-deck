@@ -47,17 +47,21 @@ export const LIGHT_PALETTES: Record<LightPalette, string> = {
 export const FONT_LABELS: Record<UiFont, string> = { geist: "Geist", inter: "Inter", system: "System UI" };
 
 /**
- * Ready-made accent dots, deeper for the light theme. These are user data
- * (stored as hex), not tokens; names in `settings.appearance.accents`.
+ * Ready-made accent dots: the tone of a filled button; `accentColors` finds
+ * the deeper one for text and icons. These are user data (stored as hex), not
+ * tokens; names in `settings.appearance.accents`.
  */
 export const ACCENT_PRESETS = [
   { id: "indigo", dark: "#7c6cff", light: "#4f46e5" },
   { id: "blue", dark: "#3b82f6", light: "#2563eb" },
-  { id: "teal", dark: "#14b8a6", light: "#0f766e" },
-  { id: "green", dark: "#22c55e", light: "#15803d" },
-  { id: "amber", dark: "#f59e0b", light: "#a16207" },
+  { id: "teal", dark: "#14b8a6", light: "#14b8a6" },
+  { id: "green", dark: "#22c55e", light: "#22c55e" },
+  { id: "amber", dark: "#f59e0b", light: "#f59e0b" },
   { id: "rose", dark: "#f43f5e", light: "#e11d48" },
 ] as const;
+
+/** Presets of the light theme before 14.1, one deep tone for everything: kept choices move to their bright fill. */
+const FORMER_LIGHT_PRESETS: Record<string, string> = { "#0f766e": "#14b8a6", "#15803d": "#22c55e", "#a16207": "#f59e0b" };
 
 export const DEFAULT_APPEARANCE: Appearance = {
   mode: "dark",
@@ -84,12 +88,13 @@ function pick<K extends string>(allowed: Record<K, string> | readonly K[], value
 export function parseAppearance(value: unknown): Appearance {
   const v: Record<string, unknown> = typeof value === "object" && value !== null ? { ...value } : {};
   const d = DEFAULT_APPEARANCE;
+  const accentLight = hexOrNull(v.accentLight);
   return {
     mode: pick(THEME_MODES, v.mode, d.mode),
     darkPalette: pick(DARK_PALETTES, v.darkPalette, d.darkPalette),
     lightPalette: pick(LIGHT_PALETTES, v.lightPalette, d.lightPalette),
     accentDark: hexOrNull(v.accentDark),
-    accentLight: hexOrNull(v.accentLight),
+    accentLight: accentLight === null ? null : (FORMER_LIGHT_PRESETS[accentLight] ?? accentLight),
     font: pick(FONT_LABELS, v.font, d.font),
     scale: pick(UI_SCALES, v.scale, d.scale),
     language: pick(LANGUAGES, v.language, d.language),

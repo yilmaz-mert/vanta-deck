@@ -16,7 +16,7 @@ export function Switch({ checked, onCheckedChange, className, ...props }: Switch
       onClick={() => onCheckedChange(!checked)}
       className={cn(
         "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-hairline bg-elevated",
-        "transition-colors duration-150 data-[state=checked]:border-transparent data-[state=checked]:bg-brand-control",
+        "transition-colors duration-150 data-[state=checked]:border-brand-control data-[state=checked]:bg-brand-strong",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
         className,
       )}

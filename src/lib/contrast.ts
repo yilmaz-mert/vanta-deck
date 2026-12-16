@@ -59,25 +59,31 @@ export interface AccentColors {
   fill: string;
   fillHover: string;
   onFill: string;
-  /** A filled control without a label (switch, checkbox). */
+  /** The fill, or the nearest tone seen against the surfaces (≥3:1): a switch's edge, a checkbox. */
   control: string;
 }
 
 /**
- * What a picked accent looks like on a palette's `surfaces`.
- * A label stays white when white is close to readable (≥3:1): the fill is
- * darkened until it is (4.5:1). Bright colours (amber, green) keep their fill
- * and take black. Hover always moves away from the label's colour.
+ * What a picked accent looks like on a palette's `surfaces`: two tones. What
+ * lies on the page (`ink`) is fitted to the surfaces; what is filled (`fill`)
+ * only to its own label, so on a light palette an amber button stays bright
+ * while amber text is deep.
+ * A label is white when white is close to readable: the fill is then darkened
+ * until it is (4.5:1). Brighter colours (amber, green) keep their fill and take
+ * a near-black of their own hue; light palettes do so a little earlier, since
+ * darkening a warm colour there turns it brown.
  */
 export function accentColors(accent: string, surfaces: readonly string[], dark: boolean): AccentColors {
-  const white = contrast("#ffffff", accent) >= 3;
+  const white = contrast("#ffffff", accent) >= (dark ? 3 : 3.4);
   const fill = white ? darkenedFor(accent, ["#ffffff"]) : accent.toLowerCase();
   const visible = dark ? lightenedFor : darkenedFor;
+  const base = channels(fill);
   return {
     ink: visible(accent, surfaces, dark ? 3 : 4.5),
     fill,
-    fillHover: toHex(mixed(channels(fill), white ? BLACK : WHITE, 86)),
-    onFill: white ? "#ffffff" : "#000000",
+    // Towards white a bright fill would fade into a light page.
+    fillHover: toHex(white ? mixed(base, BLACK, 86) : dark ? mixed(base, WHITE, 86) : mixed(base, BLACK, 93)),
+    onFill: white ? "#ffffff" : toHex(mixed(base, BLACK, 10)),
     control: visible(fill, surfaces, 3),
   };
 }

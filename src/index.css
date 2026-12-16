@@ -243,9 +243,9 @@
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #59677a;
-  --brand: #4f46e5;
-  --brand-strong: #4338ca;
-  --brand-strong-hover: #3730a3;
+  --brand: #4338ca;
+  --brand-strong: #5b52f2;
+  --brand-strong-hover: #4a40e0;
   --brand-alt: #026fa7;
   --destructive: #ca2323;
   --warning: #a94e08;
@@ -271,8 +271,8 @@
   --text-muted: #3e546c;
   --text-faint: #50667e;
   --brand: #1d4ed8;
-  --brand-strong: #1d4ed8;
-  --brand-strong-hover: #1e40af;
+  --brand-strong: #2563eb;
+  --brand-strong-hover: #1d4ed8;
   --brand-alt: #06718b;
   --destructive: #ca2323;
   --warning: #a94e08;
@@ -298,8 +298,8 @@
   --text-muted: #57534e;
   --text-faint: #68625b;
   --brand: #9f4908;
-  --brand-strong: #9a3412;
-  --brand-strong-hover: #7c2d12;
+  --brand-strong: #f08c1f;
+  --brand-strong-hover: #df8118;
   --brand-alt: #0e6f67;
   --destructive: #bd2121;
   --warning: #9e4908;
@@ -308,7 +308,7 @@
   --hairline-strong: rgb(28 25 23 / 0.2);
   --highlight: rgb(28 25 23 / 0.05);
   --scrim: rgb(28 25 23 / 0.35);
-  --primary-foreground: #ffffff;
+  --primary-foreground: #1c0f04;
   --ambient: color-mix(in srgb, var(--brand) 7%, transparent);
   --card-border: rgb(28 25 23 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -325,8 +325,8 @@
   --text-muted: #44556b;
   --text-faint: #53667d;
   --brand: #0369a1;
-  --brand-strong: #0369a1;
-  --brand-strong-hover: #075985;
+  --brand-strong: #0279b8;
+  --brand-strong-hover: #0369a1;
   --brand-alt: #4f46e5;
   --destructive: #c22121;
   --warning: #a24b08;
@@ -351,7 +351,7 @@
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #556274;
-  --brand: #4f46e5;
+  --brand: #4338ca;
   --brand-strong: #4f46e5;
   --brand-strong-hover: #4338ca;
   --brand-alt: #0d6f8a;
@@ -399,9 +399,10 @@
 /*
  * Tokens derived from the palette's own, set per palette element so previews
  * mix their own. `--track`: the unfilled part of every progress bar, visible
- * on a card in all palettes (`--elevated` is not). `--brand-control`: filled
- * controls without a label (switch, checkbox), ≥3:1 on a card for a picked
- * accent (`paintAccent`). `--switch-off`: the thumb of a switch that is off.
+ * on a card in all palettes (`--elevated` is not). `--brand-control`: the
+ * fill where it needs no label to be seen, ≥3:1 on every surface (a switch's
+ * edge, a checkbox); differs from it only when the fill is bright
+ * (`paintAccent`, Warm Paper). `--switch-off`: the thumb of a switch that is off.
  * `--shade`: the shadow under menus and dialogs.
  */
 :root,
@@ -419,6 +420,10 @@
 [data-palette="catppuccin-latte"] {
   --switch-off: var(--text-faint);
   --shade: rgb(15 23 42 / 0.26);
+}
+
+[data-palette="warm-paper"] {
+  --brand-control: #b66a18;
 }
 
 /* `data-font` is always set before the first paint; this is the preview default. */
