@@ -42,10 +42,9 @@ export const hardware = {
   stop: "Durdur",
   stopping: "Durduruluyor…",
   boost: {
-    on: "60 sn Boost",
-    off: (secs: number) => `Boost'u Bitir (${secs} sn)`,
+    on: "Boost",
+    off: (secs: number) => `Bitir (${secs} sn)`,
     hint: "Kontrol edilebilen bütün fanlar bir dakika tam hızda döner, sonra önceki hızlarına iner.",
-    endsCalibration: "Boost süren kalibrasyonu bitirir.",
   },
   needsRunning: "Önce servisi başlat.",
   strips: {

@@ -1,5 +1,5 @@
 import { Reorder, useDragControls } from "framer-motion";
-import { ChevronDown, GripVertical } from "lucide-react";
+import { ChevronDown, GripVertical, Wrench } from "lucide-react";
 import { type KeyboardEvent, memo, type PointerEvent, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
@@ -9,7 +9,7 @@ import type { HardwareTelemetry } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { lineText } from "./fan-text";
 import { dragFans, dropFan, stepFan, useHardwarePage, useLive } from "./hardware-store";
-import { fanLine, fanName, type FanRow, inOrder } from "./hardware-view";
+import { calibratable, fanLine, fanName, type FanRow, inOrder } from "./hardware-view";
 
 const readingOf = (telemetry: HardwareTelemetry | null, fan: string) => telemetry?.readings.fans.find((f) => f.id === fan);
 
@@ -30,7 +30,10 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
   const visible = showHidden ? placed : placed.filter((fan) => !fan.hidden);
   return (
     <Panel className="self-start overflow-hidden">
-      <h2 className="flex h-12 items-center pr-5 pl-8 text-[13px] font-medium text-foreground">{t.title}</h2>
+      <div className="flex h-12 items-center justify-between gap-3 pr-2.5 pl-8">
+        <h2 className="text-[13px] font-medium text-foreground">{t.title}</h2>
+        <CalibrateAll rows={rows} />
+      </div>
       {/* It knows the hidden ones too: they keep their places. */}
       <Reorder.Group as="ul" axis="y" values={placed.map((fan) => fan.id)} onReorder={dragFans} className="divide-y divide-hairline border-t border-hairline">
         {visible.map((fan) => (
@@ -48,6 +51,22 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
         </div>
       ) : null}
     </Panel>
+  );
+}
+
+function CalibrateAll({ rows }: { rows: readonly FanRow[] }) {
+  const t = useT().hardware.fans;
+  const ask = useHardwarePage((s) => s.ask);
+  const quiet = useLive((telemetry) => {
+    const engine = telemetry?.service?.engine;
+    return engine !== undefined && engine.calibration === null && engine.boostSecsLeft === 0;
+  });
+  const fans = calibratable(rows);
+  return (
+    <Button size="sm" variant="ghost" disabled={!quiet || fans.length === 0} onClick={() => ask({ what: "calibrate", fans })}>
+      <Wrench aria-hidden />
+      {t.calibrateAll}…
+    </Button>
   );
 }
 

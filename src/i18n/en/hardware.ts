@@ -40,10 +40,9 @@ export const hardware: Messages["hardware"] = {
   stop: "Stop",
   stopping: "Stopping…",
   boost: {
-    on: "60 s Boost",
-    off: (secs) => `End Boost (${secs} s)`,
+    on: "Boost",
+    off: (secs) => `End (${secs} s)`,
     hint: "Every fan that can be controlled turns at full speed for a minute, then goes back to its earlier speed.",
-    endsCalibration: "Boost ends the running calibration.",
   },
   needsRunning: "Start the service first.",
   strips: {

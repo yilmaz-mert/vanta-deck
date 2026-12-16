@@ -1,10 +1,9 @@
-import { Ellipsis, Gauge, Play, ServerCog, Square, Undo2, Wrench } from "lucide-react";
+import { Gauge, Play, ServerCog, Square, Undo2 } from "lucide-react";
 import { useId } from "react";
 import { useHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
-import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { Panel } from "@/components/ui/panel";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
@@ -12,7 +11,7 @@ import type { HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { profileName } from "./fan-text";
 import { boost, calibrate, canUndo, resetProfile, setProfile, startHardware, stopHardware, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, calibratable, FAN_PROFILES, type FanRow, profileOf, type Situation, situationOf } from "./hardware-view";
+import { BOARD, FAN_PROFILES, profileOf, type Situation, situationOf } from "./hardware-view";
 
 const TONES: Record<Situation, StatusTone> = {
   stopped: "idle",
@@ -27,20 +26,23 @@ const TONES: Record<Situation, StatusTone> = {
   profile: "ok",
 };
 
-/** Who runs the fans and which profile they follow. Two lines that never wrap or move. */
-export function TopBar({ state, rows }: { state: HardwareState; rows: readonly FanRow[] }) {
+/**
+ * One bar, two groups: what the fans should do (profile, back to default,
+ * Boost), and who does it (the service). Beside each other where there is
+ * room, else the service on a line above. Nothing in it wraps or moves.
+ */
+export function TopBar({ state }: { state: HardwareState }) {
   const t = useT().hardware;
   return (
-    <Panel className="gap-3 px-5 py-4">
-      <div className="flex h-8 items-center gap-2">
-        <Sentence state={state} />
-        <CalibrationStop />
-        <BoostButton running={state.status.state === "running"} />
-        <ServiceMenu state={state} rows={rows} />
-      </div>
-      <div className="flex h-9 items-center gap-3">
+    <Panel className="flex-row flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3 @[1080px]:flex-nowrap">
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
         <ProfilePicker state={state} label={t.profile} />
         <ProfileDefault state={state} />
+        <BoostButton running={state.status.state === "running"} />
+      </div>
+      <div className="order-first flex h-9 min-w-0 basis-full items-center gap-2 @[1080px]:order-last @[1080px]:flex-1 @[1080px]:basis-0 @[1080px]:border-l @[1080px]:border-hairline @[1080px]:pl-5">
+        <Sentence state={state} />
+        <ServiceButtons state={state} />
       </div>
     </Panel>
   );
@@ -66,28 +68,18 @@ function Sentence({ state }: { state: HardwareState }) {
           ? t.situations[situation](used)
           : t.situations[situation];
   return (
-    <p role="status" className="flex min-w-0 flex-1 items-center gap-2.5 text-[14px] font-medium text-foreground">
+    <p role="status" title={text} className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium text-foreground">
       <StatusDot tone={stale && situation !== "stopped" ? "warn" : TONES[situation]} />
       <span className="truncate">{text}</span>
     </p>
   );
 }
 
-/** Wherever the user is on the page: a calibration stops fans. Only the sentence makes room for it. */
-function CalibrationStop() {
-  const t = useT().hardware.calibration;
-  const telling = useHardwarePage((s) => s.telling === "calibrate");
-  const running = useLive((telemetry) => (telemetry?.service?.engine.calibration ?? null) !== null);
-  if (!running) return null;
-  return (
-    <Button size="sm" disabled={telling} onClick={() => void calibrate([])}>
-      <Square aria-hidden />
-      {t.cancel}
-    </Button>
-  );
-}
-
-/** One group of radios: the motherboard on its own, then the profiles of ours from quiet to loud. */
+/**
+ * One group of radios: the motherboard, then the profiles of ours from quiet
+ * to loud. A dashed line under a name: fans with settings of their own in it,
+ * as the dashed curve in the editor is the one they left.
+ */
 function ProfilePicker({ state, label }: { state: HardwareState; label: string }) {
   const m = useT();
   const name = useId();
@@ -102,27 +94,26 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
         key={id}
         title={changed ? m.hardware.changed : undefined}
         className={cn(
-          "relative flex h-7 cursor-pointer items-center rounded-md px-3 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+          "flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
           chosen === id ? "bg-brand-strong text-primary-foreground" : "text-muted-foreground hover:text-foreground",
         )}
       >
         <input type="radio" name={name} className="sr-only" checked={chosen === id} onChange={() => setProfile(id)} />
-        {profileName(m, profile, id)}
-        {changed ? <span aria-hidden className="absolute top-1 right-1 size-[5px] rounded-full bg-current opacity-80" /> : null}
+        <span className={cn(changed && "underline decoration-current/60 decoration-dashed decoration-1 underline-offset-4")}>{profileName(m, profile, id)}</span>
         {changed ? <span className="sr-only">, {m.hardware.changed}</span> : null}
       </label>
     );
   };
-  const group = "flex h-9 items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-[3px]";
   return (
-    <div role="radiogroup" aria-label={label} className="flex shrink-0 items-center gap-2.5">
-      <div className={group}>{option(BOARD)}</div>
-      <div className={group}>{FAN_PROFILES.filter((id) => id !== BOARD).map(option)}</div>
+    <div role="radiogroup" aria-label={label} className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-[3px]">
+      {option(BOARD)}
+      <span aria-hidden className="mx-1 h-4 w-px bg-hairline-strong" />
+      {FAN_PROFILES.filter((id) => id !== BOARD).map(option)}
     </div>
   );
 }
 
-/** Takes the user's own fan settings out of the profile, and back in right after. Its place stays empty otherwise. */
+/** Takes the user's own fan settings out of the profile, and back in right after. Its place is kept while there is nothing to do. */
 function ProfileDefault({ state }: { state: HardwareState }) {
   const t = useT().hardware;
   const id = state.activeProfile;
@@ -130,68 +121,64 @@ function ProfileDefault({ state }: { state: HardwareState }) {
   const last = useHardwarePage((s) => s.reset[id]);
   const changed = Object.keys(profileOf(state, id)?.fans ?? {}).length > 0;
   const undoable = !changed && last !== undefined && canUndo(state, history, last);
-  if (!changed && !undoable) return null;
+  const words = undoable ? t.undo : t.resetProfile;
   return (
-    <Button size="sm" variant="ghost" className="ml-auto" title={changed ? t.resetProfileHint : undefined} onClick={() => (changed || last === undefined ? resetProfile(id) : undoFan(id, last))}>
+    <Button
+      size="sm"
+      variant="ghost"
+      className={cn("px-2 @[720px]:min-w-[142px] @[720px]:justify-start", !changed && !undoable && "invisible")}
+      aria-label={words}
+      title={undoable ? t.undo : `${t.resetProfile}: ${t.resetProfileHint}`}
+      onClick={() => (changed || last === undefined ? resetProfile(id) : undoFan(id, last))}
+    >
       <Undo2 aria-hidden />
-      {changed ? t.resetProfile : t.undo}
+      <span className="hidden @[720px]:inline">{words}</span>
     </Button>
   );
 }
 
+/** A minute at full speed. While fans are calibrated, which stops them, its place is the way out of that. */
 function BoostButton({ running }: { running: boolean }) {
   const t = useT().hardware;
-  const telling = useHardwarePage((s) => s.telling === "boost");
+  const telling = useHardwarePage((s) => s.telling);
   const { answers, left, calibrating } = useLive((telemetry) => ({
     answers: (telemetry?.service ?? null) !== null,
     left: telemetry?.service?.engine.boostSecsLeft ?? 0,
     calibrating: (telemetry?.service?.engine.calibration ?? null) !== null,
   }));
-  const hint = !running ? t.needsRunning : calibrating ? t.boost.endsCalibration : t.boost.hint;
+  if (calibrating) {
+    return (
+      <Button size="sm" className="min-w-[118px]" disabled={telling === "calibrate"} aria-label={t.calibration.cancel} title={t.calibration.cancel} onClick={() => void calibrate([])}>
+        <Square aria-hidden />
+        <span className="hidden @[720px]:inline">{t.calibration.cancel}</span>
+        <span className="@[720px]:hidden">{t.stop}</span>
+      </Button>
+    );
+  }
   return (
-    <Button size="sm" className="min-w-[170px]" disabled={!running || !answers || telling} title={hint} onClick={() => void boost(left === 0)}>
+    <Button size="sm" className="min-w-[118px]" disabled={!running || !answers || telling === "boost"} title={running ? t.boost.hint : t.needsRunning} onClick={() => void boost(left === 0)}>
       <Gauge aria-hidden />
       <span className="numeric font-sans">{left > 0 ? t.boost.off(left) : t.boost.on}</span>
     </Button>
   );
 }
 
-function ServiceMenu({ state, rows }: { state: HardwareState; rows: readonly FanRow[] }) {
+function ServiceButtons({ state }: { state: HardwareState }) {
   const m = useT();
   const t = m.hardware;
   const busy = useHardwarePage((s) => s.busy);
-  const ask = useHardwarePage((s) => s.ask);
   const openSettings = useUiStore((s) => s.openSettings);
-  const quiet = useLive((telemetry) => {
-    const engine = telemetry?.service?.engine;
-    return engine !== undefined && engine.calibration === null && engine.boostSecsLeft === 0;
-  });
   const running = state.status.state === "running";
-  const fans = calibratable(rows);
+  const working = busy === "start" || busy === "stop";
   return (
-    <Menu
-      trigger={
-        <Button size="icon" variant="ghost" className="-mr-1.5" aria-label={t.menu} title={t.menu}>
-          {busy === "start" || busy === "stop" ? <VantaLoader size={16} tone="mono" /> : <Ellipsis aria-hidden />}
-        </Button>
-      }
-    >
-      <MenuItem icon={Wrench} disabled={!running || !quiet || fans.length === 0} onSelect={() => ask({ what: "calibrate", fans })}>
-        {t.fans.calibrateAll}…
-      </MenuItem>
-      <MenuSeparator />
-      {running ? (
-        <MenuItem icon={Square} disabled={busy !== null} onSelect={() => void stopHardware()}>
-          {t.commands.stop}
-        </MenuItem>
-      ) : (
-        <MenuItem icon={Play} disabled={busy !== null} onSelect={() => void startHardware()}>
-          {t.commands.start}
-        </MenuItem>
-      )}
-      <MenuItem icon={ServerCog} onSelect={() => openSettings("services")}>
-        {m.settings.services.open}
-      </MenuItem>
-    </Menu>
+    <>
+      <Button size="sm" className="min-w-[96px]" disabled={busy !== null} title={running ? t.commands.stop : t.commands.start} onClick={() => void (running ? stopHardware() : startHardware())}>
+        {working ? <VantaLoader size={16} tone="mono" /> : running ? <Square aria-hidden /> : <Play aria-hidden />}
+        {busy === "stop" ? t.stopping : busy === "start" ? t.starting : running ? t.stop : t.start}
+      </Button>
+      <Button size="icon" variant="ghost" className="-mr-1" aria-label={m.settings.services.open} title={m.settings.services.open} onClick={() => openSettings("services")}>
+        <ServerCog aria-hidden />
+      </Button>
+    </>
   );
 }

@@ -72,7 +72,7 @@ function Content() {
   const installed = state.status.state !== "notInstalled";
   return (
     <div data-stale={stale ? "" : undefined} className="group/hardware mt-6 flex flex-col gap-4">
-      {installed ? <TopBar state={state} rows={rows} /> : null}
+      {installed ? <TopBar state={state} /> : null}
       <Notices state={state} />
       <LiveCards />
       {installed ? <FanArea state={state} rows={rows} /> : <SetupCard pawnioVersion={state.pawnioVersion} />}
