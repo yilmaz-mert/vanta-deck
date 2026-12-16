@@ -1,7 +1,7 @@
 // Run with `pnpm test`: the shared download counts, the progress bars' states and the accent's contrast.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contrast, darkenedFor, readableOn } from "../src/lib/contrast.ts";
+import { accentColors, contrast, darkenedFor } from "../src/lib/contrast.ts";
 import { installBarState, installRatio, isInstalling, rowBarState, rowRatio, summarizeDownloads } from "../src/lib/torrent-summary.ts";
 
 const row = (id, status, extra = {}) => ({ id, status, downloadSpeed: 0, progressBytes: 10, totalBytes: 100, progressKnown: true, ...extra });
@@ -58,6 +58,14 @@ test("a picked accent is darkened on light surfaces only as far as reading it ta
   }
   assert.equal(darkenedFor("#1d4ed8", latte), "#1d4ed8", "dark enough already: as picked");
   assert.ok(latte.every((b) => contrast("#8f5200", b) >= 4.5), "Latte's warning text");
-  assert.equal(readableOn("#f59e0b"), "#000000");
-  assert.equal(readableOn("#4338ca"), "#ffffff");
+  for (const accent of ["#7c6cff", "#3b82f6", "#14b8a6", "#22c55e", "#f59e0b", "#f43f5e", "#ffffff", "#000000"]) {
+    for (const [surfaces, dark] of [[latte, false], [["#1d222c", "#252b37", "#2f3746"], true]]) {
+      const c = accentColors(accent, surfaces, dark);
+      assert.ok(contrast(c.onFill, c.fill) >= 4.5, `${accent}: label on ${c.fill}`);
+      assert.ok(contrast(c.onFill, c.fillHover) >= contrast(c.onFill, c.fill), `${accent}: hover`);
+      assert.ok(surfaces.every((b) => contrast(c.ink, b) >= 3 && contrast(c.control, b) >= 3), `${accent}: ring and switch`);
+    }
+  }
+  assert.equal(accentColors("#f59e0b", latte, false).onFill, "#000000");
+  assert.equal(accentColors("#f43f5e", latte, false).onFill, "#ffffff", "close to readable: darkened, the label stays white");
 });

@@ -71,7 +71,7 @@ function CopyContent({ from, rows, profile }: { from: FanRow; rows: readonly Fan
           {copyTargets(rows, from.id).map(({ fan, locked }) => (
             <li key={fan.id}>
               <label className={cn("flex h-10 items-center gap-3 rounded-lg px-2 text-[13px]", locked ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-highlight")}>
-                <input type="checkbox" className="size-4 shrink-0 accent-brand-strong" disabled={locked} checked={picked.has(fan.id)} onChange={() => toggle(fan.id)} />
+                <input type="checkbox" className="size-4 shrink-0 accent-brand-control" disabled={locked} checked={picked.has(fan.id)} onChange={() => toggle(fan.id)} />
                 <span className="min-w-0 flex-1 truncate text-foreground">{fanName(fan)}</span>
                 <span className="shrink-0 text-[12px] text-faint">{locked ? (fan.cpu ? t.locked : t.lockedByUser) : fan.name === null ? "" : fan.label}</span>
               </label>

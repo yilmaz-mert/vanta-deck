@@ -6,7 +6,7 @@
  * `initAppearance()` once per window, before the first render.
  */
 import { create } from "zustand";
-import { darkenedFor, readableOn } from "@/lib/contrast";
+import { accentColors } from "@/lib/contrast";
 import { getT, isLocale, type Locale, resolveLocale, setLocale } from "@/i18n";
 import {
   type Appearance,
@@ -46,27 +46,33 @@ export const LIGHT_PALETTES: Record<LightPalette, string> = {
 };
 export const FONT_LABELS: Record<UiFont, string> = { geist: "Geist", inter: "Inter", system: "System UI" };
 
-/** Ready-made accent dots. These are user data (stored as hex), not tokens; names in `settings.appearance.accents`. */
+/**
+ * Ready-made accent dots, deeper for the light theme. These are user data
+ * (stored as hex), not tokens; names in `settings.appearance.accents`.
+ */
 export const ACCENT_PRESETS = [
-  { id: "indigo", hex: "#7c6cff" },
-  { id: "blue", hex: "#3b82f6" },
-  { id: "teal", hex: "#14b8a6" },
-  { id: "green", hex: "#22c55e" },
-  { id: "amber", hex: "#f59e0b" },
-  { id: "rose", hex: "#f43f5e" },
+  { id: "indigo", dark: "#7c6cff", light: "#4f46e5" },
+  { id: "blue", dark: "#3b82f6", light: "#2563eb" },
+  { id: "teal", dark: "#14b8a6", light: "#0f766e" },
+  { id: "green", dark: "#22c55e", light: "#15803d" },
+  { id: "amber", dark: "#f59e0b", light: "#a16207" },
+  { id: "rose", dark: "#f43f5e", light: "#e11d48" },
 ] as const;
 
 export const DEFAULT_APPEARANCE: Appearance = {
   mode: "dark",
   darkPalette: "vanta",
   lightPalette: "daylight",
-  accent: null,
+  accentDark: null,
+  accentLight: null,
   font: "geist",
   scale: "default",
   language: "system",
 };
 
 export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
+
+const hexOrNull = (value: unknown): string | null => (typeof value === "string" && isHexColor(value) ? value : null);
 
 function pick<K extends string>(allowed: Record<K, string> | readonly K[], value: unknown, fallback: K): K {
   if (typeof value !== "string") return fallback;
@@ -82,7 +88,8 @@ export function parseAppearance(value: unknown): Appearance {
     mode: pick(THEME_MODES, v.mode, d.mode),
     darkPalette: pick(DARK_PALETTES, v.darkPalette, d.darkPalette),
     lightPalette: pick(LIGHT_PALETTES, v.lightPalette, d.lightPalette),
-    accent: typeof v.accent === "string" && isHexColor(v.accent) ? v.accent : null,
+    accentDark: hexOrNull(v.accentDark),
+    accentLight: hexOrNull(v.accentLight),
     font: pick(FONT_LABELS, v.font, d.font),
     scale: pick(UI_SCALES, v.scale, d.scale),
     language: pick(LANGUAGES, v.language, d.language),
@@ -99,14 +106,25 @@ export const systemLocale: Locale = isLocale(window.__VANTA_SYSTEM_LOCALE__)
     : "en";
 
 /**
- * The picked accent as text, icons and the focus ring use it: on a light
- * palette it is darkened until it reads on that palette's surfaces. Filled
- * buttons keep the colour as picked (`--brand-strong`).
+ * Gives an element that carries `data-palette` (<html>, or a preview) the
+ * picked accent, fitted to that palette's surfaces (`accentColors`); `null`
+ * leaves it the palette's own colours.
  */
-function accentInk(accent: string, root: HTMLElement): string {
-  const style = getComputedStyle(root);
-  const behind = ["--canvas", "--surface", "--elevated"].map((token) => style.getPropertyValue(token).trim()).filter(isHexColor);
-  return darkenedFor(accent, behind);
+export function paintAccent(element: HTMLElement, accent: string | null, dark: boolean): void {
+  const style = getComputedStyle(element);
+  const surfaces = ["--canvas", "--surface", "--elevated"].map((token) => style.getPropertyValue(token).trim()).filter(isHexColor);
+  const colors = accent === null ? null : accentColors(accent, surfaces, dark);
+  const overrides: Record<string, string | undefined> = {
+    "--brand": colors?.ink,
+    "--brand-strong": colors?.fill,
+    "--brand-strong-hover": colors?.fillHover,
+    "--brand-control": colors?.control,
+    "--primary-foreground": colors?.onFill,
+  };
+  for (const [token, value] of Object.entries(overrides)) {
+    if (value) element.style.setProperty(token, value);
+    else element.style.removeProperty(token);
+  }
 }
 
 function apply(a: Appearance): void {
@@ -115,16 +133,7 @@ function apply(a: Appearance): void {
   const dark = a.mode === "dark" || (a.mode === "system" && systemDark.matches);
   root.dataset.palette = dark ? a.darkPalette : a.lightPalette;
   root.dataset.font = a.font;
-  const overrides: Record<string, string | null> = {
-    "--brand": a.accent && (dark ? a.accent : accentInk(a.accent, root)),
-    "--brand-strong": a.accent,
-    "--brand-strong-hover": a.accent && `color-mix(in srgb, ${a.accent} 86%, black)`,
-    "--primary-foreground": a.accent && readableOn(a.accent),
-  };
-  for (const [token, value] of Object.entries(overrides)) {
-    if (value) root.style.setProperty(token, value);
-    else root.style.removeProperty(token);
-  }
+  paintAccent(root, dark ? a.accentDark : a.accentLight, dark);
 }
 
 interface AppearanceState {

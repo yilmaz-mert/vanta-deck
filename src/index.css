@@ -236,173 +236,189 @@
 
 [data-palette="daylight"] {
   color-scheme: light;
-  --canvas: #f5f6f8;
+  --canvas: #eef0f4;
   --surface: #ffffff;
-  --elevated: #eef0f4;
-  --elevated-hover: #e3e7ee;
+  --elevated: #e6e9ef;
+  --elevated-hover: #dbe0e8;
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #59677a;
   --brand: #4f46e5;
   --brand-strong: #4338ca;
   --brand-strong-hover: #3730a3;
-  --brand-alt: #0284c7;
-  --destructive: #dc2626;
-  --warning: #b45309;
-  --scrollbar: #cbd5e1;
-  --hairline: rgb(15 23 42 / 0.08);
-  --hairline-strong: rgb(15 23 42 / 0.16);
+  --brand-alt: #026fa7;
+  --destructive: #ca2323;
+  --warning: #a94e08;
+  --scrollbar: #b8c3d2;
+  --hairline: rgb(15 23 42 / 0.11);
+  --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.045);
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
-  --card-border: rgb(15 23 42 / 0.14);
+  --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
-  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  --card-shadow: 0 1px 3px rgb(15 23 42 / 0.07);
 }
 
 [data-palette="glacier-glass"] {
   color-scheme: light;
-  --canvas: #f3f8fc;
+  --canvas: #eaf2f9;
   --surface: #ffffff;
-  --elevated: #e6f0f8;
-  --elevated-hover: #d8e7f3;
+  --elevated: #dfebf5;
+  --elevated-hover: #d0e1ef;
   --text: #0b1727;
   --text-muted: #3e546c;
   --text-faint: #50667e;
   --brand: #1d4ed8;
   --brand-strong: #1d4ed8;
   --brand-strong-hover: #1e40af;
-  --brand-alt: #0891b2;
-  --destructive: #dc2626;
-  --warning: #b45309;
-  --scrollbar: #bdd1e2;
-  --hairline: rgb(12 36 68 / 0.08);
-  --hairline-strong: rgb(12 36 68 / 0.16);
+  --brand-alt: #06718b;
+  --destructive: #ca2323;
+  --warning: #a94e08;
+  --scrollbar: #a9c1d6;
+  --hairline: rgb(12 36 68 / 0.11);
+  --hairline-strong: rgb(12 36 68 / 0.2);
   --highlight: rgb(14 116 144 / 0.05);
   --scrim: rgb(11 23 39 / 0.34);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand-alt) 9%, transparent);
-  --card-border: rgb(12 36 68 / 0.14);
+  --card-border: rgb(12 36 68 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
-  --card-shadow: 0 1px 0 rgb(12 36 68 / 0.04), 0 1px 3px rgb(12 36 68 / 0.06);
+  --card-shadow: 0 1px 3px rgb(12 36 68 / 0.07);
 }
 
 [data-palette="warm-paper"] {
   color-scheme: light;
-  --canvas: #f5f1e8;
+  --canvas: #eee8db;
   --surface: #fdfbf7;
-  --elevated: #ece6da;
-  --elevated-hover: #e2dacb;
+  --elevated: #e6dfd0;
+  --elevated-hover: #dbd2c0;
   --text: #1c1917;
   --text-muted: #57534e;
-  --text-faint: #6c665f;
-  --brand: #a64c08;
+  --text-faint: #68625b;
+  --brand: #9f4908;
   --brand-strong: #9a3412;
   --brand-strong-hover: #7c2d12;
-  --brand-alt: #0f766e;
-  --destructive: #dc2626;
-  --warning: #b45309;
-  --scrollbar: #d6cfc2;
-  --hairline: rgb(28 25 23 / 0.09);
-  --hairline-strong: rgb(28 25 23 / 0.18);
+  --brand-alt: #0e6f67;
+  --destructive: #bd2121;
+  --warning: #9e4908;
+  --scrollbar: #c6bca9;
+  --hairline: rgb(28 25 23 / 0.11);
+  --hairline-strong: rgb(28 25 23 / 0.2);
   --highlight: rgb(28 25 23 / 0.05);
   --scrim: rgb(28 25 23 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 7%, transparent);
-  --card-border: rgb(28 25 23 / 0.14);
+  --card-border: rgb(28 25 23 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
-  --card-shadow: 0 1px 0 rgb(28 25 23 / 0.04), 0 1px 3px rgb(28 25 23 / 0.06);
+  --card-shadow: 0 1px 3px rgb(28 25 23 / 0.07);
 }
 
 [data-palette="arctic-mist"] {
   color-scheme: light;
-  --canvas: #ecf2f7;
+  --canvas: #e4ecf3;
   --surface: #f8fbfe;
-  --elevated: #e1eaf2;
-  --elevated-hover: #d4e1ec;
+  --elevated: #d9e4ee;
+  --elevated-hover: #ccdae7;
   --text: #0f172a;
   --text-muted: #44556b;
-  --text-faint: #556880;
+  --text-faint: #53667d;
   --brand: #0369a1;
   --brand-strong: #0369a1;
   --brand-strong-hover: #075985;
   --brand-alt: #4f46e5;
-  --destructive: #dc2626;
-  --warning: #b45309;
-  --scrollbar: #bfd0e0;
-  --hairline: rgb(15 23 42 / 0.09);
-  --hairline-strong: rgb(15 23 42 / 0.17);
+  --destructive: #c22121;
+  --warning: #a24b08;
+  --scrollbar: #aabfd3;
+  --hairline: rgb(15 23 42 / 0.11);
+  --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.045);
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
-  --card-border: rgb(15 23 42 / 0.14);
+  --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
-  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  --card-shadow: 0 1px 3px rgb(15 23 42 / 0.07);
 }
 
 [data-palette="slate-light"] {
   color-scheme: light;
-  --canvas: #f1f5f9;
+  --canvas: #e9eef4;
   --surface: #ffffff;
-  --elevated: #e8eef5;
-  --elevated-hover: #dde6f0;
+  --elevated: #e1e8f0;
+  --elevated-hover: #d4dee9;
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #556274;
   --brand: #4f46e5;
   --brand-strong: #4f46e5;
   --brand-strong-hover: #4338ca;
-  --brand-alt: #0e7490;
-  --destructive: #dc2626;
-  --warning: #b45309;
-  --scrollbar: #cbd5e1;
-  --hairline: rgb(15 23 42 / 0.09);
-  --hairline-strong: rgb(15 23 42 / 0.18);
+  --brand-alt: #0d6f8a;
+  --destructive: #ca2323;
+  --warning: #a64c08;
+  --scrollbar: #b8c3d2;
+  --hairline: rgb(15 23 42 / 0.11);
+  --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
-  --card-border: rgb(15 23 42 / 0.14);
+  --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
-  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  --card-shadow: 0 1px 3px rgb(15 23 42 / 0.07);
 }
 
 [data-palette="catppuccin-latte"] {
   color-scheme: light;
-  --canvas: #e6e9ef;
+  --canvas: #dce0e8;
   --surface: #eff1f5;
-  --elevated: #e1e5ec;
-  --elevated-hover: #d7dce5;
+  --elevated: #d8dce6;
+  --elevated-hover: #ccd0da;
   --text: #4c4f69;
   --text-muted: #52556d;
   --text-faint: #5c5f77;
-  --brand: #8337e5;
+  --brand: #7b34d7;
   --brand-strong: #8839ef;
   --brand-strong-hover: #7a2fe0;
   --brand-alt: #126b73;
-  --destructive: #d20f39;
+  --destructive: #c10e34;
   --warning: #8f5200;
-  --scrollbar: #bcc0cc;
-  --hairline: rgb(15 23 42 / 0.09);
-  --hairline-strong: rgb(15 23 42 / 0.18);
+  --scrollbar: #acb0be;
+  --hairline: rgb(15 23 42 / 0.11);
+  --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
-  --card-border: rgb(15 23 42 / 0.14);
+  --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
-  --card-shadow: 0 1px 0 rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  --card-shadow: 0 1px 3px rgb(15 23 42 / 0.07);
 }
 
 /*
- * The unfilled part of every progress bar: visible on a card in all palettes
- * (`--elevated` is not). Set per palette element, so previews mix their own.
+ * Tokens derived from the palette's own, set per palette element so previews
+ * mix their own. `--track`: the unfilled part of every progress bar, visible
+ * on a card in all palettes (`--elevated` is not). `--brand-control`: filled
+ * controls without a label (switch, checkbox), ≥3:1 on a card for a picked
+ * accent (`paintAccent`). `--switch-off`: the thumb of a switch that is off.
+ * `--shade`: the shadow under menus and dialogs.
  */
 :root,
 [data-palette] {
   --track: color-mix(in srgb, var(--text) 16%, var(--surface));
+  --brand-control: var(--brand-strong);
+  --switch-off: #ffffff;
+  --shade: rgb(0 0 0 / 0.6);
+}
+[data-palette="daylight"],
+[data-palette="glacier-glass"],
+[data-palette="warm-paper"],
+[data-palette="arctic-mist"],
+[data-palette="slate-light"],
+[data-palette="catppuccin-latte"] {
+  --switch-off: var(--text-faint);
+  --shade: rgb(15 23 42 / 0.26);
 }
 
 /* `data-font` is always set before the first paint; this is the preview default. */
@@ -419,8 +435,11 @@
 
 :root {
   --radius: 0.75rem;
+}
 
-  /* shadcn/ui semantic aliases, mapped onto the tokens above. */
+/* shadcn/ui semantic aliases, mapped onto the tokens above (per palette element: an alias set only on <html> would keep its colours inside a preview). */
+:root,
+[data-palette] {
   --background: var(--canvas);
   --foreground: var(--text);
   --card: var(--surface);
@@ -453,6 +472,9 @@
   --color-track: var(--track);
   --color-brand-strong: var(--brand-strong);
   --color-brand-strong-hover: var(--brand-strong-hover);
+  --color-brand-control: var(--brand-control);
+  --color-switch-off: var(--switch-off);
+  --color-shade: var(--shade);
   --color-brand-alt: var(--brand-alt);
   --color-ambient: var(--ambient);
   --color-card-border: var(--card-border);

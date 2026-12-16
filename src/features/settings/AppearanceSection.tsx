@@ -1,5 +1,5 @@
 import { Check, Palette } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ACCENT_PRESETS,
   changeAppearance,
@@ -7,16 +7,18 @@ import {
   FONT_LABELS,
   isHexColor,
   LIGHT_PALETTES,
+  paintAccent,
   systemLocale,
   useAppearance,
 } from "@/app/appearance";
 import { useUiStore } from "@/app/ui-store";
 import { LOCALE_NAMES, useT } from "@/i18n";
-import type { Language } from "@/lib/tauri";
+import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
 export function AppearanceSection() {
@@ -63,7 +65,14 @@ export function AppearanceSection() {
           </Row>
         )}
         <Row label={t.accent} hint={t.accentHint}>
-          <AccentPicker key={a.accent ?? ""} accent={a.accent} />
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(290px,1fr))] gap-3">
+            {a.mode === "light" ? null : (
+              <AccentCard theme="dark" palette={a.darkPalette} accent={a.accentDark} onChange={(accentDark) => void changeAppearance({ accentDark })} />
+            )}
+            {a.mode === "dark" ? null : (
+              <AccentCard theme="light" palette={a.lightPalette} accent={a.accentLight} onChange={(accentLight) => void changeAppearance({ accentLight })} />
+            )}
+          </div>
         </Row>
         <Row label={t.font}>
           <Segmented label={t.font} options={FONT_LABELS} value={a.font} onChange={(font) => void changeAppearance({ font })} />
@@ -134,42 +143,81 @@ function Swatches<T extends string>({
   );
 }
 
-function AccentPicker({ accent }: { accent: string | null }) {
+interface AccentProps {
+  theme: "dark" | "light";
+  accent: string | null;
+  onChange: (accent: string | null) => void;
+}
+
+/** One theme's accent: what it looks like on that theme's palette, then the choice. */
+function AccentCard({ theme, palette, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette }) {
   const t = useT().settings.appearance;
+  return (
+    <div role="group" aria-label={t.accentFor[theme]} className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[12px] font-medium text-muted-foreground">{t.accentFor[theme]}</span>
+        <AccentPreview theme={theme} palette={palette} accent={accent} />
+      </div>
+      <AccentPicker key={accent ?? ""} theme={theme} accent={accent} onChange={onChange} />
+    </div>
+  );
+}
+
+/** The app's own button, switch and link colour on the palette, also while the other theme is showing. */
+function AccentPreview({ theme, palette, accent }: { theme: "dark" | "light"; palette: DarkPalette | LightPalette; accent: string | null }) {
+  const t = useT().settings.appearance.preview;
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current) paintAccent(ref.current, accent, theme === "dark");
+  }, [accent, theme, palette]);
+  return (
+    <div ref={ref} data-palette={palette} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface px-2.5 py-2">
+      <Button size="sm" variant="primary">
+        {t.button}
+      </Button>
+      <Switch checked onCheckedChange={() => {}} />
+      <span className="text-[13px] font-medium text-brand">{t.link}</span>
+    </div>
+  );
+}
+
+function AccentPicker({ theme, accent, onChange }: AccentProps) {
+  const t = useT().settings.appearance;
+  const id = useId();
   const [hex, setHex] = useState(accent ?? "");
   const value = hex.trim().startsWith("#") ? hex.trim() : `#${hex.trim()}`;
   const valid = isHexColor(value);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid) void changeAppearance({ accent: value.toLowerCase() });
+    if (valid) onChange(value.toLowerCase());
   };
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant={accent === null ? "secondary" : "ghost"} aria-pressed={accent === null} onClick={() => void changeAppearance({ accent: null })}>
+      <Button size="sm" variant={accent === null ? "secondary" : "ghost"} aria-pressed={accent === null} onClick={() => onChange(null)}>
         {t.paletteAccent}
       </Button>
       {ACCENT_PRESETS.map((preset) => (
         <button
-          key={preset.hex}
+          key={preset.id}
           type="button"
           aria-label={t.accents[preset.id]}
           title={t.accents[preset.id]}
-          aria-pressed={accent === preset.hex}
-          onClick={() => void changeAppearance({ accent: preset.hex })}
-          style={{ backgroundColor: preset.hex }}
+          aria-pressed={accent === preset[theme]}
+          onClick={() => onChange(preset[theme])}
+          style={{ backgroundColor: preset[theme] }}
           className={cn(
             "size-7 rounded-full border border-hairline outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            accent === preset.hex && "ring-2 ring-foreground ring-offset-2 ring-offset-surface",
+            accent === preset[theme] && "ring-2 ring-foreground ring-offset-2 ring-offset-surface",
           )}
         />
       ))}
-      <form onSubmit={submit} className="ml-1 flex items-center gap-2">
-        <label className="sr-only" htmlFor="accent-hex">
+      <form onSubmit={submit} className="flex items-center gap-2">
+        <label className="sr-only" htmlFor={id}>
           {t.customAccent}
         </label>
         <Input
-          id="accent-hex"
+          id={id}
           value={hex}
           onChange={(e) => setHex(e.target.value)}
           placeholder="#7c6cff"

@@ -192,7 +192,7 @@ function BuiltinGroup({ tier, id, domains }: { tier: DpiTier; id: string; domain
             {domains.map((d) => (
               <li key={d.domain}>
                 <label className={cn("flex min-h-7 items-center gap-2.5 text-[13px]", busy ? "cursor-not-allowed" : "cursor-pointer", d.enabled ? "text-foreground" : "text-faint line-through")}>
-                  <input type="checkbox" className="size-3.5 shrink-0 accent-brand-strong" checked={d.enabled} disabled={busy} onChange={() => void editDomain(d.domain, tier, d.enabled ? "disable" : "enable")} />
+                  <input type="checkbox" className="size-3.5 shrink-0 accent-brand-control" checked={d.enabled} disabled={busy} onChange={() => void editDomain(d.domain, tier, d.enabled ? "disable" : "enable")} />
                   <span className="numeric truncate" title={d.domain}>
                     {d.domain}
                   </span>

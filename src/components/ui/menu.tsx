@@ -18,7 +18,7 @@ export function Menu({ trigger, children }: { trigger: ReactNode; children: Reac
           align="end"
           sideOffset={6}
           collisionPadding={12}
-          className="z-[70] min-w-[220px] max-w-[min(360px,calc(100vw-24px))] rounded-xl border border-hairline-strong bg-surface p-1 text-foreground shadow-2xl shadow-black/60 outline-none"
+          className="z-[70] min-w-[220px] max-w-[min(360px,calc(100vw-24px))] rounded-xl border border-hairline-strong bg-surface p-1 text-foreground shadow-2xl shadow-shade outline-none"
         >
           {children}
         </MenuPrimitive.Content>

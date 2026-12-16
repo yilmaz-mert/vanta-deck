@@ -316,8 +316,9 @@ export interface Appearance {
   mode: ThemeMode;
   darkPalette: DarkPalette;
   lightPalette: LightPalette;
-  /** `#rrggbb`; `null` = the palette's own accent. */
-  accent: string | null;
+  /** `#rrggbb` for the dark and the light theme; `null` = the palette's own accent. */
+  accentDark: string | null;
+  accentLight: string | null;
   font: UiFont;
   scale: UiScale;
   language: Language;

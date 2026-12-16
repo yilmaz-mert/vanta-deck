@@ -158,7 +158,7 @@ export function ScanPreviewDialog({ path }: { path: string }) {
                   checked={allSelected}
                   disabled={selectable.length === 0}
                   onChange={toggleAll}
-                  className="size-4 accent-brand-strong"
+                  className="size-4 accent-brand-control"
                 />
                 <label htmlFor="scan-select-all" className="flex-1">
                   <Rich
@@ -281,7 +281,7 @@ function ScanRow({
         disabled={disabled}
         onChange={(e) => onChange({ include: e.target.checked })}
         aria-label={s.include(row.title)}
-        className="mt-2 size-4 shrink-0 accent-brand-strong"
+        className="mt-2 size-4 shrink-0 accent-brand-control"
       />
       <div className="min-w-0 flex-1">
         <Input

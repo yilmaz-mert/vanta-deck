@@ -141,22 +141,30 @@ pub struct Appearance {
     pub mode: ThemeMode,
     pub dark_palette: DarkPalette,
     pub light_palette: LightPalette,
-    /// `#rrggbb`; `None` = the palette's own accent.
-    pub accent: Option<String>,
+    /// `#rrggbb` for the dark theme; `None` = the palette's own accent.
+    pub accent_dark: Option<String>,
+    /// The same for the light theme.
+    pub accent_light: Option<String>,
+    /// Read only: one accent for both themes, from files written before they
+    /// were apart. [`Appearance::validated`] hands it to both.
+    #[serde(skip_serializing)]
+    accent: Option<String>,
     pub font: UiFont,
     pub scale: UiScale,
     pub language: Language,
 }
 
+fn hex_color(value: &str) -> AppResult<String> {
+    let color = value.trim().to_ascii_lowercase();
+    let is_hex = color.len() == 7 && color.strip_prefix('#').is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()));
+    if is_hex { Ok(color) } else { Err(AppError::InvalidInput("Vurgu rengi #rrggbb biçiminde olmalı".into())) }
+}
+
 impl Appearance {
     fn validated(mut self) -> AppResult<Self> {
-        if let Some(accent) = self.accent.take() {
-            let accent = accent.trim().to_ascii_lowercase();
-            let is_hex = accent.len() == 7 && accent.strip_prefix('#').is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()));
-            if !is_hex {
-                return Err(AppError::InvalidInput("Vurgu rengi #rrggbb biçiminde olmalı".into()));
-            }
-            self.accent = Some(accent);
+        let shared = self.accent.take();
+        for accent in [&mut self.accent_dark, &mut self.accent_light] {
+            *accent = accent.take().or_else(|| shared.clone()).as_deref().map(hex_color).transpose()?;
         }
         Ok(self)
     }
@@ -209,12 +217,12 @@ impl Appearance {
             }
         } else {
             match self.light_palette {
-                LightPalette::Daylight => (0xf5, 0xf6, 0xf8),
-                LightPalette::GlacierGlass => (0xf3, 0xf8, 0xfc),
-                LightPalette::WarmPaper => (0xf5, 0xf1, 0xe8),
-                LightPalette::ArcticMist => (0xec, 0xf2, 0xf7),
-                LightPalette::SlateLight => (0xf1, 0xf5, 0xf9),
-                LightPalette::CatppuccinLatte => (0xe6, 0xe9, 0xef),
+                LightPalette::Daylight => (0xee, 0xf0, 0xf4),
+                LightPalette::GlacierGlass => (0xea, 0xf2, 0xf9),
+                LightPalette::WarmPaper => (0xee, 0xe8, 0xdb),
+                LightPalette::ArcticMist => (0xe4, 0xec, 0xf3),
+                LightPalette::SlateLight => (0xe9, 0xee, 0xf4),
+                LightPalette::CatppuccinLatte => (0xdc, 0xe0, 0xe8),
             }
         }
     }
@@ -363,7 +371,7 @@ mod tests {
         let chosen = Appearance {
             mode: ThemeMode::Light,
             light_palette: LightPalette::WarmPaper,
-            accent: Some("#FF8800".into()),
+            accent_light: Some("#FF8800".into()),
             scale: UiScale::Compact,
             ..Appearance::default()
         };
@@ -371,7 +379,8 @@ mod tests {
         let reopened = AppearanceStore::open(&dir).get();
         assert_eq!(reopened.mode, ThemeMode::Light);
         assert_eq!(reopened.light_palette, LightPalette::WarmPaper);
-        assert_eq!(reopened.accent.as_deref(), Some("#ff8800"));
+        assert_eq!(reopened.accent_light.as_deref(), Some("#ff8800"));
+        assert_eq!(reopened.accent_dark, None, "the other theme keeps its own");
         assert_eq!(reopened.scale, UiScale::Compact);
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -395,11 +404,13 @@ mod tests {
     #[test]
     fn a_file_from_before_languages_follows_the_system() -> AppResult<()> {
         let dir = temp_dir()?;
-        std::fs::write(dir.join(FILE), br#"{"mode":"light","darkPalette":"vanta","lightPalette":"daylight","accent":null,"font":"inter","scale":"default"}"#)?;
+        std::fs::write(dir.join(FILE), br##"{"mode":"light","darkPalette":"vanta","lightPalette":"daylight","accent":"#F43F5E","font":"inter","scale":"default"}"##)?;
         let got = AppearanceStore::open(&dir).get();
+        assert_eq!((got.accent_dark.as_deref(), got.accent_light.as_deref()), (Some("#f43f5e"), Some("#f43f5e")), "one accent starts both themes");
         assert_eq!((got.mode, got.font, got.language), (ThemeMode::Light, UiFont::Inter, Language::System));
-        AppearanceStore::open(&dir).save(Appearance { language: Language::En, ..got })?;
-        assert_eq!(AppearanceStore::open(&dir).get().language, Language::En);
+        AppearanceStore::open(&dir).save(Appearance { language: Language::En, accent_light: None, ..got })?;
+        let saved = AppearanceStore::open(&dir).get();
+        assert_eq!((saved.language, saved.accent_light), (Language::En, None), "the old accent does not come back");
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -420,7 +431,7 @@ mod tests {
         let dir = temp_dir()?;
         let store = AppearanceStore::open(&dir);
         for bad in ["red", "#12345", "#12345g", "#1234567", "url(x)"] {
-            let next = Appearance { accent: Some(bad.into()), ..Appearance::default() };
+            let next = Appearance { accent_dark: Some(bad.into()), ..Appearance::default() };
             assert!(matches!(store.save(next), Err(AppError::InvalidInput(_))), "{bad}");
         }
         assert_eq!(store.get(), Appearance::default());
@@ -432,9 +443,9 @@ mod tests {
     fn the_window_colour_follows_the_mode_and_palette() {
         let system = Appearance { mode: ThemeMode::System, ..Appearance::default() };
         assert_eq!(system.canvas(true), (0x09, 0x09, 0x0b));
-        assert_eq!(system.canvas(false), (0xf5, 0xf6, 0xf8));
+        assert_eq!(system.canvas(false), (0xee, 0xf0, 0xf4));
         let light = Appearance { mode: ThemeMode::Light, ..Appearance::default() };
-        assert_eq!(light.canvas(true), (0xf5, 0xf6, 0xf8));
+        assert_eq!(light.canvas(true), (0xee, 0xf0, 0xf4));
         let oled = Appearance { dark_palette: DarkPalette::Obsidian, ..Appearance::default() };
         assert_eq!(oled.canvas(true), (0x00, 0x00, 0x00));
         let abyssal = Appearance { dark_palette: DarkPalette::AbyssalAqua, ..Appearance::default() };
@@ -444,7 +455,7 @@ mod tests {
             light_palette: LightPalette::GlacierGlass,
             ..Appearance::default()
         };
-        assert_eq!(glacier.canvas(false), (0xf3, 0xf8, 0xfc));
+        assert_eq!(glacier.canvas(false), (0xea, 0xf2, 0xf9));
     }
 
     #[test]
