@@ -7,6 +7,7 @@ import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
 import type { PageId } from "@/app/navigation";
+import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { CloudSavePage } from "@/features/cloud-save";
@@ -56,6 +57,7 @@ export function MainShell() {
   usePaletteHotkeys();
   const page = useUiStore((s) => s.page);
   const inDetail = useUiStore((s) => s.detailGameId !== null);
+  const scrollRoot = usePageScroll();
 
   useEffect(() => {
     ensureCoreStatus();
@@ -91,7 +93,7 @@ export function MainShell() {
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
-        <main data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <main ref={scrollRoot} data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div
             className={cn(
               "@container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",

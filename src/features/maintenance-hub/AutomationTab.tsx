@@ -322,11 +322,12 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
           </Button>
           {confirm ? (
             <>
+              <Button size="sm" variant="danger" onClick={() => void removeRule(rule.id)}>
+                {a.delete}
+              </Button>
+              {/* Where the trash button was: a double click on it deletes nothing. */}
               <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
                 {t.common.cancel}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => void removeRule(rule.id)}>
-                {a.delete}
               </Button>
             </>
           ) : (

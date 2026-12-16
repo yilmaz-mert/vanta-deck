@@ -19,6 +19,8 @@ interface Options {
   /** Fixed height below the media (title, meta). */
   bodyHeight: number;
   overscan?: number;
+  /** Where the page should stand when the grid appears; must be a stable function. `0` leaves it alone. */
+  startAt?: () => number;
 }
 
 interface Layout {
@@ -28,7 +30,7 @@ interface Layout {
   last: number;
 }
 
-export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, overscan = 2 }: Options) {
+export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, overscan = 2, startAt }: Options) {
   const ref = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Layout>({ columns: 1, rowHeight: 0, first: 0, last: 0 });
 
@@ -37,13 +39,17 @@ export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, 
     const scroller = grid?.closest<HTMLElement>("[data-scroll-root]");
     if (!grid || !scroller) return;
 
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
+    const size = () => {
       const width = grid.clientWidth;
       const columns = Math.max(1, Math.floor((width + gap) / (minColumnWidth(width) + gap)));
       const columnWidth = (width - gap * (columns - 1)) / columns;
-      const rowHeight = Math.round(columnWidth * ratio + bodyHeight);
+      return { columns, rowHeight: Math.round(columnWidth * ratio + bodyHeight) };
+    };
+
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const { columns, rowHeight } = size();
       const stride = rowHeight + gap;
       // Grid top relative to the visible top of the scroller (negative once scrolled past).
       const offset = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
@@ -59,6 +65,14 @@ export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, 
       if (!frame) frame = requestAnimationFrame(measure);
     };
 
+    // The grid has no height until its first measured render, and a page cannot
+    // scroll past its end: give it the height now, so the first rows are the right ones.
+    const top = startAt?.() ?? 0;
+    if (top > 0) {
+      const { columns, rowHeight } = size();
+      grid.style.height = `${Math.ceil(count / columns) * (rowHeight + gap) - gap}px`;
+      scroller.scrollTop = top;
+    }
     measure();
     scroller.addEventListener("scroll", schedule, { passive: true });
     const observer = new ResizeObserver(schedule);
@@ -69,7 +83,8 @@ export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, 
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [gap, minColumnWidth, ratio, bodyHeight, overscan]);
+    // `count` is read for the starting place only: typing in the search must not measure again.
+  }, [gap, minColumnWidth, ratio, bodyHeight, overscan, startAt]);
 
   const rows = Math.ceil(count / layout.columns);
   const stride = layout.rowHeight + gap;

@@ -105,10 +105,7 @@ export const torrent: Messages["torrent"] = {
     completedCount: "Completed",
     previewClipboard: "Preview the magnet on the clipboard",
     removeTitle: "Remove the download?",
-    deleteDownloaded: "Also delete the downloaded files",
-    keepOnDisk: "If off, the files stay on disk and only leave the list.",
-    removeAndDelete: "Remove and delete files",
-    removeFromList: "Remove from list",
+    deleteBody: "The files downloaded so far will be deleted. To get the game again you would have to download it from the start. This can't be undone.",
   },
   disk: {
     pickFolder: "Choose the download folder",

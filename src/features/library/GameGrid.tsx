@@ -1,6 +1,7 @@
 import { Play, Star } from "lucide-react";
 import { formatPlaytime, launchGame, mutateGame, useLibrary } from "@/app/library";
 import { getT, useT } from "@/i18n";
+import { libraryGridTop } from "@/app/page-scroll";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
@@ -16,7 +17,14 @@ const minCardWidth = (gridWidth: number) => Math.min(Math.max(gridWidth / 9, 156
 /** Virtualized 2:3 cover grid. */
 export function GameGrid({ games }: { games: readonly Game[] }) {
   const t = useT();
-  const grid = useVirtualGrid({ count: games.length, minColumnWidth: minCardWidth, gap: GAP, ratio: 1.5, bodyHeight: BODY_HEIGHT });
+  const grid = useVirtualGrid({
+    count: games.length,
+    minColumnWidth: minCardWidth,
+    gap: GAP,
+    ratio: 1.5,
+    bodyHeight: BODY_HEIGHT,
+    startAt: libraryGridTop,
+  });
 
   const rows: number[] = [];
   for (let r = grid.firstRow; r <= grid.lastRow; r++) rows.push(r);

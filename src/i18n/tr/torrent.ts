@@ -104,10 +104,7 @@ export const torrent = {
     completedCount: "Tamamlanan",
     previewClipboard: "Magnet'i panodan önizle",
     removeTitle: "İndirme kaldırılsın mı?",
-    deleteDownloaded: "İndirilen dosyaları da sil",
-    keepOnDisk: "Kapalıysa dosyalar diskte kalır, yalnızca listeden çıkar.",
-    removeAndDelete: "Kaldır ve dosyaları sil",
-    removeFromList: "Listeden kaldır",
+    deleteBody: "Bu indirmenin şimdiye kadar indirilen dosyaları silinecek. Oyunu yeniden istersen baştan indirmen gerekir. Geri alınamaz.",
   },
   disk: {
     pickFolder: "İndirme klasörünü seç",

@@ -224,7 +224,7 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
           <Button onClick={onClose} disabled={busy}>
             {t.common.cancel}
           </Button>
-          <Button className="border-destructive/40 text-destructive hover:border-destructive/60" disabled={busy} onClick={() => void disconnect()}>
+          <Button variant="danger" disabled={busy} onClick={() => void disconnect()}>
             {busy ? <VantaLoader tone="mono" /> : <LogOut />}
             {s.disconnect}
           </Button>

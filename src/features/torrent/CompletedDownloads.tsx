@@ -7,7 +7,6 @@ import { formatSize, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { InstallLine } from "@/components/game/InstallLine";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { dateFormat, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -15,8 +14,22 @@ import { moveRatio } from "@/lib/folder-move";
 import { formatPercent } from "@/lib/format";
 import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { RemoveFilesDialog } from "./RemoveFilesDialog";
 
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
+
+/** Forgets a finished download, with or without its files. */
+async function removeCompleted(item: CompletedDownload, deleteFiles: boolean): Promise<boolean> {
+  const c = getT().torrent.completed;
+  try {
+    const freed = await ipc.torrents.removeCompleted(item.id, deleteFiles);
+    notify({ tone: "success", title: deleteFiles ? c.deleted(formatSize(freed)) : c.removedKept, message: item.name });
+    return true;
+  } catch (e) {
+    fail(c.removeFailed)(e);
+    return false;
+  }
+}
 
 const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
 
@@ -45,7 +58,26 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
           <CompletedCard key={item.id} item={item} onInstall={() => onInstall(item)} onRemove={() => setRemoving(item)} />
         ))}
       </ul>
-      <RemoveCompletedDialog item={removing} onClose={() => setRemoving(null)} />
+      <RemoveFilesDialog
+        subject={
+          removing && {
+            name: removing.name,
+            title: t.removeTitle,
+            note: t.inPlaceRemove,
+            warning: removing.inPlace ? null : (
+              <Rich
+                text={t.deleteBody}
+                values={{
+                  files: <span className="numeric">{removing.fileCount}</span>,
+                  size: <span className="numeric">{formatSize(removing.totalBytes)}</span>,
+                }}
+              />
+            ),
+            remove: (deleteFiles) => removeCompleted(removing, deleteFiles),
+          }
+        }
+        onClose={() => setRemoving(null)}
+      />
     </section>
   );
 }
@@ -198,91 +230,5 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
         ) : null}
       </div>
     </li>
-  );
-}
-
-/**
- * Forgetting a finished download keeps its files unless "Dosyaları da sil"
- * is ticked — and deleting asks once more, naming what goes.
- */
-function RemoveCompletedDialog({ item, onClose }: { item: CompletedDownload | null; onClose: () => void }) {
-  const t = useT();
-  const c = t.torrent.completed;
-  const [deleteFiles, setDeleteFiles] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const close = () => {
-    setDeleteFiles(false);
-    setConfirming(false);
-    onClose();
-  };
-
-  const remove = async () => {
-    if (!item || busy) return;
-    if (deleteFiles && !confirming) {
-      setConfirming(true);
-      return;
-    }
-    setBusy(true);
-    try {
-      const freed = await ipc.torrents.removeCompleted(item.id, deleteFiles);
-      notify(
-        deleteFiles
-          ? { tone: "success", title: getT().torrent.completed.deleted(formatSize(freed)), message: item.name }
-          : { tone: "success", title: getT().torrent.completed.removedKept, message: item.name },
-      );
-      close();
-    } catch (e) {
-      notify({ tone: "error", title: getT().torrent.completed.removeFailed, message: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={item !== null} onOpenChange={(open) => (open ? undefined : close())}>
-      {item ? (
-        <DialogContent title={confirming ? c.confirmDeleteTitle : c.removeTitle} description={item.name} size="sm">
-          <DialogBody>
-            {item.inPlace ? (
-              <p className="text-[13px] leading-relaxed text-foreground">{c.inPlaceRemove}</p>
-            ) : confirming ? (
-              <p className="text-[13px] leading-relaxed text-foreground">
-                <Rich
-                  text={c.deleteBody}
-                  values={{
-                    files: <span className="numeric">{item.fileCount}</span>,
-                    size: <span className="numeric">{formatSize(item.totalBytes)}</span>,
-                  }}
-                />
-              </p>
-            ) : (
-              <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
-                <input
-                  type="checkbox"
-                  checked={deleteFiles}
-                  onChange={(e) => setDeleteFiles(e.target.checked)}
-                  className="mt-0.5 size-4 shrink-0 accent-destructive"
-                />
-                <span>
-                  {c.alsoDelete}
-                  <span className="block text-[12px] text-muted-foreground">{c.keepOnDisk}</span>
-                </span>
-              </label>
-            )}
-          </DialogBody>
-          <DialogFooter className="justify-end">
-            <Button variant="ghost" onClick={confirming ? () => setConfirming(false) : close} disabled={busy}>
-              {confirming ? t.common.back : t.common.cancel}
-            </Button>
-            <Button variant={deleteFiles ? "primary" : "secondary"} onClick={() => void remove()} disabled={busy}>
-              {busy ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
-              {confirming ? c.yesDelete : deleteFiles ? c.removeAndDelete : c.removeFromList}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      ) : null}
-    </Dialog>
   );
 }

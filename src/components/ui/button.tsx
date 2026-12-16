@@ -16,6 +16,8 @@ const buttonVariants = cva(
         primary: "bg-brand-strong text-primary-foreground hover:bg-brand-strong-hover disabled:hover:bg-brand-strong",
         secondary:
           "border border-hairline bg-elevated text-foreground hover:border-hairline-strong hover:bg-elevated-hover disabled:hover:bg-elevated",
+        danger:
+          "border border-destructive/40 bg-elevated text-destructive hover:border-destructive/60 hover:bg-elevated-hover disabled:hover:bg-elevated",
         ghost: "text-muted-foreground hover:bg-elevated hover:text-foreground disabled:hover:bg-transparent",
       },
       size: {

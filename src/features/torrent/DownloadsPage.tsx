@@ -5,7 +5,6 @@ import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
@@ -25,6 +24,20 @@ import { DiskStrip } from "./DiskStrip";
 import { InstallDialog } from "./InstallDialog";
 import { PieceMapBar } from "./PieceMapBar";
 import { ReadyGameDialog } from "./ReadyGameDialog";
+import { RemoveFilesDialog } from "./RemoveFilesDialog";
+
+/** Takes a running download off the list, with or without its files. */
+async function removeTorrent(row: TorrentRow, deleteFiles: boolean): Promise<boolean> {
+  const n = getT().torrent.notices;
+  try {
+    await ipc.torrents.remove(row.id, deleteFiles);
+    notify({ tone: "success", title: deleteFiles ? n.removedWithFiles : n.removed, message: row.name });
+    return true;
+  } catch (e) {
+    notify({ tone: "error", title: n.removeFailed, message: errorMessage(e) });
+    return false;
+  }
+}
 
 /**
  * A `.torrent` file dropped on the page opens the same confirmation dialog as
@@ -123,7 +136,17 @@ export function DownloadsPage() {
         {t.page.firewall}
       </p>
 
-      <RemoveDialog row={removing} onClose={() => setRemoving(null)} />
+      <RemoveFilesDialog
+        subject={
+          removing && {
+            name: removing.name,
+            title: t.page.removeTitle,
+            warning: t.page.deleteBody,
+            remove: (deleteFiles) => removeTorrent(removing, deleteFiles),
+          }
+        }
+        onClose={() => setRemoving(null)}
+      />
       <InstallDialog item={installing?.kind === "ready" ? null : installing} onClose={() => setInstallFor(null)} />
       <ReadyGameDialog item={installing?.kind === "ready" ? installing : null} onClose={() => setInstallFor(null)} />
     </div>
@@ -626,63 +649,5 @@ function EmptyDownloads() {
         </div>
       </dl>
     </Panel>
-  );
-}
-
-function RemoveDialog({ row, onClose }: { row: TorrentRow | null; onClose: () => void }) {
-  const t = useT();
-  const p = t.torrent.page;
-  const [deleteFiles, setDeleteFiles] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const close = () => {
-    setDeleteFiles(false);
-    onClose();
-  };
-
-  const remove = async () => {
-    if (!row || busy) return;
-    setBusy(true);
-    try {
-      await ipc.torrents.remove(row.id, deleteFiles);
-      notify({ tone: "success", title: deleteFiles ? getT().torrent.notices.removedWithFiles : getT().torrent.notices.removed, message: row.name });
-      close();
-    } catch (e) {
-      notify({ tone: "error", title: getT().torrent.notices.removeFailed, message: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={row !== null} onOpenChange={(open) => (open ? undefined : close())}>
-      {row ? (
-        <DialogContent title={p.removeTitle} description={row.name} size="sm">
-          <DialogBody>
-            <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
-              <input
-                type="checkbox"
-                checked={deleteFiles}
-                onChange={(e) => setDeleteFiles(e.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-destructive"
-              />
-              <span>
-                {p.deleteDownloaded}
-                <span className="block text-[12px] text-muted-foreground">{p.keepOnDisk}</span>
-              </span>
-            </label>
-          </DialogBody>
-          <DialogFooter className="justify-end">
-            <Button variant="ghost" onClick={close} disabled={busy}>
-              {t.common.cancel}
-            </Button>
-            <Button variant={deleteFiles ? "primary" : "secondary"} onClick={() => void remove()} disabled={busy}>
-              <Trash2 />
-              {deleteFiles ? p.removeAndDelete : p.removeFromList}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      ) : null}
-    </Dialog>
   );
 }

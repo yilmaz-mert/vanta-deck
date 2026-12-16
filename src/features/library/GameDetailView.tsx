@@ -346,7 +346,7 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
             {t.common.cancel}
           </Button>
           <Button
-            className="border-destructive/40 text-destructive hover:border-destructive/60"
+            variant="danger"
             disabled={removing}
             onClick={() => void remove()}
           >
