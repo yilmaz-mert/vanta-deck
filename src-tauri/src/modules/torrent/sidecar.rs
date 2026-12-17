@@ -437,7 +437,8 @@ mod tests {
         println!("{:.1} s: {report:#?}", started.elapsed().as_secs_f64());
         assert_eq!(report.schema, PROBE_SCHEMA);
         assert!(report.supported, "{:?}", report.reason);
-        assert!(!report.components.is_empty() && report.steps > 0);
+        // A repack may have no components at all (DODI's Crusader Kings III).
+        assert!(report.steps > 0);
         assert!(!target.exists(), "the probe changes nothing");
         Ok(())
     }

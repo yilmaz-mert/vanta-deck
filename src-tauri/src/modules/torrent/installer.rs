@@ -64,6 +64,8 @@ const PROGRESS_EVERY: u64 = 32 * 1024 * 1024;
 const MAX_LISTED: usize = 50;
 /// Folders of an installed repack holding its MD5 lists (ignoring case).
 const INSTALLED_MD5_DIRS: [&str; 2] = ["_redist", "md5"];
+/// Where DODI's installers keep their uninstaller, inside the game's folder.
+const UNINSTALL_DIR: &str = "Uninstall";
 /// Inno Setup exit codes: cancelled before / during the installation.
 const INNO_CANCELLED_BEFORE: i32 = 2;
 const INNO_CANCELLED_DURING: i32 = 5;
@@ -428,19 +430,26 @@ fn written_since(modified: i64, started_at: i64) -> bool {
 }
 
 /// Whether `target` holds an Inno uninstall log (`unins*.dat`, not a link)
-/// written since `started_at`. Blocking.
+/// written since `started_at`: directly, or in its `Uninstall` folder, where
+/// DODI's installers put it. Blocking.
 pub fn fresh_uninstaller(target: &Path, started_at: i64) -> bool {
-    entries(target).into_iter().any(|(path, name, kind)| {
+    let fresh_log = |path: &Path, name: &str, kind: &fs::Metadata| {
         let name = name.to_ascii_lowercase();
         kind.is_file()
             && name.starts_with("unins")
             && name.ends_with(".dat")
-            && fs::symlink_metadata(&path)
+            && fs::symlink_metadata(path)
                 .and_then(|meta| meta.modified())
                 .ok()
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
                 .and_then(|since| i64::try_from(since.as_secs()).ok())
                 .is_some_and(|modified| written_since(modified, started_at))
+    };
+    entries(target).into_iter().any(|(path, name, kind)| {
+        fresh_log(&path, &name, &kind)
+            || (kind.is_dir()
+                && name.eq_ignore_ascii_case(UNINSTALL_DIR)
+                && entries(&path).iter().any(|(path, name, kind)| fresh_log(path, name, kind)))
     })
 }
 
@@ -904,6 +913,21 @@ mod tests {
         fs::File::options().write(true).open(root.join("UNINS000.DAT"))?.set_modified(old)?;
         assert!(!fresh_uninstaller(&root, now), "left over from an earlier install");
         assert!(fresh_uninstaller(&root, now - 3_601));
+
+        // DODI's place for it: one folder down, and only that folder.
+        write(&root.join("uninstall/deeper/unins000.dat"), b"x")?;
+        write(&root.join("Other/unins000.dat"), b"x")?;
+        write(&root.join("uninstall/unins000.exe"), b"x")?;
+        assert!(!fresh_uninstaller(&root, now), "not deeper, not another folder, not the exe alone");
+        let log = root.join("uninstall/unins000.dat");
+        write(&log, b"x")?;
+        assert!(fresh_uninstaller(&root, now));
+        fs::File::options().write(true).open(&log)?.set_modified(old)?;
+        assert!(!fresh_uninstaller(&root, now), "the same rule for an old one");
+        fs::remove_dir_all(root.join("uninstall"))?;
+        junction(&root.join("uninstall"), &root.join("Other"))?;
+        assert!(!fresh_uninstaller(&root, now), "a junction is never followed");
+        fs::remove_dir(root.join("uninstall"))?;
         fs::remove_dir_all(root)?;
         Ok(())
     }
