@@ -88,6 +88,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       return [
         { id: "shortcuts", title: s.shortcuts.title, more: [s.shortcuts.togglePalette] },
         { id: "controls", title: s.controls.title, more: [s.controls.palette, s.controls.widget, s.controls.globalShortcut] },
+        { id: "startup", title: s.startup.title, more: [s.startup.label] },
         { id: "window", title: s.window.title, more: [s.window.hideNow] },
         { id: "data", title: s.data.title, more: [s.data.folder, s.data.version] },
         { id: "core", title: s.core.title, more: [s.core.eventBus] },

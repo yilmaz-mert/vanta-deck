@@ -26,6 +26,7 @@ export const settings = {
       "dpi-service": ["ağ"],
       shortcuts: ["klavye", "tuş", "ctrl k"],
       window: ["kapat", "tepsi", "çıkış"],
+      startup: ["otomatik", "açılış", "oturum", "başlangıç"],
       core: ["hakkında", "sürüm"],
     },
   },
@@ -121,6 +122,13 @@ export const settings = {
     inOpenPanel: "Açık panelde",
     navigatePalette: "Palette gezin ve komutu çalıştır",
     inPalette: "Komut paletinde",
+  },
+  startup: {
+    title: "Windows açılışı",
+    label: "Windows açılışında tepside başlat",
+    hint: "Oturum açınca Vanta Deck pencere açmadan tepside başlar; oyun takibi, otomasyon kuralları ve oyun kapanınca yedekleme hemen çalışır. Yönetici izni istemez.",
+    elsewhere: "Windows şu an bu Vanta Deck'i değil, başka bir kopyasını başlatıyor (taşınmış kurulum ya da geliştirme sürümü). Açarsan bu kopya başlar.",
+    failed: "Windows açılış ayarı değiştirilemedi",
   },
   window: {
     title: "Pencere davranışı",

@@ -30,7 +30,8 @@ use tauri::window::Color;
 use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 
 use super::error::{AppError, AppResult};
-use super::shell::MAIN_WINDOW;
+use super::autostart;
+use super::shell::{self, MAIN_WINDOW};
 use super::splash::{self, SPLASH_WINDOW};
 use super::tray;
 
@@ -380,19 +381,26 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
     let store = AppearanceStore::open(data_dir);
     let appearance = store.get();
     app.manage(store);
-    if appearance.splash {
+    // Started by Windows at sign-in: `main` waits hidden in the tray, nothing plays.
+    let quiet = autostart::launched_quietly();
+    if quiet {
+        tracing::info!("started with Windows: staying in the tray");
+    }
+    let splash = appearance.splash && !quiet;
+    if splash {
         splash::begin(app.handle());
     }
     // The splash first (it stands first in the config): it has to be drawn soonest.
     for config in &app.config().app.windows {
         let wanted = match config.label.as_str() {
-            SPLASH_WINDOW => appearance.splash,
+            SPLASH_WINDOW => splash,
             // Built when somebody opens it.
             tray::WIDGET_WINDOW => false,
             _ => true,
         };
         if wanted {
-            build(app.handle(), config, &appearance, appearance.splash && config.label == MAIN_WINDOW)?;
+            let main = config.label == MAIN_WINDOW;
+            build(app.handle(), config, &appearance, splash && main, quiet && main)?;
         }
     }
     Ok(())
@@ -403,13 +411,21 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
 pub fn create_widget(app: &AppHandle) -> AppResult<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|w| w.label == tray::WIDGET_WINDOW);
     let config = config.ok_or_else(|| AppError::NotFound("Tepsi paneli".into()))?;
-    build(app, config, &app.state::<AppearanceStore>().get(), false)
+    build(app, config, &app.state::<AppearanceStore>().get(), false, false)
 }
 
-fn build(app: &AppHandle, config: &WindowConfig, appearance: &Appearance, held_back: bool) -> AppResult<WebviewWindow> {
+/// `held_back`: shown by the splash once it ends. `hidden`: shown by nothing
+/// but the user (tray, shortcut, a second start); its page rests meanwhile.
+fn build(
+    app: &AppHandle,
+    config: &WindowConfig,
+    appearance: &Appearance,
+    held_back: bool,
+    hidden: bool,
+) -> AppResult<WebviewWindow> {
     let window = WebviewWindowBuilder::from_config(app, config)?
         .initialization_script(appearance.init_script(system_locale(), held_back)?)
-        .visible(config.visible && !held_back)
+        .visible(config.visible && !held_back && !hidden)
         .theme(appearance.window_theme())
         // Zoom set before the first navigation is dropped by WebView2:
         // apply it again whenever a page finishes loading.
@@ -423,6 +439,9 @@ fn build(app: &AppHandle, config: &WindowConfig, appearance: &Appearance, held_b
         })
         .build()?;
     paint(&window, appearance)?;
+    if hidden {
+        shell::set_shown(&window, false)?;
+    }
     Ok(window)
 }
 

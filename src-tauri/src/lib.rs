@@ -14,7 +14,7 @@ use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
-use crate::core::{app_info, appearance, retired, secrets, shell, splash, taskbar, tray};
+use crate::core::{app_info, appearance, autostart, retired, secrets, shell, splash, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -37,7 +37,12 @@ pub fn run() {
         // plugin or the `setup` below runs. It would otherwise close the play
         // session of a running game, put the power plan back and open the
         // downloads a second time. The app already running comes forward.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Windows starting us at sign-in while we already run: stay in the tray.
+            if autostart::is_quiet(&args) {
+                tracing::info!("started again by Windows sign-in: staying in the tray");
+                return;
+            }
             tracing::info!("started again: showing the window of the running app");
             if let Err(err) = shell::show_main(app) {
                 tracing::warn!(error = %err, "could not show the main window for a second start");
@@ -86,6 +91,8 @@ pub fn run() {
             app_info::app_info,
             app_info::core_status,
             app_info::open_data_dir,
+            autostart::app_start_with_windows,
+            autostart::app_set_start_with_windows,
             appearance::get_appearance,
             appearance::set_appearance,
             shell::show_main_window,

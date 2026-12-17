@@ -35,6 +35,9 @@ export interface AppInfo {
   dataDir: string;
 }
 
+/** `core::autostart::StartWithWindows`: `elsewhere` = Windows starts another copy of Vanta Deck. */
+export type StartWithWindows = "off" | "on" | "elsewhere";
+
 /** `core::event_bus::EventBusStats` */
 export interface EventBusStats {
   capacity: number;
@@ -1639,6 +1642,8 @@ interface Commands {
   app_info: { args: NoArgs; result: AppInfo };
   core_status: { args: NoArgs; result: CoreStatus };
   open_data_dir: { args: NoArgs; result: void };
+  app_start_with_windows: { args: NoArgs; result: StartWithWindows };
+  app_set_start_with_windows: { args: { on: boolean }; result: StartWithWindows };
   get_appearance: { args: NoArgs; result: Appearance };
   set_appearance: { args: { appearance: Appearance }; result: Appearance };
   show_main_window: { args: { page: string | null }; result: void };
@@ -1883,6 +1888,10 @@ export const ipc = {
   /** Main window only: the user's answer to that question. */
   confirmQuit: () => call("confirm_quit", {}),
   openDataDir: () => call("open_data_dir", {}),
+  /** Main window only: whether Windows starts the app in the tray at sign-in (read from the registry). */
+  startWithWindows: () => call("app_start_with_windows", {}),
+  /** Main window only: turns that on for this copy of the app, or off. Answers with the registry's new state. */
+  setStartWithWindows: (on: boolean) => call("app_set_start_with_windows", { on }),
   /** Main window only: the page has rendered. `true` = the opening animation is still up. */
   mainReady: () => call("main_ready", {}),
   /** Tray widget only: its page has drawn, the window may be shown. */

@@ -1,9 +1,10 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { EyeOff, Keyboard, Search, X } from "lucide-react";
-import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
-import { lower, useT } from "@/i18n";
+import { notify } from "@/app/notices";
+import { getT, lower, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PathActions } from "@/components/ui/path-actions";
@@ -18,7 +19,7 @@ import { HardwareServiceSection } from "@/features/hardware";
 import { DpiServiceSection } from "@/features/network";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { RADIUS } from "@/lib/radius";
-import { ipc } from "@/lib/tauri";
+import { errorMessage, ipc, type StartWithWindows } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
@@ -284,6 +285,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
         <>
           <ShortcutsSection />
           <ControlsSection />
+          <StartupSection />
           <WindowSection />
           <DataSection />
           <CoreSection />
@@ -380,6 +382,59 @@ function ShortcutsSection() {
           ))}
         </tbody>
       </table>
+    </Panel>
+  );
+}
+
+/** Start with Windows: the truth is the registry, read each time the section opens. */
+function StartupSection() {
+  const t = useT().settings.startup;
+  // `null` until the registry has answered; the switch stays where it is meanwhile.
+  const [state, setState] = useState<StartWithWindows | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    ipc
+      .startWithWindows()
+      .then((now) => live && setState(now))
+      .catch((err: unknown) => console.error("start with Windows: read failed", err));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const change = async (on: boolean) => {
+    const before = state;
+    setState(on ? "on" : "off");
+    setBusy(true);
+    try {
+      setState(await ipc.setStartWithWindows(on));
+    } catch (err) {
+      setState(before);
+      notify({ tone: "error", title: getT().settings.startup.failed, message: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel data-setting="startup">
+      <PanelHeader title={t.title} />
+      <div className="flex items-start gap-4 px-5 pt-2 pb-5">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium text-foreground">{t.label}</p>
+          <p className="mt-0.5 max-w-[68ch] text-[12px] leading-relaxed text-muted-foreground">{t.hint}</p>
+          {state === "elsewhere" ? <p className="mt-2 max-w-[68ch] text-[12px] leading-relaxed text-foreground">{t.elsewhere}</p> : null}
+        </div>
+        <Switch
+          checked={state === "on"}
+          disabled={state === null || busy}
+          aria-label={t.label}
+          className="mt-0.5"
+          onCheckedChange={(on) => void change(on)}
+        />
+      </div>
     </Panel>
   );
 }

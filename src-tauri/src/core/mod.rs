@@ -2,6 +2,7 @@
 //! Nothing in `core` may depend on anything in `modules`.
 
 pub mod app_info;
+pub mod autostart;
 pub mod appearance;
 pub mod busy;
 pub mod clock;

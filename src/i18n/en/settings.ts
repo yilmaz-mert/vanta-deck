@@ -25,6 +25,7 @@ export const settings: Messages["settings"] = {
       "dpi-service": ["network"],
       shortcuts: ["keys", "hotkeys", "ctrl k"],
       window: ["close", "tray", "exit"],
+      startup: ["autostart", "boot", "sign in", "startup"],
       core: ["about", "version"],
     },
   },
@@ -119,6 +120,13 @@ export const settings: Messages["settings"] = {
     inOpenPanel: "In the open panel",
     navigatePalette: "Move through the palette and run a command",
     inPalette: "In the command palette",
+  },
+  startup: {
+    title: "Windows startup",
+    label: "Start in the tray when Windows starts",
+    hint: "When you sign in, Vanta Deck starts in the tray without opening a window, so game tracking, automation rules and backups after you play work right away. No administrator rights needed.",
+    elsewhere: "Windows currently starts another copy of Vanta Deck, not this one (a moved install or a development build). Turn it on to start this copy instead.",
+    failed: "Could not change the Windows startup setting",
   },
   window: {
     title: "Window behaviour",
