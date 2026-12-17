@@ -46,13 +46,25 @@ export function TrayWidget() {
   const showDownloads = downloads.lead !== null;
   // The flyout never scrolls: each card takes the room of a game row.
   const gameRows = 3 - (showDownloads ? 1 : 0) - (downloads.install ? 1 : 0);
+  const gamesLoaded = useLibrary((s) => s.load !== "loading");
+  const cloudLoaded = useCloud((s) => s.load !== "loading");
+  const complete = snapshot.state !== "loading" && gamesLoaded && cloudLoaded && downloads.loaded;
+
+  // Rust builds the window hidden and shows it once everything stands: no empty card, nothing that moves.
+  useEffect(() => {
+    if (!complete) return;
+    const frame = requestAnimationFrame(() => {
+      ipc.trayWidgetReady().catch((err: unknown) => console.error("widget ready failed", err));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [complete]);
 
   useEffect(() => {
     ensureCoreStatus();
     ensureLibrary();
     ensureCloudStatus(false);
     void loadServices();
-    // The webview stays alive while hidden; refresh live numbers each time it is shown.
+    // Hidden for up to five minutes, the page is still there; refresh live numbers each time it is shown.
     const onFocus = () => {
       void useCoreStatus.getState().refresh();
       void useCloud.getState().refreshStatus();

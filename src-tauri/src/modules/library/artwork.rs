@@ -7,15 +7,21 @@
 //! - [`SteamGridDb::download`] only fetches from SteamGridDB's CDN over HTTPS
 //!   (redirects may not leave SteamGridDB), streaming with a size cap.
 //! - [`ArtworkStore`] owns `$APPDATA/covers/{game_id}/`: it validates image
-//!   bytes (PNG / JPEG / WebP, bounded dimensions) before writing, names files
-//!   uniquely (so the webview never shows a stale cached image), and only
-//!   ever deletes inside its own folder.
+//!   bytes (PNG / JPEG / WebP, bounded dimensions) before writing, shrinks
+//!   pictures larger than any window shows them ([`ArtworkKind::largest`]),
+//!   names files uniquely (so the webview never shows a stale cached image),
+//!   and only ever deletes inside its own folder.
+//!   [`ArtworkStore::shrink_stored`] does the same for a file from before.
 //! - [`accent_hex`] turns pixels into the ambient-glow colour (pure).
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::{self, FilterType};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Rgba};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +38,7 @@ const MAX_REDIRECTS: usize = 3;
 const MAX_DOWNLOAD_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_LOCAL_BYTES: u64 = 40 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 8_192;
+const JPEG_QUALITY: u8 = 90;
 const STATIC_MIMES: &str = "image/png,image/jpeg,image/webp";
 /// Retries of a request SteamGridDB answered with 429.
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
@@ -292,6 +299,69 @@ pub struct StoredImage {
     pub accent: Option<String>,
 }
 
+/// A picture's format, refusing what the cache does not take.
+fn format_of(bytes: &[u8]) -> AppResult<ImageFormat> {
+    match image::guess_format(bytes)? {
+        format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) => Ok(format),
+        _ => Err(AppError::InvalidInput("Desteklenen biçimler: PNG, JPEG, WebP".into())),
+    }
+}
+
+/// Decodes within the limits, the way up the file says (a photo's EXIF note).
+fn decode(bytes: &[u8], format: ImageFormat) -> AppResult<DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    limits.reserve(decoder.total_bytes())?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(orientation);
+    Ok(picture)
+}
+
+/// `picture` in a file no larger than `largest` on its longer side: a JPEG, or
+/// a PNG when it is see-through. `None`: it already fits.
+fn shrink(picture: &DynamicImage, largest: u32) -> AppResult<Option<(Vec<u8>, ImageFormat)>> {
+    let longer = picture.width().max(picture.height());
+    if longer <= largest {
+        return Ok(None);
+    }
+    let side = |s: u32| (u64::from(s) * u64::from(largest)).div_ceil(u64::from(longer)).try_into().unwrap_or(largest);
+    let (width, height) = (side(picture.width()), side(picture.height()));
+    let mut out = Cursor::new(Vec::new());
+    let see_through = picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    if see_through {
+        shrink_see_through(picture, width, height).write_to(&mut out, ImageFormat::Png)?;
+        return Ok(Some((out.into_inner(), ImageFormat::Png)));
+    }
+    let small = imageops::resize(&picture.to_rgb8(), width, height, FilterType::Lanczos3);
+    JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).encode_image(&small)?;
+    Ok(Some((out.into_inner(), ImageFormat::Jpeg)))
+}
+
+/// Colours are weighted by how solid they are: the unseen colour of a clear
+/// pixel (often white or black) would otherwise leave a rim around a logo.
+fn shrink_see_through(picture: &DynamicImage, width: u32, height: u32) -> image::RgbaImage {
+    let from = picture.to_rgba8();
+    let mut weighted: ImageBuffer<Rgba<u16>, Vec<u16>> = ImageBuffer::new(from.width(), from.height());
+    for (to, Rgba([r, g, b, a])) in weighted.pixels_mut().zip(from.pixels().copied()) {
+        let weight = |c: u8| u16::from(c) * u16::from(a);
+        *to = Rgba([weight(r), weight(g), weight(b), u16::from(a) * 257]);
+    }
+    drop(from);
+    let small = imageops::resize(&weighted, width, height, FilterType::Lanczos3);
+    ImageBuffer::from_fn(width, height, |x, y| {
+        let Rgba([r, g, b, a]) = *small.get_pixel(x, y);
+        // `weight` scaled the colours by 255, `a` by 257: 65535 is solid.
+        let colour = |c: u16| if a == 0 { 0 } else { ((u32::from(c) * 257 + u32::from(a) / 2) / u32::from(a)).min(255) as u8 };
+        Rgba([colour(r), colour(g), colour(b), (a / 257) as u8])
+    })
+}
+
 /// The on-disk artwork cache under `$APPDATA/covers`.
 #[derive(Debug, Clone)]
 pub struct ArtworkStore {
@@ -309,22 +379,11 @@ impl ArtworkStore {
         Ok(self.root.join(game_id))
     }
 
-    /// Validates `bytes` as an image and writes it for `game_id`. Blocking.
+    /// Validates `bytes` as an image and writes it for `game_id`, smaller if
+    /// it is larger than it is ever shown. Blocking.
     pub fn save(&self, game_id: &str, kind: ArtworkKind, bytes: &[u8]) -> AppResult<StoredImage> {
-        let format = image::guess_format(bytes)?;
-        let extension = match format {
-            image::ImageFormat::Png => "png",
-            image::ImageFormat::Jpeg => "jpg",
-            image::ImageFormat::WebP => "webp",
-            _ => return Err(AppError::InvalidInput("Desteklenen biçimler: PNG, JPEG, WebP".into())),
-        };
-        let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(MAX_DIMENSION);
-        limits.max_image_height = Some(MAX_DIMENSION);
-        limits.max_alloc = Some(256 * 1024 * 1024);
-        reader.limits(limits);
-        let decoded = reader.decode()?;
+        let format = format_of(bytes)?;
+        let decoded = decode(bytes, format)?;
         let accent = match kind {
             ArtworkKind::Logo => None,
             ArtworkKind::Cover | ArtworkKind::Hero => {
@@ -333,12 +392,38 @@ impl ArtworkStore {
             }
         };
 
+        let path = match shrink(&decoded, kind.largest())? {
+            Some((smaller, format)) => self.write(game_id, kind, format, &smaller)?,
+            None => self.write(game_id, kind, format, bytes)?,
+        };
+        Ok(StoredImage { path, accent })
+    }
+
+    fn write(&self, game_id: &str, kind: ArtworkKind, format: ImageFormat, bytes: &[u8]) -> AppResult<String> {
         let dir = self.game_dir(game_id)?;
         std::fs::create_dir_all(&dir)?;
         let short = uuid::Uuid::new_v4().simple().to_string();
+        let extension = format.extensions_str().first().copied().unwrap_or("img");
         let path = dir.join(format!("{}-{}.{extension}", kind.file_stem(), &short[..8]));
         std::fs::write(&path, bytes)?;
-        Ok(StoredImage { path: path.to_string_lossy().into_owned(), accent })
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// A smaller copy of a picture stored before pictures were shrunk; `None`
+    /// when it is small enough (only its header is read then) or not ours. The
+    /// old file stays: the caller deletes it once the record names the new one. Blocking.
+    pub fn shrink_stored(&self, game_id: &str, kind: ArtworkKind, path: &str) -> AppResult<Option<String>> {
+        let file = Path::new(path);
+        if !self.owns(file) || !file.is_file() {
+            return Ok(None);
+        }
+        let (width, height) = ImageReader::open(file)?.with_guessed_format()?.into_dimensions()?;
+        if width.max(height) <= kind.largest() {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(file)?;
+        let decoded = decode(&bytes, format_of(&bytes)?)?;
+        shrink(&decoded, kind.largest())?.map(|(smaller, format)| self.write(game_id, kind, format, &smaller)).transpose()
     }
 
     /// Reads a user-chosen local image (size-capped) and saves it. Blocking.
@@ -350,12 +435,15 @@ impl ArtworkStore {
         self.save(game_id, kind, &std::fs::read(source)?)
     }
 
+    /// Whether `path` lies inside the cache.
+    fn owns(&self, path: &Path) -> bool {
+        path.starts_with(&self.root) && !path.components().any(|c| matches!(c, std::path::Component::ParentDir))
+    }
+
     /// Deletes `path` if — and only if — it is a file inside the cache.
     pub fn discard(&self, path: &str) {
         let path = Path::new(path);
-        let escapes = path.components().any(|c| matches!(c, std::path::Component::ParentDir));
-        if !escapes
-            && path.starts_with(&self.root)
+        if self.owns(path)
             && path.is_file()
             && let Err(err) = std::fs::remove_file(path)
         {
@@ -572,6 +660,60 @@ mod tests {
         store.discard_game(&game);
         assert!(!root.join(&game).exists());
         std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    fn file_of(picture: &DynamicImage, format: ImageFormat) -> AppResult<Vec<u8>> {
+        let mut out = Cursor::new(Vec::new());
+        picture.write_to(&mut out, format)?;
+        Ok(out.into_inner())
+    }
+
+    #[test]
+    fn pictures_are_stored_no_larger_than_they_are_shown() -> AppResult<()> {
+        let root = std::env::temp_dir().join(format!("vanta-art-size-{}", uuid::Uuid::new_v4()));
+        let store = ArtworkStore::new(root.clone());
+        let game = uuid::Uuid::new_v4().to_string();
+        let solid = |w, h| DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(w, h, Rgba([200, 40, 40, 255])));
+
+        let hero = store.save(&game, ArtworkKind::Hero, &file_of(&solid(3840, 1240), ImageFormat::Png)?)?;
+        assert_eq!(image::image_dimensions(&hero.path)?, (1920, 620));
+        assert!(hero.path.ends_with(".jpg"), "nothing in it is see-through: {}", hero.path);
+        assert!(hero.accent.is_some());
+
+        let small = file_of(&solid(1920, 620), ImageFormat::Png)?;
+        let kept = store.save(&game, ArtworkKind::Hero, &small)?;
+        assert_eq!(std::fs::read(&kept.path)?, small, "a picture that fits is kept byte for byte");
+
+        // A file from before: shrunk once, then left alone.
+        let old = root.join(&game).join("logo-old.png");
+        std::fs::write(&old, file_of(&solid(1000, 2000), ImageFormat::Png)?)?;
+        let smaller = store.shrink_stored(&game, ArtworkKind::Logo, &old.to_string_lossy())?;
+        let smaller = smaller.ok_or_else(|| AppError::NotFound("smaller copy".into()))?;
+        assert_eq!(image::image_dimensions(&smaller)?, (480, 960), "the longer side counts");
+        assert!(old.is_file(), "the caller deletes it once nothing names it");
+        assert!(store.shrink_stored(&game, ArtworkKind::Logo, &smaller)?.is_none());
+
+        let outside = std::env::temp_dir().join(format!("vanta-art-outside-{}.png", uuid::Uuid::new_v4()));
+        std::fs::write(&outside, file_of(&solid(2000, 2000), ImageFormat::Png)?)?;
+        assert!(store.shrink_stored(&game, ArtworkKind::Logo, &outside.to_string_lossy())?.is_none(), "not ours");
+        std::fs::remove_file(&outside)?;
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_shrunk_logo_keeps_its_clear_parts_and_gets_no_rim() -> AppResult<()> {
+        // A red bar on clear pixels whose unseen colour is white.
+        let logo = image::RgbaImage::from_fn(1921, 100, |x, _| if (501..1300).contains(&x) { Rgba([220, 0, 0, 255]) } else { Rgba([255, 255, 255, 0]) });
+        let (bytes, format) = shrink(&DynamicImage::ImageRgba8(logo), 960)?.ok_or_else(|| AppError::NotFound("smaller logo".into()))?;
+        assert_eq!(format, ImageFormat::Png);
+        let small = image::load_from_memory(&bytes)?.to_rgba8();
+        assert_eq!(small.dimensions(), (960, 50));
+        assert_eq!(small.get_pixel(5, 25).0[3], 0);
+        assert_eq!(small.get_pixel(450, 25).0, [220, 0, 0, 255]);
+        let partly: Vec<[u8; 4]> = small.pixels().map(|p| p.0).filter(|p| (1..255).contains(&p[3])).collect();
+        assert!(!partly.is_empty() && partly.iter().all(|[_, g, b, a]| *a < 8 || (*g < 8 && *b < 8)), "{partly:?}");
         Ok(())
     }
 

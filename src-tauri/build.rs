@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "splash_done",
     "main_ready",
     "toggle_tray_widget",
+    "tray_widget_ready",
     // library
     "list_games",
     "scan_folder",

@@ -71,6 +71,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     library.recover_open_sessions()?;
     library.load_settings()?;
     library.spawn_tracker();
+    library.shrink_old_artwork();
     let watched = library.clone();
     busy.watch(move || watched.busy());
     let discovery = library.clone();

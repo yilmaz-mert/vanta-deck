@@ -6,12 +6,16 @@
 //!   (the project's `data` branch), which is never kept.
 //!   [`ManifestStore::refresh`] downloads through `core::net` with
 //!   `If-None-Match`; on a 304 the index is neither written nor parsed again,
-//!   only the time of the check is stored ([`Refreshed::not_modified`]).
-//!   [`ManifestStore::ensure`] loads the cache or downloads it once.
+//!   only the time of the check is stored.
+//!   [`ManifestStore::ensure`] hands out the index: from memory, from the
+//!   cache file, or downloaded once.
+//! - ~20 000 games are held in memory only while they are asked for: the index
+//!   goes [`KEEP`] after its last use and is read again when needed. What the
+//!   status shows ([`Summary`]) stays; a start reads only that.
 //! - The `ETag` and the time of the last check live in `cloud_settings`
 //!   (`manifest_etag`, `manifest_checked_at`). The tag is only sent while the
-//!   index it belongs to is loaded, so a deleted or outdated index is always
-//!   downloaded whole.
+//!   file of the index it belongs to is there, so a deleted or outdated index
+//!   is always downloaded whole.
 //! - [`ManifestIndex::find`] matches a library game by normalized title, then
 //!   by install-folder name, then with edition words stripped.
 //! - [`ManifestIndex::search`] backs the "pick the right entry" UI.
@@ -20,7 +24,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +45,9 @@ const MANIFEST_TIMEOUT: Duration = Duration::from_secs(180);
 pub const STALE_AFTER_SECS: i64 = 7 * 24 * 3600;
 /// 2 added Steam app ids. A format-1 cache stays usable until the refresh.
 const INDEX_FORMAT: u32 = 2;
+/// How long the index stays in memory after its last use: the games of one
+/// run and the letters of one search share it.
+const KEEP: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,11 +280,20 @@ impl ManifestIndex {
 
 // ── Cache + download ──────────────────────────────────────────────────────
 
-/// What [`ManifestStore::refresh`] did.
-pub struct Refreshed {
-    pub index: Arc<ManifestIndex>,
-    /// The server answered `304`: the local index is the current one.
-    pub not_modified: bool,
+/// What is known about the index on disk without its games in memory. Read
+/// from the same file: the games are counted, not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    format: u32,
+    fetched_at: i64,
+    #[serde(deserialize_with = "count")]
+    pub games: usize,
+}
+
+fn count<'de, D: serde::Deserializer<'de>>(list: D) -> Result<usize, D::Error> {
+    // `IgnoredAny` has no size: the list takes no memory.
+    Vec::<serde::de::IgnoredAny>::deserialize(list).map(|games| games.len())
 }
 
 /// Cheap `Clone` handle over the cached index.
@@ -286,6 +303,9 @@ pub struct ManifestStore {
     db: Db,
     http: reqwest::Client,
     index: Arc<RwLock<Option<Arc<ManifestIndex>>>>,
+    summary: Arc<RwLock<Option<Summary>>>,
+    /// Grows with every use of the index: unchanged for [`KEEP`], it goes.
+    uses: Arc<AtomicU64>,
     refreshing: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -296,52 +316,102 @@ impl ManifestStore {
             db,
             http: net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?,
             index: Arc::new(RwLock::new(None)),
+            summary: Arc::new(RwLock::new(None)),
+            uses: Arc::new(AtomicU64::new(0)),
             refreshing: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 
-    pub fn current(&self) -> Option<Arc<ManifestIndex>> {
-        self.index.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    /// What the index on disk holds; `None` = there is none.
+    pub fn summary(&self) -> Option<Summary> {
+        *self.summary.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_summary(&self, summary: Option<Summary>) {
+        *self.summary.write().unwrap_or_else(PoisonError::into_inner) = summary;
     }
 
     fn set(&self, index: ManifestIndex) -> Arc<ManifestIndex> {
+        self.set_summary(Some(Summary { format: index.format, fetched_at: index.fetched_at, games: index.len() }));
         let index = Arc::new(index);
-        *self.index.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(index.clone());
+        *self.index.write().unwrap_or_else(PoisonError::into_inner) = Some(index.clone());
+        self.used();
         index
     }
 
+    /// The index was used: it stays for another [`KEEP`].
+    fn used(&self) {
+        let uses = self.uses.fetch_add(1, Ordering::SeqCst) + 1;
+        let store = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(KEEP).await;
+            store.release(uses);
+        });
+    }
+
+    /// Lets go of the index unless it was used since `uses`. Whoever still
+    /// works with it keeps it alive.
+    fn release(&self, uses: u64) {
+        if self.uses.load(Ordering::SeqCst) == uses {
+            *self.index.write().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+
+    /// Looks at the on-disk index without taking its games into memory (blocking; call off the runtime).
+    pub fn look(&self) {
+        let Ok(bytes) = std::fs::read(&self.path) else { return self.set_summary(None) };
+        let summary = serde_json::from_slice::<Summary>(&bytes).ok();
+        self.set_summary(summary.filter(|s| (1..=INDEX_FORMAT).contains(&s.format)));
+    }
+
     /// Loads the on-disk index, if any (blocking; call off the runtime).
-    pub fn load_cached(&self) -> AppResult<Option<Arc<ManifestIndex>>> {
-        let Ok(bytes) = std::fs::read(&self.path) else { return Ok(None) };
+    fn load_cached(&self) -> Option<Arc<ManifestIndex>> {
+        let Ok(bytes) = std::fs::read(&self.path) else {
+            self.set_summary(None);
+            return None;
+        };
         match serde_json::from_slice::<ManifestIndex>(&bytes) {
             Ok(mut index) if (1..=INDEX_FORMAT).contains(&index.format) => {
                 index.rebuild_lookups();
-                Ok(Some(self.set(index)))
+                Some(self.set(index))
             }
             _ => {
                 tracing::warn!("discarding an unreadable manifest cache");
-                Ok(None)
+                self.set_summary(None);
+                None
             }
         }
+    }
+
+    /// The index without the network: from memory, else from the disk.
+    async fn local(&self) -> AppResult<Option<Arc<ManifestIndex>>> {
+        let loaded = self.index.read().unwrap_or_else(PoisonError::into_inner).clone();
+        if loaded.is_some() {
+            self.used();
+            return Ok(loaded);
+        }
+        let store = self.clone();
+        Ok(tauri::async_runtime::spawn_blocking(move || store.load_cached()).await?)
     }
 
     /// The index, downloading it first if there is none yet.
     pub async fn ensure(&self, now: i64) -> AppResult<Arc<ManifestIndex>> {
-        if let Some(index) = self.current() {
+        if let Some(index) = self.local().await? {
             return Ok(index);
         }
-        let store = self.clone();
-        if let Some(index) = tauri::async_runtime::spawn_blocking(move || store.load_cached()).await?? {
-            return Ok(index);
-        }
-        Ok(self.refresh(now).await?.index)
+        let downloaded = match self.refresh(now).await? {
+            Some(index) => Some(index),
+            // Another caller downloaded it while this one waited for its turn.
+            None => self.local().await?,
+        };
+        downloaded.ok_or_else(|| AppError::Remote("Ludusavi manifesti okunamadı".into()))
     }
 
-    /// When the loaded index was last known to be current (unix seconds):
+    /// When the index was last known to be current (unix seconds):
     /// its download, or a later `304`. `None` without an index; 0 for an
     /// index of an older format, which is due for a download.
     pub async fn checked_at(&self) -> AppResult<Option<i64>> {
-        let Some(index) = self.current() else { return Ok(None) };
+        let Some(index) = self.summary() else { return Ok(None) };
         if index.format < INDEX_FORMAT {
             return Ok(Some(0));
         }
@@ -349,17 +419,18 @@ impl ManifestStore {
         Ok(Some(index.fetched_at.max(confirmed.unwrap_or(0))))
     }
 
-    /// The stored `ETag`, but only for the index that is loaded: without a
+    /// The stored `ETag`, but only for an index that is there: without a
     /// current one the whole file is needed.
     async fn validators(&self) -> AppResult<Validators> {
-        if self.current().is_none_or(|index| index.format < INDEX_FORMAT) {
+        let there = tokio::fs::try_exists(&self.path).await.unwrap_or(false);
+        if !there || self.summary().is_none_or(|index| index.format < INDEX_FORMAT) {
             return Ok(Validators::default());
         }
         Ok(Validators { etag: self.db.run(|c| repo::setting(c, repo::KEY_MANIFEST_ETAG)).await?, last_modified: None })
     }
 
-    /// Downloads the manifest unless the server says it has not changed.
-    pub async fn refresh(&self, now: i64) -> AppResult<Refreshed> {
+    /// Downloads the manifest. `None`: the server says it has not changed.
+    pub async fn refresh(&self, now: i64) -> AppResult<Option<Arc<ManifestIndex>>> {
         let _one_at_a_time = self.refreshing.lock().await;
         let validators = self.validators().await?;
         let fetched = net::fetch_within(&self.http, MANIFEST_URL, MAX_MANIFEST_BYTES, &validators, MANIFEST_TIMEOUT).await?;
@@ -368,15 +439,15 @@ impl ManifestStore {
 
     /// Takes in the server's answer: a new manifest replaces the index and
     /// then its `ETag`; "not modified" touches neither.
-    async fn store(&self, fetched: Fetched, now: i64) -> AppResult<Refreshed> {
+    async fn store(&self, fetched: Fetched, now: i64) -> AppResult<Option<Arc<ManifestIndex>>> {
         let Fetched { body, etag, .. } = fetched;
         let Some(body) = body else {
-            let Some(index) = self.current() else {
+            if self.summary().is_none() {
                 return Err(AppError::Remote("Ludusavi manifesti indirilemedi (304, yerel kopya yok)".into()));
-            };
+            }
             self.db.run(move |c| repo::set_setting(c, repo::KEY_MANIFEST_CHECKED, &now.to_string())).await?;
             tracing::info!("save-location manifest is already current");
-            return Ok(Refreshed { index, not_modified: true });
+            return Ok(None);
         };
         let index = tauri::async_runtime::spawn_blocking(move || build_index(&body, now)).await??;
         tracing::info!(games = index.len(), "save-location manifest updated");
@@ -394,7 +465,7 @@ impl ManifestStore {
                 Ok(())
             })
             .await?;
-        Ok(Refreshed { index, not_modified: false })
+        Ok(Some(index))
     }
 
     async fn persist(&self, index: ManifestIndex) -> AppResult<Arc<ManifestIndex>> {
@@ -484,24 +555,25 @@ Witcher 3 Wild Hunt:
         assert_eq!(store.checked_at().await?, None);
 
         let first = store.store(fetched(Some(SAMPLE), Some("W/\"one\"")), 100).await?;
-        assert!(!first.not_modified && first.index.len() > 0);
+        assert!(first.is_some_and(|index| index.len() > 0));
         assert_eq!(store.validators().await?.etag.as_deref(), Some("W/\"one\""), "sent as If-None-Match next time");
         assert_eq!(store.checked_at().await?, Some(100));
 
         let on_disk = std::fs::read(dir.join(INDEX_FILE))?;
         let written = std::fs::metadata(dir.join(INDEX_FILE))?.modified()?;
         let second = store.store(fetched(None, Some("W/\"one\"")), 900).await?;
-        assert!(second.not_modified);
-        assert!(Arc::ptr_eq(&first.index, &second.index), "not parsed again");
+        assert!(second.is_none(), "not parsed again");
         assert_eq!(std::fs::read(dir.join(INDEX_FILE))?, on_disk);
         assert_eq!(std::fs::metadata(dir.join(INDEX_FILE))?.modified()?, written, "not written again");
         assert_eq!(store.checked_at().await?, Some(900), "known current since the check");
         assert_eq!(store.validators().await?.etag.as_deref(), Some("W/\"one\""));
 
-        // A restart loads the index and keeps the tag and the time.
+        // A restart looks at the file and keeps the tag and the time, without the games.
         let restarted = ManifestStore::new(&dir, db.clone())?;
-        assert_eq!(restarted.validators().await?.etag, None, "no index loaded yet");
-        restarted.load_cached()?;
+        assert_eq!(restarted.validators().await?.etag, None, "not looked at yet");
+        restarted.look();
+        assert!(!held(&restarted));
+        assert_eq!(restarted.summary(), store.summary());
         assert_eq!(restarted.validators().await?.etag.as_deref(), Some("W/\"one\""));
         assert_eq!(restarted.checked_at().await?, Some(900));
 
@@ -512,8 +584,46 @@ Witcher 3 Wild Hunt:
         // The index file is gone: a kept tag alone asks for nothing conditional, and a 304 is no answer.
         std::fs::remove_file(dir.join(INDEX_FILE))?;
         let empty = ManifestStore::new(&dir, db)?;
-        assert!(empty.load_cached()?.is_none());
+        empty.look();
+        assert_eq!(empty.summary(), None);
+        assert_eq!(store.validators().await?.etag, None, "deleted while the app runs");
+        assert!(empty.load_cached().is_none());
         assert!(matches!(empty.store(fetched(None, None), 1_100).await, Err(AppError::Remote(_))));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    fn held(store: &ManifestStore) -> bool {
+        store.index.read().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
+    #[tokio::test]
+    async fn the_index_leaves_memory_when_nobody_uses_it_and_comes_back() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("manifest-release")?;
+        let store = ManifestStore::new(&dir, Db::open_in_memory()?)?;
+        store.store(fetched(Some(SAMPLE), Some("\"one\"")), 100).await?;
+        let before = store.summary();
+        assert!(held(&store) && before.is_some_and(|s| s.games > 0));
+
+        let uses = store.uses.load(Ordering::SeqCst);
+        let at_work = store.ensure(200).await?;
+        store.release(uses);
+        assert!(held(&store), "used since: its time starts again");
+        store.release(uses + 1);
+        assert!(!held(&store));
+        assert!(at_work.find("hades", None).is_some(), "a running job keeps its copy");
+
+        assert_eq!(store.summary(), before, "the status still knows it");
+        assert_eq!(store.checked_at().await?, Some(100));
+        assert_eq!(store.validators().await?.etag.as_deref(), Some("\"one\""), "a 304 stays possible");
+        assert!(store.store(fetched(None, None), 300).await?.is_none());
+        assert!(!held(&store), "a 304 does not load it");
+        assert!(store.ensure(400).await?.find("hades", None).is_some(), "read from the disk again");
+
+        std::fs::write(dir.join(INDEX_FILE), b"{ broken")?;
+        store.release(store.uses.load(Ordering::SeqCst));
+        assert!(store.local().await?.is_none());
+        assert_eq!(store.validators().await?.etag, None, "unreadable: downloaded whole");
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -528,7 +638,7 @@ Witcher 3 Wild Hunt:
         })?;
         std::fs::write(dir.join(INDEX_FILE), r#"{"format":1,"fetchedAt":500,"etag":"x","games":[{"name":"Hades","paths":["%APPDATA%/H"]}]}"#)?;
         let store = ManifestStore::new(&dir, db)?;
-        assert!(store.load_cached()?.is_some(), "usable until then");
+        assert!(store.load_cached().is_some(), "usable until then");
         assert_eq!(store.validators().await?.etag, None);
         assert_eq!(store.checked_at().await?, Some(0), "due at once");
         std::fs::remove_dir_all(dir)?;

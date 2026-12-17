@@ -17,10 +17,7 @@ sha2 = "0.11"                                                  # 4.6c: checks th
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
-tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
-tauri-plugin-store = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"                             # 7.2: a second start only brings the first one's window forward
 

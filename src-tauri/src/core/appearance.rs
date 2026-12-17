@@ -8,6 +8,8 @@
 //! - The opening animation's window (`splash`) is built only when it is wanted;
 //!   `main` then starts hidden (see `splash`). It is transparent and never
 //!   painted with a background colour.
+//! - [`create_widget`] — the tray widget's window, built when it is first
+//!   asked for (see `tray`), themed the same way.
 //! - Commands `get_appearance` / `set_appearance`. A change is applied to the
 //!   native windows and the tray menu (language) and broadcast as `vanta://appearance-changed`.
 //! - A missing or unreadable file means the defaults; an invalid value is
@@ -22,12 +24,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use tauri::utils::config::WindowConfig;
 use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
 use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 
 use super::error::{AppError, AppResult};
-use super::shell::{self, MAIN_WINDOW};
+use super::shell::MAIN_WINDOW;
 use super::splash::{self, SPLASH_WINDOW};
 use super::tray;
 
@@ -376,43 +379,51 @@ fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
 pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
     let store = AppearanceStore::open(data_dir);
     let appearance = store.get();
-    let system = system_locale();
     app.manage(store);
     if appearance.splash {
         splash::begin(app.handle());
     }
     // The splash first (it stands first in the config): it has to be drawn soonest.
     for config in &app.config().app.windows {
-        if config.label == SPLASH_WINDOW && !appearance.splash {
-            continue;
+        let wanted = match config.label.as_str() {
+            SPLASH_WINDOW => appearance.splash,
+            // Built when somebody opens it.
+            tray::WIDGET_WINDOW => false,
+            _ => true,
+        };
+        if wanted {
+            build(app.handle(), config, &appearance, appearance.splash && config.label == MAIN_WINDOW)?;
         }
-        let held_back = appearance.splash && config.label == MAIN_WINDOW;
-        let window = WebviewWindowBuilder::from_config(app.handle(), config)?
-            .initialization_script(appearance.init_script(system, held_back)?)
-            .visible(config.visible && !held_back)
-            .theme(appearance.window_theme())
-            // Zoom set before the first navigation is dropped by WebView2:
-            // apply it again whenever a page finishes loading.
-            .on_page_load(|window, payload| {
-                if payload.event() != PageLoadEvent::Finished {
-                    return;
-                }
-                if window.label() == MAIN_WINDOW
-                    && let Err(err) = window.set_zoom(window.state::<AppearanceStore>().get().zoom())
-                {
-                    tracing::warn!(error = %err, "could not apply the interface scale");
-                }
-                // `main` and the splash have to draw before they are shown; the widget waits for a click.
-                if window.label() == tray::WIDGET_WINDOW
-                    && let Err(err) = shell::rest_unseen(&window)
-                {
-                    tracing::warn!(error = %err, "could not put the tray widget to rest");
-                }
-            })
-            .build()?;
-        paint(&window, &appearance)?;
     }
     Ok(())
+}
+
+/// Builds the tray widget's window, hidden. Never call it on the main thread:
+/// that thread creates the webview, so it must not be the one waiting.
+pub fn create_widget(app: &AppHandle) -> AppResult<WebviewWindow> {
+    let config = app.config().app.windows.iter().find(|w| w.label == tray::WIDGET_WINDOW);
+    let config = config.ok_or_else(|| AppError::NotFound("Tepsi paneli".into()))?;
+    build(app, config, &app.state::<AppearanceStore>().get(), false)
+}
+
+fn build(app: &AppHandle, config: &WindowConfig, appearance: &Appearance, held_back: bool) -> AppResult<WebviewWindow> {
+    let window = WebviewWindowBuilder::from_config(app, config)?
+        .initialization_script(appearance.init_script(system_locale(), held_back)?)
+        .visible(config.visible && !held_back)
+        .theme(appearance.window_theme())
+        // Zoom set before the first navigation is dropped by WebView2:
+        // apply it again whenever a page finishes loading.
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Finished
+                && window.label() == MAIN_WINDOW
+                && let Err(err) = window.set_zoom(window.state::<AppearanceStore>().get().zoom())
+            {
+                tracing::warn!(error = %err, "could not apply the interface scale");
+            }
+        })
+        .build()?;
+    paint(&window, appearance)?;
+    Ok(window)
 }
 
 #[tauri::command]

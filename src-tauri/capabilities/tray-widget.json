@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tray-widget",
-  "description": "Tray mini widget. Read-only library view plus one-click launch and read-only cloud-save status; plus reading the appearance and \"back up all\" (cloud_backup_all: only uploads changed saves of already configured games); plus (3.8.1) the downloads status: torrent_list (read-only) and torrent_pause_all / torrent_resume_all, never adding, removing or inspecting a torrent or touching its settings; show_main_window may open only the downloads page; plus (8.2b) network_service_status, a read-only word on whether the DPI engine is installed and running, so the widget can show a small badge; it cannot start, stop or set up that engine, read or change DNS, scan, edit, remove games, touch the SteamGridDB key, restore backups or change the Google connection.",
+  "description": "Tray mini widget. Read-only library view plus one-click launch and read-only cloud-save status; plus reading the appearance and \"back up all\" (cloud_backup_all: only uploads changed saves of already configured games); plus (3.8.1) the downloads status: torrent_list (read-only), torrent_install_status (read-only; 15.10: the window is built on the first click, so an install that is already running has to be asked for) and torrent_pause_all / torrent_resume_all, never adding, installing, removing or inspecting a torrent or touching its settings; show_main_window may open only the downloads page; plus (8.2b) network_service_status, a read-only word on whether the DPI engine is installed and running, so the widget can show a small badge; plus (15.10) tray_widget_ready, which only says that its page has drawn; it cannot start, stop or set up that engine, read or change DNS, scan, edit, remove games, touch the SteamGridDB key, restore backups or change the Google connection.",
   "windows": [
     "tray-widget"
   ],
@@ -11,6 +11,7 @@
     "allow-core-status",
     "allow-show-main-window",
     "allow-toggle-tray-widget",
+    "allow-tray-widget-ready",
     "allow-quit-app",
     "allow-list-games",
     "allow-running-games",
@@ -20,6 +21,7 @@
     "allow-cloud-backup-all",
     "allow-get-appearance",
     "allow-torrent-list",
+    "allow-torrent-install-status",
     "allow-torrent-pause-all",
     "allow-torrent-resume-all",
     "allow-network-service-status"

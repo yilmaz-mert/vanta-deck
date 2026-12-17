@@ -209,7 +209,7 @@ impl CloudSave {
 
     // ── Startup ──────────────────────────────────────────────────────────
 
-    /// Clears temp leftovers, loads the manifest cache, and refreshes it in
+    /// Clears temp leftovers, looks at the manifest cache, and refreshes it in
     /// the background when connected and stale. A little later, backups an
     /// earlier run still owes are caught up on.
     pub fn start_background(&self) {
@@ -217,15 +217,16 @@ impl CloudSave {
         tauri::async_runtime::spawn(async move {
             let tmp = service.tmp_dir.clone();
             let store = service.manifest.clone();
-            let loaded = blocking(move || {
+            let cleared = blocking(move || {
+                store.look();
                 if tmp.exists() {
                     let _ = std::fs::remove_dir_all(&tmp);
                 }
                 std::fs::create_dir_all(&tmp)?;
-                store.load_cached()
+                Ok(())
             })
             .await;
-            if let Err(err) = loaded {
+            if let Err(err) = cleared {
                 tracing::warn!(error = %err, "cloud save startup failed");
             }
             let later = service.clone();
@@ -411,7 +412,7 @@ impl CloudSave {
             })
             .await?;
         let client_configured = blocking(|| Ok(ClientCredentials::load()?.is_some())).await?;
-        let index = self.manifest.current();
+        let index = self.manifest.summary();
         let manifest_checked = self.manifest.checked_at().await?;
         Ok(CloudStatus {
             connected: email.is_some(),
@@ -426,7 +427,7 @@ impl CloudSave {
             manifest: ManifestStatus {
                 available: index.is_some(),
                 fetched_at: manifest_checked,
-                games: index.map_or(0, |i| u32::try_from(i.len()).unwrap_or(u32::MAX)),
+                games: index.map_or(0, |i| u32::try_from(i.games).unwrap_or(u32::MAX)),
             },
         })
     }
@@ -438,9 +439,9 @@ impl CloudSave {
     }
 
     pub async fn refresh_manifest(&self) -> AppResult<ManifestRefresh> {
-        let refreshed = self.manifest.refresh(unix_now()).await?;
+        let not_modified = self.manifest.refresh(unix_now()).await?.is_none();
         self.changed();
-        Ok(ManifestRefresh { not_modified: refreshed.not_modified, status: self.status().await? })
+        Ok(ManifestRefresh { not_modified, status: self.status().await? })
     }
 
     pub async fn search_manifest(&self, query: String) -> AppResult<Vec<String>> {

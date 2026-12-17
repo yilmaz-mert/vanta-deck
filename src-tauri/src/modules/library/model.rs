@@ -127,6 +127,18 @@ impl ArtworkKind {
             Self::Logo => "logo",
         }
     }
+
+    /// The longer side (px) a picture is stored with at most: what the largest
+    /// place that shows it needs. WebView2 decodes a picture at its own size,
+    /// so a 3840 px hero costs 19 MB wherever it is shown.
+    pub fn largest(self) -> u32 {
+        match self {
+            // SteamGridDB's own size (600 × 900).
+            Self::Cover => 900,
+            Self::Hero => 1_920,
+            Self::Logo => 960,
+        }
+    }
 }
 
 /// The library's own settings (one row, `library_settings`).

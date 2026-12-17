@@ -10,7 +10,7 @@
 //!   exiting; real exit is only [`request_quit`] (tray menu, palette, widget).
 //!   Minimizing it puts its page to rest.
 //! - [`set_shown`] — the only way a window is shown or hidden: its page has to
-//!   know too. [`rest_unseen`] — the same for a window that starts hidden.
+//!   know too.
 //! - [`request_quit`] — quits at once, unless that would cut something short
 //!   (`core::busy`: an engine install, a game being moved, a restore): then
 //!   `main` comes forward and asks. Only its answer (`confirm_quit`, a command
@@ -105,15 +105,6 @@ pub fn set_shown(window: &WebviewWindow, shown: bool) -> tauri::Result<()> {
         window.hide()?;
         page.hide()
     }
-}
-
-/// Puts the page of a window to rest that has loaded without being shown.
-pub fn rest_unseen(window: &WebviewWindow) -> tauri::Result<()> {
-    if window.is_visible()? {
-        return Ok(());
-    }
-    let page: &Webview = window.as_ref();
-    page.hide()
 }
 
 /// Restores, shows and focuses `main`; the opening animation makes way.

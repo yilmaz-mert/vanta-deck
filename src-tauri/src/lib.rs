@@ -43,10 +43,7 @@ pub fn run() {
                 tracing::warn!(error = %err, "could not show the main window for a second start");
             }
         }))
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup({
             let (bus, busy, holders) = (bus.clone(), busy.clone(), HeldFolders::default());
@@ -98,6 +95,7 @@ pub fn run() {
             splash::splash_done,
             splash::main_ready,
             tray::toggle_tray_widget,
+            tray::tray_widget_ready,
             lib_cmd::list_games,
             lib_cmd::scan_folder,
             lib_cmd::import_games,

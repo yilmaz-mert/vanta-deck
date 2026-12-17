@@ -54,6 +54,10 @@ const MOVE_STOP_WAIT: Duration = Duration::from_secs(5);
 const ARTWORK_PACE: Duration = Duration::from_millis(300);
 /// A batch stops after this many failures in a row (bad key, no network).
 const ARTWORK_GIVE_UP_AFTER: u32 = 3;
+/// After the start, before large pictures from earlier versions are shrunk.
+const SHRINK_AFTER: Duration = Duration::from_secs(30);
+/// The windows reload the library 150 ms after a change; then nothing shows the old file.
+const OLD_PICTURE_KEPT: Duration = Duration::from_secs(2);
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
 /// How often the process table is searched for games started outside
@@ -1056,6 +1060,55 @@ impl Library {
         let store = self.store.clone();
         let id = game_id.to_owned();
         blocking(move || store.save(&id, kind, &bytes)).await
+    }
+
+    /// Pictures stored before they were shrunk on saving: each is replaced
+    /// once by a smaller copy, one at a time. A slot that is already small
+    /// enough costs a look at the file's header.
+    pub fn shrink_old_artwork(&self) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(SHRINK_AFTER).await;
+            let games = match library.list().await {
+                Ok(games) => games,
+                Err(err) => return tracing::warn!(error = %err, "could not look for large artwork"),
+            };
+            let mut shrunk = 0;
+            for game in games {
+                let slots = [(ArtworkKind::Cover, game.cover_path), (ArtworkKind::Hero, game.hero_path), (ArtworkKind::Logo, game.logo_path)];
+                for (kind, path) in slots {
+                    let Some(path) = path else { continue };
+                    match library.shrink_slot(&game.id, kind, path).await {
+                        Ok(done) => shrunk += u32::from(done),
+                        Err(err) => tracing::warn!(error = %err, game_id = %game.id, ?kind, "could not shrink stored artwork"),
+                    }
+                }
+            }
+            if shrunk > 0 {
+                tracing::info!(shrunk, "large artwork from earlier versions is smaller now");
+            }
+        });
+    }
+
+    async fn shrink_slot(&self, game_id: &str, kind: ArtworkKind, old: String) -> AppResult<bool> {
+        let (store, id, path) = (self.store.clone(), game_id.to_owned(), old.clone());
+        let Some(new) = blocking(move || store.shrink_stored(&id, kind, &path)).await? else { return Ok(false) };
+        let (id, from, to) = (game_id.to_owned(), old.clone(), new.clone());
+        let swapped = self.db.run(move |c| repo::swap_artwork(c, &id, kind, &from, &to)).await;
+        let unused = if matches!(swapped, Ok(true)) {
+            self.changed();
+            tokio::time::sleep(OLD_PICTURE_KEPT).await;
+            old
+        } else {
+            new
+        };
+        let store = self.store.clone();
+        blocking(move || {
+            store.discard(&unused);
+            Ok(())
+        })
+        .await?;
+        swapped
     }
 
     pub async fn apply_artwork(

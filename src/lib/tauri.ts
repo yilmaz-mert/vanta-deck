@@ -1638,6 +1638,7 @@ interface Commands {
   splash_show: { args: NoArgs; result: void };
   splash_done: { args: NoArgs; result: void };
   main_ready: { args: NoArgs; result: boolean };
+  tray_widget_ready: { args: NoArgs; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
   scan_folder: { args: { path: string }; result: ScanReport };
@@ -1873,6 +1874,8 @@ export const ipc = {
   openDataDir: () => call("open_data_dir", {}),
   /** Main window only: the page has rendered. `true` = the opening animation is still up. */
   mainReady: () => call("main_ready", {}),
+  /** Tray widget only: its page has drawn, the window may be shown. */
+  trayWidgetReady: () => call("tray_widget_ready", {}),
   /** The splash window only. */
   splash: {
     /** The first frame is drawn: the window may be seen. */

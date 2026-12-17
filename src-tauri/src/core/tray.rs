@@ -6,6 +6,10 @@
 //! - [`toggle_widget`] — hide the widget if visible; otherwise place it in the
 //!   bottom-right corner of the work area of the monitor under the mouse
 //!   cursor (the "active" monitor), DPI-aware, then show + focus.
+//! - The widget is only in memory while it is used: the first click builds its
+//!   window, which is shown once the page has drawn (`tray_widget_ready`, the
+//!   widget's own command) or after [`READY_WAIT`]; hidden for
+//!   [`UNUSED_AFTER`], the window goes again, with its WebView2 process.
 //! - [`relabel`] — the context menu in another interface language.
 //! - Command `toggle_tray_widget` — the same, for the frontend.
 //! - [`on_window_event`] — route every window event here; only the widget's
@@ -18,15 +22,16 @@
 //! within [`REOPEN_GUARD`] — and the *release* closes instead of reopening.
 //! Measuring at the press keeps this correct however long the button is held.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window, WindowEvent, Wry};
+use tokio::sync::oneshot;
 
-use super::appearance::{AppearanceStore, Locale, system_locale};
+use super::appearance::{self, AppearanceStore, Locale, system_locale};
 use super::error::AppResult;
 use super::shell;
 
@@ -42,12 +47,22 @@ const WIDGET_SIZE: (f64, f64) = (360.0, 470.0);
 /// Logical gap between the widget and the work-area edges.
 const EDGE_MARGIN: f64 = 12.0;
 const REOPEN_GUARD: Duration = Duration::from_millis(200);
+/// Hidden this long, the widget leaves memory.
+const UNUSED_AFTER: Duration = Duration::from_secs(5 * 60);
+/// A new widget whose page says nothing is shown as it is after this long.
+const READY_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct WidgetState {
     last_blur_hide: Mutex<Option<Instant>>,
     /// Set on left-button press: the widget was open when the click began.
     press_found_open: AtomicBool,
+    /// Its window is being built; it shows itself when its page has drawn.
+    building: AtomicBool,
+    /// Where the page of the window being built says that it has drawn.
+    drawn: Mutex<Option<oneshot::Sender<()>>>,
+    /// Grows each time the widget is asked for: what changed was used again.
+    uses: AtomicU64,
 }
 
 impl WidgetState {
@@ -132,12 +147,10 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn toggle_widget(app: &AppHandle) -> tauri::Result<()> {
-    let Some(widget) = app.get_webview_window(WIDGET_WINDOW) else {
-        tracing::warn!("tray widget window missing");
-        return Ok(());
-    };
-    if widget.is_visible()? {
-        return shell::set_shown(&widget, false);
+    if let Some(widget) = app.get_webview_window(WIDGET_WINDOW)
+        && widget.is_visible()?
+    {
+        return hide_widget(app);
     }
     if app.state::<WidgetState>().hidden_by_blur_just_now() {
         return Ok(());
@@ -148,6 +161,15 @@ pub fn toggle_widget(app: &AppHandle) -> tauri::Result<()> {
 #[tauri::command]
 pub fn toggle_tray_widget(app: AppHandle) -> AppResult<()> {
     Ok(toggle_widget(&app)?)
+}
+
+/// The widget's page has drawn what it shows: no empty window is seen.
+#[tauri::command]
+pub fn tray_widget_ready(app: AppHandle) {
+    if let Some(drawn) = app.state::<WidgetState>().drawn.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        // Nobody waits any more: the window was shown without the answer.
+        let _ = drawn.send(());
+    }
 }
 
 fn remember_press(app: &AppHandle) {
@@ -168,22 +190,85 @@ fn on_tray_release(app: &AppHandle, click: PhysicalPosition<f64>) -> tauri::Resu
 
 fn hide_widget(app: &AppHandle) -> tauri::Result<()> {
     match app.get_webview_window(WIDGET_WINDOW) {
-        Some(widget) => shell::set_shown(&widget, false),
+        Some(widget) => {
+            shell::set_shown(&widget, false)?;
+            close_when_unused(app);
+            Ok(())
+        }
         None => Ok(()),
     }
 }
 
-/// Places the widget on the monitor under `tray_click` (or the cursor), then shows and focuses it.
-fn show_widget(app: &AppHandle, tray_click: Option<PhysicalPosition<f64>>) -> tauri::Result<()> {
-    let Some(widget) = app.get_webview_window(WIDGET_WINDOW) else {
-        tracing::warn!("tray widget window missing");
-        return Ok(());
-    };
+/// Closes the hidden widget for good unless it is asked for again in time.
+fn close_when_unused(app: &AppHandle) {
+    let uses = app.state::<WidgetState>().uses.load(Ordering::Relaxed);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(UNUSED_AFTER).await;
+        let handle = app.clone();
+        // On the thread that also handles the clicks: none can come in between.
+        let asked = app.run_on_main_thread(move || {
+            if handle.state::<WidgetState>().uses.load(Ordering::Relaxed) == uses
+                && let Some(widget) = handle.get_webview_window(WIDGET_WINDOW)
+            {
+                tracing::debug!("the tray widget was not used: closing its window");
+                log_err("close the unused tray widget", widget.destroy());
+            }
+        });
+        log_err("close the unused tray widget", asked);
+    });
+}
 
-    let point = match tray_click {
-        Some(p) => Some(p),
-        None => app.cursor_position().ok(),
-    };
+/// Shows the widget, building it first when it is not in memory.
+fn show_widget(app: &AppHandle, tray_click: Option<PhysicalPosition<f64>>) -> tauri::Result<()> {
+    let state = app.state::<WidgetState>();
+    state.uses.fetch_add(1, Ordering::Relaxed);
+    // Where the user is now, not where the mouse went while the window was built.
+    let point = tray_click.or_else(|| app.cursor_position().ok());
+    if state.building.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if let Some(widget) = app.get_webview_window(WIDGET_WINDOW) {
+        return place_and_show(app, &widget, tray_click, point);
+    }
+    state.building.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = build_and_show(&app, tray_click, point).await {
+            tracing::warn!(error = %err, "could not open the tray widget");
+        }
+        app.state::<WidgetState>().building.store(false, Ordering::SeqCst);
+    });
+    Ok(())
+}
+
+async fn build_and_show(
+    app: &AppHandle,
+    tray_click: Option<PhysicalPosition<f64>>,
+    point: Option<PhysicalPosition<f64>>,
+) -> AppResult<()> {
+    let started = Instant::now();
+    let (drawn, seen) = oneshot::channel();
+    *app.state::<WidgetState>().drawn.lock().unwrap_or_else(PoisonError::into_inner) = Some(drawn);
+    let handle = app.clone();
+    let widget = tauri::async_runtime::spawn_blocking(move || appearance::create_widget(&handle)).await??;
+    let built = started.elapsed();
+    if tokio::time::timeout(READY_WAIT, seen).await.is_err() {
+        tracing::warn!("the tray widget's page did not answer in time; showing it as it is");
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || place_and_show(&handle, &widget, tray_click, point)).await??;
+    tracing::info!(window_ms = built.as_millis(), shown_ms = started.elapsed().as_millis(), "tray widget built");
+    Ok(())
+}
+
+/// Places the widget on the monitor under `point`, then shows and focuses it.
+fn place_and_show(
+    app: &AppHandle,
+    widget: &WebviewWindow,
+    tray_click: Option<PhysicalPosition<f64>>,
+    point: Option<PhysicalPosition<f64>>,
+) -> tauri::Result<()> {
     let monitor = match point {
         Some(p) => app.monitor_from_point(p.x, p.y)?,
         None => None,
@@ -216,7 +301,7 @@ fn show_widget(app: &AppHandle, tray_click: Option<PhysicalPosition<f64>>) -> ta
         None => widget.center()?,
     }
 
-    shell::set_shown(&widget, true)?;
+    shell::set_shown(widget, true)?;
     widget.set_focus()
 }
 
@@ -282,15 +367,17 @@ fn flyout_position(work_area: PxRect, size: (i32, i32), margin: i32, anchor_y: O
 mod tests {
     use super::*;
 
-    /// The widget's torrent permissions are exactly: read the list, pause or
-    /// resume everything. Nothing that adds, removes, inspects or configures.
+    /// The widget's torrent permissions are exactly: read the list and the
+    /// install running now (its window is built on the first click, so the
+    /// events before that are lost on it), pause or resume everything. Nothing
+    /// that adds, removes, inspects, installs or configures.
     #[test]
     fn the_tray_widget_gets_only_the_read_only_and_bulk_torrent_permissions() -> Result<(), serde_json::Error> {
         let capability: serde_json::Value = serde_json::from_str(include_str!("../../capabilities/tray-widget.json"))?;
         let permissions: Vec<&str> =
             capability["permissions"].as_array().map(|p| p.iter().filter_map(serde_json::Value::as_str).collect()).unwrap_or_default();
         let torrent: Vec<&str> = permissions.iter().copied().filter(|p| p.contains("torrent")).collect();
-        assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
+        assert_eq!(torrent, ["allow-torrent-list", "allow-torrent-install-status", "allow-torrent-pause-all", "allow-torrent-resume-all"]);
         assert!(!permissions.iter().any(|p| p.contains("catalog")), "no catalog command either");
         assert!(!permissions.iter().any(|p| p.starts_with("allow-library-")), "no game extras, links, screenshots or moving games");
         let network: Vec<&str> = permissions.iter().copied().filter(|p| p.starts_with("allow-network-")).collect();

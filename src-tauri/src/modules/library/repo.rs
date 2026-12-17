@@ -227,6 +227,14 @@ pub fn set_artwork(
     Ok(SlotOutcome::Written { previous })
 }
 
+/// Points a slot at another file of the same picture. `false`: the slot no
+/// longer holds `from` (changed or cleared meanwhile), nothing was written.
+pub fn swap_artwork(conn: &Connection, id: &str, kind: ArtworkKind, from: &str, to: &str) -> AppResult<bool> {
+    let column = kind.column();
+    let changed = conn.execute(&format!("UPDATE games SET {column} = ?3 WHERE id = ?1 AND {column} = ?2"), params![id, from, to])?;
+    Ok(changed > 0)
+}
+
 pub fn set_accent(conn: &Connection, id: &str, accent: Option<&str>) -> AppResult<()> {
     conn.execute("UPDATE games SET accent_color = ?2 WHERE id = ?1", params![id, accent])?;
     Ok(())
@@ -609,6 +617,20 @@ mod tests {
             delete_session(c, session)?;
             assert_eq!(recover_open_sessions(c)?, 0);
             assert_eq!(get_game(c, &ids[0])?.last_played_at, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_smaller_copy_never_replaces_a_picture_chosen_meanwhile() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            set_artwork(c, &ids[0], ArtworkKind::Hero, Some("old.png"), SlotWrite::Replace, 1)?;
+            assert!(swap_artwork(c, &ids[0], ArtworkKind::Hero, "old.png", "small.jpg")?);
+            assert_eq!(get_game(c, &ids[0])?.hero_path.as_deref(), Some("small.jpg"));
+            assert!(!swap_artwork(c, &ids[0], ArtworkKind::Hero, "old.png", "other.jpg")?);
+            assert_eq!(get_game(c, &ids[0])?.hero_path.as_deref(), Some("small.jpg"));
             Ok(())
         })
     }
