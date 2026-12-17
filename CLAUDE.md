@@ -10,6 +10,7 @@ Windows-only Tauri v2 masaüstü uygulaması. Mimari, yol haritası ve tasarım 
 ## Komutlar
 ```sh
 pnpm tauri dev                 # uygulamayı geliştirme modunda aç
+pnpm dev:inspect               # aynısı + WebView2 hata ayıklama portu (127.0.0.1:9222)
 pnpm build                     # tsc -b + vite build
 pnpm typecheck                 # yalnızca TS kontrolü
 cd src-tauri && cargo check --workspace --all-targets
@@ -19,6 +20,8 @@ cd src-tauri && cargo clippy --workspace --all-targets
 `pnpm tauri …` doğrudan CLI değil `scripts/tauri.mjs` sarmalayıcısıdır: Windows'ta MSVC ortamı yoksa x64 C++ araç seti tam olan VS kurulumunun `vcvars64.bat`'ını yükler (bu makinede VS Community 2026'nın C++ araç seti eksik; çıplak `cargo` `LNK1104: msvcrt.lib` verir). Çıplak `cargo` komutlarını "x64 Native Tools Command Prompt" (BuildTools 2026) içinden çalıştır.
 
 Uygulama **tek örnektir** (kimlik = `identifier`): kurulu Vanta Deck açıkken `pnpm tauri dev` yeni pencere açmaz, açık olanı öne getirip kapanır; önce tepsiden çık.
+
+`pnpm dev:inspect` (`scripts/dev-inspect.mjs`) yalnızca geliştirme içindir: portu yalnızca bu betik açar, uygulama kodu ve release asla. Chromium portu `127.0.0.1`'de dinler; `--remote-debugging-address` eklenmez. Port açıkken bilgisayardaki her program uygulamayı yönetebilir: iş bitince kapatılır. Ajan bu porttan yalnızca okur (görüntü, yerleşim ölçümü, konsol); tıklamadan ya da yazmadan önce sorar, kullanıcının çalışan uygulamasını kapatmaz.
 
 **Taze klonlamada** (ve `src-tauri/sidecars/arc-unpack.lock.json` değiştiğinde) `cargo check` / `cargo test` / `cargo clippy` öncesi **`pnpm sidecar:fetch`** çalıştırılmalıdır: `build.rs` sidecar'ın SHA-256'sını kilit dosyasından derlemeye gömer ve `src-tauri/binaries/arc-unpack-vanta-x86_64-pc-windows-msvc.exe` yoksa ya da hash'i uyuşmuyorsa **derleme** (`cargo check` dahil) hata verir. İkili git-ignore'dur, commit edilmez; `pnpm tauri …` sarmalayıcısı eksikse kendisi çeker, çıplak `cargo` çekmez. `vanta-dpi-service` ve `vanta-hw-service` ikililerini de aynı klasöre `pnpm tauri dev|build` derler (`scripts/build-service.mjs`); çıplak `cargo` onlarsız da derler, o zaman o servis kurulamaz (`dpi.serviceFileMissing`, `hardware.serviceFileMissing`).
 

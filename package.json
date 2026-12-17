@@ -11,6 +11,7 @@
     "test": "node --test \"scripts/*.test.mjs\"",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
+    "dev:inspect": "node scripts/dev-inspect.mjs",
     "icon": "node scripts/make-icon.mjs",
     "paper": "node scripts/make-paper.mjs",
     "sidecar:fetch": "node scripts/fetch-sidecars.mjs",
