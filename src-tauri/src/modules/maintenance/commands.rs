@@ -22,6 +22,12 @@ pub async fn maintenance_open_runtime_download(maintenance: State<'_, Maintenanc
     maintenance.open_runtime_download(id).await
 }
 
+/// Opens Settings → Apps → Installed apps of Windows; a fixed address.
+#[tauri::command]
+pub async fn maintenance_open_installed_apps(maintenance: State<'_, Maintenance>) -> AppResult<()> {
+    maintenance.open_installed_apps().await
+}
+
 /// What each safe cache target would free now (read-only).
 #[tauri::command]
 pub async fn maintenance_scan_caches(maintenance: State<'_, Maintenance>) -> AppResult<Vec<CacheTarget>> {

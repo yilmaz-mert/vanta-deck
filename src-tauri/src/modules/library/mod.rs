@@ -11,13 +11,15 @@
 //! - A game's folder can be moved to another drive (`mover`): copied, checked
 //!   file by file, the record switched, and only then the original deleted.
 //!   [`shutdown`] stops a running move and waits for its clean-up.
+//! - An installed game can be removed from the disk (`uninstall`): by Steam, by
+//!   its own uninstaller, or by deleting its folder for good.
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
 //!   to every window — also for library games started outside Vanta Deck
 //!   (Steam, shortcuts), which a passive watcher finds while the
 //!   `capture_external` setting is on.
-//! - Reports running games and a move to `core::busy`, so quitting asks first
+//! - Reports running games, a move and a removal to `core::busy`, so quitting asks first
 //!   and the PC is not put to sleep meanwhile.
 //! - A game whose exe demands admin rights (or that the user marked "run as
 //!   administrator") starts through the Windows UAC prompt; the app itself
@@ -39,6 +41,7 @@ mod screenshots;
 mod service;
 mod steam;
 mod tracker;
+mod uninstall;
 mod watcher;
 
 use std::path::Path;
@@ -49,6 +52,7 @@ use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
+use crate::core::held_folders::HeldFolders;
 use service::Library;
 
 /// Folder under the app data dir holding cached artwork. Must match the
@@ -57,13 +61,13 @@ const COVERS_DIR: &str = "covers";
 /// Screenshot previews; in the asset scope as `$APPDATA/screenshot-thumbs/**`.
 const PREVIEWS_DIR: &str = "screenshot-thumbs";
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path) -> AppResult<()> {
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
     let covers_dir = data_dir.join(COVERS_DIR);
     let previews_dir = data_dir.join(PREVIEWS_DIR);
     std::fs::create_dir_all(&covers_dir)?;
     std::fs::create_dir_all(&previews_dir)?;
     let manifest_index = news::manifest_index_path(data_dir);
-    let library = Library::new(app.clone(), db, bus, covers_dir, previews_dir, manifest_index)?;
+    let library = Library::new(app.clone(), db, bus, holders.clone(), covers_dir, previews_dir, manifest_index)?;
     library.recover_open_sessions()?;
     library.load_settings()?;
     library.spawn_tracker();
@@ -76,7 +80,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path
 }
 
 /// Called once on `RunEvent::Exit`: a running move is cancelled and gets a
-/// few seconds to remove its partial copy.
+/// few seconds to remove its partial copy; deleting gets them to finish.
 pub async fn shutdown(app: &AppHandle) {
     if let Some(library) = app.try_state::<Library>() {
         library.stop_move().await;

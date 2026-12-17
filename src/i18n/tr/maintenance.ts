@@ -147,6 +147,20 @@ export const maintenance = {
       discordCache: { label: "Discord önbelleği", description: "Discord'un Cache ve Code Cache klasörleri; açık Discord'un kullandığı dosyalar atlanır." },
     },
   },
+  /** Repacks whose game is installed, and the way to remove other programs. */
+  setups: {
+    title: "Kurulum dosyaları",
+    intro: "Kurduğun oyunların hâlâ diskte duran kurulum dosyaları. Silmek kurulu oyuna dokunmaz; yeniden kurmak istersen yeniden indirmen gerekir.",
+    none: "Kurulmuş oyunlardan kalan kurulum dosyası yok.",
+    installedAt: (folder: string) => `Kurulu oyun: ${folder}`,
+    openFolder: (name: string) => `${name} klasörünü aç`,
+    remove: (name: string) => `${name}: kurulum dosyalarını sil`,
+    removeShort: "Sil…",
+    otherTitle: "Başka programlar",
+    other: "Oyun olmayan programlar Windows'un Yüklü uygulamalar sayfasından kaldırılır.",
+    openApps: "Yüklü uygulamaları aç",
+    openAppsFailed: "Windows Ayarları açılamadı",
+  },
   storage: {
     cleanupHint: "Bakım Merkezi'nde {size} temizlenebilir",
     clean: "Temizle",

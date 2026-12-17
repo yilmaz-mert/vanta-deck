@@ -31,6 +31,7 @@ import {
   runtimesOpenByDefault,
 } from "./care";
 import { useHub } from "./hub-store";
+import { SetupFilesPanel } from "./SetupFilesPanel";
 import { loadMaintenanceStats, rescanCaches, type ScanStep, scanSystem, useSystem } from "./system-store";
 
 const STATE_LOOK: Record<RuntimeState, { icon: typeof CheckCircle2; tone: string }> = {
@@ -97,6 +98,8 @@ export function CareTab() {
         <CachePanel className="@5xl:col-span-8" caches={care.caches} />
         <StartupPanel className="@5xl:col-span-4 @5xl:h-0 @5xl:min-h-full" />
       </div>
+
+      <SetupFilesPanel />
     </div>
   );
 }

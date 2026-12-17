@@ -58,6 +58,7 @@ test("every code Rust sends has a text in both languages", () => {
     ...["running", "busy", "inProgress", "steam", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "targetInvalid"].map((c) => [`move.${c}`, {}]),
     ...["targetSystem", "sameFolder", "overlap", "targetExists", "spaceUnknown", "cancelled", "verifyFailed", "recordChanged"].map((c) => [`move.${c}`, {}]),
     ["move.noSpace", { needed: 10, free: 5 }],
+    ...["running", "busy", "inProgress", "steam", "link", "shared", "sharedWithGame", "holdsDownload", "inUse", "changed", "unchecked"].map((c) => [`uninstall.${c}`, {}]),
     ["move.io", { os: 32 }],
     ...["busy", "adapterGone", "ipv4", "ipv6", "template", "read", "notApplied", "noAutomatic"].map((c) => [`dns.${c}`, {}]),
     ["dns.failed", { step: 12 }],

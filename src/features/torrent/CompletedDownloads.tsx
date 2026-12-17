@@ -10,28 +10,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CARD } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
-import { dateFormat, getT, useT } from "@/i18n";
-import { Rich } from "@/i18n/rich";
+import { dateFormat, useT } from "@/i18n";
 import { moveRatio } from "@/lib/folder-move";
 import { formatPercent } from "@/lib/format";
 import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { RemoveFilesDialog } from "./RemoveFilesDialog";
+import { RemoveCompletedDialog } from "./RemoveCompletedDialog";
 
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
-
-/** Forgets a finished download, with or without its files. */
-async function removeCompleted(item: CompletedDownload, deleteFiles: boolean): Promise<boolean> {
-  const c = getT().torrent.completed;
-  try {
-    const freed = await ipc.torrents.removeCompleted(item.id, deleteFiles);
-    notify({ tone: "success", title: deleteFiles ? c.deleted(formatSize(freed)) : c.removedKept, message: item.name });
-    return true;
-  } catch (e) {
-    fail(c.removeFailed)(e);
-    return false;
-  }
-}
 
 const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
 
@@ -60,26 +46,7 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
           <CompletedCard key={item.id} item={item} onInstall={() => onInstall(item)} onRemove={() => setRemoving(item)} />
         ))}
       </ul>
-      <RemoveFilesDialog
-        subject={
-          removing && {
-            name: removing.name,
-            title: t.removeTitle,
-            note: t.inPlaceRemove,
-            warning: removing.inPlace ? null : (
-              <Rich
-                text={t.deleteBody}
-                values={{
-                  files: <span className="numeric">{removing.fileCount}</span>,
-                  size: <span className="numeric">{formatSize(removing.totalBytes)}</span>,
-                }}
-              />
-            ),
-            remove: (deleteFiles) => removeCompleted(removing, deleteFiles),
-          }
-        }
-        onClose={() => setRemoving(null)}
-      />
+      <RemoveCompletedDialog item={removing} onClose={() => setRemoving(null)} />
     </section>
   );
 }

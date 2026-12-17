@@ -4,3 +4,4 @@
  */
 export { FetchArtworkButton } from "./FetchArtwork";
 export { MoveGameIconButton } from "./MoveGameButton";
+export { UninstallIconButton } from "./UninstallButton";

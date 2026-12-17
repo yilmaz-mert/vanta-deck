@@ -37,6 +37,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Serialize;
 
 use super::error::{AppError, AppResult, ErrorCode};
+use super::folder_remove::remove_file;
 use super::links::is_link;
 
 /// Free space that must be left over on the destination drive.
@@ -577,14 +578,4 @@ fn remove_listed(root: &Path, listed: &Inventory, unchanged_only: bool) -> u64 {
         drop(fs::remove_dir(root.join(dir)));
     }
     left
-}
-
-pub(crate) fn remove_file(path: &Path, meta: &Metadata) -> io::Result<()> {
-    if meta.permissions().readonly() {
-        let mut writable = meta.permissions();
-        #[allow(clippy::permissions_set_readonly_false)] // Windows: only clears the read-only attribute.
-        writable.set_readonly(false);
-        fs::set_permissions(path, writable)?;
-    }
-    fs::remove_file(path)
 }

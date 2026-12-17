@@ -52,6 +52,7 @@ use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
+use crate::core::held_folders::HeldFolders;
 use service::{CloudSave, Dirs};
 
 /// `$APPDATA/cache/` — the Ludusavi index.
@@ -61,7 +62,7 @@ const TMP_DIR: &str = "cloud-tmp";
 /// `$APPDATA/restore-backups/` — local copies of files a restore overwrote.
 const RESTORE_BACKUPS_DIR: &str = "restore-backups";
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path) -> AppResult<()> {
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
     let dirs = Dirs {
         cache: data_dir.join(CACHE_DIR),
         tmp: data_dir.join(TMP_DIR),
@@ -73,6 +74,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path
     cloud.start_background();
     let watched = cloud.clone();
     busy.watch(move || watched.busy());
+    let watched = cloud.clone();
+    holders.watch(move || watched.held_folders());
     app.manage(cloud);
     Ok(())
 }

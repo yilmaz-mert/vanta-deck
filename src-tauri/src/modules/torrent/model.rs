@@ -289,7 +289,7 @@ pub enum InstallPhase {
     Uncertain,
 }
 
-/// The components the installer recorded (`installer::inno_record`).
+/// The components the installer recorded (`core::inno`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComponentAudit {

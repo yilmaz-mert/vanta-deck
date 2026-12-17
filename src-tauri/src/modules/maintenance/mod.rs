@@ -65,6 +65,16 @@ impl Maintenance {
         .await
     }
 
+    /// Windows' own list of installed programs: Vanta Deck removes games only,
+    /// every other program is Windows' to remove.
+    pub async fn open_installed_apps(&self) -> AppResult<()> {
+        blocking(|| {
+            tauri_plugin_opener::open_url("ms-settings:appsfeatures", None::<&str>)
+                .map_err(|_| AppError::Remote("Windows Ayarları açılamadı".into()))
+        })
+        .await
+    }
+
     pub async fn scan_caches(&self) -> AppResult<Vec<CacheTarget>> {
         let roots = self.roots()?;
         blocking(move || Ok(caches::scan(&roots))).await

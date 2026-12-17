@@ -13,6 +13,7 @@ use tracing_subscriber::EnvFilter;
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
+use crate::core::held_folders::HeldFolders;
 use crate::core::{app_info, appearance, retired, secrets, shell, splash, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
@@ -48,7 +49,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup({
-            let (bus, busy) = (bus.clone(), busy.clone());
+            let (bus, busy, holders) = (bus.clone(), busy.clone(), HeldFolders::default());
             move |app| {
                 secrets::init(&app.config().identifier);
                 event_bus::spawn_event_logger(&bus);
@@ -56,15 +57,15 @@ pub fn run() {
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
                 retired::spawn_cleanup(&data_dir);
-                library::init(app.handle(), db.clone(), bus.clone(), &busy, &data_dir)?;
+                library::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
                 catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
-                torrent::init(app.handle(), db.clone(), bus.clone(), &busy, &data_dir)?;
+                torrent::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
                 storage::init(app.handle(), db.clone(), &data_dir);
                 maintenance::init(app.handle(), db.clone(), &data_dir);
                 network::init(app.handle(), db.clone(), &bus)?;
                 hardware::init(app.handle(), db.clone(), &bus)?;
                 automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
-                cloud_save::init(app.handle(), db, bus.clone(), &busy, &data_dir)?;
+                cloud_save::init(app.handle(), db, bus.clone(), &busy, &holders, &data_dir)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
                 tray::init(app.handle())?;
@@ -137,6 +138,8 @@ pub fn run() {
             lib_cmd::library_open_screenshot_folder,
             lib_cmd::library_move_game,
             lib_cmd::library_cancel_game_move,
+            lib_cmd::library_uninstall_plan,
+            lib_cmd::library_uninstall,
             cloud_cmd::cloud_status,
             cloud_cmd::cloud_connect,
             cloud_cmd::cloud_cancel_connect,
@@ -205,6 +208,7 @@ pub fn run() {
             storage_cmd::storage_open_folder,
             maint_cmd::maintenance_runtimes,
             maint_cmd::maintenance_open_runtime_download,
+            maint_cmd::maintenance_open_installed_apps,
             maint_cmd::maintenance_scan_caches,
             maint_cmd::maintenance_clean_caches,
             maint_cmd::maintenance_stats,

@@ -62,6 +62,7 @@ export const shell = {
     work: {
       install: { label: "Kurulum", effect: "Kurulum durur, yarım kalan dosyalar diskte kalır. Sonra temizleyebilir ya da yeniden kurabilirsin." },
       gameMove: { label: "Oyun taşıma", effect: "Taşıma iptal olur, yarım kopya silinir. Oyun eski klasöründe kalır." },
+      gameRemoval: { label: "Oyun kaldırma", effect: "Silme durur, oyunun bir kısmı diskte kalır. Sonra Oyunu Kaldır ile bitirebilirsin." },
       saveRestore: { label: "Kayıt geri yükleme", effect: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır." },
       other: { label: "Süren iş", effect: "Yarıda kesilir." },
     },

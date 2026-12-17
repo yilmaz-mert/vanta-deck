@@ -31,6 +31,7 @@ import { MoveGameRow } from "./MoveGameButton";
 import { PatchNotesSection } from "./PatchNotesSection";
 import { ScreenshotsSection } from "./ScreenshotsSection";
 import { TechStrip } from "./TechStrip";
+import { UninstallRow } from "./UninstallButton";
 
 const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ default: m.EditGameDialog })));
 
@@ -158,6 +159,7 @@ export function GameDetailView({ id }: { id: string }) {
           </dl>
           <RunAsAdminRow game={game} />
           <MoveGameRow key={`move-${game.id}`} game={game} />
+          <UninstallRow game={game} />
         </Panel>
 
         <LaunchNotesPanel key={`launch-${game.id}`} game={game} />
@@ -349,7 +351,8 @@ function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean;
           <p className="numeric truncate rounded-lg border border-hairline bg-canvas px-3 py-2 text-[12px] text-muted-foreground" title={game.installDir}>
             {game.installDir}
           </p>
-          <p className="mt-3 text-[12px] leading-relaxed text-faint">{t.library.ignore.dialogHint}</p>
+          <p className="mt-3 text-[12px] leading-relaxed text-faint">{d.removeHint}</p>
+          <p className="mt-2 text-[12px] leading-relaxed text-faint">{t.library.ignore.dialogHint}</p>
         </DialogBody>
         <DialogFooter className="justify-end">
           <Button variant="ghost" className="mr-auto" disabled={removing} onClick={() => void ignore()}>

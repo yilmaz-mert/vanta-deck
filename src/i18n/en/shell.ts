@@ -60,6 +60,7 @@ export const shell: Messages["shell"] = {
     work: {
       install: { label: "Installation", effect: "The installation stops and its unfinished files stay on the disk. You can clean them up or install again later." },
       gameMove: { label: "Moving a game", effect: "The move is cancelled and the partial copy deleted. The game stays in its old folder." },
+      gameRemoval: { label: "Uninstalling a game", effect: "Deleting stops and part of the game stays on the disk. You can finish later with Uninstall Game." },
       saveRestore: { label: "Restoring saves", effect: "The restore is cancelled and your saves stay as they are now." },
       other: { label: "Running", effect: "It is cut short." },
     },

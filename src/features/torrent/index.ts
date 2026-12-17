@@ -3,3 +3,4 @@
  * the confirmation dialog are lazy-loaded by the shell.
  */
 export { DownloadsSettingsSection } from "./DownloadsSettings";
+export { RemoveCompletedDialog } from "./RemoveCompletedDialog";

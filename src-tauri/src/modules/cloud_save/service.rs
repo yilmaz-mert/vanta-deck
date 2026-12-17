@@ -46,6 +46,7 @@ use crate::core::busy::BusyItem;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::held_folders::{Held, Hold};
 use crate::core::event_bus::{DomainEvent, EventBus};
 
 /// Progress of one game's backup/restore. Payload: [`SyncProgress`].
@@ -167,6 +168,17 @@ impl CloudSave {
     /// What cloud save is in the middle of (`core::busy`).
     pub fn busy(&self) -> Vec<BusyItem> {
         self.jobs.busy()
+    }
+
+    /// Folders of the games whose saves are being read or written, or are
+    /// about to be: the saves may lie in them (`core::held_folders`). Blocking.
+    pub fn held_folders(&self) -> AppResult<Vec<Held>> {
+        let ids = self.jobs.game_ids();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let games = self.db.run_blocking(|c| repo::games(c))?;
+        Ok(games.into_iter().filter(|g| ids.contains(&g.id)).map(|g| Held { folder: PathBuf::from(g.install_dir), hold: Hold::InUse }).collect())
     }
 
     /// The app is closing: from now on no restore starts replacing files, and

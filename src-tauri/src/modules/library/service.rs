@@ -27,6 +27,7 @@ use super::repo::{self, SlotOutcome, SlotWrite};
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
+use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport};
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
 use super::watcher::{self, Sighting, Watcher};
 use crate::core::busy::{BusyItem, BusyKind};
@@ -34,6 +35,8 @@ use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, EventBus};
+use crate::core::held_folders::HeldFolders;
+use crate::core::inno;
 use crate::core::secrets::{self, SecretKey};
 use crate::core::title::{match_score, normalize_title};
 
@@ -100,6 +103,8 @@ pub struct Library {
     app: AppHandle,
     tracker: Arc<Tracker>,
     mover: Mover,
+    removals: Removals,
+    holders: HeldFolders,
     wake: Arc<Notify>,
     capture: Arc<Capture>,
     sgdb: SteamGridDb,
@@ -191,6 +196,7 @@ impl Library {
         app: AppHandle,
         db: Db,
         bus: EventBus,
+        holders: HeldFolders,
         covers_dir: PathBuf,
         previews_dir: PathBuf,
         manifest_index: PathBuf,
@@ -201,6 +207,8 @@ impl Library {
             app,
             tracker: Arc::new(Tracker::default()),
             mover: Mover::default(),
+            removals: Removals::default(),
+            holders,
             wake: Arc::new(Notify::new()),
             capture: Arc::new(Capture::default()),
             sgdb: SteamGridDb::new()?,
@@ -307,7 +315,7 @@ impl Library {
     }
 
     pub async fn update(&self, id: String, patch: GamePatch) -> AppResult<Game> {
-        self.not_moving(&id)?;
+        self.untouched(&id)?;
         let current = self.game(&id).await?;
         let requested_exe = patch.exe_path.clone();
         let exe = blocking(move || existing_exe(&requested_exe)).await?;
@@ -393,7 +401,7 @@ impl Library {
     }
 
     fn removable(&self, id: &str) -> AppResult<()> {
-        self.not_moving(id)?;
+        self.untouched(id)?;
         // Its exit must still be recorded and announced (cloud save listens).
         if self.tracker.is_busy(id) {
             return Err(AppError::Conflict("Oyun çalışırken kütüphaneden kaldırılamaz".into()));
@@ -477,8 +485,11 @@ impl Library {
 
     // ── Moving to another drive ──────────────────────────────────────────
 
-    /// Refuses an action on a game whose folder is being moved right now.
-    fn not_moving(&self, id: &str) -> AppResult<()> {
+    /// Refuses an action on a game whose folder is being moved or removed right now.
+    fn untouched(&self, id: &str) -> AppResult<()> {
+        if self.removals.is_removing(id) {
+            return Err(UninstallError::InProgress.into());
+        }
         if self.mover.is_moving(id) { Err(MoveError::InProgress.into()) } else { Ok(()) }
     }
 
@@ -490,13 +501,15 @@ impl Library {
         if mover::is_steam_managed(&game) {
             return Err(MoveError::Steam.into());
         }
+        if self.removals.is_removing(&game.id) {
+            return Err(UninstallError::InProgress.into());
+        }
         let slot = self.mover.begin(&game.id, &game.title)?;
         if !self.tracker.try_reserve(&game.id) {
             return Err(MoveError::Running.into());
         }
         let reservation = Reservation { tracker: self.tracker.clone(), game_id: game.id.clone() };
-        let others: Vec<String> =
-            self.list().await?.into_iter().filter(|g| g.id != game.id).flat_map(|g| [g.install_dir, g.exe_path]).collect();
+        let others = self.paths_of_others(&game.id).await?;
         let library = self.clone();
         blocking(move || {
             // Both are given back when the work ends, whichever way.
@@ -543,11 +556,94 @@ impl Library {
         if self.mover.cancel(id) { Ok(()) } else { Err(AppError::NotFound("Süren taşıma".into())) }
     }
 
-    /// The app is closing: stops a move and waits for its clean-up.
+    /// Folders and exes of every other game of the library.
+    async fn paths_of_others(&self, id: &str) -> AppResult<Vec<String>> {
+        Ok(self.list().await?.into_iter().filter(|g| g.id != id).flat_map(|g| [g.install_dir, g.exe_path]).collect())
+    }
+
+    // ── Removing from the disk ───────────────────────────────────────────
+
+    /// How this game would be removed and what goes with it (see `uninstall`).
+    pub async fn uninstall_plan(&self, id: String) -> AppResult<UninstallPlan> {
+        let game = self.game(&id).await?;
+        self.untouched(&id)?;
+        Ok(self.uninstall_route(game).await?.plan)
+    }
+
+    async fn uninstall_route(&self, game: Game) -> AppResult<uninstall::Route> {
+        let others = self.paths_of_others(&game.id).await?;
+        let scan_roots = self.scan_roots().await?.into_iter().map(|root| root.path).collect();
+        let holders = self.holders.clone();
+        blocking(move || {
+            let around = Surroundings { fence: Fence::of_this_pc(), others, scan_roots, held: holders.current()? };
+            uninstall::plan(&game, &around, &inno::is_listed)
+        })
+        .await
+    }
+
+    /// Removes the game, only ever from the user's confirmed dialog: `folder`
+    /// and `method` are what it showed and must still be true. While it runs
+    /// the game cannot be started, edited, moved or forgotten (the same
+    /// reservation a launch takes). Its entry leaves the library once nothing
+    /// is left of the folder, unless the user keeps it.
+    pub async fn uninstall(&self, id: String, folder: String, method: Method, keep_record: bool) -> AppResult<UninstallReport> {
+        let game = self.game(&id).await?;
+        self.untouched(&id)?;
+        let slot = self.removals.begin(&game, method)?;
+        if !self.tracker.try_reserve(&game.id) {
+            return Err(UninstallError::Running.into());
+        }
+        let reservation = Reservation { tracker: self.tracker.clone(), game_id: game.id.clone() };
+        let route = self.uninstall_route(game.clone()).await?;
+        if route.plan.method != method || route.plan.folder != folder {
+            return Err(UninstallError::Changed.into());
+        }
+        let mut report = match method {
+            Method::Steam => {
+                open_link(steam::uninstall_url(route.steam_app_id.ok_or(UninstallError::Steam)?)).await?;
+                return Ok(UninstallReport::default());
+            }
+            Method::Windows => {
+                open_link("ms-settings:appsfeatures".into()).await?;
+                return Ok(UninstallReport::default());
+            }
+            Method::Record => UninstallReport { gone: true, ..UninstallReport::default() },
+            Method::Own | Method::Folder => {
+                let game = game.clone();
+                // Both are given back when the work ends, also when the window that asked is gone.
+                blocking(move || {
+                    let _held = (slot, reservation);
+                    let mut system = sysinfo::System::new().map_err(|err| {
+                        tracing::warn!(error = %err, "process table unavailable before a removal");
+                        UninstallError::Unchecked
+                    })?;
+                    if mover::runs_inside(&tracker::snapshot(&mut system), &game, &route.folder) {
+                        return Err(UninstallError::Running.into());
+                    }
+                    drop(system);
+                    tracing::info!(game_id = %game.id, ?method, "removing a game from the disk");
+                    if method == Method::Own { uninstall::run_own(&route) } else { Ok(uninstall::delete(&route)) }
+                })
+                .await?
+            }
+        };
+        tracing::info!(game_id = %id, ?report, "game removal ended");
+        if report.gone && report.left == 0 && !keep_record {
+            let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
+            self.forget_cached(removed).await?;
+            report.record_removed = true;
+        } else {
+            self.changed();
+        }
+        Ok(report)
+    }
+
+    /// The app is closing: stops a move and waits for its clean-up; a folder
+    /// being deleted gets the same moment to finish.
     pub async fn stop_move(&self) {
         self.mover.cancel_any();
         let deadline = tokio::time::Instant::now() + MOVE_STOP_WAIT;
-        while !self.mover.is_idle() && tokio::time::Instant::now() < deadline {
+        while !(self.mover.is_idle() && self.removals.is_idle()) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -556,7 +652,7 @@ impl Library {
 
     pub async fn launch(&self, id: String) -> AppResult<GameStatus> {
         let game = self.game(&id).await?;
-        self.not_moving(&id)?;
+        self.untouched(&id)?;
         if !self.tracker.try_reserve(&game.id) {
             return Err(AppError::Conflict("Oyun zaten çalışıyor".into()));
         }
@@ -759,7 +855,7 @@ impl Library {
     /// What the library is in the middle of (`core::busy`).
     pub fn busy(&self) -> Vec<BusyItem> {
         let item = |kind: BusyKind| move |title: String| BusyItem { kind, title };
-        self.tracker.titles().into_iter().map(item(BusyKind::Game)).chain(self.mover.moving().map(item(BusyKind::GameMove))).collect()
+        self.tracker.titles().into_iter().map(item(BusyKind::Game)).chain(self.mover.moving().map(item(BusyKind::GameMove))).chain(self.removals.busy()).collect()
     }
 
     /// Polls the process table every [`tracker::POLL_INTERVAL`] while at

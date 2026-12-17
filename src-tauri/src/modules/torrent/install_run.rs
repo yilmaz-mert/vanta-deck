@@ -53,6 +53,7 @@ use super::model::{ComponentAudit, InstallEngine, InstallPhase, InstallProgress}
 use super::sidecar::{RunDir, RunMeta};
 use crate::core::elevate::{self, StartPriority};
 use crate::core::error::{AppError, AppResult};
+use crate::core::inno;
 
 /// A running repack installer (`InstallProgress`), about every 2 s.
 pub const INSTALL_EVENT: &str = "vanta://install-progress";
@@ -374,7 +375,7 @@ impl Installs {
                 let written = installer::dir_size(&folder);
                 let phase = installer::classify(exit, installer::fresh_uninstaller(&folder, started_at), written);
                 let components = matches!(phase, InstallPhase::Completed | InstallPhase::Uncertain)
-                    .then(|| installer::inno_record(&folder))
+                    .then(|| inno::inno_record(&folder))
                     .flatten()
                     .map(|record| ComponentAudit {
                         redist_selected: installer::redist_components(&record.selected),

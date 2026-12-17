@@ -1,4 +1,4 @@
-import { ArrowRightLeft, History, Hourglass, type LucideIcon, PackageOpen, Power } from "lucide-react";
+import { ArrowRightLeft, History, Hourglass, type LucideIcon, PackageOpen, Power, Trash2 } from "lucide-react";
 import { quitAnyway, stay, useQuit } from "@/app/quit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -6,9 +6,10 @@ import { useT } from "@/i18n";
 import type { BusyKind } from "@/lib/tauri";
 
 /** The work that ends with the app (`BusyKind::ends_with_app` in Rust); anything else is not asked about. */
-const WORK: Partial<Record<BusyKind, { text: "install" | "gameMove" | "saveRestore"; icon: LucideIcon }>> = {
+const WORK: Partial<Record<BusyKind, { text: "install" | "gameMove" | "gameRemoval" | "saveRestore"; icon: LucideIcon }>> = {
   install: { text: "install", icon: PackageOpen },
   gameMove: { text: "gameMove", icon: ArrowRightLeft },
+  gameRemoval: { text: "gameRemoval", icon: Trash2 },
   saveRestore: { text: "saveRestore", icon: History },
 };
 

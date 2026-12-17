@@ -13,6 +13,7 @@ use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
 use super::screenshots::Screenshot;
 use super::service::Library;
+use super::uninstall::{Method, UninstallPlan, UninstallReport};
 use crate::core::error::AppResult;
 
 #[tauri::command]
@@ -68,6 +69,25 @@ pub async fn library_move_game(library: State<'_, Library>, game_id: String, tar
 #[tauri::command]
 pub fn library_cancel_game_move(library: State<'_, Library>, game_id: String) -> AppResult<()> {
     library.cancel_move(&game_id)
+}
+
+/// How this game would be removed from the disk, and what goes with it (read-only).
+#[tauri::command]
+pub async fn library_uninstall_plan(library: State<'_, Library>, game_id: String) -> AppResult<UninstallPlan> {
+    library.uninstall_plan(game_id).await
+}
+
+/// Removes the game the way the user was shown: `folder` and `method` must
+/// still be what the plan says. Answers when it is over.
+#[tauri::command]
+pub async fn library_uninstall(
+    library: State<'_, Library>,
+    game_id: String,
+    folder: String,
+    method: Method,
+    keep_record: bool,
+) -> AppResult<UninstallReport> {
+    library.uninstall(game_id, folder, method, keep_record).await
 }
 
 /// Opens the game's PCGamingWiki or HowLongToBeat page; Rust builds the URL.

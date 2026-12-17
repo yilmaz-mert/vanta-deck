@@ -48,7 +48,7 @@ export interface GlobalShortcutStatus {
 }
 
 /** `busy::BusyKind` — what the app can be in the middle of. */
-export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "saveRestore" | "saveBackup" | "download";
+export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "gameRemoval" | "saveRestore" | "saveBackup" | "uninstaller" | "download";
 
 /** `busy::BusyItem` */
 export interface BusyItem {
@@ -217,6 +217,35 @@ export interface GameMoveReport {
   skippedLinks: number;
   /** The old folder, when something in it could not be deleted. */
   sourceCleanupWarning: string | null;
+}
+
+/** `uninstall::Method` — who removes the game: Steam, its own uninstaller, Windows' list, Vanta (the folder), or nobody (only the entry is left). */
+export type UninstallMethod = "steam" | "own" | "windows" | "folder" | "record";
+
+/** `uninstall::UninstallPlan` */
+export interface UninstallPlan {
+  method: UninstallMethod;
+  folder: string;
+  files: number;
+  bytes: number;
+  /** Links and junctions in the folder; they are never deleted. */
+  links: number;
+  /** The first names in the folder, folders first. */
+  contents: string[];
+  moreContents: number;
+  /** File name of the game's own uninstaller. */
+  uninstaller: string | null;
+}
+
+/** `uninstall::UninstallReport` */
+export interface UninstallReport {
+  /** The game is not installed any more (unknown, so `false`, for Steam and Windows). */
+  gone: boolean;
+  files: number;
+  freedBytes: number;
+  /** What is still in the folder. */
+  left: number;
+  recordRemoved: boolean;
 }
 
 /** `model::ArtworkKind` */
@@ -1653,6 +1682,8 @@ interface Commands {
   library_open_screenshot_folder: { args: { gameId: string; screenshotId: string }; result: null };
   library_move_game: { args: { gameId: string; targetParentDir: string }; result: GameMoveReport };
   library_cancel_game_move: { args: { gameId: string }; result: null };
+  library_uninstall_plan: { args: { gameId: string }; result: UninstallPlan };
+  library_uninstall: { args: { gameId: string; folder: string; method: UninstallMethod; keepRecord: boolean }; result: UninstallReport };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
@@ -1722,6 +1753,7 @@ interface Commands {
   storage_open_folder: { args: { path: string }; result: null };
   maintenance_runtimes: { args: NoArgs; result: RuntimeStatus[] };
   maintenance_open_runtime_download: { args: { id: RuntimeId }; result: null };
+  maintenance_open_installed_apps: { args: NoArgs; result: null };
   maintenance_scan_caches: { args: NoArgs; result: CacheTarget[] };
   maintenance_clean_caches: { args: { ids: CacheId[] }; result: CleanReport };
   maintenance_stats: { args: NoArgs; result: MaintenanceStats };
@@ -1907,6 +1939,14 @@ export const ipc = {
      */
     moveGame: (gameId: string, targetParentDir: string) => call("library_move_game", { gameId, targetParentDir }),
     cancelMove: (gameId: string) => call("library_cancel_game_move", { gameId }),
+    /** How the game would be removed from the disk and what is in its folder; read-only. Rejects with an `uninstall.*` code. */
+    uninstallPlan: (gameId: string) => call("library_uninstall_plan", { gameId }),
+    /**
+     * Removes it the way the plan said; `folder` and `method` only confirm what
+     * was shown. Resolves when its own uninstaller closed or the folder is gone.
+     */
+    uninstall: (gameId: string, folder: string, method: UninstallMethod, keepRecord: boolean) =>
+      call("library_uninstall", { gameId, folder, method, keepRecord }),
   },
 
   artwork: {
@@ -2053,6 +2093,8 @@ export const ipc = {
     runtimes: () => call("maintenance_runtimes", {}),
     /** Rust opens the runtime's official Microsoft page; no URL crosses IPC. */
     openRuntimeDownload: (id: RuntimeId) => call("maintenance_open_runtime_download", { id }),
+    /** Windows Settings → Installed apps. */
+    openInstalledApps: () => call("maintenance_open_installed_apps", {}),
     scanCaches: () => call("maintenance_scan_caches", {}),
     /** Only after the user picked targets and confirmed. */
     cleanCaches: (ids: CacheId[]) => call("maintenance_clean_caches", { ids }),
@@ -2291,8 +2333,10 @@ const isBusyKind = oneOf<BusyKind>({
   install: true,
   setupWizard: true,
   gameMove: true,
+  gameRemoval: true,
   saveRestore: true,
   saveBackup: true,
+  uninstaller: true,
   download: true,
 });
 

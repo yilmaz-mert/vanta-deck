@@ -15,7 +15,7 @@ import { formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
-import { MoveGameIconButton } from "@/features/library";
+import { MoveGameIconButton, UninstallIconButton } from "@/features/library";
 import { cleanableBytes } from "./care";
 import { breadcrumbs, crowdedSystemDrive } from "./disk";
 import { DriveCard, mountLabel } from "./DriveBar";
@@ -184,7 +184,7 @@ function GamesPanel({ className }: { className?: string }) {
                 <th className="px-3 pb-2 font-normal">{st.colGame}</th>
                 <th className="w-[56px] px-2 pb-2 font-normal">{st.colDrive}</th>
                 <th className="w-[148px] px-2 pb-2 font-normal">{st.colSize}</th>
-                <th className="w-[76px] px-1 pb-2" aria-label={st.colAction} />
+                <th className="w-[112px] px-1 pb-2" aria-label={st.colAction} />
               </tr>
             </thead>
             <tbody>
@@ -238,6 +238,7 @@ function GamesPanel({ className }: { className?: string }) {
                       <Button size="icon" variant="ghost" aria-label={st.openGameFolder(g.title)} title={st.openFolder} onClick={() => void openFolder(g.gameId)}>
                         <FolderOpen aria-hidden />
                       </Button>
+                      <UninstallIconButton gameId={g.gameId} />
                     </td>
                   </tr>
                 );

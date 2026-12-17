@@ -203,6 +203,12 @@ impl Jobs {
         self.state().bulk.as_ref().map(|bulk| bulk.progress)
     }
 
+    /// The games at work or waiting for it.
+    pub fn game_ids(&self) -> Vec<String> {
+        let state = self.state();
+        state.running.keys().cloned().chain(state.waiting.iter().map(|q| q.game.id.clone())).collect()
+    }
+
     /// What cloud save is in the middle of (`core::busy`).
     pub fn busy(&self) -> Vec<BusyItem> {
         let state = self.state();

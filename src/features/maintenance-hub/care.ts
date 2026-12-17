@@ -3,7 +3,7 @@
  * what counts as cleanable, how ready the runtimes are. Type-only imports:
  * also run by Node's test runner (`pnpm test`).
  */
-import type { ActivePowerPlan, CacheId, CacheTarget, FeatureState, Readiness, RuntimeStatus } from "@/lib/tauri";
+import type { ActivePowerPlan, CacheId, CacheTarget, CompletedDownload, FeatureState, Readiness, RuntimeStatus } from "@/lib/tauri";
 import { getT } from "../../i18n/index.ts";
 import { POWER_SAVER_GUID, powerPlanName } from "../../lib/power-plan.ts";
 
@@ -133,4 +133,15 @@ export function powerPlanLine(plan: ActivePowerPlan | null): ReadinessLine {
 
 export function readinessLines(readiness: Readiness): ReadinessLine[] {
   return [gameModeLine(readiness.gameMode), hagsLine(readiness.hags), powerPlanLine(readiness.powerPlan)];
+}
+
+/**
+ * Finished downloads that only take up room now: their game is installed (and
+ * still there), the setup files are too, and they are not the game's own
+ * folder. The biggest first.
+ */
+export function leftoverSetups(completed: readonly CompletedDownload[]): CompletedDownload[] {
+  return completed
+    .filter((item) => item.present && item.installed !== null && !item.inPlace && item.setups.length > 0)
+    .sort((a, b) => b.totalBytes - a.totalBytes);
 }

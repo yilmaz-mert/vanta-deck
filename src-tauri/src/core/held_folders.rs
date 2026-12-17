@@ -1,0 +1,118 @@
+//! Folders that must not be deleted along with something else, read from the
+//! modules that use them (Step 15.9).
+//!
+//! # Interface
+//! - [`HeldFolders::watch`]: a module's `init` hands in a function that lists
+//!   the folders it uses now. Nothing is copied here, so nothing can go stale.
+//! - [`HeldFolders::current`] (blocking: a source may read the database).
+//! - [`Held::blocks`]: whether one of them stands in the way of deleting a folder.
+//!
+//! Like `core::busy`, this only knows the kinds of use, never the modules: the
+//! library asks before it deletes a game's folder without knowing that it is
+//! the torrent module that answers. A source that cannot tell answers with an
+//! error, and nothing is deleted then. `HeldFolders` is a cheap `Clone` handle.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use super::error::AppResult;
+use super::folder_move::resolved;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// Other things live here too: neither it nor a folder around it may go.
+    Shared,
+    /// Belongs to something of its own (a finished download). It may be the
+    /// folder that is deleted, but never a part of it.
+    Own,
+    /// Files in it are being read or written right now: nothing around it and
+    /// nothing inside it may go.
+    InUse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub folder: PathBuf,
+    pub hold: Hold,
+}
+
+/// Lower-case parts of a path, links on the way resolved when it exists.
+fn parts(path: &Path) -> Vec<String> {
+    let real = resolved(path).unwrap_or_else(|_| path.to_path_buf());
+    real.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect()
+}
+
+impl Held {
+    /// Whether deleting `folder` would take (or break) what is held here.
+    pub fn blocks(&self, folder: &Path) -> bool {
+        let (held, folder) = (parts(&self.folder), parts(folder));
+        let inside = held.starts_with(&folder);
+        match self.hold {
+            Hold::Shared => inside,
+            Hold::Own => inside && held.len() > folder.len(),
+            Hold::InUse => inside || folder.starts_with(&held),
+        }
+    }
+}
+
+type Source = Arc<dyn Fn() -> AppResult<Vec<Held>> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct HeldFolders {
+    sources: Arc<RwLock<Vec<Source>>>,
+}
+
+impl HeldFolders {
+    pub fn watch(&self, source: impl Fn() -> AppResult<Vec<Held>> + Send + Sync + 'static) {
+        self.sources.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(source));
+    }
+
+    pub fn current(&self) -> AppResult<Vec<Held>> {
+        // Called without the lock: a source may take its module's own locks.
+        let sources = self.sources.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut all = Vec::new();
+        for source in sources {
+            all.extend(source()?);
+        }
+        Ok(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::error::AppError;
+
+    fn held(folder: &str, hold: Hold) -> Held {
+        Held { folder: PathBuf::from(folder), hold }
+    }
+
+    #[test]
+    fn what_stands_in_the_way_depends_on_the_kind() {
+        let game = Path::new(r"Q:\Games\Hades");
+        assert!(held(r"q:\games\hades", Hold::Shared).blocks(game) && held(r"Q:\Games\Hades\Downloads", Hold::Shared).blocks(game));
+        assert!(!held(r"Q:\Games", Hold::Shared).blocks(game), "the game lies in it, not around it");
+        assert!(!held(r"Q:\Games\Hades II", Hold::Shared).blocks(game), "a neighbour");
+
+        assert!(!held(r"Q:\Games\Hades", Hold::Own).blocks(game), "a ready game: the download is the game");
+        assert!(!held(r"Q:\Games", Hold::Own).blocks(game));
+        assert!(held(r"Q:\Games\Hades\repack", Hold::Own).blocks(game));
+
+        for around in [r"Q:\Games", r"Q:\Games\Hades", r"Q:\Games\Hades\x64"] {
+            assert!(held(around, Hold::InUse).blocks(game), "{around}");
+        }
+        assert!(!held(r"Q:\Games\Hades II", Hold::InUse).blocks(game));
+    }
+
+    #[test]
+    fn every_module_is_asked_and_one_that_cannot_tell_stops_it() -> AppResult<()> {
+        let holders = HeldFolders::default();
+        assert!(holders.current()?.is_empty());
+        holders.watch(|| Ok(vec![held(r"Q:\A", Hold::Own)]));
+        holders.clone().watch(|| Ok(vec![held(r"Q:\B", Hold::InUse)]));
+        assert_eq!(holders.current()?.len(), 2);
+        holders.watch(|| Err(AppError::NotFound("x".into())));
+        assert!(holders.current().is_err());
+        Ok(())
+    }
+}

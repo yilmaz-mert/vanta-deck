@@ -120,6 +120,28 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.move.recordChanged;
     case "move.io":
       return withValue("os", e.move.io);
+    case "uninstall.running":
+      return e.uninstall.running;
+    case "uninstall.busy":
+      return e.uninstall.busy;
+    case "uninstall.inProgress":
+      return e.uninstall.inProgress;
+    case "uninstall.steam":
+      return e.uninstall.steam;
+    case "uninstall.link":
+      return e.uninstall.link;
+    case "uninstall.shared":
+      return e.uninstall.shared;
+    case "uninstall.sharedWithGame":
+      return e.uninstall.sharedWithGame;
+    case "uninstall.holdsDownload":
+      return e.uninstall.holdsDownload;
+    case "uninstall.inUse":
+      return e.uninstall.inUse;
+    case "uninstall.changed":
+      return e.uninstall.changed;
+    case "uninstall.unchecked":
+      return e.uninstall.unchecked;
     case "dns.busy":
       return e.dns.busy;
     case "dns.adapterGone":

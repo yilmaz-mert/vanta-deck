@@ -7,6 +7,7 @@
 import { create } from "zustand";
 import { useGameMove } from "@/app/game-move";
 import { notify } from "@/app/notices";
+import { useUninstall } from "@/app/uninstall";
 import { getT } from "@/i18n";
 import { errorMessage, events, type FolderScan, ipc, type StorageScanProgress } from "@/lib/tauri";
 import { defaultDrive, driveKey } from "./folders";
@@ -125,3 +126,10 @@ export function remeasureStorage(): void {
   useFolders.setState({ cache: {} });
   if (path) analyseFolder(path, { fresh: true });
 }
+
+// A removed game: Rust's size cache still has its folder (which may be there, smaller).
+useUninstall.subscribe((now, before) => {
+  if (now.finished === before.finished) return;
+  const { drives, games } = useSystem.getState();
+  if (drives !== null || games !== null) remeasureStorage();
+});

@@ -24,6 +24,19 @@ export const errors = {
     ignoreHoldsGames: "Bu klasörde kütüphanedeki başka bir oyun var; yoksayılırsa o da taramalarda görünmezdi.",
   },
   /** Moving a game to another folder (`library::mover::MoveError`). */
+  uninstall: {
+    running: "Oyun çalışırken kaldırılamaz; önce oyunu kapat.",
+    busy: "Başka bir oyun kaldırılıyor; bitmesini bekle.",
+    inProgress: "Oyun kaldırılıyor; bitince yeniden dene.",
+    steam: "Oyun Steam kütüphanesinde ama Steam kimliği bulunamadı; Steam'den kaldır.",
+    link: "Oyun klasörü bir bağlantı (symlink/junction); silinmez.",
+    shared: "Oyun klasörü ortak bir klasör, sistem klasörü ya da sürücünün kendisi; silinseydi başka dosyalar da giderdi.",
+    sharedWithGame: "Bu klasörde kütüphanedeki başka bir oyun da var; önce onu kütüphaneden kaldır.",
+    holdsDownload: "Bu klasörün içinde indirmelerin de var; silinmez.",
+    inUse: "Bu klasör şu an kullanılıyor (indirme, kurulum ya da kayıt yedekleme); bitince yeniden dene.",
+    changed: "Oyunun klasörü ya da kaldırma yolu değişti. Gösterileni gözden geçirip yeniden dene.",
+    unchecked: "Oyunun çalışıp çalışmadığı anlaşılamadı; hiçbir şey silinmedi.",
+  },
   move: {
     running: "Oyun çalışırken taşınamaz; önce oyunu kapat.",
     busy: "Başka bir oyun taşınıyor; bitmesini bekle.",

@@ -11,6 +11,7 @@ import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
+import { useUninstall } from "@/app/uninstall";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
 import "@/features/catalog/catalogCommands";
@@ -37,6 +38,7 @@ const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.Setti
 const CatalogPage = lazy(() => import("@/features/catalog/CatalogPage").then((m) => ({ default: m.CatalogPage })));
 const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
 const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
+const UninstallDialog = lazy(() => import("@/features/library/UninstallDialog").then((m) => ({ default: m.UninstallDialog })));
 const MaintenancePage = lazy(() =>
   import("@/features/maintenance-hub/MaintenancePage").then((m) => ({ default: m.MaintenancePage })),
 );
@@ -111,6 +113,7 @@ export function MainShell() {
       <SettingsHost />
       <PaletteHost />
       <ConfirmHost />
+      <UninstallHost />
       <SleepHost />
       <QuitHost />
       <Notices />
@@ -154,6 +157,19 @@ function ConfirmHost() {
   return mounted ? (
     <Suspense fallback={null}>
       <ConfirmDialog />
+    </Suspense>
+  ) : null;
+}
+
+/** Here and not on the game's page or in its table row: both go away with the game. */
+function UninstallHost() {
+  const open = useUninstall((s) => s.target !== null);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  return mounted ? (
+    <Suspense fallback={null}>
+      <UninstallDialog />
     </Suspense>
   ) : null;
 }

@@ -605,6 +605,7 @@ fn reason(item: &BusyItem) -> String {
         BusyKind::Game => format!("{title} açık"),
         BusyKind::Install | BusyKind::SetupWizard => format!("{title} kuruluyor"),
         BusyKind::GameMove => format!("{title} taşınıyor"),
+        BusyKind::GameRemoval | BusyKind::Uninstaller => format!("{title} kaldırılıyor"),
         BusyKind::SaveRestore => format!("{title} kayıtları geri yükleniyor"),
         BusyKind::SaveBackup => format!("{title} kayıtları yedekleniyor"),
         BusyKind::Download => format!("{title} iniyor"),

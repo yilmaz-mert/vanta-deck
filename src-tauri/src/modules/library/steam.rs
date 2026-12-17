@@ -4,7 +4,8 @@
 //! - [`in_steam_library`] — is this folder a game under `steamapps\common`?
 //! - [`app_id_for`] — the app id from the `appmanifest_*.acf` whose
 //!   `installdir` is that folder (reads the disk: call off the runtime).
-//! - [`run_url`] — the protocol link that asks Steam to start it.
+//! - [`run_url`], [`uninstall_url`] — the protocol links that ask Steam to
+//!   start or to remove it (Steam asks the user itself before it removes).
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -64,6 +65,10 @@ pub fn run_url(app_id: u32) -> String {
     format!("steam://rungameid/{app_id}")
 }
 
+pub fn uninstall_url(app_id: u32) -> String {
+    format!("steam://uninstall/{app_id}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,7 +106,8 @@ mod tests {
     }
 
     #[test]
-    fn the_run_link_is_the_number_only() {
+    fn the_links_are_the_number_only() {
         assert_eq!(run_url(620), "steam://rungameid/620");
+        assert_eq!(uninstall_url(620), "steam://uninstall/620");
     }
 }

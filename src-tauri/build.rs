@@ -76,6 +76,8 @@ const COMMANDS: &[&str] = &[
     "library_open_screenshot_folder",
     "library_move_game",
     "library_cancel_game_move",
+    "library_uninstall_plan",
+    "library_uninstall",
     // cloud save
     "cloud_status",
     "cloud_connect",
@@ -148,6 +150,7 @@ const COMMANDS: &[&str] = &[
     // maintenance (Step 4)
     "maintenance_runtimes",
     "maintenance_open_runtime_download",
+    "maintenance_open_installed_apps",
     "maintenance_scan_caches",
     "maintenance_clean_caches",
     "maintenance_stats",

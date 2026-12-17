@@ -55,6 +55,9 @@ use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
 use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
+use crate::core::folder_remove::{TreeSize, tree_size};
+use crate::core::held_folders::{Held, Hold};
+use crate::core::inno::same_folder;
 use crate::core::links::is_link;
 use crate::core::sidecar::LockedBinary;
 use crate::core::{magnet, shell};
@@ -477,6 +480,29 @@ impl Torrents {
         });
         let placing = lock(&self.inner.placing).as_ref().map(|p| BusyItem { kind: BusyKind::GameMove, title: p.name.clone() });
         install.into_iter().chain(placing).chain(downloads.map(|h| BusyItem { kind: BusyKind::Download, title: name_of(h) })).collect()
+    }
+
+    /// Folders that must not go with a game that is deleted
+    /// (`core::held_folders`): where downloads are put, every finished one,
+    /// and what is downloading, seeding, being checked, moved or installed
+    /// right now. Blocking.
+    pub fn held_folders(&self) -> AppResult<Vec<Held>> {
+        let (stored, records) = self.inner.db.run_blocking(|c| Ok((repo::settings(c)?.0, repo::list_completed(c)?)))?;
+        let shared = stored.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)))?;
+        let mut at_work: Vec<i64> = lock(&self.inner.verifying).iter().copied().collect();
+        at_work.extend(lock(&self.inner.placing).as_ref().map(|p| p.id));
+        let mut held = vec![Held { folder: shared, hold: Hold::Shared }];
+        if let Some(run) = self.inner.installs.status().filter(|run| run.phase == InstallPhase::Running) {
+            at_work.push(run.completed_id);
+            held.push(Held { folder: PathBuf::from(run.target), hold: Hold::InUse });
+        }
+        held.extend(records.into_iter().map(|(id, record)| Held {
+            folder: PathBuf::from(record.output_folder),
+            hold: if at_work.contains(&id) { Hold::InUse } else { Hold::Own },
+        }));
+        let running = self.inner.session.get().map(handles).unwrap_or_default();
+        held.extend(running.iter().map(|h| Held { folder: h.output_folder().to_path_buf(), hold: Hold::InUse }));
+        Ok(held)
     }
 
     fn handle(&self, id: usize) -> AppResult<(Arc<Session>, Arc<ManagedTorrent>)> {
@@ -1065,7 +1091,7 @@ impl Torrents {
     pub async fn install_partial_info(&self, id: i64) -> AppResult<PartialInstall> {
         let (_, target, _) = self.inner.installs.partial_target(id)?;
         blocking(move || {
-            let (files, bytes) = installer::partial_size(&target);
+            let TreeSize { files, bytes, .. } = tree_size(&target);
             Ok(PartialInstall { target: target.to_string_lossy().into_owned(), files, bytes })
         })
         .await
@@ -1609,7 +1635,7 @@ fn ready_folder(record: &CompletedRecord, shared: &Path, others: &[PathBuf]) -> 
 
 /// The download's folder is the game's own (`repo::set_in_place`).
 fn in_place(record: &CompletedRecord) -> bool {
-    record.installed.as_ref().is_some_and(|game| installer::same_folder(&game.folder, &record.output_folder))
+    record.installed.as_ref().is_some_and(|game| same_folder(&game.folder, &record.output_folder))
 }
 
 /// A record as the list shows it, with what was found in its folder. Blocking.

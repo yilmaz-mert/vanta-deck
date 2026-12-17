@@ -63,15 +63,18 @@ use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
+use crate::core::held_folders::HeldFolders;
 use service::{SESSION_DIR, Torrents};
 
-pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, data_dir: &Path) -> AppResult<()> {
+pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
     let torrents = Torrents::new(app.clone(), db, bus.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
     torrents.resume_saved_session();
     torrents.restore_install_runs();
     let watched = torrents.clone();
     busy.watch(move || watched.busy());
+    let watched = torrents.clone();
+    holders.watch(move || watched.held_folders());
     app.manage(torrents);
     Ok(())
 }

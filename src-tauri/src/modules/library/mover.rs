@@ -4,7 +4,8 @@
 //! # Interface
 //! - [`Mover::begin`] takes the single move slot (one move at a time, however
 //!   it ends); [`Mover::cancel`] asks the running one to stop.
-//! - [`is_steam_managed`], [`runs_inside`], [`plan`]: the gates. `plan` turns
+//! - [`is_steam_managed`], [`runs_inside`], [`own_folder`], [`plan`]: the
+//!   gates; the first three also guard deleting (`uninstall`). `plan` turns
 //!   the stored folder and the picked parent into a [`Route`], or refuses:
 //!   links, drive roots and shared or personal folders as the source; system
 //!   folders, the same place, a folder inside the game (or holding it) and a
@@ -170,9 +171,11 @@ fn key(path: &Path) -> String {
     normalize_path(&resolved(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy())
 }
 
-/// Checks both ends of a move without changing anything. `others`: folders
-/// and exes of the rest of the library.
-pub fn plan(install_dir: &str, target_parent: &str, fence: &Fence, others: &[String]) -> Result<Route, MoveError> {
+/// The folder a record leads to, resolved, when it is the game's own: real (no
+/// link), not Steam's, not a drive root, not a shared or personal folder and
+/// not one that holds another game. Asked before it is moved and before it is
+/// deleted (`uninstall`). `others`: folders and exes of the rest of the library.
+pub fn own_folder(install_dir: &str, fence: &Fence, others: &[String]) -> Result<PathBuf, MoveError> {
     let stored = PathBuf::from(install_dir.trim());
     if !stored.is_absolute() {
         return Err(MoveError::SourceMissing);
@@ -196,6 +199,14 @@ pub fn plan(install_dir: &str, target_parent: &str, fence: &Fence, others: &[Str
     if others.iter().any(|path| in_source(&key(Path::new(path)))) {
         return Err(MoveError::SharedWithGame);
     }
+    if source.file_name().is_none() { Err(MoveError::SourceShared) } else { Ok(source) }
+}
+
+/// Checks both ends of a move without changing anything. `others`: as for
+/// [`own_folder`].
+pub fn plan(install_dir: &str, target_parent: &str, fence: &Fence, others: &[String]) -> Result<Route, MoveError> {
+    let source = own_folder(install_dir, fence, others)?;
+    let source_key = normalize_path(&source.to_string_lossy());
     let (Some(name), Some(home)) = (source.file_name(), source.parent()) else {
         return Err(MoveError::SourceShared);
     };
@@ -215,7 +226,7 @@ pub fn plan(install_dir: &str, target_parent: &str, fence: &Fence, others: &[Str
     }
     let dest = parent.join(name);
     let dest_key = normalize_path(&dest.to_string_lossy());
-    if in_source(&parent_key) || dest_key == source_key || is_under(&source_key, &dest_key) {
+    if parent_key == source_key || is_under(&parent_key, &source_key) || dest_key == source_key || is_under(&source_key, &dest_key) {
         return Err(MoveError::Overlap);
     }
     if !is_free(&dest).map_err(|err| io_failed(&err))? {
@@ -259,7 +270,8 @@ mod tests {
     use super::*;
     use crate::core::db::Db;
     use crate::core::error::{AppError, AppResult};
-    use crate::core::folder_move::{COPY_BUFFER, Inventory, MovePhase, SPACE_MARGIN, remove_file};
+    use crate::core::folder_move::{COPY_BUFFER, Inventory, MovePhase, SPACE_MARGIN};
+    use crate::core::folder_remove::remove_file;
     use crate::core::test_support::{junction, scratch};
     use crate::modules::library::model::NewGame;
     use crate::modules::library::repo;

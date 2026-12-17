@@ -18,8 +18,8 @@
 //! - [`classify`]: how a run ended, from the exit code and what it left in
 //!   the folder ([`fresh_uninstaller`]); [`helper_kind`] names the redist
 //!   installers and the file checker a repack may start meanwhile.
-//! - [`inno_record`] + [`redist_components`]: the components the installer
-//!   wrote to its uninstall record (read-only registry).
+//! - [`redist_components`]: the redistributables among the components the
+//!   installer wrote to its uninstall record (`core::inno`).
 //! - [`installed_manifests`]: the MD5 lists an installed repack keeps
 //!   (`_Redist\*.md5`, `MD5\*.md5`), for [`verify`] against the game folder.
 //! - [`check_target`]: where a game may be installed (absolute, no `..`, not
@@ -44,6 +44,8 @@ use serde::Serialize;
 use super::model::{CompletedFile, InstallPhase};
 use super::paths::{self, Forbidden};
 use crate::core::error::{AppError, AppResult};
+use crate::core::folder_remove::{Removal, remove_tree};
+use crate::core::inno::UNINSTALL_DIR;
 use crate::core::links::is_link;
 
 /// File name of an Inno Setup repack's installer (compared ignoring case).
@@ -64,8 +66,6 @@ const PROGRESS_EVERY: u64 = 32 * 1024 * 1024;
 const MAX_LISTED: usize = 50;
 /// Folders of an installed repack holding its MD5 lists (ignoring case).
 const INSTALLED_MD5_DIRS: [&str; 2] = ["_redist", "md5"];
-/// Where DODI's installers keep their uninstaller, inside the game's folder.
-const UNINSTALL_DIR: &str = "Uninstall";
 /// Inno Setup exit codes: cancelled before / during the installation.
 const INNO_CANCELLED_BEFORE: i32 = 2;
 const INNO_CANCELLED_DURING: i32 = 5;
@@ -475,50 +475,6 @@ pub fn helper_kind(process_name: &str) -> Option<Helper> {
     REDIST_PROCESSES.iter().any(|prefix| stem.starts_with(prefix)).then_some(Helper::Redist)
 }
 
-/// Components an Inno installer recorded in its uninstall entry.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct InnoRecord {
-    pub selected: Vec<String>,
-    pub deselected: Vec<String>,
-}
-
-/// Inno's comma-separated list value, empty parts dropped.
-fn split_list(value: &str) -> Vec<String> {
-    value.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect()
-}
-
-/// The same folder, written either way (case, trailing `\`).
-pub fn same_folder(a: &str, b: &str) -> bool {
-    let clean = |p: &str| p.trim().trim_end_matches(['\\', '/']).to_lowercase();
-    clean(a) == clean(b)
-}
-
-/// The uninstall entry (`…\Uninstall\*_is1`) an Inno installer wrote for
-/// `target`, 64- and 32-bit views and the per-user one. Read-only. Blocking.
-pub fn inno_record(target: &Path) -> Option<InnoRecord> {
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
-    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-    const UNINSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
-    let target = target.to_string_lossy();
-    let roots = [(HKEY_LOCAL_MACHINE, UNINSTALL_32), (HKEY_LOCAL_MACHINE, UNINSTALL), (HKEY_CURRENT_USER, UNINSTALL)];
-    roots.into_iter().find_map(|(root, path)| {
-        let list = RegKey::predef(root).open_subkey_with_flags(path, KEY_READ).ok()?;
-        list.enum_keys().filter_map(Result::ok).filter(|name| name.to_ascii_lowercase().ends_with("_is1")).find_map(|name| {
-            let key = list.open_subkey_with_flags(&name, KEY_READ).ok()?;
-            let app_path: String = key.get_value("Inno Setup: App Path").ok()?;
-            if !same_folder(&app_path, &target) {
-                return None;
-            }
-            let read = |value: &str| key.get_value::<String, _>(value).map(|v| split_list(&v)).unwrap_or_default();
-            Some(InnoRecord {
-                selected: read("Inno Setup: Selected Components"),
-                deselected: read("Inno Setup: Deselected Components"),
-            })
-        })
-    })
-}
-
 /// Component name parts that mean a redistributable.
 const REDIST_COMPONENTS: &[&str] = &["directx", "dx", "vc", "msvc", "physx", "xna", "dotnet", "net", "openal"];
 
@@ -672,36 +628,13 @@ pub fn is_fresh_target(target: &Path) -> bool {
     }
 }
 
-/// `(files, bytes)` [`remove_partial`] would delete from `target`: every file
-/// in it, also one put there after the install. Links are not followed. Blocking.
-pub fn partial_size(target: &Path) -> (u64, u64) {
-    let (mut files, mut bytes) = (0_u64, 0_u64);
-    let mut stack = vec![target.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(read) = fs::read_dir(&dir) else { continue };
-        for entry in read.filter_map(Result::ok) {
-            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
-            if is_link(&meta) {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(entry.path());
-            } else {
-                files += 1;
-                bytes = bytes.saturating_add(meta.len());
-            }
-        }
-    }
-    (files, bytes)
-}
-
 /// Removes what an unfinished install wrote into `target`: its files, then
 /// the folders that became empty, `target` last. Only for a run whose
 /// folder was fresh ([`is_fresh_target`] at its start): anything else is
 /// refused. Links are never followed or removed (a folder holding one
 /// stays). A file that cannot be removed is left and counted. Returns the
 /// bytes freed. Blocking.
-pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<PartialRemoval> {
+pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<Removal> {
     if !fresh_target {
         return Err(AppError::Conflict("Klasör kurulumdan önce boş değildi; yarım dosyalar elle silinmeli".into()));
     }
@@ -710,67 +643,19 @@ pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<PartialRem
     }
     let meta = match fs::symlink_metadata(target) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(PartialRemoval::default()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Removal::default()),
         Err(err) => return Err(err.into()),
     };
     if !meta.is_dir() || is_link(&meta) {
         return Err(AppError::InvalidInput("Kurulum klasörü bir klasör değil ya da bağlantı".into()));
     }
-    let mut removal = PartialRemoval::default();
-    // Depth first: folders are listed after everything inside them.
-    let mut stack = vec![(target.to_path_buf(), false)];
-    while let Some((dir, visited)) = stack.pop() {
-        if visited {
-            if fs::remove_dir(&dir).is_err() {
-                removal.left += 1;
-            }
-            continue;
-        }
-        stack.push((dir.clone(), true));
-        let Ok(read) = fs::read_dir(&dir) else {
-            removal.left += 1;
-            continue;
-        };
-        for entry in read.filter_map(Result::ok) {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else { continue };
-            if is_link(&meta) {
-                removal.left += 1;
-            } else if meta.is_dir() {
-                stack.push((path, false));
-            } else if remove_file_even_read_only(&path, &meta).is_ok() {
-                removal.freed_bytes = removal.freed_bytes.saturating_add(meta.len());
-                removal.files += 1;
-            } else {
-                removal.left += 1;
-            }
-        }
-    }
-    Ok(removal)
-}
-
-/// What [`remove_partial`] did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PartialRemoval {
-    pub files: u64,
-    pub freed_bytes: u64,
-    /// Entries left in place (links, locked files, folders not empty).
-    pub left: u64,
-}
-
-fn remove_file_even_read_only(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
-    if meta.permissions().readonly() {
-        let mut writable = meta.permissions();
-        #[allow(clippy::permissions_set_readonly_false)] // Windows: only clears the read-only attribute.
-        writable.set_readonly(false);
-        fs::set_permissions(path, writable)?;
-    }
-    fs::remove_file(path)
+    Ok(remove_tree(target))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::folder_remove::tree_size;
     use crate::core::test_support::{junction, scratch};
 
     fn write(path: &Path, bytes: &[u8]) -> AppResult<()> {
@@ -951,10 +836,6 @@ mod tests {
                 .map(|n| (*n).to_owned())
                 .collect();
         assert_eq!(redist_components(&names), ["directx", "redist\\vcredist", "vc2015", "physx", "net"]);
-        assert_eq!(split_list(" text, directx ,,"), ["text", "directx"]);
-        assert!(split_list("").is_empty());
-        assert!(same_folder(r"D:\Games\Phonopolis\", r"d:\games\phonopolis"));
-        assert!(!same_folder(r"D:\Games\Phonopolis 2", r"D:\Games\Phonopolis"));
     }
 
     #[test]
@@ -1073,9 +954,9 @@ mod tests {
         assert!(remove_partial(Path::new("C:\\"), true).is_err(), "a drive root");
 
         junction(&target.join("Data").join("link"), &outside)?;
-        let measured = partial_size(&target);
+        let measured = tree_size(&target);
         let removal = remove_partial(&target, true)?;
-        assert_eq!(measured, (removal.files, removal.freed_bytes), "the question names exactly what goes");
+        assert_eq!((measured.files, measured.bytes), (removal.files, removal.freed_bytes), "the question names exactly what goes");
         assert_eq!((removal.files, removal.freed_bytes), (3, 50));
         assert!(outside.join("keep.txt").exists(), "a junction is never followed");
         assert!(target.join("Data").join("link").exists(), "…nor removed: its folder stays");
@@ -1085,7 +966,7 @@ mod tests {
         fs::remove_dir(target.join("Data").join("link"))?;
         assert_eq!(remove_partial(&target, true)?.left, 0);
         assert!(!target.exists(), "the emptied folder goes last");
-        assert_eq!(remove_partial(&target, true)?, PartialRemoval::default(), "already gone");
+        assert_eq!(remove_partial(&target, true)?, Removal::default(), "already gone");
         let file = base.join("file.bin");
         write(&file, b"x")?;
         assert!(remove_partial(&file, true).is_err(), "not a folder");

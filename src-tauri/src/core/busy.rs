@@ -28,6 +28,10 @@ pub enum BusyKind {
     SetupWizard,
     /// A game's folder is being moved: undone when the app closes.
     GameMove,
+    /// A game's folder is being deleted: what is left stays when the app closes.
+    GameRemoval,
+    /// A game's own uninstaller is open: it goes on without the app.
+    Uninstaller,
     /// A snapshot is being put back over a game's saves.
     SaveRestore,
     /// A game's saves are being backed up, or are about to be.
@@ -39,7 +43,7 @@ pub enum BusyKind {
 impl BusyKind {
     /// Closing the app would cut it short.
     pub fn ends_with_app(self) -> bool {
-        matches!(self, Self::Install | Self::GameMove | Self::SaveRestore)
+        matches!(self, Self::Install | Self::GameMove | Self::GameRemoval | Self::SaveRestore)
     }
 }
 
@@ -105,15 +109,15 @@ mod tests {
 
     #[test]
     fn quitting_only_cuts_short_what_lives_inside_the_app() {
-        use BusyKind::{Download, Game, GameMove, Install, SaveBackup, SaveRestore, SetupWizard};
+        use BusyKind::{Download, Game, GameMove, GameRemoval, Install, SaveBackup, SaveRestore, SetupWizard, Uninstaller};
         let busy = Busy::default();
-        let all = [Game, Install, SetupWizard, GameMove, SaveRestore, SaveBackup, Download];
+        let all = [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Download];
         busy.watch(move || all.iter().map(|kind| item(*kind, "x")).collect());
         let ends: Vec<BusyKind> = busy.ends_with_app().into_iter().map(|i| i.kind).collect();
         assert_eq!(
             ends,
-            [Install, GameMove, SaveRestore],
-            "a game and a wizard go on, a download resumes, a backup is owed until it is done"
+            [Install, GameMove, GameRemoval, SaveRestore],
+            "a game, a wizard and an uninstaller go on, a download resumes, a backup is owed until it is done"
         );
         assert_eq!(busy.current().len(), all.len(), "but all of it keeps the PC awake");
     }

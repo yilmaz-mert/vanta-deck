@@ -1,0 +1,68 @@
+/**
+ * Pure rules of removing an installed game (no Tauri/React import, so
+ * `pnpm test` runs them under Node). Rust checks everything again
+ * (`library::uninstall`); these only word and disable what it would refuse.
+ */
+import type { CloudGame, UninstallMethod, UninstallReport } from "./tauri.ts";
+
+/** Why a game cannot be removed right now. */
+export type UninstallBlock = "running" | "moving" | "busy";
+
+/**
+ * `null` = it can be removed. The game that is being removed is not blocked:
+ * its button reopens the dialog.
+ */
+export function uninstallBlock(
+  gameId: string,
+  state: { running: boolean; movingId: string | null; removingId: string | null },
+): UninstallBlock | null {
+  if (state.removingId === gameId) return null;
+  if (state.running) return "running";
+  if (state.movingId === gameId) return "moving";
+  return state.removingId !== null ? "busy" : null;
+}
+
+const key = (path: string) => `${path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()}\\`;
+
+/** `path` is `folder` or lies in it. */
+const isInside = (path: string, folder: string): boolean => key(path).startsWith(key(folder));
+
+/**
+ * What to say about the game's saves before its folder goes.
+ * - `insideUnsaved`: they are in the folder and have no current backup.
+ * - `insideSaved`: they are in the folder, the backup is current.
+ * - `unsaved`: they are elsewhere and stay, but have no current backup.
+ * - `unknown`: no save was found; only worth a word when the folder is deleted.
+ */
+export type SaveAdvice = "insideUnsaved" | "insideSaved" | "unsaved" | "unknown";
+
+export function saveAdvice(
+  saves: Pick<CloudGame, "paths" | "state"> | null,
+  folder: string,
+  method: UninstallMethod,
+): SaveAdvice | null {
+  if (method === "record") return null;
+  const found = (saves?.paths ?? []).filter((path) => path.found && path.resolved !== null);
+  if (found.length === 0) return method === "folder" ? "unknown" : null;
+  const inside = found.some((path) => path.resolved !== null && isInside(path.resolved, folder));
+  const current = saves?.state === "upToDate";
+  if (inside) return current ? "insideSaved" : "insideUnsaved";
+  return current ? null : "unsaved";
+}
+
+/**
+ * How a removal ended.
+ * - `handedOver`: Steam or Windows was opened; it goes on there.
+ * - `done`: nothing is left.
+ * - `kept`: the game's own uninstaller closed and the game is still there.
+ * - `rest`: the uninstaller is through, files are left in the folder.
+ * - `stuck`: some of the files could not be deleted; `denied`: none could.
+ */
+export type UninstallEnd = "handedOver" | "done" | "kept" | "rest" | "stuck" | "denied";
+
+export function endOf(method: UninstallMethod, report: Pick<UninstallReport, "gone" | "files" | "left">): UninstallEnd {
+  if (method === "steam" || method === "windows") return "handedOver";
+  if (report.gone && report.left === 0) return "done";
+  if (method === "own") return report.gone ? "rest" : "kept";
+  return report.files === 0 ? "denied" : "stuck";
+}
