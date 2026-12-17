@@ -27,7 +27,6 @@ export const shell = {
   mainNav: "Ana gezinme",
   expandSidebar: "Sol menüyü genişlet",
   collapseSidebar: "Sol menüyü daralt",
-  totalSpeed: "Toplam indirme hızı",
   activeDownloads: (n: number) => `${n} aktif indirme`,
   installing: (name: string) => `Kuruluyor: ${name}`,
   preview: "önizleme",

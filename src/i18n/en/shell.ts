@@ -26,7 +26,6 @@ export const shell: Messages["shell"] = {
   mainNav: "Main navigation",
   expandSidebar: "Expand sidebar",
   collapseSidebar: "Collapse sidebar",
-  totalSpeed: "Total download speed",
   activeDownloads: (n) => `${n} active ${n === 1 ? "download" : "downloads"}`,
   installing: (name) => `Installing: ${name}`,
   preview: "preview",

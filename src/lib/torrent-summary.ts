@@ -68,3 +68,38 @@ export function installBarState(install: Pick<InstallProgress, "cancelRequested"
   if (install.cancelRequested) return "muted";
   return install.stage === "verifying" || install.stage === "checking" ? "neutral" : "normal";
 }
+
+/** What runs right now, as one bar for all of it. */
+export interface ShownWork {
+  kind: "install" | "download";
+  state: BarState;
+  /** 0–1; `null` when nobody knows how far. */
+  ratio: number | null;
+  /** While the bar is an install's: how far the downloads beside it are. */
+  beside: number | null;
+}
+
+/** Bytes here of all bytes: several downloads are one share. */
+function shareOf(rows: readonly TorrentRow[]): number | null {
+  const known = rows.filter((r) => r.progressKnown);
+  const total = known.reduce((sum, r) => sum + r.totalBytes, 0);
+  return total > 0 ? Math.min(1, known.reduce((sum, r) => sum + r.progressBytes, 0) / total) : null;
+}
+
+/**
+ * The one piece of work to show where there is room for one, by the taskbar
+ * button's rule (`torrent/taskbar.rs`): an install before the downloads, files
+ * being checked only when nothing downloads. The repack's own wizard tells
+ * nobody how far it is, so it gives way to a download. What failed or is
+ * paused does not run: `null`.
+ */
+export function shownWork(rows: readonly TorrentRow[] | null, install: InstallProgress | null): ShownWork | null {
+  const downloading = (rows ?? []).filter((r) => r.status === "downloading");
+  const checking = (rows ?? []).some((r) => r.status === "checking");
+  const ratio = shareOf(downloading);
+  if (isInstalling(install) && (install.engine === "arc" || downloading.length === 0)) {
+    return { kind: "install", state: installBarState(install), ratio: installRatio(install), beside: ratio };
+  }
+  if (downloading.length > 0) return { kind: "download", state: "normal", ratio, beside: null };
+  return checking ? { kind: "download", state: "neutral", ratio: null, beside: null } : null;
+}

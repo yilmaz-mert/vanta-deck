@@ -13,6 +13,8 @@ const PALETTES = [...css.matchAll(/\[data-palette="([\w-]+)"\] \{\n {2}color-sch
     name,
     dark: scheme === "dark",
     surfaces: ["canvas", "surface", "elevated"].map(token),
+    text: token("text"),
+    quiet: token("text-muted"),
     brand: token("brand"),
     warning: token("warning"),
     download: new RegExp(`\\[data-palette="${name}"\\] \\{\\n  --work-download: (#\\w{6});`).exec(css)?.[1] ?? token("brand-alt"),
@@ -31,6 +33,24 @@ test("a warning reads, and is neither of the two", () => {
   for (const p of PALETTES) {
     assert.ok(p.surfaces.every((b) => contrast(p.warning, b) >= 4.5), `${p.name}: ${p.warning} as text`);
     for (const tone of [p.brand, p.download]) assert.ok(distance(p.warning, tone) >= 10, `${p.name}: ${distance(p.warning, tone).toFixed(1)} from ${tone}`);
+  }
+});
+
+test("the sidebar's row reads on the work that fills it", () => {
+  const share = { light: 12, dark: 18 };
+  for (const [scheme, mixed] of Object.entries(share)) assert.ok(css.includes(`currentColor ${mixed}%, transparent)`), scheme);
+  const channels = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+  const over = (tone, ground, k) => `#${channels(tone).map((v, i) => Math.round((v * k + channels(ground)[i] * (100 - k)) / 100).toString(16).padStart(2, "0")).join("")}`;
+  const presets = [...read("app/appearance.ts").matchAll(/\{ id: "\w+", dark: "(#\w{6})", light: "(#\w{6})" \}/g)];
+  for (const p of PALETTES) {
+    const [canvas, , elevated] = p.surfaces;
+    const accents = presets.map(([, dark, light]) => accentColors(p.dark ? dark : light, p.surfaces, p.dark).ink);
+    for (const tone of [p.brand, p.download, ...accents]) {
+      // Its text is quiet on the canvas, and the full colour on the open page's highlight.
+      const onCanvas = contrast(p.quiet, over(tone, canvas, share[p.dark ? "dark" : "light"]));
+      const onPill = contrast(p.text, over(tone, elevated, share[p.dark ? "dark" : "light"]));
+      assert.ok(onCanvas >= 4.5 && onPill >= 4.5, `${p.name} on ${tone}: ${onCanvas.toFixed(2)}, open ${onPill.toFixed(2)}`);
+    }
   }
 });
 

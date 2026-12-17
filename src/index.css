@@ -614,6 +614,14 @@
   }
 }
 
+/*
+ * Work going on behind a row of text, in the text colour of the element: faint
+ * enough to read on in every palette, so its leading edge carries the tone.
+ */
+@utility work-fill {
+  background-color: light-dark(color-mix(in srgb, currentColor 12%, transparent), color-mix(in srgb, currentColor 18%, transparent));
+}
+
 /* All numeric telemetry (durations, sizes, temps, speeds) uses this. */
 @utility numeric {
   font-family: var(--font-mono);

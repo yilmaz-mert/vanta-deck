@@ -1,11 +1,12 @@
-import { type LucideIcon, PackageOpen, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
-import { type ComponentProps, useEffect, useState } from "react";
+import { ArrowDown, type LucideIcon, PackageOpen, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS } from "@/app/navigation";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { RADIUS } from "@/lib/radius";
-import { installRatio, isInstalling } from "@/lib/torrent-summary";
+import { isInstalling, type ShownWork, shownWork } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { useT } from "@/i18n";
@@ -59,22 +60,23 @@ export function Sidebar() {
               </div>
             )}
             <ul className="flex flex-col gap-0.5">
-              {group.items.map((item) => (
-                <li key={item.id}>
-                  <NavButton
-                    icon={item.icon}
-                    label={t.pages[item.id]}
-                    active={page === item.id}
-                    group="sidebar"
-                    aria-current={page === item.id ? "page" : undefined}
-                    onClick={() => navigate(item.id)}
-                    collapsed={collapsed}
-                    tooltip={tooltips}
-                  >
-                    {item.id === "downloads" ? <DownloadsActivity collapsed={collapsed} /> : null}
-                  </NavButton>
-                </li>
-              ))}
+              {group.items.map((item) => {
+                const Row = item.id === "downloads" ? DownloadsButton : NavButton;
+                return (
+                  <li key={item.id}>
+                    <Row
+                      icon={item.icon}
+                      label={t.pages[item.id]}
+                      active={page === item.id}
+                      group="sidebar"
+                      aria-current={page === item.id ? "page" : undefined}
+                      onClick={() => navigate(item.id)}
+                      collapsed={collapsed}
+                      tooltip={tooltips}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}
@@ -109,16 +111,7 @@ export function Sidebar() {
   );
 }
 
-function NavButton({
-  icon: Icon,
-  label,
-  active,
-  group,
-  collapsed,
-  tooltip,
-  children,
-  ...props
-}: {
+interface NavButtonProps extends ComponentProps<"button"> {
   icon: LucideIcon;
   label: string;
   active: boolean;
@@ -126,7 +119,13 @@ function NavButton({
   group: string;
   collapsed: boolean;
   tooltip: boolean;
-} & ComponentProps<"button">) {
+  /** Lies between the highlight and what is written. */
+  underlay?: ReactNode;
+  /** More about it, a line each: on hover, and in the tooltip when collapsed. */
+  about?: string;
+}
+
+function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, underlay = null, about, children, ...props }: NavButtonProps) {
   // The highlight lies outside the button, which would cut it off, and under
   // everything that is written: the buttons and the group names are `z-10`.
   return (
@@ -137,13 +136,17 @@ function NavButton({
           <SlidePill group={`${group}-edge`} value={label} radius={1} className="inset-y-2 right-auto -left-2.5 w-[2px] bg-brand" />
         </>
       ) : null}
+      {underlay}
       <button
         type="button"
-        aria-label={collapsed ? label : undefined}
+        aria-label={collapsed ? [label, about].filter(Boolean).join(", ") : undefined}
+        title={collapsed ? undefined : about}
         className={cn(
           "relative z-10 flex h-9 w-full items-center gap-3 overflow-hidden rounded-lg px-2.5 text-[13px] whitespace-nowrap outline-none",
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-          active ? "text-foreground" : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
+          active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+          // The usual hover is nearly opaque and would hide the work under it.
+          !active && (underlay ? "hover:bg-highlight" : "hover:bg-elevated/60"),
         )}
         {...props}
       >
@@ -159,11 +162,12 @@ function NavButton({
           aria-hidden
           className={cn(
             "pointer-events-none absolute top-1/2 left-full z-50 ml-3 -translate-y-1/2 rounded-md border border-hairline bg-elevated px-2 py-1",
-            "text-[12px] whitespace-nowrap text-foreground opacity-0 shadow-lg shadow-black/40 transition-opacity duration-100",
+            "text-[12px] whitespace-pre text-foreground opacity-0 shadow-lg shadow-black/40 transition-opacity duration-100",
             "group-hover:opacity-100 group-hover:delay-150 group-has-[:focus-visible]:opacity-100",
           )}
         >
           {label}
+          {about ? <span className="numeric mt-0.5 block text-[11px] text-muted-foreground">{about}</span> : null}
         </span>
       ) : null}
     </div>
@@ -171,24 +175,63 @@ function NavButton({
 }
 
 /**
- * What the downloads are doing, next to "İndirmeler": the total speed, or how
- * far an install is; the counts and the game are in the tooltip, so the label
- * keeps its room. Only a dot when collapsed.
+ * "İndirmeler", filling up with what runs: an install, else the downloads
+ * (`shownWork`). How far it is stands at the end; names, counts and the speed
+ * are in the tooltip, so the label keeps its room. Its own component: only
+ * this row is drawn again every second.
  */
-function DownloadsActivity({ collapsed }: { collapsed: boolean }) {
+function DownloadsButton(props: NavButtonProps) {
   const { active, speed } = useDownloadSummary();
   const installing = useTorrents((s) => (isInstalling(s.install) ? s.install.name : null));
-  const progress = useTorrents((s) => (isInstalling(s.install) ? installRatio(s.install) : null));
+  const work = useTorrents(useShallow((s) => shownWork(s.rows, s.install)));
   const t = useT().shell;
-  if (active === 0 && installing === null) return null;
-  if (collapsed) {
-    return <span aria-hidden className="absolute top-2 left-[22px] size-2 rounded-full bg-brand ring-2 ring-canvas" />;
-  }
-  const about = [active > 0 ? `${t.activeDownloads(active)} · ${t.totalSpeed}` : "", installing === null ? "" : t.installing(installing)].filter(Boolean).join("\n");
+  if (work === null) return <NavButton {...props} />;
+
+  const downloads = work.kind === "download" ? work.ratio : work.beside;
+  const about = [
+    installing === null ? "" : t.installing(installing),
+    active > 0 ? [t.activeDownloads(active), downloads === null ? "" : formatPercent(downloads), formatSpeed(speed)].filter(Boolean).join(" · ") : "",
+  ];
   return (
-    <span className="numeric ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-faint" title={about}>
-      {installing !== null ? <PackageOpen className="size-3.5 text-brand" aria-label={t.installing(installing)} /> : null}
-      {active > 0 ? formatSpeed(speed) : progress !== null ? formatPercent(progress) : null}
+    <NavButton {...props} about={about.filter(Boolean).join("\n")} underlay={<WorkFill key={work.kind} work={work} />}>
+      {props.collapsed ? null : <WorkShare work={work} />}
+      {props.collapsed && work.ratio === null ? (
+        <span aria-hidden className={cn("absolute top-2 left-[22px] size-2 rounded-full bg-current ring-2 ring-canvas", toneOf(work))} />
+      ) : null}
+    </NavButton>
+  );
+}
+
+/** Only work that gains something has its colour; checking and stopping are grey, as on every bar. */
+const toneOf = ({ kind, state }: ShownWork) =>
+  state !== "normal" ? "text-muted-foreground" : kind === "install" ? "text-work-install" : "text-work-download";
+
+/**
+ * The row as a progress bar: a soft fill whose leading edge carries the tone.
+ * Downloads beside an install are a thin line along the bottom.
+ */
+function WorkFill({ work }: { work: ShownWork }) {
+  const slide = (ratio: number) => ({ transform: `translateX(${(ratio - 1) * 100}%)` });
+  const SLIDE = "absolute transition-transform duration-500 ease-out motion-reduce:transition-none";
+  return (
+    <span aria-hidden className={cn("pointer-events-none absolute inset-0 z-[1] overflow-hidden rounded-lg", toneOf(work))}>
+      {work.ratio === null ? null : (
+        <span className={cn(SLIDE, "work-fill inset-0")} style={slide(work.ratio)}>
+          <span className="absolute inset-y-0 right-0 w-[2px] bg-current" />
+        </span>
+      )}
+      {work.beside === null ? null : <span className={cn(SLIDE, "inset-x-0 bottom-0 h-[2px] bg-work-download")} style={slide(work.beside)} />}
+    </span>
+  );
+}
+
+/** Which work it is, and how far. */
+function WorkShare({ work }: { work: ShownWork }) {
+  const Icon = work.kind === "install" ? PackageOpen : ArrowDown;
+  return (
+    <span className="numeric ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-foreground">
+      <Icon className={cn("size-3.5", toneOf(work))} aria-hidden />
+      {work.ratio === null ? null : <span className="min-w-[5ch] text-right">{formatPercent(work.ratio)}</span>}
     </span>
   );
 }

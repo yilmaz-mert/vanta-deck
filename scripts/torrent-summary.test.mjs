@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accentColors, contrast, darkenedFor } from "../src/lib/contrast.ts";
-import { installBarState, installRatio, isInstalling, rowBarState, rowRatio, summarizeDownloads } from "../src/lib/torrent-summary.ts";
+import { installBarState, installRatio, isInstalling, rowBarState, rowRatio, shownWork, summarizeDownloads } from "../src/lib/torrent-summary.ts";
 
 const row = (id, status, extra = {}) => ({ id, status, downloadSpeed: 0, progressBytes: 10, totalBytes: 100, progressKnown: true, ...extra });
 
@@ -48,6 +48,30 @@ test("an install's bar is neutral while files are checked and muted once it is s
   assert.equal(isInstalling(null), false);
   assert.equal(isInstalling(run({})), true);
   assert.equal(isInstalling(run({ phase: "completed" })), false);
+});
+
+test("one row shows what the taskbar button does: the install before the downloads", () => {
+  const install = (extra) => ({ phase: "running", engine: "arc", percent: 42, stage: "installing", cancelRequested: false, ...extra });
+  const rows = [
+    row(1, "downloading", { progressBytes: 10, totalBytes: 100 }),
+    row(2, "downloading", { progressBytes: 290, totalBytes: 300 }),
+    row(3, "paused", { progressBytes: 0, totalBytes: 500 }),
+    row(4, "error"),
+  ];
+  const downloads = { kind: "download", state: "normal", ratio: 0.75, beside: null };
+  assert.deepEqual(shownWork(rows, null), downloads, "one share of all their bytes, as in torrent/taskbar.rs");
+  assert.deepEqual(shownWork(rows, install()), { kind: "install", state: "normal", ratio: 0.42, beside: 0.75 });
+  assert.deepEqual(shownWork(null, install({ cancelRequested: true })), { kind: "install", state: "muted", ratio: 0.42, beside: null });
+  assert.deepEqual(shownWork(rows, install({ phase: "completed" })), downloads);
+
+  const wizard = install({ engine: "wizard", percent: null });
+  assert.deepEqual(shownWork(rows, wizard), downloads, "it says nothing about itself: the download does");
+  assert.deepEqual(shownWork([row(1, "paused")], wizard), { kind: "install", state: "normal", ratio: null, beside: null });
+
+  assert.deepEqual(shownWork([row(1, "checking"), row(2, "paused")], null), { kind: "download", state: "neutral", ratio: null, beside: null });
+  assert.equal(shownWork([row(1, "downloading", { progressKnown: false })], null).ratio, null);
+  assert.equal(shownWork([row(1, "paused"), row(2, "error"), row(3, "seeding")], null), null, "nothing runs");
+  assert.equal(shownWork(null, null), null);
 });
 
 test("a picked accent is darkened on light surfaces only as far as reading it takes", () => {
