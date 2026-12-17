@@ -1,8 +1,8 @@
 {
-  "version": "0.1.0",
-  "forkCommit": "d005edf",
+  "version": "0.1.1",
+  "forkCommit": "866d0f6",
   "upstreamCommit": "d14ec19",
-  "url": "https://github.com/yilmaz-mert/arc-unpacker/releases/download/vanta-v0.1.0/arc-unpack-vanta-x86_64-pc-windows-msvc.exe",
-  "sha256": "003ec027f4939b21729f697b795dd750adcb3089c2df001e162c0b42337eb2f0",
-  "size": 7559168
+  "url": "https://github.com/yilmaz-mert/arc-unpacker/releases/download/vanta-v0.1.1/arc-unpack-vanta-x86_64-pc-windows-msvc.exe",
+  "sha256": "e9fd74651532ea8d184949f7f9bc8775e3dc834f50780777f2b3d992aa99a23f",
+  "size": 7570944
 }
