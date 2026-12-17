@@ -1,6 +1,10 @@
 import { useId } from "react";
+import { nested, RADIUS } from "@/lib/radius";
 import { cn } from "@/lib/utils";
 import { SlidePill } from "./slide-pill";
+
+/** Its border (1) and padding (2) lie between its own corner and the pill's. */
+const PILL_RADIUS = nested(RADIUS.lg, 3);
 
 /** A small radio group drawn as one control; arrow keys move like any radios. */
 export function Segmented<T extends string>({
@@ -24,7 +28,7 @@ export function Segmented<T extends string>({
           key={key}
           data-text={options[key]}
           className={cn(
-            "relative rounded-md px-3 py-1.5 text-center text-[13px] whitespace-nowrap transition-colors duration-150",
+            "relative rounded-[9px] px-3 py-1.5 text-center text-[13px] whitespace-nowrap transition-colors duration-150",
             // As wide as when picked, which is bolder: nothing moves when the choice does.
             "after:invisible after:block after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-text)]",
             disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
@@ -33,7 +37,7 @@ export function Segmented<T extends string>({
           )}
         >
           <input type="radio" name={name} className="sr-only" disabled={disabled} checked={value === key} onChange={() => onChange(key)} />
-          {value === key ? <SlidePill group={name} value={value} radius={6} className="bg-brand-strong" /> : null}
+          {value === key ? <SlidePill group={name} value={value} radius={PILL_RADIUS} className="bg-brand-strong" /> : null}
           <span className="relative z-10">{options[key]}</span>
         </label>
       ))}

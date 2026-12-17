@@ -56,7 +56,7 @@ export function CommandPalette() {
                 value={command.title}
                 keywords={[...(command.keywords ?? []), group]}
                 onSelect={() => run(command)}
-                className="flex h-10 cursor-default items-center gap-3 rounded-lg px-2.5 text-[13px] text-muted-foreground data-[selected=true]:bg-highlight data-[selected=true]:text-foreground"
+                className="flex h-10 cursor-default items-center gap-3 rounded-[7px] px-2.5 text-[13px] text-muted-foreground data-[selected=true]:bg-highlight data-[selected=true]:text-foreground"
               >
                 <command.icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
                 <span className="truncate">{command.title}</span>

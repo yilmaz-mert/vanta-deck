@@ -73,7 +73,7 @@ export function Select({
                 value={toRadix(option.value)}
                 {...(option.disabled === undefined ? {} : { disabled: option.disabled })}
                 className={cn(
-                  "relative flex cursor-pointer items-center gap-2 rounded-lg py-2 pr-8 pl-3 text-[13px] outline-none select-none",
+                  "relative flex cursor-pointer items-center gap-2 rounded-[11px] py-2 pr-8 pl-3 text-[13px] outline-none select-none",
                   "data-[highlighted]:bg-elevated data-[highlighted]:text-foreground data-[state=checked]:font-medium",
                   "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",
                 )}

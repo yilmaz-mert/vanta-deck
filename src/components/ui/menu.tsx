@@ -34,7 +34,7 @@ export function MenuItem({ icon: Icon, disabled = false, hint, onSelect, childre
       title={hint}
       onSelect={onSelect}
       className={cn(
-        "flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] outline-none select-none",
+        "flex cursor-pointer items-center gap-2.5 rounded-[11px] px-3 py-2 text-[13px] outline-none select-none",
         "data-[highlighted]:bg-elevated data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45",
       )}
     >

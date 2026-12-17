@@ -8,11 +8,15 @@ import { Panel } from "@/components/ui/panel";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
+import { nested, RADIUS } from "@/lib/radius";
 import type { HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { profileName } from "./fan-text";
 import { boost, calibrate, canUndo, resetProfile, setProfile, startHardware, stopHardware, undoFan, useHardwarePage, useLive } from "./hardware-store";
 import { BOARD, FAN_PROFILES, profileOf, type Situation, situationOf } from "./hardware-view";
+
+/** The border (1) and padding (3) of the profile group lie around the pill. */
+const PILL_RADIUS = nested(RADIUS.lg, 4);
 
 const TONES: Record<Situation, StatusTone> = {
   stopped: "idle",
@@ -78,8 +82,9 @@ function Sentence({ state }: { state: HardwareState }) {
 
 /**
  * One group of radios: the motherboard, then the profiles of ours from quiet
- * to loud. A dashed line under a name: fans with settings of their own in it,
- * as the dashed curve in the editor is the one they left.
+ * to loud. Only the pill marks a name. That a profile has fans with settings
+ * of their own is told by its tooltip, to a screen reader, and by the button
+ * beside the group that takes them back out.
  */
 function ProfilePicker({ state, label }: { state: HardwareState; label: string }) {
   const m = useT();
@@ -95,13 +100,13 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
         key={id}
         title={changed ? m.hardware.changed : undefined}
         className={cn(
-          "relative flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+          "relative flex h-7 cursor-pointer items-center rounded-sm px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
           chosen === id ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
         )}
       >
         <input type="radio" name={name} className="sr-only" checked={chosen === id} onChange={() => setProfile(id)} />
-        {chosen === id ? <SlidePill group={name} value={chosen} radius={6} className="bg-brand-strong" /> : null}
-        <span className={cn("relative z-10", changed && "underline decoration-current/60 decoration-dashed decoration-1 underline-offset-4")}>{profileName(m, profile, id)}</span>
+        {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className="bg-brand-strong" /> : null}
+        <span className="relative z-10">{profileName(m, profile, id)}</span>
         {changed ? <span className="sr-only">, {m.hardware.changed}</span> : null}
       </label>
     );

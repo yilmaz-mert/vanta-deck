@@ -294,8 +294,8 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
           {rows.map((game) => {
             const startedAt = running[game.id];
             return (
-              <li key={game.id} className="flex items-center gap-3 rounded-lg px-1.5 py-1 hover:bg-elevated">
-                <GameCover game={game} className="w-8 shrink-0 rounded-md border border-hairline" />
+              <li key={game.id} className="flex items-center gap-3 rounded-[11px] px-1.5 py-1 hover:bg-elevated">
+                <GameCover game={game} className="w-8 shrink-0 rounded-[7px] border border-hairline" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-medium text-foreground" title={game.title}>
                     {game.title}

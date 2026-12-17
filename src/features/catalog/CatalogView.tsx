@@ -183,7 +183,7 @@ export function CatalogView() {
         <ul aria-hidden className="mt-5 grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
           {Array.from({ length: 12 }, (_, i) => (
             <li key={i} className="card-edge rounded-[14px] border border-card-border bg-surface p-2.5">
-              <div className="aspect-[2/3] w-full animate-pulse rounded-[10px] bg-elevated" />
+              <div className="aspect-[2/3] w-full animate-pulse rounded-[6px] bg-elevated" />
               <div className="mt-3 h-3 w-2/3 animate-pulse rounded bg-elevated" />
               <div className="mt-2 mb-1 h-3 w-1/3 animate-pulse rounded bg-elevated" />
             </li>
@@ -352,7 +352,7 @@ function CatalogCard({ item }: { item: CatalogItem }) {
 
   return (
     <li className="card-edge flex h-full min-w-0 flex-col rounded-[14px] border border-card-border bg-surface p-2.5">
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[10px] border border-hairline bg-elevated">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[6px] border border-hairline bg-elevated">
         {src !== null ? (
           <img
             key={src}

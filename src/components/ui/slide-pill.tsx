@@ -15,14 +15,15 @@ const SPRING = { type: "spring", stiffness: 480, damping: 36, mass: 0.8 } as con
 export function SlidePill({
   group,
   value,
-  radius = 8,
+  radius,
   className,
 }: {
   /** One per list (`useId`). */
   group: string;
   /** The choice. Only its change slides; a list that moves or resizes takes the pill along at once. */
   value: string;
-  radius?: number;
+  /** Of what it fills, in px (`lib/radius`): a number, or it cannot keep its corners while it slides. */
+  radius: number;
   className: string;
 }) {
   return (
@@ -31,7 +32,7 @@ export function SlidePill({
       layoutId={group}
       layoutDependency={value}
       transition={SPRING}
-      // In `style`, so that it stays round while the width changes.
+      // In `style`: framer-motion then corrects it while the width changes.
       style={{ borderRadius: radius }}
       className={cn("pointer-events-none absolute inset-0", className)}
     />

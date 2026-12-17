@@ -17,6 +17,7 @@ import { CatalogSourcesPanel } from "@/features/catalog";
 import { HardwareServiceSection } from "@/features/hardware";
 import { DpiServiceSection } from "@/features/network";
 import { DownloadsSettingsSection } from "@/features/torrent";
+import { RADIUS } from "@/lib/radius";
 import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
@@ -217,7 +218,7 @@ function TabButton({ id, pill, ...props }: { id: SettingsTab; pill: string | nul
       )}
       {...props}
     >
-      {pill ? <SlidePill group={pill} value={id} className="bg-elevated" /> : null}
+      {pill ? <SlidePill group={pill} value={id} radius={RADIUS.lg} className="bg-elevated" /> : null}
       <Icon className="relative z-10 size-4 shrink-0" strokeWidth={1.75} aria-hidden />
       <span className="relative z-10 min-w-0 truncate">{label}</span>
     </button>

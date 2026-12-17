@@ -408,8 +408,8 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
   const playtime = formatPlaytime(game.totalPlaytimeSecs);
   return (
     <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <GameCover game={game} className="w-10 shrink-0 rounded-md border border-hairline" />
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <GameCover game={game} className="w-10 shrink-0 rounded-sm border border-hairline" />
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
@@ -537,8 +537,8 @@ function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) 
   const p = useT().overview.repacks;
   return (
     <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="relative block aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-md border border-hairline bg-elevated">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="relative block aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-sm border border-hairline bg-elevated">
           {src ? (
             <img src={src} alt="" width={80} height={120} loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
           ) : (

@@ -4,6 +4,7 @@ import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS } from "@/app/navigation";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
+import { RADIUS } from "@/lib/radius";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
 import { SlidePill } from "@/components/ui/slide-pill";
@@ -132,7 +133,7 @@ function NavButton({
     <div className="group relative">
       {active ? (
         <>
-          <SlidePill group={group} value={label} className="bg-elevated" />
+          <SlidePill group={group} value={label} radius={RADIUS.lg} className="bg-elevated" />
           <SlidePill group={`${group}-edge`} value={label} radius={1} className="inset-y-2 right-auto -left-2.5 w-[2px] bg-brand" />
         </>
       ) : null}

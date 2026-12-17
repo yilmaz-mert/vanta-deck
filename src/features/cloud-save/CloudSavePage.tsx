@@ -312,9 +312,9 @@ function GameRow({ game }: { game: CloudGame }) {
       <button
         type="button"
         onClick={() => openGame(game.gameId)}
-        className={cn(CELL.name, "flex items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+        className={cn(CELL.name, "flex items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring")}
       >
-        {cover ? <GameCover game={cover} className="w-9 shrink-0 rounded-md border border-hairline" /> : null}
+        {cover ? <GameCover game={cover} className="w-9 shrink-0 rounded-sm border border-hairline" /> : null}
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
