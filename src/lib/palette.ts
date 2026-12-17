@@ -2,7 +2,7 @@
  * The colours a palette element shows, shared by the app's windows, the
  * preview in Settings and the splash (which loads neither React nor a store).
  */
-import { accentColors } from "./contrast";
+import { accentColors, companionTone } from "./contrast";
 
 export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
 
@@ -19,8 +19,9 @@ export function readAccent(value: unknown, theme: "dark" | "light"): string | nu
 
 /**
  * Gives an element that carries `data-palette` (<html>, or a preview) the
- * picked accent, fitted to that palette's surfaces (`accentColors`); `null`
- * leaves it the palette's own colours.
+ * picked accent, fitted to that palette's surfaces (`accentColors`), and the
+ * download colour that stands apart from it; `null` leaves it the palette's
+ * own colours.
  *
  * Palette and accent change in one step. Reading the new surfaces makes the
  * browser style the page once with the old accent still on it; with transitions
@@ -30,19 +31,24 @@ export function readAccent(value: unknown, theme: "dark" | "light"): string | nu
 export function paintAccent(element: HTMLElement, accent: string | null, dark: boolean): void {
   const root = document.documentElement;
   root.dataset.repainting = "";
+  // The last accent's colour must not be read as the palette's own.
+  element.style.removeProperty("--work-download");
   const style = getComputedStyle(element);
-  const surfaces = ["--canvas", "--surface", "--elevated"].map((token) => style.getPropertyValue(token).trim()).filter(isHexColor);
+  const token = (name: string) => style.getPropertyValue(name).trim();
+  const surfaces = ["--canvas", "--surface", "--elevated"].map(token).filter(isHexColor);
   const colors = accent === null ? null : accentColors(accent, surfaces, dark);
+  const download = token("--work-download");
   const overrides: Record<string, string | undefined> = {
     "--brand": colors?.ink,
     "--brand-strong": colors?.fill,
     "--brand-strong-hover": colors?.fillHover,
     "--brand-control": colors?.control,
     "--primary-foreground": colors?.onFill,
+    "--work-download": colors && isHexColor(download) ? companionTone(colors.ink, download, surfaces, dark) : undefined,
   };
-  for (const [token, value] of Object.entries(overrides)) {
-    if (value) element.style.setProperty(token, value);
-    else element.style.removeProperty(token);
+  for (const [name, value] of Object.entries(overrides)) {
+    if (value) element.style.setProperty(name, value);
+    else element.style.removeProperty(name);
   }
   // Styles the page with the final colours now, so turning transitions back on starts none.
   void root.offsetWidth;

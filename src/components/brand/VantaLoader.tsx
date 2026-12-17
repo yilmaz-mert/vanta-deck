@@ -101,13 +101,13 @@ export function VantaLoader({ size = 16, value, done = false, tone = "brand", la
             </g>
           </g>
         </g>
-        {done ? <Tick size={s} color={mono ? "currentColor" : "var(--brand-alt)"} /> : null}
+        {done ? <Tick size={s} color={mono ? "currentColor" : stroke} /> : null}
       </g>
     </svg>
   );
 }
 
-/** The closed ring and the tick, in the app's colour for "done". */
+/** The closed ring and the tick, in the ink of the stroke: what is done has no colour of its own. */
 function Tick({ size, color }: { size: number; color: string }) {
   const c = size / 2;
   const r = size * 0.4;

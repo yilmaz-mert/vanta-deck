@@ -200,8 +200,8 @@ function GamesPanel({ className }: { className?: string }) {
                           <p className="flex items-center gap-2">
                             <span className="truncate text-foreground">{g.title}</span>
                             {backedUp.has(g.gameId) ? (
-                              <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-brand-alt/25 bg-brand-alt/[0.07] px-1.5 text-[11px] text-foreground">
-                                <CloudCheck className="size-3 text-brand-alt" aria-hidden />
+                              <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-hairline px-1.5 text-[11px] text-foreground">
+                                <CloudCheck className="size-3" aria-hidden />
                                 {st.backedUp}
                               </span>
                             ) : null}

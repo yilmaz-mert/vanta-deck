@@ -194,7 +194,7 @@
   --brand-strong-hover: #92400e;
   --brand-alt: #fb923c;
   --destructive: #f87171;
-  --warning: #fbbf24;
+  --warning: #fde047;
   --scrollbar: #38322a;
   --hairline: rgb(255 244 230 / 0.08);
   --hairline-strong: rgb(255 244 230 / 0.14);
@@ -302,7 +302,7 @@
   --brand-strong-hover: #df8118;
   --brand-alt: #0e6f67;
   --destructive: #bd2121;
-  --warning: #9e4908;
+  --warning: #6f5f00;
   --scrollbar: #c6bca9;
   --hairline: rgb(28 25 23 / 0.11);
   --hairline-strong: rgb(28 25 23 / 0.2);
@@ -406,6 +406,8 @@
  * `--shade`: the shadow under menus and dialogs. `--ink-*`: the logo's and
  * the loader's stroke and dot; `--ink-text*` the same inside a button, where
  * the stroke is the label's colour (filled buttons set the dot to it too).
+ * `--work-install`, `--work-download`: what is being unpacked and what is
+ * coming in, right now; nothing else wears them.
  */
 :root,
 [data-palette] {
@@ -417,6 +419,24 @@
   --ink-dot: var(--brand);
   --ink-text: currentColor;
   --ink-text-dot: var(--brand);
+  --work-install: var(--brand);
+  --work-download: var(--brand-alt);
+}
+/* The second accent of these lies too close to the first to tell two bars apart. */
+[data-palette="abyssal-aqua"] {
+  --work-download: #818cf8;
+}
+[data-palette="tokyo-night"] {
+  --work-download: #73daca;
+}
+[data-palette="nord-slate"] {
+  --work-download: #a58fd8;
+}
+[data-palette="carbon-amber"] {
+  --work-download: #7fb2d9;
+}
+[data-palette="emerald-night"] {
+  --work-download: #60a5fa;
 }
 [data-palette="daylight"],
 [data-palette="glacier-glass"],
@@ -509,6 +529,8 @@
   --color-switch-off: var(--switch-off);
   --color-shade: var(--shade);
   --color-brand-alt: var(--brand-alt);
+  --color-work-install: var(--work-install);
+  --color-work-download: var(--work-download);
   --color-ambient: var(--ambient);
   --color-card-border: var(--card-border);
 

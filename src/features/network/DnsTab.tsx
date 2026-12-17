@@ -243,7 +243,7 @@ function Latency({ id }: { id: DnsProfileId }) {
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2">
       {probe.fastest ? (
-        <span className="rounded-md border border-brand-alt/25 bg-brand-alt/[0.07] px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-foreground">{t.fastest}</span>
+        <span className="rounded-md border border-hairline-strong bg-elevated px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-foreground">{t.fastest}</span>
       ) : null}
       <span className="numeric text-[13px] text-foreground" aria-label={t.latency(probe.ms)}>
         {probe.ms} ms

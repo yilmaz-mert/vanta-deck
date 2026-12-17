@@ -270,7 +270,7 @@ function ActivityCard() {
         title={a.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <span aria-hidden className="live-dot size-2 rounded-full bg-brand-alt" />
+            <span aria-hidden className={cn("live-dot size-2 rounded-full", active > 0 ? "bg-work-download" : "bg-work-install")} />
             {active > 0 ? <span className="numeric text-foreground">{formatSpeed(speed)}</span> : a.installing}
           </span>
         }
@@ -284,7 +284,7 @@ function ActivityCard() {
         {install ? (
           <li className="min-w-0">
             <p className="mb-1.5 flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground" title={install.name}>
-              <PackageOpen className="size-4 shrink-0 text-brand" aria-label={a.installing} />
+              <PackageOpen className="size-4 shrink-0 text-work-install" aria-label={a.installing} />
               <span className="truncate">{install.name}</span>
             </p>
             <InstallLine install={install} />
@@ -293,10 +293,11 @@ function ActivityCard() {
         {shown.map((r) => {
           return (
             <li key={r.id} className="min-w-0">
-              <p className="truncate text-[13px] font-medium text-foreground" title={r.name}>
-                {r.name}
+              <p className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground" title={r.name}>
+                <Download className={cn("size-4 shrink-0", r.status === "downloading" ? "text-work-download" : "text-muted-foreground")} aria-hidden />
+                <span className="truncate">{r.name}</span>
               </p>
-              <ProgressBar className="mt-1.5" label={a.progress(r.name)} value={rowRatio(r)} state={rowBarState(r)} />
+              <ProgressBar className="mt-1.5" label={a.progress(r.name)} value={rowRatio(r)} state={rowBarState(r)} work="download" />
               <p className="numeric mt-1.5 flex gap-3 text-[12px] text-muted-foreground">
                 <span className="min-w-[6ch] text-foreground">{formatPercent(rowRatio(r) ?? 0)}</span>
                 <span className="min-w-[12ch]">{r.status === "checking" ? t.torrent.status.checking : formatSpeed(r.downloadSpeed)}</span>
@@ -413,7 +414,7 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-            {running ? <span className="text-brand-alt">{t.library.playing}</span> : <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>}
+            {running ? <span className="text-brand">{t.library.playing}</span> : <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>}
             {playtime ? (
               <>
                 <span className="text-faint">{t.overview.recent.totalPrefix}</span>
@@ -424,7 +425,7 @@ function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean
         </span>
       </button>
       {running ? (
-        <span aria-hidden className="live-dot mr-3 size-2 rounded-full bg-brand-alt" />
+        <span aria-hidden className="live-dot mr-3 size-2 rounded-full bg-brand" />
       ) : (
         <Button
           size="sm"
@@ -664,7 +665,6 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
       <div className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3">
         <Button
           size="sm"
-          variant="primary"
           disabled={backingUp || active !== undefined || tracked.length === 0}
           onClick={() => {
             setBackingUp(true);

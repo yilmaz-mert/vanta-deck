@@ -85,7 +85,7 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
             {!saving && dirty ? t.unsaved : null}
             {!saving && !dirty && saved ? (
               <>
-                <Check className="size-3.5 text-brand-alt" aria-hidden />
+                <Check className="size-3.5 text-foreground" aria-hidden />
                 {t.saved}
               </>
             ) : null}

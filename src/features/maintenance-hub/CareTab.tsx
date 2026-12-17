@@ -9,6 +9,7 @@ import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
+import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { type CacheId, type CacheTarget, type CleanReport, errorMessage, ipc, type RuntimeState, type RuntimeStatus } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
@@ -32,7 +33,7 @@ import { useHub } from "./hub-store";
 import { loadMaintenanceStats, rescanCaches, type ScanStep, scanSystem, useSystem } from "./system-store";
 
 const STATE_LOOK: Record<RuntimeState, { icon: typeof CheckCircle2; tone: string }> = {
-  installed: { icon: CheckCircle2, tone: "text-brand-alt" },
+  installed: { icon: CheckCircle2, tone: "text-foreground" },
   partial: { icon: CircleAlert, tone: "text-warning" },
   missing: { icon: CircleX, tone: "text-destructive" },
 };
@@ -121,7 +122,7 @@ function FirstScan() {
               const done = steps?.[step] === "done";
               return (
                 <li key={step} className="flex items-center gap-2.5">
-                  {done ? <CheckCircle2 className="size-4 shrink-0 text-brand-alt" aria-hidden /> : <VantaLoader size={16} className="shrink-0" />}
+                  {done ? <CheckCircle2 className="size-4 shrink-0 text-foreground" aria-hidden /> : <VantaLoader size={16} className="shrink-0" />}
                   <span className={done ? "text-muted-foreground" : "text-foreground"}>{c.steps[step]}</span>
                   <span className="ml-auto text-[12px] text-faint">{done ? c.stepDone : c.stepRunning}</span>
                 </li>
@@ -170,7 +171,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
               {c.missingCount(missing)}
             </span>
           ) : (
-            <CheckCircle2 className="size-4 self-center text-brand-alt" aria-hidden />
+            <CheckCircle2 className="size-4 self-center text-foreground" aria-hidden />
           )}
         </p>
         {missing === 0 ? (
@@ -279,11 +280,7 @@ function RuntimeRow({ runtime }: { runtime: RuntimeStatus }) {
 
 // ── System & game readiness (read-only) ──────────────────────────────────
 
-const TONE_DOT: Record<ReadinessTone, string> = {
-  good: "bg-brand-alt ring-[3px] ring-brand-alt/15",
-  attention: "bg-warning ring-[3px] ring-warning/15",
-  unknown: "bg-faint",
-};
+const DOT_TONE: Record<ReadinessTone, StatusTone> = { good: "ok", attention: "warn", unknown: "idle" };
 
 /** One line: Game Mode · HAGS · Güç Planı, each with its state. Read-only. */
 function ReadinessStrip() {
@@ -305,7 +302,7 @@ function ReadinessStrip() {
         <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5">
           {readinessLines(readiness).map((line, i) => (
             <li key={line.short} className={cn("flex min-w-0 items-center gap-2 text-[13px]", i > 0 && "@3xl:border-l @3xl:border-card-border @3xl:pl-5")} title={`${line.label} — ${line.hint}`}>
-              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[line.tone])} />
+              <StatusDot tone={DOT_TONE[line.tone]} />
               <span className="text-muted-foreground">{line.short}</span>
               <span className={cn("numeric truncate font-medium", line.tone === "attention" ? "text-warning" : "text-foreground")}>{line.value}</span>
             </li>
@@ -474,7 +471,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
       <footer className="mt-2 flex flex-wrap items-center gap-3 border-t border-hairline px-5 py-3.5">
         {report ? (
           <p className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
-            <Sparkles className="size-4 text-brand-alt" aria-hidden />
+            <Sparkles className="size-4 text-muted-foreground" aria-hidden />
             <span>
               <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
               {report.total.skippedFiles > 0 ? (

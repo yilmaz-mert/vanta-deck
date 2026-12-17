@@ -93,7 +93,7 @@ function GameCard({ game }: { game: Game }) {
             "absolute top-2 right-2 grid size-7 place-items-center rounded-lg border outline-none transition-opacity duration-150",
             "focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
             game.isFavorite
-              ? "border-hairline-strong bg-scrim text-brand-alt opacity-100"
+              ? "border-hairline-strong bg-scrim text-brand opacity-100"
               : "border-hairline bg-scrim text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground",
           )}
         >

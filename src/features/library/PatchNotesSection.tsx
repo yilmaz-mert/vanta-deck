@@ -230,7 +230,7 @@ function Block({ block, clamp, onOpen }: { block: TextBlock; clamp: boolean; onO
             type="button"
             onClick={onOpen}
             title={block.url}
-            className="inline-flex max-w-full items-center gap-1.5 rounded text-left text-brand underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex max-w-full items-center gap-1.5 rounded text-left text-brand underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="truncate">{block.text}</span>
             <ExternalLink className="size-3.5 shrink-0" aria-hidden />

@@ -35,7 +35,7 @@ function TabBadge({ id }: { id: HubTab }) {
   const rules = useAutomation((s) => s.rules);
   if (id === "care") {
     const bytes = caches ? cleanableBytes(caches) : 0;
-    return bytes > 0 ? <span className={cn(TAB_BADGE, "numeric border border-brand-alt/25 bg-brand-alt/[0.07] text-foreground")}>{formatBytes(bytes)}</span> : null;
+    return bytes > 0 ? <span className={cn(TAB_BADGE, "numeric border border-hairline bg-elevated text-foreground")}>{formatBytes(bytes)}</span> : null;
   }
   if (id === "automation") {
     const active = rules?.filter((r) => r.enabled).length ?? 0;

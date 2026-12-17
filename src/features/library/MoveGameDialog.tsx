@@ -174,7 +174,7 @@ function DoneView({ report, onClose }: { report: GameMoveReport; onClose: () => 
       <DialogBody className="space-y-4">
         <div className="rounded-xl border border-card-border px-5 py-4">
           <p className="flex items-center gap-2 text-[13px] text-foreground tabular-nums">
-            <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden />
+            <CircleCheck className="size-4 shrink-0 text-foreground" aria-hidden />
             {m.done(formatBytes(report.movedBytes), formatCount(report.movedFiles))}
           </p>
           <p className="numeric mt-2 truncate text-[12px] text-muted-foreground select-text" title={report.game.installDir}>

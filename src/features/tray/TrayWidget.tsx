@@ -180,7 +180,7 @@ function InstallCard({ install }: { install: InstallProgress }) {
   return (
     <WidgetCard>
       <IconTile>
-        <PackageOpen />
+        <PackageOpen className="text-work-install" />
       </IconTile>
       <div className="min-w-0 flex-1">
         <button
@@ -224,7 +224,7 @@ function DownloadsCard({ status, compact }: { status: TorrentStatus; compact: bo
   return (
     <WidgetCard>
       <IconTile>
-        <Download />
+        <Download className={active > 0 ? "text-work-download" : undefined} />
       </IconTile>
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2 text-[13px] font-medium whitespace-nowrap text-foreground">
@@ -244,7 +244,7 @@ function DownloadsCard({ status, compact }: { status: TorrentStatus; compact: bo
             </span>
           ) : null}
         </p>
-        <ProgressBar className="mt-1.5" label={w.progress(lead.name)} value={rowRatio(lead)} state={rowBarState(lead)} />
+        <ProgressBar className="mt-1.5" label={w.progress(lead.name)} value={rowRatio(lead)} state={rowBarState(lead)} work="download" />
         {compact ? null : (
           <button
             type="button"
@@ -302,7 +302,7 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
                   </p>
                   <p className="truncate text-[12px] text-muted-foreground">
                     {startedAt !== undefined ? (
-                      <span className="numeric text-brand-alt">
+                      <span className="numeric text-brand">
                         <SessionClock startedAt={startedAt} />
                       </span>
                     ) : (

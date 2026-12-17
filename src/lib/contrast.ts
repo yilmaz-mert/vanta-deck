@@ -10,11 +10,13 @@ const channels = (hex: string): Rgb => {
   return [at(1), at(3), at(5)];
 };
 
+/** The light of one channel, 0–1. */
+const linear = (v: number): number => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+
 function luminance([r, g, b]: Rgb): number {
-  const linear = (v: number) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
@@ -86,4 +88,38 @@ export function accentColors(accent: string, surfaces: readonly string[], dark: 
     onFill: white ? "#ffffff" : toHex(mixed(base, BLACK, 10)),
     control: visible(fill, surfaces, 3),
   };
+}
+
+/** OKLab: equal steps look equally different. */
+function oklab(hex: string): [number, number, number] {
+  const [r, g, b] = channels(hex).map(linear) as Rgb;
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+/** How different two colours look; black and white are 100 apart. */
+export function distance(a: string, b: string): number {
+  const [x, y] = [oklab(a), oklab(b)];
+  return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+/** From here on two bars beside each other are told apart at a glance. */
+export const APART = 13;
+
+/** Blue, violet, teal: never near the amber of a warning. */
+const SPARE = { dark: ["#60a5fa", "#a78bfa", "#2dd4bf"], light: ["#026fa7", "#6d28d9", "#0e6f67"] } as const;
+
+/**
+ * The colour of a download beside a picked accent, which installs wear: the
+ * palette's `own` one, unless the accent comes too close to it.
+ */
+export function companionTone(ink: string, own: string, surfaces: readonly string[], dark: boolean): string {
+  const seen = (c: string) => surfaces.every((b) => contrast(c, b) >= 3);
+  return [own, ...SPARE[dark ? "dark" : "light"]].find((c) => distance(c, ink) >= APART && seen(c)) ?? own;
 }

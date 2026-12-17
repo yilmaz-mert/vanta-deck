@@ -127,10 +127,10 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             <span
               className={cn(
                 "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 font-sans font-medium text-foreground",
-                working ? "border-brand/35 bg-brand/10" : "border-brand-alt/35 bg-brand-alt/10",
+                running ? "border-work-install/35 bg-work-install/10" : "border-hairline bg-elevated",
               )}
             >
-              {working ? <VantaLoader size={14} /> : installed ? <CircleCheck className="size-3.5 text-brand-alt" aria-hidden /> : null}
+              {working ? <VantaLoader size={14} /> : installed ? <CircleCheck className="size-3.5" aria-hidden /> : null}
               {running
                 ? t.completed.installingBadge
                 : moving

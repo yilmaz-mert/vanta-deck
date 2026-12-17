@@ -38,6 +38,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
+import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import type { AutomationAction, AutomationLog, AutomationRule, AutomationTemplate, AutomationTrigger, DryRun } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -199,7 +200,7 @@ function EngineBand() {
   const inForce = status?.activeRuleIds.length ?? 0;
   return (
     <div role="status" className="card-edge flex min-w-0 items-center gap-3 rounded-[14px] border border-card-border bg-surface px-5 py-3">
-      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", enabled > 0 ? "bg-brand-alt" : "bg-faint", inForce > 0 && "live-dot")} />
+      {inForce > 0 ? <span aria-hidden className="live-dot size-2 shrink-0 rounded-full bg-brand" /> : <StatusDot tone={enabled > 0 ? "ok" : "idle"} />}
       <p className="numeric min-w-0 shrink truncate text-[13px] text-foreground">
         {engineBand({ activeRules: enabled, powerPlan: powerPlanName(status?.powerPlan), torrent: torrentStateText(rows) })}
       </p>
@@ -307,7 +308,7 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
             {name}
             {live ? (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand-alt" />
+                <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" />
                 {a.live}
               </span>
             ) : null}
@@ -361,7 +362,7 @@ function DryRunNote({ dry, onClose }: { dry: DryRun; onClose: () => void }) {
       <ul className="mt-1.5 flex flex-col gap-1">
         {dry.lines.map((l, i) => (
           <li key={i} className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
-            {l.ok ? <Check className="mt-0.5 size-3.5 shrink-0 text-brand-alt" aria-hidden /> : <X className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />}
+            {l.ok ? <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden /> : <X className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />}
             <span>{l.text}</span>
           </li>
         ))}
@@ -370,17 +371,13 @@ function DryRunNote({ dry, onClose }: { dry: DryRun; onClose: () => void }) {
   );
 }
 
-const OUTCOME_DOT: Record<AutomationLog["outcome"], string> = {
-  ok: "bg-brand-alt",
-  skipped: "bg-faint",
-  failed: "bg-destructive",
-};
+const OUTCOME_TONE: Record<AutomationLog["outcome"], StatusTone> = { ok: "ok", skipped: "idle", failed: "error" };
 
 function LogRow({ log }: { log: AutomationLog }) {
   const outcomes = useT().automation.tab.outcomes;
   return (
     <li className="flex gap-3 border-t border-hairline py-2.5 first:border-t-0">
-      <span aria-hidden className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", OUTCOME_DOT[log.outcome])} />
+      <StatusDot tone={OUTCOME_TONE[log.outcome]} className="mt-1.5" />
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2 text-[13px]">
           <span className="min-w-0 truncate text-foreground">{log.event}</span>

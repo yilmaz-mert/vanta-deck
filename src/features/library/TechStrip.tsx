@@ -15,11 +15,11 @@ const SITES: readonly { target: ReferenceTarget; name: string; short: string }[]
   { target: "hltb", name: "HowLongToBeat", short: "HLTB" },
 ];
 
-/** Amber is kept for warnings (01-A): "with a fix" takes the accent colour. */
+/** Facts, not work: the icon tells them apart, none has a colour. */
 const LOOKS: Record<BadgeState, { icon: typeof Check; className: string }> = {
-  supported: { icon: Check, className: "border-brand-alt/25 bg-brand-alt/[0.07] text-foreground [&_svg]:text-brand-alt" },
-  partial: { icon: Minus, className: "border-brand-alt/25 text-foreground [&_svg]:text-brand-alt" },
-  patch: { icon: Wrench, className: "border-brand/30 bg-brand/[0.08] text-foreground [&_svg]:text-brand" },
+  supported: { icon: Check, className: "text-foreground" },
+  partial: { icon: Minus, className: "text-muted-foreground" },
+  patch: { icon: Wrench, className: "text-foreground" },
   unsupported: { icon: X, className: "text-faint" },
 };
 

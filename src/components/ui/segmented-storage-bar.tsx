@@ -1,11 +1,11 @@
 import { cn } from "@/lib/utils";
 
 /**
- * Segment colours: games = accent, downloads = cyan, app data / Cloud Save =
+ * Segment colours: games = accent, downloads = the download tone, app data / Cloud Save =
  * neutral grey, everything else = hatched. Amber is never a segment colour —
  * it is reserved for the ≥ 85 % warning on the card around the bar.
  */
-export type StorageTone = "brand" | "brand-alt" | "neutral" | "hatched";
+export type StorageTone = "brand" | "download" | "neutral" | "hatched";
 
 export interface StorageSegment {
   key: string;
@@ -17,7 +17,7 @@ export interface StorageSegment {
 
 const TONE: Record<StorageTone, string> = {
   brand: "bg-brand",
-  "brand-alt": "bg-brand-alt",
+  download: "bg-work-download",
   neutral: "bg-muted-foreground/75",
   hatched: "bg-hatch",
 };

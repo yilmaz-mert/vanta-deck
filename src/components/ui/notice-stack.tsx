@@ -14,9 +14,9 @@ export interface NoticeItem {
 
 const ICONS = { success: CircleCheck, error: CircleAlert, info: Info } as const;
 const ICON_TONE: Record<NoticeTone, string> = {
-  success: "text-brand-alt",
+  success: "text-foreground",
   error: "text-destructive",
-  info: "text-brand",
+  info: "text-muted-foreground",
 };
 
 /** Bottom-right stack of transient notices (toasts). Presentational: the caller owns the list. */

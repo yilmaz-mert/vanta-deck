@@ -23,7 +23,7 @@ export function PathActions({ path, onOpen }: { path: string; onOpen: () => void
         {path}
       </span>
       <Button size="icon" variant="ghost" className="size-7" aria-label={copied ? t.common.copied : t.common.copyPath} title={t.common.copyPath} onClick={() => void copy()}>
-        {copied ? <Check className="text-brand-alt" /> : <Copy />}
+        {copied ? <Check className="text-foreground" /> : <Copy />}
       </Button>
       <Button size="icon" variant="ghost" className="size-7" aria-label={t.common.openInExplorer} title={t.common.openInExplorer} onClick={onOpen}>
         <FolderOpen />

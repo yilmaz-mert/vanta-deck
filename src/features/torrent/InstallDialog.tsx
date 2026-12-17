@@ -702,7 +702,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
       <DialogBody className="space-y-4">
         <div className="rounded-xl border border-card-border px-5 py-4">
           <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
-            {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-brand" aria-hidden /> : null}
+            {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-foreground" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
             {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : phase === "failed" && stuck ? e.unpackTitle : i.titles[phase]}
             {kind === "interrupted" ? (
@@ -916,7 +916,7 @@ function ComponentLine({ audit }: { audit: ComponentAudit }) {
   if (audit.deselected.length === 0 && audit.selected.length === 0) return null;
   return (
     <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-muted-foreground">
-      <CircleCheck className="mt-px size-3.5 shrink-0 text-brand" aria-hidden />
+      <CircleCheck className="mt-px size-3.5 shrink-0 text-foreground" aria-hidden />
       <span>
         {i.noRedist}
         {audit.deselected.length > 0 ? (

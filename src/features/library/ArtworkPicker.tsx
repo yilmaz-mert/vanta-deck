@@ -92,7 +92,7 @@ function GameSearch({
                     className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] text-foreground outline-none hover:bg-elevated focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                    {g.verified ? <BadgeCheck className="size-4 shrink-0 text-brand-alt" aria-label={a.verified} /> : null}
+                    {g.verified ? <BadgeCheck className="size-4 shrink-0 text-foreground" aria-label={a.verified} /> : null}
                     {g.releaseDate ? (
                       <span className="numeric shrink-0 text-[12px] text-faint">{new Date(g.releaseDate * 1000).getFullYear()}</span>
                     ) : null}

@@ -7,8 +7,8 @@ const badgeVariants = cva(
   {
     variants: {
       tone: {
-        /** Shipped / working. */
-        done: "border border-brand-alt/25 bg-brand-alt/[0.07] text-foreground [&_svg]:text-brand-alt",
+        /** Shipped / working: no colour, its tick says it. */
+        done: "border border-hairline text-foreground",
         /** Up next. */
         next: "border border-hairline bg-elevated text-foreground",
         /** On the roadmap, not started. */

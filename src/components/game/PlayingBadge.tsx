@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-/** Live "Oynanıyor" marker: pulsing cyan dot + label (+ optional live clock). */
+/** Live "Oynanıyor" marker: pulsing accent dot + label (+ optional live clock). */
 export function PlayingBadge({
   size = "sm",
   className,
@@ -17,12 +17,12 @@ export function PlayingBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border border-brand-alt/30 font-medium text-foreground",
-        size === "sm" ? "h-6 gap-1.5 bg-scrim px-2 text-[11px] backdrop-blur-sm" : "h-10 gap-2.5 rounded-lg bg-brand-alt/[0.08] px-4 text-[13px]",
+        "inline-flex items-center rounded-md border border-brand/35 font-medium text-foreground",
+        size === "sm" ? "h-6 gap-1.5 bg-scrim px-2 text-[11px] backdrop-blur-sm" : "h-10 gap-2.5 rounded-lg bg-brand/[0.08] px-4 text-[13px]",
         className,
       )}
     >
-      <span aria-hidden className={cn("live-dot rounded-full bg-brand-alt", size === "sm" ? "size-1.5" : "size-2")} />
+      <span aria-hidden className={cn("live-dot rounded-full bg-brand", size === "sm" ? "size-1.5" : "size-2")} />
       {size === "sm" ? t.playing : t.playingLong}
       {children}
     </span>

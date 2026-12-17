@@ -436,7 +436,7 @@ function MatchBadge({ match }: { match: LibraryMatch }) {
         update ? "border-transparent bg-brand-strong text-primary-foreground" : "border-hairline bg-surface/90 text-foreground",
       )}
     >
-      {update ? <Sparkles className="size-3 shrink-0" aria-hidden /> : <Check className="size-3 shrink-0 text-brand-alt" aria-hidden />}
+      {update ? <Sparkles className="size-3 shrink-0" aria-hidden /> : <Check className="size-3 shrink-0" aria-hidden />}
       <span className="truncate">{update ? p.update : p.installed}</span>
     </span>
   );

@@ -53,7 +53,7 @@ export function SnapshotSlots({
           className={cn(
             "rounded-[3px]",
             size === "lg" ? "h-7 w-3" : "h-3.5 w-1.5",
-            i < filled ? (i === 0 ? "bg-brand-alt" : "bg-brand-alt/45") : "border border-dashed border-hairline-strong",
+            i < filled ? (i === 0 ? "bg-foreground/80" : "bg-muted-foreground/45") : "border border-dashed border-hairline-strong",
           )}
         />
       ))}

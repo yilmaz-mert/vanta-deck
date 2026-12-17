@@ -18,7 +18,7 @@ export function InstallLine({ install, className }: { install: InstallProgress; 
   const doing = install.cancelRequested ? e.stopping : install.engine === "wizard" ? t.install.wizardOpen : e.stages[install.stage ?? "preparing"];
   return (
     <div className={cn("min-w-0", className)}>
-      <ProgressBar label={e.progressOf(install.name)} value={ratio} state={installBarState(install)} />
+      <ProgressBar label={e.progressOf(install.name)} value={ratio} state={installBarState(install)} work="install" />
       <p className="mt-1.5 flex min-w-0 items-baseline gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
         {ratio !== null ? <span className="numeric min-w-[6ch] shrink-0 text-foreground">{formatPercent(ratio)}</span> : null}
         <span className="min-w-0 truncate">{doing}</span>

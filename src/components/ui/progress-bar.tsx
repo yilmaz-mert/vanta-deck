@@ -8,6 +8,10 @@ import { cn } from "@/lib/utils";
  */
 export type ProgressState = "normal" | "neutral" | "muted" | "error";
 
+/** What kind of work runs; the app's two tones for it. Without one: the accent. */
+export type ProgressWork = "download" | "install";
+
+const WORK: Record<ProgressWork, string> = { download: "bg-work-download", install: "bg-work-install" };
 const FILL: Record<ProgressState, string> = {
   normal: "bg-brand",
   neutral: "bg-muted-foreground",
@@ -28,6 +32,7 @@ export function ProgressBar({
   value,
   label,
   state = "normal",
+  work,
   size = "md",
   valueText,
   className,
@@ -36,6 +41,7 @@ export function ProgressBar({
   /** What is progressing, for screen readers. */
   label: string;
   state?: ProgressState;
+  work?: ProgressWork;
   size?: keyof typeof HEIGHT;
   /** Read instead of the percentage (a countdown in seconds). */
   valueText?: string;
@@ -43,6 +49,7 @@ export function ProgressBar({
 }) {
   const share = value === null || !Number.isFinite(value) ? null : Math.min(1, Math.max(0, value));
   const running = state === "normal" || state === "neutral";
+  const fill = state === "normal" && work !== undefined ? WORK[work] : FILL[state];
   return (
     <span
       role="progressbar"
@@ -56,13 +63,13 @@ export function ProgressBar({
     >
       {share === null ? (
         running ? (
-          <span className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full", FILL[state])} />
+          <span className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full", fill)} />
         ) : state === "error" ? (
           <span className={cn("absolute inset-0 rounded-full opacity-40", FILL.error)} />
         ) : null
       ) : (
         <span
-          className={cn("absolute inset-0 rounded-full transition-transform duration-500 ease-out", FILL[state])}
+          className={cn("absolute inset-0 rounded-full transition-transform duration-500 ease-out", fill)}
           style={{ transform: `translateX(${(share - 1) * 100}%)` }}
         />
       )}

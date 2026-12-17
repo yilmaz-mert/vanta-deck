@@ -15,10 +15,10 @@ export function mountLabel(mount: string): string {
   return mount.replace(/\\$/, "");
 }
 
-/** Accent, cyan, neutral grey (Cloud Save is not a warning), hatched; the free space is the track. */
+/** Accent, the download tone, neutral grey (Cloud Save is not a warning), hatched; the free space is the track. */
 const SEGMENTS = [
   { key: "gamesBytes", tone: "brand" },
-  { key: "downloadsBytes", tone: "brand-alt" },
+  { key: "downloadsBytes", tone: "download" },
   { key: "appDataBytes", tone: "neutral" },
   { key: "otherBytes", tone: "hatched" },
 ] as const;

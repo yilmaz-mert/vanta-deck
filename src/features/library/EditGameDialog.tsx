@@ -187,7 +187,7 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
               text={e.needKey}
               values={{
                 settings: (
-                  <button type="button" className="text-foreground underline underline-offset-2 hover:text-brand" onClick={() => openSettings("library")}>
+                  <button type="button" className="text-brand underline-offset-2 hover:underline focus-visible:underline" onClick={() => openSettings("library")}>
                     {e.settings}
                   </button>
                 ),

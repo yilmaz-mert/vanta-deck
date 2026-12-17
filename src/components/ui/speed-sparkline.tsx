@@ -8,8 +8,8 @@ import { useT } from "@/i18n";
 const WIDTH = 600;
 
 /**
- * The last 60 s of download (↓, accent + soft fill) and upload (↑, thin
- * cyan) speed as a monotone spline — it never overshoots, so 0 never dips
+ * The last 60 s of download (↓, its work tone + soft fill) and upload
+ * (↑, thin grey) speed as a monotone spline — it never overshoots, so 0 never dips
  * below the axis. Hovering shows a ruler snapped to the nearest second with
  * both speeds. `paused` mutes it but keeps its height (nothing below jumps).
  */
@@ -76,7 +76,7 @@ export function SpeedSparkline({
         preserveAspectRatio="none"
         role="img"
         aria-label={label}
-        className={cn("size-full overflow-visible text-brand transition-opacity duration-200", paused && "opacity-55")}
+        className={cn("size-full overflow-visible text-work-download transition-opacity duration-200", paused && "opacity-55")}
       >
         <defs>
           <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
@@ -96,7 +96,7 @@ export function SpeedSparkline({
             <path
               d={monotonePath(up)}
               fill="none"
-              stroke="var(--brand-alt)"
+              stroke="var(--muted-foreground)"
               strokeWidth="1.25"
               strokeOpacity={paused ? 0.35 : 0.8}
               strokeLinejoin="round"
@@ -122,7 +122,7 @@ export function SpeedSparkline({
           aria-hidden
           className={cn(
             "pointer-events-none absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-surface",
-            paused ? "bg-faint" : "bg-brand",
+            paused ? "bg-faint" : "bg-work-download",
           )}
           style={{ left: `${(head[0] / WIDTH) * 100}%`, top: head[1] }}
         />

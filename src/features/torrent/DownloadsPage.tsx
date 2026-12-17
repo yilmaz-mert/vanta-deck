@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, ArrowUp, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
@@ -312,14 +312,14 @@ function StatusChip({ status }: { status: TorrentStatus }) {
         "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 text-[12px] font-medium",
         status === "error"
           ? "border-destructive/40 bg-destructive/10 text-destructive"
-          : status === "downloading" || status === "checking"
-            ? "border-brand/35 bg-brand/10 text-foreground"
-            : status === "seeding" || status === "completed"
-              ? "border-brand-alt/35 bg-brand-alt/10 text-foreground"
-              : "border-card-border bg-elevated text-muted-foreground",
+          : status === "downloading"
+            ? "border-work-download/35 bg-work-download/10 text-foreground"
+            : status === "paused"
+              ? "border-card-border bg-elevated text-muted-foreground"
+              : "border-card-border bg-elevated text-foreground",
       )}
     >
-      {status === "checking" ? <VantaLoader size={14} /> : null}
+      {status === "checking" ? <VantaLoader size={14} /> : status === "completed" ? <Check className="size-3.5" aria-hidden /> : null}
       {t.status[status]}
     </span>
   );
@@ -380,7 +380,7 @@ function RowProgress({ row, className }: { row: TorrentRow; className?: string }
   const t = useT().torrent.page;
   return (
     <div className={cn("min-w-0", className)}>
-      <ProgressBar label={t.progressOf(row.name)} value={rowRatio(row)} state={rowBarState(row)} />
+      <ProgressBar label={t.progressOf(row.name)} value={rowRatio(row)} state={rowBarState(row)} work="download" />
       <div className="mt-1 flow-root h-[3px]">
         <PieceMapBar bins={row.pieces} pieceCount={row.pieceCount} muted={row.status !== "downloading"} />
       </div>
@@ -450,14 +450,14 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
       <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 @2xl:grid-cols-[minmax(0,1.3fr)_repeat(4,minmax(0,1fr))]">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-[12px] text-faint">
-            <ArrowDown className="size-3.5 text-brand" aria-hidden />
+            <ArrowDown className="size-3.5 text-work-download" aria-hidden />
             {p.download}
           </p>
           <p className="numeric mt-1 text-[26px] leading-none font-semibold tracking-[-0.025em] whitespace-nowrap text-foreground">{formatSpeed(live ? row.downloadSpeed : 0)}</p>
         </div>
         <Stat label={p.upload}>
           <span className="inline-flex items-center gap-1">
-            <ArrowUp className="size-3.5 text-brand-alt" aria-hidden />
+            <ArrowUp className="size-3.5 text-muted-foreground" aria-hidden />
             {formatSpeed(live ? row.uploadSpeed : 0)}
           </span>
         </Stat>
@@ -525,11 +525,11 @@ function AggregateCard() {
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <span className="numeric inline-flex items-center gap-1.5 text-[22px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
-            <ArrowDown className="size-4 text-brand" aria-label={t.page.download} />
+            <ArrowDown className="size-4 text-work-download" aria-label={t.page.download} />
             <span className="inline-block min-w-[12ch]">{formatSpeed(now.down)}</span>
           </span>
           <span className="numeric inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-foreground">
-            <ArrowUp className="size-3.5 text-brand-alt" aria-label={t.page.upload} />
+            <ArrowUp className="size-3.5 text-muted-foreground" aria-label={t.page.upload} />
             <span className={SPEED}>{formatSpeed(now.up)}</span>
           </span>
           <span className="numeric text-[13px] whitespace-nowrap text-muted-foreground">
@@ -581,11 +581,11 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         {live ? (
           <>
             <span className="inline-flex items-center gap-1" title={p.downloadSpeed}>
-              <ArrowDown className="size-3.5 text-brand" aria-label={p.download} />
+              <ArrowDown className="size-3.5 text-work-download" aria-label={p.download} />
               <span className={SPEED}>{formatSpeed(row.downloadSpeed)}</span>
             </span>
             <span className="inline-flex items-center gap-1" title={p.uploadSpeed}>
-              <ArrowUp className="size-3.5 text-brand-alt" aria-label={p.upload} />
+              <ArrowUp className="size-3.5 text-muted-foreground" aria-label={p.upload} />
               <span className={SPEED}>{formatSpeed(row.uploadSpeed)}</span>
             </span>
           </>

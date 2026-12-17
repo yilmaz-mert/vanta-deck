@@ -134,7 +134,7 @@ export function GameDetailView({ id }: { id: string }) {
             </Stat>
             <Stat term={d.lastPlayed} large>
               {startedAt !== undefined ? (
-                <span className="font-sans text-brand-alt">{d.now}</span>
+                <span className="font-sans text-brand">{d.now}</span>
               ) : (
                 <span className={game.lastPlayedAt === null ? "font-sans text-muted-foreground" : undefined}>
                   {formatLastPlayed(game.lastPlayedAt)}
@@ -245,7 +245,7 @@ function FavoriteButton({ game }: { game: Game }) {
       aria-pressed={game.isFavorite}
       aria-label={game.isFavorite ? t.favoriteRemove : t.favoriteAdd}
       title={game.isFavorite ? t.favoriteRemove : t.favoriteAdd}
-      className={cn("size-9", game.isFavorite && "text-brand-alt")}
+      className={cn("size-9", game.isFavorite && "text-brand")}
       onClick={() => void mutateGame(t.notices.favoriteFailed, () => ipc.library.setFavorite(game.id, !game.isFavorite))}
     >
       <Star fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />

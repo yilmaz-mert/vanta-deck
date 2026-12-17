@@ -285,7 +285,7 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
           ) : null}
         </div>
       </div>
-      <ProgressBar className="mt-3" label={e.progressLabel} value={ratio} state={installBarState(install)} />
+      <ProgressBar className="mt-3" label={e.progressLabel} value={ratio} state={installBarState(install)} work="install" />
       <div className="mt-4 grid grid-cols-3 gap-4">
         <Stat label={e.unpacked}>{formatSize(install.writtenBytes)}</Stat>
         <Stat label={e.speed}>{install.bytesPerSec === null || stopping ? "—" : formatSpeed(install.bytesPerSec)}</Stat>

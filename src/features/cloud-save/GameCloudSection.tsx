@@ -347,7 +347,7 @@ function LocationsPanel({
             <ul className="mt-1.5">
               {snapshots.map((s, i) => (
                 <li key={s.id} className="flex items-center gap-3 border-b border-hairline py-2 last:border-b-0">
-                  <span aria-hidden className={cn("h-3.5 w-1.5 shrink-0 rounded-[3px]", i === 0 ? "bg-brand-alt" : "bg-brand-alt/45")} />
+                  <span aria-hidden className={cn("h-3.5 w-1.5 shrink-0 rounded-[3px]", i === 0 ? "bg-foreground/80" : "bg-muted-foreground/45")} />
                   <div className="min-w-0 flex-1">
                     <p className="numeric text-[13px] text-foreground">{formatDateTime(s.createdAt)}</p>
                     <p className="numeric mt-0.5 text-[12px] text-faint">

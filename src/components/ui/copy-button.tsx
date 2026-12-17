@@ -21,7 +21,7 @@ export function CopyButton({ label, hint, text, onFail }: { label: string; hint?
   };
   return (
     <Button size="sm" variant="ghost" title={hint} onClick={() => void copy()}>
-      {copied ? <Check className="text-brand-alt" aria-hidden /> : <Copy aria-hidden />}
+      {copied ? <Check className="text-foreground" aria-hidden /> : <Copy aria-hidden />}
       {/* As wide as the longer of the two: nothing beside it moves. */}
       <span className="grid" aria-live="polite">
         <span aria-hidden={copied} className={copied ? "invisible col-start-1 row-start-1" : "col-start-1 row-start-1"}>

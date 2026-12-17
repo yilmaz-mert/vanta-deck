@@ -65,7 +65,7 @@ export function PieceMapBar({
               // A hair of overlap keeps neighbouring full cells one solid run.
               width={1.02}
               height={1}
-              className={muted ? "fill-muted-foreground" : "fill-brand"}
+              className={muted ? "fill-muted-foreground" : "fill-work-download"}
               fillOpacity={fill === 100 ? 1 : 0.22 + (fill / 100) * 0.56}
             />
           ),
