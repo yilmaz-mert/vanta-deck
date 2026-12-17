@@ -43,6 +43,7 @@ import {
 import { formatPercent } from "@/lib/format";
 import { wizardFailure } from "@/lib/install-progress";
 import { cn } from "@/lib/utils";
+import { everyWhileVisible } from "@/lib/visible-interval";
 import {
   AdvancedDrawer,
   ComponentList,
@@ -527,10 +528,7 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
   // if no snapshot arrives any more.
   const [now, setNow] = useState(() => Date.now());
   const [dismissing, setDismissing] = useState(false);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  useEffect(() => everyWhileVisible(() => setNow(Date.now()), 1000), []);
   const canDismiss = now / 1000 - install.startedAt >= DISMISS_AFTER_SECS;
 
   const dismiss = async () => {

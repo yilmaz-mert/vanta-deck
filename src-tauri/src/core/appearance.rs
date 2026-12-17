@@ -27,7 +27,7 @@ use tauri::window::Color;
 use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 
 use super::error::{AppError, AppResult};
-use super::shell::MAIN_WINDOW;
+use super::shell::{self, MAIN_WINDOW};
 use super::splash::{self, SPLASH_WINDOW};
 use super::tray;
 
@@ -394,11 +394,19 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
             // Zoom set before the first navigation is dropped by WebView2:
             // apply it again whenever a page finishes loading.
             .on_page_load(|window, payload| {
-                if payload.event() == PageLoadEvent::Finished
-                    && window.label() == MAIN_WINDOW
+                if payload.event() != PageLoadEvent::Finished {
+                    return;
+                }
+                if window.label() == MAIN_WINDOW
                     && let Err(err) = window.set_zoom(window.state::<AppearanceStore>().get().zoom())
                 {
                     tracing::warn!(error = %err, "could not apply the interface scale");
+                }
+                // `main` and the splash have to draw before they are shown; the widget waits for a click.
+                if window.label() == tray::WIDGET_WINDOW
+                    && let Err(err) = shell::rest_unseen(&window)
+                {
+                    tracing::warn!(error = %err, "could not put the tray widget to rest");
                 }
             })
             .build()?;

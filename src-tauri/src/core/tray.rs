@@ -137,7 +137,7 @@ pub fn toggle_widget(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     };
     if widget.is_visible()? {
-        return widget.hide();
+        return shell::set_shown(&widget, false);
     }
     if app.state::<WidgetState>().hidden_by_blur_just_now() {
         return Ok(());
@@ -161,12 +161,16 @@ fn remember_press(app: &AppHandle) {
 fn on_tray_release(app: &AppHandle, click: PhysicalPosition<f64>) -> tauri::Result<()> {
     if app.state::<WidgetState>().press_found_open.swap(false, Ordering::Relaxed) {
         // The click started on an open widget: it means "close". It may already be blur-hidden.
-        return match app.get_webview_window(WIDGET_WINDOW) {
-            Some(widget) => widget.hide(),
-            None => Ok(()),
-        };
+        return hide_widget(app);
     }
     show_widget(app, Some(click))
+}
+
+fn hide_widget(app: &AppHandle) -> tauri::Result<()> {
+    match app.get_webview_window(WIDGET_WINDOW) {
+        Some(widget) => shell::set_shown(&widget, false),
+        None => Ok(()),
+    }
 }
 
 /// Places the widget on the monitor under `tray_click` (or the cursor), then shows and focuses it.
@@ -212,7 +216,7 @@ fn show_widget(app: &AppHandle, tray_click: Option<PhysicalPosition<f64>>) -> ta
         None => widget.center()?,
     }
 
-    widget.show()?;
+    shell::set_shown(&widget, true)?;
     widget.set_focus()
 }
 
@@ -222,12 +226,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
     match event {
         WindowEvent::Focused(false) if window.is_visible().unwrap_or(false) => {
-            log_err("hide tray widget on blur", window.hide());
+            log_err("hide tray widget on blur", hide_widget(window.app_handle()));
             window.state::<WidgetState>().mark_blur_hide();
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            log_err("hide tray widget on close", window.hide());
+            log_err("hide tray widget on close", hide_widget(window.app_handle()));
         }
         _ => {}
     }

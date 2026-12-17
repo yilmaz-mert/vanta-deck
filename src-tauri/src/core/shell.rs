@@ -8,6 +8,9 @@
 //!   the app (`tauri-plugin-single-instance`, wired in `lib.rs`).
 //! - [`on_window_event`] — closing `main` hides it to the tray instead of
 //!   exiting; real exit is only [`request_quit`] (tray menu, palette, widget).
+//!   Minimizing it puts its page to rest.
+//! - [`set_shown`] — the only way a window is shown or hidden: its page has to
+//!   know too. [`rest_unseen`] — the same for a window that starts hidden.
 //! - [`request_quit`] — quits at once, unless that would cut something short
 //!   (`core::busy`: an engine install, a game being moved, a restore): then
 //!   `main` comes forward and asks. Only its answer (`confirm_quit`, a command
@@ -21,7 +24,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalSize, Webview, WebviewWindow, Window, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use super::busy::Busy;
@@ -43,11 +46,19 @@ pub const PALETTE_SHORTCUT_LABEL: &str = "Alt+Shift+V";
 #[derive(Default)]
 pub struct ShellState {
     palette_shortcut_registered: AtomicBool,
+    main_minimized: AtomicBool,
 }
 
 impl ShellState {
     pub fn palette_shortcut_registered(&self) -> bool {
         self.palette_shortcut_registered.load(Ordering::Relaxed)
+    }
+
+    /// `main` got another size: whether that minimized it (`true`) or brought
+    /// it back (`false`). Windows gives a minimized window no size at all.
+    fn minimize_changed(&self, size: PhysicalSize<u32>) -> Option<bool> {
+        let minimized = size.width == 0 && size.height == 0;
+        (self.main_minimized.swap(minimized, Ordering::Relaxed) != minimized).then_some(minimized)
     }
 }
 
@@ -80,6 +91,31 @@ fn open_command_palette(app: &AppHandle) {
     }
 }
 
+/// Shows or hides a window together with its page. Windows tells a WebView2
+/// nothing about the window around it: without this the page of a hidden
+/// window counts as visible (`document.hidden`) and goes on drawing and
+/// counting. The page wakes before the window shows and rests after it is gone,
+/// so no empty window is seen.
+pub fn set_shown(window: &WebviewWindow, shown: bool) -> tauri::Result<()> {
+    let page: &Webview = window.as_ref();
+    if shown {
+        page.show()?;
+        window.show()
+    } else {
+        window.hide()?;
+        page.hide()
+    }
+}
+
+/// Puts the page of a window to rest that has loaded without being shown.
+pub fn rest_unseen(window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_visible()? {
+        return Ok(());
+    }
+    let page: &Webview = window.as_ref();
+    page.hide()
+}
+
 /// Restores, shows and focuses `main`; the opening animation makes way.
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
     splash::dismiss(app);
@@ -88,13 +124,13 @@ pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     };
     main.unminimize()?;
-    main.show()?;
+    set_shown(&main, true)?;
     main.set_focus()
 }
 
 fn hide_main(app: &AppHandle) -> tauri::Result<()> {
     match app.get_webview_window(MAIN_WINDOW) {
-        Some(main) => main.hide(),
+        Some(main) => set_shown(&main, false),
         None => Ok(()),
     }
 }
@@ -128,12 +164,35 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW {
         return;
     }
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        api.prevent_close();
-        if let Err(err) = window.hide() {
-            tracing::warn!(error = %err, "could not hide main window on close");
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Err(err) = hide_main(window.app_handle()) {
+                tracing::warn!(error = %err, "could not hide main window on close");
+            }
         }
+        WindowEvent::Resized(size) => {
+            let changed = window.try_state::<ShellState>().and_then(|state| state.minimize_changed(*size));
+            if let Some(minimized) = changed
+                && let Err(err) = rest_while_minimized(window, minimized)
+            {
+                tracing::warn!(error = %err, minimized, "could not tell the page about its window");
+            }
+        }
+        _ => {}
     }
+}
+
+/// The page of a minimized `main` rests; it is awake again with the window.
+fn rest_while_minimized(window: &Window, minimized: bool) -> tauri::Result<()> {
+    let Some(main) = window.app_handle().get_webview_window(MAIN_WINDOW) else { return Ok(()) };
+    let page: &Webview = main.as_ref();
+    if minimized {
+        return page.hide();
+    }
+    page.show()?;
+    // The window may have got the keyboard while the page could not take it.
+    if window.is_focused()? { page.set_focus() } else { Ok(()) }
 }
 
 /// The page id if another window may ask for it.
@@ -176,6 +235,17 @@ pub fn confirm_quit(app: AppHandle) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_minimizing_and_coming_back_change_whether_the_page_rests() {
+        let state = ShellState::default();
+        let (none, some) = (PhysicalSize::new(0, 0), PhysicalSize::new(1280, 800));
+        assert_eq!(state.minimize_changed(some), None, "an ordinary resize");
+        assert_eq!(state.minimize_changed(none), Some(true));
+        assert_eq!(state.minimize_changed(none), None, "told once");
+        assert_eq!(state.minimize_changed(some), Some(false));
+        assert_eq!(state.minimize_changed(PhysicalSize::new(1281, 800)), None);
+    }
 
     #[test]
     fn another_window_may_only_ask_main_for_the_downloads_page() {

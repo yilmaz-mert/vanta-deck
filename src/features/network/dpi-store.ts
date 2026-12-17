@@ -74,25 +74,33 @@ export async function loadDpi(): Promise<void> {
 const LIVE_MS = 2000;
 const BACKGROUND_MS = 10_000;
 
-/** Live numbers while the tab is on screen; rarely while the window is not the one in use. */
+/** Live numbers while the tab is on screen; rarely while the window is not the one in use, never while it is hidden. */
 export function useLiveDpi(): void {
   useEffect(() => {
     let left = false;
     let timer = 0;
     const look = async () => {
       await loadDpi();
-      if (!left) timer = window.setTimeout(() => void look(), document.hasFocus() ? LIVE_MS : BACKGROUND_MS);
+      // Also the timer of a look that began meanwhile: one is enough.
+      window.clearTimeout(timer);
+      if (!left && !document.hidden) timer = window.setTimeout(() => void look(), document.hasFocus() ? LIVE_MS : BACKGROUND_MS);
     };
     const onFocus = () => {
       window.clearTimeout(timer);
       void look();
     };
+    const onVisibility = () => {
+      if (document.hidden) window.clearTimeout(timer);
+      else onFocus();
+    };
     void look();
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       left = true;
       window.clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 }

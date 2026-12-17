@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { dialogs, type Drive, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { everyWhileVisible } from "@/lib/visible-interval";
 import { isCrowded } from "@/features/maintenance-hub/disk";
 import { mountOf } from "./drop";
 
@@ -31,10 +32,10 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
         })
         .catch(() => {});
     void read();
-    const timer = window.setInterval(() => void read(), REFRESH_MS);
+    const stop = everyWhileVisible(() => void read(), REFRESH_MS);
     return () => {
       gone = true;
-      window.clearInterval(timer);
+      stop();
     };
   }, [settings?.downloadDir]);
 
