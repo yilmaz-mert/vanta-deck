@@ -86,7 +86,7 @@ function LibraryGridView() {
             className="pl-9 @2xl:pr-32"
           />
           {games.length > 0 ? (
-            <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12.5px] text-faint @2xl:block">
+            <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12px] text-faint @2xl:block">
               <Rich
                 text={l.count(games.length)}
                 values={{

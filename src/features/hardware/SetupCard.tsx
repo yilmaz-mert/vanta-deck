@@ -1,4 +1,4 @@
-import { Check, Download, Fan } from "lucide-react";
+import { Check, Download } from "lucide-react";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -12,9 +12,9 @@ export function SetupCard({ pawnioVersion }: { pawnioVersion: string | null }) {
   const installing = busy === "install";
   return (
     <Panel className="max-w-[760px]">
-      <PanelHeader icon={Fan} title={t.title} />
+      <PanelHeader title={t.title} />
       <div className="px-5 pt-1 pb-5">
-        <p className="max-w-[68ch] text-[14px] leading-relaxed text-foreground">{t.summary}</p>
+        <p className="max-w-[68ch] text-[13px] leading-relaxed text-foreground">{t.summary}</p>
         <ul className="mt-4 flex flex-col gap-2.5">
           {[...t.points, ...(pawnioVersion === null ? [] : [t.pawnio(pawnioVersion)])].map((point) => (
             <li key={point} className="flex max-w-[72ch] gap-2.5 text-[13px] leading-relaxed text-muted-foreground">

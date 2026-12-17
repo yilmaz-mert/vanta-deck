@@ -34,7 +34,7 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
   return (
     <section aria-label={t.title}>
       <div className="mb-2 flex h-8 items-center gap-1">
-        <h2 className="mr-auto pl-1 text-[13px] font-medium text-foreground">{t.title}</h2>
+        <h2 className="mr-auto pl-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.title}</h2>
         <CalibrateAll rows={rows} />
         {hidden > 0 ? (
           <Button size="sm" variant="ghost" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
@@ -121,7 +121,7 @@ const Card = memo(function Card({ fan, selected }: { fan: FanRow; selected: bool
         className="flex h-full w-full cursor-pointer flex-col rounded-[11px] px-3.5 pt-3 pb-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className={cn("flex w-full items-baseline gap-2", !fan.auto && "pr-6")}>
-          <span className="truncate text-[13.5px] font-medium text-foreground">{name}</span>
+          <span className="truncate text-[13px] font-medium text-foreground">{name}</span>
           {fan.custom && fan.controllable ? (
             <span className="shrink-0 text-[11px] text-faint" title={t.ownHint}>
               {t.own}
@@ -182,7 +182,7 @@ function Speed({ fan }: { fan: FanRow }) {
   });
   return (
     <span className="numeric flex items-baseline justify-between leading-none">
-      <span className="text-[16px] font-semibold tracking-[-0.01em] text-foreground">
+      <span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
         {rpm === null ? "—" : formatCount(rpm)}
         <span className="ml-1 text-[11px] font-normal tracking-normal text-faint">RPM</span>
       </span>
@@ -205,8 +205,8 @@ export function DutyBar({ fan, label, className }: { fan: string; label: string;
       <span className="absolute inset-0 overflow-hidden rounded-full bg-track">
         <span className="absolute inset-0 rounded-full bg-brand transition-transform duration-900 ease-linear motion-reduce:transition-none" style={{ transform: `translateX(${duty - 100}%)` }} />
       </span>
-      <span aria-hidden className={cn("absolute -inset-y-[3px] inset-x-0 transition-[transform,opacity] duration-200 ease-out", Math.abs(goal - duty) > 1 ? "opacity-100" : "opacity-0")} style={{ transform: `translateX(${goal}%)` }}>
-        <span className="absolute inset-y-0 -left-px w-[2px] rounded-full bg-foreground" />
+      <span aria-hidden className={cn("pointer-events-none absolute -inset-y-[3px] right-full w-full transition-[transform,opacity] duration-200 ease-out", Math.abs(goal - duty) > 1 ? "opacity-100" : "opacity-0")} style={{ transform: `translateX(${goal}%)` }}>
+        <span className="absolute inset-y-0 -right-px w-[2px] rounded-full bg-foreground" />
       </span>
     </span>
   );
@@ -218,7 +218,7 @@ export function FanListSkeleton() {
   return (
     <section aria-busy aria-label={t.situations.starting}>
       <div className="mb-2 flex h-8 items-center">
-        <h2 className="pl-1 text-[13px] font-medium text-foreground">{t.fans.title}</h2>
+        <h2 className="pl-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.fans.title}</h2>
       </div>
       <ul className={GRID}>
         {[132, 96, 148, 112].map((width) => (

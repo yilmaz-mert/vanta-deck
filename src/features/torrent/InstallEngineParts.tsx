@@ -270,7 +270,7 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
     <div className="relative overflow-hidden rounded-xl border border-card-border px-5 py-4">
       <ScanBeam active={!stopping} />
       <div className="flex items-end justify-between gap-4">
-        <p className="numeric text-[34px] leading-none font-medium text-foreground">{ratio === null ? "—" : formatPercent(ratio)}</p>
+        <p className="numeric text-[28px] leading-none font-medium text-foreground">{ratio === null ? "—" : formatPercent(ratio)}</p>
         <div className="min-w-0 text-right">
           <p className="text-[13px] font-medium text-foreground">{stopping ? e.stopping : stage}</p>
           {install.step ? (

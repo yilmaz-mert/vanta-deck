@@ -4,11 +4,12 @@ import { notify } from "@/app/notices";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
-import { Panel } from "@/components/ui/panel";
+import { CARD, Panel } from "@/components/ui/panel";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
@@ -307,21 +308,10 @@ function Failure({ row, className }: { row: TorrentRow; className?: string }) {
 function StatusChip({ status }: { status: TorrentStatus }) {
   const t = useT().torrent;
   return (
-    <span
-      className={cn(
-        "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 text-[12px] font-medium",
-        status === "error"
-          ? "border-destructive/40 bg-destructive/10 text-destructive"
-          : status === "downloading"
-            ? "border-work-download/35 bg-work-download/10 text-foreground"
-            : status === "paused"
-              ? "border-card-border bg-elevated text-muted-foreground"
-              : "border-card-border bg-elevated text-foreground",
-      )}
-    >
-      {status === "checking" ? <VantaLoader size={14} /> : status === "completed" ? <Check className="size-3.5" aria-hidden /> : null}
+    <Badge tone={status === "error" ? "error" : status === "paused" ? "neutral" : "strong"}>
+      {status === "checking" ? <VantaLoader size={14} /> : status === "completed" ? <Check aria-hidden /> : null}
       {t.status[status]}
-    </span>
+    </Badge>
   );
 }
 
@@ -453,7 +443,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
             <ArrowDown className="size-3.5 text-work-download" aria-hidden />
             {p.download}
           </p>
-          <p className="numeric mt-1 text-[26px] leading-none font-semibold tracking-[-0.025em] whitespace-nowrap text-foreground">{formatSpeed(live ? row.downloadSpeed : 0)}</p>
+          <p className="numeric mt-1 text-[28px] leading-none font-semibold tracking-[-0.025em] whitespace-nowrap text-foreground">{formatSpeed(live ? row.downloadSpeed : 0)}</p>
         </div>
         <Stat label={p.upload}>
           <span className="inline-flex items-center gap-1">
@@ -501,7 +491,7 @@ function AggregateCard() {
     <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={t.page.totalSpeed}>
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 truncate text-[13px] tabular-nums whitespace-nowrap text-muted-foreground">
-          <span className="font-medium text-foreground">{t.title}</span>
+          <span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.title}</span>
           {t.page.summary(active, paused, failed)}
         </p>
         {/* Always both, side by side: the group never changes width; what cannot apply is disabled. */}
@@ -524,7 +514,7 @@ function AggregateCard() {
 
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <span className="numeric inline-flex items-center gap-1.5 text-[22px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
+          <span className="numeric inline-flex items-center gap-1.5 text-[20px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
             <ArrowDown className="size-4 text-work-download" aria-label={t.page.download} />
             <span className="inline-block min-w-[12ch]">{formatSpeed(now.down)}</span>
           </span>
@@ -556,10 +546,10 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
   const p = t.torrent.page;
   const live = row.status === "downloading" || row.status === "seeding";
   return (
-    <li className="card-edge flex h-full min-w-0 flex-col rounded-[14px] border border-card-border bg-surface px-5 py-4">
+    <li className={cn(CARD, "flex h-full min-w-0 flex-col px-5 py-4")}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[14px] font-medium text-foreground select-text" title={row.name}>
+          <h2 className="truncate text-[13px] font-medium text-foreground select-text" title={row.name}>
             {row.name}
           </h2>
           <p className="mt-1.5 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">

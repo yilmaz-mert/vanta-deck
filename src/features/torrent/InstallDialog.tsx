@@ -19,6 +19,7 @@ import { notify } from "@/app/notices";
 import { formatSize, receiveInstall, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { ProgressBar } from "@/components/ui/progress-bar";
@@ -42,7 +43,6 @@ import {
 } from "@/lib/tauri";
 import { formatPercent } from "@/lib/format";
 import { wizardFailure } from "@/lib/install-progress";
-import { cn } from "@/lib/utils";
 import { everyWhileVisible } from "@/lib/visible-interval";
 import {
   AdvancedDrawer,
@@ -225,9 +225,9 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
               warn: tight,
               content: (
                 <>
-                  <span>{i.freeSpace(freeBytes === null ? i.unknown : formatSize(freeBytes))}</span>
+                  <span className="tabular-nums">{i.freeSpace(freeBytes === null ? i.unknown : formatSize(freeBytes))}</span>
                   <span className="text-faint">{exists ? i.folderExists : i.folderNew}</span>
-                  {tight ? <span>{i.tight(formatSize(item.totalBytes))}</span> : null}
+                  {tight ? <span className="tabular-nums">{i.tight(formatSize(item.totalBytes))}</span> : null}
                 </>
               ),
             };
@@ -453,12 +453,7 @@ function VerifyResult({ report }: { report: VerifyReport }) {
 
 function Count({ label, value, bad = false }: { label: string; value: number; bad?: boolean }) {
   return (
-    <div
-      className={cn(
-        "inline-flex h-6 items-center gap-1.5 rounded-md border px-2",
-        bad && value > 0 ? "border-warning/40 bg-warning/10 text-warning" : "border-card-border bg-elevated text-muted-foreground",
-      )}
-    >
+    <div className={badgeVariants({ tone: bad && value > 0 ? "warning" : "neutral" })}>
       <dt className="font-sans">{label}</dt>
       <dd className="font-medium text-foreground">{value}</dd>
     </div>
@@ -550,7 +545,7 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
           <div className="flex items-center gap-4">
             <VantaLoader size={36} label={i.running} />
             <div className="min-w-0">
-              <p className="text-[14px] font-medium text-foreground">{i.wizardOpen}</p>
+              <p className="text-[15px] font-medium text-foreground">{i.wizardOpen}</p>
               <p className="mt-0.5 text-[12px] text-muted-foreground">{i.wizardOpenHint}</p>
             </div>
           </div>
@@ -701,14 +696,14 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     <>
       <DialogBody className="space-y-4">
         <div className="rounded-xl border border-card-border px-5 py-4">
-          <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
+          <p className="flex items-center gap-2 text-[15px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-foreground" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
             {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : phase === "failed" && stuck ? e.unpackTitle : i.titles[phase]}
             {kind === "interrupted" ? (
-              <span className="inline-flex h-[20px] items-center rounded-md border border-warning/40 bg-warning/10 px-1.5 text-[11px] font-medium text-warning">
+              <Badge tone="warning" size="sm">
                 {e.interrupted}
-              </span>
+              </Badge>
             ) : null}
             {install.exitCode !== null && phase !== "completed" && !engineRun ? (
               <span className="numeric ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
@@ -886,7 +881,7 @@ function PartialQuestion({ partial, maybeFinished }: { partial: PartialInstall; 
   const e = useT().torrent.install.engine;
   return (
     <div role="alert" className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4">
-      <p className="text-[14px] font-medium text-foreground">{e.partialTitle}</p>
+      <p className="text-[15px] font-medium text-foreground">{e.partialTitle}</p>
       <p className="numeric mt-2 text-[13px] leading-relaxed break-all text-foreground select-text">{partial.target}</p>
       <p className="numeric mt-1 text-[13px] text-muted-foreground">{e.partialContents(partial.files, formatSize(partial.bytes))}</p>
       <p className="mt-2.5 text-[13px] leading-relaxed text-foreground">{e.partialWarning}</p>

@@ -45,7 +45,7 @@ export function DialogContent({
       >
         <header className="flex shrink-0 items-start gap-4 px-6 pt-5 pb-4">
           <div className="min-w-0 flex-1">
-            <DialogPrimitive.Title className="text-[16px] font-semibold tracking-[-0.01em] text-foreground">
+            <DialogPrimitive.Title className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
               {title}
             </DialogPrimitive.Title>
             {description ? (

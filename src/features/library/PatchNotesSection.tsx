@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink, Newspaper, Play, RefreshCw } from "lucide-react";
+import { ChevronDown, ExternalLink, Play, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attemptDone, formatDate } from "@/app/library";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,6 @@ export function PatchNotesSection({ gameId, title }: { gameId: string; title: st
   return (
     <Panel className="col-span-12">
       <PanelHeader
-        icon={Newspaper}
         title={p.title}
         aside={
           <Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
@@ -149,7 +148,7 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
           {formatRelative(note.publishedAt)}, <span className="numeric">{formatDate(note.publishedAt)}</span>
         </span>
       </p>
-      <h3 className="mt-1.5 text-[14px] leading-snug font-medium text-pretty text-foreground select-text">{note.title}</h3>
+      <h3 className="mt-1.5 text-[13px] leading-snug font-medium text-pretty text-foreground select-text">{note.title}</h3>
 
       {shown.length > 0 || video ? (
         <div className="mt-2.5 grid grid-cols-2 gap-2 [&>:only-child]:col-span-2">

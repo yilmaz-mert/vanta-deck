@@ -1,4 +1,4 @@
-import { Camera, ChevronLeft, ChevronRight, FolderSearch, ImageOff, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderSearch, ImageOff, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attemptDone, formatDate } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -60,7 +60,6 @@ export function ScreenshotsSection({ game, running }: { game: Game; running: boo
   if (found.length === 0) {
     return (
       <Panel className="col-span-12 flex-row items-center gap-2.5 px-5 py-2.5">
-        <Camera className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <h2 className="shrink-0 text-[13px] font-medium text-foreground">{t.title}</h2>
         <p role="status" className="min-w-0 flex-1 truncate text-[12px] text-faint">
           {error ?? (shots === null ? t.searching : t.none)}
@@ -73,7 +72,6 @@ export function ScreenshotsSection({ game, running }: { game: Game; running: boo
   return (
     <Panel className="col-span-12">
       <PanelHeader
-        icon={Camera}
         title={t.title}
         aside={
           <>

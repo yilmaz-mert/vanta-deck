@@ -56,7 +56,7 @@ function OffPanel({ state, silent }: { state: HardwareState; silent: boolean }) 
     <Panel className="px-5 py-5">
       <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
         <div className="min-w-0 flex-1 basis-[360px]">
-          <h2 className="text-[15px] font-medium text-foreground">{silent ? t.silentTitle : t.title}</h2>
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{silent ? t.silentTitle : t.title}</h2>
           {problem === null ? null : (
             <p role="alert" className="mt-1.5 max-w-[68ch] text-[13px] leading-relaxed text-destructive select-text">
               {problem}

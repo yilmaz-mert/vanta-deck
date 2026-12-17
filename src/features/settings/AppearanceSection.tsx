@@ -1,4 +1,4 @@
-import { Check, Palette, Play } from "lucide-react";
+import { Check, Play } from "lucide-react";
 import { type FormEvent, lazy, type ReactNode, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ACCENT_PRESETS,
@@ -16,7 +16,7 @@ import { isHexColor, paintAccent } from "@/lib/palette";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Panel } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -36,8 +36,7 @@ export function AppearanceSection() {
 
   return (
     <Panel>
-      <PanelHeader icon={Palette} title={t.title} />
-      <div className="flex flex-col px-5 pt-1 pb-3">
+      <div className="flex flex-col px-5 pt-3 pb-3">
         <Row id="language" label={t.language} hint={t.languageHint}>
           <Segmented label={t.language} options={languages} value={a.language} onChange={(language) => void changeAppearance({ language })} />
         </Row>

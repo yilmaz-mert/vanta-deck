@@ -236,7 +236,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
           {missing > 0 ? (
             <p
               role="status"
-              className="mt-3 flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px] leading-relaxed text-foreground"
+              className="mt-3 flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px] leading-relaxed text-foreground tabular-nums"
             >
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
               {c.tooSmall(formatSize(missing))}

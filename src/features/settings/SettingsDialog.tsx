@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AppWindow, EyeOff, HardDrive, Keyboard, PanelLeft, Search, X } from "lucide-react";
+import { EyeOff, Keyboard, Search, X } from "lucide-react";
 import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
@@ -149,13 +149,13 @@ function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, settin
           onKeyDown={onSearchKey}
           spellCheck={false}
           autoComplete="off"
-          className="h-8 pr-2 pl-8 text-[12.5px]"
+          className="h-8 pr-2 pl-8 text-[13px]"
         />
       </div>
       {searching ? (
         <div ref={list} role="group" aria-label={t.search.label} onKeyDown={onListKey} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-3">
           {hits.length === 0 ? (
-            <p role="status" className="px-2 py-1.5 text-[12.5px] leading-relaxed text-muted-foreground">
+            <p role="status" className="px-2 py-1.5 text-[13px] leading-relaxed text-muted-foreground">
               {t.search.none}
             </p>
           ) : (
@@ -167,7 +167,7 @@ function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, settin
                     key={setting.title}
                     type="button"
                     onClick={() => onGo(hit.tab, setting.id)}
-                    className="rounded-lg py-1.5 pr-2 pl-[38px] text-left text-[12.5px] leading-snug text-muted-foreground outline-none hover:bg-elevated/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className="rounded-lg py-1.5 pr-2 pl-[38px] text-left text-[13px] leading-snug text-muted-foreground outline-none hover:bg-elevated/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {setting.title}
                   </button>
@@ -315,7 +315,7 @@ function InterfaceSection() {
 
   return (
     <Panel data-setting="sidebar">
-      <PanelHeader icon={PanelLeft} title={t.title} />
+      <PanelHeader title={t.title} />
       <div className="flex items-center gap-6 px-5 pt-2 pb-5">
         <div className="min-w-0 flex-1">
           <p id="pref-sidebar-title" className="text-[13px] font-medium text-foreground">
@@ -359,7 +359,7 @@ function ShortcutsSection() {
 
   return (
     <Panel data-setting="shortcuts">
-      <PanelHeader icon={Keyboard} title={t.title} />
+      <PanelHeader title={t.title} />
       <table className="mx-5 mb-3 text-left text-[13px]">
         <thead>
           <tr className="text-[12px] text-faint">
@@ -388,7 +388,7 @@ function WindowSection() {
   const t = useT().settings.window;
   return (
     <Panel data-setting="window">
-      <PanelHeader icon={AppWindow} title={t.title} />
+      <PanelHeader title={t.title} />
       <div className="px-5 pt-2 pb-5">
         <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.body}</p>
         <Button
@@ -414,7 +414,7 @@ function DataSection() {
 
   return (
     <Panel data-setting="data">
-      <PanelHeader icon={HardDrive} title={t.title} />
+      <PanelHeader title={t.title} />
       <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-8 px-5 pt-2 pb-5">
         <div className="min-w-0">
           <dt className="text-[12px] text-faint">{t.folder}</dt>

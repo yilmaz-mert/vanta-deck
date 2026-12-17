@@ -1,4 +1,4 @@
-import { ExternalLink, KeyRound, LogIn, ShieldCheck, X } from "lucide-react";
+import { ExternalLink, LogIn, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useCloud } from "@/app/cloud";
 import { notify } from "@/app/notices";
@@ -16,7 +16,7 @@ export function ConnectGuide() {
   return (
     <div className="mt-7 grid grid-cols-12 gap-3">
       <Panel className="col-span-12 @4xl:col-span-7">
-        <PanelHeader icon={KeyRound} title={c.ownClient} />
+        <PanelHeader title={c.ownClient} />
         <p className="max-w-[64ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
           <Rich text={c.ownClientBody} values={{ scope: <span className="numeric text-foreground">drive.file</span> }} />
         </p>
@@ -73,7 +73,7 @@ function ConnectForm() {
 
   return (
     <Panel className="col-span-12 @4xl:col-span-5">
-      <PanelHeader icon={ShieldCheck} title={c.title} />
+      <PanelHeader title={c.title} />
       {waiting ? (
         <div className="flex flex-1 flex-col px-5 pt-2 pb-5" aria-live="polite">
           <div className="flex items-center gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3.5">

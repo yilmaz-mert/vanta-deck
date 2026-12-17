@@ -3,8 +3,6 @@ import {
   CloudUpload,
   FlaskConical,
   Gauge,
-  History,
-  ListChecks,
   Moon,
   PauseCircle,
   Plus,
@@ -35,8 +33,9 @@ import { formatAgo } from "@/app/cloud";
 import { useLibrary } from "@/app/library";
 import { torrentStateText, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { CARD, Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
@@ -128,7 +127,6 @@ export function AutomationTab() {
       <div className="grid grid-cols-12 gap-3">
         <Panel className="col-span-12 @4xl:col-span-7">
           <PanelHeader
-            icon={ListChecks}
             title={a.rules}
             aside={
               <Button size="sm" variant="ghost" onClick={() => setCreating(true)}>
@@ -154,14 +152,14 @@ export function AutomationTab() {
 
         {logs.length === 0 ? (
           <Panel className="col-span-12 @4xl:col-span-5">
-            <PanelHeader icon={History} title={a.recentRuns} />
+            <PanelHeader title={a.recentRuns} />
             <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{a.noLogs}</p>
           </Panel>
         ) : (
           // As tall as the rules beside it (360 px at least), never taller: the panel is out of the flow and its list scrolls.
           <div className="relative col-span-12 min-h-[360px] @4xl:col-span-5">
             <Panel className="absolute inset-0">
-              <PanelHeader className="shrink-0" icon={History} title={a.recentRuns} />
+              <PanelHeader className="shrink-0" title={a.recentRuns} />
               <ol className="mb-2 min-h-0 flex-1 overflow-y-auto px-5 pt-1">
                 {logs.slice(0, LOGS_SHOWN).map((l) => (
                   <LogRow key={l.id} log={l} />
@@ -173,7 +171,7 @@ export function AutomationTab() {
       </div>
 
       {/* The user's own rules come first; the ready-made ones are there to add from. */}
-      <h2 className="mt-3 text-[13px] font-medium text-foreground">{a.readyRules}</h2>
+      <h2 className="mt-3 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{a.readyRules}</h2>
       <section aria-label={a.readyRules} className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @6xl:grid-cols-3">
         {TEMPLATES.map((t) => (
           <TemplateTile key={t.id} template={t} added={t.game !== "required" && names.has(TEMPLATE_RULE_NAMES[t.id])} />
@@ -199,13 +197,13 @@ function EngineBand() {
   const enabled = rules?.filter((r) => r.enabled).length ?? 0;
   const inForce = status?.activeRuleIds.length ?? 0;
   return (
-    <div role="status" className="card-edge flex min-w-0 items-center gap-3 rounded-[14px] border border-card-border bg-surface px-5 py-3">
+    <div role="status" className={cn(CARD, "flex min-w-0 items-center gap-3 px-5 py-3")}>
       {inForce > 0 ? <span aria-hidden className="live-dot size-2 shrink-0 rounded-full bg-brand" /> : <StatusDot tone={enabled > 0 ? "ok" : "idle"} />}
       <p className="numeric min-w-0 shrink truncate text-[13px] text-foreground">
         {engineBand({ activeRules: enabled, powerPlan: powerPlanName(status?.powerPlan), torrent: torrentStateText(rows) })}
       </p>
       {inForce > 0 ? (
-        <span className="numeric shrink-0 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[12px] font-medium text-foreground">{a.inForce(inForce)}</span>
+        <Badge tone="live" className="numeric">{a.inForce(inForce)}</Badge>
       ) : null}
       {last ? (
         <p className="ml-auto hidden min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground @4xl:flex" title={last.message}>
@@ -244,10 +242,10 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
   const Icon = t.icon;
   const needsPick = t.game === "required" && gameId === "";
   return (
-    <div className="card-edge flex min-w-0 flex-col rounded-[14px] border border-card-border bg-surface p-5">
+    <div className={cn(CARD, "flex min-w-0 flex-col p-5")}>
       <div className="flex items-start gap-2.5">
         <Icon className="mt-px size-[18px] shrink-0 text-brand" strokeWidth={1.75} aria-hidden />
-        <h3 className="min-w-0 text-[14px] leading-snug font-medium text-foreground">{copy.name}</h3>
+        <h3 className="min-w-0 text-[13px] leading-snug font-medium text-foreground">{copy.name}</h3>
       </div>
       <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{copy.text}</p>
       <div className="mt-3">
@@ -307,10 +305,10 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
           <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
             {name}
             {live ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-brand/35 bg-brand/10 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+              <Badge tone="live" size="sm">
                 <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" />
                 {a.live}
-              </span>
+              </Badge>
             ) : null}
           </p>
           <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">

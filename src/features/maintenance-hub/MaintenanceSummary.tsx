@@ -1,4 +1,4 @@
-import { ArrowRight, HardDrive, TriangleAlert, Wrench, Zap } from "lucide-react";
+import { ArrowRight, TriangleAlert, Zap } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { ruleDisplayName, useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
@@ -24,7 +24,6 @@ export function DrivesSummaryCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={HardDrive}
         title={m.summary.allDrives}
         aside={
           <Button size="sm" variant="ghost" onClick={() => openHub("storage")}>
@@ -79,7 +78,6 @@ export function MaintenanceSummaryCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={Wrench}
         title={m.title}
         aside={
           <Button size="sm" variant="ghost" onClick={() => openHub("care")}>
@@ -126,7 +124,7 @@ export function MaintenanceSummaryCard() {
           type="button"
           onClick={() => openHub("automation")}
           title={m.commands.automation}
-          className="min-w-0 truncate rounded text-left outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-0 truncate rounded text-left tabular-nums outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           {ruleStatus(enabled.map((r) => ruleDisplayName(r.name)), inForce.map((r) => ruleDisplayName(r.name)), lastLog ? `${lastLog.event}, ${formatAgo(lastLog.at)}` : null)}
         </button>
@@ -157,7 +155,7 @@ function Fact({ term, onOpen, children }: { term: string; onOpen: () => void; ch
         <button
           type="button"
           onClick={onOpen}
-          className="rounded text-left text-[18px] leading-tight font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="rounded text-left text-[20px] leading-tight font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           {children}
         </button>

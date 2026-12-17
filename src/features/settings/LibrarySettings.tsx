@@ -1,4 +1,4 @@
-import { Ban, FolderPlus, FolderSearch, KeyRound, Radar, RefreshCw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { FolderPlus, RefreshCw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import {
   attempt,
@@ -68,7 +68,6 @@ export function SteamGridDbSection() {
   return (
     <Panel data-setting="steamgriddb">
       <PanelHeader
-        icon={KeyRound}
         title="SteamGridDB"
         aside={
           configured === null ? null : (
@@ -162,7 +161,7 @@ export function ExternalCaptureSection() {
 
   return (
     <Panel data-setting="tracking">
-      <PanelHeader icon={Radar} title={t.tracking} />
+      <PanelHeader title={t.tracking} />
       <div className="flex items-center gap-6 px-5 pt-2 pb-5">
         <div className="min-w-0 flex-1">
           <p id="capture-external-title" className="text-[13px] font-medium text-foreground">
@@ -203,7 +202,6 @@ export function ScanRootsSection() {
   return (
     <Panel data-setting="scan-roots">
       <PanelHeader
-        icon={FolderSearch}
         title={t.scannedFolders}
         aside={
           <Button size="sm" onClick={() => void pickAndScan()}>
@@ -291,7 +289,7 @@ export function IgnoredPathsSection() {
   if (error === null && (paths === null || paths.length === 0)) return null;
   return (
     <Panel>
-      <PanelHeader icon={Ban} title={t.ignoredFolders} />
+      <PanelHeader title={t.ignoredFolders} />
       <div className="px-5 pt-2 pb-2">
         <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.ignoredHint}</p>
         {error !== null ? (

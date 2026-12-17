@@ -1,5 +1,5 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, Boxes, CloudUpload, Download, Gamepad2, PackageOpen, Play, Activity } from "lucide-react";
+import { ArrowRight, CloudUpload, Download, Gamepad2, PackageOpen, Play } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useAutomation } from "@/app/automation";
 import { useCatalog } from "@/app/catalog";
@@ -146,7 +146,7 @@ function LastPlayedHero() {
         <div className="flex flex-1 flex-wrap items-center gap-8 px-6 py-6">
           <EmptyCovers />
           <div className="min-w-0 max-w-[44ch]">
-            <h2 className="text-[18px] font-semibold tracking-[-0.01em] text-foreground">{h.emptyTitle}</h2>
+            <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-foreground">{h.emptyTitle}</h2>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
               {h.emptyBody}
             </p>
@@ -195,10 +195,10 @@ function LastPlayedHero() {
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            {isRunning ? <PlayingBadge /> : <Badge tone="next">{played ? h.lastPlayed : h.featured}</Badge>}
+            {isRunning ? <PlayingBadge /> : <Badge tone="strong">{played ? h.lastPlayed : h.featured}</Badge>}
             <span className="numeric text-[12px] text-muted-foreground">{isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
           </div>
-          <h2 className="mt-2 truncate text-[24px] font-semibold tracking-[-0.02em] text-foreground @2xl:text-[28px]">{game.title}</h2>
+          <h2 className="mt-2 truncate text-[28px] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
 
           <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
             <div>
@@ -216,7 +216,7 @@ function LastPlayedHero() {
 
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
             {isRunning ? null : (
-              <Button variant="primary" onClick={() => void launchGame(game)} className="h-10 px-5 text-[14px]">
+              <Button variant="primary" onClick={() => void launchGame(game)} className="h-10 px-5 text-[13px]">
                 <Play className="fill-primary-foreground stroke-primary-foreground" />
                 {t.library.play}
               </Button>
@@ -266,7 +266,6 @@ function ActivityCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={Activity}
         title={a.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -334,7 +333,6 @@ function SummaryCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={Activity}
         title={s.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -363,7 +361,7 @@ function Kpi({ term, value }: { term: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 truncate text-[24px] leading-none font-semibold tracking-[-0.02em] text-foreground">{value}</dd>
+      <dd className="numeric mt-1 truncate text-[20px] leading-none font-semibold tracking-[-0.02em] text-foreground">{value}</dd>
     </div>
   );
 }
@@ -382,7 +380,6 @@ function RecentGamesCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={Gamepad2}
         title={featured.played || games.length === 0 ? r.played : r.added}
         aside={
           <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
@@ -490,7 +487,6 @@ function RepackLatestCard() {
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={Boxes}
         title={p.title}
         aside={
           <Button variant="ghost" size="sm" onClick={() => navigate("catalog")}>
@@ -576,7 +572,6 @@ function CloudSaveCard() {
     return (
       <Panel className="flex-1">
         <PanelHeader
-          icon={CloudUpload}
           title={c.title}
           aside={
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -621,7 +616,6 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
   return (
     <Panel className="flex-1">
       <PanelHeader
-        icon={CloudUpload}
         title={c.title}
         aside={
           <span className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">

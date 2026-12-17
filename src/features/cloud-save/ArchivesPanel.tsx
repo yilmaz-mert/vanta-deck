@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, HardDriveDownload, History, ScanSearch } from "lucide-react";
+import { ChevronDown, HardDriveDownload, History, ScanSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
@@ -30,7 +30,6 @@ export function ArchivesPanel() {
   return (
     <Panel className="mt-3">
       <PanelHeader
-        icon={Archive}
         title={a.title}
         aside={
           <Button size="sm" onClick={() => void scan()} disabled={scanning}>

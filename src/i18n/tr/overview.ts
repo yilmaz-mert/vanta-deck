@@ -61,7 +61,7 @@ export const overview = {
     open: "Aç",
   },
   cloudCard: {
-    title: "Google Drive Cloud Save",
+    title: "Cloud Save",
     desktopOnly: "Masaüstünde çalışır",
     notConnected: "Bağlı değil",
     body: "Oyun kapanınca kayıtların zstd ile sıkıştırılıp kendi Google Drive'ına yüklenir; her yükleme SHA-256 ile doğrulanır ve oyun başına son sürümler saklanır.",

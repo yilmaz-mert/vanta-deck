@@ -61,7 +61,7 @@ export const overview: Messages["overview"] = {
     open: "Open",
   },
   cloudCard: {
-    title: "Google Drive Cloud Save",
+    title: "Cloud Save",
     desktopOnly: "Works on desktop",
     notConnected: "Not connected",
     body: "When a game closes, its saves are compressed with zstd and uploaded to your own Google Drive; every upload is verified with SHA-256 and the latest versions are kept per game.",

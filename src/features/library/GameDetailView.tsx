@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, Clock, FolderOpen, HardDrive, Pencil, Play, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, FolderOpen, HardDrive, Pencil, Play, Star, Trash2 } from "lucide-react";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useState } from "react";
 import {
   attempt,
@@ -127,7 +127,7 @@ export function GameDetailView({ id }: { id: string }) {
 
         {/* An excluded game has only a status strip for Cloud Save: playtime takes the row. */}
         <Panel className="col-span-12 @3xl:col-span-7 [:has(>[data-cloud-ignored])>&]:col-span-12">
-          <PanelHeader icon={Clock} title={d.playSection} />
+          <PanelHeader title={d.playSection} />
           <dl className="grid grid-cols-2 gap-x-8 gap-y-5 px-5 pt-3 pb-5">
             <Stat term={d.totalTime} large>
               {formatPlaytime(game.totalPlaytimeSecs) ?? <span className="font-sans text-muted-foreground">{d.notYet}</span>}
@@ -151,7 +151,7 @@ export function GameDetailView({ id }: { id: string }) {
         <GameCloudSection gameId={game.id} running={startedAt !== undefined} />
 
         <Panel className="col-span-12">
-          <PanelHeader icon={HardDrive} title={d.install} />
+          <PanelHeader title={d.install} />
           <dl className="grid gap-4 px-5 pt-3 pb-5 @3xl:grid-cols-2">
             <PathStat term={d.exe} value={game.exePath} />
             <PathStat term={d.folder} value={game.installDir} />
@@ -205,7 +205,7 @@ function Title({ game }: { game: Game }) {
       />
     </>
   ) : (
-    <h1 className="text-[32px] leading-[1.05] font-semibold tracking-[-0.03em] text-balance text-foreground">{game.title}</h1>
+    <h1 className="text-[28px] leading-[1.05] font-semibold tracking-[-0.03em] text-balance text-foreground">{game.title}</h1>
   );
 }
 
@@ -292,7 +292,7 @@ function Stat({ term, large = false, children }: { term: string; large?: boolean
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className={cn("numeric mt-1 truncate text-foreground", large ? "text-[22px] tracking-[-0.02em]" : "text-[13px]")}>
+      <dd className={cn("numeric mt-1 truncate text-foreground", large ? "text-[20px] tracking-[-0.02em]" : "text-[13px]")}>
         {children}
       </dd>
     </div>

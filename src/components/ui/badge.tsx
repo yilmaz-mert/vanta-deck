@@ -2,26 +2,32 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
-const badgeVariants = cva(
-  "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] font-medium [&_svg]:size-3.5 [&_svg]:shrink-0",
+/** The look alone, for an element that cannot be a `<span>`. */
+export const badgeVariants = cva(
+  "inline-flex shrink-0 items-center whitespace-nowrap rounded-md border font-medium [&_svg]:shrink-0",
   {
     variants: {
       tone: {
-        /** Shipped / working: no colour, its tick says it. */
-        done: "border border-hairline text-foreground",
-        /** Up next. */
-        next: "border border-hairline bg-elevated text-foreground",
-        /** On the roadmap, not started. */
-        planned: "border border-dashed border-hairline-strong text-faint",
-        neutral: "border border-hairline text-muted-foreground",
+        /** A fact. */
+        neutral: "border-hairline text-muted-foreground",
+        /** The fact that matters here, or something finished (with a tick). */
+        strong: "border-hairline bg-elevated text-foreground",
+        /** In force right now. */
+        live: "border-brand/35 bg-brand/10 text-foreground",
+        warning: "border-warning/40 bg-warning/10 text-warning",
+        error: "border-destructive/40 bg-destructive/10 text-destructive",
+      },
+      size: {
+        sm: "h-5 gap-1 px-1.5 text-[11px] [&_svg]:size-3",
+        md: "h-6 gap-1.5 px-2 text-[12px] [&_svg]:size-3.5",
       },
     },
-    defaultVariants: { tone: "neutral" },
+    defaultVariants: { tone: "neutral", size: "md" },
   },
 );
 
 export type BadgeProps = ComponentProps<"span"> & VariantProps<typeof badgeVariants>;
 
-export function Badge({ className, tone, ...props }: BadgeProps) {
-  return <span className={cn(badgeVariants({ tone }), className)} {...props} />;
+export function Badge({ className, tone, size, ...props }: BadgeProps) {
+  return <span className={cn(badgeVariants({ tone, size }), className)} {...props} />;
 }

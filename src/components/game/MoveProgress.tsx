@@ -46,7 +46,7 @@ export function MoveProgress({ progress, cancelling, onCancel }: { progress: Gam
         <div className="relative rounded-xl border border-card-border px-5 py-4">
           <ScanBeam active={!cancelling} />
           <div className="flex items-end justify-between gap-4">
-            <p className="numeric text-[34px] leading-none font-medium text-foreground">{listed ? formatPercent(ratio) : "—"}</p>
+            <p className="numeric text-[28px] leading-none font-medium text-foreground">{listed ? formatPercent(ratio) : "—"}</p>
             <p className="min-w-0 text-right text-[13px] font-medium text-foreground" aria-live="polite">
               {cancelling ? m.cancelling : m.phases[p.phase]}
             </p>

@@ -1,4 +1,4 @@
-import { Boxes, ChevronDown, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ChevronDown, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { useCatalog } from "@/app/catalog";
@@ -47,8 +47,8 @@ export function CatalogSourcesPanel() {
 
   return (
     <Panel data-setting="catalog-sources">
-      <PanelHeader icon={Boxes} title={s.title} />
-      <p className="px-5 text-[12.5px] leading-relaxed text-muted-foreground">{s.intro}</p>
+      <PanelHeader title={s.title} />
+      <p className="px-5 text-[12px] leading-relaxed text-muted-foreground">{s.intro}</p>
       <form onSubmit={(e) => void add(e)} className="flex flex-wrap items-start gap-2 px-5 pt-3">
         <Field id="catalog-url" label={s.url} error={error} hint={adding ? <Verifying /> : s.urlHint} className="min-w-[260px] flex-1">
           <Input
@@ -261,7 +261,7 @@ function RemoveSourceDialog({
   return (
     <Dialog open={source !== null} onOpenChange={(open) => !open && !removing && onClose()}>
       {source ? (
-        <DialogContent size="sm" title={s.removeTitle(source.name)} description={s.removeBody(formatCount(source.itemCount))}>
+        <DialogContent size="sm" title={s.removeTitle(source.name)} description={<span className="tabular-nums">{s.removeBody(formatCount(source.itemCount))}</span>}>
           <DialogBody>
             <p className="text-[12px] text-faint">{s.removeAddress}</p>
             <p className="numeric mt-1 text-[12px] leading-relaxed break-all text-muted-foreground select-text">{source.url}</p>

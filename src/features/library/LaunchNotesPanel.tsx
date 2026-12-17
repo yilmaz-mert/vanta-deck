@@ -1,4 +1,4 @@
-import { Check, SquareTerminal } from "lucide-react";
+import { Check } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -49,7 +49,7 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
 
   return (
     <Panel className="col-span-12">
-      <PanelHeader icon={SquareTerminal} title={t.title} />
+      <PanelHeader title={t.title} />
       <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4 px-5 pt-3 pb-5">
         <Field id="launch-args" label={t.args} hint={viaSteam ? t.argsSteam : t.argsHint} error={argsError}>
           <Input

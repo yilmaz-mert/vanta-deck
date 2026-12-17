@@ -129,7 +129,7 @@ function Title({ fan }: { fan: FanRow }) {
             aria-label={t.rename(name)}
             title={t.rename(name)}
             onClick={() => setDraft(fan.name ?? "")}
-            className="group flex max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-[15px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group flex max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-[15px] font-semibold tracking-[-0.01em] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="truncate">{name}</span>
             <Pencil className="size-3.5 shrink-0 text-faint group-hover:text-foreground" aria-hidden />
@@ -173,11 +173,11 @@ function Readout({ fan }: { fan: FanRow }) {
   return (
     <div className="mr-1 ml-3 flex shrink-0 items-center gap-5">
       <p className="numeric flex items-baseline gap-3 leading-none transition-opacity duration-150 group-data-stale/hardware:opacity-45">
-        <span className="min-w-[96px] text-right text-[22px] font-semibold tracking-[-0.02em] text-foreground">
+        <span className="min-w-[96px] text-right text-[20px] font-semibold tracking-[-0.02em] text-foreground">
           {rpm === null ? "—" : formatCount(rpm)}
           <span className="ml-1.5 text-[12px] font-normal tracking-normal text-faint">RPM</span>
         </span>
-        <span className="min-w-[4ch] text-right text-[14px] text-muted-foreground">{duty === null ? "—" : formatWholePercent(duty)}</span>
+        <span className="min-w-[4ch] text-right text-[13px] text-muted-foreground">{duty === null ? "—" : formatWholePercent(duty)}</span>
       </p>
       {fan.controllable ? (
         <Button size="sm" disabled={busy || identifying} title={t.identifyHint} onClick={() => void identifyFan(fan.id)}>
@@ -439,7 +439,7 @@ function CalibrationView() {
   return (
     <div className="flex h-full flex-col justify-center gap-4 pb-10">
       <div role="status">
-        <p className="text-[14px] font-medium text-foreground">{t.running(number, total)}</p>
+        <p className="text-[15px] font-medium text-foreground">{t.running(number, total)}</p>
         <p className="mt-1 text-[13px] text-muted-foreground">{t.phases[phase]}</p>
       </div>
       <ProgressBar label={t.progress} value={fraction} />

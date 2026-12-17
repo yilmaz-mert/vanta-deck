@@ -24,7 +24,7 @@ export function RefreshPill() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 4 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="flex h-8 max-w-full shrink-0 items-center gap-2.5 rounded-full border border-card-border bg-surface pr-3.5 pl-2.5 text-[12.5px] whitespace-nowrap text-foreground shadow-[0_8px_24px_-12px_rgb(0_0_0/0.5)]"
+            className="flex h-8 max-w-full shrink-0 items-center gap-2.5 rounded-full border border-card-border bg-surface pr-3.5 pl-2.5 text-[12px] whitespace-nowrap text-foreground shadow-[0_8px_24px_-12px_rgb(0_0_0/0.5)]"
           >
             <VantaLoader size={20} done={!refreshing} />
             {refreshing ? (
@@ -40,7 +40,7 @@ export function RefreshPill() {
                 ) : null}
               </>
             ) : (
-              <span>{added ? p.newGames(formatCount(added)) : p.noNewGames}</span>
+              <span className="tabular-nums">{added ? p.newGames(formatCount(added)) : p.noNewGames}</span>
             )}
           </motion.div>
         ) : null}

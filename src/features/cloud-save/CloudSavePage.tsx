@@ -1,4 +1,4 @@
-import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Search, Settings2, Unlink } from "lucide-react";
+import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Search, Settings2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   backupAll,
@@ -240,7 +240,6 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
     <>
       <Panel className="mt-3">
         <PanelHeader
-          icon={CloudUpload}
           title={p.backedUpGames}
           aside={
             <div className="flex items-center gap-4">
@@ -466,7 +465,7 @@ function UnmatchedPanel() {
   if (unmatched.length === 0) return null;
   return (
     <Panel className="mt-3">
-      <PanelHeader icon={Unlink} title={p.unmatchedTitle} />
+      <PanelHeader title={p.unmatchedTitle} />
       <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
         {p.unmatchedBody}
       </p>

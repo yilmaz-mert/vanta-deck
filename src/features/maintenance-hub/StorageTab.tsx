@@ -1,9 +1,10 @@
-import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, FolderSearch, Gamepad2, HardDrive, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, Gamepad2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCloud } from "@/app/cloud";
 import { formatBytes, formatLastPlayed, formatPlaytime } from "@/app/library";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ProgressBar } from "@/components/ui/progress-bar";
@@ -99,8 +100,7 @@ function DrivesSection() {
   return (
     <section aria-label={t.drives}>
       <div className="mb-3 flex items-center gap-2.5">
-        <HardDrive className="size-4 text-muted-foreground" aria-hidden />
-        <h2 className="text-[13px] font-medium text-foreground">{t.drives}</h2>
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.drives}</h2>
         <p className="text-[12px] text-faint">{t.drivesHint}</p>
       </div>
       {drives === null ? (
@@ -169,7 +169,6 @@ function GamesPanel({ className }: { className?: string }) {
   return (
     <Panel className={className}>
       <PanelHeader
-        icon={Gamepad2}
         title={st.gamesTitle}
         aside={<Segmented label={t.library.sorting} options={st.sorts} value={sort} onChange={setSort} />}
       />
@@ -200,10 +199,10 @@ function GamesPanel({ className }: { className?: string }) {
                           <p className="flex items-center gap-2">
                             <span className="truncate text-foreground">{g.title}</span>
                             {backedUp.has(g.gameId) ? (
-                              <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-hairline px-1.5 text-[11px] text-foreground">
-                                <CloudCheck className="size-3" aria-hidden />
+                              <Badge size="sm">
+                                <CloudCheck aria-hidden />
                                 {st.backedUp}
-                              </span>
+                              </Badge>
                             ) : null}
                           </p>
                           <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
@@ -247,7 +246,7 @@ function GamesPanel({ className }: { className?: string }) {
           </table>
           {sorted.length > SHOWN_AT_FIRST ? (
             <div className="mt-2 flex justify-center">
-              <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)}>
+              <Button size="sm" variant="ghost" className="tabular-nums" onClick={() => setAll((v) => !v)}>
                 {all ? st.showLess : st.showAll(sorted.length)}
               </Button>
             </div>
@@ -285,7 +284,6 @@ function FolderPanel({ className }: { className?: string }) {
     <Panel className={className}>
       <ScanBeam active={busy} />
       <PanelHeader
-        icon={FolderSearch}
         title={st.folderTitle}
         aside={
           <Button size="sm" disabled={busy} onClick={() => void pick()}>

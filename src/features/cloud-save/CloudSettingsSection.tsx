@@ -31,7 +31,7 @@ export function CloudSettingsSection() {
   if (!status) {
     return (
       <Panel>
-        <PanelHeader icon={CloudUpload} title={t.title} />
+        <PanelHeader title={t.title} />
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{s.unreadable}</p>
       </Panel>
     );
@@ -70,7 +70,6 @@ export function CloudSettingsSection() {
   return (
     <Panel>
       <PanelHeader
-        icon={CloudUpload}
         title={t.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">

@@ -1,0 +1,38 @@
+// The design system's short lists (docs/ARCHITECTURE.md §4): what is not on them is a decision, not a one-off.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const SRC = new URL("../src/", import.meta.url);
+const files = readdirSync(SRC, { recursive: true })
+  .map((path) => path.replaceAll("\\", "/"))
+  .filter((path) => path.endsWith(".tsx"))
+  .map((path) => ({ path, text: readFileSync(new URL(path, SRC), "utf8") }));
+
+/** Every match of `pattern` whose first group is not in `allowed`, as `file:line value`. */
+const strays = (pattern, allowed) =>
+  files.flatMap(({ path, text }) =>
+    [...text.matchAll(pattern)].filter((m) => !allowed.includes(m[1])).map((m) => `${path}:${text.slice(0, m.index).split("\n").length} ${m[0]}`),
+  );
+
+test("the pages are found", () => assert.ok(files.length > 50));
+
+test("text has six sizes", () => {
+  assert.deepEqual(strays(/\btext-\[([\d.]+(?:px|rem|em))\]/g, ["11px", "12px", "13px", "15px", "20px", "28px"]), []);
+  // Tailwind's own names are a second scale beside it.
+  assert.deepEqual(strays(/(?<![\w-])text-(xs|sm|base|lg|xl|[2-9]xl)(?![\w-])/g, []), []);
+});
+
+test("a corner outside the theme's scale is one of those worked out already", () => {
+  const known = ["2px", "3px", "5px", "6px", "7px", "9px", "10px", "11px", "12px", "13px", "14px", "16px", "18px", "inherit"];
+  assert.deepEqual(strays(/\brounded(?:-[a-z]{1,2})?-\[([^\]]+)\]/g, known), []);
+});
+
+test("a panel's title has an icon only where it tells two panels apart", () => {
+  const withIcon = files.filter(({ text }) => /<PanelHeader\b[^>]*?\sicon=/.test(text)).map(({ path }) => path);
+  assert.deepEqual(withIcon.sort(), ["components/ui/service-card.tsx", "features/network/DpiDomains.tsx"]);
+});
+
+test("a card takes its look from panel.tsx", () => {
+  assert.deepEqual(strays(/\b(rounded-\[14px\] border border-card-border bg-surface)/g, []).map((s) => s.split(":")[0]), ["components/ui/panel.tsx"]);
+});

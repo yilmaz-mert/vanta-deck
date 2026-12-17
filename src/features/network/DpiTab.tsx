@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Download, Gauge, Play, Search, ServerCog, ShieldCheck, SlidersHorizontal, Square, X } from "lucide-react";
+import { Check, CircleAlert, Download, Gauge, Play, Search, ServerCog, Square, X } from "lucide-react";
 import { useId } from "react";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -66,9 +66,9 @@ function SetupCard() {
   return (
     <div className="flex max-w-[760px] flex-col gap-4">
       <Panel>
-        <PanelHeader icon={ShieldCheck} title={t.title} />
+        <PanelHeader title={t.title} />
         <div className="px-5 pt-1 pb-5">
-          <p className="max-w-[68ch] text-[14px] leading-relaxed text-foreground">{t.summary}</p>
+          <p className="max-w-[68ch] text-[13px] leading-relaxed text-foreground">{t.summary}</p>
           <ul className="mt-4 flex flex-col gap-2.5">
             {t.setup.points.map((point) => (
               <li key={point} className="flex max-w-[72ch] gap-2.5 text-[13px] leading-relaxed text-muted-foreground">
@@ -113,7 +113,7 @@ function StatusPanel({ state }: { state: DpiState }) {
     <Panel className="px-5 py-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1" role="status">
-          <p className="flex items-center gap-2.5 text-[14px] font-medium text-foreground">
+          <p className="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
             <StatusDot tone={SERVICE_TONES[status.state]} />
             {t.title}: {m.network.states[status.state]}
           </p>
@@ -303,7 +303,7 @@ function SettingsPanel({ settings, activeProfile }: { settings: DpiSettings; act
   const headingId = useId();
   return (
     <Panel>
-      <PanelHeader icon={SlidersHorizontal} title={s.title} />
+      <PanelHeader title={s.title} />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
         <div>
           <h3 id={headingId} className="text-[12px] text-faint">

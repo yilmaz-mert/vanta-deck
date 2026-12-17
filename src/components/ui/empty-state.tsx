@@ -26,7 +26,7 @@ export function EmptyState({
       <div className="grid size-11 place-items-center rounded-xl border border-hairline bg-surface">
         <Icon className="size-5 text-muted-foreground" strokeWidth={1.75} aria-hidden />
       </div>
-      <h2 className="mt-4 text-[15px] font-medium text-foreground">{title}</h2>
+      <h2 className="mt-4 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
       <p className="mt-1.5 max-w-[50ch] text-[13px] leading-relaxed text-muted-foreground">{description}</p>
       {children}
     </div>

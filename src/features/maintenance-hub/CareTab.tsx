@@ -1,9 +1,10 @@
-import { ChevronDown, CheckCircle2, CircleAlert, CircleX, Download, Eraser, FolderOpen, Gamepad2, Info, PackageCheck, Power, Rocket, ScanSearch, Sparkles, TriangleAlert } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { CheckCircle2, ChevronDown, CircleAlert, CircleX, Download, Eraser, FolderOpen, Info, Power, ScanSearch, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -12,7 +13,7 @@ import { ScanBeam } from "@/components/ui/scan-beam";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { type CacheId, type CacheTarget, type CleanReport, errorMessage, ipc, type RuntimeState, type RuntimeStatus } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { formatCount, useT } from "@/i18n";
+import { formatCount, lower, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import {
   type CacheCategory,
@@ -82,7 +83,7 @@ export function CareTab() {
       {/* Only when something is missing: every runtime with its official download. */}
       {runtimesOpenByDefault(care.runtimes) ? (
         <Panel className="border-warning/35">
-          <PanelHeader icon={PackageCheck} title={c.runtimesMissing(missing.length)} />
+          <PanelHeader title={c.runtimesMissing(missing.length)} />
           <ul className="grid grid-cols-1 gap-2 px-5 pt-2 pb-5 @2xl:grid-cols-2">
             {care.runtimes.map((r) => (
               <RuntimeRow key={r.id} runtime={r} />
@@ -90,8 +91,6 @@ export function CareTab() {
           </ul>
         </Panel>
       ) : null}
-
-      <ReadinessStrip />
 
       {/* Side by side the startup panel takes exactly the cache panel's height (h-0 + min-h-full) and scrolls inside. */}
       <div className="grid grid-cols-1 items-stretch gap-3 @5xl:grid-cols-12">
@@ -115,7 +114,7 @@ function FirstScan() {
       <div className="flex items-start gap-4 px-6 py-6">
         <VantaLoader size={24} className="shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-medium text-foreground">{c.scanningTitle}</p>
+          <p className="text-[15px] font-medium text-foreground">{c.scanningTitle}</p>
           <p className="mt-0.5 text-[13px] text-muted-foreground">{c.readOnlyNote}</p>
           <ul className="mt-4 flex flex-col gap-2 text-[13px]">
             {SCAN_STEPS.map((step) => {
@@ -135,20 +134,9 @@ function FirstScan() {
   );
 }
 
-// ── Three-card health hero ────────────────────────────────────────────────
+// ── Health: one panel ─────────────────────────────────────────────────────
 
-function HeroCard({ icon: Icon, label, children }: { icon: typeof PackageCheck; label: string; children: ReactNode }) {
-  return (
-    <article className="card-edge flex min-w-0 flex-col rounded-[14px] border border-card-border bg-surface p-5">
-      <p className="flex items-center gap-2 text-[12px] text-faint">
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        {label}
-      </p>
-      {children}
-    </article>
-  );
-}
-
+/** The one number that can be acted on is large; the rest are lines beside it, what Windows is set to is below. */
 function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: CacheTarget[] }) {
   const c = useT().maintenance.care;
   const stats = useSystem((s) => s.stats);
@@ -158,93 +146,97 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
   const categories = cleanableByCategory(caches);
 
   return (
-    <section aria-label={c.health} className="grid grid-cols-1 gap-3 @3xl:grid-cols-3">
-      <HeroCard icon={PackageCheck} label={c.runtimes}>
-        <p className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="numeric text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">
-            {ready}/{total}
-          </span>
-          <span className="text-[13px] text-muted-foreground">{c.ready}</span>
-          {missing > 0 ? (
-            <span className="numeric inline-flex h-6 items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 text-[12px] font-medium text-warning">
-              <TriangleAlert className="size-3.5" aria-hidden />
-              {c.missingCount(missing)}
-            </span>
-          ) : (
-            <CheckCircle2 className="size-4 self-center text-foreground" aria-hidden />
-          )}
-        </p>
-        {missing === 0 ? (
-          <>
-            <button
-              type="button"
-              aria-expanded={versionsOpen}
-              onClick={() => setVersionsOpen((v) => !v)}
-              className="mt-auto flex items-center gap-1.5 self-start rounded pt-4 text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <ChevronDown className={cn("size-3.5 transition-transform", versionsOpen && "rotate-180")} aria-hidden />
-              {versionsOpen ? c.hideVersions : c.showVersions}
-            </button>
-            {versionsOpen ? (
-              <ul className="mt-2 flex flex-col gap-1.5 border-t border-hairline pt-2.5 text-[12px]">
-                {runtimes.map((r) => (
-                  // Two columns that wrap inside themselves; where the card is narrow, one under the other.
-                  <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 leading-relaxed">
-                    <span className="min-w-0 flex-[1_1_120px] break-words text-foreground">{r.name}</span>
-                    <span className="numeric min-w-0 flex-[2_1_170px] break-words text-muted-foreground">{r.detail}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </>
-        ) : (
-          <p className="mt-auto pt-4 text-[12px] leading-relaxed text-muted-foreground">{c.missingHint}</p>
-        )}
-      </HeroCard>
-
-      <HeroCard icon={Eraser} label={c.cleanable}>
-        <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{formatBytes(cleanable)}</p>
-        <div
-          role="img"
-          aria-label={c.breakdown(categories.map((x) => `${categoryLabel(x.category)} ${formatBytes(x.bytes)}`).join(", ") || c.none)}
-          className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-elevated ring-1 ring-hairline ring-inset"
-        >
-          {categories.map((x) => (
-            <span key={x.category} className={cn("h-full border-r border-canvas/70 last:border-r-0", CATEGORY_SWATCH[x.category])} style={{ width: `${(x.bytes / cleanable) * 100}%` }} />
-          ))}
-        </div>
-        {categories.length > 0 ? (
-          <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+    <Panel aria-label={c.health}>
+      <div className="grid grid-cols-1 gap-x-8 gap-y-6 p-5 @4xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{c.cleanable}</h2>
+          <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{formatBytes(cleanable)}</p>
+          <div
+            role="img"
+            aria-label={c.breakdown(categories.map((x) => `${categoryLabel(x.category)} ${formatBytes(x.bytes)}`).join(", ") || c.none)}
+            className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-track"
+          >
             {categories.map((x) => (
-              <li key={x.category} className="flex items-center gap-1.5">
-                <span aria-hidden className={cn("size-2 rounded-[3px]", CATEGORY_SWATCH[x.category])} />
-                {categoryLabel(x.category)}
-                <span className="numeric text-foreground">{formatBytes(x.bytes)}</span>
-              </li>
+              <span key={x.category} className={cn("h-full border-r border-surface last:border-r-0", CATEGORY_SWATCH[x.category])} style={{ width: `${(x.bytes / cleanable) * 100}%` }} />
             ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-[12px] text-muted-foreground">{c.nothingToClean}</p>
-        )}
-      </HeroCard>
-
-      <HeroCard icon={Sparkles} label={c.totalFreed}>
-        <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{stats ? formatBytes(stats.totalFreedBytes) : "…"}</p>
-        <p className="mt-auto pt-4 text-[12px] leading-relaxed text-muted-foreground">
-          {stats && stats.cleanRuns > 0 ? (
-            <Rich
-              text={c.freedRuns}
-              values={{
-                runs: <span className="numeric text-foreground">{stats.cleanRuns}</span>,
-                ago: <span className="numeric">{formatAgo(stats.lastCleanedAt)}</span>,
-              }}
-            />
+          </div>
+          {categories.length > 0 ? (
+            <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-muted-foreground">
+              {categories.map((x) => (
+                <li key={x.category} className="flex items-center gap-1.5">
+                  <span aria-hidden className={cn("size-2 rounded-[3px]", CATEGORY_SWATCH[x.category])} />
+                  {categoryLabel(x.category)}
+                  <span className="numeric text-foreground">{formatBytes(x.bytes)}</span>
+                </li>
+              ))}
+            </ul>
           ) : (
-            c.freedEmpty
+            <p className="mt-3 text-[12px] text-muted-foreground">{c.nothingToClean}</p>
           )}
-        </p>
-      </HeroCard>
-    </section>
+        </div>
+
+        <dl className="flex min-w-0 flex-col justify-center gap-4 border-hairline @4xl:border-l @4xl:pl-8">
+          <div className="min-w-0">
+            <dt className="text-[12px] text-faint">{c.runtimes}</dt>
+            <dd className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground">
+              <span>
+                <span className="numeric">
+                  {ready}/{total}
+                </span>{" "}
+                {lower(c.ready)}
+              </span>
+              {missing > 0 ? (
+                <Badge tone="warning" size="sm" className="numeric">
+                  <TriangleAlert aria-hidden />
+                  {c.missingCount(missing)}
+                </Badge>
+              ) : (
+                <button
+                  type="button"
+                  aria-expanded={versionsOpen}
+                  onClick={() => setVersionsOpen((v) => !v)}
+                  className="flex items-center gap-1 rounded text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {versionsOpen ? c.hideVersions : c.showVersions}
+                  <ChevronDown className={cn("size-3.5 transition-transform", versionsOpen && "rotate-180")} aria-hidden />
+                </button>
+              )}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[12px] text-faint">{c.totalFreed}</dt>
+            <dd className="mt-1 text-[13px] text-muted-foreground">
+              <span className="numeric text-foreground">{stats ? formatBytes(stats.totalFreedBytes) : "…"}</span>
+              <span className="mx-2 text-faint">·</span>
+              {stats && stats.cleanRuns > 0 ? (
+                <Rich
+                  text={c.freedRuns}
+                  values={{
+                    runs: <span className="numeric">{stats.cleanRuns}</span>,
+                    ago: <span className="numeric">{formatAgo(stats.lastCleanedAt)}</span>,
+                  }}
+                />
+              ) : (
+                c.freedEmpty
+              )}
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      {versionsOpen && missing === 0 ? (
+        <ul className="grid grid-cols-1 gap-x-8 gap-y-1.5 border-t border-hairline px-5 py-3 text-[12px] @3xl:grid-cols-2">
+          {runtimes.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 leading-relaxed">
+              <span className="min-w-0 flex-[1_1_120px] break-words text-foreground">{r.name}</span>
+              <span className="numeric min-w-0 flex-[1_1_170px] break-words text-muted-foreground">{r.detail}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <ReadinessStrip />
+    </Panel>
   );
 }
 
@@ -288,9 +280,8 @@ function ReadinessStrip() {
   const readiness = useSystem((s) => s.readiness);
   const step = useSystem((s) => s.scanSteps?.readiness);
   return (
-    <Panel aria-label={c.readinessLabel} className="flex-row flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3">
-      <span className="flex shrink-0 items-center gap-2 text-[13px] font-medium text-foreground" title={c.readinessTitle}>
-        <Gamepad2 className="size-4 text-muted-foreground" aria-hidden />
+    <section aria-label={c.readinessLabel} className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-hairline px-5 py-3">
+      <span className="shrink-0 text-[12px] text-faint" title={c.readinessTitle}>
         {c.gameReadiness}
       </span>
       {readiness === null ? (
@@ -310,7 +301,7 @@ function ReadinessStrip() {
         </ul>
       )}
       <span className="ml-auto hidden shrink-0 text-[12px] text-faint @4xl:inline">{c.readOnly}</span>
-    </Panel>
+    </section>
   );
 }
 
@@ -327,7 +318,6 @@ function StartupPanel({ className }: { className?: string }) {
     <Panel className={cn("flex flex-col overflow-hidden", className)}>
       <PanelHeader
         className="shrink-0"
-        icon={Rocket}
         title={c.startup}
         aside={<span className="numeric text-[12px] text-muted-foreground">{readiness === null ? "…" : items.length === 0 ? c.startupNone : c.startupCount(items.length)}</span>}
       />
@@ -418,7 +408,6 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
     <Panel className={className}>
       <ScanBeam active={scanning} />
       <PanelHeader
-        icon={Eraser}
         title={c.cacheTitle}
         aside={
           scanning ? (
@@ -471,7 +460,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
       <footer className="mt-2 flex flex-wrap items-center gap-3 border-t border-hairline px-5 py-3.5">
         {report ? (
           <p className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
-            <Sparkles className="size-4 text-muted-foreground" aria-hidden />
+            <CheckCircle2 className="size-4 shrink-0 text-foreground" aria-hidden />
             <span>
               <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
               {report.total.skippedFiles > 0 ? (
@@ -550,10 +539,10 @@ function GroupHeading({ title, note, warn, bytes }: { title: string; note: strin
       <h3 className="text-[12px] font-medium tracking-[0.01em] text-foreground">{title}</h3>
       <span className="text-[12px] text-faint">{note}</span>
       {warn ? (
-        <span className="inline-flex h-5 items-center gap-1 rounded-md border border-warning/30 bg-warning/[0.08] px-1.5 text-[11px] font-medium text-warning">
-          <Info className="size-3 shrink-0" aria-hidden />
+        <Badge tone="warning" size="sm">
+          <Info aria-hidden />
           {warn}
-        </span>
+        </Badge>
       ) : null}
       <span className="numeric ml-auto text-[12px] text-muted-foreground">{bytes > 0 ? formatBytes(bytes) : "—"}</span>
     </div>

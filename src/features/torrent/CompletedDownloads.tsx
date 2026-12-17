@@ -6,7 +6,9 @@ import { useReadyMove } from "@/app/ready-move";
 import { formatSize, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { InstallLine } from "@/components/game/InstallLine";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CARD } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { dateFormat, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -45,7 +47,7 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
   if (items.length === 0) return null;
   return (
     <section className="mt-6" aria-labelledby="completed-heading">
-      <h2 id="completed-heading" className="flex items-baseline gap-2 text-[13px] font-medium text-foreground">
+      <h2 id="completed-heading" className="flex items-baseline gap-2 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
         {t.heading}
         <span className="numeric text-[12px] font-normal text-faint">{items.length}</span>
         <span className="ml-auto flex items-center gap-1.5 text-[12px] font-normal text-faint">
@@ -116,21 +118,16 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
   const installed = item.installed;
 
   return (
-    <li className="card-edge relative flex h-full min-w-0 flex-col rounded-[14px] border border-card-border bg-surface px-5 py-4">
+    <li className={cn(CARD, "relative flex h-full min-w-0 flex-col px-5 py-4")}>
       <ScanBeam active={verifying} />
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[14px] font-medium text-foreground select-text" title={item.name}>
+          <h3 className="truncate text-[13px] font-medium text-foreground select-text" title={item.name}>
             {item.name}
           </h3>
           <p className="numeric mt-1.5 flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
-            <span
-              className={cn(
-                "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 font-sans font-medium text-foreground",
-                running ? "border-work-install/35 bg-work-install/10" : "border-hairline bg-elevated",
-              )}
-            >
-              {working ? <VantaLoader size={14} /> : installed ? <CircleCheck className="size-3.5" aria-hidden /> : null}
+            <Badge tone="strong" className={cn("font-sans", running && "border-work-install/35 bg-work-install/10")}>
+              {working ? <VantaLoader size={14} /> : installed ? <CircleCheck aria-hidden /> : null}
               {running
                 ? t.completed.installingBadge
                 : moving
@@ -140,7 +137,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
                     : installed
                       ? t.completed.installedBadge
                       : t.completed.badge}
-            </span>
+            </Badge>
             <span className="truncate">
               {t.completed.meta(formatSize(item.totalBytes), item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))}
             </span>

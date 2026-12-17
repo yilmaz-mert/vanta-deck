@@ -1,6 +1,7 @@
 import { CircleAlert, EthernetPort, Gauge, RotateCcw, ShieldCheck, TriangleAlert, Unplug, Wifi } from "lucide-react";
 import type { ReactNode } from "react";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input } from "@/components/ui/input";
@@ -76,7 +77,7 @@ function AdapterPanel({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) 
               options={dns.adapters.map((a) => ({ value: a.interfaceGuid, label: a.name }))}
             />
           ) : (
-            <p className="flex items-center gap-2 text-[14px] font-medium text-foreground">
+            <p className="flex items-center gap-2 text-[15px] font-medium text-foreground">
               <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate">{adapter.name}</span>
             </p>
@@ -149,7 +150,7 @@ function Providers({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) {
   return (
     <section aria-labelledby="dns-providers">
       <div className="flex min-h-8 items-center justify-between gap-4">
-        <h2 id="dns-providers" className="text-[14px] font-medium text-foreground">
+        <h2 id="dns-providers" className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
           {t.providers}
         </h2>
         <Button size="sm" disabled={probing} title={t.probeHint} onClick={() => void probeDns()}>
@@ -220,8 +221,8 @@ function ProviderCard({
     >
       <input type="radio" name="dns-provider" className="sr-only" checked={checked} disabled={disabled} onChange={() => pick(id)} />
       <span className="flex min-h-6 items-center gap-2">
-        <span className="truncate text-[14px] font-medium text-foreground">{t.profiles[id].name}</span>
-        {inUse ? <span className="rounded-md border border-hairline bg-elevated px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-foreground">{t.inUse}</span> : null}
+        <span className="truncate text-[13px] font-medium text-foreground">{t.profiles[id].name}</span>
+        {inUse ? <Badge tone="strong" size="sm">{t.inUse}</Badge> : null}
         <Latency id={id} />
       </span>
       <span className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t.profiles[id].text}</span>
@@ -243,7 +244,7 @@ function Latency({ id }: { id: DnsProfileId }) {
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2">
       {probe.fastest ? (
-        <span className="rounded-md border border-hairline-strong bg-elevated px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-foreground">{t.fastest}</span>
+        <Badge tone="strong" size="sm">{t.fastest}</Badge>
       ) : null}
       <span className="numeric text-[13px] text-foreground" aria-label={t.latency(probe.ms)}>
         {probe.ms} ms

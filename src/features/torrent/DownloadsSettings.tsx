@@ -1,4 +1,4 @@
-import { Download, FolderInput, Gauge, RotateCcw } from "lucide-react";
+import { FolderInput, Gauge, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,7 @@ export function DownloadsSettingsSection() {
 
   return (
     <Panel>
-      <PanelHeader icon={Download} title={s.title} />
+      <PanelHeader title={s.title} />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
         <div data-setting="download-folder">
           <p className="text-[13px] font-medium text-foreground">{s.folder}</p>

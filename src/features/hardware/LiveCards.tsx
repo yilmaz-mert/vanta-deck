@@ -1,4 +1,3 @@
-import { Cpu, Gpu, type LucideIcon, MemoryStick } from "lucide-react";
 import type { ReactNode } from "react";
 import { useHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
@@ -45,7 +44,7 @@ function GpuCard({ index, details }: { index: number; details: boolean }) {
   const missing = useLive((telemetry) => telemetry !== null && telemetry.readings.gpus[index] === undefined);
   const of = (read: (gpu: GpuReading) => string) => (telemetry: HardwareTelemetry) => known(telemetry.readings.gpus[index], read);
   return (
-    <Card icon={Gpu} title={t.gpu} model={of((gpu) => gpu.name)}>
+    <Card title={t.gpu} model={of((gpu) => gpu.name)}>
       {/* The last minute is kept for the first card only. */}
       <Headline what={t.gpu} temp={(r) => r.readings.gpus[index]?.tempC} load={(r) => r.readings.gpus[index]?.loadPercent} temps={index === 0 ? "gpuTemp" : null} loads={index === 0 ? "gpuLoad" : null} />
       {missing ? (
@@ -73,7 +72,7 @@ function CpuCard({ details }: { details: boolean }) {
   const withService = useLive((telemetry) => telemetry === null || telemetry.service !== null);
   const ccds = useLive((telemetry) => telemetry?.readings.cpu.ccdTempsC.length ?? 0);
   return (
-    <Card icon={Cpu} title={t.cpu} model={(r) => (withService ? r.readings.cpu.name || UNKNOWN : t.needsService)}>
+    <Card title={t.cpu} model={(r) => (withService ? r.readings.cpu.name || UNKNOWN : t.needsService)}>
       <Headline what={t.cpu} temp={(r) => r.readings.cpu.tempC} load={(r) => r.readings.cpu.loadPercent} temps="cpuTemp" loads="cpuLoad" />
       <Values>
         <Value term={t.load} read={(r) => known(r.readings.cpu.loadPercent, formatWholePercent)} />
@@ -102,7 +101,7 @@ function MemoryCard({ details }: { details: boolean }) {
   );
   const rows = (from: number, to: number, row: (i: number) => ReactNode) => Array.from({ length: Math.max(0, to - from) }, (_, i) => row(from + i));
   return (
-    <Card icon={MemoryStick} title={t.memory} model={({ readings: { memory } }) => t.of(formatBytes(memory.usedBytes), formatBytes(memory.totalBytes))}>
+    <Card title={t.memory} model={({ readings: { memory } }) => t.of(formatBytes(memory.usedBytes), formatBytes(memory.totalBytes))}>
       <Headline what={t.used} temp={() => null} load={(r) => memoryPercent(r.readings.memory)} temps={null} loads="memory" />
       <Values>{temps > 0 ? rows(0, Math.min(3, temps), drive) : rows(0, Math.min(3, volumes), volume)}</Values>
       {details && (temps > 3 || (temps > 0 ? volumes : volumes - 3) > 0) ? (
@@ -120,15 +119,12 @@ function MemoryCard({ details }: { details: boolean }) {
 /** Old numbers look old (`data-stale` on the page). */
 const AGED = "transition-opacity duration-150 group-data-stale/hardware:opacity-45";
 
-function Card({ icon: Icon, title, model, children }: { icon: LucideIcon; title: string; model: (telemetry: HardwareTelemetry) => string; children: ReactNode }) {
+function Card({ title, model, children }: { title: string; model: (telemetry: HardwareTelemetry) => string; children: ReactNode }) {
   const name = useLive((telemetry) => (telemetry === null ? "" : model(telemetry)));
   return (
     <Panel className="@container">
       <header className="flex flex-col gap-0.5 px-5 pt-4">
-        <h2 className="flex items-center gap-2.5 text-[13px] font-medium text-foreground">
-          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          {title}
-        </h2>
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
         <p className="h-[18px] truncate text-[12px] leading-[18px] text-muted-foreground" title={name}>
           {name}
         </p>

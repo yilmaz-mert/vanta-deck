@@ -1,4 +1,4 @@
-import { Check, Command, Cpu } from "lucide-react";
+import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { useUiStore } from "@/app/ui-store";
@@ -23,7 +23,7 @@ export function ControlsSection() {
 
   return (
     <Panel data-setting="controls">
-      <PanelHeader icon={Command} title={t.title} />
+      <PanelHeader title={t.title} />
       <ul className="flex flex-col px-5 pb-2">
         <ControlRow
           title={t.palette}
@@ -127,7 +127,7 @@ export function CoreSection() {
 
   return (
     <Panel data-setting="core">
-      <PanelHeader icon={Cpu} title={t.title} />
+      <PanelHeader title={t.title} />
       <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-8 px-5 pt-3 pb-4">
         <Stat term={t.version}>{ready ? `v${ready.info.version}` : placeholder}</Stat>
         <Stat term={t.eventBus}>
@@ -158,7 +158,7 @@ export function CoreSection() {
             <ul className="flex flex-wrap gap-1.5">
               {row.items.map((item) => (
                 <li key={item.id}>
-                  <Badge tone={item.status}>
+                  <Badge tone={item.status === "planned" ? "neutral" : "strong"}>
                     {item.status === "done" ? <Check aria-hidden /> : null}
                     {t.roadmap[item.id]}
                     {item.status === "next" ? <span className="text-faint">{t.next}</span> : null}

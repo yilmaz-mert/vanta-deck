@@ -1,4 +1,4 @@
-import { ArrowRight, Fan } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useHardware, useLiveHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
@@ -19,10 +19,7 @@ export function HardwareStrip() {
 
   return (
     <Panel className="flex-1 flex-row flex-wrap items-center gap-x-8 gap-y-3 px-5 py-3.5">
-      <h2 className="flex items-center gap-2.5 text-[13px] font-medium text-foreground">
-        <Fan className="size-4 text-muted-foreground" aria-hidden />
-        {t.overview.title}
-      </h2>
+      <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.overview.title}</h2>
       <dl className="flex flex-1 flex-wrap items-baseline gap-x-8 gap-y-2">
         <Item term={t.cards.cpu} value={cpu === null ? "—" : formatTemp(cpu)} numeric />
         <Item term={t.cards.gpu} value={gpu === null ? "—" : formatTemp(gpu)} numeric />

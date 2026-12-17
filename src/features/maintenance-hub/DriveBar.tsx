@@ -2,6 +2,7 @@ import { HardDrive, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Badge } from "@/components/ui/badge";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { SegmentedStorageBar, type StorageSegment, StorageLegend } from "@/components/ui/segmented-storage-bar";
 import type { Drive } from "@/lib/tauri";
@@ -130,10 +131,10 @@ export function DriveCard({
           <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{driveName(drive)}</h3>
           {drive.isSystem ? <span className="shrink-0 text-[12px] text-faint">{d.system}</span> : null}
           {crowded ? (
-            <span className="numeric ml-auto inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-1.5 text-[12px] font-medium text-warning">
-              <TriangleAlert className="size-3.5" aria-hidden />
+            <Badge tone="warning" className="numeric ml-auto">
+              <TriangleAlert aria-hidden />
               {d.full(usedPercent(drive))}
-            </span>
+            </Badge>
           ) : (
             <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">{d.full(usedPercent(drive))}</span>
           )}

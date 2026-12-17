@@ -61,7 +61,7 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
   if (!detail || !status) {
     return (
       <Panel className="col-span-12 @3xl:col-span-5">
-        <PanelHeader icon={CloudUpload} title={t.title} />
+        <PanelHeader title={t.title} />
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{failed ? t.game.unreadable : t.game.loading}</p>
       </Panel>
     );
@@ -128,7 +128,6 @@ function NotConnectedPanel({ game, onChange }: { game: CloudGame | undefined; on
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
       <PanelHeader
-        icon={CloudUpload}
         title={t.title}
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -176,7 +175,7 @@ function SummaryPanel({
 
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
-      <PanelHeader icon={CloudUpload} title={t.title} aside={<SaveStateLabel state={game.state} job={job} />} />
+      <PanelHeader title={t.title} aside={<SaveStateLabel state={game.state} job={job} />} />
       <div className="flex flex-1 flex-col gap-4 px-5 pt-3 pb-5">
         <div className="flex items-end gap-4">
           <SnapshotSlots count={snapshots.length} keep={keep} size="lg" />
@@ -278,7 +277,7 @@ function LocationsPanel({
 
   return (
     <Panel className="col-span-12">
-      <PanelHeader icon={FolderSearch} title={g.locationsTitle} />
+      <PanelHeader title={g.locationsTitle} />
       <div className="grid gap-x-8 gap-y-6 px-5 pt-2 pb-5 @3xl:grid-cols-2">
         <section aria-label={g.locations} className="min-w-0">
           <p className="text-[12px] text-faint">

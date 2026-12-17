@@ -223,7 +223,7 @@ function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () =
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
       <SearchX className="size-5 text-faint" aria-hidden />
-      <p className="text-[14px] font-medium text-foreground">{s.noneFound}</p>
+      <p className="text-[15px] font-medium text-foreground">{s.noneFound}</p>
       <p className="max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">
         <Rich text={s.checked(stats.foldersChecked)} values={{ count: <span className="numeric text-foreground">{stats.foldersChecked}</span> }} />{" "}
         {reason}

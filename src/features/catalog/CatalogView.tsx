@@ -1,13 +1,15 @@
-import { Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, RefreshCw, RotateCcw, Search, Settings2, Sparkles } from "lucide-react";
+import { ArrowUp, Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, RefreshCw, RotateCcw, Search, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { CoverPlate } from "@/components/game/GameCover";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { CARD } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { dateFormat, formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -153,7 +155,7 @@ export function CatalogView() {
           />
           <span
             aria-live="polite"
-            className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12.5px] text-faint @2xl:block"
+            className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12px] text-faint @2xl:block"
           >
             <Rich text={p.total} values={{ count: <span className="numeric text-muted-foreground">{formatCount(total)}</span> }} />
           </span>
@@ -182,7 +184,7 @@ export function CatalogView() {
       ) : !loaded ? (
         <ul aria-hidden className="mt-5 grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
           {Array.from({ length: 12 }, (_, i) => (
-            <li key={i} className="card-edge rounded-[14px] border border-card-border bg-surface p-2.5">
+            <li key={i} className={cn(CARD, "p-2.5")}>
               <div className="aspect-[2/3] w-full animate-pulse rounded-[6px] bg-elevated" />
               <div className="mt-3 h-3 w-2/3 animate-pulse rounded bg-elevated" />
               <div className="mt-2 mb-1 h-3 w-1/3 animate-pulse rounded bg-elevated" />
@@ -280,7 +282,7 @@ function SourceChip({ name, pick, left, onClick }: { name: string; pick: SourceP
       title={`${name}\n${p.pickHint}`}
       onClick={onClick}
       className={cn(
-        "flex h-7 max-w-[220px] min-w-[64px] items-center gap-1.5 rounded-md border px-2 text-[12.5px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex h-7 max-w-[220px] min-w-[64px] items-center gap-1.5 rounded-md border px-2 text-[12px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
         pick === "only"
           ? "border-brand/55 bg-brand/12 text-foreground"
           : pick === "hide"
@@ -351,7 +353,7 @@ function CatalogCard({ item }: { item: CatalogItem }) {
   };
 
   return (
-    <li className="card-edge flex h-full min-w-0 flex-col rounded-[14px] border border-card-border bg-surface p-2.5">
+    <li className={cn(CARD, "flex h-full min-w-0 flex-col p-2.5")}>
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[6px] border border-hairline bg-elevated">
         {src !== null ? (
           <img
@@ -375,13 +377,13 @@ function CatalogCard({ item }: { item: CatalogItem }) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col px-1 pt-2.5">
-        <p className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-faint">
+        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-faint">
           <span className="min-w-0 truncate rounded border border-hairline px-1.5 leading-[18px] text-muted-foreground">{item.sourceName}</span>
           {item.uploadTs !== null ? (
             <span className="numeric shrink-0">{dateFormat({ dateStyle: "medium" }).format(new Date(item.uploadTs * 1000))}</span>
           ) : null}
         </p>
-        <h2 className="mt-1.5 line-clamp-2 text-[13.5px] leading-snug font-medium text-pretty text-foreground select-text" title={item.title}>
+        <h2 className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground select-text" title={item.title}>
           {item.cleanTitle}
         </h2>
         <p className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-[12px] text-muted-foreground">
@@ -429,15 +431,9 @@ function MatchBadge({ match }: { match: LibraryMatch }) {
   if (match === "none") return null;
   const update = match === "possibleUpdate";
   return (
-    <span
-      title={update ? p.updateTitle : undefined}
-      className={cn(
-        "absolute top-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium",
-        update ? "border-transparent bg-brand-strong text-primary-foreground" : "border-hairline bg-surface/90 text-foreground",
-      )}
-    >
-      {update ? <Sparkles className="size-3 shrink-0" aria-hidden /> : <Check className="size-3 shrink-0" aria-hidden />}
+    <Badge tone="strong" size="sm" title={update ? p.updateTitle : undefined} className="absolute top-2 left-2 max-w-[calc(100%-1rem)] bg-surface/90">
+      {update ? <ArrowUp className="text-brand" aria-hidden /> : <Check aria-hidden />}
       <span className="truncate">{update ? p.update : p.installed}</span>
-    </span>
+    </Badge>
   );
 }
