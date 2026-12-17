@@ -1,4 +1,5 @@
-//! What the taskbar button shows of this module's work (`core::taskbar`).
+//! What the taskbar button shows of this module's work (`core::taskbar`), and
+//! whether the tray widget is to be kept ready for it (`core::tray`).
 //!
 //! [`Feed`] keeps the two sources apart — the Vanta engine install and the
 //! downloads — and shows the install while one runs. The repack's own wizard
@@ -10,6 +11,7 @@ use tauri::AppHandle;
 
 use super::model::{InstallEngine, InstallPhase, InstallProgress, TorrentRow, TorrentStatus};
 use crate::core::taskbar::{self, Work};
+use crate::core::tray;
 
 #[derive(Default)]
 struct Parts {
@@ -42,7 +44,9 @@ impl Feed {
     fn update(&self, change: impl FnOnce(&mut Parts)) {
         let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut parts);
-        taskbar::show(&self.app, parts.install.or(parts.downloads));
+        let work = parts.install.or(parts.downloads);
+        taskbar::show(&self.app, work);
+        tray::work_goes_on(&self.app, matches!(work, Some(Work::Running(_))));
     }
 }
 

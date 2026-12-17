@@ -39,10 +39,27 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     })
 }
 
+/// The library as it is shown: games set aside ([`set_gone`]) are not in it.
 pub fn list_games(conn: &Connection) -> AppResult<Vec<Game>> {
-    let mut stmt = conn.prepare_cached(&format!("SELECT {GAME_COLUMNS} FROM games ORDER BY title COLLATE NOCASE"))?;
+    games_where(conn, "gone_at IS NULL")
+}
+
+/// Records of games that are not on this PC any more.
+pub fn games_aside(conn: &Connection) -> AppResult<Vec<Game>> {
+    games_where(conn, "gone_at IS NOT NULL")
+}
+
+fn games_where(conn: &Connection, filter: &str) -> AppResult<Vec<Game>> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {GAME_COLUMNS} FROM games WHERE {filter} ORDER BY title COLLATE NOCASE"))?;
     let games = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(games)
+}
+
+/// Sets a record aside with its playtime and notes, or takes it out again
+/// (`None`). `false`: it was that way already, or is not there any more.
+pub fn set_gone(conn: &Connection, id: &str, at: Option<i64>) -> AppResult<bool> {
+    let changed = conn.execute("UPDATE games SET gone_at = ?2 WHERE id = ?1 AND (gone_at IS NULL) <> (?2 IS NULL)", params![id, at])?;
+    Ok(changed > 0)
 }
 
 pub fn find_game(conn: &Connection, id: &str) -> AppResult<Option<Game>> {
@@ -57,13 +74,14 @@ pub fn get_game(conn: &Connection, id: &str) -> AppResult<Game> {
 
 /// Lower-cased exe paths already in the library (for scan previews).
 pub fn known_exe_paths(conn: &Connection) -> AppResult<Vec<String>> {
-    let mut stmt = conn.prepare_cached("SELECT lower(exe_path) FROM games")?;
+    let mut stmt = conn.prepare_cached("SELECT lower(exe_path) FROM games WHERE gone_at IS NULL")?;
     let paths = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paths)
 }
 
-/// Inserts every game whose exe is not in the library yet, in one transaction.
-/// Returns the inserted ids alongside the counts.
+/// Inserts every game whose exe is not in the library yet, in one transaction;
+/// one that was set aside comes back as it was. Returns the ids of both
+/// alongside the counts.
 pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppResult<(ImportReport, Vec<String>)> {
     let tx = conn.transaction()?;
     let mut ids = Vec::with_capacity(games.len());
@@ -71,12 +89,14 @@ pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppRe
         let mut stmt = tx.prepare_cached(
             "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, launch_via_steam)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
-             ON CONFLICT(exe_path) DO NOTHING",
+             ON CONFLICT(exe_path) DO UPDATE SET gone_at = NULL WHERE gone_at IS NOT NULL
+             RETURNING id",
         )?;
         for game in games {
             let id = uuid::Uuid::new_v4().to_string();
             let via_steam = steam::in_steam_library(&game.install_dir);
-            if stmt.execute(params![id, game.title, game.exe_path, game.install_dir, now, via_steam])? == 1 {
+            let row = params![id, game.title, game.exe_path, game.install_dir, now, via_steam];
+            if let Some(id) = stmt.query_row(row, |r| r.get(0)).optional()? {
                 ids.push(id);
             }
         }
@@ -504,6 +524,30 @@ mod tests {
 
             let titles: Vec<String> = list_games(c)?.into_iter().map(|g| g.title).collect();
             assert_eq!(titles, ["Celeste", "Hades"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_game_set_aside_is_not_listed_and_comes_back_as_it_was() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\Hades.exe"), new_game("Celeste", "C:\\Celeste.exe")], 10)?;
+            set_extras(c, &ids[0], "", "Yama: 1.2", 11)?;
+            let before = get_game(c, &ids[0])?;
+            assert!(set_gone(c, &ids[0], Some(20))?);
+            assert!(!set_gone(c, &ids[0], Some(21))?, "once");
+            assert_eq!(list_games(c)?.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["Celeste"]);
+            assert_eq!(games_aside(c)?, std::slice::from_ref(&before));
+            assert_eq!(known_exe_paths(c)?, ["c:\\celeste.exe"], "a scan offers it again");
+            assert!(set_gone(c, &ids[0], None)? && !set_gone(c, &ids[0], None)?);
+            assert_eq!(get_game(c, &ids[0])?, before);
+
+            set_gone(c, &ids[0], Some(30))?;
+            let (report, back) = insert_games(c, &[new_game("Hades (2)", "c:\\hades.EXE"), new_game("Celeste", "C:\\Celeste.exe")], 40)?;
+            assert_eq!((report, back), (ImportReport { added: 1, skipped: 1 }, vec![ids[0].clone()]));
+            assert_eq!(list_games(c)?.into_iter().find(|g| g.id == ids[0]), Some(before), "its own title, notes and playtime");
+            assert!(!set_gone(c, "missing", Some(1))?);
             Ok(())
         })
     }

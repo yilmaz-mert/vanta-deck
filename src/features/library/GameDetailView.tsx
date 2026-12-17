@@ -1,7 +1,6 @@
-import { ArrowLeft, Ban, FolderOpen, HardDrive, Pencil, Play, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, FolderOpen, HardDrive, Pencil, Play, Star } from "lucide-react";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useState } from "react";
 import {
-  attempt,
   attemptDone,
   formatDate,
   mutateGame,
@@ -10,14 +9,12 @@ import {
   launchGame,
   useLibrary,
 } from "@/app/library";
-import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { SessionClock } from "@/components/game/SessionClock";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
@@ -31,7 +28,7 @@ import { MoveGameRow } from "./MoveGameButton";
 import { PatchNotesSection } from "./PatchNotesSection";
 import { ScreenshotsSection } from "./ScreenshotsSection";
 import { TechStrip } from "./TechStrip";
-import { UninstallRow } from "./UninstallButton";
+import { UninstallIconButton, UninstallRow } from "./UninstallButton";
 
 const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ default: m.EditGameDialog })));
 
@@ -51,7 +48,6 @@ export function GameDetailView({ id }: { id: string }) {
   const startedAt = useLibrary((s) => s.running[id]);
   const closeGame = useUiStore((s) => s.closeGame);
   const [editing, setEditing] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
 
   if (!game) {
     return load === "loading" ? null : (
@@ -108,16 +104,7 @@ export function GameDetailView({ id }: { id: string }) {
                 <span className={labelled.text}>{d.edit}</span>
               </Button>
               <FavoriteButton game={game} />
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={d.remove}
-                title={d.remove}
-                onClick={() => setConfirmRemove(true)}
-                className="hover:text-destructive"
-              >
-                <Trash2 />
-              </Button>
+              <UninstallIconButton gameId={game.id} className="hover:text-destructive" />
             </div>
           </div>
         </div>
@@ -168,7 +155,6 @@ export function GameDetailView({ id }: { id: string }) {
       </div>
 
       <Suspense fallback={null}>{editing ? <EditGameDialog game={game} onClose={() => setEditing(false)} /> : null}</Suspense>
-      <RemoveDialog game={game} open={confirmRemove} onOpenChange={setConfirmRemove} />
     </div>
   );
 }
@@ -309,69 +295,5 @@ function PathStat({ term, value }: { term: string; value: string }) {
         {value}
       </dd>
     </div>
-  );
-}
-
-function RemoveDialog({ game, open, onOpenChange }: { game: Game; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const t = useT();
-  const d = t.library.detail;
-  const [working, setWorking] = useState<"remove" | "ignore" | null>(null);
-  const removing = working !== null;
-
-  const leave = () => {
-    onOpenChange(false);
-    useUiStore.getState().closeGame();
-  };
-  const remove = async () => {
-    setWorking("remove");
-    const done = await attemptDone(getT().library.detail.removeFailed, () => ipc.library.remove(game.id));
-    setWorking(null);
-    if (!done) return;
-    leave();
-    notify({ tone: "success", title: getT().library.detail.removed(game.title) });
-  };
-  /** Forgets the entry and keeps its folder out of later scans. */
-  const ignore = async () => {
-    setWorking("ignore");
-    const left = await attempt(getT().library.ignore.failed, () => ipc.library.ignoreGame(game.id));
-    setWorking(null);
-    if (!left) return;
-    leave();
-    notify({ tone: "info", title: getT().library.ignore.done(game.title), message: getT().library.ignore.undoHint });
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => !removing && onOpenChange(next)}>
-      <DialogContent
-        size="sm"
-        title={d.removeTitle(game.title)}
-        description={d.removeBody}
-      >
-        <DialogBody className="pb-1">
-          <p className="numeric truncate rounded-lg border border-hairline bg-canvas px-3 py-2 text-[12px] text-muted-foreground" title={game.installDir}>
-            {game.installDir}
-          </p>
-          <p className="mt-3 text-[12px] leading-relaxed text-faint">{d.removeHint}</p>
-          <p className="mt-2 text-[12px] leading-relaxed text-faint">{t.library.ignore.dialogHint}</p>
-        </DialogBody>
-        <DialogFooter className="justify-end">
-          <Button variant="ghost" className="mr-auto" disabled={removing} onClick={() => void ignore()}>
-            {working === "ignore" ? <VantaLoader tone="mono" /> : <Ban />}
-            {t.library.ignore.action}
-          </Button>
-          <Button onClick={() => onOpenChange(false)} disabled={removing}>
-            {t.common.cancel}
-          </Button>
-          <Button
-            variant="danger"
-            disabled={removing}
-            onClick={() => void remove()}
-          >
-            {working === "remove" ? <VantaLoader tone="mono" /> : <Trash2 />}
-            {d.remove}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

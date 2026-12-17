@@ -248,6 +248,17 @@ export interface UninstallReport {
   recordRemoved: boolean;
 }
 
+export interface GameName {
+  id: string;
+  title: string;
+}
+
+/** `model::PresenceChange`: games that are not on this PC any more, and those that are back. */
+export interface LibraryPresence {
+  gone: GameName[];
+  back: GameName[];
+}
+
 /** `model::ArtworkKind` */
 export type ArtworkKind = "cover" | "hero" | "logo";
 
@@ -2193,6 +2204,8 @@ const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 const GAME_STATUS_EVENT = "vanta://game-status";
 /** Mirrors `library::service::LIBRARY_CHANGED_EVENT`; broadcast to every window. */
 const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
+/** Mirrors `library::service::PRESENCE_EVENT`; broadcast to every window. */
+const LIBRARY_PRESENCE_EVENT = "vanta://library-presence";
 /** Mirrors `library::service::GAME_MOVE_EVENT`. */
 const GAME_MOVE_EVENT = "vanta://game-move-progress";
 /** Mirrors `torrent::service::PLACE_EVENT`; `gameId` is the finished download's id. */
@@ -2291,6 +2304,11 @@ function isRecord(p: unknown): p is Record<string, unknown> {
 }
 
 const isMovePhase = oneOf<GameMovePhase>({ scanning: true, copying: true, verifying: true, finalizing: true });
+
+function isLibraryPresence(p: unknown): p is LibraryPresence {
+  const names = (list: unknown) => Array.isArray(list) && list.every((g) => isRecord(g) && typeof g.id === "string" && typeof g.title === "string");
+  return isRecord(p) && names(p.gone) && names(p.back);
+}
 
 function isGameMoveProgress(p: unknown): p is GameMoveProgress {
   return (
@@ -2493,6 +2511,12 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onLibraryChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(LIBRARY_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  onLibraryPresence: (handler: (change: LibraryPresence) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(LIBRARY_PRESENCE_EVENT, (e) => {
+          if (isLibraryPresence(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
   onGameMove: (handler: (progress: GameMoveProgress) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(GAME_MOVE_EVENT, (e) => {

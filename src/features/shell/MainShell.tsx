@@ -11,7 +11,7 @@ import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
-import { useUninstall } from "@/app/uninstall";
+import { ensurePresence, useUninstall } from "@/app/uninstall";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
 import "@/features/catalog/catalogCommands";
@@ -62,6 +62,7 @@ export function MainShell() {
     announceMain();
     ensureCoreStatus();
     ensureLibrary();
+    ensurePresence();
     ensureCatalog();
     ensureTorrents();
     ensureAutomation();

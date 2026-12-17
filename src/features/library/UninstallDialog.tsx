@@ -2,22 +2,23 @@ import { AppWindow, CircleAlert, CloudUpload, ExternalLink, FolderOpen, Info, Tr
 import { type ReactNode, useEffect, useState } from "react";
 import { backupGame, loadCloudGames, useCloud } from "@/app/cloud";
 import { attemptDone, formatBytes } from "@/app/library";
-import { closeUninstall, forgetGame, startUninstall, type UninstallTarget, useUninstall } from "@/app/uninstall";
+import { closeUninstall, forgetGame, ignoreGame, startUninstall, type UninstallTarget, useUninstall } from "@/app/uninstall";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Fact } from "@/components/game/MoveProgress";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { formatCount, getT, useT } from "@/i18n";
 import { isActivePhase } from "@/lib/cloud-sync";
-import { errorMessage, ipc, type UninstallPlan } from "@/lib/tauri";
+import { errorMessage, ipc, type UninstallMethod, type UninstallPlan } from "@/lib/tauri";
 import { saveAdvice, type UninstallEnd } from "@/lib/uninstall-rules";
 import { cn } from "@/lib/utils";
 
 /**
- * Removes a game from the disk: how it goes is read first (`library::uninstall`
- * in Rust), then Steam, its own uninstaller or Windows does it; only a folder
- * nobody else is responsible for is deleted here, after a second question.
- * Closing the dialog does not stop the work (`app/uninstall` follows it).
+ * The one place a game is removed: from the disk, or only from the library.
+ * How it leaves the disk is read first (`library::uninstall` in Rust), then
+ * Steam, its own uninstaller or Windows does it; only a folder nobody else is
+ * responsible for is deleted here, after a second question. Closing the dialog
+ * does not stop the work (`app/uninstall` follows it).
  */
 export function UninstallDialog() {
   const target = useUninstall((s) => s.target);
@@ -56,6 +57,8 @@ function Removal({ game }: { game: UninstallTarget }) {
   const ended = useUninstall((s) => (s.ended?.gameId === game.id ? s.ended : null));
   const failure = useUninstall((s) => (s.failure?.gameId === game.id ? s.failure : null));
   const { plan, error } = usePlan(game.id, method !== null);
+  const [choice, setChoice] = useState<Choice>("disk");
+  const [notGame, setNotGame] = useState(false);
   const [keepRecord, setKeepRecord] = useState(false);
   const [confirming, setConfirming] = useState(false);
   // The game is not whole any more: what is left goes too, or stays without it.
@@ -74,62 +77,45 @@ function Removal({ game }: { game: UninstallTarget }) {
     );
   }
 
-  if (plan === null) {
-    return (
-      <DialogContent title={leftover ? u.leftoverTitle(game.title) : u.title(game.title)}>
-        <DialogBody>
-          {error === null ? (
-            <p className="flex items-center gap-3 text-[13px] text-muted-foreground">
-              <VantaLoader size={16} className="shrink-0" />
-              {u.reading}
-            </p>
-          ) : (
-            <Line tone="error">{error}</Line>
-          )}
-        </DialogBody>
-        <DialogFooter className="justify-end">
-          <Button onClick={closeUninstall}>{t.common.close}</Button>
-        </DialogFooter>
-      </DialogContent>
-    );
-  }
+  // Not on the disk, or refused by Rust: only the library can let go of it.
+  const picked = error !== null || plan?.method === "record" ? "library" : choice;
+  // While the folder is read, the likely answer holds the place of the real one.
+  const likely = plan?.method ?? (game.steamAppId === null ? "own" : "steam");
+  const folder = plan?.folder ?? game.installDir;
 
   const start = () => {
+    if (plan === null) return;
     setConfirming(false);
     void startUninstall(game, plan, keepRecord);
   };
-
   const openFolder = () => void attemptDone(getT().library.notices.folderOpenFailed, () => ipc.library.openFolder(game.id));
 
   return (
-    <DialogContent
-      title={confirming ? u.confirmTitle : leftover ? u.leftoverTitle(game.title) : u.title(game.title)}
-      description={leftover ? undefined : u.how[plan.method]}
-    >
+    <DialogContent title={confirming ? u.confirmTitle : leftover ? u.leftoverTitle(game.title) : u.title(game.title)}>
       {/* The second question lies over the first and keeps its height, so the footer stays where it was. */}
       <DialogBody className="grid">
         <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", confirming && "invisible")}>
           {ended ? <Line tone={ended.end === "kept" ? "info" : "warning"}>{endText(u, ended.end, ended.report.left)}</Line> : null}
-          <PlanFacts plan={plan} />
-          {plan.links > 0 && plan.method === "folder" ? <Line tone="info">{u.links(plan.links)}</Line> : null}
-          <SavesNote game={game} plan={plan} />
-          {failure ? <Line tone={failure.declined ? "info" : "error"}>{failure.message}</Line> : null}
-          {(plan.method === "own" || plan.method === "folder") && !leftover ? (
-            <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
-              <input
-                type="checkbox"
-                checked={keepRecord}
-                onChange={(e) => setKeepRecord(e.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-brand-control"
-              />
-              <span>
-                {u.keepRecord}
-                <span className="block text-[12px] text-muted-foreground">{u.keepRecordHint}</span>
-              </span>
-            </label>
-          ) : null}
+          {leftover ? null : <Choices picked={picked} plan={plan} error={error} onPick={setChoice} />}
+          <PlanFacts folder={folder} plan={plan} measured={likely !== "steam" && likely !== "record" && error === null} />
+          {/* Both answers' notes share one place: choosing moves nothing. */}
+          <div className="grid">
+            <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", picked !== "disk" && "invisible")}>
+              {plan !== null && plan.links > 0 && plan.method === "folder" ? <Line tone="info">{u.links(plan.links)}</Line> : null}
+              {error === null ? <SavesNote game={game} folder={folder} method={likely} /> : null}
+              {failure ? <Line tone={failure.declined ? "info" : "error"}>{failure.message}</Line> : null}
+              {leftover ? null : likely === "steam" || likely === "windows" ? (
+                <Line tone="info">{u.leavesBySelf}</Line>
+              ) : (
+                <Check checked={keepRecord} onChange={setKeepRecord} label={u.keepRecord} hint={u.keepRecordHint} />
+              )}
+            </div>
+            <div className={cn("col-start-1 row-start-1 min-w-0", picked !== "library" && "invisible")}>
+              <Check checked={notGame} onChange={setNotGame} label={u.notGame} hint={u.notGameHint} />
+            </div>
+          </div>
         </div>
-        {confirming ? (
+        {confirming && plan !== null ? (
           <div className="col-start-1 row-start-1 min-w-0">
             <p className="text-[13px] leading-relaxed text-foreground tabular-nums">{u.confirmBody(formatCount(plan.files), formatBytes(plan.bytes))}</p>
             <p className="numeric mt-3 rounded-lg border border-hairline bg-canvas px-3 py-2 text-[12px] break-all text-foreground select-text">{plan.folder}</p>
@@ -150,7 +136,7 @@ function Removal({ game }: { game: UninstallTarget }) {
         </DialogFooter>
       ) : (
         <DialogFooter key="ask" className="justify-end">
-          {plan.method !== "record" ? (
+          {plan?.method !== "record" ? (
             <Button variant="ghost" className="mr-auto" onClick={openFolder}>
               <FolderOpen />
               {t.library.detail.openFolder}
@@ -163,10 +149,71 @@ function Removal({ game }: { game: UninstallTarget }) {
               {t.common.cancel}
             </Button>
           )}
-          <Action plan={plan} leftover={leftover} onStart={start} onAsk={() => setConfirming(true)} />
+          {picked === "library" ? (
+            <Button variant="danger" className={ACTION} onClick={() => void (notGame ? ignoreGame(game) : forgetGame(game))}>
+              <Trash2 />
+              {t.library.detail.remove}
+            </Button>
+          ) : (
+            <DiskAction plan={plan} leftover={leftover} onStart={start} onAsk={() => setConfirming(true)} />
+          )}
         </DialogFooter>
       )}
     </DialogContent>
+  );
+}
+
+type Choice = "disk" | "library";
+
+/** One width for the last button, whatever it says. */
+const ACTION = "min-w-48";
+
+/** What "remove" means this time. Each answer says its consequence in one line. */
+function Choices({ picked, plan, error, onPick }: { picked: Choice; plan: UninstallPlan | null; error: string | null; onPick: (choice: Choice) => void }) {
+  const u = useT().library.uninstall;
+  const unavailable = error !== null || plan?.method === "record";
+  const options: { id: Choice; label: string; text: string; disabled: boolean }[] = [
+    { id: "disk", label: u.disk, text: error ?? (plan ? howText(u, plan) : u.diskReading), disabled: unavailable },
+    { id: "library", label: u.library, text: u.libraryHint, disabled: false },
+  ];
+  return (
+    <div role="radiogroup" aria-label={u.action} className="grid gap-2">
+      {options.map(({ id, label, text, disabled }) => (
+        <label
+          key={id}
+          className={cn(
+            "flex min-w-0 items-start gap-3 rounded-xl border px-4 py-3 transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+            disabled ? "cursor-not-allowed" : "cursor-pointer",
+            picked === id ? "border-brand" : cn("border-card-border", !disabled && "hover:border-hairline-strong"),
+          )}
+        >
+          <input
+            type="radio"
+            name="uninstall-choice"
+            checked={picked === id}
+            disabled={disabled}
+            onChange={() => onPick(id)}
+            className="mt-0.5 size-4 shrink-0 accent-brand-control outline-none"
+          />
+          <span className="min-w-0">
+            <span className={cn("block text-[13px] font-medium", disabled ? "text-muted-foreground" : "text-foreground")}>{label}</span>
+            <span className="mt-0.5 block text-[12px] leading-relaxed break-words text-muted-foreground">{text}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function Check({ checked, onChange, label, hint }: { checked: boolean; onChange: (checked: boolean) => void; label: string; hint: string }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand-control" />
+      <span>
+        {label}
+        <span className="block text-[12px] text-muted-foreground">{hint}</span>
+      </span>
+    </label>
   );
 }
 
@@ -185,42 +232,54 @@ function endText(u: Texts, end: UninstallEnd, left: number): string {
   }
 }
 
+function howText(u: Texts, { method, uninstaller }: UninstallPlan): string {
+  return method === "own" ? u.how.own(uninstaller) : u.how[method];
+}
+
 /** The one step that fits the way this game goes. Only deleting asks again. */
-function Action({ plan, leftover, onStart, onAsk }: { plan: UninstallPlan; leftover: boolean; onStart: () => void; onAsk: () => void }) {
+function DiskAction({ plan, leftover, onStart, onAsk }: { plan: UninstallPlan | null; leftover: boolean; onStart: () => void; onAsk: () => void }) {
   const t = useT().library;
   const u = t.uninstall;
+  if (plan === null) {
+    return (
+      <Button className={ACTION} disabled>
+        <VantaLoader size={16} tone="mono" />
+        {u.reading}
+      </Button>
+    );
+  }
   switch (plan.method) {
     case "steam":
       return (
-        <Button variant="primary" onClick={onStart}>
+        <Button variant="primary" className={ACTION} onClick={onStart}>
           <ExternalLink />
           {u.openSteam}
         </Button>
       );
     case "own":
       return (
-        <Button variant="primary" onClick={onStart}>
+        <Button variant="primary" className={ACTION} onClick={onStart}>
           <AppWindow />
           {u.openOwn}
         </Button>
       );
     case "windows":
       return (
-        <Button variant="primary" onClick={onStart}>
+        <Button variant="primary" className={ACTION} onClick={onStart}>
           <ExternalLink />
           {u.openWindows}
         </Button>
       );
     case "folder":
       return (
-        <Button variant="danger" onClick={onAsk}>
+        <Button variant="danger" className={ACTION} onClick={onAsk}>
           <Trash2 />
           {leftover ? u.deleteRest : u.deleteFolder}
         </Button>
       );
     case "record":
       return (
-        <Button variant="danger" onClick={onStart}>
+        <Button variant="danger" className={ACTION} onClick={onStart}>
           <Trash2 />
           {t.detail.remove}
         </Button>
@@ -228,36 +287,33 @@ function Action({ plan, leftover, onStart, onAsk }: { plan: UninstallPlan; lefto
   }
 }
 
-/** The folder as it is now: where, how much and what is in it. */
-function PlanFacts({ plan }: { plan: UninstallPlan }) {
+/** The folder as it is now: where, how much and what is in it. Keeps its size while that is read. */
+function PlanFacts({ folder, plan, measured }: { folder: string; plan: UninstallPlan | null; measured: boolean }) {
   const u = useT().library.uninstall;
-  // Steam and a missing folder are not measured.
-  const measured = plan.method !== "steam" && plan.method !== "record";
   return (
     <dl className={cn("grid gap-x-6 gap-y-3 rounded-xl border border-card-border px-4 py-3.5", measured && "grid-cols-[minmax(0,1fr)_auto]")}>
       <Fact term={u.folder}>
-        <span className="block break-all select-text">{plan.folder}</span>
+        <span className="block break-all select-text">{folder}</span>
       </Fact>
       {measured ? (
-        <Fact term={u.size} className="text-right">
-          {formatBytes(plan.bytes)}
-        </Fact>
-      ) : null}
-      {plan.uninstaller ? <Fact term={u.uninstaller}>{plan.uninstaller}</Fact> : null}
-      {plan.contents.length > 0 ? (
-        <Fact term={u.contents(formatCount(plan.files))} className="col-span-full">
-          <span className="text-[12px] break-words text-muted-foreground">
-            {plan.contents.join(" · ")}
-            {plan.moreContents > 0 ? <span className="font-sans"> {u.more(plan.moreContents)}</span> : null}
-          </span>
-        </Fact>
+        <>
+          <Fact term={u.size} className="text-right">
+            {plan ? formatBytes(plan.bytes) : <span className="font-sans text-muted-foreground">{u.measuring}</span>}
+          </Fact>
+          <Fact term={plan ? u.contents(formatCount(plan.files)) : u.contentsTerm} className="col-span-full">
+            <span className="block min-h-[2lh] text-[12px] break-words text-muted-foreground">
+              {plan?.contents.join(" · ")}
+              {plan && plan.moreContents > 0 ? <span className="font-sans"> {u.more(plan.moreContents)}</span> : null}
+            </span>
+          </Fact>
+        </>
       ) : null}
     </dl>
   );
 }
 
 /** Whether the saves go with the folder, and the backup to take first. */
-function SavesNote({ game, plan }: { game: UninstallTarget; plan: UninstallPlan }) {
+function SavesNote({ game, folder, method }: { game: UninstallTarget; folder: string; method: UninstallMethod }) {
   const u = useT().library.uninstall;
   const known = useCloud((s) => s.games !== null);
   const saves = useCloud((s) => s.games?.find((g) => g.gameId === game.id) ?? null);
@@ -267,7 +323,7 @@ function SavesNote({ game, plan }: { game: UninstallTarget; plan: UninstallPlan 
     if (useCloud.getState().games === null) loadCloudGames();
   }, []);
 
-  const advice = known ? saveAdvice(saves, plan.folder, plan.method) : null;
+  const advice = known ? saveAdvice(saves, folder, method) : null;
   if (advice === null) return null;
   const backingUp = job !== undefined && isActivePhase(job.phase);
   const canBackUp = connected && saves !== null && !saves.ignored && (advice === "insideUnsaved" || advice === "unsaved");

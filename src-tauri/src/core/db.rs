@@ -462,6 +462,10 @@ const MIGRATIONS: &[&str] = &[
     // this download; the same engine stops at the same byte every time, so the
     // dialog starts with the wizard until another engine version ships.
     "ALTER TABLE completed_torrents ADD COLUMN engine_failed TEXT;",
+    // 31 — Step 15.9.1: when a game was found to be gone from this PC (removed
+    // in Steam). Its record is kept with its playtime and notes but belongs to
+    // no list until the game is back: whoever lists games asks for NULL.
+    "ALTER TABLE games ADD COLUMN gone_at INTEGER;",
 ];
 
 #[derive(Clone)]

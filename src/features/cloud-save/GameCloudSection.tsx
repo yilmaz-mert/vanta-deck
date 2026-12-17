@@ -15,6 +15,7 @@ import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { BackupButton, JobBar, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
@@ -166,6 +167,7 @@ function SummaryPanel({
   const t = useT().cloud;
   const job = useCloud((s) => s.jobs[game.gameId]);
   const active = job ? isActivePhase(job.phase) : game.busy;
+  const steady = useSteady(active);
   const latest = snapshots[0];
 
   const toggleAuto = async (enabled: boolean) => {
@@ -175,7 +177,7 @@ function SummaryPanel({
 
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
-      <PanelHeader title={t.title} aside={<SaveStateLabel state={game.state} job={job} />} />
+      <PanelHeader title={t.title} aside={<SaveStateLabel state={game.state} job={steady || !active ? job : undefined} />} />
       <div className="flex flex-1 flex-col gap-4 px-5 pt-3 pb-5">
         <div className="flex items-end gap-4">
           <SnapshotSlots count={snapshots.length} keep={keep} size="lg" />
@@ -189,10 +191,10 @@ function SummaryPanel({
             />
           </p>
         </div>
-        {active ? (
-          <JobBar job={job} />
-        ) : (
-          <p className="text-[12px] text-muted-foreground">
+        {/* The bar lies in the text's place and an old error keeps its own: starting a backup moves nothing. */}
+        <div className="grid items-center">
+          {steady ? <JobBar job={job} className="col-start-1 row-start-1" /> : null}
+          <p className={cn("col-start-1 row-start-1 text-[12px] text-muted-foreground", steady && "invisible")}>
             {latest ? (
               <Rich
                 text={t.game.lastBackup}
@@ -205,9 +207,9 @@ function SummaryPanel({
               t.game.noBackupYet
             )}
           </p>
-        )}
-        {!active && game.lastError ? (
-          <p role="alert" className="text-[12px] leading-relaxed text-destructive">
+        </div>
+        {game.lastError ? (
+          <p role="alert" className={cn("text-[12px] leading-relaxed text-destructive", steady && "invisible")}>
             {game.lastError}
           </p>
         ) : null}

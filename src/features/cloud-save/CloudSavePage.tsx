@@ -29,6 +29,7 @@ import { type BulkProgress, type CloudGame, ipc, type UnmatchedBackup } from "@/
 import { useBriefly } from "@/lib/use-briefly";
 import { getT, lower, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
@@ -305,6 +306,7 @@ function GameRow({ game }: { game: CloudGame }) {
   const keep = useCloud((s) => s.status?.settings.keepCount ?? 5);
   const openGame = useUiStore((s) => s.openGame);
   const active = job ? isActivePhase(job.phase) : game.busy;
+  const steady = useSteady(active);
 
   return (
     <li className={cn(ROW_GRID, "rounded-xl px-2 py-2.5 hover:bg-elevated")}>
@@ -332,9 +334,9 @@ function GameRow({ game }: { game: CloudGame }) {
         </span>
       </button>
       <div className={CELL.status}>
-        <SaveStateLabel state={game.state} job={job} />
-        {active ? <JobBar job={job} /> : null}
-        {!active && game.lastError ? (
+        <SaveStateLabel state={game.state} job={steady || !active ? job : undefined} />
+        {steady ? <JobBar job={job} /> : null}
+        {!steady && game.lastError ? (
           <span className="truncate text-[12px] text-destructive" title={game.lastError}>
             {game.lastError}
           </span>

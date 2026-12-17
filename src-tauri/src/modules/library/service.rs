@@ -19,10 +19,11 @@ use super::launcher::{self, Started, Target};
 use super::mover::{self, Fence, MoveError, Mover};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
-    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GamePatch, GameStatus, IgnoredPath,
-    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, ScanRoot, SessionSource, missing_artwork,
+    ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GameName, GamePatch, GameStatus, IgnoredPath,
+    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PresenceChange, ScanRoot, SessionSource, missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
+use super::presence::{self, Finding, Found};
 use super::repo::{self, SlotOutcome, SlotWrite};
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
@@ -48,6 +49,15 @@ pub const LIBRARY_CHANGED_EVENT: &str = "vanta://library-changed";
 pub const ARTWORK_PROGRESS_EVENT: &str = "vanta://artwork-progress";
 /// A game's folder being moved. Payload: [`mover::MoveProgress`].
 pub const GAME_MOVE_EVENT: &str = "vanta://game-move-progress";
+/// Games left the library by themselves, or are back. Payload: [`PresenceChange`].
+pub const PRESENCE_EVENT: &str = "vanta://library-presence";
+/// Between the two looks that have to agree that a game is gone (or back):
+/// Steam replaces files and manifests while it updates.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+/// After Steam or Windows was asked to remove a game: how often the library
+/// looks by itself, and for how long.
+const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+const FOLLOW_LOOKS: u32 = 120;
 /// How long a closing app waits for a cancelled move to clean up.
 const MOVE_STOP_WAIT: Duration = Duration::from_secs(5);
 /// Pause between games and images so a batch stays well under SteamGridDB's limits.
@@ -87,6 +97,21 @@ impl Capture {
     }
 }
 
+/// What looking for removed games remembers.
+#[derive(Default)]
+struct Presence {
+    /// One look at a time.
+    looking: AtomicBool,
+    /// Games Steam or Windows was asked to remove since the app started.
+    handed_over: Mutex<HashSet<String>>,
+}
+
+impl Presence {
+    fn handed_over(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.handed_over.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A game kept from being started (or captured); given back when dropped.
 struct Reservation {
     tracker: Arc<Tracker>,
@@ -111,6 +136,7 @@ pub struct Library {
     holders: HeldFolders,
     wake: Arc<Notify>,
     capture: Arc<Capture>,
+    presence: Arc<Presence>,
     sgdb: SteamGridDb,
     store: ArtworkStore,
     steam: SteamWeb,
@@ -215,6 +241,7 @@ impl Library {
             holders,
             wake: Arc::new(Notify::new()),
             capture: Arc::new(Capture::default()),
+            presence: Arc::new(Presence::default()),
             sgdb: SteamGridDb::new()?,
             store: ArtworkStore::new(covers_dir),
             steam: SteamWeb::new()?,
@@ -605,10 +632,12 @@ impl Library {
         let mut report = match method {
             Method::Steam => {
                 open_link(steam::uninstall_url(route.steam_app_id.ok_or(UninstallError::Steam)?)).await?;
+                self.follow_hand_over(game.id);
                 return Ok(UninstallReport::default());
             }
             Method::Windows => {
                 open_link("ms-settings:appsfeatures".into()).await?;
+                self.follow_hand_over(game.id);
                 return Ok(UninstallReport::default());
             }
             Method::Record => UninstallReport { gone: true, ..UninstallReport::default() },
@@ -650,6 +679,101 @@ impl Library {
         while !(self.mover.is_idle() && self.removals.is_idle()) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    // ── Removed (or back) without us ─────────────────────────────────────
+
+    /// Looks whether games were removed in Steam, and whether ones set aside
+    /// are back (see `presence`). Returns at once; what changed is announced.
+    pub fn look_who_is_gone(&self) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move { library.look_once().await });
+    }
+
+    /// Steam or Windows removes the game in its own window and does not say
+    /// when it is done: the library looks by itself until it is, or for ten
+    /// minutes. After that the next look at the window finds it.
+    fn follow_hand_over(&self, id: String) {
+        if !self.presence.handed_over().insert(id.clone()) {
+            return;
+        }
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..FOLLOW_LOOKS {
+                tokio::time::sleep(FOLLOW_EVERY).await;
+                library.look_once().await;
+                // Set aside, or forgotten by the user meanwhile.
+                if library.list().await.is_ok_and(|games| games.iter().all(|g| g.id != id)) {
+                    return;
+                }
+            }
+        });
+    }
+
+    async fn look_once(&self) {
+        if self.presence.looking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Err(err) = self.settle_presence().await {
+            tracing::warn!(error = %err, "could not look for removed games");
+        }
+        self.presence.looking.store(false, Ordering::SeqCst);
+    }
+
+    async fn settle_presence(&self) -> AppResult<()> {
+        let first = self.presence_findings().await?;
+        if first.is_empty() {
+            return Ok(());
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+        let mut agreed = self.presence_findings().await?;
+        // A game at work was one thing then and may be another now.
+        agreed.retain(|found| first.contains(found));
+        if agreed.is_empty() {
+            return Ok(());
+        }
+        let change = self.db.run(move |c| Ok(Self::record_presence(c, agreed, unix_now()))).await?;
+        self.changed();
+        if change != PresenceChange::default() {
+            tracing::info!(gone = change.gone.len(), back = change.back.len(), "games left the library by themselves, or are back");
+            self.presence.handed_over().retain(|id| change.gone.iter().all(|game| game.id != *id));
+            self.emit(PRESENCE_EVENT, change);
+        }
+        Ok(())
+    }
+
+    /// Nothing is said about a game that runs, moves or is being removed here.
+    async fn presence_findings(&self) -> AppResult<Vec<Found>> {
+        let (listed, aside) = self.db.run(|c| Ok((repo::list_games(c)?, repo::games_aside(c)?))).await?;
+        let handed_over = self.presence.handed_over().clone();
+        let mut found = blocking(move || Ok(presence::look(&listed, &aside, &handed_over, steam::root().as_deref()))).await?;
+        found.retain(|f| self.untouched(&f.game.id).is_ok() && !self.tracker.is_busy(&f.game.id));
+        Ok(found)
+    }
+
+    /// Each game on its own: one that cannot be written leaves the rest alone.
+    fn record_presence(c: &mut rusqlite::Connection, found: Vec<Found>, now: i64) -> PresenceChange {
+        let mut change = PresenceChange::default();
+        for Found { game, finding } in found {
+            let written = match &finding {
+                Finding::Gone => repo::set_gone(c, &game.id, Some(now)),
+                Finding::Back => repo::set_gone(c, &game.id, None),
+                Finding::Moved { install_dir, exe_path } => {
+                    repo::relocate_game(c, &game, &install_dir.to_string_lossy(), &exe_path.to_string_lossy(), now)
+                        .and_then(|_| repo::set_gone(c, &game.id, None))
+                }
+            };
+            match written {
+                // A listed game that Steam moved never left: nothing to say.
+                Ok(false) => {}
+                Ok(true) => {
+                    let list = if finding == Finding::Gone { &mut change.gone } else { &mut change.back };
+                    list.push(GameName { id: game.id, title: game.title });
+                }
+                Err(err) => tracing::warn!(error = %err, game_id = %game.id, ?finding, "could not record where the game is now"),
+            }
+        }
+        change
     }
 
     // ── Playing ──────────────────────────────────────────────────────────

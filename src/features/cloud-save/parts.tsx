@@ -9,6 +9,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import { isActivePhase, isCancellablePhase } from "@/lib/cloud-sync";
 import type { SaveState, SyncProgress } from "@/lib/tauri";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 
 /**
@@ -76,8 +77,10 @@ export function JobBar({ job, className }: { job: SyncProgress | undefined; clas
 
 /**
  * A game's backup button. While its backup runs it is the button that stops
- * it; a restore cannot be stopped, so then it only turns. A job that went well
- * leaves a tick for as long as it lingers in the store.
+ * it, once it has run for a moment: an up-to-date save is through before that,
+ * and only turns. A restore cannot be stopped, so it only turns too. A job that
+ * went well leaves a tick for as long as it lingers in the store. The button is
+ * as wide as its longer label the whole time.
  */
 export function BackupButton({
   gameId,
@@ -88,6 +91,7 @@ export function BackupButton({
   hint,
   onBackup,
   children,
+  className,
   ...button
 }: {
   gameId: string;
@@ -98,17 +102,30 @@ export function BackupButton({
   onBackup: () => void;
   children: ReactNode;
 } & Omit<ButtonProps, "onClick" | "title" | "children">) {
-  if (active && job && isCancellablePhase(job.phase)) {
-    return <CancelButton gameId={gameId} title={title} size={button.size} className={button.className} />;
-  }
-  const done = !active && (job?.phase === "done" || job?.phase === "restored");
+  const cancel = useT().cloud.page.cancel;
+  const steady = useSteady(active);
+  const stoppable = steady && active && job !== undefined && isCancellablePhase(job.phase);
+  const done = !active && (job?.phase === "done" || job?.phase === "restored" || job?.phase === "unchanged");
   return (
-    <Button {...button} title={hint} disabled={active || disabled} onClick={onBackup}>
-      {active || done ? <VantaLoader tone="mono" done={done} /> : <CloudUpload />}
-      {children}
-    </Button>
+    <span className={cn("inline-grid", className)}>
+      <Button size={button.size} variant={stoppable ? button.variant : undefined} tabIndex={-1} aria-hidden className={cn(PLACE, "invisible")}>
+        <CloudUpload />
+        {stoppable ? children : cancel}
+      </Button>
+      {stoppable ? (
+        <CancelButton gameId={gameId} title={title} size={button.size} className={PLACE} />
+      ) : (
+        // A press while it turns is not a second backup. It dims only for work that lasts.
+        <Button {...button} className={PLACE} title={hint} disabled={disabled || (active && steady)} aria-busy={active} onClick={() => (active ? undefined : onBackup())}>
+          {active || done ? <VantaLoader tone="mono" done={done} /> : <CloudUpload />}
+          {children}
+        </Button>
+      )}
+    </span>
   );
 }
+
+const PLACE = "col-start-1 row-start-1";
 
 /** Mounted only while the backup runs: a press lasts until it has stopped. */
 function CancelButton({ gameId, title, ...props }: { gameId: string; title: string } & Pick<ButtonProps, "className" | "size">) {

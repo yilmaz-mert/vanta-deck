@@ -80,6 +80,7 @@ pub fn run() {
             tray::on_window_event(window, event);
             taskbar::on_window_event(window, event);
             appearance::on_window_event(window, event);
+            library::on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             app_info::app_info,

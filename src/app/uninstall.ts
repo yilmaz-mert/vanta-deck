@@ -1,20 +1,22 @@
 /**
- * Removing an installed game: the one whose dialog is open, the one at work
- * and how the last try ended. App-wide, because the game's page and its table
+ * Removing a game, from the disk or only from the library: the one whose
+ * dialog is open, the one at work and how the last try ended. Also says when
+ * a game left by itself (removed in Steam). App-wide, because the game's page and its table
  * row go away with the game while the dialog still has something to say, and
  * the work goes on after the dialog is closed. Read with selectors.
  */
 import { create } from "zustand";
 import { getT } from "@/i18n";
 import { formatBytes } from "@/lib/format";
-import { errorMessage, type Game, IpcCallError, ipc, type UninstallMethod, type UninstallPlan, type UninstallReport } from "@/lib/tauri";
+import { errorMessage, events, type Game, IpcCallError, ipc, type LibraryPresence, type UninstallMethod, type UninstallPlan, type UninstallReport } from "@/lib/tauri";
 import { endOf, type UninstallEnd } from "@/lib/uninstall-rules";
-import { attemptDone } from "./library";
+import { useCloud } from "./cloud";
+import { attempt, attemptDone } from "./library";
 import { notify } from "./notices";
 import { refreshCompleted } from "./torrents";
 import { useUiStore } from "./ui-store";
 
-export type UninstallTarget = Pick<Game, "id" | "title" | "installDir">;
+export type UninstallTarget = Pick<Game, "id" | "title" | "installDir" | "steamAppId">;
 
 interface UninstallState {
   /** The game whose dialog is open. */
@@ -31,8 +33,8 @@ interface UninstallState {
 
 export const useUninstall = create<UninstallState>()(() => ({ target: null, working: null, ended: null, failure: null, finished: 0 }));
 
-export function openUninstall({ id, title, installDir }: UninstallTarget): void {
-  useUninstall.setState({ target: { id, title, installDir } });
+export function openUninstall({ id, title, installDir, steamAppId }: UninstallTarget): void {
+  useUninstall.setState({ target: { id, title, installDir, steamAppId } });
 }
 
 /** A running removal goes on; what was decided or failed is forgotten. */
@@ -42,9 +44,11 @@ export function closeUninstall(): void {
 
 const isShown = (gameId: string) => useUninstall.getState().target?.id === gameId;
 
-/** The game left the library: its page has nothing to show any more. */
+/** The game left the library: its page and its saves' row have nothing to show any more. */
 function leavePage(gameId: string): void {
   if (useUiStore.getState().detailGameId === gameId) useUiStore.getState().closeGame();
+  const cloud = useCloud.getState();
+  if (cloud.games !== null) void cloud.refreshGames();
 }
 
 export async function startUninstall(game: UninstallTarget, plan: UninstallPlan, keepRecord: boolean): Promise<void> {
@@ -94,4 +98,40 @@ export async function forgetGame(game: UninstallTarget): Promise<boolean> {
   leavePage(game.id);
   notify({ tone: "success", title: getT().library.detail.removed(game.title) });
   return true;
+}
+
+/** "Not a game": the library forgets it and later scans leave its folder out. */
+export async function ignoreGame(game: UninstallTarget): Promise<boolean> {
+  const left = await attempt(getT().library.ignore.failed, () => ipc.library.ignoreGame(game.id));
+  if (!left) return false;
+  closeUninstall();
+  leavePage(game.id);
+  const t = getT().library.ignore;
+  notify({ tone: "info", title: t.done(game.title), message: t.undoHint });
+  return true;
+}
+
+// ── Games that leave (or come back) by themselves ────────────────────────
+
+function onPresence({ gone, back }: LibraryPresence): void {
+  const t = getT().library.presence;
+  for (const game of gone) {
+    if (isShown(game.id)) closeUninstall();
+    leavePage(game.id);
+  }
+  if (gone.length > 0) useUninstall.setState((s) => ({ finished: s.finished + 1 }));
+  const names = (games: { title: string }[]) => games.map((g) => g.title).join(", ");
+  const [left, came] = [gone[0], back[0]];
+  if (left) notify({ tone: "info", title: gone.length === 1 ? t.gone(left.title) : t.goneMany(gone.length), message: gone.length === 1 ? t.goneHint : names(gone) });
+  if (came) notify({ tone: "success", title: back.length === 1 ? t.back(came.title) : t.backMany(back.length), message: back.length === 1 ? t.backHint : names(back) });
+}
+
+let watching = false;
+
+/** Main window: says which games Steam removed or installed again. Idempotent. */
+export function ensurePresence(): void {
+  if (watching) return;
+  watching = true;
+  // A window-lifetime subscription: this webview never unmounts its root.
+  void events.onLibraryPresence(onPresence);
 }

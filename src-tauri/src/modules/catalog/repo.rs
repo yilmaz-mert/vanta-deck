@@ -404,7 +404,7 @@ fn hosts(links_json: &str) -> Vec<String> {
 
 /// Library games (read-only; see the module comment).
 pub fn library(c: &Connection) -> AppResult<Vec<LibraryGame>> {
-    let mut stmt = c.prepare("SELECT title, install_dir, added_at FROM games")?;
+    let mut stmt = c.prepare("SELECT title, install_dir, added_at FROM games WHERE gone_at IS NULL")?;
     let rows = stmt.query_map([], |r| {
         let (title, dir, added): (String, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
         Ok(LibraryGame::new(&title, &dir, added))

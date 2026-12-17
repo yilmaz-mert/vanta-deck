@@ -44,6 +44,7 @@
       },
       {
         "label": "tray-widget",
+        "focus": false,
         "create": false,
         "title": "Vanta Deck Mini",
         "width": 360,

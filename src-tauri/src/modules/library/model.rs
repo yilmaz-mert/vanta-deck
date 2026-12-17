@@ -3,6 +3,21 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A game by name, for a message about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GameName {
+    pub id: String,
+    pub title: String,
+}
+
+/// Games that left the library because they are not on this PC any more, and
+/// those that are back. Mirrored by `LibraryPresence` in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PresenceChange {
+    pub gone: Vec<GameName>,
+    pub back: Vec<GameName>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Game {

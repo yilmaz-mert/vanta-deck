@@ -64,7 +64,7 @@ export function TrayWidget() {
     ensureLibrary();
     ensureCloudStatus(false);
     void loadServices();
-    // Hidden for up to five minutes, the page is still there; refresh live numbers each time it is shown.
+    // Hidden for half an hour (or while something downloads), the page is still there; refresh live numbers each time it is shown.
     const onFocus = () => {
       void useCoreStatus.getState().refresh();
       void useCloud.getState().refreshStatus();

@@ -13,6 +13,9 @@
 //!   [`shutdown`] stops a running move and waits for its clean-up.
 //! - An installed game can be removed from the disk (`uninstall`): by Steam, by
 //!   its own uninstaller, or by deleting its folder for good.
+//! - A game removed in Steam leaves the library by itself (`presence`), looked
+//!   for when `main` gets the focus ([`on_window_event`]) and after Steam or
+//!   Windows was asked to remove it. Its record is set aside, not deleted.
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
@@ -35,6 +38,7 @@ mod mover;
 mod news;
 mod patch_blocks;
 mod pcgw;
+mod presence;
 mod repo;
 mod scanner;
 mod screenshots;
@@ -46,13 +50,14 @@ mod watcher;
 
 use std::path::Path;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Window, WindowEvent};
 
 use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::EventBus;
 use crate::core::held_folders::HeldFolders;
+use crate::core::shell::MAIN_WINDOW;
 use service::Library;
 
 /// Folder under the app data dir holding cached artwork. Must match the
@@ -78,6 +83,17 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     tauri::async_runtime::spawn(async move { discovery.discover_steam_ids().await });
     app.manage(library);
     Ok(())
+}
+
+/// Route every window event here: games may have been removed (or installed)
+/// while the user was in another program.
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() == MAIN_WINDOW
+        && matches!(event, WindowEvent::Focused(true))
+        && let Some(library) = window.try_state::<Library>()
+    {
+        library.look_who_is_gone();
+    }
 }
 
 /// Called once on `RunEvent::Exit`: a running move is cancelled and gets a

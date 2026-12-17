@@ -24,6 +24,7 @@ use image::imageops::FilterType;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::steam;
 use crate::core::error::{AppError, AppResult};
 use crate::core::links::is_link;
 use crate::core::title::normalize_title;
@@ -84,17 +85,8 @@ pub struct Roots {
 
 impl Roots {
     pub fn of_this_pc() -> Self {
-        Self { steam: steam_dir(), videos: dirs::video_dir() }
+        Self { steam: steam::root(), videos: dirs::video_dir() }
     }
-}
-
-/// `HKCU\Software\Valve\Steam\SteamPath`.
-fn steam_dir() -> Option<PathBuf> {
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
-    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Software\Valve\Steam", KEY_READ).ok()?;
-    let path: String = key.get_value("SteamPath").ok()?;
-    Some(PathBuf::from(path.replace('/', "\\"))).filter(|p| p.is_absolute())
 }
 
 pub fn scan(roots: &Roots, title: &str, steam_app_id: Option<u32>) -> Vec<Shot> {

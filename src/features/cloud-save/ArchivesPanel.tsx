@@ -9,6 +9,7 @@ import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
@@ -67,6 +68,7 @@ function ArchiveRow({
   const job = useCloud((s) => s.jobs[archive.gameId]);
   const [open, setOpen] = useState(false);
   const active = job ? isActivePhase(job.phase) : archive.busy;
+  const steady = useSteady(active);
   const folder = archive.paths[0]?.resolved ?? archive.paths[0]?.template;
 
   return (
@@ -90,9 +92,9 @@ function ArchiveRow({
           </p>
         </div>
         <div className={CELL.status}>
-          <SaveStateLabel state={archive.state} job={job} />
-          {active ? <JobBar job={job} /> : null}
-          {!active && archive.lastError ? (
+          <SaveStateLabel state={archive.state} job={steady || !active ? job : undefined} />
+          {steady ? <JobBar job={job} /> : null}
+          {!steady && archive.lastError ? (
             <span className="truncate text-[12px] text-destructive" title={archive.lastError}>
               {archive.lastError}
             </span>

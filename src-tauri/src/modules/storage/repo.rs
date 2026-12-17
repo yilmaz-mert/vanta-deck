@@ -18,7 +18,7 @@ pub struct GameRow {
 
 pub fn games(c: &Connection) -> AppResult<Vec<GameRow>> {
     let mut stmt = c.prepare(
-        "SELECT id, title, install_dir, last_played_at, total_playtime_secs, added_at, cover_path FROM games ORDER BY title COLLATE NOCASE",
+        "SELECT id, title, install_dir, last_played_at, total_playtime_secs, added_at, cover_path FROM games WHERE gone_at IS NULL ORDER BY title COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(GameRow {

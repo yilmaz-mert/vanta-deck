@@ -94,7 +94,7 @@ pub fn library_game(c: &Connection, id: &str) -> AppResult<GameRef> {
 }
 
 pub fn games(c: &Connection) -> AppResult<Vec<GameRef>> {
-    let mut stmt = c.prepare("SELECT id, title, install_dir FROM games ORDER BY title COLLATE NOCASE")?;
+    let mut stmt = c.prepare("SELECT id, title, install_dir FROM games WHERE gone_at IS NULL ORDER BY title COLLATE NOCASE")?;
     let rows = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -431,7 +431,7 @@ pub fn snapshot_counts(c: &Connection) -> AppResult<HashMap<String, u32>> {
 /// Snapshots whose game is not in the library, newest first.
 pub fn orphan_snapshots(c: &Connection) -> AppResult<Vec<Snapshot>> {
     let sql = format!(
-        "SELECT {SNAPSHOT_COLUMNS} FROM cloud_snapshots WHERE game_id NOT IN (SELECT id FROM games) ORDER BY created_at DESC, id"
+        "SELECT {SNAPSHOT_COLUMNS} FROM cloud_snapshots WHERE game_id NOT IN (SELECT id FROM games WHERE gone_at IS NULL) ORDER BY created_at DESC, id"
     );
     let mut stmt = c.prepare(&sql)?;
     let rows = stmt.query_map([], snapshot_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -641,6 +641,9 @@ mod tests {
             let orphans: Vec<String> = orphan_snapshots(c)?.into_iter().map(|s| s.id).collect();
             assert_eq!(orphans, vec!["b".to_owned()]);
             assert_eq!(snapshot_counts(c)?.get("g1"), Some(&1));
+            c.execute("UPDATE games SET gone_at = 5", [])?;
+            assert!(games(c)?.is_empty());
+            assert_eq!(orphan_snapshots(c)?.len(), 2, "a game that is gone has no row of its own for its backups");
             clear_remote_state(c)?;
             assert!(snapshot_counts(c)?.is_empty());
             Ok(())
