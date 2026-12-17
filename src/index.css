@@ -474,11 +474,21 @@
   --secondary-foreground: var(--text);
   --muted: var(--elevated);
   --muted-foreground: var(--text-muted);
+  --faint: var(--text-faint);
   --accent: var(--elevated);
   --accent-foreground: var(--text);
   --border: var(--hairline);
   --input: var(--hairline);
   --ring: var(--brand);
+}
+
+/*
+ * On the paper texture (light theme only) quiet text is a shade darker, so the
+ * relief takes nothing off its contrast. On the cards too: one grey, not two.
+ */
+[data-paper][data-palette] {
+  --muted-foreground: color-mix(in srgb, var(--text-muted) 86%, black);
+  --faint: color-mix(in srgb, var(--text-faint) 86%, black);
 }
 
 @theme inline {
@@ -490,7 +500,7 @@
   --color-hairline-strong: var(--hairline-strong);
   --color-highlight: var(--highlight);
   --color-scrim: var(--scrim);
-  --color-faint: var(--text-faint);
+  --color-faint: var(--faint);
   --color-brand: var(--brand);
   --color-track: var(--track);
   --color-brand-strong: var(--brand-strong);
@@ -571,7 +581,8 @@
 /*
  * The app's ground (`MainShell`): the canvas, and on the light theme with
  * "paper texture" (`data-paper`) a still picture of cold-press paper on it
- * (`pnpm paper`). Only here: cards, fields and dialogs stay smooth.
+ * (`pnpm paper`; 512 px, so that it is never stretched). Only here: cards,
+ * fields and dialogs stay smooth.
  */
 @utility paper-ground {
   background-color: var(--canvas);

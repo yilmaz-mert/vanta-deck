@@ -199,7 +199,7 @@ function AccentPreview({ theme, palette, accent }: { theme: "dark" | "light"; pa
     if (ref.current) paintAccent(ref.current, accent, theme === "dark");
   }, [accent, theme, palette]);
   return (
-    <div ref={ref} data-palette={palette} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface px-2.5 py-2">
+    <div ref={ref} data-palette={palette} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface p-2.5">
       <Button size="sm" variant="primary">
         {t.button}
       </Button>
