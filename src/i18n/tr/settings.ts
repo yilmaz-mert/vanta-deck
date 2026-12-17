@@ -97,7 +97,6 @@ export const settings = {
     splashHint: "Uygulama başlarken bir kez oynar; tepsiden geri açarken oynamaz. Kapalıyken pencere biraz daha erken gelir.",
     splashPreview: "Önizle",
     splashPreviewHint: "Animasyonu şimdi, bu ayarlarla oynat",
-    splashNoMotion: "Windows'ta animasyon efektleri kapalı; açılış animasyonu oynamaz",
     splashFinish: "Damla bitişi",
     splashFinishHint: "Önizle ile hemen görebilirsin.",
     splashFinishes: { absorb: "Kâğıda Emilsin 2D", wet: "Islak Kalsın 3D" },

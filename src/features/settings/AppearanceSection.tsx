@@ -12,7 +12,6 @@ import {
 import { LogoMark } from "@/components/brand/LogoMark";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { LOCALE_NAMES, useT } from "@/i18n";
-import { useMotionGate } from "@/lib/motion";
 import { isHexColor, paintAccent } from "@/lib/palette";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
@@ -26,7 +25,6 @@ const SplashPreview = lazy(() => import("@/features/splash/SplashPreview").then(
 
 export function AppearanceSection() {
   const [previewing, setPreviewing] = useState(false);
-  const { reducedMotion } = useMotionGate();
   const a = useAppearance((s) => s.appearance);
   const m = useT();
   const t = m.settings.appearance;
@@ -97,7 +95,7 @@ export function AppearanceSection() {
         <Row id="splash" label={t.splash} hint={t.splashHint}>
           <div className="flex items-center gap-4">
             <Switch aria-label={t.splash} checked={a.splash} onCheckedChange={(splash) => void changeAppearance({ splash })} />
-            <Button size="sm" disabled={reducedMotion || previewing} title={reducedMotion ? t.splashNoMotion : t.splashPreviewHint} onClick={() => setPreviewing(true)}>
+            <Button size="sm" title={t.splashPreviewHint} onClick={() => setPreviewing(true)}>
               <Play aria-hidden />
               {t.splashPreview}
             </Button>

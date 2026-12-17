@@ -95,7 +95,6 @@ export const settings: Messages["settings"] = {
     splashHint: "Plays once when the app starts, not when you open it again from the tray. Without it the window appears a little sooner.",
     splashPreview: "Preview",
     splashPreviewHint: "Play the animation now, with these settings",
-    splashNoMotion: "Animation effects are off in Windows, so the opening animation does not play",
     splashFinish: "Drop finish",
     splashFinishHint: "Use Preview to see it right away.",
     splashFinishes: { absorb: "Absorb Into Paper 2D", wet: "Stay Wet 3D" },

@@ -1,10 +1,8 @@
 /**
- * Draws the app icon from the mark's own geometry (`src/lib/brush.ts`) and
- * writes every file in `src-tauri/icons`: `pnpm icon`. `tauri icon` turns the
- * SVGs into pictures; the small layers of `icon.ico` are each drawn for their
- * size (bolder stroke, tighter margin), not scaled down from the big one.
- * The background is transparent: a thin dark edge and a soft shadow carry the
- * light mark on a light taskbar and disappear on a dark one.
+ * Draws the transparent Classic Vanta Blue app icon using the optical 14-cubic
+ * mark geometry (`viewBox="0 0 100 100"`) and writes every file in
+ * `src-tauri/icons`: `pnpm icon`. Zero dark outline halo so it reads cleanly
+ * on both dark and light Windows 11 taskbars.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,12 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
-import { brushGeometry } from "../src/lib/brush.ts";
 
-/** The ink dot. Ruby would be "#f43f5e". */
-const DOT = "#f59e0b";
-const BRUSH = "#f6f4f0";
-const EDGE = "#14161d";
+const VANTA_RING_PATH =
+  "M45.558 7.733C28.328 9.544 13.922 21.632 9.146 38.285C4.371 54.939 10.182 72.824 23.834 83.49C37.486 94.157 56.246 95.468 71.25 86.806C86.254 78.144 94.498 61.241 92.086 44.085C91.794 42.007 89.873 40.559 87.795 40.851C85.716 41.143 84.268 43.065 84.56 45.143C85.841 54.258 82.971 63.881 77.153 70.71C71.335 77.54 62.569 81.576 54.097 81.837C45.626 82.099 37.45 78.586 31.961 73.089C26.472 67.591 23.671 60.108 23.679 53.076C23.687 46.045 26.505 39.464 30.909 34.724C35.314 29.983 41.306 27.083 47.523 26.43C52.686 25.887 56.431 21.262 55.889 16.099C55.346 10.936 50.721 7.19 45.558 7.733Z";
+const VANTA_DOT = { cx: 72.627, cy: 27.373, r: 10.6 };
+const CLASSIC_VANTA_BLUE = { ringFrom: "#3b82f6", ringTo: "#1d4ed8", dot: "#60a5fa" };
 
 /** Windows picks the first layer for the window and the tray (32 px), the rest by size. */
 const LAYERS = [32, 16, 20, 24, 40, 48, 64, 256];
@@ -26,37 +23,17 @@ const LAYERS = [32, 16, 20, 24, 40, 48, 64, 256];
 const ICONS = fileURLToPath(new URL("../src-tauri/icons/", import.meta.url));
 const CLI = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
 
-/** What the mark covers of its own square (the control points lie a hair outside the curve). */
-function bounds(g) {
-  const [xs, ys] = [[], []];
-  for (const [i, n] of [...g.body.matchAll(/-?\d+(?:\.\d+)?/g)].entries()) (i % 2 ? ys : xs).push(Number(n[0]));
-  const [x, y] = g.dotPoint;
-  xs.push(x + g.dot);
-  ys.push(y - g.dot);
-  const [left, top] = [Math.min(...xs), Math.min(...ys)];
-  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
-}
-
-/** The icon as it should look at `size` px, on a square of that side. */
+/** Transparent Classic Vanta Blue SVG at `size` px (`viewBox="4 4 92 92"` for full taskbar presence). */
 function drawing(size) {
-  const small = size <= 32;
-  // Below this the edge would only be a haze; above, it is a hairline.
-  const edge = Math.max(size / 128, small ? 0.75 : 0.9);
-  const blur = size <= 24 ? 0 : size / 56;
-  const room = size - (edge + blur) * 2;
-  // The outline for the size it is seen at; anything above 96 px has its proportions.
-  const g = brushGeometry(Math.min(96, room * 1.16));
-  const box = bounds(g);
-  const scale = room / Math.max(box.width, box.height);
-  const at = [size / 2 - (box.left + box.width / 2) * scale, size / 2 - (box.top + box.height / 2) * scale];
-  const shapes = `<path d="${g.body}"/><circle cx="${g.dotPoint[0]}" cy="${g.dotPoint[1]}" r="${g.dot}"/>`;
-  const place = `translate(${at.join(" ")}) scale(${scale})`;
-  const rim = `fill="${EDGE}" stroke="${EDGE}" stroke-width="${(edge * 2) / scale}" stroke-linejoin="round"`;
-  const shadow = `<filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${blur / scale}"/></filter>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-  ${blur ? `<defs>${shadow}</defs><g transform="translate(0 ${blur * 0.6}) ${place}" filter="url(#s)" opacity="0.34" ${rim}>${shapes}</g>` : ""}
-  <g transform="${place}" opacity="${small ? 0.76 : 0.5}" ${rim}>${shapes}</g>
-  <g transform="${place}"><path d="${g.body}" fill="${BRUSH}"/><circle cx="${g.dotPoint[0]}" cy="${g.dotPoint[1]}" r="${g.dot}" fill="${DOT}"/></g>
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="4 4 92 92">
+  <defs>
+    <linearGradient id="vanta-ring" gradientUnits="userSpaceOnUse" x1="20" y1="8" x2="86" y2="82">
+      <stop offset="0%" stop-color="${CLASSIC_VANTA_BLUE.ringFrom}"/>
+      <stop offset="100%" stop-color="${CLASSIC_VANTA_BLUE.ringTo}"/>
+    </linearGradient>
+  </defs>
+  <path d="${VANTA_RING_PATH}" fill="url(#vanta-ring)"/>
+  <circle cx="${VANTA_DOT.cx}" cy="${VANTA_DOT.cy}" r="${VANTA_DOT.r}" fill="${CLASSIC_VANTA_BLUE.dot}"/>
 </svg>`;
 }
 

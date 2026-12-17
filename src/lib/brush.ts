@@ -1,17 +1,13 @@
 /**
- * Pure geometry of the Vanta Deck mark up to 96 px: the app icon, `LogoMark`
- * and `VantaLoader` all draw this one outline (the splash paints the same arc
- * with bristles, `features/splash/ink-renderer.ts`). A brush touches down at
- * 12 o'clock, runs counter-clockwise 12 → 9 → 6 → 3 and lifts off past 3; the
- * ink dot sits in the gap it leaves, near 1:30. Below 36 px the stroke and the
- * dot grow a little bolder, so the mark still reads at 12 px. Angles are
- * degrees counter-clockwise from 12 o'clock.
+ * Pure optical geometry of the Vanta Deck mark up to 96 px: `LogoMark` and
+ * `VantaLoader` draw this one outline (the splash paints the same arc with
+ * bristles, `features/splash/ink.ts`).
  *
- * The outline is a few long cubic Béziers with exact tangents, not a chain of
- * sampled points: the width follows one smooth function (no floor it runs
- * into), and the round ends leave the edges in their own direction, so there
- * is no corner anywhere.
- * No runtime imports: also run by Node (`pnpm test`, `scripts/make-icon.mjs`).
+ * The outer wall is a strictly constant circular arc (4 symmetric cubics,
+ * `R_out = 0.425 * size`). The inner wall is a 6-span clamped C2/G2 cubic
+ * spline following a cosine taper (`dw/dt = 0` at both caps), joined by two
+ * symmetric 90° round-cap cubics at each end with exact C1 tangent continuity.
+ * No runtime imports: also run by Node (`pnpm test`).
  */
 
 export interface BrushGeometry {
@@ -40,59 +36,41 @@ export interface BrushGeometry {
 /** Dash offset that hides the whole guide (the dash sits just before its start). */
 export const GUIDE_HIDDEN = 1.02;
 
-/** The stroke starts a little past 12, so its round head is what stands at the top. */
-const START = 3;
-/** Where the Béziers of an edge meet (0 = touchdown, 1 = tip): closer together where the head swells into the stroke. */
-const KNOTS = [0, 0.05, 0.12, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9, 1] as const;
-/** The head keeps its full width this far before the stroke starts to thin. */
-const HEAD_HOLD = 0.05;
-/** A quarter circle as one cubic. */
-const QUARTER = 0.5523;
+const START_DEG = 264; // 6° CCW left of 12 o'clock (SVG y-down)
+const END_DEG = -8; // 8° above 3 o'clock
+const SWEEP_DEG = START_DEG - END_DEG; // 272° CCW
+const N_OUT = 4;
+const N_IN = 6;
+const K90 = (4 / 3) * Math.tan(Math.PI / 8);
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-const deg = (rad: number) => (rad * 180) / Math.PI;
+const deg = (d: number) => (d * Math.PI) / 180;
 const f = (n: number) => (Math.round(n * 1e4) / 1e4).toString();
 
 type Point = readonly [number, number];
 
-const add = (p: Point, v: Point, by: number): Point => [p[0] + v[0] * by, p[1] + v[1] * by];
-const unit = (v: Point): Point => {
-  const length = Math.hypot(v[0], v[1]);
-  return [v[0] / length, v[1] / length];
-};
-const cubic = (a: Point, b: Point, to: Point) => `C${f(a[0])} ${f(a[1])} ${f(b[0])} ${f(b[1])} ${f(to[0])} ${f(to[1])}`;
+const num = (arr: ReadonlyArray<number>, i: number): number => arr[i] ?? 0;
 
-type Curve = (u: number) => Point;
-
-/** The direction and speed of a curve at `u` (also a hair beyond its ends). */
-function velocity(curve: Curve, u: number): Point {
-  const h = 1e-4;
-  const [a, b] = [curve(u - h), curve(u + h)];
-  return [(b[0] - a[0]) / (2 * h), (b[1] - a[1]) / (2 * h)];
-}
-
-/** A curve through `knots` as cubic Béziers with its own tangents there (the first point is assumed current). */
-function trace(curve: Curve, knots: ReadonlyArray<number>): string {
-  let d = "";
-  let from: number | undefined;
-  for (const to of knots) {
-    if (from !== undefined) {
-      const third = (to - from) / 3;
-      d += cubic(add(curve(from), velocity(curve, from), third), add(curve(to), velocity(curve, to), -third), curve(to));
-    }
-    from = to;
+function clampedSpline1D(y: ReadonlyArray<number>, m0: number, mn: number): number[] {
+  const n = y.length - 1;
+  const k = n - 1;
+  const a = Array<number>(k).fill(1);
+  const b = Array<number>(k).fill(4);
+  const c = Array<number>(k).fill(1);
+  const rhs = Array<number>(k).fill(0);
+  for (let i = 1; i <= k; i++) rhs[i - 1] = 3 * (num(y, i + 1) - num(y, i - 1));
+  rhs[0] = num(rhs, 0) - m0;
+  rhs[k - 1] = num(rhs, k - 1) - mn;
+  for (let i = 1; i < k; i++) {
+    const w = num(a, i) / num(b, i - 1);
+    b[i] = num(b, i) - w * num(c, i - 1);
+    rhs[i] = num(rhs, i) - w * num(rhs, i - 1);
   }
-  return d;
-}
-
-/** A round end from `a` over `apex` to `b`: it leaves `a` along `out` and arrives at `b` along `into`, so both joints are seamless. */
-function cap(a: Point, out: Point, apex: Point, b: Point, into: Point): string {
-  const across: Point = [b[0] - a[0], b[1] - a[1]];
-  const r = Math.hypot(across[0], across[1]) / 2;
-  const side = unit(across);
-  const k = r * QUARTER;
-  return cubic(add(a, unit(out), k), add(apex, side, -k), apex) + cubic(add(apex, side, k), add(b, unit(into), -k), b);
+  const m = Array<number>(n + 1).fill(0);
+  m[0] = m0;
+  m[n] = mn;
+  m[k] = num(rhs, k - 1) / num(b, k - 1);
+  for (let i = k - 2; i >= 0; i--) m[i + 1] = (num(rhs, i) - num(c, i) * num(m, i + 2)) / num(b, i);
+  return m;
 }
 
 const cache = new Map<number, BrushGeometry>();
@@ -102,63 +80,138 @@ export function brushGeometry(requested: number): BrushGeometry {
   const hit = cache.get(size);
   if (hit) return hit;
 
-  /** 1 up to 20 px, 0 from 36 px: how much bolder the mark is drawn. */
-  const bold = clamp01((36 - size) / 16);
   const c = size / 2;
-  const headWidth = size * lerp(0.18, 0.208, bold);
-  const radius = size * lerp(0.354, 0.364, bold);
-  const sweep = lerp(281, 274, bold);
-  const thinnest = size <= 24 ? 1.5 : 1.15;
-  const full = headWidth * 0.95;
-  /** The tip's width as a share of the head's. */
-  const end = Math.max(thinnest / full, lerp(0.1, 0.215, bold));
-  const ramp = (u: number) => Math.hypot(u, HEAD_HOLD) - HEAD_HOLD;
-  /** Stroke width at `u` (0 = touchdown, 1 = tip): full over the head, then an even, slightly full-bodied taper. */
-  const width = (u: number) => {
-    const t = ramp(u) / ramp(1);
-    return full * (end + (1 - end) * (1 - t) * (1 + 0.16 * t));
-  };
-  const at = (a: number, r: number): Point => {
-    const t = (a * Math.PI) / 180;
-    return [c - r * Math.sin(t), c - r * Math.cos(t)];
-  };
+  const rOut = size * 0.425;
+  const head = size * 0.188;
+  // Keep tip >= 1.25 px at tiny icon sizes (12-16 px) so anti-aliasing stays solid.
+  const tip = Math.max(size <= 16 ? 1.25 : 0, size * 0.076);
+  const startRad = deg(START_DEG);
+  const sweepRad = deg(SWEEP_DEG);
 
-  const head = width(0);
-  const tip = width(1);
-  const guideWidth = headWidth * 1.25 + 0.5;
-  // The guide starts behind the head; its rounded ends must never reach the other end of the stroke early.
-  const pre = deg((head * 0.6 + guideWidth / 2) / radius) + 1;
-  const post = deg(tip / 2 / radius) + 1;
-  const total = pre + sweep + post;
+  const width = (t: number) => head - (head - tip) * (0.5 - 0.5 * Math.cos(Math.PI * t));
+  const dwidth = (t: number) => -(head - tip) * (0.5 * Math.PI * Math.sin(Math.PI * t));
 
-  const outer: Curve = (u) => at(START + sweep * u, radius + width(u) / 2);
-  const inner: Curve = (u) => at(START + sweep * u, radius - width(u) / 2);
-  const backwards: Curve = (u) => inner(1 - u);
-  const beyond = (u: number, by: number) => add(at(START + sweep * u, radius), unit(velocity((v) => at(START + sweep * v, radius), u)), by);
+  const cubics: Array<[Point, Point, Point, Point]> = [];
+
+  // Outer pure circular arc (4 x 68°).
+  const stepOut = sweepRad / N_OUT;
+  const kOut = (4 / 3) * Math.tan(stepOut / 4);
+  for (let i = 0; i < N_OUT; i++) {
+    const a0 = startRad - stepOut * i;
+    const a1 = startRad - stepOut * (i + 1);
+    const p0: Point = [c + rOut * Math.cos(a0), c + rOut * Math.sin(a0)];
+    const p3: Point = [c + rOut * Math.cos(a1), c + rOut * Math.sin(a1)];
+    const t0: Point = [Math.sin(a0), -Math.cos(a0)];
+    const t1: Point = [Math.sin(a1), -Math.cos(a1)];
+    cubics.push([
+      p0,
+      [p0[0] + t0[0] * rOut * kOut, p0[1] + t0[1] * rOut * kOut],
+      [p3[0] - t1[0] * rOut * kOut, p3[1] - t1[1] * rOut * kOut],
+      p3,
+    ]);
+  }
+
+  function addRoundCap(aDeg: number, rCap: number, forward: boolean) {
+    const a = deg(aDeg);
+    const rMid = rOut - rCap;
+    const mx = c + rMid * Math.cos(a);
+    const my = c + rMid * Math.sin(a);
+    const rx = Math.cos(a);
+    const ry = Math.sin(a);
+    const tx = Math.sin(a);
+    const ty = -Math.cos(a);
+    const dir = forward ? 1 : -1;
+    const rDir = forward ? -1 : 1;
+    const s0: Point = [mx - rx * rDir * rCap, my - ry * rDir * rCap];
+    const apex: Point = [mx + tx * dir * rCap, my + ty * dir * rCap];
+    const s1: Point = [mx + rx * rDir * rCap, my + ry * rDir * rCap];
+    cubics.push([
+      s0,
+      [s0[0] + tx * dir * rCap * K90, s0[1] + ty * dir * rCap * K90],
+      [apex[0] - rx * rDir * rCap * K90, apex[1] - ry * rDir * rCap * K90],
+      apex,
+    ]);
+    cubics.push([
+      apex,
+      [apex[0] + rx * rDir * rCap * K90, apex[1] + ry * rDir * rCap * K90],
+      [s1[0] + tx * dir * rCap * K90, s1[1] + ty * dir * rCap * K90],
+      s1,
+    ]);
+  }
+
+  addRoundCap(END_DEG, tip / 2, true);
+
+  // Inner cosine-tapered spiral (exact clamped C2/G2 cubic spline, t = 1 -> 0).
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let i = 0; i <= N_IN; i++) {
+    const t = 1 - i / N_IN;
+    const a = startRad - sweepRad * t;
+    const r = rOut - width(t);
+    xs.push(c + r * Math.cos(a));
+    ys.push(c + r * Math.sin(a));
+  }
+  const derivAt = (t: number): Point => {
+    const a = startRad - sweepRad * t;
+    const r = rOut - width(t);
+    const dr = -dwidth(t);
+    const s = -1 / N_IN;
+    return [(dr * Math.cos(a) + r * Math.sin(a) * sweepRad) * s, (dr * Math.sin(a) - r * Math.cos(a) * sweepRad) * s];
+  };
+  const d0 = derivAt(1);
+  const dn = derivAt(0);
+  const mx = clampedSpline1D(xs, d0[0], dn[0]);
+  const my = clampedSpline1D(ys, d0[1], dn[1]);
+  for (let i = 0; i < N_IN; i++) {
+    const p0: Point = [num(xs, i), num(ys, i)];
+    const p3: Point = [num(xs, i + 1), num(ys, i + 1)];
+    cubics.push([
+      p0,
+      [p0[0] + num(mx, i) / 3, p0[1] + num(my, i) / 3],
+      [p3[0] - num(mx, i + 1) / 3, p3[1] - num(my, i + 1) / 3],
+      p3,
+    ]);
+  }
+
+  addRoundCap(START_DEG, head / 2, false);
+
+  const first = cubics[0]?.[0] ?? [c, c];
   const body =
-    `M${f(outer(0)[0])} ${f(outer(0)[1])}${trace(outer, KNOTS)}` +
-    cap(outer(1), velocity(outer, 1), beyond(1, tip / 2), inner(1), velocity(backwards, 0)) +
-    trace(backwards, KNOTS.map((u) => 1 - u).toReversed()) +
-    `${cap(inner(0), velocity(backwards, 1), beyond(0, -head / 2), outer(0), velocity(outer, 0))}Z`;
+    `M${f(first[0])} ${f(first[1])}` +
+    cubics.map(([, p1, p2, p3]) => `C${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])} ${f(p3[0])} ${f(p3[1])}`).join("") +
+    "Z";
 
-  const g0 = at(START - pre, radius);
-  const g1 = at(START + sweep + post, radius);
-  const guide = `M${f(g0[0])} ${f(g0[1])}A${f(radius)} ${f(radius)} 0 1 0 ${f(g1[0])} ${f(g1[1])}`;
+  // Reveal mask guide arc: sits well clear of the opposite cap while covering [rOut - head, rOut].
+  const guideR = rOut - head / 2;
+  const guideWidth = size * 0.22;
+  const preDeg = 36;
+  const postDeg = 8;
+  const totalDeg = preDeg + SWEEP_DEG + postDeg;
+  const gStart = deg(START_DEG + preDeg);
+  const gEnd = deg(END_DEG - postDeg);
+  const gx0 = c + guideR * Math.cos(gStart);
+  const gy0 = c + guideR * Math.sin(gStart);
+  const gx1 = c + guideR * Math.cos(gEnd);
+  const gy1 = c + guideR * Math.sin(gEnd);
+  const guide = `M${f(gx0)} ${f(gy0)}A${f(guideR)} ${f(guideR)} 0 1 0 ${f(gx1)} ${f(gy1)}`;
+
+  const orbit = size * 0.32;
+  const dotPoint: Point = [c + orbit * Math.SQRT1_2, c - orbit * Math.SQRT1_2];
 
   const geometry: BrushGeometry = {
     size,
     c,
-    radius,
+    radius: rOut - (head + tip) / 4,
     head,
     tip,
-    dot: size * lerp(0.12, 0.126, bold) * 1.03,
-    sweep,
+    dot: size * 0.106,
+    sweep: SWEEP_DEG,
     body,
     guide,
     guideWidth,
-    lead: pre / total,
-    span: sweep / total,
-    dotPoint: at(lerp(315.5, 314.5, bold), radius * 0.99),
+    lead: preDeg / totalDeg,
+    span: SWEEP_DEG / totalDeg,
+    dotPoint,
   };
   cache.set(size, geometry);
   return geometry;

@@ -45,10 +45,11 @@ export function VantaLoader({ size = 16, value, done = false, tone = "brand", la
   const dot = mono ? "var(--ink-text-dot)" : "var(--ink-dot)";
   const rim = looping && size >= RIM_FROM;
   const s = g.size;
+  const maskPad = s * 0.12;
+  const soft = size <= 28;
 
   return (
     <svg
-      shapeRendering="geometricPrecision"
       width={size}
       height={size}
       viewBox={`0 0 ${s} ${s}`}
@@ -57,21 +58,28 @@ export function VantaLoader({ size = 16, value, done = false, tone = "brand", la
       aria-hidden={label ? undefined : true}
       className={cn("shrink-0 overflow-visible", looping && "vl-anim", determinate && "vl-det", done && "vl-done", className)}
     >
-      {masked ? (
+      {masked || soft ? (
         <defs>
-          <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={-4} y={-4} width={s + 8} height={s + 8}>
-            <path
-              className="vl-guide"
-              d={g.guide}
-              pathLength={1}
-              fill="none"
-              stroke="#fff"
-              strokeWidth={g.guideWidth}
-              strokeLinecap="round"
-              style={determinate ? { strokeDashoffset: guideOffset(g, progress) } : undefined}
-            />
-          </mask>
-          {rim ? (
+          {soft ? (
+            <filter id={`${id}-aa`} filterUnits="userSpaceOnUse" x={-4} y={-4} width={s + 8} height={s + 8}>
+              <feGaussianBlur stdDeviation={0.2} />
+            </filter>
+          ) : null}
+          {masked ? (
+            <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={-maskPad} y={-maskPad} width={s + maskPad * 2} height={s + maskPad * 2}>
+              <path
+                className="vl-guide"
+                d={g.guide}
+                pathLength={1}
+                fill="none"
+                stroke="#fff"
+                strokeWidth={g.guideWidth}
+                strokeLinecap="round"
+                style={determinate ? { strokeDashoffset: guideOffset(g, progress) } : undefined}
+              />
+            </mask>
+          ) : null}
+          {masked && rim ? (
             <radialGradient id={`${id}-r`}>
               <stop offset="0.3" style={{ stopColor: dot }} />
               <stop offset="1" style={{ stopColor: dot, stopOpacity: 0 }} />
@@ -79,20 +87,22 @@ export function VantaLoader({ size = 16, value, done = false, tone = "brand", la
           ) : null}
         </defs>
       ) : null}
-      {determinate && !done ? <path d={g.body} style={{ fill: "var(--hairline-strong)" }} /> : null}
-      <g className="vl-stroke" mask={masked ? `url(#${id}-m)` : undefined}>
-        <path d={g.body} style={{ fill: stroke }} />
-      </g>
-      {/* Its own origin at the dot's centre: it grows about (0, 0), never drifts. */}
-      <g transform={`translate(${g.dotPoint[0]} ${g.dotPoint[1]})`}>
-        <g className="vl-travel" style={done ? { transform: `translate(${0.3 * s - g.dotPoint[0]}px, ${0.51 * s - g.dotPoint[1]}px) scale(0.34)` } : undefined}>
-          <g className="vl-seep" data-on={determinate && progress >= 1 ? "" : undefined}>
-            {rim ? <circle className="vl-rim" r={g.dot * 1.25} fill={`url(#${id}-r)`} /> : null}
-            <circle className="vl-dot" r={g.dot} style={{ fill: dot }} />
+      <g filter={soft ? `url(#${id}-aa)` : undefined}>
+        {determinate && !done ? <path d={g.body} style={{ fill: "var(--hairline-strong)" }} /> : null}
+        <g className="vl-stroke" mask={masked ? `url(#${id}-m)` : undefined}>
+          <path d={g.body} style={{ fill: stroke }} />
+        </g>
+        {/* Its own origin at the dot's centre: it grows about (0, 0), never drifts. */}
+        <g transform={`translate(${g.dotPoint[0]} ${g.dotPoint[1]})`}>
+          <g className="vl-travel" style={done ? { transform: `translate(${0.3 * s - g.dotPoint[0]}px, ${0.51 * s - g.dotPoint[1]}px) scale(0.34)` } : undefined}>
+            <g className="vl-seep" data-on={determinate && progress >= 1 ? "" : undefined}>
+              {rim ? <circle className="vl-rim" r={g.dot * 1.25} fill={`url(#${id}-r)`} /> : null}
+              <circle className="vl-dot" r={g.dot} style={{ fill: dot }} />
+            </g>
           </g>
         </g>
+        {done ? <Tick size={s} color={mono ? "currentColor" : "var(--brand-alt)"} /> : null}
       </g>
-      {done ? <Tick size={s} color={mono ? "currentColor" : "var(--brand-alt)"} /> : null}
     </svg>
   );
 }
