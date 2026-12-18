@@ -12,7 +12,8 @@
 //!   names files uniquely (so the webview never shows a stale cached image),
 //!   and only ever deletes inside its own folder.
 //!   [`ArtworkStore::shrink_stored`] does the same for a file from before.
-//! - [`accent_hex`] turns pixels into the ambient-glow colour (pure).
+//! - [`tone_hex`] finds a picture's own tone (pure); [`ArtworkStore::tone`]
+//!   gives a game the tone of its cover, or of its hero when the cover has none.
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -295,8 +296,6 @@ pub fn is_cdn_url(raw: &str) -> bool {
 /// A validated image written into the cache.
 pub struct StoredImage {
     pub path: String,
-    /// Ambient colour for covers and heroes; `None` for logos or grey images.
-    pub accent: Option<String>,
 }
 
 /// A picture's format, refusing what the cache does not take.
@@ -384,19 +383,28 @@ impl ArtworkStore {
     pub fn save(&self, game_id: &str, kind: ArtworkKind, bytes: &[u8]) -> AppResult<StoredImage> {
         let format = format_of(bytes)?;
         let decoded = decode(bytes, format)?;
-        let accent = match kind {
-            ArtworkKind::Logo => None,
-            ArtworkKind::Cover | ArtworkKind::Hero => {
-                let small = decoded.thumbnail(24, 24).to_rgb8();
-                accent_hex(small.pixels().map(|p| p.0))
-            }
-        };
-
         let path = match shrink(&decoded, kind.largest())? {
             Some((smaller, format)) => self.write(game_id, kind, format, &smaller)?,
             None => self.write(game_id, kind, format, bytes)?,
         };
-        Ok(StoredImage { path, accent })
+        Ok(StoredImage { path })
+    }
+
+    /// A game's own tone: its cover's, or its hero's when the cover has none
+    /// (or there is no cover). A picture outside the cache, or gone, has none.
+    /// Blocking: decodes up to two cached pictures.
+    pub fn tone(&self, cover: Option<&str>, hero: Option<&str>) -> AppResult<Option<String>> {
+        for (kind, path) in [(ArtworkKind::Cover, cover), (ArtworkKind::Hero, hero)] {
+            let Some(file) = path.map(Path::new) else { continue };
+            if !self.owns(file) || !file.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(file)?;
+            if let Some(tone) = picture_tone(&decode(&bytes, format_of(&bytes)?)?, kind) {
+                return Ok(Some(tone));
+            }
+        }
+        Ok(None)
     }
 
     fn write(&self, game_id: &str, kind: ArtworkKind, format: ImageFormat, bytes: &[u8]) -> AppResult<String> {
@@ -462,78 +470,162 @@ impl ArtworkStore {
     }
 }
 
-/// `#rrggbb` for the ambient glow: the saturation-weighted average colour,
-/// pushed into a range that reads on the dark canvas. `None` when the image
-/// is essentially grey (the UI then uses the brand glow).
-pub fn accent_hex(pixels: impl Iterator<Item = [u8; 3]>) -> Option<String> {
-    let (mut r, mut g, mut b, mut total) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-    let mut count = 0usize;
-    for [pr, pg, pb] in pixels {
-        count += 1;
-        let (fr, fg, fb) = (f64::from(pr) / 255.0, f64::from(pg) / 255.0, f64::from(pb) / 255.0);
-        let max = fr.max(fg).max(fb);
-        let min = fr.min(fg).min(fb);
-        let saturation = if max > 0.0 { (max - min) / max } else { 0.0 };
-        let weight = saturation * max;
-        r += fr * weight;
-        g += fg * weight;
-        b += fb * weight;
-        total += weight;
+// ── A game's own tone (Step D5) ─────────────────────────────────────────
+
+/// Raised whenever [`tone_hex`] changes: every stored tone below it is worked
+/// out again once, from the pictures already in the cache (`games.tone_version`).
+pub const TONE_VERSION: i64 = 1;
+
+/// Hue slices of the colour wheel (15° each).
+const TONE_BINS: usize = 24;
+/// Below this OKLab chroma a pixel is grey and has no say.
+const TONE_MIN_CHROMA: f64 = 0.03;
+/// Pixels darker or lighter than this are shadow or glare.
+const TONE_DARKEST: f64 = 0.12;
+const TONE_LIGHTEST: f64 = 0.96;
+/// Over this much lightness above `TONE_DARKEST` a pixel counts in full.
+const TONE_RAMP: f64 = 0.25;
+/// Less colour per pixel than this: the picture has no tone of its own.
+const TONE_NONE_BELOW: f64 = 0.012;
+/// The tone's lightness is kept here: dark enough for a fill, light enough to glow.
+const TONE_LIGHTNESS: (f64, f64) = (0.45, 0.72);
+/// …and at least this colourful: a dull picture still gives a colour, not a grey.
+const TONE_MIN_TONE_CHROMA: f64 = 0.06;
+
+/// A colour in OKLab (`a`, `b`) as lightness, chroma and hue (radians).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lch {
+    l: f64,
+    c: f64,
+    h: f64,
+}
+
+fn linear(v: f64) -> f64 {
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+fn encoded(v: f64) -> f64 {
+    if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// OKLab (L, a, b) of an sRGB pixel.
+fn oklab([r, g, b]: [u8; 3]) -> (f64, f64, f64) {
+    let [r, g, b] = [r, g, b].map(|v| linear(f64::from(v) / 255.0));
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    (
+        0.210_454_255_3 * l + 0.793_617_785 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766 * s,
+    )
+}
+
+/// Linear sRGB of a point; outside 0–1 where sRGB cannot show it.
+fn linear_rgb(p: Lch) -> [f64; 3] {
+    let (a, b) = (p.c * p.h.cos(), p.c * p.h.sin());
+    let l = (p.l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+    let m = (p.l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+    let s = (p.l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+    [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701 * s,
+    ]
+}
+
+fn in_gamut(p: Lch) -> bool {
+    linear_rgb(p).iter().all(|v| (-1e-4..=1.0 + 1e-4).contains(v))
+}
+
+/// The point with as much of its chroma as sRGB shows (lightness and hue kept).
+fn fitted(p: Lch) -> Lch {
+    if in_gamut(p) {
+        return p;
     }
-    if count == 0 || total / (count as f64) < 0.04 {
+    let (mut lo, mut hi) = (0.0, p.c);
+    for _ in 0..20 {
+        let mid = (lo + hi) / 2.0;
+        if in_gamut(Lch { c: mid, ..p }) { lo = mid } else { hi = mid }
+    }
+    Lch { c: lo, ..p }
+}
+
+fn hex_of(p: Lch) -> String {
+    let [r, g, b] = linear_rgb(fitted(p)).map(|v| (encoded(v.clamp(0.0, 1.0)).clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// The picture's dominant tone: colourful pixels (dark ones counting less)
+/// vote by OKLab hue, the strongest three neighbouring 15° slices win and
+/// their average is the tone, held to a lightness that reads as a button
+/// fill and a glow. `None` when the picture is all but grey.
+fn tone_lch(pixels: impl IntoIterator<Item = [u8; 3]>) -> Option<Lch> {
+    // Per slice: weight, then lightness, a and b times weight.
+    let mut bins = [[0.0f64; 4]; TONE_BINS];
+    let mut count = 0usize;
+    for pixel in pixels {
+        count += 1;
+        let (l, a, b) = oklab(pixel);
+        let c = a.hypot(b);
+        if c < TONE_MIN_CHROMA || !(TONE_DARKEST..=TONE_LIGHTEST).contains(&l) {
+            continue;
+        }
+        let weight = c * ((l - TONE_DARKEST) / TONE_RAMP).min(1.0);
+        let degrees = b.atan2(a).to_degrees().rem_euclid(360.0);
+        let slice = ((degrees / (360.0 / TONE_BINS as f64)) as usize).min(TONE_BINS - 1);
+        for (sum, value) in bins[slice].iter_mut().zip([1.0, l, a, b]) {
+            *sum += value * weight;
+        }
+    }
+    let total: f64 = bins.iter().map(|bin| bin[0]).sum();
+    if count == 0 || total / (count as f64) < TONE_NONE_BELOW {
         return None;
     }
-    let (h, s, _) = rgb_to_hsl(r / total, g / total, b / total);
-    let (r, g, b) = hsl_to_rgb(h, s.clamp(0.45, 0.85), 0.58);
-    Some(format!("#{:02x}{:02x}{:02x}", to_byte(r), to_byte(g), to_byte(b)))
-}
-
-fn to_byte(v: f64) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
-fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let d = max - min;
-    if d == 0.0 {
-        return (0.0, 0.0, l);
+    let window = |i: usize| [(i + TONE_BINS - 1) % TONE_BINS, i, (i + 1) % TONE_BINS];
+    let weight_of = |i: usize| window(i).iter().map(|&j| bins[j][0]).sum::<f64>();
+    // The first of equal windows wins.
+    let peak = (1..TONE_BINS).fold(0, |best, i| if weight_of(i) > weight_of(best) { i } else { best });
+    let mut sum = [0.0f64; 4];
+    for j in window(peak) {
+        for (s, v) in sum.iter_mut().zip(bins[j]) {
+            *s += v;
+        }
     }
-    let s = d / (1.0 - (2.0 * l - 1.0).abs());
-    let h = if max == r {
-        ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    };
-    (h * 60.0, s, l)
+    if sum[0] <= 0.0 {
+        return None;
+    }
+    let (l, a, b) = (sum[1] / sum[0], sum[2] / sum[0], sum[3] / sum[0]);
+    let tone = Lch { l: l.clamp(TONE_LIGHTNESS.0, TONE_LIGHTNESS.1), c: a.hypot(b).max(TONE_MIN_TONE_CHROMA), h: b.atan2(a) };
+    Some(fitted(tone))
 }
 
-fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = l - c / 2.0;
-    let (r, g, b) = match h {
-        h if h < 60.0 => (c, x, 0.0),
-        h if h < 120.0 => (x, c, 0.0),
-        h if h < 180.0 => (0.0, c, x),
-        h if h < 240.0 => (0.0, x, c),
-        h if h < 300.0 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    (r + m, g + m, b + m)
+/// `#rrggbb` of [`tone_lch`].
+pub fn tone_hex(pixels: impl IntoIterator<Item = [u8; 3]>) -> Option<String> {
+    tone_lch(pixels).map(hex_of)
+}
+
+/// The tone of a picture, looked at small (the size it was tuned on).
+fn picture_tone(picture: &DynamicImage, kind: ArtworkKind) -> Option<String> {
+    let (width, height) = if kind == ArtworkKind::Cover { (64, 96) } else { (96, 54) };
+    let small = imageops::resize(&picture.to_rgb8(), width, height, FilterType::CatmullRom);
+    tone_hex(small.pixels().map(|p| p.0))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn hue_of(hex: &str) -> Option<f64> {
+    fn lch_of(hex: &str) -> Option<Lch> {
         let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()?;
-        let (r, g, b) = (f64::from((v >> 16) as u8), f64::from((v >> 8) as u8), f64::from(v as u8));
-        Some(rgb_to_hsl(r / 255.0, g / 255.0, b / 255.0).0)
+        let (l, a, b) = oklab([(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+        Some(Lch { l, c: a.hypot(b), h: b.atan2(a) })
+    }
+
+    /// Degrees between two hues (radians), 0–180.
+    fn turn(a: f64, b: f64) -> f64 {
+        let d = (a - b).to_degrees().rem_euclid(360.0);
+        d.min(360.0 - d)
     }
 
     #[test]
@@ -563,32 +655,103 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn accent_follows_the_dominant_saturated_colour() {
-        // Mostly black and white with a red block: the glow is red, not grey.
-        let mut pixels = vec![[0, 0, 0]; 40];
-        pixels.extend(vec![[255, 255, 255]; 40]);
-        pixels.extend(vec![[220, 30, 30]; 20]);
-        let accent = accent_hex(pixels.into_iter());
-        let hue = accent.as_deref().and_then(hue_of);
-        assert!(hue.is_some_and(|h| !(15.0..=345.0).contains(&h)), "{accent:?}");
+    /// `n` pixels of one colour.
+    fn of(n: usize, pixel: [u8; 3]) -> Vec<[u8; 3]> {
+        vec![pixel; n]
+    }
+
+    fn mix(parts: &[(usize, [u8; 3])]) -> Vec<[u8; 3]> {
+        parts.iter().flat_map(|&(n, pixel)| of(n, pixel)).collect()
     }
 
     #[test]
-    fn accent_is_none_for_grey_images() {
-        assert_eq!(accent_hex(vec![[120, 120, 120]; 50].into_iter()), None);
-        assert_eq!(accent_hex(std::iter::empty()), None);
+    fn the_dominant_hue_is_the_tone() -> AppResult<()> {
+        let red = [200, 40, 40];
+        let blue = [40, 70, 210];
+        let green = [40, 160, 60];
+        // (case, pixels, the colour whose hue the tone must have)
+        let cases = [
+            ("one colour", of(100, red), red),
+            ("more red than blue", mix(&[(60, red), (40, blue)]), red),
+            ("black and white do not vote", mix(&[(40, [0, 0, 0]), (40, [255, 255, 255]), (20, green)]), green),
+            ("a dark colour counts less", mix(&[(70, [90, 15, 15]), (30, blue)]), blue),
+        ];
+        for (case, pixels, want) in cases {
+            let tone = tone_hex(pixels).ok_or_else(|| AppError::NotFound(format!("{case}: no tone")))?;
+            let (_, a, b) = oklab(want);
+            let apart = lch_of(&tone).map(|got| turn(got.h, b.atan2(a)));
+            assert!(apart.is_some_and(|d| d < 15.0), "{case}: {tone} is {apart:?}° off");
+        }
+        Ok(())
     }
 
     #[test]
-    fn accent_is_bright_enough_for_the_dark_canvas() {
-        let accent = accent_hex(vec![[10, 20, 60]; 50].into_iter());
-        let lightness = accent.as_deref().and_then(|hex| {
-            let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()?;
-            let (r, g, b) = (f64::from((v >> 16) as u8), f64::from((v >> 8) as u8), f64::from(v as u8));
-            Some(rgb_to_hsl(r / 255.0, g / 255.0, b / 255.0).2)
-        });
-        assert!(lightness.is_some_and(|l| (0.5..0.65).contains(&l)), "{accent:?}");
+    fn grey_or_too_little_colour_has_no_tone() {
+        let cases: [(&str, Vec<[u8; 3]>); 6] = [
+            ("nothing", Vec::new()),
+            ("grey", of(50, [120, 120, 120])),
+            ("black and white", mix(&[(50, [0, 0, 0]), (50, [255, 255, 255])])),
+            ("a few red pixels on grey", mix(&[(97, [120, 120, 120]), (3, [220, 30, 30])])),
+            ("colour only in the shadows", of(100, [25, 0, 0])),
+            ("a hint of colour everywhere", of(100, [128, 120, 116])),
+        ];
+        for (case, pixels) in cases {
+            assert_eq!(tone_hex(pixels), None, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_tone_is_held_to_a_lightness_and_chroma_that_read_and_stays_in_srgb() -> AppResult<()> {
+        let cases: [(&str, [u8; 3]); 5] = [
+            ("dark navy is lifted", [25, 35, 90]),
+            ("pale pink is deepened", [250, 215, 225]),
+            ("bright yellow is darkened", [250, 225, 40]),
+            ("a dull olive gains colour", [118, 122, 95]),
+            ("loud blue is fitted into sRGB", [0, 60, 255]),
+        ];
+        for (case, pixel) in cases {
+            let tone = tone_lch(of(100, pixel)).ok_or_else(|| AppError::NotFound(format!("{case}: no tone")))?;
+            assert!((TONE_LIGHTNESS.0..=TONE_LIGHTNESS.1).contains(&tone.l), "{case}: {tone:?}");
+            assert!(in_gamut(tone), "{case}: {tone:?}");
+            let most = fitted(Lch { c: 1.0, ..tone }).c;
+            assert!(tone.c >= TONE_MIN_TONE_CHROMA.min(most) - 1e-9, "{case}: {tone:?}");
+            let hex = hex_of(tone);
+            let back = lch_of(&hex).ok_or_else(|| AppError::NotFound(hex.clone()))?;
+            assert!((back.l - tone.l).abs() < 0.01 && turn(back.h, tone.h) < 5.0, "{case}: {hex} is not {tone:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_takes_its_covers_tone_and_its_heros_when_the_cover_has_none() -> AppResult<()> {
+        let root = std::env::temp_dir().join(format!("vanta-art-tone-{}", uuid::Uuid::new_v4()));
+        let store = ArtworkStore::new(root.clone());
+        let game = uuid::Uuid::new_v4().to_string();
+        let save = |kind, rgb: [u8; 3]| -> AppResult<String> {
+            let picture = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(60, 90, image::Rgb(rgb)));
+            Ok(store.save(&game, kind, &file_of(&picture, ImageFormat::Png)?)?.path)
+        };
+        let red = save(ArtworkKind::Cover, [200, 40, 40])?;
+        let grey = save(ArtworkKind::Cover, [120, 120, 120])?;
+        let blue = save(ArtworkKind::Hero, [40, 70, 210])?;
+        let hue = |tone: Option<String>| tone.as_deref().and_then(lch_of).map(|t| t.h);
+        let (red_hue, blue_hue) = (hue(tone_hex(of(4, [200, 40, 40]))), hue(tone_hex(of(4, [40, 70, 210]))));
+
+        let outside = std::env::temp_dir().join(format!("vanta-art-tone-outside-{}.png", uuid::Uuid::new_v4()));
+        std::fs::copy(&red, &outside)?;
+        assert_eq!(store.tone(Some(outside.to_string_lossy().as_ref()), None)?, None, "not ours: not read");
+        std::fs::remove_file(&outside)?;
+
+        let near = |got: Option<f64>, want: Option<f64>| got.zip(want).is_some_and(|(g, w)| turn(g, w) < 5.0);
+        let (red, grey, blue) = (Some(red.as_str()), Some(grey.as_str()), Some(blue.as_str()));
+        assert!(near(hue(store.tone(red, blue)?), red_hue), "the cover comes first");
+        assert!(near(hue(store.tone(grey, blue)?), blue_hue), "a grey cover leaves it to the hero");
+        assert!(near(hue(store.tone(None, blue)?), blue_hue), "no cover: the hero");
+        assert_eq!(store.tone(grey, None)?, None);
+        assert_eq!(store.tone(None, None)?, None);
+
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 
     #[test]
@@ -650,7 +813,6 @@ mod tests {
 
         let saved = store.save(&game, ArtworkKind::Cover, &png_bytes()?)?;
         assert!(saved.path.ends_with(".png") && Path::new(&saved.path).is_file());
-        assert!(saved.accent.is_some());
 
         assert!(store.save(&game, ArtworkKind::Cover, b"MZ not an image").is_err());
         assert!(matches!(store.save("../escape", ArtworkKind::Logo, &png_bytes()?), Err(AppError::InvalidInput(_))));
@@ -679,7 +841,6 @@ mod tests {
         let hero = store.save(&game, ArtworkKind::Hero, &file_of(&solid(3840, 1240), ImageFormat::Png)?)?;
         assert_eq!(image::image_dimensions(&hero.path)?, (1920, 620));
         assert!(hero.path.ends_with(".jpg"), "nothing in it is see-through: {}", hero.path);
-        assert!(hero.accent.is_some());
 
         let small = file_of(&solid(1920, 620), ImageFormat::Png)?;
         let kept = store.save(&game, ArtworkKind::Hero, &small)?;

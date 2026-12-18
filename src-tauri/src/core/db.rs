@@ -482,6 +482,10 @@ const MIGRATIONS: &[&str] = &[
         total_secs INTEGER NOT NULL,
         sessions   INTEGER NOT NULL
     );",
+    // 34 — Step D5: which version of the tone finder (`library::artwork::
+    // TONE_VERSION`) worked out `accent_color`, the game's own tone. Older
+    // ones are worked out again once, from the pictures already cached.
+    "ALTER TABLE games ADD COLUMN tone_version INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Clone)]
@@ -938,6 +942,26 @@ mod tests {
                 c.execute("INSERT INTO catalog_covers (normalized_title, status, checked_at) VALUES ('x', 'maybe', 0)", []).is_err(),
                 "a cover is found or not found"
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_34_has_every_tone_worked_out_again_and_keeps_the_old_one_meanwhile() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..33] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 33)?;
+        insert_game(&conn, "g", "C:\\G\\g.exe")?;
+        conn.execute("UPDATE games SET accent_color = '#c4647a' WHERE id = 'g'", [])?;
+        let db = Db::configure(conn)?;
+        assert!(user_version(&db)? >= 34);
+        db.run_blocking(|c| {
+            let (tone, version): (String, i64) =
+                c.query_row("SELECT accent_color, tone_version FROM games WHERE id = 'g'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!((tone.as_str(), version), ("#c4647a", 0));
             Ok(())
         })
     }

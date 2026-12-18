@@ -695,12 +695,15 @@
 }
 
 /*
- * The light over the top of a game's page, in the colour of its cover: faint,
- * gone before the panels begin, and fading to the sides so that it has no edge.
+ * The light over the top of a game's page, in the page's accent: the game's
+ * own tone (`--game-accent`, `use-game-tone.ts`), else the app's. Faint, gone
+ * before the panels begin, and fading to the sides so that it has no edge. On
+ * a dark ground a dark tone is lifted, or it would not show at all.
  */
 @utility game-ambient {
-  --light: light-dark(color-mix(in srgb, var(--game-accent) 9%, transparent), color-mix(in srgb, var(--game-accent) 12%, transparent));
-  --dusk: light-dark(color-mix(in srgb, var(--game-accent) 4%, transparent), color-mix(in srgb, var(--game-accent) 5%, transparent));
+  --glow: light-dark(var(--game-accent, var(--brand)), oklch(from var(--game-accent, var(--brand)) max(l, 0.68) c h));
+  --light: light-dark(color-mix(in srgb, var(--glow) 16%, transparent), color-mix(in srgb, var(--glow) 18%, transparent));
+  --dusk: color-mix(in srgb, var(--glow) 7%, transparent);
   background: radial-gradient(62% 100% at 50% 0%, var(--light), var(--dusk) 52%, transparent);
 }
 

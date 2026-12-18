@@ -256,9 +256,41 @@ pub fn swap_artwork(conn: &Connection, id: &str, kind: ArtworkKind, from: &str, 
     Ok(changed > 0)
 }
 
-pub fn set_accent(conn: &Connection, id: &str, accent: Option<&str>) -> AppResult<()> {
-    conn.execute("UPDATE games SET accent_color = ?2 WHERE id = ?1", params![id, accent])?;
-    Ok(())
+/// The pictures a game's tone is worked out from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToneSource {
+    pub id: String,
+    pub cover_path: Option<String>,
+    pub hero_path: Option<String>,
+}
+
+pub fn tone_source(conn: &Connection, id: &str) -> AppResult<ToneSource> {
+    conn.query_row("SELECT id, cover_path, hero_path FROM games WHERE id = ?1", [id], |r| {
+        Ok(ToneSource { id: r.get(0)?, cover_path: r.get(1)?, hero_path: r.get(2)? })
+    })
+    .optional()?
+    .ok_or_else(|| AppError::NotFound("Oyun".into()))
+}
+
+/// Games in the library whose tone an older `version` of the tone finder
+/// worked out (or none yet). A game set aside waits until it is back.
+pub fn untoned(conn: &Connection, version: i64) -> AppResult<Vec<ToneSource>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT id, cover_path, hero_path FROM games WHERE gone_at IS NULL AND tone_version < ?1 ORDER BY title COLLATE NOCASE")?;
+    let games = stmt
+        .query_map([version], |r| Ok(ToneSource { id: r.get(0)?, cover_path: r.get(1)?, hero_path: r.get(2)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(games)
+}
+
+/// Stores the tone worked out from `source`'s pictures. `false`: a picture
+/// changed meanwhile (its own tone follows it), nothing was written.
+pub fn set_tone(conn: &Connection, source: &ToneSource, tone: Option<&str>, version: i64) -> AppResult<bool> {
+    let changed = conn.execute(
+        "UPDATE games SET accent_color = ?4, tone_version = ?5 WHERE id = ?1 AND cover_path IS ?2 AND hero_path IS ?3",
+        params![source.id, source.cover_path, source.hero_path, tone, version],
+    )?;
+    Ok(changed > 0)
 }
 
 pub fn set_steamgriddb_id(conn: &Connection, id: &str, sgdb_id: i64) -> AppResult<()> {
@@ -772,6 +804,34 @@ mod tests {
             assert_eq!(get_game(c, &ids[0])?.cover_path.as_deref(), Some("mine.png"));
             let hero = set_artwork(c, &ids[0], ArtworkKind::Hero, Some("hero.png"), SlotWrite::FillEmpty, 3)?;
             assert_eq!(hero, SlotOutcome::Written { previous: None });
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_tone_is_worked_out_once_per_version_and_never_for_pictures_changed_meanwhile() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe"), new_game("Celeste", "C:\\C.exe")], 0)?;
+            set_artwork(c, &ids[0], ArtworkKind::Cover, Some("cover.png"), SlotWrite::Replace, 1)?;
+            let untoned_ids = |c: &Connection, version| -> AppResult<Vec<String>> { Ok(untoned(c, version)?.into_iter().map(|s| s.id).collect()) };
+            assert_eq!(untoned_ids(c, 1)?.len(), 2, "every game starts without a tone of this version");
+
+            let hades = tone_source(c, &ids[0])?;
+            assert_eq!((hades.cover_path.as_deref(), hades.hero_path.as_deref()), (Some("cover.png"), None));
+            assert!(set_tone(c, &hades, Some("#864959"), 1)?);
+            assert_eq!(get_game(c, &ids[0])?.accent_color.as_deref(), Some("#864959"));
+            assert_eq!(untoned_ids(c, 1)?, [ids[1].clone()], "done once");
+            assert_eq!(untoned_ids(c, 2)?.len(), 2, "a newer finder looks again");
+
+            let celeste = tone_source(c, &ids[1])?;
+            set_artwork(c, &ids[1], ArtworkKind::Hero, Some("hero.png"), SlotWrite::Replace, 2)?;
+            assert!(!set_tone(c, &celeste, None, 1)?, "the pictures changed meanwhile");
+            assert_eq!(untoned_ids(c, 1)?, [ids[1].clone()]);
+
+            set_gone(c, &ids[1], Some(3))?;
+            assert!(untoned_ids(c, 1)?.is_empty(), "a game set aside waits until it is back");
+            assert!(matches!(tone_source(c, "missing"), Err(AppError::NotFound(_))));
             Ok(())
         })
     }

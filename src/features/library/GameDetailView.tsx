@@ -1,5 +1,5 @@
 import { ArrowLeft, FolderOpen, HardDrive, Pencil, Play, Star } from "lucide-react";
-import { type CSSProperties, lazy, type ReactNode, Suspense, useState } from "react";
+import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import {
   attemptDone,
   formatDate,
@@ -31,6 +31,7 @@ import { PatchNotesSection } from "./PatchNotesSection";
 import { ScreenshotsSection } from "./ScreenshotsSection";
 import { TechStrip } from "./TechStrip";
 import { UninstallIconButton, UninstallRow } from "./UninstallButton";
+import { useGameTone } from "./use-game-tone";
 
 const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ default: m.EditGameDialog })));
 
@@ -50,6 +51,9 @@ export function GameDetailView({ id }: { id: string }) {
   const startedAt = useLibrary((s) => s.running[id]);
   const closeGame = useUiStore((s) => s.closeGame);
   const [editing, setEditing] = useState(false);
+  // The page takes the game's own tone as its accent while it is shown.
+  const page = useRef<HTMLDivElement>(null);
+  useGameTone(page, game?.accentColor && HEX.test(game.accentColor) ? game.accentColor : null);
 
   if (!game) {
     return load === "loading" ? null : (
@@ -63,12 +67,10 @@ export function GameDetailView({ id }: { id: string }) {
   }
 
   const labelled = LABELLED[startedAt === undefined ? "idle" : "running"];
-  const accentStyle: CSSProperties & { "--game-accent"?: string } =
-    game.accentColor && HEX.test(game.accentColor) ? { "--game-accent": game.accentColor } : {};
 
   return (
-    <div style={accentStyle} className="relative isolate">
-      {accentStyle["--game-accent"] ? <div aria-hidden className="game-ambient pointer-events-none absolute -inset-x-8 -top-8 -z-10 h-[520px]" /> : null}
+    <div ref={page} className="relative isolate">
+      <div aria-hidden className="game-ambient pointer-events-none absolute -inset-x-8 -top-8 -z-10 h-[520px]" />
       <button
         type="button"
         data-part="back"

@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, Semaphore};
 
 use super::artwork::{
-    ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, is_over_size_limit,
+    ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, TONE_VERSION, is_over_size_limit,
 };
 use super::launcher::{self, Started, Target};
 use super::mover::{self, Fence, MoveError, Mover};
@@ -24,7 +24,7 @@ use super::model::{
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::presence::{self, Finding, Found};
-use super::repo::{self, SlotOutcome, SlotWrite};
+use super::repo::{self, SlotOutcome, SlotWrite, ToneSource};
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
@@ -65,8 +65,10 @@ const MOVE_STOP_WAIT: Duration = Duration::from_secs(5);
 const ARTWORK_PACE: Duration = Duration::from_millis(300);
 /// A batch stops after this many failures in a row (bad key, no network).
 const ARTWORK_GIVE_UP_AFTER: u32 = 3;
-/// After the start, before large pictures from earlier versions are shrunk.
-const SHRINK_AFTER: Duration = Duration::from_secs(30);
+/// After the start, before the tones of an earlier tone finder are worked out again.
+const RETONE_AFTER: Duration = Duration::from_secs(5);
+/// After that, before large pictures from earlier versions are shrunk.
+const SHRINK_AFTER: Duration = Duration::from_secs(25);
 /// The windows reload the library 150 ms after a change; then nothing shows the old file.
 const OLD_PICTURE_KEPT: Duration = Duration::from_secs(2);
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
@@ -1163,9 +1165,10 @@ impl Library {
         self.sgdb.images(&key, kind, sgdb_game_id).await
     }
 
-    /// Writes a stored image into a slot, updates the accent and deletes the
-    /// file it replaced (or, if `FillEmpty` kept the slot, the new file).
-    /// Emits nothing: callers announce the change once.
+    /// Writes a stored image into a slot, works out the game's tone again
+    /// when its cover or hero changed, and deletes the file it replaced (or,
+    /// if `FillEmpty` kept the slot, the new file). Emits nothing: callers
+    /// announce the change once.
     async fn assign(
         &self,
         game_id: &str,
@@ -1174,21 +1177,18 @@ impl Library {
         mode: SlotWrite,
     ) -> AppResult<(Game, SlotOutcome)> {
         let id = game_id.to_owned();
-        let new_path = stored.as_ref().map(|s| s.path.clone());
-        let (game, outcome) = self
-            .db
-            .run(move |c| {
-                let has_cover = repo::get_game(c, &id)?.cover_path.is_some();
-                let path = stored.as_ref().map(|s| s.path.as_str());
-                let outcome = repo::set_artwork(c, &id, kind, path, mode, unix_now())?;
-                // The glow follows the cover; the hero stands in when there is none.
-                let follows_glow = kind == ArtworkKind::Cover || (kind == ArtworkKind::Hero && !has_cover);
-                if follows_glow && matches!(outcome, SlotOutcome::Written { .. }) {
-                    repo::set_accent(c, &id, stored.as_ref().and_then(|s| s.accent.as_deref()))?;
-                }
-                Ok((repo::get_game(c, &id)?, outcome))
-            })
-            .await?;
+        let new_path = stored.map(|s| s.path);
+        let path = new_path.clone();
+        let outcome = self.db.run(move |c| repo::set_artwork(c, &id, kind, path.as_deref(), mode, unix_now())).await?;
+        if kind != ArtworkKind::Logo && matches!(outcome, SlotOutcome::Written { .. }) {
+            let id = game_id.to_owned();
+            let retoned = async { self.retone(self.db.run(move |c| repo::tone_source(c, &id)).await?).await }.await;
+            // The picture is in place either way; the game keeps its last tone.
+            if let Err(err) = retoned {
+                tracing::warn!(error = %err, game_id, "could not work out the game's tone");
+            }
+        }
+        let game = self.game(game_id).await?;
         let orphan = match &outcome {
             SlotOutcome::Written { previous } => previous.clone(),
             SlotOutcome::Kept => new_path,
@@ -1219,32 +1219,69 @@ impl Library {
         blocking(move || store.save(&id, kind, &bytes)).await
     }
 
-    /// Pictures stored before they were shrunk on saving: each is replaced
-    /// once by a smaller copy, one at a time. A slot that is already small
-    /// enough costs a look at the file's header.
-    pub fn shrink_old_artwork(&self) {
+    /// Works out a game's tone from its cached pictures and stores it, unless
+    /// they changed meanwhile. `true` if it was stored.
+    async fn retone(&self, source: ToneSource) -> AppResult<bool> {
+        let store = self.store.clone();
+        let (cover, hero) = (source.cover_path.clone(), source.hero_path.clone());
+        let tone = blocking(move || store.tone(cover.as_deref(), hero.as_deref())).await?;
+        self.db.run(move |c| repo::set_tone(c, &source, tone.as_deref(), TONE_VERSION)).await
+    }
+
+    /// Artwork from earlier versions, once, in the background: tones an
+    /// older tone finder worked out (from the cached pictures, nothing is
+    /// downloaded), then pictures stored before they were shrunk on saving.
+    pub fn tidy_old_artwork(&self) {
         let library = self.clone();
         tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(RETONE_AFTER).await;
+            library.retone_old().await;
             tokio::time::sleep(SHRINK_AFTER).await;
-            let games = match library.list().await {
-                Ok(games) => games,
-                Err(err) => return tracing::warn!(error = %err, "could not look for large artwork"),
-            };
-            let mut shrunk = 0;
-            for game in games {
-                let slots = [(ArtworkKind::Cover, game.cover_path), (ArtworkKind::Hero, game.hero_path), (ArtworkKind::Logo, game.logo_path)];
-                for (kind, path) in slots {
-                    let Some(path) = path else { continue };
-                    match library.shrink_slot(&game.id, kind, path).await {
-                        Ok(done) => shrunk += u32::from(done),
-                        Err(err) => tracing::warn!(error = %err, game_id = %game.id, ?kind, "could not shrink stored artwork"),
-                    }
+            library.shrink_old().await;
+        });
+    }
+
+    /// One game at a time; a game that fails keeps its tone and is tried again at the next start.
+    async fn retone_old(&self) {
+        let sources = match self.db.run(|c| repo::untoned(c, TONE_VERSION)).await {
+            Ok(sources) => sources,
+            Err(err) => return tracing::warn!(error = %err, "could not look for tones to work out again"),
+        };
+        let mut stored = 0u32;
+        for source in sources {
+            let id = source.id.clone();
+            match self.retone(source).await {
+                Ok(done) => stored += u32::from(done),
+                Err(err) => tracing::warn!(error = %err, game_id = %id, "could not work out the game's tone"),
+            }
+        }
+        if stored > 0 {
+            tracing::info!(stored, version = TONE_VERSION, "game tones worked out again");
+            self.changed();
+        }
+    }
+
+    /// Each picture is replaced once by a smaller copy, one at a time. A slot
+    /// that is already small enough costs a look at the file's header.
+    async fn shrink_old(&self) {
+        let games = match self.list().await {
+            Ok(games) => games,
+            Err(err) => return tracing::warn!(error = %err, "could not look for large artwork"),
+        };
+        let mut shrunk = 0;
+        for game in games {
+            let slots = [(ArtworkKind::Cover, game.cover_path), (ArtworkKind::Hero, game.hero_path), (ArtworkKind::Logo, game.logo_path)];
+            for (kind, path) in slots {
+                let Some(path) = path else { continue };
+                match self.shrink_slot(&game.id, kind, path).await {
+                    Ok(done) => shrunk += u32::from(done),
+                    Err(err) => tracing::warn!(error = %err, game_id = %game.id, ?kind, "could not shrink stored artwork"),
                 }
             }
-            if shrunk > 0 {
-                tracing::info!(shrunk, "large artwork from earlier versions is smaller now");
-            }
-        });
+        }
+        if shrunk > 0 {
+            tracing::info!(shrunk, "large artwork from earlier versions is smaller now");
+        }
     }
 
     async fn shrink_slot(&self, game_id: &str, kind: ArtworkKind, old: String) -> AppResult<bool> {
