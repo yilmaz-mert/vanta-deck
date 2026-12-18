@@ -1,49 +1,38 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, CloudUpload, Download, Gamepad2, PackageOpen, Play } from "lucide-react";
+import { ArrowRight, Gamepad2, Play } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
-import { useAutomation } from "@/app/automation";
 import { useCatalog } from "@/app/catalog";
 import { loadHardware, useHardware } from "@/app/hardware";
-import { backupAll, formatAgo, useCloud } from "@/app/cloud";
+import { formatAgo, useCloud } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { loadServices } from "@/app/network-services";
-import { formatEta, useDownloadSummary, useTorrents } from "@/app/torrents";
-import { VantaLoader } from "@/components/brand/VantaLoader";
-import { isActivePhase } from "@/lib/cloud-sync";
+import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
-import { isInstalling, rowBarState, rowRatio } from "@/lib/torrent-summary";
-import { useBriefly } from "@/lib/use-briefly";
+import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
+import { InkWash } from "@/components/brand/InkArt";
 import { CoverPlate, GameCover } from "@/components/game/GameCover";
-import { InstallLine } from "@/components/game/InstallLine";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { DpiBadge } from "@/components/network/DpiBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { ProgressBar } from "@/components/ui/progress-bar";
-import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useCatalogCovers } from "@/features/catalog";
-import { JobBar, SnapshotSlots } from "@/features/cloud-save";
-import {
-  cleanableBytes,
-  DrivesSummaryCard,
-  ensureGameStorage,
-  ensureSystemScan,
-  MaintenanceSummaryCard,
-  useSystem,
-} from "@/features/maintenance-hub";
+import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
 import { openNetwork } from "@/features/network/network-store";
-import { assetUrl, type CatalogItem, type CloudGame, type Game, ipc } from "@/lib/tauri";
+import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { HardwareStrip } from "./HardwareStrip";
 import { formatCount, getT, useT } from "@/i18n";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-// The page's single orchestrated moment: the bento settles in once per app launch.
+/** Games on the shelf under the stage, after the one on it. */
+const SHELF = 6;
+
+// The page's single orchestrated moment: the cards settle in once per app launch.
 let introPlayed = false;
 
 const grid: Variants = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } };
@@ -52,6 +41,11 @@ const cell: Variants = {
   show: { opacity: 1, y: 0, transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] } },
 };
 
+/**
+ * The game first (Step 16 D2): the last played game on a stage of its own art,
+ * the next ones as covers, then one quiet row about the PC and the catalog.
+ * The details of drives, care and backups stay on their own pages.
+ */
 export function OverviewPage() {
   const t = useT();
   const [playIntro] = useState(() => !introPlayed);
@@ -60,6 +54,9 @@ export function OverviewPage() {
     // The services may have been started or stopped since: at every visit.
     void loadServices();
     void loadHardware();
+    ensureGameStorage();
+    ensureSystemScan();
+    ensureDriveTotals();
   }, []);
   const hardware = useHardware((s) => s.state?.status.state === "running");
 
@@ -67,31 +64,15 @@ export function OverviewPage() {
     <>
       <PageHeader title={t.overview.title} description={t.overview.description} meta={<DpiBadge onOpen={() => openNetwork("dpi")} />} />
       <motion.div className="mt-6 grid grid-cols-12 gap-3" variants={grid} initial={playIntro ? "hidden" : false} animate="show">
-        {/* Top row: last played hero + live activity */}
-        <Cell className="@4xl:col-span-8">
-          <LastPlayedHero />
+        <Cell>
+          <Stage />
         </Cell>
-        <Cell className="@4xl:col-span-4">
-          <ActivityCard />
+        <CoverShelf />
+        <Cell>
+          <QuietRow />
         </Cell>
-
-        {/* Middle row: three equal cards */}
-        <Cell className="@3xl:col-span-6 @5xl:col-span-4">
-          <RecentGamesCard />
-        </Cell>
-        <Cell className="@3xl:col-span-6 @5xl:col-span-4">
+        <Cell>
           <RepackLatestCard />
-        </Cell>
-        <Cell className="@3xl:col-span-12 @5xl:col-span-4">
-          <CloudSaveCard />
-        </Cell>
-
-        {/* Bottom row: drives + maintenance */}
-        <Cell className="@4xl:col-span-6">
-          <DrivesSummaryCard />
-        </Cell>
-        <Cell className="@4xl:col-span-6">
-          <MaintenanceSummaryCard />
         </Cell>
 
         {/* Last, so that nothing above moves when the answer arrives. */}
@@ -113,7 +94,7 @@ function Cell({ className, children }: { className?: string; children: ReactNode
   );
 }
 
-// ── Last played hero ──────────────────────────────────────────────────────
+// ── The stage: last played game ──────────────────────────────────────────
 
 /** What the cloud module knows about one game, in a few words. */
 function cloudLine(games: CloudGame[] | null, id: string, connected: boolean): { text: string; tone: "ok" | "warn" | "idle" } {
@@ -127,7 +108,7 @@ function cloudLine(games: CloudGame[] | null, id: string, connected: boolean): {
   return { text: c.backedUp(formatAgo(game.lastBackupAt)), tone: "ok" };
 }
 
-function LastPlayedHero() {
+function Stage() {
   const t = useT();
   const h = t.overview.hero;
   const games = useLibrary((s) => s.games);
@@ -143,15 +124,13 @@ function LastPlayedHero() {
 
   if (!game) {
     return (
-      <Panel className="flex-1" aria-busy={loading || undefined}>
+      <Panel className="min-h-[300px] flex-1" aria-busy={loading || undefined}>
         {/* Until the library has answered, nothing says "no games yet". */}
-        <div className={cn("flex flex-1 flex-wrap items-center gap-8 px-6 py-6", loading && "invisible")}>
+        <div className={cn("flex flex-1 flex-wrap items-center gap-8 px-7 py-7", loading && "invisible")}>
           <EmptyCovers />
           <div className="min-w-0 max-w-[44ch]">
             <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-foreground">{h.emptyTitle}</h2>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-              {h.emptyBody}
-            </p>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{h.emptyBody}</p>
             <Button size="sm" className="mt-4" onClick={() => navigate("library")}>
               <Gamepad2 />
               {h.openLibrary}
@@ -170,7 +149,7 @@ function LastPlayedHero() {
     game.accentColor && HEX.test(game.accentColor) ? { "--game-accent": game.accentColor } : {};
 
   return (
-    <Panel style={accentStyle} className="relative flex-1 overflow-hidden">
+    <Panel style={accentStyle} className="relative min-h-[300px] flex-1 overflow-hidden">
       {heroSrc ? (
         <>
           <img
@@ -179,55 +158,50 @@ function LastPlayedHero() {
             loading="eager"
             decoding="async"
             draggable={false}
-            className="pointer-events-none absolute inset-0 size-full object-cover opacity-22"
+            className="pointer-events-none absolute inset-0 size-full object-cover object-[center_35%]"
           />
-          <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface via-surface/85 to-surface/40" />
+          {/* The words stand on the page's own surface; the art shows on the right. */}
+          <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface from-25% via-surface/75 via-50% to-surface/0" />
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-surface/80 to-transparent" />
         </>
-      ) : null}
+      ) : (
+        // No picture of its own: the brush wash of the game page.
+        <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint opacity-60" />
+      )}
 
-      <div className="relative flex flex-1 flex-wrap items-center gap-6 px-6 py-6">
-        <button
-          type="button"
-          onClick={() => openGame(game.id)}
-          aria-label={t.library.details(game.title)}
-          className="shrink-0 overflow-hidden rounded-xl border border-card-border outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <GameCover game={game} eager className="w-[96px] @2xl:w-[116px]" />
-        </button>
+      <div className="relative flex max-w-[560px] min-w-0 flex-1 flex-col justify-end gap-4 px-7 py-7">
+        <div className="flex flex-wrap items-center gap-2">
+          {isRunning ? <PlayingBadge /> : <Badge tone="strong">{played ? h.lastPlayed : h.featured}</Badge>}
+          <span className="numeric text-[12px] text-muted-foreground">{isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
+        </div>
+        {/* Text, not the logo: most logos are white and vanish on a light theme. */}
+        <h2 className="line-clamp-2 text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
 
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {isRunning ? <PlayingBadge /> : <Badge tone="strong">{played ? h.lastPlayed : h.featured}</Badge>}
-            <span className="numeric text-[12px] text-muted-foreground">{isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
+        <dl className="flex flex-wrap gap-x-8 gap-y-2">
+          <div>
+            <dt className="text-[12px] text-faint">{h.totalTime}</dt>
+            <dd className="numeric mt-0.5 text-[13px] text-foreground">{playtime ?? h.notPlayed}</dd>
           </div>
-          <h2 className="mt-2 truncate text-[28px] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
+          <div className="min-w-0">
+            <dt className="text-[12px] text-faint">{t.cloud.title}</dt>
+            <dd className="mt-0.5 flex items-center gap-1.5 text-[13px] text-foreground">
+              <StatusDot tone={cloud.tone === "ok" ? "ok" : "idle"} />
+              <span className={cn("numeric truncate", cloud.tone === "warn" && "text-warning")}>{cloud.text}</span>
+            </dd>
+          </div>
+        </dl>
 
-          <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
-            <div>
-              <dt className="text-[12px] text-faint">{h.totalTime}</dt>
-              <dd className="numeric mt-0.5 text-[13px] text-foreground">{playtime ?? h.notPlayed}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-[12px] text-faint">{t.cloud.title}</dt>
-              <dd className="mt-0.5 flex items-center gap-1.5 text-[13px] text-foreground">
-                <StatusDot tone={cloud.tone === "ok" ? "ok" : "idle"} />
-                <span className={cn("numeric truncate", cloud.tone === "warn" && "text-warning")}>{cloud.text}</span>
-              </dd>
-            </div>
-          </dl>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            {isRunning ? null : (
-              <Button variant="primary" onClick={() => void launchGame(game)} className="h-10 px-5 text-[13px]">
-                <Play className="fill-primary-foreground stroke-primary-foreground" />
-                {t.library.play}
-              </Button>
-            )}
-            <Button variant="secondary" onClick={() => openGame(game.id)} className="h-10">
-              {h.details}
-              <ArrowRight />
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isRunning ? null : (
+            <Button variant="primary" onClick={() => void launchGame(game)} className="h-10 px-5 text-[13px]">
+              <Play className="fill-primary-foreground stroke-primary-foreground" />
+              {t.library.play}
             </Button>
-          </div>
+          )}
+          <Button variant="secondary" onClick={() => openGame(game.id)} className="h-10">
+            {h.details}
+            <ArrowRight />
+          </Button>
         </div>
       </div>
     </Panel>
@@ -244,206 +218,185 @@ const EmptyCovers = () => (
   </div>
 );
 
-// ── Live activity & summary ───────────────────────────────────────────────
+// ── The shelf: the next games ────────────────────────────────────────────
 
-function ActivityCard() {
+function CoverShelf() {
   const t = useT();
-  const a = t.overview.activity;
-  const rows = useTorrents((s) => s.rows);
-  const history = useTorrents((s) => s.history);
-  const navigate = useUiStore((s) => s.navigate);
-  const { active, speed } = useDownloadSummary();
-  const install = useTorrents((s) => (isInstalling(s.install) ? s.install : null));
-  const live = rows?.filter((r) => r.status === "downloading" || r.status === "checking") ?? [];
-
-  useEffect(() => {
-    ensureGameStorage();
-    ensureSystemScan();
-  }, []);
-
-  if (live.length === 0 && install === null) return <SummaryCard />;
-
-  const shown = live.slice(0, install ? 1 : 2);
-
-  return (
-    <Panel className="flex-1">
-      <PanelHeader
-        title={a.title}
-        aside={
-          <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <span aria-hidden className={cn("live-dot size-2 rounded-full", active > 0 ? "bg-work-download" : "bg-work-install")} />
-            {active > 0 ? <span className="numeric text-foreground">{formatSpeed(speed)}</span> : a.installing}
-          </span>
-        }
-      />
-      {/* Spoken when something starts or ends; the numbers below change every second. */}
-      <p role="status" className="sr-only">
-        {a.status(active, install?.name ?? null)}
-      </p>
-      {active > 0 ? <SpeedSparkline className="mx-5 mt-2" samples={history} height={44} label={a.sparkline(formatSpeed(speed))} /> : null}
-      <ul className="flex flex-col gap-4 px-5 pt-4 pb-4">
-        {install ? (
-          <li className="min-w-0">
-            <p className="mb-1.5 flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground" title={install.name}>
-              <PackageOpen className="size-4 shrink-0 text-work-install" aria-label={a.installing} />
-              <span className="truncate">{install.name}</span>
-            </p>
-            <InstallLine install={install} />
-          </li>
-        ) : null}
-        {shown.map((r) => {
-          return (
-            <li key={r.id} className="min-w-0">
-              <p className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground" title={r.name}>
-                <Download className={cn("size-4 shrink-0", r.status === "downloading" ? "text-work-download" : "text-muted-foreground")} aria-hidden />
-                <span className="truncate">{r.name}</span>
-              </p>
-              <ProgressBar className="mt-1.5" label={a.progress(r.name)} value={rowRatio(r)} state={rowBarState(r)} work="download" />
-              <p className="numeric mt-1.5 flex gap-3 text-[12px] text-muted-foreground">
-                <span className="min-w-[6ch] text-foreground">{formatPercent(rowRatio(r) ?? 0)}</span>
-                <span className="min-w-[12ch]">{r.status === "checking" ? t.torrent.status.checking : formatSpeed(r.downloadSpeed)}</span>
-                {r.etaSecs !== null ? <span>{t.torrent.eta.left(formatEta(r.etaSecs))}</span> : null}
-              </p>
-            </li>
-          );
-        })}
-        {live.length > shown.length ? <p className="text-[12px] text-faint">{a.more(live.length - shown.length)}</p> : null}
-      </ul>
-      <div className="mt-auto border-t border-hairline px-5 py-3">
-        <Button size="sm" variant="secondary" onClick={() => navigate("downloads")}>
-          <Download />
-          {a.goDownloads}
-          <ArrowRight />
-        </Button>
-      </div>
-    </Panel>
-  );
-}
-
-/** With nothing downloading: four numbers about the library, the disk and the rules. */
-function SummaryCard() {
-  const s = useT().overview.summary;
-  const games = useLibrary((s) => s.games);
-  const loading = useLibrary((s) => s.load === "loading");
-  const sizes = useSystem((s) => s.games);
-  const care = useSystem((s) => s.care);
-  const rules = useAutomation((s) => s.rules);
-  const navigate = useUiStore((s) => s.navigate);
-
-  const totalBytes = sizes ? sizes.reduce((sum, g) => sum + (g.sizeBytes ?? 0), 0) : null;
-  const active = rules?.filter((r) => r.enabled).length;
-
-  return (
-    <Panel className="flex-1">
-      <PanelHeader
-        title={s.title}
-        aside={
-          <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-            <StatusDot tone="idle" />
-            {s.noDownloads}
-          </span>
-        }
-      />
-      <dl className="grid flex-1 grid-cols-2 content-center gap-x-6 gap-y-5 px-5 pt-3 pb-5">
-        <Kpi term={s.games} value={loading ? "…" : String(games.length)} />
-        <Kpi term={s.totalSize} value={totalBytes === null ? "…" : formatBytes(totalBytes)} />
-        <Kpi term={s.cleanable} value={care ? formatBytes(cleanableBytes(care.caches)) : "…"} />
-        <Kpi term={s.activeRules} value={active === undefined ? "…" : String(active)} />
-      </dl>
-      <div className="mt-auto border-t border-hairline px-5 py-3">
-        <Button size="sm" variant="ghost" onClick={() => navigate("downloads")}>
-          {s.downloads}
-          <ArrowRight />
-        </Button>
-      </div>
-    </Panel>
-  );
-}
-
-function Kpi({ term, value }: { term: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 truncate text-[20px] leading-none font-semibold tracking-[-0.02em] text-foreground">{value}</dd>
-    </div>
-  );
-}
-
-// ── Recent games ──────────────────────────────────────────────────────────
-
-function RecentGamesCard() {
-  const r = useT().overview.recent;
+  const r = t.overview.recent;
   const games = useLibrary((s) => s.games);
   const loading = useLibrary((s) => s.load === "loading");
   const running = useLibrary((s) => s.running);
+  const sizes = useSystem((s) => s.games);
   const navigate = useUiStore((s) => s.navigate);
   const openGame = useUiStore((s) => s.openGame);
 
-  const featured = featuredGames(games, 4);
+  const { games: top, played } = featuredGames(games, SHELF + 1);
+  const rest = top.slice(1);
+  // Only the stage's game, or none: nothing to put on a shelf. While the
+  // library is read, the shelf keeps its room so that nothing below moves.
+  if (!loading && rest.length === 0) return null;
+  const total = sizes ? sizes.reduce((sum, g) => sum + (g.sizeBytes ?? 0), 0) : null;
+
+  return (
+    <Cell>
+      <Panel className="flex-1" aria-busy={loading || undefined}>
+        <PanelHeader
+          title={played || loading ? r.played : r.added}
+          aside={
+            <span className="flex min-w-0 items-center gap-3">
+              <span className={cn("numeric truncate text-[12px] text-faint", loading && "invisible")}>
+                {r.count(formatCount(games.length), total === null ? null : formatBytes(total))}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
+                {r.library}
+                <ArrowRight />
+              </Button>
+            </span>
+          }
+        />
+        <ul className="grid grid-cols-3 gap-x-3 gap-y-4 px-5 pt-1 pb-5 @2xl:grid-cols-6">
+          {loading
+            ? Array.from({ length: SHELF }, (_, i) => (
+                <li key={i} aria-hidden className="invisible">
+                  <div className="aspect-[2/3]" />
+                  <p className="mt-2 text-[13px]">&nbsp;</p>
+                  <p className="mt-0.5 text-[12px]">&nbsp;</p>
+                </li>
+              ))
+            : rest.map((game) => (
+                <li key={game.id} className="group min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => openGame(game.id)}
+                    aria-label={t.library.details(game.title)}
+                    className="relative block w-full rounded-lg outline-none transition-transform duration-200 ease-out group-hover:-translate-y-1 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <GameCover game={game} className="w-full rounded-lg border border-card-border" />
+                    {game.id in running ? <PlayingBadge onImage className="absolute top-2 left-2" /> : null}
+                  </button>
+                  <p className="mt-2 truncate text-[13px] font-medium text-foreground" title={game.title}>
+                    {game.title}
+                  </p>
+                  <p className="numeric mt-0.5 truncate text-[12px] text-muted-foreground">
+                    {game.id in running ? t.library.playing : formatLastPlayed(game.lastPlayedAt)}
+                  </p>
+                </li>
+              ))}
+        </ul>
+      </Panel>
+    </Cell>
+  );
+}
+
+// ── The quiet row: drives, care, backups, downloads ──────────────────────
+
+function QuietRow() {
+  const q = useT().overview.quiet;
+  const navigate = useUiStore((s) => s.navigate);
+  const drives = useSystem((s) => s.drives);
+  const care = useSystem((s) => s.care);
+  const cloudLoad = useCloud((s) => s.load);
+  const cloudStatus = useCloud((s) => s.status);
+  const cloudGames = useCloud((s) => s.games);
+  const rows = useTorrents((s) => s.rows);
+  const install = useTorrents((s) => (isInstalling(s.install) ? s.install : null));
+  const { active, speed } = useDownloadSummary();
+
+  // The most crowded drive if one is, else the system drive.
+  const crowded = drives?.filter(isCrowded) ?? [];
+  const drive = crowded[0] ?? drives?.find((d) => d.isSystem) ?? drives?.[0] ?? null;
+  const driveCount = drives?.length ?? 0;
+
+  const connected = cloudStatus?.connected ?? false;
+  const tracked = cloudGames?.filter((g) => !g.ignored && g.paths.length > 0) ?? null;
+  const pending = tracked?.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length ?? 0;
+
+  const cloud: Pick<QuietProps, "value" | "sub" | "warn"> =
+    cloudLoad === "loading"
+      ? { value: null, sub: null }
+      : !connected
+        ? { value: q.notConnected, sub: cloudLoad === "offline" ? q.desktopOnly : q.connect }
+        : tracked === null
+          ? { value: null, sub: null }
+          : tracked.length === 0
+            ? { value: q.connected, sub: q.noneTracked }
+            : {
+                value: pending > 0 ? q.pending(formatCount(pending)) : q.upToDate,
+                sub: q.cloudLine(formatCount(tracked.length), formatAgo(cloudStatus?.lastSyncAt ?? null)),
+                warn: pending > 0,
+              };
+
+  const ratio = install ? installRatio(install) : null;
+  const downloads: Pick<QuietProps, "value" | "sub" | "live"> = install
+    ? { value: ratio === null ? q.installing : `${q.installing} ${formatPercent(ratio)}`, sub: install.name, live: true }
+    : rows === null
+      ? { value: null, sub: null }
+      : active > 0
+        ? { value: formatSpeed(speed), sub: q.downloading(formatCount(active)), live: true }
+        : { value: q.idle, sub: q.noDownloads };
 
   return (
     <Panel className="flex-1">
-      <PanelHeader
-        title={featured.played || games.length === 0 ? r.played : r.added}
-        aside={
-          <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
-            {r.library}
-            <ArrowRight />
-          </Button>
-        }
-      />
-      {games.length === 0 ? (
-        <p className={cn("px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground", loading && "invisible")}>{r.empty}</p>
-      ) : (
-        <ul className="flex flex-col px-3 pb-3">
-          {featured.games.map((game) => (
-            <RecentGameRow key={game.id} game={game} running={game.id in running} onOpen={() => openGame(game.id)} />
-          ))}
-        </ul>
-      )}
+      <div className="grid grid-cols-2 @3xl:grid-cols-4">
+        <Quiet
+          term={q.drives}
+          value={drive ? q.free(formatBytes(drive.freeBytes)) : null}
+          sub={drive ? q.driveLine(drive.mount.replace(/\\$/, ""), formatCount(usedPercent(drive)), driveCount) : null}
+          warn={crowded.length > 0}
+          onOpen={() => openHub("storage")}
+        />
+        <Quiet term={q.care} value={care ? formatBytes(cleanableBytes(care.caches)) : null} sub={care ? q.cleanable : null} onOpen={() => openHub("care")} />
+        <Quiet term={q.cloud} {...cloud} onOpen={() => navigate("cloud-save")} />
+        <Quiet term={q.downloads} {...downloads} onOpen={() => navigate("downloads")} />
+      </div>
     </Panel>
   );
 }
 
-function RecentGameRow({ game, running, onOpen }: { game: Game; running: boolean; onOpen: () => void }) {
-  const t = useT();
-  const playtime = formatPlaytime(game.totalPlaytimeSecs);
+interface QuietProps {
+  term: string;
+  /** `null` until it is known: the room stays, empty. */
+  value: string | null;
+  sub: string | null;
+  warn?: boolean;
+  live?: boolean;
+  onOpen: () => void;
+}
+
+/** One cell of the quiet row: what it is, one number, one line, and the way to its page. */
+function Quiet({ term, value, sub, warn = false, live = false, onOpen }: QuietProps) {
   return (
-    <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <GameCover game={game} className="w-10 shrink-0 rounded-sm border border-hairline" />
-        <span className="min-w-0">
-          <span className="block truncate text-[13px] font-medium text-foreground">{game.title}</span>
-          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-            {running ? <span className="text-brand">{t.library.playing}</span> : <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>}
-            {playtime ? (
-              <>
-                <span className="text-faint">{t.overview.recent.totalPrefix}</span>
-                <span className="numeric">{playtime}</span>
-              </>
-            ) : null}
-          </span>
-        </span>
-      </button>
-      {running ? (
-        <span aria-hidden className="live-dot mr-3 size-2 rounded-full bg-brand" />
-      ) : (
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={t.library.playTitle(game.title)}
-          onClick={() => void launchGame(game)}
-          className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100"
-        >
-          <Play fill="currentColor" />
-          {t.library.play}
-        </Button>
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn(
+        "group min-w-0 border-hairline px-5 py-4 text-left outline-none transition-colors duration-150 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        // Two by two when narrow, one row when wide: lines only between cells.
+        "[&:nth-child(even)]:border-l [&:nth-child(n+3)]:border-t @3xl:[&:nth-child(n+2)]:border-l @3xl:[&:nth-child(n+3)]:border-t-0",
       )}
-    </li>
+    >
+      <span className="flex items-center gap-2 text-[12px] text-faint">
+        {live ? <span aria-hidden className="live-dot size-1.5 rounded-full bg-work-download" /> : null}
+        {term}
+        <ArrowRight className="ml-auto size-3.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
+      </span>
+      <span
+        className={cn(
+          "numeric mt-1.5 block truncate text-[20px] leading-none font-semibold tracking-[-0.02em]",
+          warn ? "text-warning" : "text-foreground",
+          value === null && "invisible",
+        )}
+      >
+        {value ?? "–"}
+      </span>
+      <span className={cn("numeric mt-0.5 block truncate text-[12px] text-muted-foreground", sub === null && "invisible")} title={sub ?? undefined}>
+        {sub ?? "–"}
+      </span>
+    </button>
   );
 }
 
-// ── Latest in the catalog ────────────────────────────────────────────────────────
+// ── Latest in the catalog ────────────────────────────────────────────────
 
 const REPACKS_SHOWN = 4;
 
@@ -552,145 +505,12 @@ function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) 
           <span className="line-clamp-2 text-[13px] leading-snug font-medium text-foreground" title={item.title}>
             {item.cleanTitle}
           </span>
-          <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">
-            {details}
-          </span>
+          <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">{details}</span>
         </span>
       </button>
       <Button size="icon" variant="ghost" aria-label={p.openIn(item.cleanTitle)} title={p.open} onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
         <ArrowRight aria-hidden />
       </Button>
     </li>
-  );
-}
-
-// ── Cloud Save ────────────────────────────────────────────────────────────
-
-function CloudSaveCard() {
-  const c = useT().overview.cloudCard;
-  const load = useCloud((s) => s.load);
-  const status = useCloud((s) => s.status);
-  const navigate = useUiStore((s) => s.navigate);
-
-  if (load !== "ready" || !status?.connected) {
-    return (
-      <Panel className="flex-1">
-        <PanelHeader
-          title={c.title}
-          aside={
-            <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
-              <StatusDot tone="idle" />
-              {load === "loading" ? null : load === "offline" ? c.desktopOnly : c.notConnected}
-            </span>
-          }
-        />
-        <p className="px-5 pt-2 text-[13px] leading-relaxed text-muted-foreground">
-          {c.body}
-        </p>
-        <div className="mt-auto flex items-center gap-3 px-5 pt-4 pb-5">
-          <Button size="sm" disabled={load !== "ready"} onClick={() => navigate("cloud-save")}>
-            <CloudUpload />
-            {c.connect}
-          </Button>
-        </div>
-      </Panel>
-    );
-  }
-  return <ConnectedCloudCard keep={status.settings.keepCount} lastSyncAt={status.lastSyncAt} email={status.accountEmail} />;
-}
-
-function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyncAt: number | null; email: string | null }) {
-  const t = useT();
-  const c = t.overview.cloudCard;
-  const games = useCloud((s) => s.games);
-  const jobs = useCloud((s) => s.jobs);
-  const navigate = useUiStore((s) => s.navigate);
-  const [backingUp, setBackingUp] = useState(false);
-  const [backedUp, showBackedUp] = useBriefly();
-
-  // Until the list is read, 0 and "no backups yet" would be guesses: their room stays, empty.
-  const reading = games === null;
-  const tracked = (games ?? []).filter((g) => !g.ignored && g.paths.length > 0);
-  const pending = tracked.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length;
-  const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
-  const recent = tracked
-    .filter((g) => g.lastBackupAt !== null)
-    .sort((a, b) => (b.lastBackupAt ?? 0) - (a.lastBackupAt ?? 0))
-    .slice(0, 3);
-  const latest = recent[0] ?? null;
-
-  return (
-    <Panel className="flex-1">
-      <PanelHeader
-        title={c.title}
-        aside={
-          <span className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
-            <StatusDot tone="ok" />
-            <span className="truncate">{email ?? c.connected}</span>
-          </span>
-        }
-      />
-      {/* Top-aligned like the neighbouring cards: the totals first, then what happened last. */}
-      <div className="flex flex-1 flex-col gap-4 px-5 pt-2 pb-4">
-        <dl className="grid grid-cols-3 gap-x-4 border-b border-hairline pb-3">
-          <Spec term={c.tracked} value={<span className={cn("numeric", reading && "invisible")}>{tracked.length}</span>} />
-          <Spec term={c.pending} value={<span className={cn("numeric", pending > 0 && "text-warning", reading && "invisible")}>{pending}</span>} />
-          <Spec term={c.lastSync} value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
-        </dl>
-        {active ? (
-          <div aria-live="polite">
-            <p className="truncate text-[13px] text-foreground">
-              {t.cloud.phases[active.phase]}: <span className="font-medium">{active.title}</span>
-            </p>
-            <JobBar job={active} className="mt-2" />
-          </div>
-        ) : latest ? (
-          <ul aria-label={c.recentBackups} className="flex flex-col gap-2.5">
-            {recent.map((g) => (
-              <li key={g.gameId} className="flex items-center gap-3">
-                <StatusDot tone={g.state === "changed" ? "idle" : "ok"} />
-                <span className="min-w-0 flex-1 truncate text-[13px] text-foreground" title={g.title}>
-                  {g.title}
-                </span>
-                {g.state === "changed" ? <span className="shrink-0 text-[12px] text-warning">{c.newSave}</span> : null}
-                <SnapshotSlots count={g.snapshotCount} keep={keep} />
-                <span className="numeric w-24 shrink-0 text-right text-[12px] text-muted-foreground">{formatAgo(g.lastBackupAt)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className={cn("text-[13px] text-muted-foreground", reading && "invisible")}>{c.empty}</p>
-        )}
-      </div>
-      <div className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3">
-        <Button
-          size="sm"
-          disabled={backingUp || active !== undefined || tracked.length === 0}
-          onClick={() => {
-            setBackingUp(true);
-            void backupAll().then((ok) => {
-              setBackingUp(false);
-              if (ok) showBackedUp();
-            });
-          }}
-        >
-          {backingUp || backedUp ? <VantaLoader tone="mono" done={!backingUp} /> : <CloudUpload />}
-          {c.backupAll}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => navigate("cloud-save")}>
-          {t.cloud.title}
-          <ArrowRight />
-        </Button>
-      </div>
-    </Panel>
-  );
-}
-
-function Spec({ term, value }: { term: string; value: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="truncate text-[12px] text-faint">{term}</dt>
-      <dd className="mt-1 truncate text-[13px] text-foreground">{value}</dd>
-    </div>
   );
 }

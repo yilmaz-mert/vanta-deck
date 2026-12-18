@@ -597,8 +597,9 @@ function EmptyDownloads() {
   const navigate = useUiStore((s) => s.navigate);
   return (
     <Panel className="mt-5 grid grid-cols-1 @3xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-      <div className="flex items-start gap-4 p-6">
-        <InkArt name="downloads" width={96} className="mt-1 text-faint" />
+      <div className="flex items-center gap-5 p-6">
+        {/* Centred on the words and the buttons together, not on the title. */}
+        <InkArt name="downloads" width={96} className="text-faint" />
         <div className="min-w-0">
           <h2 className="text-[15px] font-semibold text-foreground">{t.emptyTitle}</h2>
           <p className="mt-1.5 max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">

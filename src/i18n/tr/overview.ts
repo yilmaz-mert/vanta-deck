@@ -1,4 +1,4 @@
-/** Overview: the bento of last played, activity, repacks and Cloud Save. */
+/** Overview: the last played game on a stage, the next covers, a quiet row and the catalog. */
 export const overview = {
   title: "Genel bakış",
   description: "Oyunların, indirmelerin, yedeklerin ve sistemin tek bakışta.",
@@ -23,31 +23,36 @@ export const overview = {
     details: "Ayrıntılar",
   },
   activity: {
-    title: "Canlı aktivite",
-    sparkline: (speed: string) => `Son 60 saniyenin indirme hızı, şu an ${speed}`,
-    progress: (name: string) => `${name} ilerlemesi`,
-    more: (n: number) => `+${n} indirme daha`,
-    goDownloads: "İndirmeler'e git",
-    installing: "Kuruluyor",
-    /** Read aloud when it changes; the running numbers are not. */
+    /** Read aloud in the tray when it changes; the running numbers are not. */
     status: (downloads: number, installing: string | null) =>
       [downloads > 0 ? `${downloads} indirme sürüyor` : "", installing === null ? "" : `${installing} kuruluyor`].filter(Boolean).join(", "),
-  },
-  summary: {
-    title: "Özet",
-    noDownloads: "İndirme yok",
-    games: "Oyun sayısı",
-    totalSize: "Toplam boyut",
-    cleanable: "Temizlenebilir alan",
-    activeRules: "Aktif kural",
-    downloads: "İndirmeler",
   },
   recent: {
     played: "Son oynananlar",
     added: "Son eklenenler",
     library: "Kütüphane",
-    empty: "Oyun eklediğinde burada, tek tıkla başlatılabilir halde görünür.",
-    totalPrefix: ", toplam ",
+    count: (games: string, size: string | null) => (size === null ? `${games} oyun` : `${games} oyun · ${size}`),
+  },
+  quiet: {
+    drives: "Sürücüler",
+    free: (bytes: string) => `${bytes} boş`,
+    driveLine: (mount: string, percent: string, drives: number) => `${mount} · %${percent} dolu${drives > 1 ? ` · ${drives} sürücü` : ""}`,
+    care: "Bakım",
+    cleanable: "temizlenebilir",
+    cloud: "Cloud Save",
+    notConnected: "Bağlı değil",
+    connect: "Google Drive'ı bağla",
+    desktopOnly: "Masaüstünde çalışır",
+    pending: (n: string) => `${n} bekliyor`,
+    upToDate: "Güncel",
+    connected: "Bağlı",
+    noneTracked: "takip edilen oyun yok",
+    cloudLine: (games: string, ago: string) => `${games} oyun · ${ago}`,
+    downloads: "İndirmeler",
+    idle: "Boşta",
+    noDownloads: "indirme yok",
+    downloading: (n: string) => `${n} indiriliyor`,
+    installing: "Kuruluyor",
   },
   repacks: {
     title: "Katalogdan son düşenler",
@@ -59,20 +64,5 @@ export const overview = {
     total: (count: string) => `Katalogda ${count} oyun`,
     openIn: (title: string) => `${title}, Oyun Kataloğu'nda aç`,
     open: "Aç",
-  },
-  cloudCard: {
-    title: "Cloud Save",
-    desktopOnly: "Masaüstünde çalışır",
-    notConnected: "Bağlı değil",
-    body: "Oyun kapanınca kayıtların zstd ile sıkıştırılıp kendi Google Drive'ına yüklenir; her yükleme SHA-256 ile doğrulanır ve oyun başına son sürümler saklanır.",
-    connect: "Google Drive'ı bağla",
-    connected: "Bağlı",
-    tracked: "Takip edilen",
-    pending: "Yedek bekleyen",
-    lastSync: "Son eşitleme",
-    recentBackups: "Son yedekler",
-    newSave: "Yeni kayıt",
-    empty: "Henüz yedek yok. Kayıt konumu bilinen oyunları tek seferde yedekleyebilirsin.",
-    backupAll: "Tümünü yedekle",
   },
 };
