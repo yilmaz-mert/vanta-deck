@@ -65,7 +65,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       const c = m.catalog.settings;
       return [
         { id: "catalog-sources", title: c.title, more: [c.url, c.add] },
-        { id: "catalog-bulk", title: c.bulkAdd, more: [c.bulkLabel] },
+        { id: "catalog-bulk", title: c.bulkAdd, more: [c.bulkLabel, c.bulkOnlyFirst] },
       ];
     }
     case "downloads": {

@@ -65,6 +65,8 @@ export const catalog = {
     bulkAdd: "Toplu ekle",
     bulkLabel: "JSON katalog adresleri",
     bulkHint: "Her satıra bir adres. Sırayla eklenir; biri hata verirse diğerleri sürer.",
+    bulkOnlyFirst: "Yalnızca ilk eklenen açık kalsın",
+    bulkOnlyFirstHint: "Sonrakiler kapalı eklenir; istediğini sonra listeden açarsın.",
     bulkStart: (n: number) => (n === 0 ? "Hepsini ekle" : `${n} adresi ekle`),
     bulkDone: (added: number, failed: number) => (failed === 0 ? `${added} katalog eklendi` : `${added} katalog eklendi, ${failed} adres eklenemedi`),
     added: (name: string) => `${name} eklendi`,

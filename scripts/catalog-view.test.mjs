@@ -128,3 +128,14 @@ test("addresses are added in turn and a failing one does not stop the rest", asy
   assert.deepEqual(started, [0, 1, 2]);
   assert.deepEqual(result, { added: 2, failed: [{ url: "b", message: "bad" }] });
 });
+
+test("with only the first on, the first address that is added is told so, even after a failure", async () => {
+  const seen = [];
+  const add = async (url, first) => {
+    seen.push([url, first]);
+    if (url === "a") throw new Error("bad");
+  };
+  const result = await addAll(["a", "b", "c"], add, (e) => e.message);
+  assert.deepEqual(seen, [["a", true], ["b", true], ["c", false]]);
+  assert.equal(result.added, 2);
+});

@@ -14,10 +14,13 @@ export function parseAddresses(text: string): string[] {
   return [...new Set(text.split(/\s+/).filter((part) => part !== ""))];
 }
 
-/** One after the other; an address that fails does not stop the rest. */
+/**
+ * One after the other; an address that fails does not stop the rest. `first` is true until one has
+ * been added: with "only the first stays on", that one stays on and the ones after it are turned off.
+ */
 export async function addAll(
   urls: readonly string[],
-  add: (url: string) => Promise<unknown>,
+  add: (url: string, first: boolean) => Promise<unknown>,
   describe: (error: unknown) => string,
   onStart: (index: number) => void = () => {},
 ): Promise<BulkResult> {
@@ -25,7 +28,7 @@ export async function addAll(
   for (const [index, url] of urls.entries()) {
     onStart(index);
     try {
-      await add(url);
+      await add(url, result.added === 0);
       result.added += 1;
     } catch (error) {
       result.failed.push({ url, message: describe(error) });

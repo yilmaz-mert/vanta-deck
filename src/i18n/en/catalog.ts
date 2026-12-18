@@ -66,6 +66,8 @@ export const catalog: Messages["catalog"] = {
     bulkAdd: "Bulk add",
     bulkLabel: "JSON catalog addresses",
     bulkHint: "One address per line. They are added in turn; one that fails does not stop the rest.",
+    bulkOnlyFirst: "Keep only the first one on",
+    bulkOnlyFirstHint: "The others are added turned off; turn on the ones you want later in the list.",
     bulkStart: (n: number) => (n === 0 ? "Add all" : n === 1 ? "Add 1 address" : `Add ${n} addresses`),
     bulkDone: (added: number, failed: number) =>
       `${added} ${added === 1 ? "catalog" : "catalogs"} added${failed === 0 ? "" : `, ${failed} ${failed === 1 ? "address" : "addresses"} failed`}`,

@@ -105,7 +105,7 @@ function Verifying({ step }: { step?: string }) {
 function BulkAdd({ disabled }: { disabled: boolean }) {
   const t = useT();
   const s = t.catalog.settings;
-  const { text, running, result, setText, dismiss, start } = useBulkAdd();
+  const { text, onlyFirstOn, running, result, setText, setOnlyFirstOn, dismiss, start } = useBulkAdd();
   const [open, setOpen] = useState(running !== null || result !== null || text !== "");
   const panel = useId();
   const count = parseAddresses(text).length;
@@ -131,7 +131,16 @@ function BulkAdd({ disabled }: { disabled: boolean }) {
               className="numeric"
             />
           </Field>
-          <div className="mt-2 flex justify-end">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <label className="flex min-w-0 cursor-pointer items-center gap-2.5 text-[12px] text-muted-foreground">
+              <Switch checked={onlyFirstOn} onCheckedChange={setOnlyFirstOn} disabled={running !== null} aria-describedby="catalog-bulk-first-hint" />
+              <span>
+                {s.bulkOnlyFirst}
+                <span id="catalog-bulk-first-hint" className="sr-only">
+                  {s.bulkOnlyFirstHint}
+                </span>
+              </span>
+            </label>
             <BusyButton busy={running !== null} icon={<Plus aria-hidden />} size="sm" onClick={() => void start()} disabled={disabled || running !== null || count === 0}>
               {s.bulkStart(count)}
             </BusyButton>
