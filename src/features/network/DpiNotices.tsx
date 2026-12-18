@@ -6,11 +6,11 @@ import { useT } from "@/i18n";
 import { installDpi, useDpi } from "./dpi-store";
 
 /** Installs the files and permissions again; also how an update comes. */
-export function RepairButton({ label }: { label: string }) {
+export function RepairButton({ label, primary = false }: { label: string; primary?: boolean }) {
   const t = useT().network.dpi;
   const busy = useDpi((s) => s.busy);
   return (
-    <Button size="sm" disabled={busy !== null} title={t.setup.repairHint} onClick={() => void installDpi()}>
+    <Button size="sm" variant={primary ? "primary" : "secondary"} disabled={busy !== null} title={t.setup.repairHint} onClick={() => void installDpi()}>
       {busy === "install" ? <VantaLoader size={16} tone="mono" /> : <RefreshCw aria-hidden />}
       {busy === "install" ? t.setup.installing : label}
     </Button>

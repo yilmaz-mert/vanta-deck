@@ -287,7 +287,7 @@ function StateStrip({ id, others }: { id: DpiStrip; others: readonly string[] })
       return <Strip tone="info">{t.strips.held}</Strip>;
     case "update":
       return (
-        <Strip tone="info" action={<RepairButton label={t.setup.update} />}>
+        <Strip tone="offer" action={<RepairButton label={t.setup.update} primary />}>
           {t.strips.update}
         </Strip>
       );

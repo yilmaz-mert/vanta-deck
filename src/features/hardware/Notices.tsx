@@ -10,11 +10,11 @@ import { installHardware, useHardwarePage, useLive } from "./hardware-store";
 import { problems, strips } from "./hardware-view";
 
 /** Installs the files and permissions again; also how an update comes. */
-export function RepairButton({ label }: { label: string }) {
+export function RepairButton({ label, primary = false }: { label: string; primary?: boolean }) {
   const t = useT().hardware.setup;
   const busy = useHardwarePage((s) => s.busy);
   return (
-    <Button size="sm" disabled={busy !== null} title={t.repairHint} onClick={() => void installHardware()}>
+    <Button size="sm" variant={primary ? "primary" : "secondary"} disabled={busy !== null} title={t.repairHint} onClick={() => void installHardware()}>
       {busy === "install" ? <VantaLoader size={16} tone="mono" /> : <RefreshCw aria-hidden />}
       {busy === "install" ? t.installing : label}
     </Button>
@@ -29,7 +29,7 @@ export function Notices({ state }: { state: HardwareState }) {
       <Failure />
       <Problems />
       {strips(state).map((id) => (
-        <Strip key={id} tone={id === "repair" ? "warning" : "info"} action={<RepairButton label={t.setup[id]} />}>
+        <Strip key={id} tone={id === "repair" ? "warning" : "offer"} action={<RepairButton label={t.setup[id]} primary={id === "update"} />}>
           {t.strips[id]}
         </Strip>
       ))}
