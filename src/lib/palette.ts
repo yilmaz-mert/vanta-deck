@@ -3,6 +3,7 @@
  * preview in Settings and the splash (which loads neither React nor a store).
  */
 import { accentColors, companionTone } from "./contrast";
+import { pastelColors } from "./pastel";
 
 export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
 
@@ -23,8 +24,14 @@ export function readAccent(value: unknown, theme: "dark" | "light"): string | nu
  * written frame by frame by the accent picker's preview, which reads the
  * palette once.
  */
-export function accentOverrides(accent: string | null, surfaces: readonly string[], download: string, dark: boolean): Record<string, string | undefined> {
-  const colors = accent === null ? null : accentColors(accent, surfaces, dark);
+export function accentOverrides(
+  accent: string | null,
+  surfaces: readonly string[],
+  download: string,
+  dark: boolean,
+): Record<string, string | undefined> {
+  // The light palettes are pastel, so a picked accent is too: its own hue, softened like theirs.
+  const colors = accent === null ? null : dark ? accentColors(accent, surfaces, dark) : pastelColors(accent, surfaces);
   return {
     "--brand": colors?.ink,
     "--brand-strong": colors?.fill,

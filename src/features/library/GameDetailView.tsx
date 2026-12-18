@@ -85,13 +85,14 @@ export function GameDetailView({ id }: { id: string }) {
       <Hero game={game} />
 
       {/* `data-cover-slot`: where a cover flight lands (`cover-flight.ts`); `data-part`: what opens after it. */}
-      <div data-cover-slot={game.id} data-part="head" className="relative -mt-16 flex flex-wrap items-end gap-x-6 gap-y-4 px-6">
+      <div data-cover-slot={game.id} className="relative -mt-16 flex flex-wrap items-end gap-x-6 gap-y-4 px-6">
         <GameCover
           game={game}
           eager
           className="w-[128px] shrink-0 rounded-[12px] border border-hairline-strong shadow-2xl shadow-black/60"
         />
-        <div className="flex min-w-0 flex-1 flex-col gap-4 pb-1">
+        {/* Opens once the cover has passed: a cover gliding over a visible logo looked like an edge cropping it. */}
+        <div data-part="title" className="flex min-w-0 flex-1 flex-col gap-4 pb-1">
           <Title game={game} />
           <div className="flex flex-wrap items-center gap-2">
             <PlayControl game={game} startedAt={startedAt} />

@@ -16,7 +16,7 @@ export type StepId =
   | "dns" | "dpi" | "fans" | "services"
   | "catalogInstalls" | "settingsWindow" | "pagePolish" | "inkMotion" | "uninstall" | "dodi"
   | "trayStart" | "lessFlicker" | "portrait" | "updater" | "steadyButtons" | "brush"
-  | "cloudReinstall" | "playtimeSync" | "gameFirst" | "folderMap" | "coverFlight" | "inkTheme" | "cloudGaps"
+  | "cloudReinstall" | "playtimeSync" | "gameFirst" | "folderMap" | "coverFlight" | "inkTheme" | "cloudGaps" | "lightPastel"
   | "gameTone" | "otherStores" | "gameMode" | "noticeLog" | "installForget" | "freeSpace"
   | "gameStatus" | "seasons";
 
@@ -76,6 +76,7 @@ export const ROADMAP: ReadonlyArray<Stage> = [
       step("coverFlight", "D4"),
       step("inkTheme", "16.6"),
       step("cloudGaps", "16.7"),
+      step("lightPastel", "16.8"),
       step("gameTone", "D5", "current"),
       step("otherStores", "F1+F9", "next"),
       step("gameMode", "F3", "next"),

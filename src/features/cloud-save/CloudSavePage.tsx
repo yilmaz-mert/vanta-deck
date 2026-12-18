@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2, Trash2 } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   backupAll,
   backupGame,
@@ -510,18 +510,9 @@ function UnmatchedPanel() {
   return (
     <Panel className="mt-3">
       <PanelHeader title={p.unmatchedTitle} />
-      <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
-        {p.unmatchedBody}
-      </p>
-      <dl className="mt-2 grid max-w-[72ch] grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-5 text-[13px] leading-relaxed">
-        {p.unmatchedHelp.map(({ term, text }) => (
-          <Fragment key={term}>
-            <dt className="font-medium text-foreground">{term}</dt>
-            <dd className="text-muted-foreground">{text}</dd>
-          </Fragment>
-        ))}
-      </dl>
-      <ul className="px-5 pt-2 pb-3">
+      {/* One sentence, like the panel above it; each button says the rest in its tooltip. */}
+      <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">{p.unmatchedBody}</p>
+      <ul className="px-5 pt-2 pb-2">
         {unmatched.map((u) => (
           <UnmatchedRow key={u.gameId} backup={u} onRestore={setRequest} onDelete={setRemoval} />
         ))}
@@ -559,9 +550,9 @@ function UnmatchedRow({
     <li className="flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] font-medium text-foreground">{backup.title}</p>
-        <p className="mt-0.5 text-[12px] text-muted-foreground">
+        <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
           <Rich
-            text={played ? `${p.unmatchedMeta(backup.snapshotCount)}, ${p.unmatchedPlayed}` : p.unmatchedMeta(backup.snapshotCount)}
+            text={played ? `${p.unmatchedMeta(backup.snapshotCount)} · ${p.unmatchedPlayed}` : p.unmatchedMeta(backup.snapshotCount)}
             values={{
               count: <span className="numeric">{backup.snapshotCount}</span>,
               time: <span className="numeric">{played}</span>,
@@ -613,7 +604,7 @@ function UnmatchedRow({
         {p.restore}
       </Button>
       <Button
-        size="sm"
+        size="icon"
         variant="ghost"
         disabled={linking}
         title={p.deleteTitle}
@@ -623,7 +614,6 @@ function UnmatchedRow({
         }
       >
         <Trash2 />
-        {p.deleteFromDrive}
       </Button>
     </li>
   );

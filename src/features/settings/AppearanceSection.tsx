@@ -59,7 +59,7 @@ export function AppearanceSection() {
             <Swatches
               label={t.lightPalette}
               palettes={LIGHT_PALETTES}
-              pastel={a.pastelAccents}
+              light
               value={a.lightPalette}
               onChange={(lightPalette) => void changeAppearance({ lightPalette })}
             />
@@ -71,18 +71,9 @@ export function AppearanceSection() {
               <AccentCard theme="dark" palette={a.darkPalette} accent={a.accentDark} onChange={(accentDark) => void changeAppearance({ accentDark })} />
             )}
             {a.mode === "dark" ? null : (
-              <AccentCard
-                theme="light"
-                palette={a.lightPalette}
-                pastel={a.pastelAccents}
-                accent={a.accentLight}
-                onChange={(accentLight) => void changeAppearance({ accentLight })}
-              />
+              <AccentCard theme="light" palette={a.lightPalette} accent={a.accentLight} onChange={(accentLight) => void changeAppearance({ accentLight })} />
             )}
           </div>
-        </Row>
-        <Row id="pastel" label={t.pastel} hint={t.pastelHint}>
-          <Switch aria-label={t.pastel} checked={a.pastelAccents} disabled={a.mode === "dark"} onCheckedChange={(pastelAccents) => void changeAppearance({ pastelAccents })} />
         </Row>
         <Row id="paper" label={t.paper} hint={t.paperHint}>
           <Switch aria-label={t.paper} checked={a.paperTexture} disabled={a.mode === "dark"} onCheckedChange={(paperTexture) => void changeAppearance({ paperTexture })} />
@@ -138,18 +129,18 @@ function Row({ id, label, hint, children }: { id: string; label: string; hint?: 
   );
 }
 
-/** Each card carries its own `data-palette` (and `data-pastel`), so it previews with real tokens. */
+/** Each card carries its own `data-palette`, so it previews with real tokens. */
 function Swatches<T extends string>({
   label,
   palettes,
-  pastel = false,
+  light = false,
   value,
   onChange,
 }: {
   label: string;
   palettes: Record<T, string>;
-  /** Light palettes only: their pastel accents are on. */
-  pastel?: boolean;
+  /** Light palettes: their accent is pastel. */
+  light?: boolean;
   value: T;
   onChange: (value: T) => void;
 }) {
@@ -166,13 +157,13 @@ function Swatches<T extends string>({
             value === key ? "border-brand" : "border-hairline hover:border-hairline-strong",
           )}
         >
-          <span data-palette={key} data-pastel={pastel ? "" : undefined} aria-hidden className="flex h-10 items-end gap-1 rounded-[7px] bg-canvas p-1.5">
+          <span data-palette={key} aria-hidden className="flex h-10 items-end gap-1 rounded-[7px] bg-canvas p-1.5">
             <span className="card-edge h-full flex-1 rounded-[3px] border border-card-border bg-surface p-1">
               <span className="block h-1 w-3/4 rounded-full bg-foreground" />
               <span className="mt-1 block h-1 w-1/2 rounded-full bg-faint" />
             </span>
-            {/* Pastel: the soft fill is what changes most; the ink beside the second colour would barely show it. */}
-            <span className={cn("size-3 rounded-full", pastel ? "bg-brand-strong" : "bg-brand")} />
+            {/* Pastel: the soft fill is what tells them apart; the ink beside the second colour would barely show it. */}
+            <span className={cn("size-3 rounded-full", light ? "bg-brand-strong" : "bg-brand")} />
             <span className="size-3 rounded-full bg-brand-alt" />
           </span>
           <span className="mt-1 flex items-center gap-1 px-0.5 text-[12px] text-foreground">
@@ -192,15 +183,15 @@ interface AccentProps {
 }
 
 /** One theme's accent: what it looks like on that theme's palette, then the choice. */
-function AccentCard({ theme, palette, pastel = false, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette; pastel?: boolean }) {
+function AccentCard({ theme, palette, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette }) {
   const t = useT().settings.appearance;
   return (
     <div role="group" aria-label={t.accentFor[theme]} className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[12px] font-medium text-muted-foreground">{t.accentFor[theme]}</span>
-        <AccentPreview theme={theme} palette={palette} pastel={pastel} accent={accent} />
+        <AccentPreview theme={theme} palette={palette} accent={accent} />
       </div>
-      <AccentPicker key={accent ?? ""} theme={theme} palette={palette} pastel={pastel} accent={accent} onChange={onChange} />
+      <AccentPicker key={accent ?? ""} theme={theme} palette={palette} accent={accent} onChange={onChange} />
     </div>
   );
 }
@@ -209,22 +200,20 @@ function AccentCard({ theme, palette, pastel = false, accent, onChange }: Accent
 function AccentPreview({
   theme,
   palette,
-  pastel,
   accent,
 }: {
   theme: "dark" | "light";
   palette: DarkPalette | LightPalette;
-  pastel: boolean;
   accent: string | null;
 }) {
   const t = useT().settings.appearance.preview;
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    // Reads the pastel second colour too: a picked accent is set apart from it.
+    // Reads the palette's second colour too: a picked accent is set apart from it.
     if (ref.current) paintAccent(ref.current, accent, theme === "dark");
-  }, [accent, theme, palette, pastel]);
+  }, [accent, theme, palette]);
   return (
-    <div ref={ref} data-palette={palette} data-pastel={pastel ? "" : undefined} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface p-2.5">
+    <div ref={ref} data-palette={palette} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface p-2.5">
       <Button size="sm" variant="primary">
         {t.button}
       </Button>
@@ -235,7 +224,7 @@ function AccentPreview({
 }
 
 /** Presets, a hex field, and its swatch opening the picker (`AccentStudio`) on the card's palette. */
-function AccentPicker({ theme, palette, pastel, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette; pastel: boolean }) {
+function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette }) {
   const t = useT().settings.appearance;
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -304,7 +293,6 @@ function AccentPicker({ theme, palette, pastel, accent, onChange }: AccentProps 
             <AccentStudio
               theme={theme}
               palette={palette}
-              pastel={pastel}
               paletteName={paletteName}
               accent={valid ? value.toLowerCase() : accent}
               onCancel={() => setOpen(false)}

@@ -160,7 +160,6 @@ function useNodes(): [Nodes, NodeRefs] {
 export function AccentStudio({
   theme,
   palette,
-  pastel,
   paletteName,
   accent,
   onApply,
@@ -168,8 +167,6 @@ export function AccentStudio({
 }: {
   theme: "dark" | "light";
   palette: DarkPalette | LightPalette;
-  /** Light palettes' pastel accents are on: the palette's own colour and the download's are theirs. */
-  pastel: boolean;
   paletteName: string;
   accent: string | null;
   onApply: (hex: string) => void;
@@ -195,7 +192,7 @@ export function AccentStudio({
     const s = readStage(stageRef.current, dark);
     setStage(s);
     setP((now) => now ?? fromHex(accent ?? s.own));
-  }, [dark, palette, pastel, accent]);
+  }, [dark, palette, accent]);
 
   useEffect(() => () => clearTimeout(keyRest.current), []);
 
@@ -287,11 +284,11 @@ export function AccentStudio({
     });
   }, [l, c, stage, nodes]);
 
-  const stageSpan = <span ref={stageRef} data-palette={palette} data-pastel={pastel ? "" : undefined} hidden />;
+  const stageSpan = <span ref={stageRef} data-palette={palette} hidden />;
   if (!stage || !p) return stageSpan;
   const hex = toHex(p);
-  // Pastel: the palette's soft fill is what the app shows (as in the palette cards).
-  const before = accent ?? (pastel ? stage.ownFill : stage.own);
+  // Light palettes are pastel: their soft fill is what the app shows (as in the palette cards).
+  const before = accent ?? (dark ? stage.own : stage.ownFill);
   const apply = () => {
     clearTimeout(keyRest.current);
     onApply(toHex(live.current ?? p));
@@ -336,7 +333,7 @@ export function AccentStudio({
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <Verdict p={p} hex={hex} stage={stage} onSnap={pick} />
-          <Preview previewRef={ref.preview} palette={palette} pastel={pastel} />
+          <Preview previewRef={ref.preview} palette={palette} />
           <Harmonies p={p} stage={stage} onPick={(to) => pick(fromHex(to, p.h))} />
         </div>
       </div>
@@ -671,15 +668,14 @@ function Tone({ hex, label }: { hex: string; label: string }) {
   );
 }
 
-/** The app's controls on the card's palette (pastel too), in the engine's colours (`accentOverrides`): `paint` writes them. */
-function Preview({ previewRef, palette, pastel }: { previewRef: (el: HTMLDivElement | null) => void; palette: DarkPalette | LightPalette; pastel: boolean }) {
+/** The app's controls on the card's palette, in the engine's colours (`accentOverrides`): `paint` writes them. */
+function Preview({ previewRef, palette }: { previewRef: (el: HTMLDivElement | null) => void; palette: DarkPalette | LightPalette }) {
   const t = useT().settings.appearance.picker.preview;
   return (
     // `data-repainting`: no colour transitions, it follows the drag frame by frame.
     <div
       ref={previewRef}
       data-palette={palette}
-      data-pastel={pastel ? "" : undefined}
       data-repainting=""
       inert
       aria-hidden

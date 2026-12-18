@@ -78,7 +78,6 @@ export const DEFAULT_APPEARANCE: Appearance = {
   splashFinish: "absorb",
   ink: "mono",
   paperTexture: true,
-  pastelAccents: false,
 };
 
 function pick<K extends string>(allowed: Record<K, string> | readonly K[], value: unknown, fallback: K): K {
@@ -104,7 +103,6 @@ export function parseAppearance(value: unknown): Appearance {
     splashFinish: pick(SPLASH_FINISHES, v.splashFinish, d.splashFinish),
     ink: pick(INK_STYLES, v.ink, d.ink),
     paperTexture: typeof v.paperTexture === "boolean" ? v.paperTexture : d.paperTexture,
-    pastelAccents: typeof v.pastelAccents === "boolean" ? v.pastelAccents : d.pastelAccents,
   };
 }
 
@@ -127,12 +125,9 @@ function apply(a: Appearance): void {
   root.dataset.font = a.font;
   root.dataset.ink = a.ink;
   root.toggleAttribute("data-paper", a.paperTexture && !dark);
-  // Before the accent is fitted: a picked one is set apart from the pastel second colour.
-  const pastel = a.pastelAccents && !dark;
-  root.toggleAttribute("data-pastel", pastel);
   const palette = dark ? a.darkPalette : a.lightPalette;
   const accent = dark ? a.accentDark : a.accentLight;
-  const look = `${palette} ${accent ?? ""} ${pastel}`;
+  const look = `${palette} ${accent ?? ""}`;
   if (look === painted) return;
   painted = look;
   root.dataset.palette = palette;

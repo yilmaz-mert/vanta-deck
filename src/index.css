@@ -249,10 +249,10 @@
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #59677a;
-  --brand: #4338ca;
-  --brand-strong: #5b52f2;
-  --brand-strong-hover: #4a40e0;
-  --brand-alt: #026fa7;
+  --brand: #575ca2;
+  --brand-strong: #bac2ff;
+  --brand-strong-hover: #a9b2f4;
+  --brand-alt: #2b6790;
   --destructive: #ca2323;
   --warning: #a94e08;
   --scrollbar: #b8c3d2;
@@ -260,7 +260,7 @@
   --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.045);
   --scrim: rgb(15 23 42 / 0.35);
-  --primary-foreground: #ffffff;
+  --primary-foreground: #1b1d32;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
   --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -276,10 +276,10 @@
   --text: #0b1727;
   --text-muted: #3e546c;
   --text-faint: #50667e;
-  --brand: #1d4ed8;
-  --brand-strong: #2563eb;
-  --brand-strong-hover: #1d4ed8;
-  --brand-alt: #06718b;
+  --brand: #4161a1;
+  --brand-strong: #b1cbfc;
+  --brand-strong-hover: #9ebbf2;
+  --brand-alt: #016b84;
   --destructive: #ca2323;
   --warning: #a94e08;
   --scrollbar: #a9c1d6;
@@ -287,7 +287,7 @@
   --hairline-strong: rgb(12 36 68 / 0.2);
   --highlight: rgb(14 116 144 / 0.05);
   --scrim: rgb(11 23 39 / 0.34);
-  --primary-foreground: #ffffff;
+  --primary-foreground: #151f32;
   --ambient: color-mix(in srgb, var(--brand-alt) 9%, transparent);
   --card-border: rgb(12 36 68 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -303,10 +303,10 @@
   --text: #1c1917;
   --text-muted: #57534e;
   --text-faint: #68625b;
-  --brand: #9f4908;
-  --brand-strong: #f08c1f;
-  --brand-strong-hover: #df8118;
-  --brand-alt: #0e6f67;
+  --brand: #91442c;
+  --brand-strong: #fdbca8;
+  --brand-strong-hover: #f1aa94;
+  --brand-alt: #00665e;
   --destructive: #bd2121;
   --warning: #6f5f00;
   --scrollbar: #c6bca9;
@@ -314,7 +314,7 @@
   --hairline-strong: rgb(28 25 23 / 0.2);
   --highlight: rgb(28 25 23 / 0.05);
   --scrim: rgb(28 25 23 / 0.35);
-  --primary-foreground: #1c0f04;
+  --primary-foreground: #2f1811;
   --ambient: color-mix(in srgb, var(--brand) 7%, transparent);
   --card-border: rgb(28 25 23 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -330,10 +330,10 @@
   --text: #0f172a;
   --text-muted: #44556b;
   --text-faint: #53667d;
-  --brand: #0369a1;
-  --brand-strong: #0279b8;
-  --brand-strong-hover: #0369a1;
-  --brand-alt: #4f46e5;
+  --brand: #0c6396;
+  --brand-strong: #a3d1f5;
+  --brand-strong-hover: #8dc1ea;
+  --brand-alt: #525991;
   --destructive: #c22121;
   --warning: #a24b08;
   --scrollbar: #aabfd3;
@@ -341,7 +341,7 @@
   --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.045);
   --scrim: rgb(15 23 42 / 0.35);
-  --primary-foreground: #ffffff;
+  --primary-foreground: #0c2131;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
   --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -357,10 +357,10 @@
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #556274;
-  --brand: #4338ca;
-  --brand-strong: #4f46e5;
-  --brand-strong-hover: #4338ca;
-  --brand-alt: #0d6f8a;
+  --brand: #545ba1;
+  --brand-strong: #b9c3ff;
+  --brand-strong-hover: #a8b2f4;
+  --brand-alt: #026984;
   --destructive: #ca2323;
   --warning: #a64c08;
   --scrollbar: #b8c3d2;
@@ -368,7 +368,7 @@
   --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
-  --primary-foreground: #ffffff;
+  --primary-foreground: #1a1d32;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
   --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -384,10 +384,10 @@
   --text: #4c4f69;
   --text-muted: #52556d;
   --text-faint: #5c5f77;
-  --brand: #7b34d7;
-  --brand-strong: #8839ef;
-  --brand-strong-hover: #7a2fe0;
-  --brand-alt: #126b73;
+  --brand: #634c91;
+  --brand-strong: #cdbbfb;
+  --brand-strong-hover: #beaaf0;
+  --brand-alt: #00626c;
   --destructive: #c10e34;
   --warning: #8f5200;
   --scrollbar: #acb0be;
@@ -395,7 +395,7 @@
   --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
-  --primary-foreground: #ffffff;
+  --primary-foreground: #211b30;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
   --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -456,76 +456,42 @@
   --switch-off: var(--text-faint);
   --shade: rgb(15 23 42 / 0.26);
 }
-
-[data-palette="warm-paper"] {
-  --brand-control: #b66a18;
+/*
+ * The light palettes' accents are pastel: the fill (`--brand-strong`) is a
+ * soft tone with a deep label of its own hue, the ink (`--brand`) stays deep
+ * enough to read as text (≥4.5:1) and `--brand-control` is the switch's edge
+ * (≥3:1). A picked accent is made the same way (`paintAccent` →
+ * `lib/pastel.ts`). Warm Paper's is a peach coral: amber stays the warning's.
+ * Where the second colour lies too close to the ink for a download to be
+ * told from an install, the download takes its own.
+ */
+[data-palette="daylight"] {
+  --work-download: #00665e;
+  --brand-control: #787fc1;
 }
+[data-palette="glacier-glass"] {
+  --work-download: #047857;
+  --brand-control: #6584c1;
+}
+[data-palette="warm-paper"] {
+  --brand-control: #b46b54;
+}
+[data-palette="arctic-mist"] {
+  --work-download: #6d28d9;
+  --brand-control: #4486b6;
+}
+[data-palette="slate-light"] {
+  --work-download: #00665e;
+  --brand-control: #757fc0;
+}
+[data-palette="catppuccin-latte"] {
+  --brand-control: #8571b3;
+}
+
 /* A white thumb would glare on the black; the shadow has to be deeper to show at all. */
 [data-palette="obsidian"] {
   --switch-off: #d4d4da;
   --shade: rgb(0 0 0 / 0.8);
-}
-
-/*
- * "Pastel accents" (`data-pastel`, Ayarlar → Görünüm; light palettes only):
- * the filled tone turns soft with a deep label of its own hue, the ink stays
- * deep enough to read as text (≥4.5:1). Set on <html> only in the light
- * theme; Settings' previews carry it themselves. A picked accent
- * (`paintAccent`, inline) still wins. Warm Paper's is a peach coral: amber
- * stays the warning's. Where the second colour lies too close to the ink for
- * a download to be told from an install, the download takes its own.
- */
-[data-pastel][data-palette="daylight"] {
-  --brand: #575ca2;
-  --brand-strong: #bac2ff;
-  --brand-strong-hover: #a9b2f4;
-  --brand-alt: #2b6790;
-  --brand-control: #787fc1;
-  --primary-foreground: #1b1d32;
-  --work-download: #00665e;
-}
-[data-pastel][data-palette="glacier-glass"] {
-  --brand: #4161a1;
-  --brand-strong: #b1cbfc;
-  --brand-strong-hover: #9ebbf2;
-  --brand-alt: #016b84;
-  --brand-control: #6584c1;
-  --primary-foreground: #151f32;
-  --work-download: #047857;
-}
-[data-pastel][data-palette="warm-paper"] {
-  --brand: #91442c;
-  --brand-strong: #fdbca8;
-  --brand-strong-hover: #f1aa94;
-  --brand-alt: #00665e;
-  --brand-control: #b46b54;
-  --primary-foreground: #2f1811;
-}
-[data-pastel][data-palette="arctic-mist"] {
-  --brand: #0c6396;
-  --brand-strong: #a3d1f5;
-  --brand-strong-hover: #8dc1ea;
-  --brand-alt: #525991;
-  --brand-control: #4486b6;
-  --primary-foreground: #0c2131;
-  --work-download: #6d28d9;
-}
-[data-pastel][data-palette="slate-light"] {
-  --brand: #545ba1;
-  --brand-strong: #b9c3ff;
-  --brand-strong-hover: #a8b2f4;
-  --brand-alt: #026984;
-  --brand-control: #757fc0;
-  --primary-foreground: #1a1d32;
-  --work-download: #00665e;
-}
-[data-pastel][data-palette="catppuccin-latte"] {
-  --brand: #634c91;
-  --brand-strong: #cdbbfb;
-  --brand-strong-hover: #beaaf0;
-  --brand-alt: #00626c;
-  --brand-control: #8571b3;
-  --primary-foreground: #211b30;
 }
 
 /*

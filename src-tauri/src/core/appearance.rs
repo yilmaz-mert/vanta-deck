@@ -197,8 +197,6 @@ pub struct Appearance {
     /// The light theme's ground shows a paper's relief behind the cards.
     #[serde(default = "saved_paper_texture")]
     pub paper_texture: bool,
-    /// The light palettes' accents in their pastel tones (`data-pastel`).
-    pub pastel_accents: bool,
 }
 
 // What a field missing from a saved file stands for (see [`Appearance`]).
@@ -231,7 +229,6 @@ impl Default for Appearance {
             splash_finish: SplashFinish::default(),
             ink: InkStyle::default(),
             paper_texture: true,
-            pastel_accents: false,
         }
     }
 }
@@ -331,7 +328,6 @@ impl Appearance {
     root.dataset.font = a.font;
     root.dataset.ink = a.ink;
     root.toggleAttribute("data-paper", a.paperTexture && !dark);
-    root.toggleAttribute("data-pastel", a.pastelAccents && !dark);
     {arriving}
   }};
   if (document.documentElement) return apply();
@@ -549,7 +545,6 @@ mod tests {
         assert_eq!((got.mode, got.font, got.language), (ThemeMode::Light, UiFont::Inter, Language::System));
         assert_eq!((got.splash, got.splash_finish, got.ink), (true, SplashFinish::Absorb, InkStyle::Mono), "the opening animation is on until it is turned off");
         assert!(!got.paper_texture, "the paper texture is asked for");
-        assert!(!got.pastel_accents, "pastel accents are asked for");
         AppearanceStore::open(&dir).save(Appearance { language: Language::En, accent_light: None, ..got })?;
         let saved = AppearanceStore::open(&dir).get();
         assert_eq!((saved.language, saved.accent_light), (Language::En, None), "the old accent does not come back");
@@ -567,7 +562,6 @@ mod tests {
             (ThemeMode::System, DarkPalette::Obsidian, LightPalette::WarmPaper)
         );
         assert!(fresh.paper_texture, "warm paper comes with its texture");
-        assert!(!fresh.pastel_accents);
         std::fs::write(dir.join(FILE), b"{ not json")?;
         assert_eq!(AppearanceStore::open(&dir).get(), Appearance::default(), "a broken file starts afresh");
         std::fs::remove_dir_all(dir)?;
@@ -584,14 +578,14 @@ mod tests {
             (got.mode, got.dark_palette, got.light_palette, got.font),
             (ThemeMode::Dark, DarkPalette::Vanta, LightPalette::Daylight, UiFont::Inter)
         );
-        assert!(!got.paper_texture && !got.pastel_accents);
+        assert!(!got.paper_texture);
         // A file as the app has written it since the texture existed: every field is kept.
         let mine = Appearance { mode: ThemeMode::Light, dark_palette: DarkPalette::TokyoNight, paper_texture: false, ..Appearance::default() };
         AppearanceStore::open(&dir).save(mine.clone())?;
         assert_eq!(AppearanceStore::open(&dir).get(), mine);
-        let pastel = Appearance { pastel_accents: true, ..mine };
-        AppearanceStore::open(&dir).save(pastel)?;
-        assert!(AppearanceStore::open(&dir).get().pastel_accents);
+        // The pastel switch is gone (the light palettes are pastel): a file that has it still loads.
+        std::fs::write(dir.join(FILE), br#"{"font":"inter","pastelAccents":true,"paperTexture":true}"#)?;
+        assert!(AppearanceStore::open(&dir).get().paper_texture, "the rest of the file is kept");
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

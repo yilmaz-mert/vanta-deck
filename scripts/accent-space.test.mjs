@@ -24,18 +24,6 @@ test("the amber and rose presets read as warning and error on every palette but 
   }
 });
 
-// Pastel accents (`data-pastel`): the light palettes' own tone moves, the surfaces and status colours stay.
-const PASTEL = [...css.matchAll(/\[data-pastel\]\[data-palette="([\w-]+)"\] \{([^}]*)\}/g)].map(([, name, body]) => {
-  const base = STAGES.find((s) => s.name === name);
-  const own = /--brand: (#\w{6});/.exec(body)?.[1];
-  return { name, ...stageOf({ surfaces: base.surfaces, dark: base.dark, warning: base.warning, destructive: base.destructive, own }) };
-});
-
-test("every light palette has a pastel stage, and its own accent passes the guard", () => {
-  assert.equal(PASTEL.length, STAGES.filter((s) => !s.dark).length);
-  for (const stage of PASTEL) assert.ok(!avoided(judge(stage.own, stage).verdict), stage.name);
-});
-
 test("a hex survives the trip through OKLCH", () => {
   for (const hex of [...PRESETS, "#000000", "#ffffff", "#808080", "#ff0000", "#00ff00", "#0000ff"]) assert.equal(toHex(fromHex(hex)), hex);
 });

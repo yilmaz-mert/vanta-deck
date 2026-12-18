@@ -46,7 +46,7 @@ export function openStageOf(id: string): void {
     const cover = landingOf(id, "page");
     if (!cover) return;
     end();
-    openStage(cover);
+    openStage(cover, false);
   });
   const timer = window.setTimeout(() => end(), PATIENCE);
   const end = () => {
@@ -147,7 +147,7 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
     const duration = to === "page" ? TO_PAGE_MS : TO_GRID_MS;
     const glide = ghost.animate([{ transform: flightFrom(now, end) }, { transform: "none" }], { duration, easing: EASE });
     shadow.animate([{ opacity: to === "page" ? 0 : 1 }, { opacity: to === "page" ? 1 : 0 }], { duration, easing: "ease-out", fill: "forwards" });
-    if (to === "page") openStage(target);
+    if (to === "page") openStage(target, true);
     glide.finished.then(() => handOver(target), stop);
   }
 
@@ -227,24 +227,31 @@ function place(el: HTMLElement, r: Box) {
  * The rest of the game page opens around the landing cover instead of fading
  * in as a whole: the picture comes up, the title row follows, the panels last.
  */
-function openStage(cover: HTMLElement) {
+function openStage(cover: HTMLElement, flown: boolean) {
   const page = cover.closest<HTMLElement>(".page-in");
   if (!page) return;
   for (const a of page.getAnimations()) a.cancel();
   const part = (name: string) => page.querySelector<HTMLElement>(`[data-part="${name}"]`);
   // Opacity only: the picture's frame does not move.
   part("hero")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: TO_PAGE_MS, easing: "ease-out", fill: "backwards" });
-  for (const [name, delay] of [
-    ["back", 0],
-    ["head", 70],
-    ["body", 150],
-  ] as const) {
-    part(name)?.animate(
+  // The title and its buttons wait until the cover has nearly arrived (it crosses
+  // them when it comes from the right), the panels a little longer. Only the title
+  // column moves, never the row that holds the cover: the real cover is shown there.
+  const rise = (el: HTMLElement | null, delay: number) =>
+    el?.animate(
       [
         { opacity: 0, transform: "translateY(8px)" },
         { opacity: 1, transform: "none" },
       ],
       { duration: 220, delay, easing: EASE, fill: "backwards" },
     );
+  // Opened without a flight ("Details"): the cover rises on its own, first.
+  if (!flown) rise(cover, 70);
+  for (const [name, delay] of [
+    ["back", 0],
+    ["title", 200],
+    ["body", 260],
+  ] as const) {
+    rise(part(name), delay);
   }
 }
