@@ -11,6 +11,9 @@
 //! - Steam: the `.exe` is missing **and** Steam has no `appmanifest` for it in
 //!   that library. A library that cannot be read (its drive is unplugged) says
 //!   nothing. A game Steam moved to another of its libraries is followed there.
+//! - Epic, GOG, Ubisoft Connect, Xbox (Step 16 F1): the `.exe` is missing,
+//!   its drive is there **and** the store's records were read and do not
+//!   list it any more. A store whose records cannot be read says nothing.
 //! - Anybody else: only after the user was sent to Windows' own uninstaller
 //!   page for it (`handed_over`), and only while its drive is there. A missing
 //!   folder alone may have been moved or renamed by hand.
@@ -21,7 +24,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use super::model::Game;
+use super::model::{Game, Store};
 use super::mover::relocated;
 use super::steam::{self, Place};
 use super::tracker::normalize_path;
@@ -78,19 +81,32 @@ fn drive_is_there(path: &Path) -> bool {
     path.ancestors().last().is_some_and(Path::is_dir)
 }
 
+/// The ids each store (other than Steam) listed, for the stores whose
+/// records could be read.
+pub type Listings = HashMap<Store, HashSet<String>>;
+
+/// A store game other than Steam's: its store and id.
+fn store_game(game: &Game) -> Option<(Store, &str)> {
+    game.store.filter(|s| *s != Store::Steam).zip(game.store_id.as_deref())
+}
+
 /// `listed`: the library as it is shown; `aside`: the records set aside.
 /// Blocking.
-pub fn look(listed: &[Game], aside: &[Game], handed_over: &HashSet<String>, steam_root: Option<&Path>) -> Vec<Found> {
+pub fn look(listed: &[Game], aside: &[Game], handed_over: &HashSet<String>, steam_root: Option<&Path>, stores: &Listings) -> Vec<Found> {
     let shelves = Shelves { root: steam_root, libraries: OnceCell::new(), read: RefCell::default() };
-    let gone = listed.iter().filter_map(|game| went(game, listed, handed_over, &shelves).map(|finding| Found { game: game.clone(), finding }));
-    let back = aside.iter().filter_map(|game| came_back(game, listed, &shelves).map(|finding| Found { game: game.clone(), finding }));
+    let gone = listed.iter().filter_map(|game| went(game, listed, handed_over, &shelves, stores).map(|finding| Found { game: game.clone(), finding }));
+    let back = aside.iter().filter_map(|game| came_back(game, listed, &shelves, stores).map(|finding| Found { game: game.clone(), finding }));
     gone.chain(back).collect()
 }
 
-fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &Shelves<'_>) -> Option<Finding> {
+fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &Shelves<'_>, stores: &Listings) -> Option<Finding> {
     let exe = Path::new(&game.exe_path);
     if !is_missing(exe) {
         return None;
+    }
+    if let Some((store, id)) = store_game(game) {
+        let unlisted = stores.get(&store).is_some_and(|ids| !ids.contains(id));
+        return ((unlisted || handed_over.contains(&game.id)) && drive_is_there(exe)).then_some(Finding::Gone);
     }
     let Some(place) = steam::place_of(Path::new(&game.install_dir)) else {
         return (handed_over.contains(&game.id) && drive_is_there(exe)).then_some(Finding::Gone);
@@ -105,8 +121,12 @@ fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &S
     }
 }
 
-fn came_back(game: &Game, listed: &[Game], shelves: &Shelves<'_>) -> Option<Finding> {
+fn came_back(game: &Game, listed: &[Game], shelves: &Shelves<'_>, stores: &Listings) -> Option<Finding> {
     let there = Path::new(&game.exe_path).is_file();
+    if let Some((store, id)) = store_game(game) {
+        // Its files are back; a store that does not list it yet is still installing it.
+        return (there && stores.get(&store).is_none_or(|ids| ids.contains(id))).then_some(Finding::Back);
+    }
     let Some(place) = steam::place_of(Path::new(&game.install_dir)) else {
         return there.then_some(Finding::Back);
     };
@@ -172,17 +192,42 @@ mod tests {
 
         fn listed(&self, handed_over: &[&str]) -> Vec<Finding> {
             let handed_over = handed_over.iter().map(|id| (*id).to_owned()).collect();
-            findings(look(std::slice::from_ref(&self.game), &[], &handed_over, Some(&self.steam)))
+            findings(look(std::slice::from_ref(&self.game), &[], &handed_over, Some(&self.steam), &Listings::default()))
         }
 
         fn aside(&self) -> Vec<Finding> {
-            findings(look(&[], std::slice::from_ref(&self.game), &HashSet::new(), Some(&self.steam)))
+            findings(look(&[], std::slice::from_ref(&self.game), &HashSet::new(), Some(&self.steam), &Listings::default()))
         }
 
         fn clean(self) -> AppResult<()> {
             fs::remove_dir_all(self.base)?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_store_game_goes_only_when_its_store_stops_listing_it() -> AppResult<()> {
+        let base = scratch("presence-store")?;
+        let dir = base.join("Epic Games").join("Control");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("Hades.exe"), b"MZ")?;
+        let mut game = record(&dir, None)?;
+        game.store = Some(Store::Epic);
+        game.store_id = Some("n:i:Control".into());
+        let look_with = |stores: &Listings| findings(look(std::slice::from_ref(&game), &[], &HashSet::new(), None, stores));
+        let listing = |ids: &[&str]| Listings::from([(Store::Epic, ids.iter().map(|id| (*id).to_owned()).collect())]);
+
+        fs::remove_file(&game.exe_path)?;
+        assert!(look_with(&Listings::default()).is_empty(), "Epic could not be read: nothing is said");
+        assert!(look_with(&listing(&["n:i:Control"])).is_empty(), "still listed: an update replaces files");
+        assert_eq!(look_with(&listing(&[])), [Finding::Gone]);
+
+        fs::write(&game.exe_path, b"MZ")?;
+        let back = |stores: &Listings| findings(look(&[], std::slice::from_ref(&game), &HashSet::new(), None, stores));
+        assert!(back(&listing(&[])).is_empty(), "files back, Epic not done yet");
+        assert_eq!(back(&listing(&["n:i:Control"])), [Finding::Back]);
+        fs::remove_dir_all(base)?;
+        Ok(())
     }
 
     fn findings(found: Vec<Found>) -> Vec<Finding> {
@@ -272,7 +317,7 @@ mod tests {
         assert_eq!(bench.aside(), [moved]);
 
         let there = record(&dir, Some(APP))?;
-        let both = look(&[bench.game.clone(), there], &[], &HashSet::new(), Some(&bench.steam));
+        let both = look(&[bench.game.clone(), there], &[], &HashSet::new(), Some(&bench.steam), &Listings::default());
         assert_eq!(findings(both), [Finding::Gone], "the user had added it at its new place");
         bench.clean()
     }

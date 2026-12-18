@@ -8,7 +8,7 @@ import type { Drive, Game } from "../../lib/tauri.ts";
 export { canCancelMove, missingSpace, moveRatio, SPACE_MARGIN } from "../../lib/folder-move.ts";
 
 /** Why a game cannot be moved right now. */
-export type MoveBlock = "running" | "steam" | "busy" | "noFolder";
+export type MoveBlock = "running" | "steam" | "xbox" | "busy" | "noFolder";
 
 const STEAM_LIBRARY = /[\\/]steamapps[\\/]common[\\/]+[^\\/]/i;
 
@@ -21,11 +21,13 @@ export const isSteamManaged = (game: Pick<Game, "installDir" | "steamAppId">): b
  * button reopens the progress.
  */
 export function moveBlock(
-  game: Pick<Game, "id" | "installDir" | "steamAppId">,
+  game: Pick<Game, "id" | "installDir" | "steamAppId" | "store">,
   state: { running: boolean; movingId: string | null; folderMissing?: boolean },
 ): MoveBlock | null {
   if (state.movingId === game.id) return null;
   if (isSteamManaged(game)) return "steam";
+  // An Xbox package is Windows' to move (`library::mover` refuses it too).
+  if (game.store === "xbox") return "xbox";
   if (state.running) return "running";
   if (state.folderMissing) return "noFolder";
   return state.movingId !== null ? "busy" : null;

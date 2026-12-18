@@ -129,8 +129,10 @@ export const cloud = {
     title: "Yüklü olmayan oyun kayıtları",
     scanning: "Disk taranıyor…",
     scan: "Diskteki diğer kayıtları tara",
-    body: "Kaldırdığın oyunların geride kalan kayıtlarını Saved Games, AppData ve Belgeler klasörlerinde arar. Bulunanları oyunu yeniden kurmadan yedekleyip geri yükleyebilirsin.",
+    body: "Kaldırdığın oyunların geride kalan kayıtlarını Saved Games, AppData, Belgeler ve Steam ile Ubisoft Connect'in kayıt klasörlerinde arar. Bulunanları oyunu yeniden kurmadan yedekleyip geri yükleyebilirsin.",
     noFiles: "Bu bilgisayarda dosya yok",
+    xboxSave: "Xbox kaydı",
+    xboxSaveHint: "Xbox uygulamasının kapsayıcı biçimindeki kayıt",
     versions: (_n: number) => "{count} sürüm",
     connectToBackup: "Yedeklemek için Google Drive'ı bağla",
     deleteAll: "Tüm sürümleri Drive'dan sil",
@@ -272,6 +274,12 @@ export const cloud = {
       `Bu yedek "${name}" kaydına ait. Geri yükleyince Drive'daki klasörü bu oyuna bağlanır ve sonraki yedekler oraya gider.`,
     targets: "Yazılacak konumlar",
     mapped: "Yedeğin içindeki konumlar, bu bilgisayardaki karşılıklarına çevrilir.",
+    /** The files go back into a store's own save folder, which that store syncs. */
+    syncWarning: {
+      steam: "Önce Steam'den çık; Steam Cloud bu kopyanın üstüne yazabilir.",
+      ubisoft: "Önce Ubisoft Connect'ten çık; bulut eşitlemesi bu kopyanın üstüne yazabilir.",
+      xbox: "Önce Xbox uygulamasından çık; bulut eşitlemesi bu kopyanın üstüne yazabilir.",
+    },
     restore: "Geri yükle",
   },
   commands: {

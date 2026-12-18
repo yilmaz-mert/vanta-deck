@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field, fieldControl, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { formatCount, getT, useT } from "@/i18n";
+import { isPackaged, startsThroughStore, STORE_NAME } from "@/lib/stores";
 import { errorMessage, type Game, IpcCallError, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { afterSave, type ExtrasDraft, MAX_LAUNCH_ARGS_CHARS, MAX_NOTES_CHARS, readDraft } from "./game-extras";
@@ -20,7 +21,9 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
   const [saved, setSaved] = useState(false);
   const [argsError, setArgsError] = useState<string | null>(null);
   const { launchArgs, notes, dirty } = readDraft(draft, game);
-  const viaSteam = game.launchViaSteam && game.steamAppId !== null;
+  // An Xbox game starts only through Windows: it takes no arguments at all.
+  const packaged = isPackaged(game);
+  const viaStore = game.store !== null && startsThroughStore(game) ? STORE_NAME[game.store] : null;
 
   const edit = (change: Partial<ExtrasDraft>) => {
     setSaved(false);
@@ -51,20 +54,22 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
     <Panel className="col-span-12">
       <PanelHeader title={t.title} />
       <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4 px-5 pt-3 pb-5">
-        <Field id="launch-args" label={t.args} hint={viaSteam ? t.argsSteam : t.argsHint} error={argsError}>
-          <Input
-            id="launch-args"
-            value={launchArgs}
-            onChange={(event) => edit({ launchArgs: event.target.value })}
-            placeholder="-dx11 -windowed"
-            className="numeric text-[12px]"
-            maxLength={MAX_LAUNCH_ARGS_CHARS}
-            spellCheck={false}
-            autoComplete="off"
-            aria-invalid={argsError !== null}
-            aria-describedby={argsError ? "launch-args-error" : "launch-args-hint"}
-          />
-        </Field>
+        {packaged ? null : (
+          <Field id="launch-args" label={t.args} hint={viaStore ? t.argsStore(viaStore) : t.argsHint} error={argsError}>
+            <Input
+              id="launch-args"
+              value={launchArgs}
+              onChange={(event) => edit({ launchArgs: event.target.value })}
+              placeholder="-dx11 -windowed"
+              className="numeric text-[12px]"
+              maxLength={MAX_LAUNCH_ARGS_CHARS}
+              spellCheck={false}
+              autoComplete="off"
+              aria-invalid={argsError !== null}
+              aria-describedby={argsError ? "launch-args-error" : "launch-args-hint"}
+            />
+          </Field>
+        )}
         <Field id="game-notes" label={t.notes}>
           <textarea
             id="game-notes"

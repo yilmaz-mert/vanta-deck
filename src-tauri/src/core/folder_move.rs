@@ -71,6 +71,9 @@ pub enum MoveError {
     InProgress,
     #[error("Steam oyunlarını Steam → Ayarlar → Depolama üzerinden taşıyın")]
     Steam,
+    /// An Xbox game lives in a package only Windows may move (Step 16 F1).
+    #[error("Xbox oyunlarını Xbox uygulaması üzerinden taşıyın")]
+    Xbox,
     #[error("Oyun klasörü bulunamadı")]
     SourceMissing,
     #[error("Oyun klasörü bir bağlantı (symlink/junction); taşınamaz")]
@@ -114,6 +117,7 @@ impl MoveError {
             Self::Busy => ErrorCode::new("move.busy"),
             Self::InProgress => ErrorCode::new("move.inProgress"),
             Self::Steam => ErrorCode::new("move.steam"),
+            Self::Xbox => ErrorCode::new("move.xbox"),
             Self::SourceMissing => ErrorCode::new("move.sourceMissing"),
             Self::SourceLink => ErrorCode::new("move.sourceLink"),
             Self::SourceShared => ErrorCode::new("move.sourceShared"),

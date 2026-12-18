@@ -6,6 +6,7 @@
 //!   - [`Method::Own`]: the game's own Inno uninstaller does, in its own window.
 //!   - [`Method::Windows`]: another installer registered the folder; only
 //!     Windows' "Installed apps" page knows its command, we never parse one.
+//!     Xbox games always go this way: their package is Windows' own.
 //!   - [`Method::Folder`]: nobody else feels responsible (the Vanta engine, a
 //!     ready game): the folder is deleted, for good.
 //!   - [`Method::Record`]: the folder is gone already; only the entry is left.
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::model::Game;
+use super::model::{Game, Store};
 use super::mover::{self, Fence, MoveError};
 use super::steam;
 use super::tracker::{is_under, normalize_path};
@@ -250,6 +251,10 @@ pub fn plan(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) 
     if missing {
         return Ok(Route { plan: bare(Method::Record), folder: PathBuf::new(), uninstaller: None, steam_app_id: None });
     }
+    // An Xbox game's package is Windows' own: only its "Installed apps" page removes it.
+    if game.store == Some(Store::Xbox) {
+        return Ok(Route { plan: bare(Method::Windows), folder: stored, uninstaller: None, steam_app_id: None });
+    }
     if mover::is_steam_managed(game) {
         let app_id = game.steam_app_id.or_else(|| steam::app_id_for(&stored)).ok_or(UninstallError::Steam)?;
         return Ok(Route { plan: bare(Method::Steam), folder: stored, uninstaller: None, steam_app_id: Some(app_id) });
@@ -458,6 +463,18 @@ mod tests {
         assert!(fs::symlink_metadata(bench.dir.join("mods")).is_ok_and(|m| is_link(&m)));
         assert_eq!(fs::read(outside.join("precious.txt"))?, b"keep me");
         fs::remove_dir(bench.dir.join("mods"))?;
+        bench.clean()
+    }
+
+    #[test]
+    fn an_xbox_game_is_left_to_windows_and_nothing_is_deleted() -> AppResult<()> {
+        let bench = Bench::new("gone-xbox")?;
+        let mut game = record(&bench.dir, None)?;
+        game.store = Some(Store::Xbox);
+        game.store_id = Some("Microsoft.Ara_8wekyb3d8bbwe!Game".into());
+        let route = plan(&game, &alone(), UNLISTED)?;
+        assert_eq!((route.plan.method, route.plan.files), (Method::Windows, 0));
+        assert!(bench.dir.join("h.exe").exists());
         bench.clean()
     }
 

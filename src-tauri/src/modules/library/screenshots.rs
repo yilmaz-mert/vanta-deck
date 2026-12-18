@@ -24,7 +24,6 @@ use image::imageops::FilterType;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::steam;
 use crate::core::error::{AppError, AppResult};
 use crate::core::links::is_link;
 use crate::core::title::normalize_title;
@@ -85,7 +84,7 @@ pub struct Roots {
 
 impl Roots {
     pub fn of_this_pc() -> Self {
-        Self { steam: steam::root(), videos: dirs::video_dir() }
+        Self { steam: crate::core::store_roots::steam_root(), videos: dirs::video_dir() }
     }
 }
 

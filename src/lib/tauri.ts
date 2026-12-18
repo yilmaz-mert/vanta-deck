@@ -150,6 +150,12 @@ export interface Game {
   /** From the Steam library's manifest; `null` for other games. */
   steamAppId: number | null;
   launchViaSteam: boolean;
+  /** Where the game came from (Step 16 F1); `steam` for Steam games too. `null` = a folder scan or added by hand. */
+  store: Store | null;
+  /** The store's own id: a number (Steam, GOG, Ubisoft), Epic's `namespace:item:app`, Xbox's `PFN!AppId`. */
+  storeId: string | null;
+  /** Epic and Ubisoft Connect start it (Steam: `launchViaSteam`; Xbox: always Windows). */
+  launchViaStore: boolean;
   /** Start through the Windows UAC prompt ("Yönetici olarak başlat"). */
   runAsAdmin: boolean;
   /** The user's own notes: plain text, at most 10 000 characters. */
@@ -210,6 +216,43 @@ export interface GamePatch {
   exePath: string;
   launchArgs: string;
   launchViaSteam: boolean;
+}
+
+/** `stores::Store` — the names are identities. */
+export type Store = "steam" | "epic" | "gog" | "ubisoft" | "xbox";
+
+/** `stores::StoreState`: one store's line in "Mağazalardan bul". */
+export interface StoreState {
+  store: Store;
+  state: "found" | "noGames" | "notInstalled" | "unreadable";
+  /** Games its records list. */
+  found: number;
+  /** Of those, the ones the library has already. */
+  inLibrary: number;
+}
+
+/** `stores::StoreGame`: a game a store lists that the library has not. */
+export interface StoreGame {
+  store: Store;
+  storeId: string;
+  title: string;
+  installDir: string;
+  /** The `.exe` it would be added with; `null` = none found, it cannot be added. */
+  exeName: string | null;
+  /** From the store's record (Steam, Epic); `null` = not counted. */
+  sizeBytes: number | null;
+}
+
+/** `stores::StoreFind` */
+export interface StoreFind {
+  stores: StoreState[];
+  games: StoreGame[];
+}
+
+/** `stores::StoreKey`: all the webview sends back of a pick. */
+export interface StoreKey {
+  store: Store;
+  storeId: string;
 }
 
 /** `model::ImportReport` */
@@ -1721,6 +1764,9 @@ interface Commands {
   update_game: { args: { id: string; patch: GamePatch }; result: Game };
   set_favorite: { args: { id: string; favorite: boolean }; result: Game };
   set_run_as_admin: { args: { id: string; enabled: boolean }; result: Game };
+  library_find_store_games: { args: NoArgs; result: StoreFind };
+  library_import_store_games: { args: { keys: StoreKey[] }; result: ImportReport };
+  library_set_launch_via_store: { args: { gameId: string; enabled: boolean }; result: Game };
   get_library_settings: { args: NoArgs; result: LibrarySettings };
   set_library_settings: { args: { settings: LibrarySettings }; result: LibrarySettings };
   remove_game: { args: { id: string }; result: void };
@@ -1993,6 +2039,12 @@ export const ipc = {
     setFavorite: (id: string, favorite: boolean) => call("set_favorite", { id, favorite }),
     /** Elevation goes through Windows' own UAC prompt; the app never runs as admin. */
     setRunAsAdmin: (id: string, enabled: boolean) => call("set_run_as_admin", { id, enabled }),
+    /** "Mağazalardan bul": reads the stores' own records; writes nothing. */
+    findStoreGames: () => call("library_find_store_games", {}),
+    /** Only `(store, storeId)` goes; Rust reads the folder and the `.exe` itself. */
+    importStoreGames: (keys: StoreKey[]) => call("library_import_store_games", { keys }),
+    /** "<Mağaza> üzerinden başlat" (Steam, Epic, Ubisoft Connect). */
+    setLaunchViaStore: (gameId: string, enabled: boolean) => call("library_set_launch_via_store", { gameId, enabled }),
     settings: () => call("get_library_settings", {}),
     setSettings: (settings: LibrarySettings) => call("set_library_settings", { settings }),
     /** Forgets the record and cached artwork; never deletes game files. */

@@ -1,5 +1,5 @@
-import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star } from "lucide-react";
-import { lazy, Suspense, useDeferredValue } from "react";
+import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star, Store as StoreIcon } from "lucide-react";
+import { lazy, Suspense, useDeferredValue, useState } from "react";
 import { LIBRARY_SORTS, type LibrarySort, pickAndScan, selectGames, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
@@ -9,8 +9,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { effectiveFilter, filterByStore, STORE_NAME, type StoreFilter, storeSources } from "@/lib/stores";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
+import { StoreFindDialog } from "./StoreFindDialog";
 
 const GameDetailView = lazy(() => import("./GameDetailView").then((m) => ({ default: m.GameDetailView })));
 const ScanPreviewDialog = lazy(() => import("./ScanPreviewDialog").then((m) => ({ default: m.ScanPreviewDialog })));
@@ -48,10 +50,16 @@ function LibraryGridView() {
   const setQuery = useLibraryView((s) => s.setQuery);
   const setSort = useLibraryView((s) => s.setSort);
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
+  const setStore = useLibraryView((s) => s.setStore);
+  const [finding, setFinding] = useState(false);
   // Typing stays responsive; the grid catches up a frame later.
   const deferredQuery = useDeferredValue(query);
-  const visible = selectGames(games, deferredQuery, sort);
+  // The store menu shows only while there are two sources or more.
+  const sources = storeSources(games);
+  const store = effectiveFilter(useLibraryView((s) => s.store), sources);
+  const visible = filterByStore(selectGames(games, deferredQuery, sort), store);
   const desktop = load !== "offline";
+  const sourceName = (key: StoreFilter) => (key === "all" ? l.allStores : key === "other" ? l.otherSource : STORE_NAME[key].split(" ")[0]);
 
   return (
     <>
@@ -60,6 +68,10 @@ function LibraryGridView() {
         description={l.description}
         actions={
           <>
+            <Button disabled={!desktop} onClick={() => setFinding(true)}>
+              <StoreIcon />
+              {l.findStores}
+            </Button>
             <Button disabled={!desktop} onClick={() => setAddOpen(true)}>
               <FilePlus2 />
               {l.addGame}
@@ -101,6 +113,18 @@ function LibraryGridView() {
             </span>
           ) : null}
         </div>
+        {sources.length > 0 ? (
+          <Select
+            aria-label={l.storeFilter}
+            className="w-auto min-w-[150px] shrink-0"
+            value={store}
+            onValueChange={(v) => setStore(v as StoreFilter)}
+            options={sources.map((s) => ({
+              value: s.key,
+              label: s.key === "all" ? l.allStores : `${sourceName(s.key)} · ${formatCount(s.count)}`,
+            }))}
+          />
+        ) : null}
         <Select
           aria-label={l.sorting}
           className="w-auto min-w-[158px] shrink-0"
@@ -154,6 +178,7 @@ function LibraryGridView() {
       ) : (
         <GameGrid games={visible} />
       )}
+      {finding ? <StoreFindDialog onClose={() => setFinding(false)} /> : null}
     </>
   );
 }

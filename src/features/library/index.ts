@@ -6,3 +6,4 @@ export { flyToGame, openStageOf } from "./cover-flight";
 export { FetchArtworkButton } from "./FetchArtwork";
 export { MoveGameIconButton } from "./MoveGameButton";
 export { UninstallIconButton } from "./UninstallButton";
+export { StoreFindDialog, StoreLine } from "./StoreFindDialog";

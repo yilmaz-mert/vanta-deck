@@ -486,6 +486,15 @@ const MIGRATIONS: &[&str] = &[
     // TONE_VERSION`) worked out `accent_color`, the game's own tone. Older
     // ones are worked out again once, from the pictures already cached.
     "ALTER TABLE games ADD COLUMN tone_version INTEGER NOT NULL DEFAULT 0;",
+    // 35 — Step 16 F1: games of other stores (`library::stores`), found from
+    // the stores' own records. `store` is 'epic' | 'gog' | 'ubisoft' | 'xbox'
+    // (Steam keeps `steam_app_id` / `launch_via_steam`); `store_id` is that
+    // store's id ('namespace:item:app', a number, 'PFN!AppId'). One record
+    // per store game; a scanned game takes its store when it is found later.
+    "ALTER TABLE games ADD COLUMN store TEXT;
+     ALTER TABLE games ADD COLUMN store_id TEXT;
+     ALTER TABLE games ADD COLUMN launch_via_store INTEGER NOT NULL DEFAULT 0;
+     CREATE UNIQUE INDEX games_store_key ON games(store, store_id) WHERE store IS NOT NULL;",
 ];
 
 #[derive(Clone)]
@@ -962,6 +971,23 @@ mod tests {
             let (tone, version): (String, i64) =
                 c.query_row("SELECT accent_color, tone_version FROM games WHERE id = 'g'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!((tone.as_str(), version), ("#c4647a", 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_35_keeps_one_record_per_store_game() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            insert_game(c, "a", "C:\\A\\a.exe")?;
+            insert_game(c, "b", "C:\\B\\b.exe")?;
+            insert_game(c, "c", "C:\\C\\c.exe")?;
+            let (store, via): (Option<String>, bool) = c.query_row("SELECT store, launch_via_store FROM games WHERE id = 'a'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!((store, via), (None, false), "a scanned game has no store");
+            c.execute("UPDATE games SET store = 'epic', store_id = 'n:i:a' WHERE id = 'a'", [])?;
+            assert!(c.execute("UPDATE games SET store = 'epic', store_id = 'n:i:a' WHERE id = 'b'", []).is_err(), "the same store game twice");
+            c.execute("UPDATE games SET store = 'gog', store_id = 'n:i:a' WHERE id = 'b'", [])?;
+            c.execute("UPDATE games SET store_id = 'loose' WHERE id = 'c'", [])?;
             Ok(())
         })
     }

@@ -21,6 +21,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { GameCloudSection } from "@/features/cloud-save";
 import { getT, useT } from "@/i18n";
+import { hasStoreSwitch, isPackaged, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -149,12 +150,23 @@ export function GameDetailView({ id }: { id: string }) {
         <GameCloudSection gameId={game.id} running={startedAt !== undefined} />
 
         <Panel className="col-span-12">
-          <PanelHeader title={d.install} />
+          <PanelHeader
+            title={d.install}
+            aside={
+              game.store ? (
+                <span className="text-[12px] text-faint">
+                  {d.store} <span className="text-muted-foreground">{STORE_NAME[game.store]}</span>
+                </span>
+              ) : null
+            }
+          />
           <dl className="grid gap-4 px-5 pt-3 pb-5 @3xl:grid-cols-2">
             <PathStat term={d.exe} value={game.exePath} />
             <PathStat term={d.folder} value={game.installDir} />
           </dl>
-          <RunAsAdminRow game={game} />
+          <ViaStoreRow game={game} />
+          {/* An Xbox game opens through Windows (`shell:AppsFolder`): no UAC prompt of ours to ask for. */}
+          {isPackaged(game) ? null : <RunAsAdminRow game={game} />}
           <MoveGameRow key={`move-${game.id}`} game={game} />
           <UninstallRow game={game} />
         </Panel>
@@ -259,7 +271,6 @@ function FavoriteButton({ game }: { game: Game }) {
 function RunAsAdminRow({ game }: { game: Game }) {
   const d = useT().library.detail;
   const [saving, setSaving] = useState(false);
-  const viaSteam = game.launchViaSteam && game.steamAppId !== null;
   const toggle = async (enabled: boolean) => {
     setSaving(true);
     await mutateGame(getT().library.notices.settingFailed, () => ipc.library.setRunAsAdmin(game.id, enabled));
@@ -273,7 +284,7 @@ function RunAsAdminRow({ game }: { game: Game }) {
         </p>
         <p id="run-as-admin-desc" className="mt-0.5 max-w-[72ch] text-[12px] leading-relaxed text-faint">
           {d.runAsAdminHint}
-          {viaSteam ? d.runAsAdminSteam : null}
+          {game.store && startsThroughStore(game) ? d.runAsAdminStore(STORE_NAME[game.store]) : null}
         </p>
       </div>
       <Switch
@@ -282,6 +293,52 @@ function RunAsAdminRow({ game }: { game: Game }) {
         onCheckedChange={(enabled) => void toggle(enabled)}
         aria-labelledby="run-as-admin-title"
         aria-describedby="run-as-admin-desc"
+      />
+    </div>
+  );
+}
+
+/**
+ * "<Mağaza> üzerinden başlat": the store's own launcher starts the game
+ * instead of its `.exe`. Only stores that can do both have it; GOG games start
+ * from the `.exe`, Xbox games only through Windows.
+ */
+function ViaStoreRow({ game }: { game: Game }) {
+  const d = useT().library.detail;
+  const [saving, setSaving] = useState(false);
+  const store = game.store;
+  // A Steam game whose app id is not known yet has nothing to start through.
+  if (!hasStoreSwitch(store) || (store === "steam" && game.steamAppId === null)) return null;
+  const name = STORE_NAME[store];
+  const on = store === "steam" ? game.launchViaSteam : game.launchViaStore;
+  const id = shownStoreId(game);
+  const toggle = async (enabled: boolean) => {
+    setSaving(true);
+    await mutateGame(getT().library.notices.settingFailed, () => ipc.library.setLaunchViaStore(game.id, enabled));
+    setSaving(false);
+  };
+  return (
+    <div className="flex items-start gap-6 border-t border-hairline px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <p id="via-store-title" className="text-[13px] font-medium text-foreground">
+          {d.viaStore(name)}
+        </p>
+        <p id="via-store-desc" className="mt-0.5 max-w-[72ch] text-[12px] leading-relaxed text-faint">
+          {d.viaStoreHint[store]}
+          {id ? (
+            <>
+              {" "}
+              {d.storeId} <span className="numeric">{id}</span>
+            </>
+          ) : null}
+        </p>
+      </div>
+      <Switch
+        checked={on}
+        disabled={saving}
+        onCheckedChange={(enabled) => void toggle(enabled)}
+        aria-labelledby="via-store-title"
+        aria-describedby="via-store-desc"
       />
     </div>
   );

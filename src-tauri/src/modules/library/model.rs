@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use super::stores::Store;
+
 /// A game by name, for a message about it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GameName {
@@ -41,6 +43,15 @@ pub struct Game {
     pub steam_app_id: Option<u32>,
     /// Ask Steam to start the game (when the app id is known).
     pub launch_via_steam: bool,
+    /// Where the game came from (Step 16 F1): stored for the other stores,
+    /// worked out for Steam (`steam_app_id`, a `steamapps\common` folder).
+    /// `None`: a folder scan or added by hand.
+    pub store: Option<Store>,
+    /// The store's own id: Steam's app id, Epic's `namespace:item:app`, GOG's
+    /// and Ubisoft's number, Xbox's `PFN!AppId`.
+    pub store_id: Option<String>,
+    /// Ask Epic or Ubisoft Connect to start it (Steam: `launch_via_steam`).
+    pub launch_via_store: bool,
     /// Start the exe through the Windows UAC prompt (Step 4.4).
     pub run_as_admin: bool,
     /// The user's own notes: plain text, at most [`MAX_NOTES_CHARS`].
@@ -252,6 +263,9 @@ mod tests {
             updated_at: 0,
             steam_app_id: None,
             launch_via_steam: false,
+            store: None,
+            store_id: None,
+            launch_via_store: false,
             run_as_admin: false,
             notes: String::new(),
         };

@@ -43,8 +43,9 @@ const MAX_MANIFEST_BYTES: usize = 96 * 1024 * 1024;
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(180);
 /// Older than this, the next `ensure_fresh` refreshes in the background.
 pub const STALE_AFTER_SECS: i64 = 7 * 24 * 3600;
-/// 2 added Steam app ids. A format-1 cache stays usable until the refresh.
-const INDEX_FORMAT: u32 = 2;
+/// 2 added Steam app ids; 3 the stores' own save folders (`<root:steam>`,
+/// `<root:ubisoft>`, Step 16 F9). An older cache stays usable until the refresh.
+const INDEX_FORMAT: u32 = 3;
 /// How long the index stays in memory after its last use: the games of one
 /// run and the letters of one search share it.
 const KEEP: Duration = Duration::from_secs(60);
@@ -89,12 +90,25 @@ fn strip_edition(key: &str) -> Option<String> {
     EDITION_WORDS.iter().find_map(|w| key.strip_suffix(w).map(|rest| rest.trim_end().to_owned())).filter(|s| !s.is_empty())
 }
 
+/// The stores whose own folder a `<root>` path may name, and its variable.
+/// Ludusavi's `when.store` names them `steam` and `uplay`.
+const STORE_ROOTS: &[(&str, &str)] = &[("steam", "<root:steam>"), ("uplay", "<root:ubisoft>")];
+/// The variables a template may start with besides `%…%`.
+const ROOT_HEADS: &[&str] = &["<install_dir>", "<root:steam>", "<root:ubisoft>"];
+
 /// Ludusavi path → portable template, or `None` when it cannot apply on
 /// Windows (Linux/macOS folders, `%WINDIR%`, registry) or is malformed.
-pub fn convert_path(raw: &str) -> Option<String> {
+/// `store` is the path's `when.store`: a `<root>` of Steam or Ubisoft Connect
+/// is that store's own folder (`<root>/userdata/<storeUserId>/620` →
+/// `<root:steam>/userdata/*/620`); any other `<root>` cannot be known.
+pub fn convert_path(raw: &str, store: Option<&str>) -> Option<String> {
     let mut path = raw.trim().replace('\\', "/");
     if path.contains("<root>/<game>") {
         path = path.replace("<root>/<game>", "<base>");
+    }
+    if path.starts_with("<root>/") {
+        let (_, root) = STORE_ROOTS.iter().find(|(name, _)| Some(*name) == store)?;
+        path = path.replacen("<root>", root, 1);
     }
     const MAP: &[(&str, &str)] = &[
         ("<base>", "<install_dir>"),
@@ -113,12 +127,13 @@ pub fn convert_path(raw: &str) -> Option<String> {
         path = path.replace(from, to);
     }
     // Anything still in angle brackets (<root>, <game>, <winDir>, <xdg…>) is unsupported.
-    if path.contains('<') && !path.starts_with("<install_dir>") || path.matches('<').count() > 1 {
+    let known_head = ROOT_HEADS.iter().any(|head| path.split('/').next() == Some(head));
+    if path.contains('<') && !known_head || path.matches('<').count() > 1 {
         return None;
     }
     let path = path.trim_end_matches('/').to_owned();
     let head = path.split('/').next().unwrap_or_default();
-    let is_variable = head.starts_with('%') && head.ends_with('%') && head.len() > 2 || head == "<install_dir>";
+    let is_variable = head.starts_with('%') && head.ends_with('%') && head.len() > 2 || ROOT_HEADS.contains(&head);
     let is_drive = head.len() == 2 && head.ends_with(':') && head.starts_with(|c: char| c.is_ascii_alphabetic());
     if !(is_variable || is_drive) || head.contains('*') {
         return None;
@@ -161,6 +176,8 @@ struct RawFile {
 struct RawWhen {
     #[serde(default)]
     os: Option<String>,
+    #[serde(default)]
+    store: Option<String>,
 }
 
 fn applies_to_windows_saves(file: Option<&RawFile>) -> bool {
@@ -168,6 +185,18 @@ fn applies_to_windows_saves(file: Option<&RawFile>) -> bool {
     let is_save = file.tags.as_ref().is_none_or(|t| t.is_empty() || t.iter().any(|t| t == "save"));
     let on_windows = file.when.as_ref().is_none_or(|w| w.is_empty() || w.iter().any(|w| w.os.as_deref().is_none_or(|os| os == "windows")));
     is_save && on_windows
+}
+
+/// The stores a path is for on Windows (`None`: any store).
+fn stores_of(file: Option<&RawFile>) -> Vec<Option<String>> {
+    let when: Vec<&RawWhen> = file.and_then(|f| f.when.as_ref()).map(|w| w.iter().filter(|w| w.os.as_deref().is_none_or(|os| os == "windows")).collect()).unwrap_or_default();
+    if when.is_empty() {
+        return vec![None];
+    }
+    let mut stores: Vec<Option<String>> = when.into_iter().map(|w| w.store.clone()).collect();
+    stores.sort();
+    stores.dedup();
+    stores
 }
 
 fn yaml_options() -> serde_saphyr::Options {
@@ -199,7 +228,7 @@ pub fn build_index(yaml: &[u8], fetched_at: i64) -> AppResult<ManifestIndex> {
             .unwrap_or_default()
             .iter()
             .filter(|(_, f)| applies_to_windows_saves(f.as_ref()))
-            .filter_map(|(p, _)| convert_path(p))
+            .flat_map(|(p, f)| stores_of(f.as_ref()).into_iter().filter_map(move |store| convert_path(p, store.as_deref())))
             .collect();
         if paths.is_empty() {
             continue;
@@ -647,19 +676,69 @@ Witcher 3 Wild Hunt:
 
     #[test]
     fn placeholders_convert_to_portable_templates() {
-        assert_eq!(convert_path("<winAppData>/Game/Saves/").as_deref(), Some("%APPDATA%/Game/Saves"));
-        assert_eq!(convert_path("<base>/save/*.sav").as_deref(), Some("<install_dir>/save/*.sav"));
-        assert_eq!(convert_path("<root>/<game>/saves").as_deref(), Some("<install_dir>/saves"));
-        assert_eq!(convert_path("<home>/Saved Games/X").as_deref(), Some("%USERPROFILE%/Saved Games/X"));
-        assert_eq!(convert_path("<winLocalAppDataLow>/A/B").as_deref(), Some("%LOCALAPPDATALOW%/A/B"));
-        assert_eq!(convert_path("<winDocuments>/My Games/<storeUserId>/x").as_deref(), Some("%DOCUMENTS%/My Games/*/x"));
-        assert_eq!(convert_path("C:/Program Files/Game/save").as_deref(), Some("C:/Program Files/Game/save"));
+        assert_eq!(convert_path("<winAppData>/Game/Saves/", None).as_deref(), Some("%APPDATA%/Game/Saves"));
+        assert_eq!(convert_path("<base>/save/*.sav", None).as_deref(), Some("<install_dir>/save/*.sav"));
+        assert_eq!(convert_path("<root>/<game>/saves", None).as_deref(), Some("<install_dir>/saves"));
+        assert_eq!(convert_path("<home>/Saved Games/X", None).as_deref(), Some("%USERPROFILE%/Saved Games/X"));
+        assert_eq!(convert_path("<winLocalAppDataLow>/A/B", None).as_deref(), Some("%LOCALAPPDATALOW%/A/B"));
+        assert_eq!(convert_path("<winDocuments>/My Games/<storeUserId>/x", None).as_deref(), Some("%DOCUMENTS%/My Games/*/x"));
+        assert_eq!(convert_path("C:/Program Files/Game/save", None).as_deref(), Some("C:/Program Files/Game/save"));
+    }
+
+    #[test]
+    fn a_stores_own_root_becomes_its_variable() {
+        let steam = Some("steam");
+        assert_eq!(convert_path("<root>/userdata/<storeUserId>/620/remote", steam).as_deref(), Some("<root:steam>/userdata/*/620/remote"));
+        assert_eq!(convert_path("<root>/savegames/<storeUserId>/13504", Some("uplay")).as_deref(), Some("<root:ubisoft>/savegames/*/13504"));
+        assert_eq!(convert_path("<root>/userdata/<storeUserId>/620", None), None, "which store's root is not known");
+        assert_eq!(convert_path("<root>/x", Some("epic")), None, "Epic has no save root of its own");
+        assert_eq!(convert_path("<root>/<game>/saves", steam).as_deref(), Some("<install_dir>/saves"), "a game's own folder is still its own");
+        assert_eq!(convert_path("<root>/userdata/<storeUserId>/<game>", steam), None);
+        assert_eq!(convert_path("<root>/../x", steam), None);
+        // Xbox's container saves were already reachable and stay as they are.
+        assert_eq!(
+            convert_path("<winLocalAppData>/Packages/Microsoft.Hibiki_8wekyb3d8bbwe/SystemAppData/wgs/<storeUserId>", Some("microsoft")).as_deref(),
+            Some("%LOCALAPPDATA%/Packages/Microsoft.Hibiki_8wekyb3d8bbwe/SystemAppData/wgs/*")
+        );
+    }
+
+    #[test]
+    fn store_paths_are_indexed_for_their_store() -> AppResult<()> {
+        let yaml = r#"
+Portal 2:
+  files:
+    <root>/userdata/<storeUserId>/620/remote:
+      tags: [save]
+      when:
+        - os: windows
+          store: steam
+        - os: linux
+          store: steam
+    <root>/portal2/SAVE:
+      tags: [save]
+      when:
+        - store: epic
+Assassin's Creed Valhalla:
+  files:
+    <root>/savegames/<storeUserId>/13504:
+      tags: [save]
+      when:
+        - os: windows
+          store: uplay
+"#;
+        let index = build_index(yaml.as_bytes(), 1)?;
+        assert_eq!(index.format, 3);
+        let portal = index.get("Portal 2").ok_or_else(|| AppError::NotFound("Portal 2".into()))?;
+        assert_eq!(portal.paths, ["<root:steam>/userdata/*/620/remote"]);
+        let valhalla = index.get("Assassin's Creed Valhalla").ok_or_else(|| AppError::NotFound("Valhalla".into()))?;
+        assert_eq!(valhalla.paths, ["<root:ubisoft>/savegames/*/13504"]);
+        Ok(())
     }
 
     #[test]
     fn non_windows_and_unsafe_paths_are_dropped() {
         for bad in ["<xdgConfig>/x", "<winDir>/system.ini", "<root>/x", "<game>/x", "relative/x", "<winAppData>/../x", "*/x", "<base>/<game>"] {
-            assert_eq!(convert_path(bad), None, "{bad}");
+            assert_eq!(convert_path(bad, None), None, "{bad}");
         }
     }
 

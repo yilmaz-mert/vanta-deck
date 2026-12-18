@@ -17,6 +17,11 @@
 //!   for when `main` gets the focus ([`on_window_event`]) and after Steam or
 //!   Windows was asked to remove it. Its record is set aside, not deleted.
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
+//! - Games of other stores (Epic, GOG, Ubisoft Connect, Xbox; Step 16 F1) are
+//!   read from the stores' own records (`stores`, read-only) and added only
+//!   from the user's pick in a preview. Epic and Ubisoft games may start
+//!   through their store's link, Xbox games only through Windows
+//!   (`shell:AppsFolder`); an Xbox game is never moved or deleted by us.
 //! - Publishes `DomainEvent::GameLaunched` / `DomainEvent::GameExited` on the
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
 //!   to every window — also for library games started outside Vanta Deck
@@ -48,6 +53,7 @@ mod scanner;
 mod screenshots;
 mod service;
 mod steam;
+mod stores;
 mod tracker;
 mod uninstall;
 mod watcher;

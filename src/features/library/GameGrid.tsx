@@ -5,6 +5,7 @@ import { libraryGridTop } from "@/app/page-scroll";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
+import { StoreMark } from "@/components/game/StoreMark";
 import { type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { flyToGame } from "./cover-flight";
@@ -128,8 +129,9 @@ function GameCard({ game }: { game: Game }) {
         <h3 className="truncate text-[13px] font-medium text-foreground" title={game.title}>
           {game.title}
         </h3>
-        <p className="mt-0.5 truncate text-[12px] text-faint">
-          {playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}
+        <p className="mt-0.5 flex items-baseline gap-2 text-[12px] text-faint">
+          <span className="min-w-0 flex-1 truncate">{playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}</span>
+          {game.store ? <StoreMark store={game.store} /> : null}
         </p>
       </div>
     </article>

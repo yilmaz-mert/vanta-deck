@@ -823,6 +823,15 @@ impl Walk<'_> {
     }
 }
 
+/// The best `.exe` in one game's folder, ranked like a scan's first option
+/// (the same depth and entry budgets). `None`: no playable one. Blocking.
+pub fn best_exe(game_dir: &Path) -> Option<PathBuf> {
+    let (known, hidden) = (HashSet::new(), HashSet::new());
+    let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+    let exes = walk.exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
+    rank_exes(exes, &name_of(game_dir)).into_iter().next().map(|(file, _)| file.path)
+}
+
 /// Scans `root` for games. `known_exes` are lower-cased exe paths already in
 /// the library; matching candidates are flagged, not hidden. `hidden` are the
 /// folders the user called "not a game" ([`path_key`] form): neither they nor

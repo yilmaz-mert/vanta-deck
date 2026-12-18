@@ -13,6 +13,7 @@ use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
 use super::screenshots::Screenshot;
 use super::service::Library;
+use super::stores::{StoreFind, StoreKey};
 use super::uninstall::{Method, UninstallPlan, UninstallReport};
 use crate::core::error::AppResult;
 
@@ -122,6 +123,26 @@ pub async fn library_open_screenshot_folder(library: State<'_, Library>, game_id
 #[tauri::command]
 pub async fn set_favorite(library: State<'_, Library>, id: String, favorite: bool) -> AppResult<Game> {
     library.set_favorite(id, favorite).await
+}
+
+/// "Mağazalardan bul": the games the stores' own records list that the
+/// library has not. Reads only; nothing is written to a store.
+#[tauri::command]
+pub async fn library_find_store_games(library: State<'_, Library>) -> AppResult<StoreFind> {
+    library.find_store_games().await
+}
+
+/// Adds the picked store games; only `(store, storeId)` comes from the
+/// webview, Rust reads the records again for the folder and the `.exe`.
+#[tauri::command]
+pub async fn library_import_store_games(library: State<'_, Library>, keys: Vec<StoreKey>) -> AppResult<ImportReport> {
+    library.import_store_games(keys).await
+}
+
+/// "<Mağaza> üzerinden başlat" (Steam, Epic, Ubisoft Connect).
+#[tauri::command]
+pub async fn library_set_launch_via_store(library: State<'_, Library>, game_id: String, enabled: bool) -> AppResult<Game> {
+    library.set_launch_via_store(game_id, enabled).await
 }
 
 /// "Yönetici olarak başlat": start this game through the Windows UAC prompt.

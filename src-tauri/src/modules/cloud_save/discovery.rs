@@ -10,7 +10,11 @@
 //! - [`is_standalone`] — whether an id is one of these.
 //!
 //! An entry is only walked if the first folder below a save root exists, so
-//! the ~20 000 manifest entries cost a handful of directory listings.
+//! the ~20 000 manifest entries cost a handful of directory listings. Below a
+//! store's own folder (`<root:steam>`, `<root:ubisoft>`; Step 16 F9) that is
+//! not enough — `userdata` holds every Steam game's saves — so the first
+//! fixed folder after the account wildcard must be there too
+//! (`userdata/*/525480`), from one listing of the accounts' folders.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,6 +54,18 @@ pub fn is_standalone(id: &str) -> bool {
 struct Roots {
     roots: Vec<PathBuf>,
     listings: HashMap<PathBuf, HashSet<String>>,
+    /// The stores' own folders.
+    store_roots: Vec<PathBuf>,
+    /// Below a store folder (`…\userdata`): the names in each of its folders, together.
+    accounts: HashMap<PathBuf, HashSet<String>>,
+}
+
+fn has_glob(part: &str) -> bool {
+    part.contains(['*', '?', '['])
+}
+
+fn names_in(dir: &Path) -> HashSet<String> {
+    std::fs::read_dir(dir).map(|rd| rd.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().to_lowercase()).collect()).unwrap_or_default()
 }
 
 impl Roots {
@@ -65,7 +81,27 @@ impl Roots {
         .flatten()
         .cloned()
         .collect();
-        Self { roots, listings: HashMap::new() }
+        let store_roots = [&folders.steam, &folders.ubisoft].into_iter().flatten().cloned().collect();
+        Self { roots, listings: HashMap::new(), store_roots, accounts: HashMap::new() }
+    }
+
+    /// `base` lies in a store's folder; `rest` is the template after it.
+    /// `userdata/*/620/remote`: some account's folder must hold `620`.
+    fn in_store_folder(&mut self, root: &Path, base: &Path, rest: &[&str]) -> bool {
+        let depth = relative_parts(base, root).map_or(0, |parts| parts.len());
+        match rest {
+            [wild, next, ..] if depth >= 1 && has_glob(wild) && !has_glob(next) => {
+                let names = self.accounts.entry(base.to_path_buf()).or_insert_with(|| {
+                    std::fs::read_dir(base)
+                        .map(|rd| rd.filter_map(Result::ok).filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).flat_map(|e| names_in(&e.path())).collect())
+                        .unwrap_or_default()
+                });
+                names.contains(&next.to_lowercase())
+            }
+            // A fixed path two folders deep at least: one game's folder, not `userdata`.
+            [] => depth >= 2 && base.is_dir(),
+            _ => false,
+        }
     }
 
     /// `true` if `template` points at something specific below a save root
@@ -74,8 +110,12 @@ impl Roots {
         if template.contains(super::paths::INSTALL_DIR) {
             return None;
         }
-        let literal: Vec<&str> = template.split('/').take_while(|p| !p.contains(['*', '?', '['])).collect();
-        let base = folders.resolve(&literal.join("/")).ok()?;
+        let parts: Vec<&str> = template.split('/').collect();
+        let fixed = parts.iter().position(|p| has_glob(p)).unwrap_or(parts.len());
+        let base = folders.resolve(&parts[..fixed].join("/")).ok()?;
+        if let Some(root) = self.store_roots.iter().find(|r| relative_parts(&base, r).is_some()).cloned() {
+            return self.in_store_folder(&root, &base, &parts[fixed..]).then_some(base);
+        }
         let (root, rest) = self
             .roots
             .iter()
@@ -86,11 +126,7 @@ impl Roots {
         if rest.len() == 1 && SHARED_FOLDERS.contains(&first.as_str()) {
             return None;
         }
-        let listing = self.listings.entry(root.clone()).or_insert_with(|| {
-            std::fs::read_dir(&root)
-                .map(|rd| rd.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
-                .unwrap_or_default()
-        });
+        let listing = self.listings.entry(root.clone()).or_insert_with(|| names_in(&root));
         listing.contains(first).then_some(base)
     }
 }
@@ -172,6 +208,8 @@ mod tests {
                 documents: Some(root.join("Documents")),
                 saved_games: Some(root.join("Saved Games")),
                 user_profile: Some(root.clone()),
+                steam: Some(root.join("Steam")),
+                ubisoft: Some(root.join("Ubisoft Game Launcher")),
                 ..KnownFolders::default()
             };
             std::fs::create_dir_all(&root)?;
@@ -222,6 +260,23 @@ mod tests {
         tree.file("AppData/LocalLow/Studio/LowGame/profile.dat")?;
         tree.file("Documents/My Games/Something/x.dat")?;
         assert_eq!(tree.names(&manifest(), &[], &[]), ["Kingdom Come: Deliverance II", "Low Game", "Roaming Game"]);
+        Ok(())
+    }
+
+    #[test]
+    fn saves_in_a_stores_own_folder_are_found_only_for_their_game() -> AppResult<()> {
+        let tree = Tree::new()?;
+        tree.file("Steam/userdata/123/525480/remote/x.sav")?;
+        tree.file("Steam/userdata/456/7/remote/other.sav")?;
+        tree.file("Ubisoft Game Launcher/savegames/u-1/2052/1.save")?;
+        let games = [
+            entry("Hades Steam", "<root:steam>/userdata/*/525480/remote"),
+            entry("Not Played", "<root:steam>/userdata/*/999/remote"),
+            entry("Whole Userdata", "<root:steam>/userdata"),
+            entry("Ubi Game", "<root:ubisoft>/savegames/*/2052"),
+            entry("Ubi Other", "<root:ubisoft>/savegames/*/13504"),
+        ];
+        assert_eq!(tree.names(&games, &[], &[]), ["Hades Steam", "Ubi Game"]);
         Ok(())
     }
 

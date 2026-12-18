@@ -23,7 +23,7 @@ import { RADIUS } from "@/lib/radius";
 import { errorMessage, ipc, type StartWithWindows } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
-import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
+import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection, StoresSection } from "./LibrarySettings";
 import { searchSettings, TABS } from "./settings-index";
 import { ControlsSection, CoreSection, DiagnosticsSection } from "./SystemAboutSection";
 
@@ -269,6 +269,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
         <>
           <ExternalCaptureSection />
           <SteamGridDbSection />
+          <StoresSection />
           <ScanRootsSection />
           <IgnoredPathsSection />
         </>

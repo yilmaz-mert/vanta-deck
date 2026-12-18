@@ -42,6 +42,7 @@ export const errors = {
     busy: "Başka bir oyun taşınıyor; bitmesini bekle.",
     inProgress: "Oyun taşınıyor; taşıma bitince yeniden dene.",
     steam: "Steam oyunlarını Steam → Ayarlar → Depolama üzerinden taşıyın.",
+    xbox: "Xbox oyunlarını Xbox uygulaması üzerinden taşıyın.",
     sourceMissing: "Oyun klasörü bulunamadı.",
     sourceLink: "Oyun klasörü bir bağlantı (symlink/junction); taşınamaz.",
     sourceShared: "Oyun klasörü ortak bir klasör ya da sürücünün kendisi; taşınsaydı içindeki başka dosyalar da giderdi.",

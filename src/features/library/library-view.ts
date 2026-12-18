@@ -1,18 +1,22 @@
 /**
- * Library page view state: search, sort (persisted) and the add dialog.
+ * Library page view state: search, sort (persisted), the store menu (not
+ * persisted: a new session shows every game) and the add dialog.
  * (The scan preview is app-wide — `requestScan` in `@/app/library` — because
  * other pages start scans.)
  */
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { LIBRARY_SORTS, type LibrarySort } from "@/app/library";
+import type { StoreFilter } from "@/lib/stores";
 
 interface LibraryViewState {
   query: string;
   sort: LibrarySort;
+  store: StoreFilter;
   addOpen: boolean;
   setQuery: (query: string) => void;
   setSort: (sort: LibrarySort) => void;
+  setStore: (store: StoreFilter) => void;
   setAddOpen: (open: boolean) => void;
 }
 
@@ -25,9 +29,11 @@ export const useLibraryView = create<LibraryViewState>()(
     (set) => ({
       query: "",
       sort: "recent",
+      store: "all",
       addOpen: false,
       setQuery: (query) => set({ query }),
       setSort: (sort) => set({ sort }),
+      setStore: (store) => set({ store }),
       setAddOpen: (addOpen) => set({ addOpen }),
     }),
     {

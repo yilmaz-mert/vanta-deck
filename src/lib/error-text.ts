@@ -88,6 +88,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.move.inProgress;
     case "move.steam":
       return e.move.steam;
+    case "move.xbox":
+      return e.move.xbox;
     case "move.sourceMissing":
       return e.move.sourceMissing;
     case "move.sourceLink":

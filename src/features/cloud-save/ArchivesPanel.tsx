@@ -2,12 +2,14 @@ import { ChevronDown, HardDriveDownload, History, ScanSearch, Trash2 } from "luc
 import { useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { isActivePhase } from "@/lib/cloud-sync";
+import { shortSavePath, storeSaveOfPaths } from "@/lib/stores";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
@@ -74,12 +76,22 @@ function ArchiveRow({
   const active = job ? isActivePhase(job.phase) : archive.busy;
   const steady = useSteady(active);
   const folder = archive.paths[0]?.resolved ?? archive.paths[0]?.template;
+  // A store's own save folder is named short, store first; the full path is its tooltip.
+  const shown = (archive.paths[0] && shortSavePath(archive.paths[0].template)) ?? folder;
+  const storeSave = storeSaveOfPaths(archive.paths);
 
   return (
     <li className="rounded-xl px-2 py-2.5 hover:bg-elevated">
       <div className={ROW_GRID}>
         <div className={CELL.name}>
-          <p className="truncate text-[13px] font-medium text-foreground">{archive.title}</p>
+          <p className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[13px] font-medium text-foreground">{archive.title}</span>
+            {storeSave === "xbox" ? (
+              <Badge size="sm" title={t.archives.xboxSaveHint}>
+                {t.archives.xboxSave}
+              </Badge>
+            ) : null}
+          </p>
           <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={folder}>
             {archive.localFiles > 0 ? (
               <Rich
@@ -92,7 +104,7 @@ function ArchiveRow({
             ) : (
               t.archives.noFiles
             )}
-            {folder ? <span className="numeric text-faint">, {folder}</span> : null}
+            {shown ? <span className="numeric text-faint">, {shown}</span> : null}
           </p>
         </div>
         <div className={CELL.status}>
@@ -183,6 +195,7 @@ function Versions({
                 sizeBytes: s.sizeBytes,
                 fileCount: s.fileCount,
                 targets: archive.paths.flatMap((p) => p.resolved ?? []),
+                storeSave: storeSaveOfPaths(archive.paths),
               })
             }
           >

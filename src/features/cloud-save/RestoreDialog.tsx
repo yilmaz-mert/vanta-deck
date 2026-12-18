@@ -1,4 +1,4 @@
-import { CircleAlert, History } from "lucide-react";
+import { CircleAlert, History, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatDateTime, restoreSnapshot } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
@@ -6,6 +6,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
+import type { StoreSave } from "@/lib/stores";
 
 export interface RestoreRequest {
   /** The library game the files are written for. */
@@ -19,6 +20,8 @@ export interface RestoreRequest {
   targets: readonly string[];
   /** Restoring a backup that belonged to another (reinstalled) game record. */
   fromOtherRecord?: string | undefined;
+  /** The files go back into a store's own save folder, which that store syncs itself. */
+  storeSave?: StoreSave | null | undefined;
 }
 
 /** How long the tick is seen before the dialog goes. */
@@ -84,6 +87,13 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
               <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {r.otherRecord(request.fromOtherRecord)}
               </p>
+            ) : null}
+            {/* Always shown: a store's cloud sync can undo the restore, and amber is for exactly that. */}
+            {request.storeSave ? (
+              <div role="note" className="flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                <p className="min-w-0 text-[13px] leading-relaxed text-foreground">{r.syncWarning[request.storeSave]}</p>
+              </div>
             ) : null}
             <div>
               <p className="text-[12px] text-faint">{r.targets}</p>

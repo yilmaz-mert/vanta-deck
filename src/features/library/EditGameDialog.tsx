@@ -8,9 +8,9 @@ import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { isPackaged, startsThroughStore, STORE_NAME } from "@/lib/stores";
 import { type ArtworkKind, assetUrl, dialogs, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -80,7 +80,6 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
   const [title, setTitle] = useState(game.title);
   const [exePath, setExePath] = useState(game.exePath);
   const [launchArgs, setLaunchArgs] = useState(game.launchArgs);
-  const [launchViaSteam, setLaunchViaSteam] = useState(game.launchViaSteam);
 
   const pickExe = async () => {
     const picked = await dialogs.pickExe(e.pickExe);
@@ -91,7 +90,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
     event.preventDefault();
     setBusy(true);
     const updated = await mutateGame(getT().library.edit.saveFailed, () =>
-      ipc.library.update(game.id, { title, exePath, launchArgs, launchViaSteam }),
+      ipc.library.update(game.id, { title, exePath, launchArgs, launchViaSteam: game.launchViaSteam }),
     );
     setBusy(false);
     if (!updated) return;
@@ -114,39 +113,30 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
             </Button>
           </div>
         </Field>
-        <Field
-          id="edit-args"
-          label={e.args}
-          hint={<Rich text={e.argsHint} values={{ example: <span className="numeric">-windowed "-config=C:\My Games\a.ini"</span> }} />}
-        >
-          <Input
+        {/* An Xbox game starts only through Windows and takes no arguments; a store switch lives on the game page. */}
+        {isPackaged(game) ? null : (
+          <Field
             id="edit-args"
-            value={launchArgs}
-            onChange={(event) => setLaunchArgs(event.target.value)}
-            placeholder={e.none}
-            className="numeric text-[12px]"
-            maxLength={2000}
-            spellCheck={false}
-          />
-        </Field>
-        {game.steamAppId !== null ? (
-          <div className="flex items-start gap-4">
-            <div className="min-w-0 flex-1">
-              <p id="edit-steam-title" className="text-[13px] font-medium text-foreground">
-                {e.viaSteam}
-              </p>
-              <p id="edit-steam-desc" className="mt-0.5 text-[12px] leading-relaxed text-faint">
-                <Rich text={e.viaSteamHint} values={{ id: <span className="numeric">{game.steamAppId}</span> }} />
-              </p>
-            </div>
-            <Switch
-              checked={launchViaSteam}
-              onCheckedChange={setLaunchViaSteam}
-              aria-labelledby="edit-steam-title"
-              aria-describedby="edit-steam-desc"
+            label={e.args}
+            hint={
+              game.store && startsThroughStore(game) ? (
+                t.library.launch.argsStore(STORE_NAME[game.store])
+              ) : (
+                <Rich text={e.argsHint} values={{ example: <span className="numeric">-windowed "-config=C:\My Games\a.ini"</span> }} />
+              )
+            }
+          >
+            <Input
+              id="edit-args"
+              value={launchArgs}
+              onChange={(event) => setLaunchArgs(event.target.value)}
+              placeholder={e.none}
+              className="numeric text-[12px]"
+              maxLength={2000}
+              spellCheck={false}
             />
-          </div>
-        ) : null}
+          </Field>
+        )}
       </DialogBody>
       <DialogFooter className="justify-end">
         <Button onClick={onClose} disabled={busy}>

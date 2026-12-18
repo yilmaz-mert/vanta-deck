@@ -1,4 +1,4 @@
-import { FolderPlus, RefreshCw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { FolderPlus, RefreshCw, ShieldCheck, Store as StoreIcon, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import {
   attempt,
@@ -17,9 +17,10 @@ import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
-import { FetchArtworkButton } from "@/features/library";
+import { FetchArtworkButton, StoreFindDialog, StoreLine } from "@/features/library";
 import { getT, useT } from "@/i18n";
-import { errorMessage, type IgnoredPath, ipc, type LibrarySettings, type ScanRoot } from "@/lib/tauri";
+import { STORE_NAME } from "@/lib/stores";
+import { errorMessage, type IgnoredPath, ipc, type LibrarySettings, type ScanRoot, type StoreFind } from "@/lib/tauri";
 
 /**
  * SteamGridDB API key. The key goes to Rust once, is validated against
@@ -319,6 +320,85 @@ export function IgnoredPathsSection() {
           </ul>
         )}
       </div>
+    </Panel>
+  );
+}
+
+/**
+ * The stores Vanta reads, one line each: found / no games / not installed /
+ * unreadable. Reading writes nothing and starts no store; games are added only
+ * from the preview.
+ */
+export function StoresSection() {
+  const l = useT().library;
+  const s = l.stores;
+  const [find, setFind] = useState<StoreFind | string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    ipc.library
+      .findStoreGames()
+      .then((f) => {
+        if (!cancelled) setFind(f);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setFind(errorMessage(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [round]);
+
+  return (
+    <Panel data-setting="stores">
+      <PanelHeader
+        title={s.settingsTitle}
+        aside={
+          <Button size="sm" onClick={() => setOpen(true)}>
+            <StoreIcon />
+            {l.findStores}
+          </Button>
+        }
+      />
+      <p className="max-w-[68ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">{s.settingsBody}</p>
+      {find === null ? (
+        <div role="status" className="flex items-center gap-2 px-5 py-4 text-[13px] text-muted-foreground">
+          <VantaLoader tone="mono" />
+          {s.reading}
+        </div>
+      ) : typeof find === "string" ? (
+        <p role="alert" className="px-5 py-4 text-[13px] text-destructive">
+          {s.failed}: {find}
+        </p>
+      ) : (
+        <ul className="px-5 pt-2 pb-2">
+          {find.stores.map((state) => {
+            const note = state.state === "found" && (state.store === "gog" || state.store === "xbox") ? s.notes[state.store] : null;
+            return (
+              <li key={state.store} className="flex items-center gap-3 border-b border-hairline py-3 last:border-b-0">
+                <StatusDot tone={state.state === "found" ? "ok" : "idle"} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-medium text-foreground">{STORE_NAME[state.store]}</p>
+                  {note ? <p className="mt-0.5 text-[12px] text-faint">{note}</p> : null}
+                </div>
+                <span className={state.state === "found" ? "text-[12px] text-muted-foreground" : "text-[12px] text-faint"}>
+                  <StoreLine state={state} />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {open ? (
+        <StoreFindDialog
+          onClose={(added) => {
+            setOpen(false);
+            if (added) setRound((r) => r + 1);
+          }}
+        />
+      ) : null}
     </Panel>
   );
 }

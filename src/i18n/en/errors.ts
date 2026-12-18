@@ -37,6 +37,7 @@ export const errors: Messages["errors"] = {
     busy: "Another game is being moved; wait for it to finish.",
     inProgress: "The game is being moved; try again when it's done.",
     steam: "Move Steam games in Steam → Settings → Storage.",
+    xbox: "Move Xbox games in the Xbox app.",
     sourceMissing: "The game folder was not found.",
     sourceLink: "The game folder is a link (symlink/junction) and can't be moved.",
     sourceShared: "The game folder is a shared folder or a whole drive; moving it would take other files along.",

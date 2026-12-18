@@ -23,11 +23,13 @@ use super::model::{
     ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PresenceChange, ScanRoot, SessionSource, missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
-use super::presence::{self, Finding, Found};
-use super::repo::{self, SlotOutcome, SlotWrite, ToneSource};
+use super::presence::{self, Finding, Found, Listings};
+use super::repo::{self, NewStoreGame, SlotOutcome, SlotWrite, ToneSource};
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
+use super::stores::records::ThisPc;
+use super::stores::{self, LaunchTarget, Shelf, Store, StoreFind, StoreKey};
 use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport};
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
 use super::watcher::{self, Sighting, Watcher};
@@ -40,6 +42,7 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::core::held_folders::HeldFolders;
 use crate::core::inno;
 use crate::core::secrets::{self, SecretKey};
+use crate::core::store_roots;
 use crate::core::title::{match_score, normalize_title};
 
 /// Pushed to every window when a game starts or stops. Payload: [`GameStatus`].
@@ -166,6 +169,17 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
 async fn open_link(url: String) -> AppResult<()> {
     blocking(move || {
         tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| AppError::Remote(format!("Bağlantı açılamadı: {e}")))
+    })
+    .await
+}
+
+/// Asks Windows to start a packaged (Xbox) game: `explorer.exe shell:AppsFolder\<PFN>!<AppId>`,
+/// the name built only from a checked id (`stores::xbox`).
+async fn open_apps_folder(target: String) -> AppResult<()> {
+    blocking(move || {
+        // Explorer exits with 1 even on success, so the status is not awaited.
+        std::process::Command::new("explorer.exe").arg(target).spawn()?;
+        Ok(())
     })
     .await
 }
@@ -403,6 +417,9 @@ impl Library {
         if let Err(err) = self.try_discover_steam_ids().await {
             tracing::warn!(error = %err, "could not read Steam app ids");
         }
+        if let Err(err) = self.link_store_games().await {
+            tracing::warn!(error = %err, "could not read the other stores' records");
+        }
     }
 
     async fn try_discover_steam_ids(&self) -> AppResult<()> {
@@ -421,6 +438,117 @@ impl Library {
             .run(move |c| found.iter().try_for_each(|(id, app_id)| repo::set_steam_app_id(c, id, *app_id)))
             .await?;
         self.changed();
+        Ok(())
+    }
+
+    // ── Other stores (Step 16 F1) ────────────────────────────────────────
+
+    /// "Mağazalardan bul": what every store lists that the library has not.
+    /// Reads the stores' records and the games' folders (for the `.exe`);
+    /// writes nothing and starts no store.
+    pub async fn find_store_games(&self) -> AppResult<StoreFind> {
+        let library = self.list().await?;
+        let find = blocking(move || Ok(stores::preview(stores::read_all(&ThisPc), &library, &stores::exe_for))).await?;
+        let lines: Vec<String> = find.stores.iter().map(|s| format!("{}:{:?}:{}", s.store.as_str(), s.state, s.found)).collect();
+        tracing::info!(stores = ?lines, new = find.games.len(), "store records read");
+        Ok(find)
+    }
+
+    /// Adds the picked store games. The webview sends only `(store, id)`: the
+    /// records are read again here and the folder and `.exe` come from them.
+    pub async fn import_store_games(&self, keys: Vec<StoreKey>) -> AppResult<ImportReport> {
+        let requested = keys.len();
+        let picked: HashSet<StoreKey> = keys.into_iter().filter(|k| k.store.is_id(&k.store_id)).collect();
+        let games = blocking(move || {
+            let wanted: HashSet<Store> = picked.iter().map(|k| k.store).collect();
+            let mut games = Vec::with_capacity(picked.len());
+            for store in Store::ALL.into_iter().filter(|s| wanted.contains(s)) {
+                let Shelf::Read(records) = stores::read(store, &ThisPc) else { continue };
+                for record in records {
+                    if !picked.contains(&StoreKey { store, store_id: record.store_id.clone() }) {
+                        continue;
+                    }
+                    let Some(exe) = stores::exe_for(&record) else { continue };
+                    let exe_ok = exe.is_absolute() && exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+                    // An Xbox package may not let us look in; every other `.exe` must be there.
+                    if !exe_ok || (store != Store::Xbox && !exe.is_file()) {
+                        continue;
+                    }
+                    games.push(NewStoreGame {
+                        game: NewGame {
+                            title: record.title.chars().take(200).collect(),
+                            exe_path: exe.to_string_lossy().into_owned(),
+                            install_dir: record.install_dir.to_string_lossy().into_owned(),
+                        },
+                        store,
+                        store_id: record.store_id,
+                        via_store: store.starts_through_store(),
+                    });
+                }
+            }
+            Ok(games)
+        })
+        .await?;
+        let (mut report, ids) = self.db.run(move |c| repo::insert_store_games(c, &games, unix_now())).await?;
+        report.skipped = requested.saturating_sub(report.added);
+        tracing::info!(added = report.added, skipped = report.skipped, "store games added");
+        self.discover_steam_ids().await;
+        self.changed();
+        if !ids.is_empty() {
+            self.bus.publish(DomainEvent::GamesAdded { game_ids: ids.clone() });
+        }
+        self.fetch_artwork_in_background(ids);
+        Ok(report)
+    }
+
+    /// "<Mağaza> üzerinden başlat" on the game's page: Steam, Epic and
+    /// Ubisoft Connect only (GOG starts from its `.exe`, Xbox only through Windows).
+    pub async fn set_launch_via_store(&self, id: String, enabled: bool) -> AppResult<Game> {
+        self.untouched(&id)?;
+        let game = self.game(&id).await?;
+        let store = game.store.filter(|s| s.has_switch()).ok_or_else(|| AppError::InvalidInput("Bu oyun bir mağaza üzerinden başlatılamaz".into()))?;
+        let game = self.db.run(move |c| repo::set_launch_via_store(c, &id, store == Store::Steam, enabled, unix_now())).await?;
+        self.changed();
+        Ok(game)
+    }
+
+    /// Library games a folder scan added that a store lists take that store
+    /// (its id, never its launch): Steam's are found by `discover_steam_ids`.
+    async fn link_store_games(&self) -> AppResult<()> {
+        let unlinked: Vec<Game> = self.list().await?.into_iter().filter(|g| g.store.is_none()).collect();
+        if unlinked.is_empty() {
+            return Ok(());
+        }
+        let links = blocking(move || {
+            let mut links = Vec::new();
+            for store in Store::ALL.into_iter().filter(|s| *s != Store::Steam) {
+                let Shelf::Read(records) = stores::read(store, &ThisPc) else { continue };
+                for record in records {
+                    if let Some(game) = unlinked.iter().find(|g| stores::is_same_game(&record, g)) {
+                        links.push((game.id.clone(), store, record.store_id));
+                    }
+                }
+            }
+            Ok(links)
+        })
+        .await?;
+        if links.is_empty() {
+            return Ok(());
+        }
+        let linked = self
+            .db
+            .run(move |c| {
+                let mut linked = 0usize;
+                for (id, store, store_id) in &links {
+                    linked += usize::from(repo::link_store(c, id, *store, store_id)?);
+                }
+                Ok(linked)
+            })
+            .await?;
+        if linked > 0 {
+            tracing::info!(linked, "scanned games were found in a store's records");
+            self.changed();
+        }
         Ok(())
     }
 
@@ -538,6 +666,9 @@ impl Library {
         let game = self.game(&id).await?;
         if mover::is_steam_managed(&game) {
             return Err(MoveError::Steam.into());
+        }
+        if game.store == Some(Store::Xbox) {
+            return Err(MoveError::Xbox.into());
         }
         if self.removals.is_removing(&game.id) {
             return Err(UninstallError::InProgress.into());
@@ -753,7 +884,19 @@ impl Library {
     async fn presence_findings(&self) -> AppResult<Vec<Found>> {
         let (listed, aside) = self.db.run(|c| Ok((repo::list_games(c)?, repo::games_aside(c)?))).await?;
         let handed_over = self.presence.handed_over().clone();
-        let mut found = blocking(move || Ok(presence::look(&listed, &aside, &handed_over, steam::root().as_deref()))).await?;
+        let mut found = blocking(move || {
+            // Only the stores of games that could have gone (or come back) are read.
+            let wanted: HashSet<Store> = listed.iter().chain(&aside).filter_map(|g| g.store).filter(|s| *s != Store::Steam).collect();
+            let stores: Listings = wanted
+                .into_iter()
+                .filter_map(|store| match stores::read(store, &ThisPc) {
+                    Shelf::Read(games) => Some((store, games.into_iter().map(|g| g.store_id).collect())),
+                    Shelf::NotInstalled | Shelf::Unreadable => None,
+                })
+                .collect();
+            Ok(presence::look(&listed, &aside, &handed_over, store_roots::steam_root().as_deref(), &stores))
+        })
+        .await?;
         found.retain(|f| self.untouched(&f.game.id).is_ok() && !self.tracker.is_busy(&f.game.id));
         Ok(found)
     }
@@ -806,9 +949,10 @@ impl Library {
         let session_id =
             self.db.run(move |c| repo::start_session(c, &game_id, started_at, SessionSource::App)).await?;
 
-        // `None`: handed to Steam.
-        let launched = match self.steam_app_id_to_run(game).await {
-            Some(app_id) => open_link(steam::run_url(app_id)).await.map(|()| None),
+        // `None`: handed to its store (or to Windows, for an Xbox game).
+        let launched = match self.store_target_to_run(game).await {
+            Some(LaunchTarget::Link(url)) => open_link(url).await.map(|()| None),
+            Some(LaunchTarget::AppsFolder(target)) => open_apps_folder(target).await.map(|()| None),
             None => self.spawn_exe(game).await.map(Some),
         };
         let started = match launched {
@@ -847,7 +991,8 @@ impl Library {
             started_at,
         });
         self.wake.notify_one();
-        tracing::info!(game_id = %game.id, ?start, elevated = matches!(started, Some(Started::Elevated { .. })), "game launched");
+        let store = game.store.map(Store::as_str);
+        tracing::info!(game_id = %game.id, ?start, store, elevated = matches!(started, Some(Started::Elevated { .. })), "game launched");
         Ok(self.announce_launch(&game.id, &game.title, started_at))
     }
 
@@ -857,6 +1002,19 @@ impl Library {
         let status = GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(started_at) };
         self.emit(GAME_STATUS_EVENT, status.clone());
         status
+    }
+
+    /// How this game's store is asked to start it, when it is to be started
+    /// that way: Steam and the stores with a switch when it is on, Xbox always.
+    async fn store_target_to_run(&self, game: &Game) -> Option<LaunchTarget> {
+        if let Some(app_id) = self.steam_app_id_to_run(game).await {
+            return Some(LaunchTarget::Link(steam::run_url(app_id)));
+        }
+        let store = game.store.filter(|s| *s != Store::Steam)?;
+        if store != Store::Xbox && !game.launch_via_store {
+            return None;
+        }
+        stores::launch_target(store, game.store_id.as_deref()?)
     }
 
     /// The app id to hand to Steam, when this game is to be started that way.

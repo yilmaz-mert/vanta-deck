@@ -4,7 +4,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::model::{ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource};
+use super::model::{ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource, Store};
 use super::mover::MoveError;
 use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
@@ -14,14 +14,23 @@ use crate::core::event_bus::PlaySpan;
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes";
+     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
+    let steam_app_id: Option<u32> = row.get(15)?;
+    let install_dir: String = row.get(3)?;
+    let stored = row.get::<_, Option<String>>(19)?.as_deref().and_then(Store::parse);
+    // Steam keeps its own columns: its games say so here too, one badge for every store.
+    let (store, store_id) = match stored {
+        Some(store) => (Some(store), row.get(20)?),
+        None if steam_app_id.is_some() || steam::in_steam_library(&install_dir) => (Some(Store::Steam), steam_app_id.map(|id| id.to_string())),
+        None => (None, None),
+    };
     Ok(Game {
         id: row.get(0)?,
         title: row.get(1)?,
         exe_path: row.get(2)?,
-        install_dir: row.get(3)?,
+        install_dir,
         launch_args: row.get(4)?,
         cover_path: row.get(5)?,
         hero_path: row.get(6)?,
@@ -33,8 +42,11 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         is_favorite: row.get(12)?,
         added_at: row.get(13)?,
         updated_at: row.get(14)?,
-        steam_app_id: row.get(15)?,
+        steam_app_id,
         launch_via_steam: row.get(16)?,
+        store,
+        store_id,
+        launch_via_store: row.get(21)?,
         run_as_admin: row.get(17)?,
         notes: row.get(18)?,
     })
@@ -107,13 +119,109 @@ pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppRe
     Ok((report, ids))
 }
 
+/// A game a store lists, about to be inserted (Step 16 F1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewStoreGame {
+    pub game: NewGame,
+    pub store: Store,
+    pub store_id: String,
+    /// Start it through its store at first.
+    pub via_store: bool,
+}
+
+/// Inserts the picked store games in one transaction. A store game the
+/// library has already is skipped (one set aside comes back); a game a folder
+/// scan added with the same `.exe` takes its store instead of a second record.
+/// Steam games keep their own columns. Returns the ids of the added and the
+/// linked games alongside the counts.
+pub fn insert_store_games(conn: &mut Connection, games: &[NewStoreGame], now: i64) -> AppResult<(ImportReport, Vec<String>)> {
+    let tx = conn.transaction()?;
+    let mut ids = Vec::with_capacity(games.len());
+    {
+        let mut existing = tx.prepare_cached(
+            "SELECT id, gone_at IS NOT NULL FROM games
+             WHERE (store = ?1 AND store_id = ?2) OR (?1 IS NULL AND steam_app_id = ?3)",
+        )?;
+        let mut back = tx.prepare_cached("UPDATE games SET gone_at = NULL WHERE id = ?1")?;
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, launch_via_steam, steam_app_id, store, store_id, launch_via_store)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(exe_path) DO UPDATE SET
+                store = excluded.store, store_id = excluded.store_id, launch_via_store = excluded.launch_via_store,
+                steam_app_id = coalesce(games.steam_app_id, excluded.steam_app_id), gone_at = NULL
+             WHERE games.store IS NULL AND (excluded.store IS NOT NULL OR games.steam_app_id IS NULL OR games.gone_at IS NOT NULL)
+             RETURNING id",
+        )?;
+        for new in games {
+            let steam_id = (new.store == Store::Steam).then(|| new.store_id.parse::<u32>().ok()).flatten();
+            let store = (new.store != Store::Steam).then(|| new.store.as_str());
+            let found: Option<(String, bool)> = existing.query_row(params![store, new.store_id, steam_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            if let Some((id, gone)) = found {
+                if gone {
+                    back.execute([&id])?;
+                    ids.push(id);
+                }
+                continue;
+            }
+            let via_steam = new.store == Store::Steam && new.via_store;
+            let via_store = new.store != Store::Steam && new.via_store;
+            let store_id = store.map(|_| new.store_id.as_str());
+            let row = params![
+                uuid::Uuid::new_v4().to_string(),
+                new.game.title,
+                new.game.exe_path,
+                new.game.install_dir,
+                now,
+                via_steam,
+                steam_id,
+                store,
+                store_id,
+                via_store
+            ];
+            if let Some(id) = insert.query_row(row, |r| r.get(0)).optional()? {
+                ids.push(id);
+            }
+        }
+    }
+    tx.commit()?;
+    let report = ImportReport { added: ids.len(), skipped: games.len() - ids.len() };
+    Ok((report, ids))
+}
+
+/// A game the library has from a folder scan turned out to be a store's:
+/// it takes that store (and keeps starting from its `.exe`). `false`: it has
+/// a store already, or another record is that store game.
+pub fn link_store(conn: &Connection, id: &str, store: Store, store_id: &str) -> AppResult<bool> {
+    let changed = conn.execute(
+        "UPDATE games SET store = ?2, store_id = ?3
+         WHERE id = ?1 AND store IS NULL AND gone_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM games WHERE store = ?2 AND store_id = ?3)",
+        params![id, store.as_str(), store_id],
+    )?;
+    Ok(changed > 0)
+}
+
+/// "<Mağaza> üzerinden başlat": Steam's own column for Steam games.
+pub fn set_launch_via_store(conn: &Connection, id: &str, steam: bool, enabled: bool, now: i64) -> AppResult<Game> {
+    let sql = if steam {
+        "UPDATE games SET launch_via_steam = ?2, updated_at = ?3 WHERE id = ?1"
+    } else {
+        "UPDATE games SET launch_via_store = ?2, updated_at = ?3 WHERE id = ?1"
+    };
+    if conn.execute(sql, params![id, enabled, now])? == 0 {
+        return Err(AppError::NotFound("Oyun".into()));
+    }
+    get_game(conn, id)
+}
+
 pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i64) -> AppResult<Game> {
     let GameDetails { title, exe_path, install_dir, launch_args, launch_via_steam } = details;
     let changed = conn
         .execute(
-            // A game that moved may be another Steam app (or none).
+            // A game that moved may be another Steam app or store game (or none).
             "UPDATE games SET title = ?2, exe_path = ?3, install_dir = ?4, launch_args = ?5, updated_at = ?6,
-                launch_via_steam = ?7, steam_app_id = CASE WHEN install_dir = ?4 THEN steam_app_id END
+                launch_via_steam = ?7, steam_app_id = CASE WHEN install_dir = ?4 THEN steam_app_id END,
+                store = CASE WHEN install_dir = ?4 THEN store END, store_id = CASE WHEN install_dir = ?4 THEN store_id END
              WHERE id = ?1",
             params![id, title, exe_path, install_dir, launch_args, now, launch_via_steam],
         )
@@ -857,6 +965,61 @@ mod tests {
             assert_eq!((kept.steam_app_id, kept.launch_via_steam), (Some(1_145_360), false));
             details.install_dir = "C:\\Elsewhere".into();
             assert_eq!(update_details(c, &ids[0], &details, 2)?.steam_app_id, None);
+            Ok(())
+        })
+    }
+
+    fn store_game(store: Store, id: &str, exe: &str) -> NewStoreGame {
+        NewStoreGame { game: new_game(id, exe), store, store_id: id.into(), via_store: store.starts_through_store() }
+    }
+
+    #[test]
+    fn store_games_are_kept_once_and_take_over_a_scanned_record() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, scanned) = insert_games(c, &[new_game("Control", "D:\\Epic\\Control\\c.exe")], 0)?;
+            let picks = [
+                store_game(Store::Epic, "n:i:Control", "D:\\Epic\\Control\\c.exe"),
+                store_game(Store::Gog, "1423049311", "E:\\GOG\\cp.exe"),
+                store_game(Store::Steam, "620", "D:\\S\\steamapps\\common\\Portal 2\\portal2.exe"),
+            ];
+            let (report, ids) = insert_store_games(c, &picks, 1)?;
+            assert_eq!((report.added, report.skipped), (3, 0));
+            assert_eq!(ids[0], scanned[0], "the scanned record is that Epic game: no second one");
+            let control = get_game(c, &ids[0])?;
+            assert_eq!((control.store, control.store_id.as_deref(), control.launch_via_store), (Some(Store::Epic), Some("n:i:Control"), true));
+            let gog = get_game(c, &ids[1])?;
+            assert_eq!((gog.store, gog.launch_via_store), (Some(Store::Gog), false), "GOG starts from its exe");
+            let portal = get_game(c, &ids[2])?;
+            assert_eq!((portal.store, portal.store_id.as_deref(), portal.steam_app_id, portal.launch_via_steam), (Some(Store::Steam), Some("620"), Some(620), true));
+
+            let (again, _) = insert_store_games(c, &picks, 2)?;
+            assert_eq!((again.added, again.skipped), (0, 3), "picked twice, kept once");
+            set_gone(c, &ids[1], Some(3))?;
+            let (back, back_ids) = insert_store_games(c, &picks[1..2], 4)?;
+            assert_eq!((back.added, back_ids.as_slice()), (1, &ids[1..2]), "one set aside comes back as it was");
+
+            let off = set_launch_via_store(c, &ids[0], false, false, 5)?;
+            assert!(!off.launch_via_store);
+            let steam_off = set_launch_via_store(c, &ids[2], true, false, 5)?;
+            assert!(!steam_off.launch_via_steam && !steam_off.launch_via_store);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_scanned_game_is_linked_to_its_store_once() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("A", "C:\\A\\a.exe"), new_game("B", "C:\\B\\b.exe")], 0)?;
+            assert!(link_store(c, &ids[0], Store::Ubisoft, "4553")?);
+            assert!(!link_store(c, &ids[1], Store::Ubisoft, "4553")?, "another record is that game");
+            assert!(!link_store(c, &ids[0], Store::Ubisoft, "5059")?, "it has its store");
+            let a = get_game(c, &ids[0])?;
+            assert_eq!((a.store, a.store_id.as_deref(), a.launch_via_store), (Some(Store::Ubisoft), Some("4553"), false));
+            let mut details = GameDetails { title: "A".into(), exe_path: a.exe_path, install_dir: "C:\\Elsewhere".into(), launch_args: String::new(), launch_via_steam: false };
+            details.exe_path = "C:\\Elsewhere\\a.exe".into();
+            assert_eq!(update_details(c, &ids[0], &details, 1)?.store, None, "moved by hand: another game now");
             Ok(())
         })
     }

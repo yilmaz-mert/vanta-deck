@@ -10,13 +10,21 @@
 //! - [`KnownFolders::resolve`] turns a template back into an absolute path;
 //!   unknown variables are an error, never a guess.
 //! - Templates are compared case-insensitively on the prefix only.
+//! - `<root:steam>` and `<root:ubisoft>` (Step 16 F9) are the stores' own
+//!   folders (`core::store_roots`), where Steam keeps `userdata` and Ubisoft
+//!   Connect `savegames`. A PC without that store cannot resolve them.
 
 use std::path::{Component, Path, PathBuf};
 
 use crate::core::error::{AppError, AppResult};
+use crate::core::store_roots;
 
 /// The game's install folder inside a template.
 pub const INSTALL_DIR: &str = "<install_dir>";
+/// Steam's own folder (`userdata\<account>\<app id>`).
+pub const STEAM_ROOT: &str = "<root:steam>";
+/// Ubisoft Connect's own folder (`savegames\<account>\<game id>`).
+pub const UBISOFT_ROOT: &str = "<root:ubisoft>";
 
 /// This PC's folders. `None` = unknown on this machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,6 +39,10 @@ pub struct KnownFolders {
     pub program_data: Option<PathBuf>,
     /// The game's install dir, when the template belongs to a library game.
     pub install_dir: Option<PathBuf>,
+    /// Steam's own folder, when Steam is installed.
+    pub steam: Option<PathBuf>,
+    /// Ubisoft Connect's own folder, when it is installed.
+    pub ubisoft: Option<PathBuf>,
 }
 
 impl KnownFolders {
@@ -48,6 +60,8 @@ impl KnownFolders {
             program_data: std::env::var_os("PROGRAMDATA").map(PathBuf::from),
             user_profile,
             install_dir: None,
+            steam: store_roots::steam_root(),
+            ubisoft: store_roots::ubisoft_root(),
         }
     }
 
@@ -61,6 +75,8 @@ impl KnownFolders {
     fn variables(&self) -> Vec<(&'static str, &Path)> {
         [
             (INSTALL_DIR, &self.install_dir),
+            (STEAM_ROOT, &self.steam),
+            (UBISOFT_ROOT, &self.ubisoft),
             ("%LOCALAPPDATALOW%", &self.local_app_data_low),
             ("%LOCALAPPDATA%", &self.local_app_data),
             ("%APPDATA%", &self.app_data),
@@ -161,7 +177,22 @@ pub(crate) mod tests {
             public: Some(PathBuf::from(r"C:\Users\Public")),
             program_data: Some(PathBuf::from(r"C:\ProgramData")),
             install_dir: Some(PathBuf::from(r"D:\Games\Hades")),
+            steam: Some(PathBuf::from(r"C:\Program Files (x86)\Steam")),
+            ubisoft: Some(PathBuf::from(r"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher")),
         }
+    }
+
+    #[test]
+    fn the_stores_own_folders_are_variables_too() -> AppResult<()> {
+        let f = folders();
+        let steam = Path::new(r"C:\Program Files (x86)\Steam\userdata\10000001\620\remote");
+        assert_eq!(f.to_portable(steam), "<root:steam>/userdata/10000001/620/remote");
+        let ubisoft = Path::new(r"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\savegames\u\13504");
+        assert_eq!(f.to_portable(ubisoft), "<root:ubisoft>/savegames/u/13504");
+        let other = KnownFolders { steam: Some(PathBuf::from(r"D:\Steam")), ..KnownFolders::default() };
+        assert_eq!(other.resolve("<root:steam>/userdata/10000001/620/remote")?, PathBuf::from(r"D:\Steam\userdata\10000001\620\remote"));
+        assert!(other.resolve("<root:ubisoft>/savegames/u/13504").is_err(), "no Ubisoft Connect here: never a guess");
+        Ok(())
     }
 
     #[test]

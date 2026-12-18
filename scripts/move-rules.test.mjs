@@ -18,6 +18,8 @@ test("what keeps a game from being moved", () => {
   assert.equal(moveBlock(game(), idle), null);
   assert.equal(moveBlock(game({ steamAppId: 1 }), { ...idle, running: true }), "steam", "the reason that will not go away comes first");
   assert.equal(moveBlock(game(), { ...idle, running: true }), "running");
+  assert.equal(moveBlock(game({ store: "xbox" }), { ...idle, running: true }), "xbox", "Windows moves an Xbox package");
+  assert.equal(moveBlock(game({ store: "epic" }), idle), null, "other stores' games move like any folder");
   assert.equal(moveBlock(game(), { ...idle, folderMissing: true }), "noFolder");
   assert.equal(moveBlock(game(), { ...idle, movingId: "other" }), "busy", "one move at a time");
   assert.equal(moveBlock(game(), { ...idle, movingId: "g" }), null, "its own button reopens the progress");

@@ -12,7 +12,7 @@ import { moveBlock, moveRatio } from "./move-rules";
 const MoveGameDialog = lazy(() => import("./MoveGameDialog").then((m) => ({ default: m.MoveGameDialog })));
 
 /** Whether (and why not) a game can be moved, and how far its own move is. */
-function useMove(game: Pick<Game, "id" | "installDir" | "steamAppId">, folderMissing: boolean) {
+function useMove(game: Pick<Game, "id" | "installDir" | "steamAppId" | "store">, folderMissing: boolean) {
   const m = useT().library.move;
   const running = useLibrary((s) => s.running[game.id] !== undefined);
   const movingId = useGameMove((s) => s.movingId);

@@ -132,8 +132,10 @@ export const cloud: Messages["cloud"] = {
     title: "Saves of games not installed",
     scanning: "Scanning the disk…",
     scan: "Scan the disk for other saves",
-    body: "Looks for saves left behind by games you uninstalled in Saved Games, AppData and Documents. You can back up and restore what it finds without reinstalling the game.",
+    body: "Looks for saves left behind by games you uninstalled in Saved Games, AppData, Documents and the save folders of Steam and Ubisoft Connect. You can back up and restore what it finds without reinstalling the game.",
     noFiles: "No files on this PC",
+    xboxSave: "Xbox save",
+    xboxSaveHint: "A save in the Xbox app's container format",
     versions: (n) => `{count} ${n === 1 ? "version" : "versions"}`,
     connectToBackup: "Connect Google Drive to back up",
     deleteAll: "Delete every version from Drive",
@@ -275,6 +277,11 @@ export const cloud: Messages["cloud"] = {
       `This backup belongs to the "${name}" record. Restoring links its folder on Drive to this game, and later backups go there.`,
     targets: "Locations to write",
     mapped: "The locations inside the backup are mapped to their counterparts on this PC.",
+    syncWarning: {
+      steam: "Quit Steam first; Steam Cloud may write over this copy.",
+      ubisoft: "Quit Ubisoft Connect first; its cloud sync may write over this copy.",
+      xbox: "Quit the Xbox app first; its cloud sync may write over this copy.",
+    },
     restore: "Restore",
   },
   commands: {

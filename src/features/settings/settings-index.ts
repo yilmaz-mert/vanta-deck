@@ -48,6 +48,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       return [
         { id: "tracking", title: l.tracking, more: [l.captureExternal] },
         { id: "steamgriddb", title: "SteamGridDB", more: [l.apiKey, l.sgdbBody] },
+        { id: "stores", title: m.library.stores.settingsTitle, more: [m.library.findStores, "Steam", "Epic Games", "GOG", "Ubisoft Connect", "Xbox"] },
         { id: "scan-roots", title: l.scannedFolders, more: [l.addFolder, l.rescan, l.ignoredFolders] },
       ];
     }

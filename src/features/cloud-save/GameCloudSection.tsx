@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { isActivePhase } from "@/lib/cloud-sync";
+import { shortSavePath, storeSaveOfPaths } from "@/lib/stores";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
@@ -314,7 +315,7 @@ function LocationsPanel({
                   <StatusDot tone={p.found ? "ok" : "idle"} />
                   <div className="min-w-0 flex-1">
                     <p className="numeric truncate text-[12px] text-foreground select-text" title={p.resolved ?? p.template}>
-                      {p.template}
+                      {shortSavePath(p.template) ?? p.template}
                     </p>
                     <p className="mt-0.5 text-[12px] text-faint">
                       {p.found ? g.found : g.missing}
@@ -387,6 +388,7 @@ function LocationsPanel({
                         sizeBytes: s.sizeBytes,
                         fileCount: s.fileCount,
                         targets,
+                        storeSave: storeSaveOfPaths(game.paths),
                       })
                     }
                   >
