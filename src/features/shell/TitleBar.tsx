@@ -4,6 +4,7 @@ import { useAtWork } from "@/app/at-work";
 import { useUiStore } from "@/app/ui-store";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { KeyCombo } from "@/components/ui/kbd";
+import { GameModeChip } from "@/features/game-mode/GameModeChip";
 import { UpdateChip } from "@/features/update";
 import { NoticeHistoryChip } from "./NoticeHistory";
 import { useT } from "@/i18n";
@@ -32,6 +33,8 @@ export function TitleBar() {
         <span className="pointer-events-none text-[13px] font-semibold tracking-[-0.01em] text-foreground">
           Vanta Deck
         </span>
+        {/* Left, right after the name: the search box stays in the middle. Only while game mode is on. */}
+        <GameModeChip />
       </div>
 
       <button

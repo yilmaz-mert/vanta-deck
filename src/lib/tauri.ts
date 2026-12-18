@@ -1337,6 +1337,42 @@ export interface EngineStatus {
   sleep: SleepNotice | null;
 }
 
+/** `automation::game_mode::DpiChoice` — the **network** DPI engine (not a mouse's): left alone, stopped, or its lightest profile. */
+export type GameModeDpi = "leave" | "stop" | "light";
+/** Fan profiles game mode may ask for (never `bios`). */
+export type GameModeFan = "silent" | "balanced" | "gaming" | "max";
+
+/** `automation::game_mode::GameModeSettings` */
+export interface GameModeSettings {
+  autoOnLaunch: boolean;
+  pauseDownloads: boolean;
+  highPerformance: boolean;
+  /** `null` = leave the fans alone. */
+  fanProfile: GameModeFan | null;
+  dpi: GameModeDpi;
+}
+
+/** `automation::game_mode::Part` */
+export type GameModePart = "downloads" | "power" | "fans" | "dpi";
+/**
+ * `automation::game_mode::PartOutcome`: `applied` (done, or asked of the fans / DPI module, which act only while
+ * their service runs), `shared` (a rule had done it already), `skipped` (no High Performance plan on this PC),
+ * `failed`, `untouched` ("Dokunma").
+ */
+export type GameModeOutcome = "applied" | "shared" | "skipped" | "failed" | "untouched";
+
+/** `automation::game_mode::GameModeView` — answer of the game mode commands and payload of `vanta://game-mode`. */
+export interface GameModeView {
+  on: boolean;
+  source: "manual" | "auto" | null;
+  /** Unix seconds it came on. */
+  since: number | null;
+  settings: GameModeSettings;
+  /** What each part did when it came on; empty while off. */
+  parts: Array<{ part: GameModePart; outcome: GameModeOutcome }>;
+  highPerformanceAvailable: boolean;
+}
+
 /** `automation::dry_run::DryRun` — what a rule would do on this PC (nothing is done). */
 export interface DryRunLine {
   ok: boolean;
@@ -1890,6 +1926,9 @@ interface Commands {
   automation_status: { args: NoArgs; result: EngineStatus };
   automation_test_rule: { args: { id: string }; result: DryRun };
   automation_cancel_sleep: { args: NoArgs; result: boolean };
+  automation_game_mode: { args: NoArgs; result: GameModeView };
+  automation_set_game_mode: { args: { on: boolean }; result: GameModeView };
+  automation_save_game_mode: { args: { settings: GameModeSettings }; result: GameModeView };
   // network
   network_get_dns_state: { args: NoArgs; result: DnsState };
   network_apply_dns: { args: { interfaceIndex: number; profile: DnsProfileId; custom: CustomDnsInput | null }; result: DnsChange };
@@ -2268,6 +2307,12 @@ export const ipc = {
     testRule: (id: string) => call("automation_test_rule", { id }),
     /** Cancels a running sleep countdown; `false` = none was running. */
     cancelSleep: () => call("automation_cancel_sleep", {}),
+    /** Game mode (Step 16.16): on or off, what each part did, its settings. Main window and tray widget. */
+    gameMode: () => call("automation_game_mode", {}),
+    /** Main window and tray widget; everything is undone when it goes off, the last game closes or the app exits. */
+    setGameMode: (on: boolean) => call("automation_set_game_mode", { on }),
+    /** Main window only. While on, they take effect the next time it comes on. */
+    saveGameMode: (settings: GameModeSettings) => call("automation_save_game_mode", { settings }),
   },
   network: {
     /** Connected adapters, their DNS and encryption, the profiles (read-only). */
@@ -2393,6 +2438,8 @@ const AUTOMATION_CHANGED_EVENT = "vanta://automation-changed";
 const AUTOMATION_NOTICE_EVENT = "vanta://automation-notice";
 /** Mirrors `automation::service::SLEEP_EVENT`. */
 const SLEEP_COUNTDOWN_EVENT = "vanta://sleep-countdown";
+/** Mirrors `automation::service::GAME_MODE_EVENT`. */
+const GAME_MODE_EVENT = "vanta://game-mode";
 
 /** Mirrors `library::service::ARTWORK_PROGRESS_EVENT`. */
 const ARTWORK_PROGRESS_EVENT = "vanta://artwork-progress";
@@ -2443,6 +2490,28 @@ function isSyncProgress(p: unknown): p is SyncProgress {
 
 function isRecord(p: unknown): p is Record<string, unknown> {
   return typeof p === "object" && p !== null;
+}
+
+const isGameModePart = oneOf<GameModePart>({ downloads: true, power: true, fans: true, dpi: true });
+const isGameModeOutcome = oneOf<GameModeOutcome>({ applied: true, shared: true, skipped: true, failed: true, untouched: true });
+const isGameModeFan = oneOf<GameModeFan>({ silent: true, balanced: true, gaming: true, max: true });
+const isGameModeDpi = oneOf<GameModeDpi>({ leave: true, stop: true, light: true });
+
+function isGameModeView(p: unknown): p is GameModeView {
+  if (!isRecord(p) || !isRecord(p.settings) || !Array.isArray(p.parts)) return false;
+  const s = p.settings;
+  return (
+    typeof p.on === "boolean" &&
+    (p.source === null || p.source === "manual" || p.source === "auto") &&
+    (p.since === null || typeof p.since === "number") &&
+    typeof p.highPerformanceAvailable === "boolean" &&
+    typeof s.autoOnLaunch === "boolean" &&
+    typeof s.pauseDownloads === "boolean" &&
+    typeof s.highPerformance === "boolean" &&
+    (s.fanProfile === null || isGameModeFan(s.fanProfile)) &&
+    isGameModeDpi(s.dpi) &&
+    p.parts.every((x) => isRecord(x) && isGameModePart(x.part) && isGameModeOutcome(x.outcome))
+  );
 }
 
 function isLinkedBackup(p: unknown): p is LinkedBackup {
@@ -2756,6 +2825,13 @@ export const events = {
           if (isRecord(p) && typeof p.done === "number" && typeof p.total === "number" && typeof p.current === "string") {
             handler({ done: p.done, total: p.total, current: p.current });
           }
+        })
+      : Promise.resolve(noopUnlisten),
+  /** Game mode came on, went off or its settings changed (every window). */
+  onGameMode: (handler: (view: GameModeView) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(GAME_MODE_EVENT, (e) => {
+          if (isGameModeView(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
   onAutomationChanged: (handler: () => void): Promise<UnlistenFn> =>

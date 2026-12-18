@@ -4,6 +4,7 @@
 use tauri::State;
 
 use super::dry_run::DryRun;
+use super::game_mode::{GameModeSettings, GameModeView};
 use super::model::{EngineStatus, LogEntry, Rule, RuleInput, Template};
 use super::service::Automation;
 use crate::core::error::AppResult;
@@ -56,4 +57,25 @@ pub async fn automation_test_rule(automation: State<'_, Automation>, id: String)
 #[tauri::command]
 pub async fn automation_cancel_sleep(automation: State<'_, Automation>) -> AppResult<bool> {
     automation.cancel_sleep().await
+}
+
+/// Game mode (Step 16.16): whether it is on, what each part did, its settings.
+/// Also the tray widget's: it asks each time it opens.
+#[tauri::command]
+pub async fn automation_game_mode(automation: State<'_, Automation>) -> AppResult<GameModeView> {
+    automation.game_mode_view().await
+}
+
+/// Turns game mode on or off with the settings the user chose in the main
+/// window. Also the tray widget's. Every change is undone when it goes off,
+/// when the last game closes or when the app exits.
+#[tauri::command]
+pub async fn automation_set_game_mode(automation: State<'_, Automation>, on: bool) -> AppResult<GameModeView> {
+    automation.set_game_mode(on).await
+}
+
+/// Main window only.
+#[tauri::command]
+pub async fn automation_save_game_mode(automation: State<'_, Automation>, settings: GameModeSettings) -> AppResult<GameModeView> {
+    automation.save_game_mode(settings).await
 }

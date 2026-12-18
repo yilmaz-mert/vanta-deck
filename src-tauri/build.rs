@@ -175,6 +175,10 @@ const COMMANDS: &[&str] = &[
     "automation_status",
     "automation_test_rule",
     "automation_cancel_sleep",
+    // game mode (Step 16.16)
+    "automation_game_mode",
+    "automation_set_game_mode",
+    "automation_save_game_mode",
     // network (Step 8.1)
     "network_get_dns_state",
     "network_apply_dns",

@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::game_mode::HOLDER;
 use super::model::{Action, Effect, Rule, Trigger};
 
 /// A domain event, as far as automation cares.
@@ -127,7 +128,17 @@ pub fn plan(happened: &Happened, rules: &[Rule], holds: &mut Holds) -> Vec<Step>
                     games.insert(game.to_owned());
                     steps.push(Step::Apply { rule: rule_ref, action: rule.action.clone() });
                 } else {
-                    let reason = if games.insert(game.to_owned()) { "Başka bir oyun için zaten etkin" } else { "Bu oyun için zaten etkin" };
+                    // Game mode is a holder too (`game_mode::HOLDER`): say so, it is not "another game".
+                    let joined = games.insert(game.to_owned());
+                    let reason = if game == HOLDER {
+                        "Bir kural için zaten etkin; ikisi de bitince geri alınır"
+                    } else if games.contains(HOLDER) {
+                        "Oyun modu için zaten etkin"
+                    } else if joined {
+                        "Başka bir oyun için zaten etkin"
+                    } else {
+                        "Bu oyun için zaten etkin"
+                    };
                     steps.push(Step::Skip { rule: rule_ref, reason });
                 }
             }

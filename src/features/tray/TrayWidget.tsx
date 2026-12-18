@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
+import { ensureGameMode, loadGameMode, useGameMode } from "@/app/game-mode";
 import { loadServices } from "@/app/network-services";
 import { useNotices } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -13,6 +14,7 @@ import { InstallLine } from "@/components/game/InstallLine";
 import { SessionClock } from "@/components/game/SessionClock";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { DpiBadge } from "@/components/network/DpiBadge";
+import { GameModePill } from "@/features/game-mode/GameModePill";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { Button } from "@/components/ui/button";
@@ -48,7 +50,8 @@ export function TrayWidget() {
   const gameRows = 3 - (showDownloads ? 1 : 0) - (downloads.install ? 1 : 0);
   const gamesLoaded = useLibrary((s) => s.load !== "loading");
   const cloudLoaded = useCloud((s) => s.load !== "loading");
-  const complete = snapshot.state !== "loading" && gamesLoaded && cloudLoaded && downloads.loaded;
+  const gameModeRead = useGameMode((s) => s.read);
+  const complete = snapshot.state !== "loading" && gamesLoaded && cloudLoaded && downloads.loaded && gameModeRead;
 
   // Rust builds the window hidden and shows it once everything stands: no empty card, nothing that moves.
   useEffect(() => {
@@ -63,12 +66,15 @@ export function TrayWidget() {
     ensureCoreStatus();
     ensureLibrary();
     ensureCloudStatus(false);
+    ensureGameMode();
     void loadServices();
     // Hidden for half an hour (or while something downloads), the page is still there; refresh live numbers each time it is shown.
     const onFocus = () => {
       void useCoreStatus.getState().refresh();
       void useCloud.getState().refreshStatus();
       void loadServices();
+      // Asked, not only followed: the page may have slept through the event.
+      void loadGameMode();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") ipc.toggleTrayWidget().catch((err: unknown) => console.error("hide widget failed", err));
@@ -296,9 +302,13 @@ function QuickLaunch({ rowCount }: { rowCount: number }) {
 
   return (
     <section aria-labelledby="quick-launch" className="card-edge flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-card-border bg-surface p-1">
-      <h2 id="quick-launch" className="px-1.5 pt-0.5 pb-1 text-[12px] text-faint">
-        {live.length > 0 || played ? t.tray.lastPlayed : t.tray.lastAdded}
-      </h2>
+      <div className="flex items-center gap-2 pt-0.5 pr-1 pb-1 pl-1.5">
+        <h2 id="quick-launch" className="text-[12px] text-faint">
+          {live.length > 0 || played ? t.tray.lastPlayed : t.tray.lastAdded}
+        </h2>
+        {/* Game mode (Step 16.16): on the heading's row, so it costs no game row. */}
+        <GameModePill className="ml-auto" />
+      </div>
       {rows.length === 0 ? (
         <p className="px-1.5 pb-2 text-[13px] text-muted-foreground">{t.tray.empty}</p>
       ) : (

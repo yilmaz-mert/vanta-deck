@@ -7,14 +7,16 @@
 //!   `GameLaunched` / `GameExited` / `NeverStarted` / `SaveSynced` / `SaveSyncFailed`
 //!   / `AllDownloadsCompleted`.
 //! - [`shutdown`] restores a power plan a running game still holds (app exit).
-//! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
+//! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window
+//!   only, but for `automation_game_mode` / `automation_set_game_mode`, which
+//!   the tray widget has too.
 //! - Publishes `DomainEvent::TorrentAutomation` (the torrent module carries it
 //!   out and undoes only its own changes), `DomainEvent::NetworkDpiAutomation`
 //!   (likewise, by the network module), `DomainEvent::HardwareFanAutomation`
 //!   (likewise, by the hardware module) and `DomainEvent::CloudBackupRequested`
 //!   (the cloud-save module backs the game up); pushes
-//!   `vanta://automation-changed`, `vanta://automation-notice` and
-//!   `vanta://sleep-countdown`.
+//!   `vanta://automation-changed`, `vanta://automation-notice`,
+//!   `vanta://sleep-countdown` and `vanta://game-mode`.
 //!
 //! Lasting actions (pause / limit downloads, power plan, DPI engine, fan
 //! profile) run on "game launched" and are undone when the last game holding
@@ -27,9 +29,14 @@
 //! mode: only names the user typed, never a protected Windows/anti-cheat
 //! process, `focus`). "Test" (`dry_run`) previews a rule without doing it.
 //!
+//! Game mode (Step 16.16, `game_mode`) is one more holder of the engine: its
+//! settings make virtual rules (never stored) that go through the same
+//! apply / revert path; whoever holds an effect first applies it, the last
+//! one to end undoes it. It is never stored as "on".
+//!
 //! Inside: `model` (rules, actions, validation) · `engine` (matching and
-//! holds, pure) · `focus` (protected list, selection, close) · `sleep`
-//! (countdown state, pure) · `dry_run` (preview, pure) · `repo` (SQL) ·
+//! holds, pure) · `game_mode` (settings, virtual rules, session, pure) ·
+//! `focus` (protected list, selection, close) · `sleep` (countdown state, pure) · `dry_run` (preview, pure) · `repo` (SQL) ·
 //! `service` (listener, steps, history). Power plans live in `core::power`.
 //! Depends only on `core`; reads game titles from the `games` table read-only.
 
@@ -37,6 +44,7 @@ pub mod commands;
 mod dry_run;
 mod engine;
 mod focus;
+mod game_mode;
 mod model;
 mod repo;
 mod service;

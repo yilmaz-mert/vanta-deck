@@ -17,6 +17,7 @@ import { CloudSettingsSection } from "@/features/cloud-save";
 import { CatalogSourcesPanel } from "@/features/catalog";
 import { HardwareServiceSection } from "@/features/hardware";
 import { DpiServiceSection } from "@/features/network";
+import { GameModeSection } from "@/features/game-mode";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { UpdateSection } from "@/features/update";
 import { RADIUS } from "@/lib/radius";
@@ -72,7 +73,14 @@ interface Target {
 function Frame() {
   const tab = useUiStore((s) => s.settingsTab);
   const setTab = useUiStore((s) => s.setSettingsTab);
-  const [target, setTarget] = useState<Target | null>(null);
+  // Opened for one setting (`openSettings(tab, setting)`): scroll to it, then and each time it is asked again.
+  const focus = useUiStore((s) => s.settingsFocus);
+  const [target, setTarget] = useState<Target | null>(focus);
+  const [asked, setAsked] = useState(focus);
+  if (focus !== asked) {
+    setAsked(focus);
+    setTarget(focus);
+  }
   const m = useT();
 
   const go = (to: SettingsTab, setting?: string) => {
@@ -268,6 +276,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       return (
         <>
           <ExternalCaptureSection />
+          <GameModeSection />
           <SteamGridDbSection />
           <StoresSection />
           <ScanRootsSection />

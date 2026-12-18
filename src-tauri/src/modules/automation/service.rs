@@ -10,6 +10,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::dry_run::{self, DryRun, Probe};
 use super::engine::{self, Happened, Holds, RuleRef, Step};
 use super::focus;
+use super::game_mode::{self, Change, GameMode, GameModeSettings, GameModeView, Part, PartOutcome};
 use super::model::{
     self, Action, Effect, EngineStatus, LogEntry, MAX_RULES, Notice, Outcome, PowerPlan, Rule, RuleInput, SleepNotice, Template, format_rate,
 };
@@ -28,6 +29,8 @@ pub const CHANGED_EVENT: &str = "vanta://automation-changed";
 pub const NOTICE_EVENT: &str = "vanta://automation-notice";
 /// A sleep countdown started or ended: `SleepNotice` to every window.
 pub const SLEEP_EVENT: &str = "vanta://sleep-countdown";
+/// Game mode came on, went off or its settings changed: `GameModeView` to every window.
+pub const GAME_MODE_EVENT: &str = "vanta://game-mode";
 
 /// While a sleep request waits for something to end, how often that is looked at.
 const WAIT_TICK: std::time::Duration = std::time::Duration::from_secs(5);
@@ -47,6 +50,13 @@ struct Inner {
     busy: Busy,
     holds: Mutex<Holds>,
     countdown: Mutex<Countdown>,
+    game_mode: Mutex<GameMode>,
+    /// Read from the database once, then kept here.
+    game_mode_settings: Mutex<Option<GameModeSettings>>,
+    /// Whether Windows has the High Performance plan; read once, again each time game mode comes on.
+    high_performance: Mutex<Option<bool>>,
+    /// Held while a bus event's or a game mode switch's steps run, so the two never interleave.
+    steps_turn: tokio::sync::Mutex<()>,
 }
 
 /// One step's history line.
@@ -59,11 +69,28 @@ struct Done {
 impl Automation {
     pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy) -> Self {
         let (holds, countdown) = (Mutex::new(Holds::default()), Mutex::new(Countdown::default()));
-        Self { inner: Arc::new(Inner { app, db, bus, busy, holds, countdown }) }
+        Self {
+            inner: Arc::new(Inner {
+                app,
+                db,
+                bus,
+                busy,
+                holds,
+                countdown,
+                game_mode: Mutex::new(GameMode::default()),
+                game_mode_settings: Mutex::new(None),
+                high_performance: Mutex::new(None),
+                steps_turn: tokio::sync::Mutex::new(()),
+            }),
+        }
     }
 
     fn holds(&self) -> MutexGuard<'_, Holds> {
         self.inner.holds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn game_mode(&self) -> MutexGuard<'_, GameMode> {
+        self.inner.game_mode.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn countdown(&self) -> MutexGuard<'_, Countdown> {
@@ -151,6 +178,25 @@ impl Automation {
             self.log_line(None, "Oyun açıldı", Outcome::Ok, "Oyun açıldığı için uyku geri sayımı iptal edildi").await;
         }
         let Some((happened, label)) = self.happened(event).await else { return };
+        // One turn at a time: a game mode switch never interleaves its steps with these.
+        let _turn = self.inner.steps_turn.lock().await;
+        // The user's own rules first, then game mode: on the same launch a rule of the game wins.
+        self.run_rules(&happened, &label).await;
+        let change = match &happened {
+            Happened::Launched { game_id } => {
+                let auto = self.game_mode_settings().await.auto_on_launch;
+                self.game_mode().on_launched(game_id, auto)
+            }
+            Happened::Ended { game_id, exited } => self.game_mode().on_ended(game_id, *exited),
+            Happened::SaveSynced { .. } | Happened::SaveFailed { .. } | Happened::DownloadsDone => None,
+        };
+        if let Some(change) = change {
+            let what = if matches!(change, Change::End) { "Oyun modu kapandı" } else { "Oyun modu açıldı" };
+            self.carry_out(change, &format!("{what} · {label}")).await;
+        }
+    }
+
+    async fn run_rules(&self, happened: &Happened, label: &str) {
         let rules = match self.rules().await {
             Ok(rules) => rules,
             Err(err) => {
@@ -158,14 +204,19 @@ impl Automation {
                 return;
             }
         };
-        let steps = engine::plan(&happened, &rules, &mut self.holds());
+        let steps = engine::plan(happened, &rules, &mut self.holds());
         if steps.is_empty() {
             return;
         }
         let mut done = Vec::with_capacity(steps.len());
         for step in steps {
-            done.push(self.run(step, &label).await);
+            done.push(self.run(step, label).await);
         }
+        self.write_logs(done, label).await;
+    }
+
+    async fn write_logs(&self, done: Vec<Done>, label: &str) {
+        let label = label.to_owned();
         let result = self
             .inner
             .db
@@ -459,7 +510,8 @@ impl Automation {
     /// What the engine is doing: the power plan, the rules in force, a countdown.
     pub async fn status(&self) -> AppResult<EngineStatus> {
         let power_plan = blocking(|| Ok(power::active_plan().ok())).await?;
-        let active_rule_ids = self.holds().active_rules();
+        // Game mode's rules are not rows of the rule list.
+        let active_rule_ids = self.holds().active_rules().into_iter().filter(|id| !game_mode::is_virtual(id)).collect();
         let sleep = self.countdown().current().map(|p| Self::sleep_notice(p, true));
         Ok(EngineStatus { power_plan, active_rule_ids, sleep })
     }
@@ -514,6 +566,127 @@ impl Automation {
 
     fn fans(&self, command: FanCommand) {
         self.inner.bus.publish(DomainEvent::HardwareFanAutomation { command });
+    }
+
+    // ── Game mode (Step 16.16) ───────────────────────────────────────────
+
+    /// What game mode is doing now (every window asks this when it opens).
+    pub async fn game_mode_view(&self) -> AppResult<GameModeView> {
+        let settings = self.game_mode_settings().await;
+        let cached = *self.inner.high_performance.lock().unwrap_or_else(PoisonError::into_inner);
+        let high_performance_available = match cached {
+            Some(known) => known,
+            None => self.high_performance_available().await,
+        };
+        Ok(self.game_mode().view(settings, high_performance_available))
+    }
+
+    /// The user's switch (tray, title bar, palette, Settings). No notice: a
+    /// failed part shows as a dot and a history line.
+    pub async fn set_game_mode(&self, on: bool) -> AppResult<GameModeView> {
+        {
+            let _turn = self.inner.steps_turn.lock().await;
+            let change = self.game_mode().turn(on);
+            if let Some(change) = change {
+                self.carry_out(change, if on { "Oyun modu açıldı (elle)" } else { "Oyun modu kapandı (elle)" }).await;
+            }
+        }
+        self.game_mode_view().await
+    }
+
+    /// Stores the settings. While game mode is on they take effect the next time it comes on.
+    pub async fn save_game_mode(&self, settings: GameModeSettings) -> AppResult<GameModeView> {
+        let settings = game_mode::validated(settings)?;
+        let json = serde_json::to_string(&settings).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        self.inner.db.run(move |c| repo::set_state(c, game_mode::SETTINGS_KEY, &json)).await?;
+        *self.inner.game_mode_settings.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+        let view = self.game_mode_view().await?;
+        self.emit_game_mode(&view);
+        Ok(view)
+    }
+
+    async fn game_mode_settings(&self) -> GameModeSettings {
+        if let Some(settings) = self.inner.game_mode_settings.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            return settings;
+        }
+        let settings = match self.inner.db.run(|c| repo::state(c, game_mode::SETTINGS_KEY)).await {
+            Ok(None) => GameModeSettings::default(),
+            Ok(Some(raw)) => game_mode::parse_stored(&raw).unwrap_or_else(|| {
+                tracing::warn!("unreadable game mode settings: the defaults are used");
+                GameModeSettings::default()
+            }),
+            Err(err) => {
+                tracing::warn!(error = %err, "could not read the game mode settings");
+                return GameModeSettings::default();
+            }
+        };
+        *self.inner.game_mode_settings.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings.clone());
+        settings
+    }
+
+    /// Asks `powercfg` (no admin). Unknown (it failed): assumed there, so a real failure shows as one.
+    async fn high_performance_available(&self) -> bool {
+        match blocking(|| power::exists(PowerPlan::HighPerformance.guid())).await {
+            Ok(exists) => {
+                *self.inner.high_performance.lock().unwrap_or_else(PoisonError::into_inner) = Some(exists);
+                exists
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "could not look for the High Performance plan");
+                true
+            }
+        }
+    }
+
+    /// Turns game mode on (its virtual rules go through the engine like a
+    /// game's launch) or off (game mode's holds are released; what nobody else
+    /// holds is undone). The caller holds `steps_turn`.
+    async fn carry_out(&self, change: Change, event: &str) {
+        let me = RuleRef { id: game_mode::LOG_ID.into(), name: game_mode::LOG_NAME.into() };
+        let mut done = Vec::new();
+        match change {
+            Change::Start(source) => {
+                let settings = self.game_mode_settings().await;
+                let available = !settings.high_performance || self.high_performance_available().await;
+                let (rules, left) = game_mode::rules(&settings, available);
+                let steps = engine::plan(&Happened::Launched { game_id: game_mode::HOLDER.into() }, &rules, &mut self.holds());
+                for step in steps {
+                    done.push(self.run(step, event).await);
+                }
+                let outcomes: Vec<(String, Outcome)> = done.iter().filter_map(|d| d.rule.as_ref().map(|r| (r.id.clone(), d.outcome))).collect();
+                if left.iter().any(|r| r.part == Part::Power && r.outcome == PartOutcome::Skipped) {
+                    let message = "Bu bilgisayarda Yüksek Performans güç planı yok; güç planına dokunulmadı".into();
+                    done.push(Done { rule: None, outcome: Outcome::Skipped, message });
+                }
+                self.game_mode().started(source, unix_now(), game_mode::results(&left, &outcomes));
+            }
+            Change::End => {
+                let steps = engine::plan(&Happened::Ended { game_id: game_mode::HOLDER.into(), exited: false }, &[], &mut self.holds());
+                for step in steps {
+                    done.push(self.run(step, event).await);
+                }
+                self.game_mode().ended();
+            }
+        }
+        if done.is_empty() {
+            let message = if matches!(change, Change::End) { "Geri alınacak bir şey kalmadı" } else { "Değiştirilecek bir şey seçili değil" };
+            done.push(Done { rule: None, outcome: Outcome::Ok, message: message.into() });
+        }
+        // Every line of game mode is under its own name, never one of its virtual rules.
+        for d in &mut done {
+            d.rule = Some(me.clone());
+        }
+        self.write_logs(done, event).await;
+        match self.game_mode_view().await {
+            Ok(view) => self.emit_game_mode(&view),
+            Err(err) => tracing::warn!(error = %err, "could not read the game mode view"),
+        }
+    }
+
+    fn emit_game_mode(&self, view: &GameModeView) {
+        if let Err(err) = self.inner.app.emit(GAME_MODE_EVENT, view) {
+            tracing::warn!(error = %err, "could not emit game-mode");
+        }
     }
 
     // ── Power plan ───────────────────────────────────────────────────────

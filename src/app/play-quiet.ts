@@ -4,10 +4,15 @@
  * one "while you played" summary of at most three points. Errors are never
  * held. Main window only: `ensurePlayQuiet()` from `MainShell`.
  *
+ * Game mode (Step 16.16) holds them the same way while it is on, with or
+ * without a game; the summary then covers the whole spell.
+ *
  * Which games run comes from `useLibrary.running` (fed by `vanta://game-status`
  * and `running_games`), so a game already running at start-up counts too.
  */
 import { getT } from "@/i18n";
+import { ensureGameMode, useGameMode } from "./game-mode";
+import { shouldHold } from "./game-mode-view";
 import { formatPlaytime, useLibrary } from "./library";
 import { type HeldGroup, holdNotices, releaseNotices, showSummary, summarize, useNotices } from "./notices";
 
@@ -18,15 +23,21 @@ let session: { ids: Set<string>; since: number } | null = null;
 export function ensurePlayQuiet(): void {
   if (started) return;
   started = true;
-  watch(useLibrary.getState().running);
+  ensureGameMode();
+  const look = () => watch(useLibrary.getState().running, useGameMode.getState().view);
+  look();
   useLibrary.subscribe((s, before) => {
-    if (s.running !== before.running) watch(s.running);
+    if (s.running !== before.running) look();
+  });
+  useGameMode.subscribe((s, before) => {
+    if (s.view?.on !== before.view?.on) look();
   });
 }
 
-function watch(running: Record<string, number>): void {
+function watch(running: Record<string, number>, gameMode: { on: boolean; since: number | null } | null): void {
   const ids = Object.keys(running);
-  if (ids.length > 0) {
+  const modeOn = gameMode?.on === true;
+  if (shouldHold(ids.length, modeOn)) {
     if (!session) {
       session = { ids: new Set(), since: Number.POSITIVE_INFINITY };
       holdNotices();
@@ -35,6 +46,7 @@ function watch(running: Record<string, number>): void {
       session.ids.add(id);
       session.since = Math.min(session.since, running[id] ?? session.since);
     }
+    if (modeOn && gameMode.since !== null) session.since = Math.min(session.since, gameMode.since);
     return;
   }
   if (!session) return;

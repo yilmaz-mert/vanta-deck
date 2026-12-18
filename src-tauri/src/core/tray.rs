@@ -451,6 +451,8 @@ mod tests {
         let network: Vec<&str> = permissions.iter().copied().filter(|p| p.starts_with("allow-network-")).collect();
         assert_eq!(network, ["allow-network-service-status"], "one read-only word: no DNS, and nothing that starts, stops or sets up the DPI engine");
         assert!(!permissions.iter().any(|p| p.starts_with("allow-hardware-")), "no fan control and no service installation");
+        let automation: Vec<&str> = permissions.iter().copied().filter(|p| p.starts_with("allow-automation-")).collect();
+        assert_eq!(automation, ["allow-automation-game-mode", "allow-automation-set-game-mode"], "game mode on or off (Step 16.16): no settings, no rules");
         assert!(permissions.contains(&"allow-quit-app") && !permissions.contains(&"allow-confirm-quit"), "the widget may ask to quit, not skip the question");
         assert_eq!(capability["windows"], serde_json::json!(["tray-widget"]));
         Ok(())

@@ -16,6 +16,7 @@ import { ensurePresence, useUninstall } from "@/app/uninstall";
 import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
 import "@/features/catalog/catalogCommands";
+import "@/features/game-mode/gameModeCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import "@/features/maintenance-hub/maintenanceCommands";

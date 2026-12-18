@@ -29,14 +29,16 @@ interface UiState {
   settingsOpen: boolean;
   /** Not persisted: Settings reopens on the tab last used this session. */
   settingsTab: SettingsTab;
+  /** The `data-setting` to scroll to when Settings opens; a new object each time. */
+  settingsFocus: { id: string } | null;
   prefs: Prefs;
   /** Goes to a page; an open Settings window closes. */
   navigate: (page: PageId) => void;
   /** Opens a game's detail view in the library; an open Settings window closes. */
   openGame: (id: string) => void;
   closeGame: () => void;
-  /** Opens Settings over the current page, on the given tab or the last one used. */
-  openSettings: (tab?: SettingsTab) => void;
+  /** Opens Settings over the current page, on the given tab or the last one used; `setting` scrolls to that `data-setting`. */
+  openSettings: (tab?: SettingsTab, setting?: string) => void;
   closeSettings: () => void;
   setSettingsTab: (tab: SettingsTab) => void;
   toggleSidebar: () => void;
@@ -73,11 +75,13 @@ export const useUiStore = create<UiState>()(
       paletteOpen: false,
       settingsOpen: false,
       settingsTab: "appearance",
+      settingsFocus: null,
       prefs: DEFAULT_PREFS,
       navigate: (page) => set({ page, detailGameId: null, settingsOpen: false }),
       openGame: (id) => set({ page: "library", detailGameId: id, settingsOpen: false }),
       closeGame: () => set({ detailGameId: null }),
-      openSettings: (tab) => set((s) => ({ settingsOpen: true, settingsTab: tab ?? s.settingsTab })),
+      openSettings: (tab, setting) =>
+        set((s) => ({ settingsOpen: true, settingsTab: tab ?? s.settingsTab, settingsFocus: setting === undefined ? null : { id: setting } })),
       closeSettings: () => set({ settingsOpen: false }),
       setSettingsTab: (settingsTab) => set({ settingsTab }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
