@@ -32,3 +32,5 @@ design-lab/
 .idea/
 .DS_Store
 Thumbs.db
+# Step 16.1: installer named for a release (scripts/release-manifest.mjs prepare)
+/release/

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { placeBinary } from "./build-service.mjs";
+import { placeBinary, serviceRustflags } from "./build-service.mjs";
 
 test("a changed service file is newer than the last build, an unchanged one is not touched", () => {
   const dir = mkdtempSync(join(tmpdir(), "vanta-service-place-"));
@@ -31,4 +31,16 @@ test("a changed service file is newer than the last build, an unchanged one is n
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test("service builds carry no time stamp and no build-machine path", () => {
+  const flags = serviceRustflags({ srcTauri: "e:\\Work\\My Repo\\src-tauri", cargoHome: "C:\\Users\\someone\\.cargo", rustupHome: "C:\\Users\\someone\\.rustup" }).split("\x1f");
+  assert.deepEqual(flags.slice(0, 2), ["-Ctarget-feature=+crt-static", "-Clink-arg=/Brepro"]);
+  assert.ok(flags.includes("--remap-path-prefix=C:\\Users\\someone\\.cargo=cargo"));
+  assert.ok(flags.includes("--remap-path-prefix=c:\\Users\\someone\\.cargo=cargo"));
+  // A space stays inside its field.
+  assert.ok(flags.includes("--remap-path-prefix=e:\\Work\\My Repo\\src-tauri=src-tauri"));
+  assert.ok(flags.includes("--remap-path-prefix=E:\\Work\\My Repo\\src-tauri=src-tauri"));
+  assert.ok(flags.includes("--remap-path-prefix=C:\\Users\\someone\\.rustup=rustup"));
+  assert.equal(flags.length, 8);
 });

@@ -19,6 +19,8 @@ cd src-tauri && cargo clippy --workspace --all-targets
 ```
 `pnpm tauri …` doğrudan CLI değil `scripts/tauri.mjs` sarmalayıcısıdır: Windows'ta MSVC ortamı yoksa x64 C++ araç seti tam olan VS kurulumunun `vcvars64.bat`'ını yükler (bu makinede VS Community 2026'nın C++ araç seti eksik; çıplak `cargo` `LNK1104: msvcrt.lib` verir). Çıplak `cargo` komutlarını "x64 Native Tools Command Prompt" (BuildTools 2026) içinden çalıştır.
 
+**Yayın (Adım 16.1):** sürüm yalnızca `src-tauri/Cargo.toml` + `package.json`'da yükseltilir (`tauri.conf.json` sürüm taşımaz); `v<sürüm>` etiketi push'lanınca `.github/workflows/release.yml` imzalı kurucuyla **taslak** yayın açar, yayımlamak kullanıcının işidir. Etiketi ajan kullanıcının onayı olmadan push'lamaz; imza anahtarını hiçbir zaman istemez ya da okumaz. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.13.
+
 Uygulama **tek örnektir** (kimlik = `identifier`): kurulu Vanta Deck açıkken `pnpm tauri dev` yeni pencere açmaz, açık olanı öne getirip kapanır; önce tepsiden çık.
 
 `pnpm dev:inspect` (`scripts/dev-inspect.mjs`) yalnızca geliştirme içindir: portu yalnızca bu betik açar, uygulama kodu ve release asla. Chromium portu `127.0.0.1`'de dinler; `--remote-debugging-address` eklenmez. Port açıkken bilgisayardaki her program uygulamayı yönetebilir: iş bitince kapatılır. Ajan bu porttan yalnızca okur (görüntü, yerleşim ölçümü, konsol); tıklamadan ya da yazmadan önce sorar, kullanıcının çalışan uygulamasını kapatmaz.
