@@ -7,6 +7,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { flyToGame } from "./cover-flight";
 import { useVirtualGrid } from "./useVirtualGrid";
 
 const GAP = 16;
@@ -63,10 +64,15 @@ function GameCard({ game }: { game: Game }) {
 
   return (
     <article role="listitem" className="group min-w-0">
-      <div className="relative transition-[translate] duration-200 ease-out group-focus-within:-translate-y-1 group-hover:-translate-y-1">
+      {/* Lifted on hover and on keyboard focus only: a clicked star keeps (mouse) focus, and the card stayed up. */}
+      <div className="relative transition-[translate] duration-200 ease-out group-hover:-translate-y-1 group-has-[:focus-visible]:-translate-y-1">
         <button
           type="button"
-          onClick={() => openGame(game.id)}
+          data-cover-id={game.id}
+          onClick={(e) => {
+            flyToGame(game.id, e.currentTarget);
+            openGame(game.id);
+          }}
           aria-label={l.details(game.title)}
           className={cn(
             "block w-full overflow-hidden rounded-[12px] border border-hairline outline-none",
@@ -78,7 +84,7 @@ function GameCard({ game }: { game: Game }) {
           {/* Legibility for the overlays on bright covers. */}
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-x-px bottom-px h-1/3 rounded-b-[11px] bg-gradient-to-t from-scrim to-transparent opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100"
+            className="pointer-events-none absolute inset-x-px bottom-px h-1/3 rounded-b-[11px] bg-gradient-to-t from-scrim to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"
           />
         </button>
 
@@ -92,12 +98,13 @@ function GameCard({ game }: { game: Game }) {
           className={cn(
             "absolute top-2 right-2 grid size-7 place-items-center rounded-lg border outline-none transition-opacity duration-150",
             "focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
-            game.isFavorite
-              ? "border-hairline-strong bg-scrim text-brand opacity-100"
-              : "border-hairline bg-scrim text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground",
+            // On a cover, whose colours no theme knows: dark glass and white in every theme (as `PlayingBadge onImage`).
+            "border-white/20 bg-black/60 backdrop-blur-sm",
+            game.isFavorite ? "text-white opacity-100" : "text-white/90 opacity-0 group-hover:opacity-100 hover:text-white",
           )}
         >
-          <Star className="size-3.5" fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />
+          {/* 16 px with a 1.5 px line: at 14 px the outline thins to about 1 px and breaks up on light covers. */}
+          <Star className="size-4" strokeWidth={2.25} fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />
         </button>
 
         {running ? null : (

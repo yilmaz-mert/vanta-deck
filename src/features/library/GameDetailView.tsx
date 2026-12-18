@@ -24,6 +24,7 @@ import { getT, useT } from "@/i18n";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
+import { flyToGrid } from "./cover-flight";
 import { LaunchNotesPanel } from "./LaunchNotesPanel";
 import { MoveGameRow } from "./MoveGameButton";
 import { PatchNotesSection } from "./PatchNotesSection";
@@ -70,7 +71,11 @@ export function GameDetailView({ id }: { id: string }) {
       {accentStyle["--game-accent"] ? <div aria-hidden className="game-ambient pointer-events-none absolute -inset-x-8 -top-8 -z-10 h-[520px]" /> : null}
       <button
         type="button"
-        onClick={closeGame}
+        data-part="back"
+        onClick={() => {
+          flyToGrid(game.id);
+          closeGame();
+        }}
         className="-ml-2 mb-4 inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground outline-none hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowLeft className="size-4" aria-hidden />
@@ -79,7 +84,8 @@ export function GameDetailView({ id }: { id: string }) {
 
       <Hero game={game} />
 
-      <div className="relative -mt-16 flex flex-wrap items-end gap-x-6 gap-y-4 px-6">
+      {/* `data-cover-slot`: where a cover flight lands (`cover-flight.ts`); `data-part`: what opens after it. */}
+      <div data-cover-slot={game.id} data-part="head" className="relative -mt-16 flex flex-wrap items-end gap-x-6 gap-y-4 px-6">
         <GameCover
           game={game}
           eager
@@ -111,7 +117,7 @@ export function GameDetailView({ id }: { id: string }) {
         </div>
       </div>
 
-      <div className="mt-8 grid grid-cols-12 gap-3">
+      <div data-part="body" className="mt-8 grid grid-cols-12 gap-3">
         <TechStrip key={`tech-${game.id}`} game={game} />
 
         {/* An excluded game has only a status strip for Cloud Save: playtime takes the row. */}
@@ -163,14 +169,19 @@ export function GameDetailView({ id }: { id: string }) {
 function Hero({ game }: { game: Game }) {
   const hero = assetUrl(game.heroPath);
   return (
-    <div className="relative h-[260px] overflow-hidden rounded-[18px] @5xl:h-[320px] @7xl:h-[380px] border border-hairline bg-surface">
-      {hero ? (
-        <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
-      ) : (
-        // No picture of its own: a brush wash instead of a pattern.
-        <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint opacity-60" />
-      )}
-      <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/30 to-transparent" />
+    // The picture fades into the page itself (a mask, not a gradient to one colour): no box
+    // bottom, no corners and no border line where the picture has already gone.
+    // `data-part` (fades in on opening) wraps the masked frame instead of carrying the mask itself:
+    // a mask on an element whose opacity or contents are animated can flicker on the GPU.
+    <div data-part="hero">
+      <div className="relative h-[260px] overflow-hidden rounded-[18px] border border-hairline bg-surface mask-b-from-60% @5xl:h-[320px] @7xl:h-[380px]">
+        {hero ? (
+          <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
+        ) : (
+          // No picture of its own: a brush wash instead of a pattern.
+          <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint opacity-60" />
+        )}
+      </div>
     </div>
   );
 }

@@ -1,0 +1,250 @@
+/**
+ * Step 16 D4: the cover a game is opened from glides to where it stands on
+ * the game's page, and back to its card when the page is left.
+ *
+ * A stand-in (the "ghost") is put over the clicked cover at once, before
+ * React renders anything, and moves to the cover's new place as soon as that
+ * place exists. The real cover there stays hidden until the ghost is on it.
+ * Only `transform` and `opacity` change; with "reduce motion" nothing moves
+ * and the pages simply change. A landing place that does not appear within
+ * `PATIENCE`, or cannot be seen, gets no flight: the ghost fades where it is.
+ */
+import { type Box, flightFrom, inView } from "./flight-geometry";
+
+/**
+ * Even, then settling: the peak speed is about twice the average. A sharper
+ * curve (`0.2, 0, 0, 1`: four times the average early, then half the time for
+ * the last eighth of the way) made the cover look snatched and then sucked in.
+ */
+const EASE = "cubic-bezier(0.25, 0.1, 0.25, 1)";
+const TO_PAGE_MS = 320;
+const TO_GRID_MS = 240;
+const PATIENCE = 500;
+
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let current: (() => void) | null = null;
+
+/**
+ * Call on the click, just before `openGame`. `from` is the element whose box
+ * is the cover (border included); its first child is the picture.
+ */
+export function flyToGame(id: string, from: HTMLElement): void {
+  const picture = from.firstElementChild;
+  if (picture instanceof HTMLElement) launch(id, from, picture, "page");
+}
+
+/**
+ * A game opened from something that is not its cover (the overview's "Details"):
+ * no stand-in flies, but the page opens the same way, its cover rising with the
+ * title row. Call just before `openGame`.
+ */
+export function openStageOf(id: string): void {
+  if (still()) return;
+  current?.();
+  const observer = new MutationObserver(() => {
+    const cover = landingOf(id, "page");
+    if (!cover) return;
+    end();
+    openStage(cover);
+  });
+  const timer = window.setTimeout(() => end(), PATIENCE);
+  const end = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+  };
+  const root = document.querySelector<HTMLElement>("[data-scroll-root]");
+  if (root) observer.observe(root, { childList: true, subtree: true });
+  else end();
+}
+
+/** Call on "back to the library", just before `closeGame`. */
+export function flyToGrid(id: string): void {
+  const cover = document.querySelector(`[data-cover-slot="${CSS.escape(id)}"]`)?.firstElementChild;
+  if (cover instanceof HTMLElement) launch(id, cover, cover, "grid");
+}
+
+/** The game page's cover, or the game's card in the library grid. */
+function landingOf(id: string, to: "page" | "grid"): HTMLElement | null {
+  if (to === "grid") return document.querySelector<HTMLElement>(`[data-cover-id="${CSS.escape(id)}"]`);
+  const cover = document.querySelector(`[data-cover-slot="${CSS.escape(id)}"]`)?.firstElementChild;
+  return cover instanceof HTMLElement ? cover : null;
+}
+
+function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" | "grid"): void {
+  if (still()) return;
+  current?.();
+  const start = from.getBoundingClientRect();
+  if (start.width === 0) return;
+  const root = document.querySelector<HTMLElement>("[data-scroll-root]");
+  if (!root) return;
+
+  const ghost = document.createElement("div");
+  ghost.setAttribute("aria-hidden", "");
+  ghost.dataset.coverFlight = to;
+  ghost.className = "pointer-events-none fixed z-40 origin-top-left";
+  place(ghost, start);
+  // The page's cover has a shadow, the card has none: it arrives (or leaves) by opacity alone.
+  const shadow = document.createElement("div");
+  shadow.className = "absolute inset-0 rounded-[12px] shadow-2xl shadow-black/60";
+  shadow.style.opacity = to === "page" ? "0" : "1";
+  const frame = document.createElement("div");
+  frame.className = "absolute inset-0 overflow-hidden rounded-[12px] border border-hairline-strong bg-elevated";
+  const copy = picture.cloneNode(true);
+  if (copy instanceof HTMLElement) {
+    copy.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;box-shadow:none;opacity:1";
+    // A copied picture has no `data-loaded` of its own yet: it is already decoded.
+    copy.querySelectorAll("img").forEach((img) => (img.style.opacity = "1"));
+    frame.append(copy);
+  }
+  ghost.append(shadow, frame);
+  document.body.append(ghost);
+
+  let landed: HTMLElement | null = null;
+  let done = false;
+  const observer = new MutationObserver(() => tryLand());
+  const timer = window.setTimeout(() => fade(), PATIENCE);
+
+  const stop = () => {
+    if (done) return;
+    done = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const a of ghost.getAnimations({ subtree: true })) a.cancel();
+    ghost.remove();
+    if (landed) show(landed);
+    if (current === stop) current = null;
+  };
+  const fade = () => {
+    if (done) return;
+    observer.disconnect();
+    clearTimeout(timer);
+    if (landed) show(landed);
+    landed = null;
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-out", fill: "forwards" }).finished.then(stop, stop);
+  };
+
+  function tryLand() {
+    if (landed || done) return;
+    const target = landingOf(id, to);
+    if (!target) return;
+    landed = target;
+    observer.disconnect();
+    clearTimeout(timer);
+    // Hidden before this frame is painted; shown again once the ghost is on it.
+    hide(target);
+    // The shell puts the page's scroll back in a layout effect that runs after
+    // the page's own: measure once every effect of this render has run.
+    queueMicrotask(() => fly(target));
+  }
+
+  function fly(target: HTMLElement) {
+    if (done) return;
+    const end = settledRect(target);
+    if (!inView(end, root?.getBoundingClientRect() ?? end)) return fade();
+    const now = ghost.getBoundingClientRect();
+    place(ghost, end);
+    const duration = to === "page" ? TO_PAGE_MS : TO_GRID_MS;
+    const glide = ghost.animate([{ transform: flightFrom(now, end) }, { transform: "none" }], { duration, easing: EASE });
+    shadow.animate([{ opacity: to === "page" ? 0 : 1 }, { opacity: to === "page" ? 1 : 0 }], { duration, easing: "ease-out", fill: "forwards" });
+    if (to === "page") openStage(target);
+    glide.finished.then(() => handOver(target), stop);
+  }
+
+  /**
+   * The real cover takes the ghost's place in the very frame the glide stops,
+   * with its picture fully there: they stand on the same pixels (measured), so
+   * nothing moves. No cross-fade: while it moves or fades, the browser draws the
+   * ghost's large picture scaled down a shade softer than the page draws the
+   * cover, and a fade let that difference show as the cover "settling" for 90 ms.
+   * Swapped as the motion ends, it is not seen.
+   */
+  async function handOver(target: HTMLElement) {
+    if (done) return;
+    await ready(target);
+    if (done) return;
+    show(target);
+    stop();
+  }
+
+
+  current = stop;
+  observer.observe(root, { childList: true, subtree: true });
+}
+
+/**
+ * A landing cover is hidden, and its picture's own fade-in (`GameCover`, 200 ms
+ * when it loads) is switched off meanwhile: a picture that arrived during the
+ * flight would otherwise still be half transparent when the ghost leaves, and
+ * the page would show through it.
+ */
+function hide(cover: HTMLElement) {
+  cover.style.opacity = "0";
+  for (const img of cover.querySelectorAll("img")) img.style.transition = "none";
+}
+
+function show(cover: HTMLElement) {
+  cover.style.opacity = "";
+  for (const img of cover.querySelectorAll("img")) img.style.transition = "";
+}
+
+/** One that is already decoded is marked loaded at once; one still on its way is waited for, briefly. */
+async function ready(cover: HTMLElement): Promise<void> {
+  const waits = [...cover.querySelectorAll("img")].map(async (img) => {
+    if (!img.complete) await Promise.race([img.decode().catch(() => undefined), new Promise((r) => setTimeout(r, 250))]);
+    if (img.complete && img.naturalWidth > 0) img.dataset.loaded = "";
+  });
+  await Promise.all(waits);
+}
+
+/**
+ * Where `el` will stand once the page has come in: its box now, less the
+ * movement of any ancestor still being animated (the page's own `page-in`
+ * rises 5 px). Measured with it, the ghost landed that much low and then
+ * jumped up when the real cover took over: the "shake" at the end.
+ */
+function settledRect(el: HTMLElement): Box {
+  const r = el.getBoundingClientRect();
+  let dx = 0;
+  let dy = 0;
+  for (let node = el.parentElement; node && !node.matches("[data-scroll-root]"); node = node.parentElement) {
+    if (node.getAnimations().length === 0) continue;
+    const m = new DOMMatrixReadOnly(getComputedStyle(node).transform);
+    dx += m.e;
+    dy += m.f;
+  }
+  return { left: r.left - dx, top: r.top - dy, width: r.width, height: r.height };
+}
+
+function place(el: HTMLElement, r: Box) {
+  el.style.left = `${r.left}px`;
+  el.style.top = `${r.top}px`;
+  el.style.width = `${r.width}px`;
+  el.style.height = `${r.height}px`;
+}
+
+/**
+ * The rest of the game page opens around the landing cover instead of fading
+ * in as a whole: the picture comes up, the title row follows, the panels last.
+ */
+function openStage(cover: HTMLElement) {
+  const page = cover.closest<HTMLElement>(".page-in");
+  if (!page) return;
+  for (const a of page.getAnimations()) a.cancel();
+  const part = (name: string) => page.querySelector<HTMLElement>(`[data-part="${name}"]`);
+  // Opacity only: the picture's frame does not move.
+  part("hero")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: TO_PAGE_MS, easing: "ease-out", fill: "backwards" });
+  for (const [name, delay] of [
+    ["back", 0],
+    ["head", 70],
+    ["body", 150],
+  ] as const) {
+    part(name)?.animate(
+      [
+        { opacity: 0, transform: "translateY(8px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 220, delay, easing: EASE, fill: "backwards" },
+    );
+  }
+}

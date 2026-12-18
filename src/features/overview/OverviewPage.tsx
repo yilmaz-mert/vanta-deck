@@ -5,7 +5,6 @@ import { useCatalog } from "@/app/catalog";
 import { loadHardware, useHardware } from "@/app/hardware";
 import { formatAgo, useCloud } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
-import { loadServices } from "@/app/network-services";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
@@ -13,15 +12,14 @@ import { useUiStore } from "@/app/ui-store";
 import { InkWash } from "@/components/brand/InkArt";
 import { CoverPlate, GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
-import { DpiBadge } from "@/components/network/DpiBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useCatalogCovers } from "@/features/catalog";
+import { flyToGame, openStageOf } from "@/features/library";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
-import { openNetwork } from "@/features/network/network-store";
 import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { HardwareStrip } from "./HardwareStrip";
@@ -51,8 +49,7 @@ export function OverviewPage() {
   const [playIntro] = useState(() => !introPlayed);
   useEffect(() => {
     introPlayed = true;
-    // The services may have been started or stopped since: at every visit.
-    void loadServices();
+    // The fan service may have been started or stopped since: at every visit.
     void loadHardware();
     ensureGameStorage();
     ensureSystemScan();
@@ -62,7 +59,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageHeader title={t.overview.title} description={t.overview.description} meta={<DpiBadge onOpen={() => openNetwork("dpi")} />} />
+      <PageHeader title={t.overview.title} description={t.overview.description} />
       <motion.div className="mt-6 grid grid-cols-12 gap-3" variants={grid} initial={playIntro ? "hidden" : false} animate="show">
         <Cell>
           <Stage />
@@ -198,7 +195,14 @@ function Stage() {
               {t.library.play}
             </Button>
           )}
-          <Button variant="secondary" onClick={() => openGame(game.id)} className="h-10">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              openStageOf(game.id);
+              openGame(game.id);
+            }}
+            className="h-10"
+          >
             {h.details}
             <ArrowRight />
           </Button>
@@ -267,7 +271,10 @@ function CoverShelf() {
                 <li key={game.id} className="group min-w-0">
                   <button
                     type="button"
-                    onClick={() => openGame(game.id)}
+                    onClick={(e) => {
+                      flyToGame(game.id, e.currentTarget);
+                      openGame(game.id);
+                    }}
                     aria-label={t.library.details(game.title)}
                     className="relative block w-full rounded-lg outline-none transition-transform duration-200 ease-out group-hover:-translate-y-1 focus-visible:ring-2 focus-visible:ring-ring"
                   >
