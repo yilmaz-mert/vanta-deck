@@ -184,12 +184,13 @@ function Title({ game }: { game: Game }) {
   return logo ? (
     <>
       <h1 className="sr-only">{game.title}</h1>
+      {/* Its height is held before the file arrives: the buttons below do not move. */}
       <img
         src={logo}
         alt=""
         decoding="async"
         draggable={false}
-        className="max-h-[84px] max-w-[min(420px,100%)] self-start object-contain object-left drop-shadow-[0_4px_24px_rgb(0_0_0/0.6)]"
+        className="h-[84px] w-auto max-w-[min(420px,100%)] self-start object-contain object-left drop-shadow-[0_4px_24px_rgb(0_0_0/0.6)]"
       />
     </>
   ) : (

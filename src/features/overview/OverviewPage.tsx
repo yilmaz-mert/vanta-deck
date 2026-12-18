@@ -131,6 +131,7 @@ function LastPlayedHero() {
   const t = useT();
   const h = t.overview.hero;
   const games = useLibrary((s) => s.games);
+  const loading = useLibrary((s) => s.load === "loading");
   const running = useLibrary((s) => s.running);
   const openGame = useUiStore((s) => s.openGame);
   const navigate = useUiStore((s) => s.navigate);
@@ -142,8 +143,9 @@ function LastPlayedHero() {
 
   if (!game) {
     return (
-      <Panel className="flex-1">
-        <div className="flex flex-1 flex-wrap items-center gap-8 px-6 py-6">
+      <Panel className="flex-1" aria-busy={loading || undefined}>
+        {/* Until the library has answered, nothing says "no games yet". */}
+        <div className={cn("flex flex-1 flex-wrap items-center gap-8 px-6 py-6", loading && "invisible")}>
           <EmptyCovers />
           <div className="min-w-0 max-w-[44ch]">
             <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-foreground">{h.emptyTitle}</h2>
@@ -322,6 +324,7 @@ function ActivityCard() {
 function SummaryCard() {
   const s = useT().overview.summary;
   const games = useLibrary((s) => s.games);
+  const loading = useLibrary((s) => s.load === "loading");
   const sizes = useSystem((s) => s.games);
   const care = useSystem((s) => s.care);
   const rules = useAutomation((s) => s.rules);
@@ -342,7 +345,7 @@ function SummaryCard() {
         }
       />
       <dl className="grid flex-1 grid-cols-2 content-center gap-x-6 gap-y-5 px-5 pt-3 pb-5">
-        <Kpi term={s.games} value={String(games.length)} />
+        <Kpi term={s.games} value={loading ? "…" : String(games.length)} />
         <Kpi term={s.totalSize} value={totalBytes === null ? "…" : formatBytes(totalBytes)} />
         <Kpi term={s.cleanable} value={care ? formatBytes(cleanableBytes(care.caches)) : "…"} />
         <Kpi term={s.activeRules} value={active === undefined ? "…" : String(active)} />
@@ -371,6 +374,7 @@ function Kpi({ term, value }: { term: string; value: string }) {
 function RecentGamesCard() {
   const r = useT().overview.recent;
   const games = useLibrary((s) => s.games);
+  const loading = useLibrary((s) => s.load === "loading");
   const running = useLibrary((s) => s.running);
   const navigate = useUiStore((s) => s.navigate);
   const openGame = useUiStore((s) => s.openGame);
@@ -389,7 +393,7 @@ function RecentGamesCard() {
         }
       />
       {games.length === 0 ? (
-        <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{r.empty}</p>
+        <p className={cn("px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground", loading && "invisible")}>{r.empty}</p>
       ) : (
         <ul className="flex flex-col px-3 pb-3">
           {featured.games.map((game) => (
@@ -576,7 +580,7 @@ function CloudSaveCard() {
           aside={
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
               <StatusDot tone="idle" />
-              {load === "offline" ? c.desktopOnly : c.notConnected}
+              {load === "loading" ? null : load === "offline" ? c.desktopOnly : c.notConnected}
             </span>
           }
         />

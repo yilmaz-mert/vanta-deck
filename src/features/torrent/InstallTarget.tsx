@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
 import { dialogs, errorMessage, type InstallTarget, ipc } from "@/lib/tauri";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { defaultInstallRoot, joinPath } from "./install-options";
 
@@ -113,8 +114,14 @@ export function TargetField({
   );
 }
 
-function TargetLine({ check, note }: { check: TargetCheck; note: (target: InstallTarget) => { warn: boolean; content: ReactNode } }) {
+function TargetLine({ check: now, note }: { check: TargetCheck; note: (target: InstallTarget) => { warn: boolean; content: ReactNode } }) {
   const i = useT().torrent.install;
+  // Every keystroke checks again: the last answer stays until the new one is
+  // there, and "checking" shows only for a check that lasts.
+  const [last, setLast] = useState<TargetCheck>(now);
+  if (now.state !== "checking" && now !== last) setLast(now);
+  const slow = useSteady(now.state === "checking");
+  const check = now.state === "checking" && !slow ? last : now;
   if (check.state === "idle") return <p className="mt-2 text-[12px] text-faint">{i.targetIdle}</p>;
   if (check.state === "checking")
     return (

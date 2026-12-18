@@ -12,6 +12,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { type CacheId, type CacheTarget, type CleanReport, errorMessage, ipc, type RuntimeState, type RuntimeStatus } from "@/lib/tauri";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { formatCount, lower, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -369,6 +370,8 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
   const [cleaning, setCleaning] = useState(false);
   const [report, setReport] = useState<CleanReport | null>(null);
   const scanning = useSystem((s) => s.scanning);
+  // A quick rescan (after cleaning, after a toggle) shows nothing; only one that lasts does.
+  const measuring = useSteady(scanning);
 
   const present = caches.filter((x) => x.path !== null);
   const absent = caches.filter((x) => x.path === null);
@@ -404,16 +407,16 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
 
   const rows = (list: CacheTarget[]) =>
     list.map((x) => (
-      <CacheRow key={x.id} cache={x} largest={largest} scanning={scanning} checked={selected.has(x.id)} onToggle={(on) => toggle(x.id, on)} />
+      <CacheRow key={x.id} cache={x} largest={largest} scanning={measuring} checked={selected.has(x.id)} onToggle={(on) => toggle(x.id, on)} />
     ));
 
   return (
     <Panel className={className}>
-      <ScanBeam active={scanning} />
+      <ScanBeam active={measuring} />
       <PanelHeader
         title={c.cacheTitle}
         aside={
-          scanning ? (
+          measuring ? (
             <span className="flex items-center gap-2 text-[12px] text-muted-foreground" aria-live="polite">
               <VantaLoader size={14} />
               {m.measuring}

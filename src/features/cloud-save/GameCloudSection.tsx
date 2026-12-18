@@ -20,10 +20,17 @@ import { cn } from "@/lib/utils";
 import { BackupButton, JobBar, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
+/**
+ * The last detail seen per game, for this session: a game opened again shows
+ * it at once and refreshes it in place, instead of a placeholder that grows
+ * into two panels and pushes the page below it down.
+ */
+const lastDetail = new Map<string, CloudGameDetail>();
+
 /** Live detail of one game; refetches whenever Rust reports a cloud change. */
 function useCloudDetail(gameId: string) {
   const revision = useCloud((s) => s.revision);
-  const [detail, setDetail] = useState<CloudGameDetail | null>(null);
+  const [detail, setDetail] = useState<CloudGameDetail | null>(() => lastDetail.get(gameId) ?? null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -31,6 +38,7 @@ function useCloudDetail(gameId: string) {
     ipc.cloud
       .gameDetail(gameId)
       .then((d) => {
+        lastDetail.set(gameId, d);
         if (!cancelled) {
           setDetail(d);
           setFailed(false);
@@ -42,7 +50,13 @@ function useCloudDetail(gameId: string) {
     };
   }, [gameId, revision]);
 
-  const apply = (game: CloudGame) => setDetail((d) => (d ? { ...d, game } : d));
+  const apply = (game: CloudGame) =>
+    setDetail((d) => {
+      if (!d) return d;
+      const next = { ...d, game };
+      lastDetail.set(gameId, next);
+      return next;
+    });
   return { detail, failed, apply };
 }
 
@@ -55,6 +69,8 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
   const t = useT().cloud;
   const status = useCloud((s) => s.status);
   const { detail, failed, apply } = useCloudDetail(gameId);
+  // "Yükleniyor" only when it lasts: a quick answer shows no text that is gone a moment later.
+  const slow = useSteady(!detail || !status);
 
   // An excluded (online) game shows one quiet line, connected or not.
   if (detail?.game.ignored) return <IgnoredRow gameId={gameId} onChange={apply} />;
@@ -63,7 +79,9 @@ export function GameCloudSection({ gameId, running }: { gameId: string; running:
     return (
       <Panel className="col-span-12 @3xl:col-span-5">
         <PanelHeader title={t.title} />
-        <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{failed ? t.game.unreadable : t.game.loading}</p>
+        <p className={cn("px-5 pt-2 pb-5 text-[13px] text-muted-foreground", !failed && !slow && "invisible")}>
+          {failed ? t.game.unreadable : t.game.loading}
+        </p>
       </Panel>
     );
   }

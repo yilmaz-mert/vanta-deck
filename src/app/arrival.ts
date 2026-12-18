@@ -2,12 +2,40 @@
  * `main` coming up behind the opening animation. Rust starts it hidden with
  * `<html data-arriving="wait">` (content at opacity 0 on the theme's canvas);
  * when the splash makes way the content fades in, in the same moment.
+ * `main_ready` waits for the first page's data (at most 1.5 s).
  */
 import { events, ipc } from "@/lib/tauri";
+import { useCloud } from "./cloud";
+import { useLibrary } from "./library";
 
 const FADE_MS = 240;
 /** Rust shows the window after 5 s at the latest. */
 const LONGEST_MS = 6000;
+/** The first page waits no longer than this for its data. */
+const DATA_MS = 1500;
+
+/**
+ * The overview's first look needs the library and the cloud status: before
+ * them it would say "no games", "0" and "not connected", and a moment later
+ * the truth. The page counts as ready once both have answered (or failed).
+ */
+function dataSettled(): Promise<void> {
+  const settled = () => useLibrary.getState().load !== "loading" && useCloud.getState().load !== "loading";
+  if (settled()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const offs: Array<() => void> = [];
+    const done = () => {
+      window.clearTimeout(timer);
+      for (const off of offs) off();
+      resolve();
+    };
+    const timer = window.setTimeout(done, DATA_MS);
+    const check = () => {
+      if (settled()) done();
+    };
+    offs.push(useLibrary.subscribe(check), useCloud.subscribe(check));
+  });
+}
 
 let announced = false;
 
@@ -24,6 +52,7 @@ export function announceMain(): void {
   window.setTimeout(arrive, LONGEST_MS);
   void events
     .onSplashOver(arrive)
+    .then(dataSettled)
     .then(() => ipc.mainReady())
     .then((waiting) => {
       // No splash, or a page loaded again long after it.

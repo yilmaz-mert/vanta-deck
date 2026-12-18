@@ -174,6 +174,8 @@ export function ExternalCaptureSection() {
         <Switch
           checked={settings?.captureExternal ?? false}
           disabled={settings === null || busy}
+          // Hidden until the setting is known: it does not slide from off to on as the page opens.
+          className={settings === null ? "invisible" : undefined}
           onCheckedChange={(checked) => void toggle(checked)}
           aria-labelledby="capture-external-title"
           aria-describedby="capture-external-desc"

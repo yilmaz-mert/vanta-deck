@@ -431,7 +431,8 @@ function StartupSection() {
           checked={state === "on"}
           disabled={state === null || busy}
           aria-label={t.label}
-          className="mt-0.5"
+          // Hidden until the registry has answered: it does not slide from off to on.
+          className={cn("mt-0.5", state === null && "invisible")}
           onCheckedChange={(on) => void change(on)}
         />
       </div>

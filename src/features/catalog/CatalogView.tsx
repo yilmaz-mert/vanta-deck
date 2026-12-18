@@ -49,7 +49,8 @@ export function CatalogView() {
   const [text, setText] = useState("");
   const [filter, setFilter] = useState(DEFAULT_FILTER);
   const [items, setItems] = useState<CatalogItem[]>([]);
-  const [total, setTotal] = useState(0);
+  /** `null` until the first page has answered: the field does not say "0 games" meanwhile. */
+  const [total, setTotal] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
   /** Why the list could not be read; it would not be what the filters ask for. */
   const [readError, setReadError] = useState<string | null>(null);
@@ -135,7 +136,7 @@ export function CatalogView() {
     );
   }
 
-  const pages = pageCount(total);
+  const pages = pageCount(total ?? 0);
   const setPicks = (picks: SourcePicks) => setFilter((f) => changeFilter(f, { picks }));
   const allHidden = visibleSources(enabled.map((s) => s.id), filter.picks)?.length === 0;
 
@@ -157,7 +158,7 @@ export function CatalogView() {
             aria-live="polite"
             className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12px] text-faint @2xl:block"
           >
-            <Rich text={p.total} values={{ count: <span className="numeric text-muted-foreground">{formatCount(total)}</span> }} />
+            {total === null ? null : <Rich text={p.total} values={{ count: <span className="numeric text-muted-foreground">{formatCount(total)}</span> }} />}
           </span>
         </div>
         <Select

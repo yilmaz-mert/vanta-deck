@@ -12,6 +12,7 @@ import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageScanProgress } from "@/lib/tauri";
 import { formatPercent } from "@/lib/format";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -265,6 +266,8 @@ function FolderPanel({ className }: { className?: string }) {
   const st = t.maintenance.storage;
   const scan = useFolders((s) => s.scan);
   const busy = useFolders((s) => s.busy);
+  // What shows while a folder is read: only for a reading that lasts, so a small folder opens without a flash.
+  const reading = useSteady(busy);
   const progress = useFolders((s) => s.progress);
   const selected = useFolders((s) => s.selected);
   const [showHidden, setShowHidden] = useState(false);
@@ -283,7 +286,7 @@ function FolderPanel({ className }: { className?: string }) {
 
   return (
     <Panel className={className}>
-      <ScanBeam active={busy} />
+      <ScanBeam active={reading} />
       <PanelHeader
         title={st.folderTitle}
         aside={
@@ -293,7 +296,7 @@ function FolderPanel({ className }: { className?: string }) {
         }
       />
       <div className="flex min-h-0 flex-1 flex-col px-5 pt-1 pb-5">
-        {busy ? (
+        {reading ? (
           <ScanProgressLine progress={progress} onCancel={cancelFolderScan} />
         ) : scan === null ? (
           <p className="max-w-[52ch] text-[13px] leading-relaxed text-muted-foreground">
@@ -302,7 +305,7 @@ function FolderPanel({ className }: { className?: string }) {
         ) : null}
 
         {scan !== null ? (
-          <div className={cn("flex min-h-0 flex-1 flex-col", busy ? "mt-4 opacity-50 transition-opacity" : "transition-opacity")}>
+          <div className={cn("flex min-h-0 flex-1 flex-col", reading ? "mt-4 opacity-50 transition-opacity" : "transition-opacity")}>
             <div className="flex items-center gap-1.5">
               <Button size="icon" variant="ghost" aria-label={st.parent} title={st.parent} disabled={busy || scan.parent === null} onClick={() => scan.parent && analyseFolder(scan.parent)}>
                 <ArrowUp aria-hidden />

@@ -7,16 +7,20 @@ import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { dateFormat, getT, useT } from "@/i18n";
 import { assetUrl, errorMessage, type Game, ipc, type Screenshot } from "@/lib/tauri";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { SHOTS_PREVIEW, step } from "./game-extras";
 
 const formatMoment = (unixSecs: number) =>
   dateFormat({ dateStyle: "medium", timeStyle: "short" }).format(new Date(unixSecs * 1000));
 
+/** The last list per game, for this session: opened again, the section has its size at once. */
+const lastShots = new Map<string, Screenshot[]>();
+
 /** Looks again when the game closes: that is when new ones appear. */
 function useScreenshots(gameId: string, title: string, running: boolean) {
   const [request, setRequest] = useState(0);
-  const [shots, setShots] = useState<Screenshot[] | null>(null);
+  const [shots, setShots] = useState<Screenshot[] | null>(() => lastShots.get(gameId) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -26,6 +30,7 @@ function useScreenshots(gameId: string, title: string, running: boolean) {
     ipc.library
       .screenshots(gameId)
       .then((found) => {
+        lastShots.set(gameId, found);
         if (cancelled) return;
         setShots(found);
         setError(null);
@@ -44,6 +49,8 @@ function useScreenshots(gameId: string, title: string, running: boolean) {
 export function ScreenshotsSection({ game, running }: { game: Game; running: boolean }) {
   const t = useT().library.shots;
   const { shots, error, loading, refresh } = useScreenshots(game.id, game.title, running);
+  // The arrows turn only for a search that lasts.
+  const spinning = useSteady(loading);
   const [all, setAll] = useState(false);
   /** The id shown large: a new search may move its place in the list. */
   const [viewing, setViewing] = useState<string | null>(null);
@@ -53,7 +60,7 @@ export function ScreenshotsSection({ game, running }: { game: Game; running: boo
 
   const again = (
     <Button size="icon" variant="ghost" aria-label={t.refresh} title={t.refresh} disabled={loading} onClick={refresh}>
-      <RefreshCw className={cn(loading && "animate-spin")} aria-hidden />
+      <RefreshCw className={cn(spinning && "animate-spin")} aria-hidden />
     </Button>
   );
 

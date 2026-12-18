@@ -35,16 +35,28 @@ const loadPalette = () => import("@/features/command-palette/CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const loadSettings = () => import("@/features/settings/SettingsDialog");
 const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })));
-const CatalogPage = lazy(() => import("@/features/catalog/CatalogPage").then((m) => ({ default: m.CatalogPage })));
-const DownloadsPage = lazy(() => import("@/features/torrent/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
+const loadCatalog = () => import("@/features/catalog/CatalogPage");
+const CatalogPage = lazy(() => loadCatalog().then((m) => ({ default: m.CatalogPage })));
+const loadDownloads = () => import("@/features/torrent/DownloadsPage");
+const DownloadsPage = lazy(() => loadDownloads().then((m) => ({ default: m.DownloadsPage })));
 const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
 const UninstallDialog = lazy(() => import("@/features/library/UninstallDialog").then((m) => ({ default: m.UninstallDialog })));
-const MaintenancePage = lazy(() =>
-  import("@/features/maintenance-hub/MaintenancePage").then((m) => ({ default: m.MaintenancePage })),
-);
-const NetworkPage = lazy(() => import("@/features/network/NetworkPage").then((m) => ({ default: m.NetworkPage })));
-const HardwarePage = lazy(() => import("@/features/hardware/HardwarePage").then((m) => ({ default: m.HardwarePage })));
-const LibraryPage = lazy(() => import("@/features/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
+const loadMaintenance = () => import("@/features/maintenance-hub/MaintenancePage");
+const MaintenancePage = lazy(() => loadMaintenance().then((m) => ({ default: m.MaintenancePage })));
+const loadNetwork = () => import("@/features/network/NetworkPage");
+const NetworkPage = lazy(() => loadNetwork().then((m) => ({ default: m.NetworkPage })));
+const loadHardware = () => import("@/features/hardware/HardwarePage");
+const HardwarePage = lazy(() => loadHardware().then((m) => ({ default: m.HardwarePage })));
+const loadLibrary = () => import("@/features/library/LibraryPage");
+const LibraryPage = lazy(() => loadLibrary().then((m) => ({ default: m.LibraryPage })));
+
+/**
+ * Loaded one at a time while the shell is idle: a page opened for the first
+ * time would otherwise leave the main area empty for a frame or two (the
+ * `Suspense` fallback), and the page state lives in zustand, whose updates a
+ * transition cannot hold back. The palette and Settings first, the library next.
+ */
+const WARM_UP = [loadPalette, loadSettings, loadLibrary, loadDownloads, loadCatalog, loadMaintenance, loadHardware, loadNetwork];
 
 /** One width for every page; the cover grid widens further, a game's page keeps the reading width. */
 function pageWidth(page: PageId, inDetail: boolean): string {
@@ -77,11 +89,16 @@ export function MainShell() {
       if (gone) unlisten();
       else off = unlisten;
     });
-    // Warm both once the shell is idle, so the first Ctrl+K and the first look at Settings are instant.
-    const id = requestIdleCallback(() => {
-      void loadPalette();
-      void loadSettings();
-    });
+    // Warm the rest once the shell is idle, one piece per idle moment.
+    let id = 0;
+    const warm = (next: number) => {
+      id = requestIdleCallback(() => {
+        void WARM_UP[next]?.().finally(() => {
+          if (!gone && next + 1 < WARM_UP.length) warm(next + 1);
+        });
+      });
+    };
+    warm(0);
     return () => {
       cancelIdleCallback(id);
       gone = true;

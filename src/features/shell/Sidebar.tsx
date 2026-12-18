@@ -42,10 +42,15 @@ export function Sidebar() {
   const m = useT();
   const t = m.shell;
 
+  // The slot beside the page changes width once: at once when the menu opens,
+  // after it has closed when it closes. Only the menu itself animates its width,
+  // so the page is laid out once, not in every frame (the cover grid would
+  // change its column count half way).
   return (
+    <div className={cn("relative shrink-0", tooltips ? "w-[60px]" : "w-[240px]")}>
     <aside
       className={cn(
-        "relative z-10 flex shrink-0 flex-col border-r border-hairline",
+        "absolute inset-y-0 left-0 z-10 flex flex-col border-r border-hairline",
         "transition-[width] duration-200 ease-out motion-reduce:transition-none",
         collapsed ? "w-[60px]" : "w-[240px]",
       )}
@@ -108,6 +113,7 @@ export function Sidebar() {
         </div>
       </div>
     </aside>
+    </div>
   );
 }
 

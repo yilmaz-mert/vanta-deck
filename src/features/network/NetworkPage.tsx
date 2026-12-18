@@ -5,6 +5,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { PageHeader } from "@/components/ui/page-header";
 import { StripAction, TAB_BADGE, TabStrip } from "@/components/ui/tab-strip";
 import { useT } from "@/i18n";
+import { useSteady } from "@/lib/use-steady";
 import { DnsTab } from "./DnsTab";
 import { DpiTab } from "./DpiTab";
 import { loadDns, NETWORK_TABS, type NetworkTab, useNetwork } from "./network-store";
@@ -16,6 +17,8 @@ export function NetworkPage() {
   const tab = useNetwork((s) => s.tab);
   const setTab = useNetwork((s) => s.setTab);
   const loading = useNetwork((s) => s.loading);
+  // The icon turns only for a reading that lasts.
+  const reloading = useSteady(loading);
   const changing = useNetwork((s) => s.changing !== null);
   const services = useServices((s) => s.services);
 
@@ -42,7 +45,7 @@ export function NetworkPage() {
       >
         {tab === "dns" ? (
           <StripAction variant="ghost" disabled={loading || changing} onClick={() => void loadDns()} label={loading ? t.refreshing : t.refresh}>
-            {loading ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
+            {reloading ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
           </StripAction>
         ) : null}
       </TabStrip>
