@@ -1,6 +1,6 @@
 import { Reorder, useDragControls } from "framer-motion";
 import { ChevronDown, GripVertical, Wrench } from "lucide-react";
-import { type KeyboardEvent, memo, type PointerEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, memo, type PointerEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatCount, useT } from "@/i18n";
 import { formatWholePercent } from "@/lib/format";
@@ -8,11 +8,32 @@ import type { HardwareTelemetry } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { lineText } from "./fan-text";
 import { dragFans, dropFan, stepFan, useHardwarePage, useLive } from "./hardware-store";
-import { calibratable, fanLine, fanName, type FanRow, inOrder } from "./hardware-view";
+import { calibratable, fanColumns, fanLine, fanName, type FanRow, inOrder } from "./hardware-view";
 
 const readingOf = (telemetry: HardwareTelemetry | null, fan: string) => telemetry?.readings.fans.find((f) => f.id === fan);
 
+/** Before the list has been measured: as many as fit. */
 const GRID = "grid grid-cols-[repeat(auto-fit,minmax(212px,1fr))] gap-3";
+
+/**
+ * The columns for `count` cards in the list's own width (`fanColumns`): no
+ * card alone in the last row. Measured before the first paint, again when the
+ * page gets wider or narrower.
+ */
+function useFanGrid<T extends HTMLElement>(count: number) {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    setWidth(list.clientWidth);
+    const observer = new ResizeObserver(() => setWidth(list.clientWidth));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+  const style = width === null ? {} : { gridTemplateColumns: `repeat(${fanColumns(count, width)}, minmax(0, 1fr))` };
+  return { ref, style };
+}
 /** Always as high as the others, whatever the fan does. */
 const CARD = "h-[108px] rounded-[12px] border bg-surface";
 
@@ -31,6 +52,7 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
   );
   const hidden = rows.filter((fan) => fan.hidden).length;
   const visible = showHidden ? placed : placed.filter((fan) => !fan.hidden);
+  const grid = useFanGrid<HTMLUListElement>(visible.length);
   return (
     <section aria-label={t.title}>
       <div className="mb-2 flex h-8 items-center gap-1">
@@ -44,7 +66,7 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
         ) : null}
       </div>
       {/* It knows the hidden ones too: they keep their places. */}
-      <Reorder.Group as="ul" axis="xy" values={placed.map((fan) => fan.id)} onReorder={dragFans} className={GRID}>
+      <Reorder.Group ref={grid.ref} style={grid.style} as="ul" axis="xy" values={placed.map((fan) => fan.id)} onReorder={dragFans} className={GRID}>
         {visible.map((fan) => (
           <Card key={fan.id} fan={fan} selected={fan.id === selected} />
         ))}
@@ -215,12 +237,13 @@ export function DutyBar({ fan, label, className }: { fan: string; label: string;
 /** As many cards as fans usually are, while the service looks for them. */
 export function FanListSkeleton() {
   const t = useT().hardware;
+  const grid = useFanGrid<HTMLUListElement>(4);
   return (
     <section aria-busy aria-label={t.situations.starting}>
       <div className="mb-2 flex h-8 items-center">
         <h2 className="pl-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.fans.title}</h2>
       </div>
-      <ul className={GRID}>
+      <ul ref={grid.ref} style={grid.style} className={GRID}>
         {[132, 96, 148, 112].map((width) => (
           <li key={width} className={cn(CARD, "card-edge flex flex-col border-card-border px-3.5 pt-4 pb-3.5")}>
             <span className="h-3 max-w-full rounded bg-elevated" style={{ width }} />

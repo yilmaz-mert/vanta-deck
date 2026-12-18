@@ -398,3 +398,19 @@ export function widestGap(points: readonly CurvePoint[]): number {
 export function removePoint(points: readonly CurvePoint[], index: number): CurvePoint[] {
   return points.length > MIN_POINTS ? points.filter((_, i) => i !== index) : [...points];
 }
+
+/** The fan cards' narrowest width and the gap between them (`FanList`). */
+export const FAN_CARD_MIN = 212;
+export const FAN_CARD_GAP = 12;
+
+/**
+ * How many columns the fan cards take in `width` px: as many as fit, but
+ * spread so that no row is much shorter than the others. Four fans in room
+ * for three stand two and two, not three and one alone.
+ */
+export function fanColumns(count: number, width: number): number {
+  const fit = Math.max(1, Math.floor((width + FAN_CARD_GAP) / (FAN_CARD_MIN + FAN_CARD_GAP)));
+  if (count <= 0) return fit;
+  const rows = Math.ceil(count / fit);
+  return Math.ceil(count / rows);
+}

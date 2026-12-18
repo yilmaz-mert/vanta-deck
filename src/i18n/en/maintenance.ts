@@ -164,7 +164,7 @@ export const maintenance: Messages["maintenance"] = {
     cleanupHint: "{size} can be cleaned in the Care Center",
     clean: "Clean",
     drives: "Drives",
-    drivesHint: "Click a drive: its folders are listed on the right.",
+    drivesHint: "Click a drive: its folders are listed in Folder analysis.",
     drivesReading: "Reading drives…",
     noDrives: "No fixed drives found.",
     sorts: { smart: "Big and forgotten", size: "Size", played: "Last played" },

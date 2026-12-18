@@ -165,7 +165,7 @@ export const maintenance = {
     cleanupHint: "Bakım Merkezi'nde {size} temizlenebilir",
     clean: "Temizle",
     drives: "Sürücüler",
-    drivesHint: "Bir sürücüye tıkla: klasörleri sağda listelenir.",
+    drivesHint: "Bir sürücüye tıkla: klasörleri Klasör analizinde listelenir.",
     drivesReading: "Sürücüler okunuyor…",
     noDrives: "Sabit sürücü bulunamadı.",
     sorts: { smart: "Büyük ve unutulmuş", size: "Boyut", played: "Son oynanma" },

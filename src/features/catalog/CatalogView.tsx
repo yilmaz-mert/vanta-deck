@@ -183,7 +183,7 @@ export function CatalogView() {
       {readError !== null ? (
         <ReadFailed message={readError} onRetry={readAgain} />
       ) : !loaded ? (
-        <ul aria-hidden className="mt-5 grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
+        <ul aria-hidden className="mt-5 grid grid-cols-2 gap-3 @[600px]:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
           {Array.from({ length: 12 }, (_, i) => (
             <li key={i} className={cn(CARD, "p-2.5")}>
               <div className="aspect-[2/3] w-full animate-pulse rounded-[6px] bg-elevated" />
@@ -203,7 +203,7 @@ export function CatalogView() {
       ) : (
         <ul
           className={cn(
-            "mt-5 grid grid-cols-2 gap-3 transition-opacity duration-300 ease-out @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6",
+            "mt-5 grid grid-cols-2 gap-3 transition-opacity duration-300 ease-out @[600px]:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6",
             refreshing && "opacity-70",
           )}
         >

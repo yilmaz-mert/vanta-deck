@@ -333,7 +333,8 @@ function GameRow({ game }: { game: CloudGame }) {
           </span>
         </span>
       </button>
-      <div className={CELL.status}>
+      {/* In two rows (narrow pages) the state stands under the title, not under the cover. */}
+      <div className={cn(CELL.status, cover && "pl-12 @2xl:pl-0")}>
         <SaveStateLabel state={game.state} job={steady || !active ? job : undefined} />
         {steady ? <JobBar job={job} /> : null}
         {!steady && game.lastError ? (

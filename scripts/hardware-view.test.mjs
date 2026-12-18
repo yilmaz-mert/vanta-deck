@@ -10,6 +10,7 @@ import {
   copyTargets,
   dutyAt,
   FAN_PROFILES,
+  fanColumns,
   fanLine,
   fanName,
   fanRows,
@@ -379,4 +380,18 @@ test("profiles, calibration and the promises of the setup card have a text in bo
   }
   assert.deepEqual(Object.values(tr.hardware.profiles), ["Anakart", "Sessiz", "Dengeli", "Oyun", "Maks"]);
   assert.match(tr.hardware.boost.hint, /bir dakika/, "the button only says Boost");
+});
+
+test("fan cards spread over the rows instead of leaving one alone", () => {
+  // 667 px (a 1080 portrait screen at 110 %) holds three cards.
+  assert.equal(fanColumns(4, 667), 2);
+  assert.equal(fanColumns(3, 667), 3);
+  assert.equal(fanColumns(5, 667), 3);
+  assert.equal(fanColumns(7, 667), 3);
+  // A wide page takes them in one row.
+  assert.equal(fanColumns(4, 1296), 4);
+  assert.equal(fanColumns(7, 1296), 4);
+  // Never fewer than one, nothing to place keeps the room's own count.
+  assert.equal(fanColumns(2, 100), 1);
+  assert.equal(fanColumns(0, 667), 3);
 });

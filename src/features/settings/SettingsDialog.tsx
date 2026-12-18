@@ -52,7 +52,7 @@ export function SettingsDialog() {
             if (target instanceof Element && target.closest("[data-beside-dialog]")) e.preventDefault();
           }}
           className={cn(
-            "dialog-content fixed inset-x-0 top-11 bottom-0 z-50 m-auto flex h-[min(720px,calc(100vh-92px))] w-[min(1040px,calc(100vw-48px))] overflow-hidden",
+            "dialog-content fixed inset-x-0 top-11 bottom-0 z-50 m-auto flex h-[min(720px,calc(100vh-92px))] w-[min(1040px,calc(100vw-48px))] overflow-hidden portrait:h-[min(1080px,calc(100vh-140px))]",
             "rounded-[16px] border border-card-border bg-canvas shadow-[inset_0_1px_0_var(--card-rim),0_24px_60px_-24px_var(--shade)] outline-none",
           )}
         >
