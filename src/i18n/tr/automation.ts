@@ -57,9 +57,9 @@ export const automation = {
     torrent: (state: string) => `Torrent: ${state}`,
   },
   templates: {
-    pauseDownloads: { name: "Oyun Modu: İndirmeleri Duraklat", text: "Oyun açılınca çalışan indirmeler durur, kapanınca yalnızca onlar sürer." },
+    pauseDownloads: { name: "Oyun Açılınca: İndirmeleri Duraklat", text: "Oyun açılınca çalışan indirmeler durur, kapanınca yalnızca onlar sürer." },
     highPerformance: {
-      name: "Oyun Modu: Yüksek Performans Güç Planı",
+      name: "Oyun Açılınca: Yüksek Performans Güç Planı",
       text: "Oyun boyunca Yüksek Performans planı; kapanınca önceki plan geri gelir.",
     },
     limitDownloads: {

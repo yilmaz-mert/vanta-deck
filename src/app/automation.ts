@@ -16,6 +16,7 @@ import {
   ipc,
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
+import { ruleDisplayName } from "./automation-copy";
 import { notify } from "./notices";
 
 interface AutomationState {
@@ -53,7 +54,11 @@ export function ensureAutomation(): void {
     timer = window.setTimeout(() => void loadAutomation(), 150);
   });
   // A rule's own notice: background work, so it waits while a game runs (its name is the summary's subject).
-  void events.onAutomationNotice(({ title, message }) => notify({ tone: "info", title, message, kind: "rule", subject: title }));
+  // Rust sends the stored name; a template rule's shows in the interface language.
+  void events.onAutomationNotice(({ title, message }) => {
+    const name = ruleDisplayName(title);
+    notify({ tone: "info", title: name, message, kind: "rule", subject: name });
+  });
 }
 
 async function attempt(failure: string, action: () => Promise<unknown>): Promise<boolean> {

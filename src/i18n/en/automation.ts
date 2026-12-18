@@ -57,9 +57,9 @@ export const automation: Messages["automation"] = {
     torrent: (state) => `Torrent: ${state}`,
   },
   templates: {
-    pauseDownloads: { name: "Game Mode: Pause Downloads", text: "Running downloads stop when a game starts; only those resume when it closes." },
+    pauseDownloads: { name: "On Game Start: Pause Downloads", text: "Running downloads stop when a game starts; only those resume when it closes." },
     highPerformance: {
-      name: "Game Mode: High Performance Power Plan",
+      name: "On Game Start: High Performance Power Plan",
       text: "High Performance plan while you play; the previous plan comes back when the game closes.",
     },
     limitDownloads: {
