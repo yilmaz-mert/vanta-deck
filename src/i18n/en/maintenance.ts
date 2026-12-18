@@ -183,6 +183,17 @@ export const maintenance: Messages["maintenance"] = {
     pickFolder: "Choose a folder to analyse",
     folderTitle: "Folder analysis",
     chooseFolder: "Choose folder",
+    view: "View",
+    views: { map: "Map", list: "List" },
+    map: {
+      label: (path: string) => `Map of ${path}`,
+      open: (name: string, size: string) => `${name}, ${size}: open`,
+      rest: (n: string) => `${n} small items`,
+      games: "Games",
+      downloads: "Vanta Deck downloads",
+      other: "Other",
+      hint: "Click a folder to open it",
+    },
     folderIntro:
       "Click a drive card above; its subfolders are sorted by size and you can click to drill in. The analysis only reads: no file is deleted, links and junctions are not followed.",
     parent: "Parent folder",

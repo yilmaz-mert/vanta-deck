@@ -1,6 +1,8 @@
-//! Link detection shared by every folder walk: a symbolic link, junction,
-//! mount point or other reparse point is never entered, so a walk cannot
-//! leave the folder it started in, count a drive twice or loop.
+//! Link detection shared by every folder walk that moves or deletes: a
+//! symbolic link, junction, mount point or other reparse point is never
+//! entered, so a walk cannot leave the folder it started in, count a drive
+//! twice or loop. Measuring sizes (`storage::walk`) is the one exception: it
+//! enters cloud folders such as OneDrive and stops only at name surrogates.
 
 use std::fs::Metadata;
 use std::os::windows::fs::MetadataExt;

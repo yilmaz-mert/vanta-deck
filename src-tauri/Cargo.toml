@@ -55,8 +55,8 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 winreg = "0.56"
 sys-locale = "0.3"                                              # i18n: Windows preferred UI language (safe API)
 
-# Step 4.2 — storage: multi-core parallel directory walk (never follows links; see storage/walk.rs)
-jwalk = "0.8"
+# Step 4.2 / 16 — storage: parallel directory walk on one shared pool (never follows links; see storage/walk.rs)
+rayon = "1.12"
 
 # Step 8.2b — DPI engine. The library only (config, lists, status file): without its `service` feature neither WinDivert nor
 # its import library is part of the app. `windows-service`: query / start / stop of `VantaDeckDpi` through a safe API.
