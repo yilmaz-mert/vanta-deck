@@ -10,6 +10,7 @@ import {
   useLibrary,
 } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
+import { InkWash } from "@/components/brand/InkArt";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
@@ -166,13 +167,8 @@ function Hero({ game }: { game: Game }) {
       {hero ? (
         <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
       ) : (
-        <>
-          <div
-            aria-hidden
-            className="absolute inset-0 [background-image:radial-gradient(var(--hairline-strong)_1px,transparent_1px)] [background-size:18px_18px] [mask-image:linear-gradient(to_bottom,black,transparent_85%)]"
-          />
-          <div aria-hidden className="game-glow absolute inset-0" />
-        </>
+        // No picture of its own: a brush wash instead of a pattern.
+        <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint opacity-60" />
       )}
       <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/30 to-transparent" />
     </div>

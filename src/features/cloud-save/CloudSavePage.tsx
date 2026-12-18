@@ -222,6 +222,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
       <EmptyState
         className="mt-3"
         icon={History}
+        art="backups"
         title={p.noGames}
         description={p.noGamesBody}
       >

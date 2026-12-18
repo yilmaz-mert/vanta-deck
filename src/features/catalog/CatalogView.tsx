@@ -117,7 +117,7 @@ export function CatalogView() {
   }
   if (sources.length === 0) {
     return (
-      <EmptyState className="mt-7" icon={Boxes} title={p.noSources} description={p.noSourcesBody}>
+      <EmptyState className="mt-7" icon={Boxes} art="ensoOpen" title={p.noSources} description={p.noSourcesBody}>
         <Button className="mt-5" onClick={() => openSettings("catalog")}>
           <Settings2 aria-hidden />
           {p.addSource}

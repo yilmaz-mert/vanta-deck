@@ -39,7 +39,7 @@ export function DnsTab() {
   const adapter = shownAdapter(dns.adapters, picked);
   if (adapter === null) {
     return (
-      <EmptyState icon={Unplug} title={t.network.dns.noAdapter} description={t.network.dns.noAdapterHint}>
+      <EmptyState icon={Unplug} art="network" title={t.network.dns.noAdapter} description={t.network.dns.noAdapterHint}>
         <Button className="mt-5" onClick={() => void loadDns()}>
           {t.network.refresh}
         </Button>

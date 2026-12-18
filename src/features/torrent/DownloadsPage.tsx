@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowRight, ArrowUp, Check, Download, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { notify } from "@/app/notices";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
+import { InkArt } from "@/components/brand/InkArt";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -597,9 +598,7 @@ function EmptyDownloads() {
   return (
     <Panel className="mt-5 grid grid-cols-1 @3xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
       <div className="flex items-start gap-4 p-6">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-card-border bg-elevated">
-          <Download className="size-5 text-brand" aria-hidden />
-        </span>
+        <InkArt name="downloads" width={96} className="mt-1 text-faint" />
         <div className="min-w-0">
           <h2 className="text-[15px] font-semibold text-foreground">{t.emptyTitle}</h2>
           <p className="mt-1.5 max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">

@@ -114,6 +114,7 @@ function LibraryGridView() {
       {load === "loading" ? null : games.length === 0 ? (
         <EmptyState
           icon={Gamepad2}
+          art={desktop ? "library" : undefined}
           title={desktop ? l.emptyTitle : l.offlineTitle}
           description={
             desktop

@@ -646,17 +646,6 @@
 }
 
 /*
- * Game ambience: a soft glow in the game's own colour. `--game-accent` is set
- * inline from the cover-derived `accentColor` (runtime data, not a design
- * token); without it the brand glow is used.
- */
-@utility game-glow {
-  background:
-    radial-gradient(60% 90% at 22% 0%, color-mix(in srgb, var(--game-accent, var(--brand)) 26%, transparent), transparent 70%),
-    radial-gradient(45% 70% at 85% 10%, color-mix(in srgb, var(--game-accent, var(--brand-alt)) 12%, transparent), transparent 72%);
-}
-
-/*
  * The light over the top of a game's page, in the colour of its cover: faint,
  * gone before the panels begin, and fading to the sides so that it has no edge.
  */
