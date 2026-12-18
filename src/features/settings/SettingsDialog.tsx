@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection } from "./LibrarySettings";
 import { searchSettings, TABS } from "./settings-index";
-import { ControlsSection, CoreSection } from "./SystemAboutSection";
+import { ControlsSection, CoreSection, DiagnosticsSection } from "./SystemAboutSection";
 
 /**
  * Settings: a window over the page that is open, not a page of its own. The
@@ -290,6 +290,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
           <UpdateSection />
           <WindowSection />
           <DataSection />
+          <DiagnosticsSection />
           <CoreSection />
         </>
       );

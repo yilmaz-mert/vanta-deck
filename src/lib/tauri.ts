@@ -63,6 +63,18 @@ export interface UpdateStatus {
   phase: UpdatePhase;
 }
 
+/** `core::diagnostics::DiagnosticsReport` (Step 16 F5): the log lines are masked in Rust before they get here. */
+export interface DiagnosticsReport {
+  version: string;
+  /** "Windows 11 Pro 25H2 (26100.2605)"; null when the registry would not say. */
+  windows: string | null;
+  /** The log's last lines, oldest first; names, paths, addresses, e-mails and SIDs already masked (`<path>`…). */
+  logTail: string[];
+  logFiles: number;
+  logBytes: number;
+  keepDays: number;
+}
+
 /** `core::event_bus::EventBusStats` */
 export interface EventBusStats {
   capacity: number;
@@ -1681,6 +1693,8 @@ interface Commands {
   app_info: { args: NoArgs; result: AppInfo };
   core_status: { args: NoArgs; result: CoreStatus };
   open_data_dir: { args: NoArgs; result: void };
+  diagnostics_report: { args: { lines: number }; result: DiagnosticsReport };
+  diagnostics_open_log_dir: { args: NoArgs; result: void };
   app_start_with_windows: { args: NoArgs; result: StartWithWindows };
   app_set_start_with_windows: { args: { on: boolean }; result: StartWithWindows };
   update_status: { args: NoArgs; result: UpdateStatus };
@@ -1934,6 +1948,11 @@ export const ipc = {
   /** Main window only: the user's answer to that question. */
   confirmQuit: () => call("confirm_quit", {}),
   openDataDir: () => call("open_data_dir", {}),
+  /** Main window only (Step 16 F5): the copyable diagnostics, at most 500 masked log lines. */
+  diagnostics: {
+    report: (lines: number) => call("diagnostics_report", { lines }),
+    openLogDir: () => call("diagnostics_open_log_dir", {}),
+  },
   /** Main window only: whether Windows starts the app in the tray at sign-in (read from the registry). */
   startWithWindows: () => call("app_start_with_windows", {}),
   /** Main window only: turns that on for this copy of the app, or off. Answers with the registry's new state. */

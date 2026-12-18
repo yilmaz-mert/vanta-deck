@@ -28,6 +28,7 @@ serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2.6"                                      # 16 F5: daily log files, max_log_files, non-blocking writer (MIT, tokio-rs/tracing)
 
 # Step 2 — library, persistence, artwork
 rusqlite = { version = "0.44", features = ["bundled"] }        # SQLite compiled in: no external DLL

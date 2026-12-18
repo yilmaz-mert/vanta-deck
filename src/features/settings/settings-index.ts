@@ -92,6 +92,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "update", title: s.update.title, more: [s.update.checkNow, s.update.auto, s.update.notes] },
         { id: "window", title: s.window.title, more: [s.window.hideNow] },
         { id: "data", title: s.data.title, more: [s.data.folder, s.data.version] },
+        { id: "diagnostics", title: s.diagnostics.title, more: [s.diagnostics.info, s.diagnostics.log, s.diagnostics.preview, s.services.copyInfo] },
         { id: "core", title: s.core.title, more: [s.core.eventBus, s.core.shipped, s.core.next, s.core.releases] },
       ];
   }

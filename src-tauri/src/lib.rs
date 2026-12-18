@@ -10,13 +10,12 @@ mod modules;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{Manager, RunEvent};
-use tracing_subscriber::EnvFilter;
 
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
-use crate::core::{app_info, appearance, autostart, retired, secrets, shell, splash, taskbar, tray};
+use crate::core::{app_info, appearance, autostart, diagnostics, logging, retired, secrets, shell, splash, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -30,7 +29,10 @@ use crate::modules::update::{self, commands as update_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
-    init_tracing();
+    let context = tauri::generate_context!();
+    // Kept until the app exits: dropping it writes out the log file's queue.
+    let logging = logging::init(&context.config().identifier);
+    let log_dir = logging.dir().map(std::path::Path::to_path_buf);
 
     let bus = EventBus::new(event_bus::DEFAULT_CAPACITY);
     let busy = Busy::default();
@@ -59,6 +61,7 @@ pub fn run() {
             let (bus, busy, holders) = (bus.clone(), busy.clone(), HeldFolders::default());
             move |app| {
                 secrets::init(&app.config().identifier);
+                logging::check_dir(log_dir.as_deref(), &app.path().app_log_dir()?);
                 event_bus::spawn_event_logger(&bus);
                 let data_dir = app.path().app_data_dir()?;
                 std::fs::create_dir_all(&data_dir)?;
@@ -97,6 +100,8 @@ pub fn run() {
             app_info::app_info,
             app_info::core_status,
             app_info::open_data_dir,
+            diagnostics::diagnostics_report,
+            diagnostics::diagnostics_open_log_dir,
             autostart::app_start_with_windows,
             autostart::app_set_start_with_windows,
             appearance::get_appearance,
@@ -272,16 +277,22 @@ pub fn run() {
             update_cmd::update_set_auto_check,
             update_cmd::update_open_notes,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
 
     match result {
-        Ok(app) => app.run(|app, event| {
-            if let RunEvent::Exit = event {
-                wind_down(app);
-            }
-        }),
+        Ok(app) => {
+            // The event loop ends the process itself: the log's queue is written out at `Exit`.
+            let mut logging = Some(logging);
+            app.run(move |app, event| {
+                if let RunEvent::Exit = event {
+                    wind_down(app);
+                    drop(logging.take());
+                }
+            })
+        }
         Err(err) => {
             tracing::error!(error = %err, "Tauri runtime exited with an error");
+            drop(logging);
             std::process::exit(1);
         }
     }
@@ -308,16 +319,4 @@ fn wind_down(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(library::shutdown(app));
     // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
     tauri::async_runtime::block_on(torrent::shutdown(app));
-}
-
-/// The torrent engine's task and tracker logs name peers' addresses and
-/// tracker URLs (which may hold a passkey): only its warnings are kept.
-const LOG_FILTER: &str =
-    "info,vanta_deck_lib=debug,librqbit=warn,librqbit_dht=warn,librqbit_core=off,librqbit_tracker_comms=off";
-
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(LOG_FILTER));
-    // `try_init` so a second call (e.g. from tests) is a no-op, not a panic.
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }

@@ -25,6 +25,8 @@ const COMMANDS: &[&str] = &[
     "app_info",
     "core_status",
     "open_data_dir",
+    "diagnostics_report",
+    "diagnostics_open_log_dir",
     "app_start_with_windows",
     "app_set_start_with_windows",
     "get_appearance",

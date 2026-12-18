@@ -29,6 +29,7 @@ export const settings = {
       startup: ["otomatik", "açılış", "oturum", "başlangıç"],
       update: ["güncelleme", "güncelle", "yeni sürüm", "update", "sürüm notları"],
       core: ["hakkında", "sürüm", "yol haritası", "sürüm notları", "çekirdek"],
+      diagnostics: ["günlük", "log", "hata", "sorun", "destek", "rapor"],
     },
   },
   tabs: {
@@ -179,6 +180,18 @@ export const settings = {
     version: "Sürüm",
     desktopOnly: "Masaüstü uygulamasında görünür",
     openFailed: "Klasör açılamadı",
+  },
+  diagnostics: {
+    title: "Tanı",
+    info: "Tanı bilgisi",
+    infoHint: "Sürüm, Windows yapısı, servislerin durumu ve günlüğün son {lines} satırı. Adlar, yollar, e-postalar ve SID’ler gizlenir.",
+    preview: "Önizle",
+    log: "Tanı günlüğü",
+    logHint: "Yalnızca bu bilgisayarda kalır. {days} günden eskisi ve {cap}’ı aşanı silinir.",
+    /** The count picks the English plural; Turkish has none here. */
+    files: (_count: number) => "{count} dosya · {size}",
+    openFolder: "Günlük klasörünü aç",
+    loadFailed: "Tanı bilgisi okunamadı",
   },
   controls: {
     title: "Komut ve tepsi",

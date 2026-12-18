@@ -28,6 +28,7 @@ export const settings: Messages["settings"] = {
       startup: ["autostart", "boot", "sign in", "startup"],
       update: ["update", "upgrade", "new version", "release notes"],
       core: ["about", "version", "roadmap", "release notes", "changelog", "core"],
+      diagnostics: ["log", "logs", "bug", "problem", "support", "report"],
     },
   },
   tabs: {
@@ -177,6 +178,17 @@ export const settings: Messages["settings"] = {
     version: "Version",
     desktopOnly: "Shown in the desktop app",
     openFailed: "Could not open the folder",
+  },
+  diagnostics: {
+    title: "Diagnostics",
+    info: "Diagnostic info",
+    infoHint: "Version, Windows build, the services' state and the log's last {lines} lines. Names, paths, e-mails and SIDs are hidden.",
+    preview: "Preview",
+    log: "Diagnostic log",
+    logHint: "Stays on this PC only. Files older than {days} days, and whatever goes over {cap}, are deleted.",
+    files: (n: number) => (n === 1 ? "{count} file · {size}" : "{count} files · {size}"),
+    openFolder: "Open the log folder",
+    loadFailed: "Could not read the diagnostic info",
   },
   controls: {
     title: "Commands and tray",
