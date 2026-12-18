@@ -21,6 +21,7 @@
 //!   Step 8.2b: the optional DPI engine with its service `VantaDeckDpi`.
 //! - `hardware` (Step 9.2, Phase 3B): live temperatures and loads without a
 //!   driver; the motherboard's fans through the optional service `VantaDeckHw`.
+//! - `update` (Step 16.1): signed updates from the project's GitHub releases.
 
 pub mod automation;
 pub mod catalog;
@@ -31,3 +32,4 @@ pub mod maintenance;
 pub mod network;
 pub mod storage;
 pub mod torrent;
+pub mod update;

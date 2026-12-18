@@ -201,6 +201,11 @@ const COMMANDS: &[&str] = &[
     "hardware_boost",
     "hardware_identify_fan",
     "hardware_calibrate",
+    "update_status",
+    "update_check",
+    "update_install",
+    "update_set_auto_check",
+    "update_open_notes",
 ];
 
 /// The only target the lock file pins a binary for.

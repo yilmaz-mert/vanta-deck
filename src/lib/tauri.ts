@@ -38,6 +38,31 @@ export interface AppInfo {
 /** `core::autostart::StartWithWindows`: `elsewhere` = Windows starts another copy of Vanta Deck. */
 export type StartWithWindows = "off" | "on" | "elsewhere";
 
+/** `update::FailedStep`: where an update stopped. `signature` = the file was not signed with our key. */
+export type UpdateFailedStep = "download" | "signature" | "install";
+
+/** `update::Phase` */
+export type UpdatePhase =
+  | { state: "idle" }
+  | { state: "available"; version: string }
+  | { state: "downloading"; version: string; done: number; total: number | null }
+  /** Downloaded and checked; installing would cut `waiting` short. */
+  | { state: "ready"; version: string; waiting: BusyItem[] }
+  | { state: "installing"; version: string }
+  | { state: "failed"; version: string; step: UpdateFailedStep };
+
+/** `update::UpdateStatus` */
+export interface UpdateStatus {
+  current: string;
+  autoCheck: boolean;
+  checking: boolean;
+  /** Unix seconds of the last check that got an answer. */
+  checkedAt: number | null;
+  /** The last check got no answer (offline, GitHub down…). */
+  checkFailed: boolean;
+  phase: UpdatePhase;
+}
+
 /** `core::event_bus::EventBusStats` */
 export interface EventBusStats {
   capacity: number;
@@ -1644,6 +1669,11 @@ interface Commands {
   open_data_dir: { args: NoArgs; result: void };
   app_start_with_windows: { args: NoArgs; result: StartWithWindows };
   app_set_start_with_windows: { args: { on: boolean }; result: StartWithWindows };
+  update_status: { args: NoArgs; result: UpdateStatus };
+  update_check: { args: NoArgs; result: UpdateStatus };
+  update_install: { args: NoArgs; result: UpdateStatus };
+  update_set_auto_check: { args: { on: boolean }; result: UpdateStatus };
+  update_open_notes: { args: NoArgs; result: void };
   get_appearance: { args: NoArgs; result: Appearance };
   set_appearance: { args: { appearance: Appearance }; result: Appearance };
   show_main_window: { args: { page: string | null }; result: void };
@@ -1892,6 +1922,15 @@ export const ipc = {
   startWithWindows: () => call("app_start_with_windows", {}),
   /** Main window only: turns that on for this copy of the app, or off. Answers with the registry's new state. */
   setStartWithWindows: (on: boolean) => call("app_set_start_with_windows", { on }),
+  /** Main window only: where an update stands (`events.onUpdateStatus` for changes). */
+  updateStatus: () => call("update_status", {}),
+  /** Main window only: asks the project's GitHub releases now. */
+  updateCheck: () => call("update_check", {}),
+  /** Main window only: downloads, checks the signature, waits for nothing to be cut short, then installs (the app ends). */
+  updateInstall: () => call("update_install", {}),
+  updateSetAutoCheck: (on: boolean) => call("update_set_auto_check", { on }),
+  /** Main window only: the release page of the version on offer (an address Rust builds). */
+  updateOpenNotes: () => call("update_open_notes", {}),
   /** Main window only: the page has rendered. `true` = the opening animation is still up. */
   mainReady: () => call("main_ready", {}),
   /** Tray widget only: its page has drawn, the window may be shown. */
@@ -2207,6 +2246,8 @@ export const ipc = {
 const NAVIGATE_EVENT = "vanta://navigate";
 /** Mirrors `core::shell::QUIT_BLOCKED_EVENT`; emitted to `main`: what quitting would cut short. */
 const QUIT_BLOCKED_EVENT = "vanta://quit-blocked";
+/** Mirrors `update::STATUS_EVENT`. */
+const UPDATE_STATUS_EVENT = "vanta://update-status";
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
 const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 /** Mirrors `library::service::GAME_STATUS_EVENT`; broadcast to every window. */
@@ -2374,6 +2415,39 @@ function isBusyItem(p: unknown): p is BusyItem {
   return isRecord(p) && isBusyKind(p.kind) && typeof p.title === "string";
 }
 
+const isUpdateFailedStep = oneOf<UpdateFailedStep>({ download: true, signature: true, install: true });
+
+function isUpdatePhase(p: unknown): p is UpdatePhase {
+  if (!isRecord(p)) return false;
+  if (p.state === "idle") return true;
+  if (typeof p.version !== "string") return false;
+  switch (p.state) {
+    case "available":
+    case "installing":
+      return true;
+    case "downloading":
+      return typeof p.done === "number" && (p.total === null || typeof p.total === "number");
+    case "ready":
+      return Array.isArray(p.waiting) && p.waiting.every(isBusyItem);
+    case "failed":
+      return isUpdateFailedStep(p.step);
+    default:
+      return false;
+  }
+}
+
+function isUpdateStatus(p: unknown): p is UpdateStatus {
+  return (
+    isRecord(p) &&
+    typeof p.current === "string" &&
+    typeof p.autoCheck === "boolean" &&
+    typeof p.checking === "boolean" &&
+    (p.checkedAt === null || typeof p.checkedAt === "number") &&
+    typeof p.checkFailed === "boolean" &&
+    isUpdatePhase(p.phase)
+  );
+}
+
 const isTorrentStatus = oneOf<TorrentStatus>({
   checking: true,
   downloading: true,
@@ -2505,6 +2579,12 @@ export const events = {
         })
       : Promise.resolve(noopUnlisten),
   /** Quitting needs the user's yes: it would cut these short. */
+  onUpdateStatus: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? getCurrentWindow().listen<unknown>(UPDATE_STATUS_EVENT, (e) => {
+          if (isUpdateStatus(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
   onQuitBlocked: (handler: (items: BusyItem[]) => void): Promise<UnlistenFn> =>
     isTauri()
       ? getCurrentWindow().listen<unknown>(QUIT_BLOCKED_EVENT, (e) => {

@@ -7,6 +7,8 @@
 mod core;
 mod modules;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::{Manager, RunEvent};
 use tracing_subscriber::EnvFilter;
 
@@ -24,6 +26,7 @@ use crate::modules::maintenance::{self, commands as maint_cmd};
 use crate::modules::network::{self, commands as network_cmd, dpi::commands as dpi_cmd};
 use crate::modules::storage::{self, commands as storage_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
+use crate::modules::update::{self, commands as update_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
@@ -50,6 +53,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Used from Rust only: the webview has no `updater:*` permission.
+        .plugin(update::plugin())
         .setup({
             let (bus, busy, holders) = (bus.clone(), busy.clone(), HeldFolders::default());
             move |app| {
@@ -67,7 +72,8 @@ pub fn run() {
                 network::init(app.handle(), db.clone(), &bus)?;
                 hardware::init(app.handle(), db.clone(), &bus)?;
                 automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
-                cloud_save::init(app.handle(), db, bus.clone(), &busy, &holders, &data_dir)?;
+                cloud_save::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
+                update::init(app.handle(), db, &busy, &data_dir, wind_down)?;
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
                 tray::init(app.handle())?;
@@ -258,25 +264,18 @@ pub fn run() {
             hw_cmd::hardware_boost,
             hw_cmd::hardware_identify_fan,
             hw_cmd::hardware_calibrate,
+            update_cmd::update_status,
+            update_cmd::update_check,
+            update_cmd::update_install,
+            update_cmd::update_set_auto_check,
+            update_cmd::update_open_notes,
         ])
         .build(tauri::generate_context!());
 
     match result {
         Ok(app) => app.run(|app, event| {
             if let RunEvent::Exit = event {
-                // A power plan a running game switched goes back first.
-                automation::shutdown(app);
-                // So does a DPI service a rule stopped or switched (asked only, not waited for).
-                network::shutdown(app);
-                // And the fan profile a rule asked for.
-                hardware::shutdown(app);
-                storage::shutdown(app);
-                // Saves being put back are finished, never left half replaced (bounded to 5 s).
-                tauri::async_runtime::block_on(cloud_save::shutdown(app));
-                // A game being moved keeps its original; the partial copy goes (bounded to 5 s).
-                tauri::async_runtime::block_on(library::shutdown(app));
-                // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
-                tauri::async_runtime::block_on(torrent::shutdown(app));
+                wind_down(app);
             }
         }),
         Err(err) => {
@@ -284,6 +283,29 @@ pub fn run() {
             std::process::exit(1);
         }
     }
+}
+
+/// Puts away what the app changed, before it ends. Runs once: at a normal exit,
+/// or just before an update's installer starts (the updater then ends the
+/// process itself and `RunEvent::Exit` never comes).
+fn wind_down(app: &tauri::AppHandle) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    // A power plan a running game switched goes back first.
+    automation::shutdown(app);
+    // So does a DPI service a rule stopped or switched (asked only, not waited for).
+    network::shutdown(app);
+    // And the fan profile a rule asked for.
+    hardware::shutdown(app);
+    storage::shutdown(app);
+    // Saves being put back are finished, never left half replaced (bounded to 5 s).
+    tauri::async_runtime::block_on(cloud_save::shutdown(app));
+    // A game being moved keeps its original; the partial copy goes (bounded to 5 s).
+    tauri::async_runtime::block_on(library::shutdown(app));
+    // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
+    tauri::async_runtime::block_on(torrent::shutdown(app));
 }
 
 /// The torrent engine's task and tracker logs name peers' addresses and

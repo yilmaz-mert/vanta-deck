@@ -7,6 +7,8 @@
 //!   `main` is built hidden and the opening animation does not play.
 //! - [`is_quiet`] — the same for the arguments of a second start: the running
 //!   app stays where it is.
+//! - [`show_next_start`] — the next start opens its window even with `--tray`
+//!   (an update the user asked for restarts the app with its old arguments).
 //! - Commands: `app_start_with_windows`, `app_set_start_with_windows` (`main` only).
 //!
 //! The truth is one value in the user's own `Run` key (`HKCU`: no admin rights,
@@ -117,10 +119,24 @@ pub fn is_quiet<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> bool {
     args.into_iter().any(|arg| arg.as_ref() == TRAY_FLAG)
 }
 
-/// This process was started by Windows at sign-in.
-pub fn launched_quietly() -> bool {
-    is_quiet(std::env::args())
+/// This process was started by Windows at sign-in, and nobody asked the
+/// window to open this time ([`show_next_start`]).
+pub fn launched_quietly(data_dir: &Path) -> bool {
+    let shown = data_dir.join(SHOW_NEXT_START);
+    let asked = shown.is_file();
+    if asked && let Err(err) = std::fs::remove_file(&shown) {
+        tracing::warn!(error = %err, "could not clear the request to show the window");
+    }
+    !asked && is_quiet(std::env::args())
 }
+
+/// Marks that the next start shows its window, `--tray` or not. Read and
+/// cleared by [`launched_quietly`].
+pub fn show_next_start(data_dir: &Path) -> io::Result<()> {
+    std::fs::write(data_dir.join(SHOW_NEXT_START), b"")
+}
+
+const SHOW_NEXT_START: &str = "show-next-start";
 
 /// The command Windows runs at sign-in: this program, quoted, and [`TRAY_FLAG`].
 fn command_line(exe: &Path) -> String {
@@ -283,5 +299,17 @@ mod tests {
         assert!(is_quiet([r"C:\x\vanta-deck.exe", "--tray"]));
         assert!(!is_quiet([r"C:\x\vanta-deck.exe"]));
         assert!(!is_quiet([r"C:\x\vanta-deck.exe", "--tray-widget"]));
+    }
+
+    #[test]
+    fn a_requested_window_shows_once() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("show-next-start")?;
+        assert!(!launched_quietly(&dir), "tests do not run with --tray");
+        show_next_start(&dir)?;
+        assert!(dir.join(SHOW_NEXT_START).is_file());
+        assert!(!launched_quietly(&dir));
+        assert!(!dir.join(SHOW_NEXT_START).exists(), "used up by the start that read it");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }

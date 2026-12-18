@@ -68,6 +68,33 @@ export const shell: Messages["shell"] = {
     confirm: "Quit anyway",
     failed: "Couldn't quit",
   },
+  /** The title bar's update chip (Step 16.1). */
+  update: {
+    available: "Update available",
+    availableHint: (version: string) => `Vanta Deck ${version} is ready. Click to download and install it; the app closes for a moment and opens again.`,
+    downloading: "Downloading",
+    downloadingHint: (version: string) => `Downloading Vanta Deck ${version}. Its signature is checked when it is done.`,
+    ready: "Restart",
+    readyHint: (version: string, waiting: string) =>
+      `Vanta Deck ${version} is downloaded and its signature is valid. Installing closes the app, so it waits for this to finish: ${waiting}. Click once it is done.`,
+    installing: "Restarting…",
+    installingHint: (version: string) => `Installing Vanta Deck ${version}; the app opens again in a moment.`,
+    failed: "Update failed",
+    failedHint: "The download stopped or the installer could not start. Click to try again.",
+    signatureHint: "The downloaded file did not carry Vanta Deck's signature, so it was not installed. Click to try again.",
+    /** What an update waits for (`BusyKind`). */
+    kinds: {
+      game: "Game",
+      install: "Install",
+      setupWizard: "Setup wizard",
+      gameMove: "Game move",
+      gameRemoval: "Game removal",
+      uninstaller: "Uninstaller",
+      saveRestore: "Save restore",
+      saveBackup: "Save backup",
+      download: "Download",
+    },
+  },
   sleep: {
     title: "The PC will go to sleep",
     description: (rule) => `Rule "${rule}": all downloads finished.`,

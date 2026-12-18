@@ -18,6 +18,7 @@ import { CatalogSourcesPanel } from "@/features/catalog";
 import { HardwareServiceSection } from "@/features/hardware";
 import { DpiServiceSection } from "@/features/network";
 import { DownloadsSettingsSection } from "@/features/torrent";
+import { UpdateSection } from "@/features/update";
 import { RADIUS } from "@/lib/radius";
 import { errorMessage, ipc, type StartWithWindows } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -286,6 +287,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
           <ShortcutsSection />
           <ControlsSection />
           <StartupSection />
+          <UpdateSection />
           <WindowSection />
           <DataSection />
           <CoreSection />

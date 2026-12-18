@@ -382,7 +382,7 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
     let appearance = store.get();
     app.manage(store);
     // Started by Windows at sign-in: `main` waits hidden in the tray, nothing plays.
-    let quiet = autostart::launched_quietly();
+    let quiet = autostart::launched_quietly(data_dir);
     if quiet {
         tracing::info!("started with Windows: staying in the tray");
     }

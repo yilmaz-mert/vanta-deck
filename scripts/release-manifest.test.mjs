@@ -7,6 +7,7 @@ import {
   checkTag,
   downloadUrl,
   manifest,
+  parsePublicKey,
   pickInstaller,
   releaseVersion,
   verifySignature,
@@ -72,6 +73,11 @@ test("this repository's versions agree", () => {
   assert.ok(workflow.match(/pnpm@(\d+\.\d+\.\d+)/g)?.every((pin) => pin === `pnpm@${pnpm}`));
   const rust = read("src-tauri/Cargo.toml").match(/^rust-version\s*=\s*"([^"]+)"/m)?.[1];
   assert.match(workflow, new RegExp(`rustup toolchain install ${rust?.replace(".", "\\.")}\\.0 `));
+  // The app trusts one key, asks one address and wants the version signed in.
+  const updater = JSON.parse(read("src-tauri/tauri.conf.json")).plugins.updater;
+  assert.equal(parsePublicKey(updater.pubkey).keyId.length, 8);
+  assert.deepEqual(updater.endpoints, ["https://github.com/yilmaz-mert/vanta-deck/releases/latest/download/latest.json"]);
+  assert.equal(updater.requireSignedVersion, true);
   assert.ok(version);
 });
 

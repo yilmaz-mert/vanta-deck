@@ -4,6 +4,7 @@ import { useAtWork } from "@/app/at-work";
 import { useUiStore } from "@/app/ui-store";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { KeyCombo } from "@/components/ui/kbd";
+import { UpdateChip } from "@/features/update";
 import { useT } from "@/i18n";
 import { appWindow, ipc } from "@/lib/tauri";
 import { useSubscription } from "@/lib/use-subscription";
@@ -47,7 +48,10 @@ export function TitleBar() {
         <KeyCombo keys={["Ctrl", "K"]} className="ml-auto" />
       </button>
 
-      <nav className="flex h-full justify-self-end" aria-label={t.windowControls}>
+      <div data-tauri-drag-region className="flex h-full items-center justify-self-end">
+      {/* Takes room from the empty right side only: the search box stays in the middle. */}
+      <UpdateChip />
+      <nav className="flex h-full" aria-label={t.windowControls}>
         <WindowButton label={t.minimize} onClick={appWindow.minimize}>
           <Minus className="size-4" strokeWidth={1.5} />
         </WindowButton>
@@ -62,6 +66,7 @@ export function TitleBar() {
           <X className="size-4" strokeWidth={1.5} />
         </WindowButton>
       </nav>
+      </div>
     </header>
   );
 }

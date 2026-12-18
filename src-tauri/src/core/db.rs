@@ -466,6 +466,13 @@ const MIGRATIONS: &[&str] = &[
     // in Steam). Its record is kept with its playtime and notes but belongs to
     // no list until the game is back: whoever lists games asks for NULL.
     "ALTER TABLE games ADD COLUMN gone_at INTEGER;",
+    // 32 — Step 16.1: the updater's setting (one row): look for a new version
+    // on its own (30 s after start, then every 6 hours).
+    "CREATE TABLE update_settings (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        auto_check INTEGER NOT NULL DEFAULT 1
+    );
+    INSERT INTO update_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]

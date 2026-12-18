@@ -70,6 +70,33 @@ export const shell = {
     confirm: "Yine de çık",
     failed: "Çıkılamadı",
   },
+  /** The title bar's update chip (Step 16.1). */
+  update: {
+    available: "Güncelleme var",
+    availableHint: (version: string) => `Vanta Deck ${version} hazır. Tıklarsan indirilir ve kurulur; uygulama kısa bir süre kapanıp yeniden açılır.`,
+    downloading: "İndiriliyor",
+    downloadingHint: (version: string) => `Vanta Deck ${version} indiriliyor. Bitince imzası denetlenir.`,
+    ready: "Yeniden başlat",
+    readyHint: (version: string, waiting: string) =>
+      `Vanta Deck ${version} indi ve imzası doğru. Kurmak uygulamayı kapatır, bu yüzden şunun bitmesi bekleniyor: ${waiting}. Bitince tıkla.`,
+    installing: "Yeniden başlatılıyor…",
+    installingHint: (version: string) => `Vanta Deck ${version} kuruluyor; uygulama birazdan yeniden açılır.`,
+    failed: "Güncellenemedi",
+    failedHint: "İndirme yarıda kaldı ya da kurulum başlayamadı. Yeniden denemek için tıkla.",
+    signatureHint: "İndirilen dosya Vanta Deck'in imzasını taşımıyordu: kurulmadı. Yeniden denemek için tıkla.",
+    /** What an update waits for (`BusyKind`). */
+    kinds: {
+      game: "Oyun",
+      install: "Kurulum",
+      setupWizard: "Kurulum sihirbazı",
+      gameMove: "Oyun taşıma",
+      gameRemoval: "Oyun kaldırma",
+      uninstaller: "Kaldırıcı",
+      saveRestore: "Kayıt geri yükleme",
+      saveBackup: "Kayıt yedekleme",
+      download: "İndirme",
+    },
+  },
   sleep: {
     title: "Sistem uyutulacak",
     description: (rule: string) => `"${rule}" kuralı: tüm indirmeler bitti.`,
