@@ -12,7 +12,7 @@ import {
   scanRemote,
   useCloud,
 } from "@/app/cloud";
-import { formatBytes, useLibrary } from "@/app/library";
+import { formatBytes, formatPlaytime, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -499,15 +499,17 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
     setLinking(false);
   };
   const selectId = `unmatched-${backup.gameId}`;
+  const played = backup.playtimeSecs ? formatPlaytime(backup.playtimeSecs) : null;
   return (
     <li className="flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] font-medium text-foreground">{backup.title}</p>
         <p className="mt-0.5 text-[12px] text-muted-foreground">
           <Rich
-            text={p.unmatchedMeta(backup.snapshotCount)}
+            text={played ? `${p.unmatchedMeta(backup.snapshotCount)}, ${p.unmatchedPlayed}` : p.unmatchedMeta(backup.snapshotCount)}
             values={{
               count: <span className="numeric">{backup.snapshotCount}</span>,
+              time: <span className="numeric">{played}</span>,
               date: <span className="numeric">{formatDateTime(backup.latestAt)}</span>,
               size: <span className="numeric">{formatBytes(backup.latestSizeBytes)}</span>,
             }}

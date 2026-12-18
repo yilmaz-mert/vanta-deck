@@ -36,7 +36,9 @@ const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 pub const ROOT_FOLDER_NAME: &str = "Vanta Deck Saves";
 /// Multiple of 256 KiB, as resumable uploads require.
 const CHUNK: usize = 8 * 1024 * 1024;
-const FILE_FIELDS: &str = "id,name,size,createdTime,sha256Checksum,appProperties,trashed";
+const FILE_FIELDS: &str = "id,name,size,createdTime,sha256Checksum,appProperties,trashed,parents";
+/// Separates the parts of a multipart upload; never in the JSON we send.
+const BOUNDARY: &str = "vanta_deck_part_7f3c9a1e";
 const CHUNK_RETRIES: u32 = 3;
 
 pub fn valid_id(id: &str) -> bool {
@@ -66,10 +68,12 @@ pub struct DriveFile {
     pub app_properties: HashMap<String, String>,
     #[serde(default)]
     pub trashed: bool,
+    #[serde(default)]
+    pub parents: Vec<String>,
 }
 
 impl DriveFile {
-    fn prop(&self, key: &str) -> Option<&str> {
+    pub fn prop(&self, key: &str) -> Option<&str> {
         self.app_properties.get(key).map(String::as_str)
     }
 
@@ -269,6 +273,75 @@ impl Drive {
             })
             .await?;
         if response.status().is_success() { Ok(()) } else { Err(api_error(response).await) }
+    }
+
+    /// The playtime files (`playtime::FILE_NAME`) in `folder`; normally one.
+    pub async fn playtime_files(&self, folder: &str) -> AppResult<Vec<DriveFile>> {
+        let q = format!(
+            "'{}' in parents and trashed=false and appProperties has {{ key='vanta_kind' and value='playtime' }}",
+            q_literal(checked_id(folder)?)
+        );
+        self.list(&q).await
+    }
+
+    /// Every playtime file this client made, in any folder (a Drive scan).
+    pub async fn all_playtime_files(&self) -> AppResult<Vec<DriveFile>> {
+        self.list("trashed=false and appProperties has { key='vanta_kind' and value='playtime' }").await
+    }
+
+    /// A small file's bytes, at most `max_bytes`.
+    pub async fn read_small(&self, id: &str, max_bytes: u64) -> AppResult<Vec<u8>> {
+        let id = checked_id(id)?;
+        let mut response =
+            self.send(|http| http.get(format!("{API}/{id}")).query(&[("alt", "media")]).timeout(Duration::from_secs(60))).await?;
+        if !response.status().is_success() {
+            return Err(api_error(response).await);
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if (out.len() + chunk.len()) as u64 > max_bytes {
+                return Err(AppError::Integrity("Drive dosyası beklenenden büyük".into()));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(out)
+    }
+
+    /// Writes a small JSON file with its `appProperties`: over `existing`,
+    /// or as a new file in `folder`. Returns its id.
+    pub async fn write_json(
+        &self,
+        existing: Option<&str>,
+        folder: &str,
+        name: &str,
+        props: &[(&str, &str)],
+        body: &[u8],
+    ) -> AppResult<String> {
+        let props: HashMap<&str, &str> = props.iter().copied().collect();
+        let mut metadata = json!({ "name": name, "appProperties": props });
+        if existing.is_none() {
+            metadata["parents"] = json!([checked_id(folder)?]);
+            metadata["mimeType"] = json!("application/json");
+        }
+        let mut payload = format!("--{BOUNDARY}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n--{BOUNDARY}\r\nContent-Type: application/json\r\n\r\n").into_bytes();
+        payload.extend_from_slice(body);
+        payload.extend_from_slice(format!("\r\n--{BOUNDARY}--").as_bytes());
+        let content_type = format!("multipart/related; boundary={BOUNDARY}");
+        let url = match existing {
+            Some(id) => format!("{UPLOAD_API}/{}", checked_id(id)?),
+            None => UPLOAD_API.to_owned(),
+        };
+        let file: DriveFile = self
+            .json(|http| {
+                let request = if existing.is_some() { http.patch(&url) } else { http.post(&url) };
+                request
+                    .query(&[("uploadType", "multipart"), ("fields", "id")])
+                    .header(reqwest::header::CONTENT_TYPE, &content_type)
+                    .body(payload.clone())
+                    .timeout(Duration::from_secs(60))
+            })
+            .await?;
+        Ok(file.id)
     }
 
     /// Whether nothing (not in the bin) is left in `folder`.
@@ -530,6 +603,7 @@ mod tests {
                 ("vanta_files".into(), "3".into()),
             ]),
             trashed: false,
+            parents: Vec::new(),
         };
         let snap = file.to_snapshot();
         assert_eq!(snap.as_ref().map(|s| (s.size, s.created_at, s.file_count)), Some((42, 100, 3)));

@@ -22,6 +22,8 @@
 //!   to every window — also for library games started outside Vanta Deck
 //!   (Steam, shortcuts), which a passive watcher finds while the
 //!   `capture_external` setting is on.
+//! - Adds play sessions Cloud Save found on Drive (`DomainEvent::PlaySessionsFound`),
+//!   by start, so the same session never counts twice.
 //! - Reports running games, a move and a removal to `core::busy`, so quitting asks first
 //!   and the PC is not put to sleep meanwhile.
 //! - A game whose exe demands admin rights (or that the user marked "run as
@@ -76,6 +78,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     library.recover_open_sessions()?;
     library.load_settings()?;
     library.spawn_tracker();
+    library.spawn_session_listener();
     library.shrink_old_artwork();
     let watched = library.clone();
     busy.watch(move || watched.busy());

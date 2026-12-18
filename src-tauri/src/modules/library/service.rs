@@ -36,6 +36,7 @@ use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, EventBus};
+use tokio::sync::broadcast::error::RecvError;
 use crate::core::held_folders::HeldFolders;
 use crate::core::inno;
 use crate::core::secrets::{self, SecretKey};
@@ -990,6 +991,34 @@ impl Library {
     /// least one game is running, and every [`WATCH_INTERVAL`] for games
     /// started outside Vanta Deck while passive capture is on; parks on a
     /// notification when neither is needed.
+    /// Adds the play sessions Cloud Save found on Drive (played on another
+    /// PC, or before a clean install) to their game.
+    pub fn spawn_session_listener(&self) {
+        let library = self.clone();
+        let mut rx = self.bus.subscribe();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(DomainEvent::PlaySessionsFound { game_id, sessions }) => {
+                        let id = game_id.clone();
+                        match library.db.run(move |c| repo::import_sessions(c, &id, &sessions)).await {
+                            Ok(0) => {}
+                            Ok(added) => {
+                                tracing::info!(%game_id, added, "play sessions from Drive added");
+                                library.changed();
+                            }
+                            Err(err) => tracing::warn!(error = %err, %game_id, "could not add play sessions from Drive"),
+                        }
+                    }
+                    Ok(_) => {}
+                    // What was missed comes again with the next sync.
+                    Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "library listener lagged"),
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
     pub fn spawn_tracker(&self) {
         let library = self.clone();
         tauri::async_runtime::spawn(async move {

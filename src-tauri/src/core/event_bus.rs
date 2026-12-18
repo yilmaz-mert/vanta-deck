@@ -66,6 +66,21 @@ pub enum DomainEvent {
     /// the fans to the BIOS. Measurements never come this way: they flow
     /// through a `watch` channel.
     HardwareFanAutomation { command: FanCommand },
+    /// Cloud save found play sessions of a library game on Drive that this PC
+    /// does not have (played on another PC, or before a clean install). The
+    /// library adds the ones it lacks, by start, and their time to the total.
+    /// Larger than other payloads on purpose: the receiver has no other way
+    /// to read them, and it is rare (after a backup that found new ones).
+    PlaySessionsFound { game_id: String, sessions: Vec<PlaySpan> },
+}
+
+/// One finished play session (unix seconds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaySpan {
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub duration_secs: i64,
 }
 
 /// What the automation engine may ask of the hardware service.

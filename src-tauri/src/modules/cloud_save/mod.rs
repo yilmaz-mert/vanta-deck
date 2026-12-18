@@ -13,6 +13,9 @@
 //! - A backup can be stopped at any point before it is verified on Drive
 //!   (`cancel`, `jobs`); what was there before stays, and it is no failure.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`).
+//! - A game's play sessions travel with its backups (`playtime`): what Drive
+//!   has and this PC lacks goes to the library as
+//!   `DomainEvent::PlaySessionsFound`.
 //! - Publishes `DomainEvent::SaveSynced` / `DomainEvent::SaveSyncFailed`;
 //!   pushes `vanta://cloud-sync` (progress) and `vanta://cloud-changed` to
 //!   every window.
@@ -21,12 +24,12 @@
 //! `archive` (collect, hash, tar+zstd, safe unpack) · `discovery` (saves of games
 //! that are not in the library) · `online` (games with nothing to back up)
 //! · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
-//! · `sync` (rotation seam) · `swap` (replaces files, all or none)
+//! · `sync` (rotation seam) · `playtime` (sessions on Drive, merged by start) · `swap` (replaces files, all or none)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
 //!
-//! Depends only on `core`; reads the `games` table read-only (documented in
-//! `docs/ARCHITECTURE.md`).
+//! Depends only on `core`; reads the `games` and `play_sessions` tables
+//! read-only (documented in `docs/ARCHITECTURE.md`).
 
 mod archive;
 mod cancel;
@@ -39,6 +42,7 @@ mod model;
 mod oauth;
 mod online;
 mod paths;
+mod playtime;
 mod repo;
 mod service;
 mod swap;

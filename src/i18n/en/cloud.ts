@@ -113,6 +113,7 @@ export const cloud: Messages["cloud"] = {
     unmatchedBody:
       "Backups on Drive that belong to no game in this library; usually seen after reinstalling Windows. A backup whose name matches exactly one game is linked to it by itself when that game is first backed up. Link ties the backups to the game you choose without touching the saves on this PC; Restore also writes the saves into that game.",
     unmatchedMeta: (n) => `{count} ${n === 1 ? "version" : "versions"}, newest {date}, {size}`,
+    unmatchedPlayed: "played {time}",
     restoreTarget: (title) => `Game to restore the ${title} backup to`,
     pickGame: "Choose a game…",
     link: "Link",

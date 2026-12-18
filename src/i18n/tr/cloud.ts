@@ -110,6 +110,7 @@ export const cloud = {
     unmatchedBody:
       "Drive'da olup bu kütüphanedeki hiçbir oyuna ait olmayan yedekler; genellikle Windows yeniden kurulduktan sonra görülür. Adı tek bir oyunla eşleşen yedek, o oyun ilk yedeklenirken kendiliğinden ona bağlanır. Bağla, yedekleri bilgisayardaki kayıtlara dokunmadan seçtiğin oyuna bağlar; Geri yükle ayrıca kayıtları o oyuna yazar.",
     unmatchedMeta: (_n: number) => "{count} sürüm, en yenisi {date}, {size}",
+    unmatchedPlayed: "{time} oynanmış",
     restoreTarget: (title: string) => `${title} yedeğini geri yüklenecek oyun`,
     pickGame: "Oyun seç…",
     link: "Bağla",

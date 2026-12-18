@@ -227,6 +227,8 @@ pub struct UnmatchedBackup {
     pub latest_size_bytes: u64,
     /// A library game whose title matches, if any.
     pub suggested_game_id: Option<String>,
+    /// Played time its folder's `playtime.json` holds, if it has one.
+    pub playtime_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

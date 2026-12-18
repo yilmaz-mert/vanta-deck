@@ -10,6 +10,7 @@ use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
 use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::PlaySpan;
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
@@ -281,6 +282,42 @@ pub fn start_session(conn: &Connection, game_id: &str, started_at: i64, source: 
     Ok(conn.last_insert_rowid())
 }
 
+/// Adds finished sessions played elsewhere (Cloud Save found them on Drive)
+/// that this game lacks, by start, and their time to its total, in one
+/// transaction; returns how many. A start the game has already is skipped,
+/// so the same sessions delivered twice add nothing.
+pub fn import_sessions(conn: &mut Connection, game_id: &str, sessions: &[PlaySpan]) -> AppResult<usize> {
+    let tx = conn.transaction()?;
+    let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM games WHERE id = ?1)", [game_id], |r| r.get(0))?;
+    if !exists {
+        return Ok(0);
+    }
+    let (mut added, mut secs, mut last) = (0usize, 0i64, 0i64);
+    {
+        let mut has = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM play_sessions WHERE game_id = ?1 AND started_at = ?2)")?;
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for s in sessions {
+            if s.duration_secs < 0 || s.ended_at < s.started_at || has.query_row(params![game_id, s.started_at], |r| r.get::<_, bool>(0))? {
+                continue;
+            }
+            insert.execute(params![game_id, s.started_at, s.ended_at, s.duration_secs, SessionSource::Cloud.as_str()])?;
+            added += 1;
+            secs = secs.saturating_add(s.duration_secs);
+            last = last.max(s.ended_at);
+        }
+    }
+    if added > 0 {
+        tx.execute(
+            "UPDATE games SET total_playtime_secs = total_playtime_secs + ?2, last_played_at = max(coalesce(last_played_at, 0), ?3) WHERE id = ?1",
+            params![game_id, secs, last],
+        )?;
+    }
+    tx.commit()?;
+    Ok(added)
+}
+
 /// Removes a session that never really started (the launch failed).
 pub fn delete_session(conn: &Connection, session_id: i64) -> AppResult<()> {
     conn.execute("DELETE FROM play_sessions WHERE id = ?1 AND ended_at IS NULL", [session_id])?;
@@ -548,6 +585,30 @@ mod tests {
             assert_eq!((report, back), (ImportReport { added: 1, skipped: 1 }, vec![ids[0].clone()]));
             assert_eq!(list_games(c)?.into_iter().find(|g| g.id == ids[0]), Some(before), "its own title, notes and playtime");
             assert!(!set_gone(c, "missing", Some(1))?);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn sessions_from_drive_count_once() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let id = &ids[0];
+            let here = start_session(c, id, 100, SessionSource::App)?;
+            finish_session(c, here, 400, 300)?;
+            let span = |start: i64, secs: i64| PlaySpan { started_at: start, ended_at: start + secs, duration_secs: secs };
+            // One of them is the session this PC played itself.
+            let found = vec![span(100, 300), span(1_000, 60), span(5_000, 600)];
+            assert_eq!(import_sessions(c, id, &found)?, 2);
+            let game = get_game(c, id)?;
+            assert_eq!(game.total_playtime_secs, 960);
+            assert_eq!(game.last_played_at, Some(5_600));
+            assert_eq!(import_sessions(c, id, &found)?, 0, "delivered twice, counted once");
+            assert_eq!(get_game(c, id)?.total_playtime_secs, 960);
+            assert_eq!(import_sessions(c, "no-such-game", &found)?, 0);
+            let source: String = c.query_row("SELECT source FROM play_sessions WHERE started_at = 1000", [], |r| r.get(0))?;
+            assert_eq!(source, "cloud");
             Ok(())
         })
     }

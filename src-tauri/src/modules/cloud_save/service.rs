@@ -39,6 +39,7 @@ use super::model::{
 use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
 use super::online::{self, SteamStore, StoreCategories};
 use super::paths::KnownFolders;
+use super::playtime;
 use super::repo::{self, BackupMark, SnapshotRow};
 use super::swap::Swap;
 use super::sync::{self, PreparedUpload, RemoteSnapshot, Stored};
@@ -47,7 +48,7 @@ use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::held_folders::{Held, Hold};
-use crate::core::event_bus::{DomainEvent, EventBus};
+use crate::core::event_bus::{DomainEvent, EventBus, PlaySpan};
 
 /// Progress of one game's backup/restore. Payload: [`SyncProgress`].
 pub const CLOUD_SYNC_EVENT: &str = "vanta://cloud-sync";
@@ -945,7 +946,8 @@ impl CloudSave {
         })
         .await;
 
-        match stored? {
+        let playtime_folder = folder_id.clone();
+        let result = match stored? {
             Stored::AlreadyThere(all) => {
                 let versions: Vec<Snapshot> = all.into_iter().map(|s| cached(s, &game.id, &game.title)).collect();
                 let at = versions.iter().map(|s| s.created_at).max().unwrap_or(created_at);
@@ -978,7 +980,9 @@ impl CloudSave {
                 tracing::info!(game_id = %game.id, pruned, "save snapshot uploaded");
                 Ok(Some(BackupResult { uploaded: true, snapshot: Some(snapshot), pruned }))
             }
-        }
+        };
+        self.sync_playtime_quietly(game, &playtime_folder).await;
+        result
     }
 
     /// The game's folder on Drive; made when there is none. Before one is
@@ -1126,12 +1130,26 @@ impl CloudSave {
                 found.push((cached(remote, &game_id, &title), folder.id.clone()));
             }
         }
+        // Each folder's playtime as its file's properties say (no download).
+        let mut played: HashMap<String, (u64, usize)> = HashMap::new();
+        for file in self.drive.all_playtime_files().await? {
+            let (Some(folder), Some(total)) = (file.parents.first(), file.prop("vanta_playtime").and_then(|v| v.parse::<u64>().ok())) else {
+                continue;
+            };
+            let sessions = file.prop("vanta_sessions").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let kept = played.entry(folder.clone()).or_insert((total, sessions));
+            if total > kept.0 {
+                *kept = (total, sessions);
+            }
+        }
+        let played: Vec<(String, u64, usize)> = played.into_iter().map(|(f, (t, n))| (f, t, n)).collect();
         let folder_count = u32::try_from(folder_of.len()).unwrap_or(u32::MAX);
         let snapshot_count = u32::try_from(found.len()).unwrap_or(u32::MAX);
         self.db
             .run(move |c| {
                 let rows: Vec<SnapshotRow<'_>> = found.iter().map(|(s, f)| SnapshotRow { snapshot: s, folder_id: f }).collect();
                 repo::replace_snapshots(c, &rows, &folder_of, unix_now())?;
+                repo::replace_playtime(c, &played)?;
                 repo::set_setting(c, repo::KEY_SCANNED_AT, &unix_now().to_string())
             })
             .await?;
@@ -1140,13 +1158,17 @@ impl CloudSave {
 
     /// Cached snapshots whose game is not in the library, one entry per game.
     pub async fn unmatched(&self) -> AppResult<Vec<UnmatchedBackup>> {
-        let (mut orphans, games, archives) = self
+        let (mut orphans, games, archives, played) = self
             .db
-            .run(|c| Ok((repo::orphan_snapshots(c)?, repo::games(c)?, visible_archives(c)?)))
+            .run(|c| Ok((repo::orphan_snapshots(c)?, repo::games(c)?, visible_archives(c)?, repo::playtime_by_game(c)?)))
             .await?;
         // Those already have their own section.
         orphans.retain(|s| !archives.iter().any(|a| a.id == s.game_id));
-        Ok(group_unmatched(&orphans, &games))
+        let mut grouped = group_unmatched(&orphans, &games);
+        for backup in &mut grouped {
+            backup.playtime_secs = played.get(&backup.game_id).copied();
+        }
+        Ok(grouped)
     }
 
     // ── Restore ──────────────────────────────────────────────────────────
@@ -1216,6 +1238,10 @@ impl CloudSave {
         // The saves are back: a failure to note it is not a failed restore.
         if let Err(err) = self.note_restored(&game, &owner, &restored.manifest).await {
             tracing::warn!(error = %err, game_id = %game.id, "could not record what was restored");
+        }
+        let id = snapshot_id.to_owned();
+        if let Ok(Some(folder)) = self.db.run(move |c| repo::folder_of_snapshot(c, &id)).await {
+            self.sync_playtime_quietly(&game, &folder).await;
         }
         tracing::info!(game_id = %game.id, files = restored.files, "snapshot restored");
         Ok(RestoreReport {
@@ -1356,6 +1382,10 @@ impl CloudSave {
                     self.drive.move_file(&snapshot.id, &orphan_folder, &own).await?;
                     moved += 1;
                 }
+                // Its playtime file goes along; the sync below makes one of two.
+                for file in self.drive.playtime_files(&orphan_folder).await? {
+                    self.drive.move_file(&file.id, &orphan_folder, &own).await?;
+                }
                 // Whatever else is in it stays, and so does the folder.
                 if self.drive.is_empty(&orphan_folder).await? {
                     self.drive.delete(&orphan_folder).await?;
@@ -1368,7 +1398,70 @@ impl CloudSave {
             Some(own) => own,
             None => self.adopt_orphan(game, orphan_id).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?,
         };
-        self.update_config(&game.id, move |cfg| cfg.drive_folder_id = Some(folder)).await?;
+        let linked = folder.clone();
+        self.update_config(&game.id, move |cfg| cfg.drive_folder_id = Some(linked)).await?;
+        self.sync_playtime_quietly(game, &folder).await;
+        Ok(())
+    }
+
+    // ── Playtime ─────────────────────────────────────────────────────────
+
+    /// Best effort: saves are what a backup is for, and the next sync
+    /// catches up on what this one missed.
+    async fn sync_playtime_quietly(&self, game: &GameRef, folder: &str) {
+        if let Err(err) = self.sync_playtime(game, folder).await {
+            tracing::warn!(error = %err, game_id = %game.id, "could not sync playtime with Drive");
+        }
+    }
+
+    /// Brings the game's sessions and its folder's `playtime.json` together:
+    /// what Drive has and this PC lacks goes to the library
+    /// (`PlaySessionsFound`), and the union goes up when Drive lacks some.
+    async fn sync_playtime(&self, game: &GameRef, folder: &str) -> AppResult<()> {
+        // An uninstalled-save entry has no sessions; its file waits for the game.
+        if is_standalone(&game.id) {
+            return Ok(());
+        }
+        let id = game.id.clone();
+        let local = self.db.run(move |c| repo::local_sessions(c, &id)).await?;
+        let files = self.drive.playtime_files(folder).await?;
+        let mut remote: Vec<PlaySpan> = Vec::new();
+        let mut in_first: Option<usize> = None;
+        let mut unreadable = false;
+        for (i, file) in files.iter().enumerate() {
+            let bytes = self.drive.read_small(&file.id, playtime::MAX_BYTES).await?;
+            match playtime::decode(&bytes) {
+                Ok(spans) => {
+                    if i == 0 {
+                        in_first = Some(spans.len());
+                    }
+                    remote = playtime::union(&remote, &spans);
+                }
+                // Maybe a newer format: read what can be, overwrite nothing.
+                Err(err) => {
+                    tracing::warn!(error = %err, "a playtime file on Drive could not be read");
+                    unreadable = true;
+                }
+            }
+        }
+        let merged = playtime::union(&remote, &local);
+        let found = playtime::missing(&local, &merged);
+        if !found.is_empty() {
+            tracing::info!(game_id = %game.id, sessions = found.len(), "play sessions found on Drive");
+            self.bus.publish(DomainEvent::PlaySessionsFound { game_id: game.id.clone(), sessions: found });
+        }
+        let (total, count) = (playtime::total_secs(&merged), merged.len());
+        if !unreadable && count > 0 && (files.len() > 1 || in_first != Some(count)) {
+            let body = playtime::encode(&game.title, &merged)?;
+            let (total_text, count_text) = (total.to_string(), count.to_string());
+            let props = [("vanta_kind", "playtime"), ("vanta_playtime", total_text.as_str()), ("vanta_sessions", count_text.as_str())];
+            self.drive.write_json(files.first().map(|f| f.id.as_str()), folder, playtime::FILE_NAME, &props, &body).await?;
+            for extra in files.iter().skip(1) {
+                self.drive.delete(&extra.id).await?;
+            }
+        }
+        let folder_id = folder.to_owned();
+        self.db.run(move |c| repo::set_folder_playtime(c, &folder_id, total, count)).await?;
         Ok(())
     }
 }
@@ -1674,6 +1767,7 @@ fn group_unmatched(orphans: &[Snapshot], games: &[GameRef]) -> Vec<UnmatchedBack
             latest_at: s.created_at,
             latest_size_bytes: s.size_bytes,
             suggested_game_id: by_title.get(&manifest::normalize_title(&s.game_title)).copied().flatten().map(str::to_owned),
+            playtime_secs: None,
         });
     }
     out

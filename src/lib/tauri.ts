@@ -525,6 +525,8 @@ export interface UnmatchedBackup {
   latestAt: number;
   latestSizeBytes: number;
   suggestedGameId: string | null;
+  /** Played time its folder's `playtime.json` holds, if it has one. */
+  playtimeSecs: number | null;
 }
 
 /** `model::RemoteScanReport` */

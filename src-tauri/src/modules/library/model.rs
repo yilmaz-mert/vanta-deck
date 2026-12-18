@@ -171,6 +171,8 @@ pub enum SessionSource {
     App,
     /// Found running; started from Steam, Epic, a shortcut…
     External,
+    /// Played on another PC or before a clean install; Cloud Save found it on Drive.
+    Cloud,
 }
 
 impl SessionSource {
@@ -178,6 +180,7 @@ impl SessionSource {
         match self {
             Self::App => "app",
             Self::External => "external",
+            Self::Cloud => "cloud",
         }
     }
 }

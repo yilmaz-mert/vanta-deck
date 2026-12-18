@@ -473,6 +473,15 @@ const MIGRATIONS: &[&str] = &[
         auto_check INTEGER NOT NULL DEFAULT 1
     );
     INSERT INTO update_settings (id) VALUES (1);",
+    // 33 — Step 16.4: playtime totals of the game folders on Drive, from their
+    // `playtime.json` (`cloud_save::playtime`), so an unmatched backup shows
+    // how much it was played without a download. A cache like
+    // `cloud_snapshots`: rebuilt by a Drive scan, cleared on disconnect.
+    "CREATE TABLE cloud_playtime (
+        folder_id  TEXT PRIMARY KEY,
+        total_secs INTEGER NOT NULL,
+        sessions   INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]

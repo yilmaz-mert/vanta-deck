@@ -206,7 +206,8 @@ impl Automation {
             | DomainEvent::TorrentAutomation { .. }
             | DomainEvent::CloudBackupRequested { .. }
             | DomainEvent::NetworkDpiAutomation { .. }
-            | DomainEvent::HardwareFanAutomation { .. } => return None,
+            | DomainEvent::HardwareFanAutomation { .. }
+            | DomainEvent::PlaySessionsFound { .. } => return None,
         })
     }
 

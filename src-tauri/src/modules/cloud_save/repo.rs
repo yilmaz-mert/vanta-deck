@@ -1,7 +1,7 @@
 //! SQL for cloud save: `game_save_configs`, `cloud_snapshots`,
-//! `cloud_owed_backups`, `cloud_settings` — and read-only access to the
-//! library's `games` table (a documented schema dependency, not a module
-//! import). Every function takes a `&Connection` and runs inside `Db::run`.
+//! `cloud_owed_backups`, `cloud_settings`, `cloud_playtime` — and read-only
+//! access to the library's `games` and `play_sessions` tables (a documented
+//! schema dependency, not a module import). Every function takes a `&Connection` and runs inside `Db::run`.
 //!
 //! Who writes a config: the user's choices (locations, automatic backup)
 //! only through [`update_config`], which reads and writes in one turn; a
@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::discovery::{self, is_standalone};
 use super::model::{CloudSettings, GameRef, SaveConfig, SavePath, Snapshot};
 use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::PlaySpan;
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -458,6 +459,57 @@ pub fn move_snapshots(c: &mut Connection, from: &str, to: &str, title: &str, fol
     Ok(())
 }
 
+/// The Drive folder of one cached snapshot.
+pub fn folder_of_snapshot(c: &Connection, snapshot_id: &str) -> AppResult<Option<String>> {
+    Ok(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE id = ?1", [snapshot_id], |r| r.get(0)).optional()?)
+}
+
+// ── Playtime ──────────────────────────────────────────────────────────────
+
+/// The library's finished sessions of `game_id`, oldest first (read only:
+/// the library writes them, also the ones cloud save finds on Drive).
+pub fn local_sessions(c: &Connection, game_id: &str) -> AppResult<Vec<PlaySpan>> {
+    let mut stmt = c.prepare(
+        "SELECT started_at, ended_at, duration_secs FROM play_sessions
+         WHERE game_id = ?1 AND ended_at IS NOT NULL AND duration_secs IS NOT NULL ORDER BY started_at",
+    )?;
+    let rows = stmt
+        .query_map([game_id], |r| Ok(PlaySpan { started_at: r.get(0)?, ended_at: r.get(1)?, duration_secs: r.get(2)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn set_folder_playtime(c: &Connection, folder_id: &str, total_secs: u64, sessions: usize) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO cloud_playtime (folder_id, total_secs, sessions) VALUES (?1, ?2, ?3)
+         ON CONFLICT(folder_id) DO UPDATE SET total_secs = excluded.total_secs, sessions = excluded.sessions",
+        params![folder_id, i64::try_from(total_secs).unwrap_or(i64::MAX), i64::try_from(sessions).unwrap_or(i64::MAX)],
+    )?;
+    Ok(())
+}
+
+/// Replaces the playtime cache with what a Drive scan found: (folder, total, sessions).
+pub fn replace_playtime(c: &mut Connection, rows: &[(String, u64, usize)]) -> AppResult<()> {
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM cloud_playtime", [])?;
+    for (folder, total, sessions) in rows {
+        set_folder_playtime(&tx, folder, *total, *sessions)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Played time on Drive of each game with cached snapshots (by their folder).
+pub fn playtime_by_game(c: &Connection) -> AppResult<HashMap<String, u64>> {
+    let mut stmt = c.prepare(
+        "SELECT s.game_id, MAX(p.total_secs) FROM cloud_snapshots s JOIN cloud_playtime p ON p.folder_id = s.folder_id GROUP BY s.game_id",
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0))))?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    Ok(rows)
+}
+
 /// Records a verified upload in one transaction: the new hashes and folder,
 /// the snapshot row, and the rows of pruned snapshots.
 pub fn record_backup(c: &mut Connection, mark: &BackupMark<'_>, uploaded: &Snapshot, pruned: &[String], now: i64) -> AppResult<()> {
@@ -510,6 +562,7 @@ pub fn replace_snapshots(c: &mut Connection, rows: &[SnapshotRow<'_>], folders: 
 pub fn clear_remote_state(c: &mut Connection) -> AppResult<()> {
     let tx = c.transaction()?;
     tx.execute("DELETE FROM cloud_snapshots", [])?;
+    tx.execute("DELETE FROM cloud_playtime", [])?;
     tx.execute("UPDATE game_save_configs SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
     tx.execute("UPDATE standalone_saves SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
     for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC, KEY_SCANNED_AT] {
@@ -689,6 +742,33 @@ mod tests {
             insert_snapshot(c, &SnapshotRow { snapshot: &d, folder_id: "f-d" })?;
             move_snapshots(c, "old", "g1", "Hades", None)?;
             assert_eq!(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE id = 'd'", [], |r| r.get::<_, String>(0))?, "f-d");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn playtime_is_read_from_the_library_and_cached_per_folder() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs) VALUES ('g1', 200, 260, 60), ('g1', 100, 130, 30)",
+                [],
+            )?;
+            // Still running: not a finished session yet.
+            c.execute("INSERT INTO play_sessions (game_id, started_at) VALUES ('g1', 300)", [])?;
+            let local = local_sessions(c, "g1")?;
+            assert_eq!(local.iter().map(|s| s.started_at).collect::<Vec<_>>(), vec![100, 200]);
+
+            let (mine, gone) = (snap("a", "g1", 1), snap("b", "gone", 2));
+            replace_snapshots(c, &[SnapshotRow { snapshot: &mine, folder_id: "f1" }, SnapshotRow { snapshot: &gone, folder_id: "f2" }], &[], 3)?;
+            replace_playtime(c, &[("f2".into(), 7_200, 4), ("f9".into(), 5, 1)])?;
+            let by_game = playtime_by_game(c)?;
+            assert_eq!(by_game.get("gone"), Some(&7_200));
+            assert_eq!(by_game.get("g1"), None);
+            set_folder_playtime(c, "f1", 90, 2)?;
+            assert_eq!(playtime_by_game(c)?.get("g1"), Some(&90));
+            clear_remote_state(c)?;
+            assert!(playtime_by_game(c)?.is_empty());
             Ok(())
         })
     }
