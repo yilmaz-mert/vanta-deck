@@ -95,6 +95,18 @@ export const shell: Messages["shell"] = {
       download: "Download",
     },
   },
+  /** The title bar's notice history (Step 16.11). */
+  history: {
+    quiet: "Notices",
+    quietLabel: "Notice history",
+    unit: (n: number) => (n === 1 ? "notice" : "notices"),
+    unreadLabel: (n: number) => (n === 1 ? "1 unread notice" : `${n} unread notices`),
+    title: "Notices",
+    clear: "Clear",
+    unread: "Faded before you saw them",
+    earlier: "Earlier",
+    kept: (n: number) => `Kept for this session only, ${n} at most.`,
+  },
   sleep: {
     title: "The PC will go to sleep",
     description: (rule) => `Rule "${rule}": all downloads finished.`,

@@ -16,7 +16,7 @@ export type StepId =
   | "dns" | "dpi" | "fans" | "services"
   | "catalogInstalls" | "settingsWindow" | "pagePolish" | "inkMotion" | "uninstall" | "dodi"
   | "trayStart" | "lessFlicker" | "portrait" | "updater" | "steadyButtons" | "brush"
-  | "cloudReinstall" | "playtimeSync" | "gameFirst" | "folderMap" | "coverFlight" | "inkTheme" | "cloudGaps" | "lightPastel" | "accentPicker" | "folderNest"
+  | "cloudReinstall" | "playtimeSync" | "gameFirst" | "folderMap" | "coverFlight" | "inkTheme" | "cloudGaps" | "lightPastel" | "accentPicker" | "folderNest" | "noticeHistory"
   | "gameTone" | "otherStores" | "gameMode" | "noticeLog" | "installForget" | "freeSpace"
   | "gameStatus" | "seasons";
 
@@ -79,10 +79,11 @@ export const ROADMAP: ReadonlyArray<Stage> = [
       step("lightPastel", "16.8"),
       step("accentPicker", "16.9"),
       step("folderNest", "16.10"),
-      step("gameTone", "D5", "current"),
+      step("noticeHistory", "16.11"),
+      step("noticeLog", "F5", "current"),
+      step("gameTone", "D5", "next"),
       step("otherStores", "F1+F9", "next"),
       step("gameMode", "F3", "next"),
-      step("noticeLog", "F2+F5", "next"),
       step("installForget", "", "next"),
       step("freeSpace", "", "next"),
       step("gameStatus", "D3", "next"),

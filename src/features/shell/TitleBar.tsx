@@ -5,6 +5,7 @@ import { useUiStore } from "@/app/ui-store";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { KeyCombo } from "@/components/ui/kbd";
 import { UpdateChip } from "@/features/update";
+import { NoticeHistoryChip } from "./NoticeHistory";
 import { useT } from "@/i18n";
 import { appWindow, ipc } from "@/lib/tauri";
 import { useSubscription } from "@/lib/use-subscription";
@@ -49,7 +50,8 @@ export function TitleBar() {
       </button>
 
       <div data-tauri-drag-region className="flex h-full items-center justify-self-end">
-      {/* Takes room from the empty right side only: the search box stays in the middle. */}
+      {/* Take room from the empty right side only: the search box stays in the middle. */}
+      <NoticeHistoryChip />
       <UpdateChip />
       <nav className="flex h-full" aria-label={t.windowControls}>
         <WindowButton label={t.minimize} onClick={appWindow.minimize}>

@@ -39,7 +39,7 @@ export function UpdateChip() {
       disabled={running}
       onClick={() => void installUpdate()}
       className={cn(
-        "relative mr-2 flex h-7 items-center gap-1.5 overflow-hidden rounded-md border px-2.5 text-[12px] font-medium transition-colors duration-150",
+        "relative mr-2 flex h-7 shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border px-2.5 text-[12px] font-medium transition-colors duration-150",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring",
         chip.kind === "failed"
           ? "border-hairline text-warning hover:bg-elevated"

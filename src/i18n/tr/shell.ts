@@ -97,6 +97,18 @@ export const shell = {
       download: "İndirme",
     },
   },
+  /** The title bar's notice history (Step 16.11). */
+  history: {
+    quiet: "Bildirimler",
+    quietLabel: "Bildirim geçmişi",
+    unit: (_n: number) => "bildirim",
+    unreadLabel: (n: number) => `${n} okunmamış bildirim`,
+    title: "Bildirimler",
+    clear: "Temizle",
+    unread: "Görmeden kaybolanlar",
+    earlier: "Daha önce",
+    kept: (n: number) => `Yalnızca bu oturumda, en çok ${n} bildirim tutulur.`,
+  },
   sleep: {
     title: "Sistem uyutulacak",
     description: (rule: string) => `"${rule}" kuralı: tüm indirmeler bitti.`,
