@@ -221,7 +221,6 @@ export const hardware: Messages["hardware"] = {
   },
   remove: {
     action: "Remove Hardware & Fan Service",
-    running: "Removing…",
     title: "Remove the hardware service?",
     body: "Windows asks for administrator approval once.",
     points: [

@@ -4,6 +4,7 @@ import { useLibrary } from "@/app/library";
 import { openUninstall, useUninstall } from "@/app/uninstall";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { useT } from "@/i18n";
 import type { Game } from "@/lib/tauri";
 import { uninstallBlock } from "@/lib/uninstall-rules";
@@ -52,10 +53,9 @@ export function UninstallRow({ game }: { game: Game }) {
           {reason ?? u.hint}
         </p>
       </div>
-      <Button size="sm" disabled={reason !== null} title={reason ?? undefined} aria-describedby="uninstall-game-desc" onClick={() => openUninstall(game)}>
-        {removing ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
-        {removing ? u.working : u.action}
-      </Button>
+      <BusyButton busy={removing} icon={<Trash2 />} size="sm" disabled={reason !== null} title={reason ?? undefined} aria-describedby="uninstall-game-desc" onClick={() => openUninstall(game)}>
+        {u.action}
+      </BusyButton>
     </div>
   );
 }

@@ -229,7 +229,6 @@ export const hardware = {
   },
   remove: {
     action: "Donanım & Fan Servisini Kaldır",
-    running: "Kaldırılıyor…",
     title: "Donanım servisi kaldırılsın mı?",
     body: "Windows bir kez yönetici onayı ister.",
     points: [

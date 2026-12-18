@@ -129,7 +129,6 @@ export const maintenance: Messages["maintenance"] = {
     shaderSelected: "Shader caches are selected: games start a little slower the first time while they rebuild them.",
     launchersOpen: "Files in use by a running Steam, Epic or Discord are skipped; account sessions are left alone.",
     total: "Total {size}. Files in use are skipped.",
-    cleaning: "Cleaning…",
     clean: "Clean",
     measuringShort: "Measuring",
     absent: "none",

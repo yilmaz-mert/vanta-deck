@@ -74,9 +74,7 @@ export const network: Messages["network"] = {
     apply: "Apply (IPv4 + IPv6 DoH)",
     applyPlain: "Apply",
     alreadyApplied: "This provider is already in use and your queries are encrypted.",
-    applying: "Applying…",
     reset: "Back to Automatic (DHCP)",
-    resetting: "Going back…",
     elevationNote: "Windows asks for administrator approval once. Your earlier settings are kept.",
     notices: {
       applied: (name) => `DNS changed: ${name}`,
@@ -133,7 +131,6 @@ export const network: Messages["network"] = {
     targets: { discord: "Discord", steam: "Steam" },
     test: {
       run: "Connection Test",
-      running: "Trying…",
       hint: "Opens one real connection each to Discord and to Steam, which the DPI engine leaves alone.",
       withEngine: "With the DPI engine on:",
       withoutEngine: "With the DPI engine off:",
@@ -142,7 +139,6 @@ export const network: Messages["network"] = {
     },
     search: {
       run: "Find the Best Profile",
-      running: "Trying profiles…",
       progress: "The four profiles are tried one after another; it takes half a minute at most. Your current profile comes back afterwards.",
       hint: "Tries the four profiles one after another and compares Discord and Steam.",
       needsRunning: "Start the DPI engine first.",
@@ -223,7 +219,6 @@ export const network: Messages["network"] = {
     },
     remove: {
       action: "Remove DPI Engine",
-      running: "Removing…",
       title: "Remove the DPI engine?",
       body: "Windows asks for administrator approval once.",
       points: [

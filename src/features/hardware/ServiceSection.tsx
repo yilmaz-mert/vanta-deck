@@ -3,9 +3,9 @@ import { useCoreStatus } from "@/app/core-status";
 import { loadHardware, useFreshHardware, useHardware } from "@/app/hardware";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
-import { VantaLoader } from "@/components/brand/VantaLoader";
 import { SERVICE_TONES } from "@/components/network/DpiBadge";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { ServiceCard } from "@/components/ui/service-card";
@@ -102,10 +102,9 @@ function Actions({ state }: { state: HardwareState }) {
         text={async () => hardwareDiagnosis(version, state, await ipc.hardware.nextTelemetry(null).catch(() => null))}
         onFail={(e) => notify({ tone: "error", title: s.copyFailed, message: errorMessage(e) })}
       />
-      <Button size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy !== null} onClick={() => ask({ what: "uninstall" })}>
-        {busy === "uninstall" ? <VantaLoader size={16} tone="mono" /> : <Trash2 aria-hidden />}
-        {busy === "uninstall" ? m.hardware.remove.running : s.remove}
-      </Button>
+      <BusyButton busy={busy === "uninstall"} icon={<Trash2 aria-hidden />} size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy !== null} onClick={() => ask({ what: "uninstall" })}>
+        {s.remove}
+      </BusyButton>
     </>
   );
 }

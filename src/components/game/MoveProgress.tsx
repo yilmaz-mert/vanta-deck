@@ -1,7 +1,7 @@
+import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatBytes } from "@/app/library";
-import { VantaLoader } from "@/components/brand/VantaLoader";
-import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
@@ -66,10 +66,9 @@ export function MoveProgress({ progress, cancelling, onCancel }: { progress: Gam
         </div>
       </DialogBody>
       <DialogFooter className="justify-end">
-        <Button onClick={onCancel} disabled={cancelling || !cancellable}>
-          {cancelling ? <VantaLoader size={16} tone="mono" /> : null}
-          {cancelling ? m.cancelling : m.cancel}
-        </Button>
+        <BusyButton busy={cancelling} icon={<X aria-hidden />} onClick={onCancel} disabled={cancelling || !cancellable}>
+          {m.cancel}
+        </BusyButton>
       </DialogFooter>
     </>
   );

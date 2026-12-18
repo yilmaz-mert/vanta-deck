@@ -12,6 +12,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Trash2,
+  X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { requestScan } from "@/app/library";
@@ -399,7 +400,7 @@ function VerifySection({
         </div>
         <Button size="sm" onClick={onVerify} disabled={verifying}>
           {verifying ? <VantaLoader size={14} value={ratio} /> : <ShieldCheck />}
-          {verifying ? i.verifying : report ? i.reverify : i.verify}
+          {report ? i.reverify : i.verify}
         </Button>
       </div>
       {verifying ? <ProgressBar className="mt-3" label={title} value={progress ? ratio : null} state="neutral" /> : null}
@@ -496,8 +497,8 @@ function EngineRunningView({ install, onClose }: { install: InstallProgress; onC
       <DialogFooter className="justify-end">
         {buttons.cancel ? (
           <Button onClick={() => void cancel()} disabled={buttons.cancelDisabled || cancelling}>
-            {buttons.cancelDisabled ? <VantaLoader size={16} tone="mono" /> : null}
-            {buttons.cancelDisabled ? i.engine.stopping : i.engine.cancel}
+            {buttons.cancelDisabled ? <VantaLoader size={16} tone="mono" /> : <X aria-hidden />}
+            {i.engine.cancel}
           </Button>
         ) : null}
         <Button variant="primary" onClick={onClose}>

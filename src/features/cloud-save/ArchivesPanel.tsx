@@ -2,8 +2,8 @@ import { ChevronDown, HardDriveDownload, History, ScanSearch } from "lucide-reac
 import { useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
-import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -33,10 +33,9 @@ export function ArchivesPanel() {
       <PanelHeader
         title={a.title}
         aside={
-          <Button size="sm" onClick={() => void scan()} disabled={scanning}>
-            {scanning ? <VantaLoader tone="mono" /> : <ScanSearch />}
-            {scanning ? a.scanning : a.scan}
-          </Button>
+          <BusyButton busy={scanning} icon={<ScanSearch />} size="sm" onClick={() => void scan()} disabled={scanning}>
+            {a.scan}
+          </BusyButton>
         }
       />
       {archives.length === 0 ? (

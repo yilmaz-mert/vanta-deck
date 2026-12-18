@@ -1,6 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { VantaLoader } from "@/components/brand/VantaLoader";
-import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Strip } from "@/components/ui/strip";
 import { useT } from "@/i18n";
 import { installDpi, useDpi } from "./dpi-store";
@@ -10,10 +9,9 @@ export function RepairButton({ label, primary = false }: { label: string; primar
   const t = useT().network.dpi;
   const busy = useDpi((s) => s.busy);
   return (
-    <Button size="sm" variant={primary ? "primary" : "secondary"} disabled={busy !== null} title={t.setup.repairHint} onClick={() => void installDpi()}>
-      {busy === "install" ? <VantaLoader size={16} tone="mono" /> : <RefreshCw aria-hidden />}
-      {busy === "install" ? t.setup.installing : label}
-    </Button>
+    <BusyButton busy={busy === "install"} icon={<RefreshCw aria-hidden />} size="sm" variant={primary ? "primary" : "secondary"} disabled={busy !== null} title={t.setup.repairHint} onClick={() => void installDpi()}>
+      {label}
+    </BusyButton>
   );
 }
 

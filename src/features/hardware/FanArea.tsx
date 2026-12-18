@@ -1,7 +1,7 @@
 import { Play } from "lucide-react";
 import { useHardware } from "@/app/hardware";
 import { VantaLoader } from "@/components/brand/VantaLoader";
-import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Panel } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
@@ -69,10 +69,9 @@ function OffPanel({ state, silent }: { state: HardwareState; silent: boolean }) 
         {silent ? (
           <RepairButton label={m.hardware.setup.repair} />
         ) : (
-          <Button variant="primary" disabled={busy !== null} onClick={() => void startHardware()}>
-            {busy === "start" ? <VantaLoader size={16} tone="mono" /> : <Play aria-hidden />}
-            {busy === "start" ? m.hardware.starting : m.hardware.start}
-          </Button>
+          <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} variant="primary" disabled={busy !== null} onClick={() => void startHardware()}>
+            {m.hardware.start}
+          </BusyButton>
         )}
       </div>
       {silent ? null : (

@@ -44,7 +44,7 @@ export function NetworkPage() {
         onChange={setTab}
       >
         {tab === "dns" ? (
-          <StripAction variant="ghost" disabled={loading || changing} onClick={() => void loadDns()} label={loading ? t.refreshing : t.refresh}>
+          <StripAction variant="ghost" disabled={loading || changing} onClick={() => void loadDns()} label={t.refresh}>
             {reloading ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
           </StripAction>
         ) : null}

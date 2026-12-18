@@ -29,10 +29,23 @@ test("a corner outside the theme's scale is one of those worked out already", ()
 });
 
 test("a panel's title has an icon only where it tells two panels apart", () => {
-  const withIcon = files.filter(({ text }) => /<PanelHeader\b[^>]*?\sicon=/.test(text)).map(({ path }) => path);
+  // Its own props only: an `icon` inside `aside={<BusyButton icon=… />}` is the button's.
+  const withIcon = files.filter(({ text }) => /<PanelHeader\b(?:[^>{]|\{[^{}]*\})*?\sicon=/.test(text)).map(({ path }) => path);
   assert.deepEqual(withIcon.sort(), ["components/ui/service-card.tsx", "features/network/DpiDomains.tsx"]);
 });
 
 test("a card takes its look from panel.tsx", () => {
   assert.deepEqual(strays(/\b(rounded-\[14px\] border border-card-border bg-surface)/g, []).map((s) => s.split(":")[0]), ["components/ui/panel.tsx"]);
+});
+
+test("a busy button keeps its label; only the icon turns into the loader (BusyButton)", () => {
+  // FetchArtwork counts the covers it has fetched in its label, on purpose.
+  const swaps = files.flatMap(({ path, text }) =>
+    [...text.matchAll(/<Button\b[^\n]*>\r?\n\s*\{([^{}?\n]+?) \? <VantaLoader[^>]*\/> : [^\n]*\}\r?\n\s*\{\1 \? /g)].map((m) => `${path}:${text.slice(0, m.index).split("\n").length}`),
+  );
+  assert.deepEqual(swaps.filter((s) => !s.startsWith("features/library/FetchArtwork.tsx")), []);
+  const stripLabels = files.flatMap(({ path, text }) =>
+    [...text.matchAll(/<StripAction\b[\s\S]*?\blabel=\{([^}]*)\}/g)].filter((m) => m[1].includes("?")).map((m) => `${path} ${m[1]}`),
+  );
+  assert.deepEqual(stripLabels, []);
 });

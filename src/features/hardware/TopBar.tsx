@@ -2,8 +2,8 @@ import { Gauge, Play, ServerCog, Square, Undo2 } from "lucide-react";
 import { useId } from "react";
 import { useHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
-import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Panel } from "@/components/ui/panel";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
@@ -179,10 +179,17 @@ function ServiceButtons({ state }: { state: HardwareState }) {
   const working = busy === "start" || busy === "stop";
   return (
     <>
-      <Button size="sm" className="min-w-[96px]" disabled={busy !== null} title={running ? t.commands.stop : t.commands.start} onClick={() => void (running ? stopHardware() : startHardware())}>
-        {working ? <VantaLoader size={16} tone="mono" /> : running ? <Square aria-hidden /> : <Play aria-hidden />}
-        {busy === "stop" ? t.stopping : busy === "start" ? t.starting : running ? t.stop : t.start}
-      </Button>
+      <BusyButton
+        busy={working}
+        icon={running ? <Square aria-hidden /> : <Play aria-hidden />}
+        size="sm"
+        className="min-w-[96px]"
+        disabled={busy !== null}
+        title={running ? t.commands.stop : t.commands.start}
+        onClick={() => void (running ? stopHardware() : startHardware())}
+      >
+        {running ? t.stop : t.start}
+      </BusyButton>
       <Button size="icon" variant="ghost" className="-mr-1" aria-label={m.settings.services.open} title={m.settings.services.open} onClick={() => openSettings("services")}>
         <ServerCog aria-hidden />
       </Button>

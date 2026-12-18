@@ -74,9 +74,7 @@ export const network = {
     apply: "Uygula (IPv4 + IPv6 DoH)",
     applyPlain: "Uygula",
     alreadyApplied: "Bu sağlayıcı zaten kullanımda ve sorguların şifreli.",
-    applying: "Uygulanıyor…",
     reset: "Otomatiğe Dön (DHCP)",
-    resetting: "Geri alınıyor…",
     elevationNote: "Windows bir kez yönetici onayı ister. Önceki ayarların saklanır.",
     notices: {
       applied: (name: string) => `DNS değişti: ${name}`,
@@ -133,7 +131,6 @@ export const network = {
     targets: { discord: "Discord", steam: "Steam" },
     test: {
       run: "Bağlantı Testi",
-      running: "Deneniyor…",
       hint: "Discord'a ve DPI motorunun dokunmadığı Steam'e gerçek birer bağlantı açar.",
       withEngine: "DPI motoru açıkken:",
       withoutEngine: "DPI motoru kapalıyken:",
@@ -142,7 +139,6 @@ export const network = {
     },
     search: {
       run: "En İyi Profili Bul",
-      running: "Profiller deneniyor…",
       progress: "Dört profil sırayla deneniyor, en fazla yarım dakika sürer. Bitince şimdiki profiline dönülür.",
       hint: "Dört profili sırayla dener, Discord ve Steam sonuçlarını karşılaştırır.",
       needsRunning: "Önce DPI motorunu başlat.",
@@ -228,7 +224,6 @@ export const network = {
     },
     remove: {
       action: "DPI Motorunu Kaldır",
-      running: "Kaldırılıyor…",
       title: "DPI motoru kaldırılsın mı?",
       body: "Windows bir kez yönetici onayı ister.",
       points: [

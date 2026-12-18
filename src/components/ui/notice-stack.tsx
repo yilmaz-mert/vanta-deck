@@ -36,7 +36,8 @@ export function NoticeStack({
       data-beside-dialog
       className={cn("pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(360px,calc(100vw-32px))] flex-col gap-2", className)}
     >
-      <AnimatePresence initial={false}>
+      {/* popLayout: a closing notice leaves its place at once, the others move up with it. */}
+      <AnimatePresence initial={false} mode="popLayout">
         {notices.map((notice) => {
           const Icon = ICONS[notice.tone];
           return (

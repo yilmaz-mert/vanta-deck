@@ -13,6 +13,16 @@ const FADE_MS = 240;
 const LONGEST_MS = 6000;
 /** The first page waits no longer than this for its data. */
 const DATA_MS = 1500;
+/** Nor this for its fonts (bundled, so they are usually there at once). */
+const FONTS_MS = 400;
+
+/**
+ * The fonts the first page uses: shown before them, its text would be drawn in the
+ * fallback font and then jump to the real one (`font-display: swap`).
+ */
+function fontsSettled(): Promise<void> {
+  return Promise.race([document.fonts.ready.then(() => undefined), new Promise<void>((resolve) => window.setTimeout(resolve, FONTS_MS))]);
+}
 
 /**
  * The overview's first look needs the library and the cloud status: before
@@ -53,6 +63,7 @@ export function announceMain(): void {
   void events
     .onSplashOver(arrive)
     .then(dataSettled)
+    .then(fontsSettled)
     .then(() => ipc.mainReady())
     .then((waiting) => {
       // No splash, or a page loaded again long after it.

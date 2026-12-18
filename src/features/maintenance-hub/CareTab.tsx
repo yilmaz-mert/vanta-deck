@@ -6,6 +6,7 @@ import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -524,10 +525,9 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
                 {t.common.cancel}
               </Button>
             </DialogClose>
-            <Button variant="primary" disabled={cleaning || scanning} onClick={clean}>
-              {cleaning ? <VantaLoader tone="mono" /> : <Eraser aria-hidden />}
-              {cleaning ? c.cleaning : c.clean}
-            </Button>
+            <BusyButton busy={cleaning} icon={<Eraser aria-hidden />} variant="primary" disabled={cleaning || scanning} onClick={clean}>
+              {c.clean}
+            </BusyButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>

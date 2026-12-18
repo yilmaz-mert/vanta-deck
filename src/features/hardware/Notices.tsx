@@ -1,7 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useMemo } from "react";
-import { VantaLoader } from "@/components/brand/VantaLoader";
-import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Strip } from "@/components/ui/strip";
 import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
@@ -14,10 +13,9 @@ export function RepairButton({ label, primary = false }: { label: string; primar
   const t = useT().hardware.setup;
   const busy = useHardwarePage((s) => s.busy);
   return (
-    <Button size="sm" variant={primary ? "primary" : "secondary"} disabled={busy !== null} title={t.repairHint} onClick={() => void installHardware()}>
-      {busy === "install" ? <VantaLoader size={16} tone="mono" /> : <RefreshCw aria-hidden />}
-      {busy === "install" ? t.installing : label}
-    </Button>
+    <BusyButton busy={busy === "install"} icon={<RefreshCw aria-hidden />} size="sm" variant={primary ? "primary" : "secondary"} disabled={busy !== null} title={t.repairHint} onClick={() => void installHardware()}>
+      {label}
+    </BusyButton>
   );
 }
 

@@ -32,9 +32,9 @@ import {
 import { formatAgo } from "@/app/cloud";
 import { useLibrary } from "@/app/library";
 import { torrentStateText, useTorrents } from "@/app/torrents";
-import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { CARD, Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
@@ -319,10 +319,9 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title={a.testTitle}>
-            {testing ? <VantaLoader tone="mono" /> : <FlaskConical aria-hidden />}
-            {testing ? a.testing : a.test}
-          </Button>
+          <BusyButton busy={testing} icon={<FlaskConical aria-hidden />} size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title={a.testTitle}>
+            {a.test}
+          </BusyButton>
           {confirm ? (
             <>
               <Button size="sm" variant="danger" onClick={() => void removeRule(rule.id)}>

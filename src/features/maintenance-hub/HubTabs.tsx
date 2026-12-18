@@ -5,6 +5,7 @@ import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { StripAction, TAB_BADGE, TabStrip } from "@/components/ui/tab-strip";
 import { useT } from "@/i18n";
+import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { cleanableBytes } from "./care";
 import { remeasureStorage } from "./folder-store";
@@ -51,11 +52,13 @@ function TabActions({ tab }: { tab: HubTab }) {
   const scanning = useSystem((s) => s.scanning);
   const scannedAt = useSystem((s) => s.care?.scannedAt ?? null);
   const setRuleDialog = useHub((s) => s.setRuleDialog);
+  const measuringShown = useSteady(measuring);
+  const scanningShown = useSteady(scanning);
 
   if (tab === "storage") {
     return (
-      <StripAction variant="ghost" disabled={measuring} onClick={remeasureStorage} label={measuring ? m.measuring : m.remeasure}>
-        {measuring ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
+      <StripAction variant="ghost" disabled={measuring} onClick={remeasureStorage} label={m.remeasure}>
+        {measuringShown ? <VantaLoader tone="mono" /> : <RefreshCw aria-hidden />}
       </StripAction>
     );
   }
@@ -67,8 +70,8 @@ function TabActions({ tab }: { tab: HubTab }) {
             {m.lastScan} <span className="numeric text-foreground">{formatAgo(scannedAt)}</span>
           </span>
         ) : null}
-        <StripAction variant="ghost" disabled={scanning} onClick={() => void scanSystem()} label={scanning ? m.scanning : m.rescan}>
-          {scanning ? <VantaLoader tone="mono" /> : <ScanSearch aria-hidden />}
+        <StripAction variant="ghost" disabled={scanning} onClick={() => void scanSystem()} label={m.rescan}>
+          {scanningShown ? <VantaLoader tone="mono" /> : <ScanSearch aria-hidden />}
         </StripAction>
       </>
     );

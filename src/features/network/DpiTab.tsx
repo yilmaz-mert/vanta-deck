@@ -4,6 +4,7 @@ import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { SERVICE_TONES } from "@/components/network/DpiBadge";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -78,10 +79,9 @@ function SetupCard() {
             ))}
           </ul>
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-hairline pt-4">
-            <Button variant="primary" disabled={installing} onClick={() => void installDpi()}>
-              {installing ? <VantaLoader size={16} tone="mono" /> : <Download aria-hidden />}
-              {installing ? t.setup.installing : t.setup.install}
-            </Button>
+            <BusyButton busy={installing} icon={<Download aria-hidden />} variant="primary" disabled={installing} onClick={() => void installDpi()}>
+              {t.setup.install}
+            </BusyButton>
             <p className="max-w-[52ch] text-[12px] leading-relaxed text-faint">{t.setup.note}</p>
           </div>
         </div>
@@ -122,24 +122,20 @@ function StatusPanel({ state }: { state: DpiState }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy !== null} title={t.test.hint} onClick={() => void testAccess()}>
-            {busy === "test" ? <VantaLoader size={16} tone="mono" /> : <Gauge aria-hidden />}
-            {busy === "test" ? t.test.running : t.test.run}
-          </Button>
-          <Button size="sm" disabled={busy !== null || !running} title={running ? t.search.hint : t.search.needsRunning} onClick={() => void findBestProfile()}>
-            {busy === "search" ? <VantaLoader size={16} tone="mono" /> : <Search aria-hidden />}
-            {busy === "search" ? t.search.running : t.search.run}
-          </Button>
+          <BusyButton busy={busy === "test"} icon={<Gauge aria-hidden />} size="sm" disabled={busy !== null} title={t.test.hint} onClick={() => void testAccess()}>
+            {t.test.run}
+          </BusyButton>
+          <BusyButton busy={busy === "search"} icon={<Search aria-hidden />} size="sm" disabled={busy !== null || !running} title={running ? t.search.hint : t.search.needsRunning} onClick={() => void findBestProfile()}>
+            {t.search.run}
+          </BusyButton>
           {running ? (
-            <Button size="sm" disabled={busy !== null} onClick={() => void stopDpi()}>
-              {busy === "stop" ? <VantaLoader size={16} tone="mono" /> : <Square aria-hidden />}
-              {busy === "stop" ? t.stopping : t.stop}
-            </Button>
+            <BusyButton busy={busy === "stop"} icon={<Square aria-hidden />} size="sm" disabled={busy !== null} onClick={() => void stopDpi()}>
+              {t.stop}
+            </BusyButton>
           ) : (
-            <Button size="sm" variant="primary" disabled={busy !== null} onClick={() => void startDpi()}>
-              {busy === "start" ? <VantaLoader size={16} tone="mono" /> : <Play aria-hidden />}
-              {busy === "start" ? t.starting : t.start}
-            </Button>
+            <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} size="sm" variant="primary" disabled={busy !== null} onClick={() => void startDpi()}>
+              {t.start}
+            </BusyButton>
           )}
           <Button size="icon" variant="ghost" className="-mr-1.5" aria-label={m.settings.services.open} title={m.settings.services.open} onClick={() => openSettings("services")}>
             <ServerCog aria-hidden />

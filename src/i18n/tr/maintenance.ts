@@ -128,7 +128,6 @@ export const maintenance = {
     shaderSelected: "Gölgelendirici önbellekleri seçili: oyunlar ilk açılışta biraz yavaş başlayıp bunları yeniden derler.",
     launchersOpen: "Açık olan Steam, Epic ya da Discord'un kullandığı dosyalar atlanır; hesap oturumlarına dokunulmaz.",
     total: "Toplam {size}. Kullanımdaki dosyalar atlanır.",
-    cleaning: "Temizleniyor…",
     clean: "Temizle",
     measuringShort: "Ölçülüyor",
     absent: "yok",

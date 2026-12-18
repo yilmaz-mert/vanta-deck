@@ -1,9 +1,9 @@
 import { ShieldCheck, Trash2 } from "lucide-react";
 import { useCoreStatus } from "@/app/core-status";
 import { notify } from "@/app/notices";
-import { VantaLoader } from "@/components/brand/VantaLoader";
 import { SERVICE_TONES } from "@/components/network/DpiBadge";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { ServiceCard } from "@/components/ui/service-card";
@@ -100,10 +100,9 @@ function Actions({ state }: { state: DpiState }) {
         text={() => Promise.resolve(dpiDiagnosis(version, state))}
         onFail={(e) => notify({ tone: "error", title: s.copyFailed, message: errorMessage(e) })}
       />
-      <Button size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy !== null} onClick={() => ask("uninstall")}>
-        {busy === "uninstall" ? <VantaLoader size={16} tone="mono" /> : <Trash2 aria-hidden />}
-        {busy === "uninstall" ? m.network.dpi.remove.running : s.remove}
-      </Button>
+      <BusyButton busy={busy === "uninstall"} icon={<Trash2 aria-hidden />} size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy !== null} onClick={() => ask("uninstall")}>
+        {s.remove}
+      </BusyButton>
     </>
   );
 }

@@ -22,7 +22,15 @@ export function GameCover({ game, className, eager = false }: { game: CoverGame;
           loading={eager ? "eager" : "lazy"}
           decoding="async"
           draggable={false}
-          className="absolute inset-0 size-full object-cover"
+          // A cover still on its way fades in; one already decoded (from the cache, or a card the
+          // virtual grid mounts again while scrolling) is there at once, so scrolling does not blink.
+          ref={(img) => {
+            if (img?.complete) img.dataset.loaded = "";
+          }}
+          onLoad={(e) => {
+            e.currentTarget.dataset.loaded = "";
+          }}
+          className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-200 ease-out data-loaded:opacity-100 motion-reduce:transition-none"
         />
       ) : (
         <CoverPlate id={game.id} title={game.title} />

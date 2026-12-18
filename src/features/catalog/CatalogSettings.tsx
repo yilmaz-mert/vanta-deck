@@ -5,6 +5,7 @@ import { useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -61,10 +62,9 @@ export function CatalogSourcesPanel() {
             disabled={adding}
           />
         </Field>
-        <Button type="submit" variant="primary" disabled={adding || bulkRunning || url.trim() === ""} className="mt-[22px]">
-          <Plus aria-hidden />
-          {adding ? s.adding : s.add}
-        </Button>
+        <BusyButton busy={adding} icon={<Plus aria-hidden />} type="submit" variant="primary" disabled={adding || bulkRunning || url.trim() === ""} className="mt-[22px]">
+          {s.add}
+        </BusyButton>
       </form>
       <BulkAdd disabled={adding} />
       <ul className="mt-4 flex flex-col px-5 pb-4">
@@ -132,10 +132,9 @@ function BulkAdd({ disabled }: { disabled: boolean }) {
             />
           </Field>
           <div className="mt-2 flex justify-end">
-            <Button size="sm" onClick={() => void start()} disabled={disabled || running !== null || count === 0}>
-              <Plus aria-hidden />
-              {running ? s.adding : s.bulkStart(count)}
-            </Button>
+            <BusyButton busy={running !== null} icon={<Plus aria-hidden />} size="sm" onClick={() => void start()} disabled={disabled || running !== null || count === 0}>
+              {s.bulkStart(count)}
+            </BusyButton>
           </div>
           {result ? (
             <div role="status" className="mt-3 rounded-lg border border-card-border py-2.5 pr-2 pl-3 text-[12px]">

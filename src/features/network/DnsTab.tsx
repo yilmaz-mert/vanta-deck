@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
@@ -153,10 +154,9 @@ function Providers({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) {
         <h2 id="dns-providers" className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
           {t.providers}
         </h2>
-        <Button size="sm" disabled={probing} title={t.probeHint} onClick={() => void probeDns()}>
-          {probing ? <VantaLoader size={16} tone="mono" /> : <Gauge aria-hidden />}
-          {probing ? t.probing : t.probe}
-        </Button>
+        <BusyButton busy={probing} icon={<Gauge aria-hidden />} size="sm" disabled={probing} title={t.probeHint} onClick={() => void probeDns()}>
+          {t.probe}
+        </BusyButton>
       </div>
 
       <div role="radiogroup" aria-labelledby="dns-providers" className="mt-3 grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
@@ -168,19 +168,19 @@ function Providers({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) {
       {selected === "custom" ? <CustomFields disabled={changing !== null} /> : null}
 
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <Button
+        <BusyButton
+          busy={changing === "apply"}
+          icon={<ShieldCheck aria-hidden />}
           variant="primary"
           disabled={changing !== null || nothingToDo}
           title={nothingToDo ? t.alreadyApplied : undefined}
           onClick={() => void applyDns(adapter.interfaceIndex, selected)}
         >
-          {changing === "apply" ? <VantaLoader size={16} tone="mono" /> : <ShieldCheck aria-hidden />}
-          {changing === "apply" ? t.applying : complete ? t.apply : t.applyPlain}
-        </Button>
-        <Button disabled={changing !== null || (adapter.ipv4.automatic && adapter.ipv6.automatic)} onClick={() => void resetDns(adapter.interfaceIndex)}>
-          {changing === "reset" ? <VantaLoader size={16} tone="mono" /> : <RotateCcw aria-hidden />}
-          {changing === "reset" ? t.resetting : t.reset}
-        </Button>
+          {complete ? t.apply : t.applyPlain}
+        </BusyButton>
+        <BusyButton busy={changing === "reset"} icon={<RotateCcw aria-hidden />} disabled={changing !== null || (adapter.ipv4.automatic && adapter.ipv6.automatic)} onClick={() => void resetDns(adapter.interfaceIndex)}>
+          {t.reset}
+        </BusyButton>
         <p className="text-[12px] text-faint">{t.elevationNote}</p>
       </div>
 
