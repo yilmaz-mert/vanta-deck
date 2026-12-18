@@ -82,7 +82,7 @@ function GameCard({ game }: { game: Game }) {
           />
         </button>
 
-        {running ? <PlayingBadge className="absolute top-2 left-2" /> : null}
+        {running ? <PlayingBadge onImage className="absolute top-2 left-2" /> : null}
 
         <button
           type="button"

@@ -153,7 +153,8 @@ export function AutomationTab() {
         {logs.length === 0 ? (
           <Panel className="col-span-12 @4xl:col-span-5">
             <PanelHeader title={a.recentRuns} />
-            <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{a.noLogs}</p>
+            {/* Rules and runs are read together: until then "no runs" would be a guess (its room stays). */}
+            <p className={cn("px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground", rules === null && "invisible")}>{a.noLogs}</p>
           </Panel>
         ) : (
           // As tall as the rules beside it (360 px at least), never taller: the panel is out of the flow and its list scrolls.

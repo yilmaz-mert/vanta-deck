@@ -8,6 +8,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { powerPlanName } from "@/lib/power-plan";
+import { cn } from "@/lib/utils";
 import { cleanableSplit, runtimeReadiness } from "./care";
 import { DriveBar } from "./DriveBar";
 import { isCrowded } from "./disk";
@@ -124,7 +125,11 @@ export function MaintenanceSummaryCard() {
           type="button"
           onClick={() => openHub("automation")}
           title={m.commands.automation}
-          className="min-w-0 truncate rounded text-left tabular-nums outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className={cn(
+            "min-w-0 truncate rounded text-left tabular-nums outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+            // Until the rules are read, "no rules" would be a guess (its room stays).
+            rules === null && "invisible",
+          )}
         >
           {ruleStatus(enabled.map((r) => ruleDisplayName(r.name)), inForce.map((r) => ruleDisplayName(r.name)), lastLog ? `${lastLog.event}, ${formatAgo(lastLog.at)}` : null)}
         </button>

@@ -608,6 +608,8 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
   const [backingUp, setBackingUp] = useState(false);
   const [backedUp, showBackedUp] = useBriefly();
 
+  // Until the list is read, 0 and "no backups yet" would be guesses: their room stays, empty.
+  const reading = games === null;
   const tracked = (games ?? []).filter((g) => !g.ignored && g.paths.length > 0);
   const pending = tracked.filter((g) => g.state === "changed" || g.state === "neverBackedUp").length;
   const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
@@ -631,8 +633,8 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
       {/* Top-aligned like the neighbouring cards: the totals first, then what happened last. */}
       <div className="flex flex-1 flex-col gap-4 px-5 pt-2 pb-4">
         <dl className="grid grid-cols-3 gap-x-4 border-b border-hairline pb-3">
-          <Spec term={c.tracked} value={<span className="numeric">{tracked.length}</span>} />
-          <Spec term={c.pending} value={<span className={cn("numeric", pending > 0 && "text-warning")}>{pending}</span>} />
+          <Spec term={c.tracked} value={<span className={cn("numeric", reading && "invisible")}>{tracked.length}</span>} />
+          <Spec term={c.pending} value={<span className={cn("numeric", pending > 0 && "text-warning", reading && "invisible")}>{pending}</span>} />
           <Spec term={c.lastSync} value={<span className="numeric">{formatAgo(lastSyncAt)}</span>} />
         </dl>
         {active ? (
@@ -657,7 +659,7 @@ function ConnectedCloudCard({ keep, lastSyncAt, email }: { keep: number; lastSyn
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-muted-foreground">{c.empty}</p>
+          <p className={cn("text-[13px] text-muted-foreground", reading && "invisible")}>{c.empty}</p>
         )}
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-hairline px-5 py-3">

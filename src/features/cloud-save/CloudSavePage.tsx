@@ -212,13 +212,15 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
   const p = useT().cloud.page;
   const games = useCloud((s) => s.games);
   const libraryCount = useLibrary((s) => s.games.length);
+  // Until the library is read, "no games" would be a guess.
+  const libraryRead = useLibrary((s) => s.load !== "loading");
   const navigate = useUiStore((s) => s.navigate);
   // What waited for a backup when the page opened comes first, and stays there:
   // a row does not move away while its backup runs.
   const [first, setFirst] = useState<ReadonlySet<string> | null>(null);
   if (games !== null && first === null) setFirst(new Set(games.filter(isPending).map((g) => g.gameId)));
 
-  if (games === null) return null;
+  if (games === null || !libraryRead) return null;
   if (libraryCount === 0) {
     return (
       <EmptyState
