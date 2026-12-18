@@ -1,5 +1,6 @@
 import { Check, Play } from "lucide-react";
 import { type FormEvent, lazy, type ReactNode, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
+import { AccentStudio } from "./AccentStudio";
 import {
   ACCENT_PRESETS,
   changeAppearance,
@@ -15,8 +16,8 @@ import { LOCALE_NAMES, useT } from "@/i18n";
 import { isHexColor, paintAccent } from "@/lib/palette";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -58,6 +59,7 @@ export function AppearanceSection() {
             <Swatches
               label={t.lightPalette}
               palettes={LIGHT_PALETTES}
+              pastel={a.pastelAccents}
               value={a.lightPalette}
               onChange={(lightPalette) => void changeAppearance({ lightPalette })}
             />
@@ -69,9 +71,18 @@ export function AppearanceSection() {
               <AccentCard theme="dark" palette={a.darkPalette} accent={a.accentDark} onChange={(accentDark) => void changeAppearance({ accentDark })} />
             )}
             {a.mode === "dark" ? null : (
-              <AccentCard theme="light" palette={a.lightPalette} accent={a.accentLight} onChange={(accentLight) => void changeAppearance({ accentLight })} />
+              <AccentCard
+                theme="light"
+                palette={a.lightPalette}
+                pastel={a.pastelAccents}
+                accent={a.accentLight}
+                onChange={(accentLight) => void changeAppearance({ accentLight })}
+              />
             )}
           </div>
+        </Row>
+        <Row id="pastel" label={t.pastel} hint={t.pastelHint}>
+          <Switch aria-label={t.pastel} checked={a.pastelAccents} disabled={a.mode === "dark"} onCheckedChange={(pastelAccents) => void changeAppearance({ pastelAccents })} />
         </Row>
         <Row id="paper" label={t.paper} hint={t.paperHint}>
           <Switch aria-label={t.paper} checked={a.paperTexture} disabled={a.mode === "dark"} onCheckedChange={(paperTexture) => void changeAppearance({ paperTexture })} />
@@ -127,15 +138,18 @@ function Row({ id, label, hint, children }: { id: string; label: string; hint?: 
   );
 }
 
-/** Each card carries its own `data-palette`, so it previews with real tokens. */
+/** Each card carries its own `data-palette` (and `data-pastel`), so it previews with real tokens. */
 function Swatches<T extends string>({
   label,
   palettes,
+  pastel = false,
   value,
   onChange,
 }: {
   label: string;
   palettes: Record<T, string>;
+  /** Light palettes only: their pastel accents are on. */
+  pastel?: boolean;
   value: T;
   onChange: (value: T) => void;
 }) {
@@ -152,12 +166,13 @@ function Swatches<T extends string>({
             value === key ? "border-brand" : "border-hairline hover:border-hairline-strong",
           )}
         >
-          <span data-palette={key} aria-hidden className="flex h-10 items-end gap-1 rounded-[7px] bg-canvas p-1.5">
+          <span data-palette={key} data-pastel={pastel ? "" : undefined} aria-hidden className="flex h-10 items-end gap-1 rounded-[7px] bg-canvas p-1.5">
             <span className="card-edge h-full flex-1 rounded-[3px] border border-card-border bg-surface p-1">
               <span className="block h-1 w-3/4 rounded-full bg-foreground" />
               <span className="mt-1 block h-1 w-1/2 rounded-full bg-faint" />
             </span>
-            <span className="size-3 rounded-full bg-brand" />
+            {/* Pastel: the soft fill is what changes most; the ink beside the second colour would barely show it. */}
+            <span className={cn("size-3 rounded-full", pastel ? "bg-brand-strong" : "bg-brand")} />
             <span className="size-3 rounded-full bg-brand-alt" />
           </span>
           <span className="mt-1 flex items-center gap-1 px-0.5 text-[12px] text-foreground">
@@ -177,28 +192,39 @@ interface AccentProps {
 }
 
 /** One theme's accent: what it looks like on that theme's palette, then the choice. */
-function AccentCard({ theme, palette, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette }) {
+function AccentCard({ theme, palette, pastel = false, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette; pastel?: boolean }) {
   const t = useT().settings.appearance;
   return (
     <div role="group" aria-label={t.accentFor[theme]} className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[12px] font-medium text-muted-foreground">{t.accentFor[theme]}</span>
-        <AccentPreview theme={theme} palette={palette} accent={accent} />
+        <AccentPreview theme={theme} palette={palette} pastel={pastel} accent={accent} />
       </div>
-      <AccentPicker key={accent ?? ""} theme={theme} accent={accent} onChange={onChange} />
+      <AccentPicker key={accent ?? ""} theme={theme} palette={palette} pastel={pastel} accent={accent} onChange={onChange} />
     </div>
   );
 }
 
 /** The app's own button, switch and link colour on the palette, also while the other theme is showing. */
-function AccentPreview({ theme, palette, accent }: { theme: "dark" | "light"; palette: DarkPalette | LightPalette; accent: string | null }) {
+function AccentPreview({
+  theme,
+  palette,
+  pastel,
+  accent,
+}: {
+  theme: "dark" | "light";
+  palette: DarkPalette | LightPalette;
+  pastel: boolean;
+  accent: string | null;
+}) {
   const t = useT().settings.appearance.preview;
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    // Reads the pastel second colour too: a picked accent is set apart from it.
     if (ref.current) paintAccent(ref.current, accent, theme === "dark");
-  }, [accent, theme, palette]);
+  }, [accent, theme, palette, pastel]);
   return (
-    <div ref={ref} data-palette={palette} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface p-2.5">
+    <div ref={ref} data-palette={palette} data-pastel={pastel ? "" : undefined} inert aria-hidden className="flex items-center gap-3 rounded-lg border border-card-border bg-surface p-2.5">
       <Button size="sm" variant="primary">
         {t.button}
       </Button>
@@ -208,9 +234,11 @@ function AccentPreview({ theme, palette, accent }: { theme: "dark" | "light"; pa
   );
 }
 
-function AccentPicker({ theme, accent, onChange }: AccentProps) {
+/** Presets, a hex field, and its swatch opening the picker (`AccentStudio`) on the card's palette. */
+function AccentPicker({ theme, palette, pastel, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette; pastel: boolean }) {
   const t = useT().settings.appearance;
   const id = useId();
+  const [open, setOpen] = useState(false);
   const [hex, setHex] = useState(accent ?? "");
   const value = hex.trim().startsWith("#") ? hex.trim() : `#${hex.trim()}`;
   const valid = isHexColor(value);
@@ -218,6 +246,7 @@ function AccentPicker({ theme, accent, onChange }: AccentProps) {
     e.preventDefault();
     if (valid) onChange(value.toLowerCase());
   };
+  const paletteName = theme === "dark" ? DARK_PALETTES[palette as DarkPalette] : LIGHT_PALETTES[palette as LightPalette];
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -240,20 +269,52 @@ function AccentPicker({ theme, accent, onChange }: AccentProps) {
         />
       ))}
       <form onSubmit={submit} className="flex items-center gap-2">
-        <label className="sr-only" htmlFor={id}>
-          {t.customAccent}
-        </label>
-        <Input
-          id={id}
-          value={hex}
-          onChange={(e) => setHex(e.target.value)}
-          placeholder="#7c6cff"
-          maxLength={7}
-          spellCheck={false}
-          autoComplete="off"
-          aria-invalid={hex !== "" && !valid ? true : undefined}
-          className="numeric h-8 w-[104px]"
-        />
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverAnchor asChild>
+            <div className="flex h-8 w-[128px] items-center gap-1.5 rounded-lg border border-hairline bg-canvas pr-1 pl-1 transition-[border-color] duration-150 focus-within:border-brand hover:border-hairline-strong">
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  data-accent-trigger={theme}
+                  aria-label={t.picker.open}
+                  title={t.picker.open}
+                  className="relative size-6 shrink-0 overflow-hidden rounded-[5px] border border-hairline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  style={{ backgroundColor: valid ? value : (accent ?? undefined) }}
+                >
+                  {valid || accent ? null : <span aria-hidden className="absolute inset-0 bg-hatch" />}
+                </button>
+              </PopoverTrigger>
+              <label className="sr-only" htmlFor={id}>
+                {t.customAccent}
+              </label>
+              <input
+                id={id}
+                value={hex}
+                onChange={(e) => setHex(e.target.value)}
+                placeholder="#7c6cff"
+                maxLength={7}
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={hex !== "" && !valid ? true : undefined}
+                className="numeric h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none select-text placeholder:text-faint"
+              />
+            </div>
+          </PopoverAnchor>
+          <PopoverContent>
+            <AccentStudio
+              theme={theme}
+              palette={palette}
+              pastel={pastel}
+              paletteName={paletteName}
+              accent={valid ? value.toLowerCase() : accent}
+              onCancel={() => setOpen(false)}
+              onApply={(picked) => {
+                setOpen(false);
+                onChange(picked);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
         <Button size="sm" type="submit" disabled={!valid}>
           {t.apply}
         </Button>

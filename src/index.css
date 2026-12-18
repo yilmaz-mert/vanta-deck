@@ -72,30 +72,36 @@
   --card-shadow: 0 0 #0000;
 }
 
+/*
+ * Obsidian (OLED), "Ink": ground and cards one true black (lit pixels off), a
+ * 1 px light line draws the structure; only what floats (menus, dialogs,
+ * notices: `--popover`, set below the aliases) is lifted off the black.
+ * Off-white text and a calmer indigo keep a black page from glaring.
+ */
 [data-palette="obsidian"] {
   color-scheme: dark;
   --canvas: #000000;
-  --surface: #0a0a0c;
-  --elevated: #131317;
-  --elevated-hover: #1b1b21;
-  --text: #ffffff;
-  --text-muted: #a3a3ad;
-  --text-faint: #868692;
-  --brand: #818cf8;
-  --brand-strong: #6366f1;
-  --brand-strong-hover: #4f46e5;
+  --surface: #000000;
+  --elevated: #141417;
+  --elevated-hover: #1c1c20;
+  --text: #e8e8ec;
+  --text-muted: #a8a8b2;
+  --text-faint: #8e8e99;
+  --brand: #939ff8;
+  --brand-strong: #5a5edd;
+  --brand-strong-hover: #5051cf;
   --brand-alt: #38bdf8;
   --destructive: #f87171;
   --warning: #fbbf24;
-  --scrollbar: #27272d;
-  --hairline: rgb(255 255 255 / 0.08);
-  --hairline-strong: rgb(255 255 255 / 0.15);
-  --highlight: rgb(255 255 255 / 0.06);
-  --scrim: rgb(0 0 0 / 0.65);
+  --scrollbar: #2a2a30;
+  --hairline: rgb(255 255 255 / 0.09);
+  --hairline-strong: rgb(255 255 255 / 0.16);
+  --highlight: rgb(255 255 255 / 0.07);
+  --scrim: rgb(0 0 0 / 0.72);
   --primary-foreground: #ffffff;
   --ambient: color-mix(in srgb, var(--brand) 14%, transparent);
-  --card-border: rgb(255 255 255 / 0.1);
-  --card-rim: rgb(255 255 255 / 0.07);
+  --card-border: rgb(255 255 255 / 0.13);
+  --card-rim: rgb(255 255 255 / 0);
   --card-shadow: 0 0 #0000;
 }
 
@@ -426,6 +432,9 @@
 [data-palette="abyssal-aqua"] {
   --work-download: #818cf8;
 }
+[data-palette="obsidian"] {
+  --work-download: #22d3ee;
+}
 [data-palette="tokyo-night"] {
   --work-download: #73daca;
 }
@@ -450,6 +459,73 @@
 
 [data-palette="warm-paper"] {
   --brand-control: #b66a18;
+}
+/* A white thumb would glare on the black; the shadow has to be deeper to show at all. */
+[data-palette="obsidian"] {
+  --switch-off: #d4d4da;
+  --shade: rgb(0 0 0 / 0.8);
+}
+
+/*
+ * "Pastel accents" (`data-pastel`, Ayarlar → Görünüm; light palettes only):
+ * the filled tone turns soft with a deep label of its own hue, the ink stays
+ * deep enough to read as text (≥4.5:1). Set on <html> only in the light
+ * theme; Settings' previews carry it themselves. A picked accent
+ * (`paintAccent`, inline) still wins. Warm Paper's is a peach coral: amber
+ * stays the warning's. Where the second colour lies too close to the ink for
+ * a download to be told from an install, the download takes its own.
+ */
+[data-pastel][data-palette="daylight"] {
+  --brand: #575ca2;
+  --brand-strong: #bac2ff;
+  --brand-strong-hover: #a9b2f4;
+  --brand-alt: #2b6790;
+  --brand-control: #787fc1;
+  --primary-foreground: #1b1d32;
+  --work-download: #00665e;
+}
+[data-pastel][data-palette="glacier-glass"] {
+  --brand: #4161a1;
+  --brand-strong: #b1cbfc;
+  --brand-strong-hover: #9ebbf2;
+  --brand-alt: #016b84;
+  --brand-control: #6584c1;
+  --primary-foreground: #151f32;
+  --work-download: #047857;
+}
+[data-pastel][data-palette="warm-paper"] {
+  --brand: #91442c;
+  --brand-strong: #fdbca8;
+  --brand-strong-hover: #f1aa94;
+  --brand-alt: #00665e;
+  --brand-control: #b46b54;
+  --primary-foreground: #2f1811;
+}
+[data-pastel][data-palette="arctic-mist"] {
+  --brand: #0c6396;
+  --brand-strong: #a3d1f5;
+  --brand-strong-hover: #8dc1ea;
+  --brand-alt: #525991;
+  --brand-control: #4486b6;
+  --primary-foreground: #0c2131;
+  --work-download: #6d28d9;
+}
+[data-pastel][data-palette="slate-light"] {
+  --brand: #545ba1;
+  --brand-strong: #b9c3ff;
+  --brand-strong-hover: #a8b2f4;
+  --brand-alt: #026984;
+  --brand-control: #757fc0;
+  --primary-foreground: #1a1d32;
+  --work-download: #00665e;
+}
+[data-pastel][data-palette="catppuccin-latte"] {
+  --brand: #634c91;
+  --brand-strong: #cdbbfb;
+  --brand-strong-hover: #beaaf0;
+  --brand-alt: #00626c;
+  --brand-control: #8571b3;
+  --primary-foreground: #211b30;
 }
 
 /*
@@ -480,14 +556,17 @@
   --radius: 0.75rem;
 }
 
-/* shadcn/ui semantic aliases, mapped onto the tokens above (per palette element: an alias set only on <html> would keep its colours inside a preview). */
+/*
+ * shadcn/ui semantic aliases, mapped onto the tokens above (per palette element: an alias set only on <html> would keep its colours inside a preview).
+ * `--popover`: what floats over the page (menus, selects, dialogs, notices); the card's colour unless a palette lifts it.
+ */
 :root,
 [data-palette] {
   --background: var(--canvas);
   --foreground: var(--text);
   --card: var(--surface);
   --card-foreground: var(--text);
-  --popover: var(--elevated);
+  --popover: var(--surface);
   --popover-foreground: var(--text);
   --primary: var(--brand-strong);
   --secondary: var(--elevated);
@@ -500,6 +579,10 @@
   --border: var(--hairline);
   --input: var(--hairline);
   --ring: var(--brand);
+}
+/* Cards are the ground's black here: what floats has to stand off it. */
+[data-palette="obsidian"] {
+  --popover: #111114;
 }
 
 /*
@@ -722,6 +805,22 @@
   .palette-content[data-state="open"],
   .dialog-content[data-state="open"] {
     animation: palette-content-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Popovers: from their control's side, enter only (Radix places them, `--radix-popover-content-transform-origin`). */
+@keyframes popover-in {
+  from { opacity: 0; transform: translateY(var(--popover-from, -4px)) scale(0.98); }
+}
+.popover-content {
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+.popover-content[data-side="top"] {
+  --popover-from: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover-content[data-state="open"] {
+    animation: popover-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 

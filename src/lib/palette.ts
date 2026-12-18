@@ -18,6 +18,24 @@ export function readAccent(value: unknown, theme: "dark" | "light"): string | nu
 }
 
 /**
+ * The custom properties a picked accent sets on a palette whose surfaces and
+ * own download colour are known; `undefined` = the palette's own. Also
+ * written frame by frame by the accent picker's preview, which reads the
+ * palette once.
+ */
+export function accentOverrides(accent: string | null, surfaces: readonly string[], download: string, dark: boolean): Record<string, string | undefined> {
+  const colors = accent === null ? null : accentColors(accent, surfaces, dark);
+  return {
+    "--brand": colors?.ink,
+    "--brand-strong": colors?.fill,
+    "--brand-strong-hover": colors?.fillHover,
+    "--brand-control": colors?.control,
+    "--primary-foreground": colors?.onFill,
+    "--work-download": colors && isHexColor(download) ? companionTone(colors.ink, download, surfaces, dark) : undefined,
+  };
+}
+
+/**
  * Gives an element that carries `data-palette` (<html>, or a preview) the
  * picked accent, fitted to that palette's surfaces (`accentColors`), and the
  * download colour that stands apart from it; `null` leaves it the palette's
@@ -36,17 +54,7 @@ export function paintAccent(element: HTMLElement, accent: string | null, dark: b
   const style = getComputedStyle(element);
   const token = (name: string) => style.getPropertyValue(name).trim();
   const surfaces = ["--canvas", "--surface", "--elevated"].map(token).filter(isHexColor);
-  const colors = accent === null ? null : accentColors(accent, surfaces, dark);
-  const download = token("--work-download");
-  const overrides: Record<string, string | undefined> = {
-    "--brand": colors?.ink,
-    "--brand-strong": colors?.fill,
-    "--brand-strong-hover": colors?.fillHover,
-    "--brand-control": colors?.control,
-    "--primary-foreground": colors?.onFill,
-    "--work-download": colors && isHexColor(download) ? companionTone(colors.ink, download, surfaces, dark) : undefined,
-  };
-  for (const [name, value] of Object.entries(overrides)) {
+  for (const [name, value] of Object.entries(accentOverrides(accent, surfaces, token("--work-download"), dark))) {
     if (value) element.style.setProperty(name, value);
     else element.style.removeProperty(name);
   }

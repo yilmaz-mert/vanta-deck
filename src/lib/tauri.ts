@@ -401,6 +401,8 @@ export interface Appearance {
   ink: InkStyle;
   /** The light theme's ground shows a paper's relief behind the cards. */
   paperTexture: boolean;
+  /** The light palettes' accents in their pastel tones (`data-pastel`). */
+  pastelAccents: boolean;
 }
 
 // ── Cloud save (mirror `modules::cloud_save::model`) ───────────────────────

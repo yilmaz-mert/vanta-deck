@@ -42,8 +42,8 @@ const FILE: &str = "appearance.json";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
-    System,
     #[default]
+    System,
     Dark,
     Light,
 }
@@ -51,9 +51,9 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DarkPalette {
-    #[default]
     Vanta,
     AbyssalAqua,
+    #[default]
     Obsidian,
     TokyoNight,
     CatppuccinMocha,
@@ -66,9 +66,9 @@ pub enum DarkPalette {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LightPalette {
-    #[default]
     Daylight,
     GlacierGlass,
+    #[default]
     WarmPaper,
     ArcticMist,
     SlateLight,
@@ -165,11 +165,19 @@ pub fn system_locale() -> Locale {
 }
 
 /// Mirrored by `Appearance` in `src/lib/tauri.ts`.
+///
+/// [`Appearance::default`] is what a fresh install starts with (no file).
+/// A field missing from a saved file means what it meant before those
+/// defaults changed (2026-12-18), so a file written before then keeps its
+/// look: see the `saved_*` functions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Appearance {
+    #[serde(default = "saved_mode")]
     pub mode: ThemeMode,
+    #[serde(default = "saved_dark_palette")]
     pub dark_palette: DarkPalette,
+    #[serde(default = "saved_light_palette")]
     pub light_palette: LightPalette,
     /// `#rrggbb` for the dark theme; `None` = the palette's own accent.
     pub accent_dark: Option<String>,
@@ -187,7 +195,24 @@ pub struct Appearance {
     pub splash_finish: SplashFinish,
     pub ink: InkStyle,
     /// The light theme's ground shows a paper's relief behind the cards.
+    #[serde(default = "saved_paper_texture")]
     pub paper_texture: bool,
+    /// The light palettes' accents in their pastel tones (`data-pastel`).
+    pub pastel_accents: bool,
+}
+
+// What a field missing from a saved file stands for (see [`Appearance`]).
+fn saved_mode() -> ThemeMode {
+    ThemeMode::Dark
+}
+fn saved_dark_palette() -> DarkPalette {
+    DarkPalette::Vanta
+}
+fn saved_light_palette() -> LightPalette {
+    LightPalette::Daylight
+}
+fn saved_paper_texture() -> bool {
+    false
 }
 
 impl Default for Appearance {
@@ -205,7 +230,8 @@ impl Default for Appearance {
             splash: true,
             splash_finish: SplashFinish::default(),
             ink: InkStyle::default(),
-            paper_texture: false,
+            paper_texture: true,
+            pastel_accents: false,
         }
     }
 }
@@ -305,6 +331,7 @@ impl Appearance {
     root.dataset.font = a.font;
     root.dataset.ink = a.ink;
     root.toggleAttribute("data-paper", a.paperTexture && !dark);
+    root.toggleAttribute("data-pastel", a.pastelAccents && !dark);
     {arriving}
   }};
   if (document.documentElement) return apply();
@@ -522,6 +549,7 @@ mod tests {
         assert_eq!((got.mode, got.font, got.language), (ThemeMode::Light, UiFont::Inter, Language::System));
         assert_eq!((got.splash, got.splash_finish, got.ink), (true, SplashFinish::Absorb, InkStyle::Mono), "the opening animation is on until it is turned off");
         assert!(!got.paper_texture, "the paper texture is asked for");
+        assert!(!got.pastel_accents, "pastel accents are asked for");
         AppearanceStore::open(&dir).save(Appearance { language: Language::En, accent_light: None, ..got })?;
         let saved = AppearanceStore::open(&dir).get();
         assert_eq!((saved.language, saved.accent_light), (Language::En, None), "the old accent does not come back");
@@ -530,12 +558,40 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_broken_file_means_dark_vanta() -> AppResult<()> {
+    fn a_fresh_install_follows_windows_on_obsidian_and_warm_paper() -> AppResult<()> {
         let dir = temp_dir()?;
-        assert_eq!(AppearanceStore::open(&dir).get(), Appearance::default());
+        let fresh = AppearanceStore::open(&dir).get();
+        assert_eq!(fresh, Appearance::default());
+        assert_eq!(
+            (fresh.mode, fresh.dark_palette, fresh.light_palette),
+            (ThemeMode::System, DarkPalette::Obsidian, LightPalette::WarmPaper)
+        );
+        assert!(fresh.paper_texture, "warm paper comes with its texture");
+        assert!(!fresh.pastel_accents);
         std::fs::write(dir.join(FILE), b"{ not json")?;
+        assert_eq!(AppearanceStore::open(&dir).get(), Appearance::default(), "a broken file starts afresh");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_saved_file_keeps_its_look_when_the_defaults_change() -> AppResult<()> {
+        let dir = temp_dir()?;
+        // Fields a file may lack: what they meant before 2026-12-18, not the fresh install's.
+        std::fs::write(dir.join(FILE), br#"{"font":"inter"}"#)?;
         let got = AppearanceStore::open(&dir).get();
-        assert_eq!((got.mode, got.dark_palette), (ThemeMode::Dark, DarkPalette::Vanta));
+        assert_eq!(
+            (got.mode, got.dark_palette, got.light_palette, got.font),
+            (ThemeMode::Dark, DarkPalette::Vanta, LightPalette::Daylight, UiFont::Inter)
+        );
+        assert!(!got.paper_texture && !got.pastel_accents);
+        // A file as the app has written it since the texture existed: every field is kept.
+        let mine = Appearance { mode: ThemeMode::Light, dark_palette: DarkPalette::TokyoNight, paper_texture: false, ..Appearance::default() };
+        AppearanceStore::open(&dir).save(mine.clone())?;
+        assert_eq!(AppearanceStore::open(&dir).get(), mine);
+        let pastel = Appearance { pastel_accents: true, ..mine };
+        AppearanceStore::open(&dir).save(pastel)?;
+        assert!(AppearanceStore::open(&dir).get().pastel_accents);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -555,13 +611,20 @@ mod tests {
 
     #[test]
     fn the_window_colour_follows_the_mode_and_palette() {
-        let system = Appearance { mode: ThemeMode::System, ..Appearance::default() };
+        let system = Appearance {
+            mode: ThemeMode::System,
+            dark_palette: DarkPalette::Vanta,
+            light_palette: LightPalette::Daylight,
+            ..Appearance::default()
+        };
         assert_eq!(system.canvas(true), (0x09, 0x09, 0x0b));
         assert_eq!(system.canvas(false), (0xee, 0xf0, 0xf4));
-        let light = Appearance { mode: ThemeMode::Light, ..Appearance::default() };
+        let light = Appearance { mode: ThemeMode::Light, ..system.clone() };
         assert_eq!(light.canvas(true), (0xee, 0xf0, 0xf4));
-        let oled = Appearance { dark_palette: DarkPalette::Obsidian, ..Appearance::default() };
-        assert_eq!(oled.canvas(true), (0x00, 0x00, 0x00));
+        let fresh = Appearance::default();
+        assert_eq!((fresh.canvas(true), fresh.canvas(false)), ((0x00, 0x00, 0x00), (0xee, 0xe8, 0xdb)), "Obsidian, Warm Paper");
+        let oled = Appearance { mode: ThemeMode::Dark, dark_palette: DarkPalette::Obsidian, ..system.clone() };
+        assert_eq!(oled.canvas(false), (0x00, 0x00, 0x00));
         let abyssal = Appearance { dark_palette: DarkPalette::AbyssalAqua, ..Appearance::default() };
         assert_eq!(abyssal.canvas(true), (0x06, 0x0b, 0x12));
         let glacier = Appearance {

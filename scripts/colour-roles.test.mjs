@@ -68,3 +68,22 @@ test("with a picked accent the download still stands apart from it", () => {
   assert.equal(companionTone("#7c6cff", "#4fc3d9", ["#09090b"], true), "#4fc3d9", "far enough already: the palette's own");
   assert.notEqual(companionTone("#38bdf8", "#4fc3d9", ["#09090b"], true), "#4fc3d9");
 });
+
+test("pastel accents keep every role: ink reads, labels read, a download is not an install, amber is the warning's", () => {
+  const pastel = [...css.matchAll(/\[data-pastel\]\[data-palette="([\w-]+)"\] \{([^}]*)\}/g)].map(([, name, body]) => ({
+    name,
+    token: (key) => new RegExp(`--${key}: (#\\w{6});`).exec(body)?.[1],
+  }));
+  const light = PALETTES.filter((p) => !p.dark);
+  assert.deepEqual(pastel.map((p) => p.name).sort(), light.map((p) => p.name).sort());
+  for (const { name, token } of pastel) {
+    const p = light.find((l) => l.name === name);
+    const [ink, fill, hover, onFill, control] = ["brand", "brand-strong", "brand-strong-hover", "primary-foreground", "brand-control"].map(token);
+    const download = token("work-download") ?? token("brand-alt");
+    assert.ok(p.surfaces.every((b) => contrast(ink, b) >= 4.5 && contrast(download, b) >= 4.5), `${name}: ink and download as text`);
+    assert.ok(contrast(onFill, fill) >= 4.5 && contrast(onFill, hover) >= 4.5, `${name}: the label on the fill`);
+    assert.ok(p.surfaces.every((b) => contrast(control, b) >= 3), `${name}: a switch's edge`);
+    assert.ok(distance(ink, download) >= APART, `${name}: ${distance(ink, download).toFixed(1)}`);
+    for (const tone of [ink, fill, download]) assert.ok(distance(p.warning, tone) >= 10, `${name}: ${tone} beside the warning`);
+  }
+});

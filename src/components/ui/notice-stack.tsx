@@ -49,7 +49,7 @@ export function NoticeStack({
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               role={notice.tone === "error" ? "alert" : "status"}
-              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-card-border bg-surface p-3.5 shadow-[inset_0_1px_0_var(--card-rim),0_16px_36px_-16px_var(--shade)]"
+              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-card-border bg-popover p-3.5 shadow-[inset_0_1px_0_var(--card-rim),0_16px_36px_-16px_var(--shade)]"
             >
               <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
               <div className="min-w-0 flex-1">
