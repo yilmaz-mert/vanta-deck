@@ -91,6 +91,7 @@
     "allow-cloud-save-cancel-all-backups",
     "allow-cloud-scan-remote",
     "allow-cloud-unmatched",
+    "allow-cloud-link-backup",
     "allow-cloud-restore",
     "allow-cloud-set-game-ignored",
     "allow-cloud-scan-disk",

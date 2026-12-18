@@ -114,6 +114,8 @@ pub struct CloudSave {
     running: Arc<Mutex<HashSet<String>>>,
     /// Cancels the consent flow that is waiting, if any.
     consent: Arc<Mutex<Option<Arc<Notify>>>>,
+    /// One Drive scan at a time (`ensure_scanned`, `scan_remote`).
+    scanning: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct Dirs {
@@ -145,6 +147,7 @@ impl CloudSave {
             stopping: Arc::new(AtomicBool::new(false)),
             running: Arc::new(Mutex::new(HashSet::new())),
             consent: Arc::new(Mutex::new(None)),
+            scanning: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 
@@ -232,6 +235,7 @@ impl CloudSave {
             let later = service.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(CATCH_UP_AFTER).await;
+                later.scan_once().await;
                 later.catch_up().await;
             });
             let connected = service.is_connected().await.unwrap_or(false);
@@ -514,9 +518,13 @@ impl CloudSave {
             Ok(_) => {}
             Err(err) => tracing::warn!(error = %err, "could not prepare the Drive folder yet"),
         }
-        // What failed because the connection was gone.
+        // Backups made before a reinstall show up by themselves; then what
+        // failed because the connection was gone.
         let service = self.clone();
-        tauri::async_runtime::spawn(async move { service.catch_up().await });
+        tauri::async_runtime::spawn(async move {
+            service.scan_once().await;
+            service.catch_up().await;
+        });
         Ok(())
     }
 
@@ -973,10 +981,38 @@ impl CloudSave {
         }
     }
 
-    /// The game's folder on Drive; made when there is none.
+    /// The game's folder on Drive; made when there is none. Before one is
+    /// made Drive is scanned once, and a folder an earlier install left for
+    /// this game is taken over: a clean install gives every game a new id,
+    /// and a second folder would upload everything again and never rotate
+    /// the old one.
     async fn game_folder(&self, game: &GameRef, known: Option<&str>) -> AppResult<String> {
+        let mut known = known.map(str::to_owned);
+        if known.is_none() {
+            self.ensure_scanned().await?;
+            known = self.config(&game.id).await?.drive_folder_id;
+        }
         let root = self.ensure_root().await?;
-        self.drive.ensure_game_folder(&root, known, &game.id, &sync::folder_name(&game.title, &game.id), &game.title).await
+        if known.is_none()
+            && self.drive.find_game_folder(&root, &game.id).await?.is_none()
+            && let Some(folder) = self.adopt_match(game).await?
+        {
+            return Ok(folder);
+        }
+        let name = sync::folder_name(&game.title, &game.id);
+        self.drive.ensure_game_folder(&root, known.as_deref(), &game.id, &name, &game.title).await
+    }
+
+    /// Takes over the one orphaned backup whose title is this game's alone.
+    async fn adopt_match(&self, game: &GameRef) -> AppResult<Option<String>> {
+        let unmatched = self.unmatched().await?;
+        let Some(orphan) = sole_match(&unmatched, &game.id) else { return Ok(None) };
+        let adopted = self.adopt_orphan(game, &orphan).await?;
+        if adopted.is_some() {
+            tracing::info!(game_id = %game.id, "took over the Drive folder an earlier install left for this game");
+            self.changed();
+        }
+        Ok(adopted)
     }
 
     /// Packs the saves into `tmp`, ready to go up.
@@ -1030,7 +1066,10 @@ impl CloudSave {
     /// backups made on another PC with the same OAuth client).
     pub async fn scan_remote(&self) -> AppResult<RemoteScanReport> {
         self.require_connected().await?;
-        let result = self.scan_remote_inner().await;
+        let result = {
+            let _turn = self.scanning.lock().await;
+            self.scan_remote_inner().await
+        };
         if let Err(err) = &result {
             self.note_failure(err).await;
         }
@@ -1038,8 +1077,33 @@ impl CloudSave {
         result
     }
 
+    /// Scans Drive if it was not scanned since this account was connected,
+    /// before anything decides on a game's folder (`game_folder`).
+    async fn ensure_scanned(&self) -> AppResult<()> {
+        let _turn = self.scanning.lock().await;
+        if self.db.run(|c| repo::setting(c, repo::KEY_SCANNED_AT)).await?.is_some() {
+            return Ok(());
+        }
+        self.scan_remote_inner().await?;
+        self.changed();
+        Ok(())
+    }
+
+    /// `ensure_scanned` at start-up and after connecting: what a failure
+    /// leaves undone, the next backup that needs a folder does.
+    async fn scan_once(&self) {
+        if !self.is_connected().await.unwrap_or(false) {
+            return;
+        }
+        if let Err(err) = self.ensure_scanned().await {
+            tracing::warn!(error = %err, "could not scan Drive for earlier backups");
+            self.note_failure(&err).await;
+        }
+    }
+
     async fn scan_remote_inner(&self) -> AppResult<RemoteScanReport> {
         let Some(root) = self.drive.find_root().await? else {
+            self.db.run(|c| repo::set_setting(c, repo::KEY_SCANNED_AT, &unix_now().to_string())).await?;
             return Ok(RemoteScanReport { folders: 0, snapshots: 0, unmatched: Vec::new() });
         };
         let root_id = root.clone();
@@ -1067,7 +1131,8 @@ impl CloudSave {
         self.db
             .run(move |c| {
                 let rows: Vec<SnapshotRow<'_>> = found.iter().map(|(s, f)| SnapshotRow { snapshot: s, folder_id: f }).collect();
-                repo::replace_snapshots(c, &rows, &folder_of, unix_now())
+                repo::replace_snapshots(c, &rows, &folder_of, unix_now())?;
+                repo::set_setting(c, repo::KEY_SCANNED_AT, &unix_now().to_string())
             })
             .await?;
         Ok(RemoteScanReport { folders: folder_count, snapshots: snapshot_count, unmatched: self.unmatched().await? })
@@ -1199,7 +1264,14 @@ impl CloudSave {
     async fn note_restored(&self, game: &GameRef, owner: &str, manifest: &ArchiveManifest) -> AppResult<()> {
         let cfg = self.config(&game.id).await?;
         // Adopt an orphaned backup (made before a reinstall) for this game.
-        let adopted = if owner != game.id && cfg.drive_folder_id.is_none() { self.adopt_orphan(game, owner).await } else { None };
+        let adopted = if owner != game.id && cfg.drive_folder_id.is_none() {
+            self.adopt_orphan(game, owner).await.unwrap_or_else(|err| {
+                tracing::warn!(error = %err, "could not adopt the backup folder");
+                None
+            })
+        } else {
+            None
+        };
         // If local saves now equal the snapshot, the next backup has nothing to upload.
         let templates = if cfg.paths.is_empty() { manifest.roots.clone() } else { cfg.templates() };
         let folders = folders_for(game);
@@ -1227,43 +1299,77 @@ impl CloudSave {
         Ok(())
     }
 
-    /// Re-labels the orphan's Drive folder for `game` (best effort); returns
-    /// the folder when it is the game's now.
-    async fn adopt_orphan(&self, game: &GameRef, orphan_id: &str) -> Option<String> {
+    /// Re-labels the orphan's Drive folder for `game`; returns it, or `None`
+    /// when no folder of the orphan is known.
+    async fn adopt_orphan(&self, game: &GameRef, orphan_id: &str) -> AppResult<Option<String>> {
         let id = orphan_id.to_owned();
-        let folder: AppResult<Option<String>> = self
-            .db
-            .run(move |c| Ok(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE game_id = ?1 LIMIT 1", [id], |r| r.get(0)).ok()))
-            .await;
-        let Ok(Some(folder)) = folder else { return None };
+        let Some(folder) = self.db.run(move |c| repo::snapshot_folder(c, &id)).await? else { return Ok(None) };
         let name = sync::folder_name(&game.title, &game.id);
-        match self.drive.adopt_folder(&folder, &game.id, &name, &game.title).await {
-            Ok(()) => {
-                let (from, to, title) = (orphan_id.to_owned(), game.id.clone(), game.title.clone());
-                let moved = self
-                    .db
-                    .run(move |c| {
-                        c.execute(
-                            "UPDATE cloud_snapshots SET game_id = ?2, game_title = ?3 WHERE game_id = ?1",
-                            rusqlite::params![from, to, title],
-                        )?;
-                        Ok(())
-                    })
-                    .await;
-                if let Err(err) = moved {
-                    tracing::warn!(error = %err, "could not move adopted snapshots");
-                }
-                let from = orphan_id.to_owned();
-                if let Err(err) = self.db.run(move |c| repo::delete_standalone(c, &from)).await {
-                    tracing::warn!(error = %err, "could not drop the adopted archive entry");
-                }
-                Some(folder)
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, "could not adopt the backup folder");
-                None
-            }
+        self.drive.adopt_folder(&folder, &game.id, &name, &game.title).await?;
+        let (from, to, title) = (orphan_id.to_owned(), game.id.clone(), game.title.clone());
+        // Drive has it now: a stale cache only lasts until the next scan.
+        if let Err(err) = self.db.run(move |c| repo::move_snapshots(c, &from, &to, &title, None)).await {
+            tracing::warn!(error = %err, "could not move the adopted snapshots");
         }
+        Ok(Some(folder))
+    }
+
+    // ── Linking ──────────────────────────────────────────────────────────
+
+    /// Links an orphaned backup to a library game without touching the saves
+    /// on this PC: the game takes over the orphan's folder, or, when it has a
+    /// folder already, the orphan's versions move into it and the emptied
+    /// folder goes. Rotation then keeps the newest ones.
+    pub async fn link_backup(&self, game_id: String, orphan_id: String) -> AppResult<()> {
+        if is_standalone(&game_id) || orphan_id == game_id {
+            return Err(AppError::InvalidInput("Bu yedek bu oyuna bağlanamaz".into()));
+        }
+        let game = self.game(&game_id).await?;
+        self.require_connected().await?;
+        let (from, to) = (orphan_id.clone(), game.id.clone());
+        self.db.run(move |c| check_restore_owner(c, &from, &to)).await?;
+        let job = self.jobs.begin_restore(&game)?;
+        self.changed();
+        let result = self.link_locked(&game, &orphan_id).await;
+        if let Err(err) = &result {
+            self.note_failure(err).await;
+        }
+        drop(job);
+        self.changed();
+        result
+    }
+
+    async fn link_locked(&self, game: &GameRef, orphan_id: &str) -> AppResult<()> {
+        let id = orphan_id.to_owned();
+        let orphan_folder =
+            self.db.run(move |c| repo::snapshot_folder(c, &id)).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?;
+        let known = self.config(&game.id).await?.drive_folder_id;
+        let root = self.ensure_root().await?;
+        let own = match known {
+            Some(id) if self.drive.folder_alive(&id).await? => Some(id),
+            _ => self.drive.find_game_folder(&root, &game.id).await?,
+        };
+        let folder = match own {
+            Some(own) if own != orphan_folder => {
+                let mut moved = 0usize;
+                for snapshot in self.drive.snapshots(&orphan_folder).await? {
+                    self.drive.move_file(&snapshot.id, &orphan_folder, &own).await?;
+                    moved += 1;
+                }
+                // Whatever else is in it stays, and so does the folder.
+                if self.drive.is_empty(&orphan_folder).await? {
+                    self.drive.delete(&orphan_folder).await?;
+                }
+                let (from, to, title, into) = (orphan_id.to_owned(), game.id.clone(), game.title.clone(), own.clone());
+                self.db.run(move |c| repo::move_snapshots(c, &from, &to, &title, Some(&into))).await?;
+                tracing::info!(game_id = %game.id, moved, "merged an earlier install's backups into the game's folder");
+                own
+            }
+            Some(own) => own,
+            None => self.adopt_orphan(game, orphan_id).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?,
+        };
+        self.update_config(&game.id, move |cfg| cfg.drive_folder_id = Some(folder)).await?;
+        Ok(())
     }
 }
 
@@ -1549,7 +1655,11 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
 /// Groups orphan snapshots (newest first) by game, suggesting a library
 /// game with the same normalized title.
 fn group_unmatched(orphans: &[Snapshot], games: &[GameRef]) -> Vec<UnmatchedBackup> {
-    let by_title: HashMap<String, &str> = games.iter().map(|g| (manifest::normalize_title(&g.title), g.id.as_str())).collect();
+    // Two library games with one title: neither is suggested.
+    let mut by_title: HashMap<String, Option<&str>> = HashMap::new();
+    for g in games {
+        by_title.entry(manifest::normalize_title(&g.title)).and_modify(|id| *id = None).or_insert(Some(g.id.as_str()));
+    }
     let mut out: Vec<UnmatchedBackup> = Vec::new();
     for s in orphans {
         if let Some(entry) = out.iter_mut().find(|u| u.game_id == s.game_id) {
@@ -1563,10 +1673,20 @@ fn group_unmatched(orphans: &[Snapshot], games: &[GameRef]) -> Vec<UnmatchedBack
             latest_snapshot_id: s.id.clone(),
             latest_at: s.created_at,
             latest_size_bytes: s.size_bytes,
-            suggested_game_id: by_title.get(&manifest::normalize_title(&s.game_title)).map(|id| (*id).to_owned()),
+            suggested_game_id: by_title.get(&manifest::normalize_title(&s.game_title)).copied().flatten().map(str::to_owned),
         });
     }
     out
+}
+
+/// The orphan a game takes over by itself: the only one suggested for it.
+/// Two orphans with its title are the user's choice.
+fn sole_match(unmatched: &[UnmatchedBackup], game_id: &str) -> Option<String> {
+    let mut found = unmatched.iter().filter(|u| u.suggested_game_id.as_deref() == Some(game_id));
+    match (found.next(), found.next()) {
+        (Some(only), None) => Some(only.game_id.clone()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1742,6 +1862,26 @@ mod tests {
         assert_eq!((grouped[0].game_id.as_str(), grouped[0].snapshot_count, grouped[0].latest_snapshot_id.as_str()), ("old1", 2, "s3"));
         assert_eq!(grouped[0].suggested_game_id.as_deref(), Some("new1"));
         assert_eq!(grouped[1].suggested_game_id, None);
+    }
+
+    #[test]
+    fn a_title_two_library_games_share_suggests_neither() {
+        let orphans = vec![snap("s1", "old1", "Hades", 1)];
+        let games = vec![game("a", "Hades"), game("b", "HADES"), game("c", "Celeste")];
+        assert_eq!(group_unmatched(&orphans, &games)[0].suggested_game_id, None);
+    }
+
+    #[test]
+    fn a_game_takes_over_an_orphan_by_itself_only_when_it_is_the_only_one() {
+        let orphans = vec![snap("s2", "old1", "Hades", 2), snap("s1", "old2", "Celeste", 1)];
+        let games = vec![game("new1", "Hades"), game("new2", "Celeste")];
+        let grouped = group_unmatched(&orphans, &games);
+        assert_eq!(sole_match(&grouped, "new1").as_deref(), Some("old1"));
+        assert_eq!(sole_match(&grouped, "new2").as_deref(), Some("old2"));
+        assert_eq!(sole_match(&grouped, "other"), None);
+        // Two earlier installs left a Hades folder each: the user picks.
+        let twice = vec![snap("s3", "old1", "Hades", 3), snap("s4", "old3", "Hades", 4)];
+        assert_eq!(sole_match(&group_unmatched(&twice, &games), "new1"), None);
     }
 
     fn database_with_game(id: &str, title: &str) -> AppResult<Db> {

@@ -25,6 +25,8 @@ pub const KEY_ROOT_FOLDER: &str = "root_folder_id";
 pub const KEY_ACCOUNT_EMAIL: &str = "account_email";
 pub const KEY_CONNECTED_AT: &str = "connected_at";
 pub const KEY_LAST_SYNC: &str = "last_sync_at";
+/// Drive was scanned since this account was connected (`CloudSave::ensure_scanned`).
+pub const KEY_SCANNED_AT: &str = "remote_scanned_at";
 /// `ETag` of the Ludusavi manifest the local index was built from.
 pub const KEY_MANIFEST_ETAG: &str = "manifest_etag";
 /// When the manifest was last downloaded or confirmed unchanged (unix secs).
@@ -438,6 +440,24 @@ pub fn orphan_snapshots(c: &Connection) -> AppResult<Vec<Snapshot>> {
     Ok(rows)
 }
 
+/// The Drive folder the cached snapshots of `game_id` lie in.
+pub fn snapshot_folder(c: &Connection, game_id: &str) -> AppResult<Option<String>> {
+    Ok(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE game_id = ?1 LIMIT 1", [game_id], |r| r.get(0)).optional()?)
+}
+
+/// The cached snapshots of `from` are `to`'s now (its folder was adopted, or
+/// they were moved into `folder`); an uninstalled-save entry `from` goes.
+pub fn move_snapshots(c: &mut Connection, from: &str, to: &str, title: &str, folder: Option<&str>) -> AppResult<()> {
+    let tx = c.transaction()?;
+    tx.execute(
+        "UPDATE cloud_snapshots SET game_id = ?2, game_title = ?3, folder_id = COALESCE(?4, folder_id) WHERE game_id = ?1",
+        params![from, to, title, folder],
+    )?;
+    delete_standalone(&tx, from)?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Records a verified upload in one transaction: the new hashes and folder,
 /// the snapshot row, and the rows of pruned snapshots.
 pub fn record_backup(c: &mut Connection, mark: &BackupMark<'_>, uploaded: &Snapshot, pruned: &[String], now: i64) -> AppResult<()> {
@@ -492,7 +512,7 @@ pub fn clear_remote_state(c: &mut Connection) -> AppResult<()> {
     tx.execute("DELETE FROM cloud_snapshots", [])?;
     tx.execute("UPDATE game_save_configs SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
     tx.execute("UPDATE standalone_saves SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
-    for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC] {
+    for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC, KEY_SCANNED_AT] {
         delete_setting(&tx, key)?;
     }
     tx.commit()?;
@@ -646,6 +666,40 @@ mod tests {
             assert_eq!(orphan_snapshots(c)?.len(), 2, "a game that is gone has no row of its own for its backups");
             clear_remote_state(c)?;
             assert!(snapshot_counts(c)?.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn moved_snapshots_belong_to_the_game_and_its_folder() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            let old = discovery::standalone_id("Hades");
+            upsert_standalone(c, &old, "Hades", &[], 1)?;
+            let (a, b) = (snap("a", &old, 1), snap("b", &old, 2));
+            replace_snapshots(c, &[SnapshotRow { snapshot: &a, folder_id: "f-old" }, SnapshotRow { snapshot: &b, folder_id: "f-old" }], &[], 3)?;
+            assert_eq!(snapshot_folder(c, &old)?.as_deref(), Some("f-old"));
+            move_snapshots(c, &old, "g1", "Hades", Some("f-new"))?;
+            assert_eq!(snapshot_counts(c)?.get("g1"), Some(&2));
+            assert_eq!(snapshot_folder(c, "g1")?.as_deref(), Some("f-new"));
+            assert_eq!(snapshot_folder(c, &old)?, None);
+            assert!(standalones(c)?.is_empty(), "the uninstalled-save entry went with its backups");
+            // Adopted: the folder stays the same one.
+            let d = snap("d", "old", 4);
+            insert_snapshot(c, &SnapshotRow { snapshot: &d, folder_id: "f-d" })?;
+            move_snapshots(c, "old", "g1", "Hades", None)?;
+            assert_eq!(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE id = 'd'", [], |r| r.get::<_, String>(0))?, "f-d");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_new_connection_is_scanned_again() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            set_setting(c, KEY_SCANNED_AT, "5")?;
+            clear_remote_state(c)?;
+            assert_eq!(setting(c, KEY_SCANNED_AT)?, None);
             Ok(())
         })
     }

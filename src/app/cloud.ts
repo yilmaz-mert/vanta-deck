@@ -276,6 +276,22 @@ export async function scanRemote(): Promise<void> {
 }
 
 /**
+ * Links an unmatched Drive backup to a library game without touching the
+ * saves on this PC. `true` when it is linked; the list refreshes itself.
+ */
+export async function linkBackup(game: { gameId: string; title: string }, orphanId: string): Promise<boolean> {
+  try {
+    await ipc.cloud.linkBackup(game.gameId, orphanId);
+    const t = getT().cloud.notices;
+    notify({ tone: "success", title: t.linked(game.title), message: t.linkedHint });
+    return true;
+  } catch (e) {
+    notify({ tone: "error", title: getT().cloud.notices.linkFailed(game.title), message: errorMessage(e) });
+    return false;
+  }
+}
+
+/**
  * Puts a snapshot back over the local saves. `null` = done; otherwise why it
  * stopped, for the dialog that asked: the text may name the safety backup of
  * the local saves, which must not vanish with a toast.

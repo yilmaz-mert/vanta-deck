@@ -49,10 +49,14 @@ export const cloud = {
     noArchives: "Başka kayıt bulunamadı.",
     diskScanFailed: "Disk taranamadı",
     driveScanned: "Drive tarandı",
-    noSnapshots: "Bu OAuth istemcisiyle oluşturulmuş yedek bulunamadı.",
+    noSnapshots:
+      "Drive'da bu Google istemcisiyle (Client ID) yapılmış yedek yok. Vanta yalnızca aynı istemciyle yüklenen yedekleri görebilir; eski yedeklerin başka bir istemciyle yapıldıysa o istemciyle bağlan.",
     snapshotsFound: (folders: number, snapshots: number) => `${folders} oyun klasöründe ${snapshots} yedek bulundu`,
     unmatched: (n: number) => `; ${n} tanesi kütüphanedeki bir oyunla eşleşmedi`,
     driveScanFailed: "Drive taranamadı",
+    linked: (title: string) => `Yedekler ${title} oyununa bağlandı`,
+    linkedHint: "Bilgisayardaki kayıtlar değiştirilmedi. Sonraki yedekler bu sürümlerin yanına gider.",
+    linkFailed: (title: string) => `Yedekler ${title} oyununa bağlanamadı`,
     restored: (title: string) => `${title} geri yüklendi`,
     filesWritten: (n: number) => `${n} dosya yazıldı.`,
     safetyBackup: (path: string) => ` Üzerine yazılan dosyaların yedeği: ${path}`,
@@ -104,10 +108,11 @@ export const cloud = {
     undo: "Geri al",
     unmatchedTitle: "Eşleşmeyen bulut yedekleri",
     unmatchedBody:
-      "Drive'da olup bu kütüphanedeki hiçbir oyuna ait olmayan yedekler; genellikle Windows yeniden kurulduktan sonra görülür. Bir oyuna geri yüklediğinde yedek klasörü o oyuna bağlanır.",
+      "Drive'da olup bu kütüphanedeki hiçbir oyuna ait olmayan yedekler; genellikle Windows yeniden kurulduktan sonra görülür. Adı tek bir oyunla eşleşen yedek, o oyun ilk yedeklenirken kendiliğinden ona bağlanır. Bağla, yedekleri bilgisayardaki kayıtlara dokunmadan seçtiğin oyuna bağlar; Geri yükle ayrıca kayıtları o oyuna yazar.",
     unmatchedMeta: (_n: number) => "{count} sürüm, en yenisi {date}, {size}",
     restoreTarget: (title: string) => `${title} yedeğini geri yüklenecek oyun`,
     pickGame: "Oyun seç…",
+    link: "Bağla",
     restore: "Geri yükle",
   },
   archives: {

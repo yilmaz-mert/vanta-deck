@@ -1,4 +1,4 @@
-import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Search, Settings2 } from "lucide-react";
+import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   backupAll,
@@ -6,6 +6,7 @@ import {
   cancelAllBackups,
   formatAgo,
   formatDateTime,
+  linkBackup,
   loadCloudGames,
   mutateCloudGame,
   scanRemote,
@@ -17,6 +18,7 @@ import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
+import { BusyButton } from "@/components/ui/busy-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -487,7 +489,15 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
   const p = useT().cloud.page;
   const games = useLibrary((s) => s.games);
   const [target, setTarget] = useState(backup.suggestedGameId ?? "");
+  const [linking, setLinking] = useState(false);
   const targetGame = games.find((g) => g.id === target);
+  const link = async () => {
+    if (!targetGame) return;
+    setLinking(true);
+    // Linked, the row leaves the list (`vanta://cloud-changed`).
+    await linkBackup({ gameId: targetGame.id, title: targetGame.title }, backup.gameId);
+    setLinking(false);
+  };
   const selectId = `unmatched-${backup.gameId}`;
   return (
     <li className="flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
@@ -514,9 +524,12 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
         className="w-[220px]"
         options={[{ value: "", label: p.pickGame }, ...games.map((g) => ({ value: g.id, label: g.title }))]}
       />
+      <BusyButton size="sm" busy={linking} disabled={!targetGame || linking} icon={<Link2 />} onClick={() => void link()}>
+        {p.link}
+      </BusyButton>
       <Button
         size="sm"
-        disabled={!targetGame}
+        disabled={!targetGame || linking}
         onClick={() =>
           targetGame &&
           onRestore({

@@ -1751,6 +1751,7 @@ interface Commands {
   cloud_save_cancel_all_backups: { args: NoArgs; result: boolean };
   cloud_scan_remote: { args: NoArgs; result: RemoteScanReport };
   cloud_unmatched: { args: NoArgs; result: UnmatchedBackup[] };
+  cloud_link_backup: { args: { gameId: string; orphanId: string }; result: null };
   cloud_restore: { args: { gameId: string; snapshotId: string }; result: RestoreReport };
   cloud_set_game_ignored: { args: { gameId: string; ignored: boolean }; result: CloudGame };
   cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
@@ -2056,6 +2057,7 @@ export const ipc = {
     cancelAllBackups: () => call("cloud_save_cancel_all_backups", {}),
     scanRemote: () => call("cloud_scan_remote", {}),
     unmatched: () => call("cloud_unmatched", {}),
+    linkBackup: (gameId: string, orphanId: string) => call("cloud_link_backup", { gameId, orphanId }),
     /** Overwrites (never deletes) after a local safety backup of every overwritten file. */
     restore: (gameId: string, snapshotId: string) => call("cloud_restore", { gameId, snapshotId }),
     setGameIgnored: (gameId: string, ignored: boolean) => call("cloud_set_game_ignored", { gameId, ignored }),

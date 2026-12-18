@@ -52,10 +52,14 @@ export const cloud: Messages["cloud"] = {
     noArchives: "No other saves found.",
     diskScanFailed: "Couldn't scan the disk",
     driveScanned: "Drive scanned",
-    noSnapshots: "No backups made with this OAuth client were found.",
+    noSnapshots:
+      "Drive has no backups made with this Google client (Client ID). Vanta only sees backups uploaded with the same client; if your earlier backups were made with another one, connect with that client.",
     snapshotsFound: (folders, snapshots) => `${plural(snapshots, "backup", "backups")} found in ${plural(folders, "game folder", "game folders")}`,
     unmatched: (n) => `; ${n} didn't match a game in the library`,
     driveScanFailed: "Couldn't scan Drive",
+    linked: (title) => `Backups linked to ${title}`,
+    linkedHint: "The saves on this PC were not changed. Later backups go next to these versions.",
+    linkFailed: (title) => `Couldn't link the backups to ${title}`,
     restored: (title) => `${title} restored`,
     filesWritten: (n) => `${plural(n, "file", "files")} written.`,
     safetyBackup: (path) => ` Backup of the overwritten files: ${path}`,
@@ -107,10 +111,11 @@ export const cloud: Messages["cloud"] = {
     undo: "Undo",
     unmatchedTitle: "Unmatched cloud backups",
     unmatchedBody:
-      "Backups on Drive that belong to no game in this library; usually seen after reinstalling Windows. Restoring one to a game links the backup folder to that game.",
+      "Backups on Drive that belong to no game in this library; usually seen after reinstalling Windows. A backup whose name matches exactly one game is linked to it by itself when that game is first backed up. Link ties the backups to the game you choose without touching the saves on this PC; Restore also writes the saves into that game.",
     unmatchedMeta: (n) => `{count} ${n === 1 ? "version" : "versions"}, newest {date}, {size}`,
     restoreTarget: (title) => `Game to restore the ${title} backup to`,
     pickGame: "Choose a game…",
+    link: "Link",
     restore: "Restore",
   },
   archives: {

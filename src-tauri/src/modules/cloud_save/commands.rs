@@ -116,6 +116,12 @@ pub async fn cloud_unmatched(cloud: State<'_, CloudSave>) -> AppResult<Vec<Unmat
     cloud.unmatched().await
 }
 
+/// Links an unmatched Drive backup to a library game; the saves on this PC stay as they are.
+#[tauri::command]
+pub async fn cloud_link_backup(cloud: State<'_, CloudSave>, game_id: String, orphan_id: String) -> AppResult<()> {
+    cloud.link_backup(game_id, orphan_id).await
+}
+
 #[tauri::command]
 pub async fn cloud_restore(cloud: State<'_, CloudSave>, game_id: String, snapshot_id: String) -> AppResult<RestoreReport> {
     cloud.restore(game_id, snapshot_id).await

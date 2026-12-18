@@ -101,6 +101,7 @@ const COMMANDS: &[&str] = &[
     "cloud_save_cancel_all_backups",
     "cloud_scan_remote",
     "cloud_unmatched",
+    "cloud_link_backup",
     "cloud_restore",
     "cloud_set_game_ignored",
     "cloud_scan_disk",

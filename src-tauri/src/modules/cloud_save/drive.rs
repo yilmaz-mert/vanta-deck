@@ -241,15 +241,40 @@ impl Drive {
         {
             return Ok(id.to_owned());
         }
+        if let Some(found) = self.find_game_folder(root, game_id).await? {
+            return Ok(found);
+        }
+        self.create_folder(name, Some(root), &[("vanta_game_id", game_id), ("vanta_title", &prop_title(title))]).await
+    }
+
+    /// The folder labelled for `game_id`, if Drive has one.
+    pub async fn find_game_folder(&self, root: &str, game_id: &str) -> AppResult<Option<String>> {
         let q = format!(
             "'{}' in parents and mimeType='{FOLDER_MIME}' and trashed=false and appProperties has {{ key='vanta_game_id' and value='{}' }}",
             q_literal(checked_id(root)?),
             q_literal(game_id)
         );
-        if let Some(found) = self.list(&q).await?.into_iter().next() {
-            return Ok(found.id);
-        }
-        self.create_folder(name, Some(root), &[("vanta_game_id", game_id), ("vanta_title", &prop_title(title))]).await
+        Ok(self.list(&q).await?.into_iter().next().map(|f| f.id))
+    }
+
+    /// Moves one of our files from folder `from` into folder `to`.
+    pub async fn move_file(&self, id: &str, from: &str, to: &str) -> AppResult<()> {
+        let (id, from, to) = (checked_id(id)?, checked_id(from)?, checked_id(to)?);
+        let response = self
+            .send(|http| {
+                http.patch(format!("{API}/{id}"))
+                    .query(&[("addParents", to), ("removeParents", from), ("fields", "id")])
+                    .json(&json!({}))
+                    .timeout(Duration::from_secs(20))
+            })
+            .await?;
+        if response.status().is_success() { Ok(()) } else { Err(api_error(response).await) }
+    }
+
+    /// Whether nothing (not in the bin) is left in `folder`.
+    pub async fn is_empty(&self, folder: &str) -> AppResult<bool> {
+        let q = format!("'{}' in parents and trashed=false", q_literal(checked_id(folder)?));
+        Ok(self.list(&q).await?.is_empty())
     }
 
     pub async fn snapshots(&self, folder: &str) -> AppResult<Vec<RemoteSnapshot>> {
