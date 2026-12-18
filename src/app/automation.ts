@@ -52,7 +52,8 @@ export function ensureAutomation(): void {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void loadAutomation(), 150);
   });
-  void events.onAutomationNotice(({ title, message }) => notify({ tone: "info", title, message }));
+  // A rule's own notice: background work, so it waits while a game runs (its name is the summary's subject).
+  void events.onAutomationNotice(({ title, message }) => notify({ tone: "info", title, message, kind: "rule", subject: title }));
 }
 
 async function attempt(failure: string, action: () => Promise<unknown>): Promise<boolean> {

@@ -107,6 +107,16 @@ export const shell: Messages["shell"] = {
     earlier: "Earlier",
     kept: (n: number) => `Kept for this session only, ${n} at most.`,
   },
+  /** The "while you played" summary (Step 16.15): at most three points. */
+  quiet: {
+    title: "While you played",
+    download: (n: number, names: string) => `${n === 1 ? "1 download" : `${n} downloads`} finished${names ? `: ${names}` : ""}`,
+    install: (n: number, names: string) => `${n === 1 ? "1 install" : `${n} installs`} finished${names ? `: ${names}` : ""}`,
+    backup: (_n: number, names: string) => (names ? `Saves backed up: ${names}` : "Saves backed up"),
+    rule: (n: number, names: string) => (n === 1 && names ? `Rule ran: ${names}` : `${n === 1 ? "1 rule" : `${n} rules`} ran${names ? `: ${names}` : ""}`),
+    other: (n: number) => (n === 1 ? "1 other notice" : `${n} other notices`),
+    seeAll: "See all",
+  },
   sleep: {
     title: "The PC will go to sleep",
     description: (rule) => `Rule "${rule}": all downloads finished.`,

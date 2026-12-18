@@ -7,6 +7,7 @@ import { ensureCoreStatus } from "@/app/core-status";
 import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
+import { ensurePlayQuiet } from "@/app/play-quiet";
 import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
@@ -74,6 +75,7 @@ export function MainShell() {
     announceMain();
     ensureCoreStatus();
     ensureLibrary();
+    ensurePlayQuiet();
     ensurePresence();
     ensureCatalog();
     ensureTorrents();

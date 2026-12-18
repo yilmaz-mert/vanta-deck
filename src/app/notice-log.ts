@@ -4,10 +4,17 @@
  * by its timer stays unseen until the list is opened; one closed by hand or by
  * its button was read where it stood.
  *
+ * While a game runs (Step 16.15) a background notice (one with a `kind`) is
+ * not shown: it goes to the history unread and, when the last game closes,
+ * into one "while you played" summary. An error is never held.
+ *
  * No React, no Tauri: `scripts/notice-log.test.mjs` imports this file.
  */
 
 export type NoticeTone = "success" | "error" | "info";
+
+/** What a background notice reports. Only notices with a kind wait while a game runs. */
+export type NoticeKind = "download" | "install" | "backup" | "rule" | "other";
 
 /** One button on a notice ("Göster"); pressing it also closes the notice. */
 export interface NoticeAction {
@@ -20,6 +27,14 @@ export interface Notice {
   tone: NoticeTone;
   title: string;
   message?: string | undefined;
+  /** Set by background notices only (downloads, installs, backups, rules…). */
+  kind?: NoticeKind | undefined;
+  /** The game or rule it is about, for the summary's line. */
+  subject?: string | undefined;
+  /** Short points under the title (the summary). */
+  lines?: readonly string[] | undefined;
+  /** A number-ish tail after the message, set in the numeric face ("1 sa 12 dk"). */
+  aside?: string | undefined;
   action?: NoticeAction | undefined;
 }
 
@@ -49,4 +64,36 @@ export function seenAll(history: PastNotice[]): PastNotice[] {
 /** Faded before anyone read it, and not on screen now. */
 export function unseen(history: readonly PastNotice[], showing: readonly Pick<Notice, "id">[]): PastNotice[] {
   return history.filter((n) => !n.seen && !showing.some((v) => v.id === n.id));
+}
+
+/** Waits instead of showing: a game runs, it is a background notice, and not an error. */
+export function holds(notice: Pick<Notice, "tone" | "kind">, playing: boolean): boolean {
+  return playing && notice.kind !== undefined && notice.tone !== "error";
+}
+
+export interface HeldGroup {
+  kind: NoticeKind;
+  count: number;
+  /** Distinct, in the order they came. */
+  subjects: string[];
+}
+
+const ORDER: readonly NoticeKind[] = ["download", "install", "backup", "rule", "other"];
+
+/**
+ * The summary's points: one per kind, in a fixed order, at most `max`. When
+ * there are more kinds, the last point counts everything that did not fit.
+ */
+export function summarize(held: readonly Pick<Notice, "kind" | "subject">[], max = 3): HeldGroup[] {
+  const groups: HeldGroup[] = [];
+  for (const kind of ORDER) {
+    const of = held.filter((n) => (n.kind ?? "other") === kind);
+    if (of.length === 0) continue;
+    const subjects = [...new Set(of.flatMap((n) => (n.subject ? [n.subject] : [])))];
+    // The same game announced twice (seeding done, then left the engine) counts once.
+    groups.push({ kind, count: subjects.length + of.filter((n) => !n.subject).length, subjects });
+  }
+  if (groups.length <= max) return groups;
+  const rest = groups.slice(max - 1);
+  return [...groups.slice(0, max - 1), { kind: "other", count: rest.reduce((sum, g) => sum + g.count, 0), subjects: [] }];
 }

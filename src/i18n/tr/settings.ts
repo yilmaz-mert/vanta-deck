@@ -284,6 +284,7 @@ export const settings = {
       noticeHistory: "Bildirim geçmişi",
       gameTone: "Oyunun kendi tonu",
       otherStores: "Epic, GOG, Xbox oyunları",
+      playQuiet: "Oyundayken sessizlik",
       gameMode: "Oyun modu",
       noticeLog: "Tanı günlüğü",
       installForget: "Kur ve unut",

@@ -127,7 +127,7 @@ export function ensureTorrents(): void {
     .onTorrentProgress(({ rows, history, sessionBytes }) => {
       // Those that go on seeding; the others leave the list (`applyCompleted`).
       const finished = finishedSince(useTorrents.getState().rows, rows);
-      for (const row of finished) notify({ tone: "success", title: getT().torrent.notices.finished(row.name) });
+      for (const row of finished) notify({ tone: "success", title: getT().torrent.notices.finished(row.name), kind: "download", subject: row.name });
       useTorrents.setState((s) => ({
         rows,
         history,
@@ -166,7 +166,7 @@ export function refreshCompleted(): void {
 /** A finished download left the engine: the list is replaced; ones the app watched finish are announced once. */
 function applyCompleted(update: CompletedUpdate): void {
   const n = getT().torrent.notices;
-  for (const name of update.justFinished) notify({ tone: "success", title: n.finished(name), message: n.finishedHint });
+  for (const name of update.justFinished) notify({ tone: "success", title: n.finished(name), message: n.finishedHint, kind: "download", subject: name });
   useTorrents.setState((s) => ({
     completed: update.items,
     session: { ...s.session, completed: s.session.completed + update.justFinished.length },
@@ -182,7 +182,7 @@ export function receiveInstall(progress: InstallProgress): void {
   const before = useTorrents.getState().install;
   const kept = mergeInstall(before, progress);
   if (kept === before) return;
-  if (justEnded(before, kept) && !kept.dismissed) notify(installEnded(kept));
+  if (justEnded(before, kept) && !kept.dismissed) notify({ ...installEnded(kept), kind: "install", subject: kept.name });
   useTorrents.setState({ install: kept });
 }
 

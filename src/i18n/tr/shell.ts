@@ -109,6 +109,16 @@ export const shell = {
     earlier: "Daha önce",
     kept: (n: number) => `Yalnızca bu oturumda, en çok ${n} bildirim tutulur.`,
   },
+  /** The "while you played" summary (Step 16.15): at most three points. */
+  quiet: {
+    title: "Sen oynarken",
+    download: (n: number, names: string) => `${n} indirme bitti${names ? `: ${names}` : ""}`,
+    install: (n: number, names: string) => `${n} kurulum bitti${names ? `: ${names}` : ""}`,
+    backup: (_n: number, names: string) => (names ? `Kayıtlar yedeklendi: ${names}` : "Kayıtlar yedeklendi"),
+    rule: (n: number, names: string) => (n === 1 && names ? `Kural çalıştı: ${names}` : `${n} kural çalıştı${names ? `: ${names}` : ""}`),
+    other: (n: number) => `${n} başka bildirim`,
+    seeAll: "Hepsini gör",
+  },
   sleep: {
     title: "Sistem uyutulacak",
     description: (rule: string) => `"${rule}" kuralı: tüm indirmeler bitti.`,

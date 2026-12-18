@@ -5,12 +5,16 @@
  *
  * Every notice also lands in `history` (`notice-log.ts`): the main window's
  * title bar lists the ones that faded unread (`features/shell/NoticeHistory`).
+ *
+ * While a game runs (`app/play-quiet.ts` calls `holdNotices`), a background
+ * notice is not shown; it waits in the history and `releaseNotices` turns
+ * what waited into one summary.
  */
 import { create } from "zustand";
-import { type Notice, type PastNotice, remember, seenAll, seenOne } from "./notice-log";
+import { holds, type Notice, type PastNotice, remember, seenAll, seenOne } from "./notice-log";
 
-export type { Notice, NoticeAction, NoticeTone, PastNotice } from "./notice-log";
-export { HISTORY_LIMIT } from "./notice-log";
+export type { HeldGroup, Notice, NoticeAction, NoticeKind, NoticeTone, PastNotice } from "./notice-log";
+export { HISTORY_LIMIT, summarize } from "./notice-log";
 
 interface NoticeState {
   notices: Notice[];
@@ -19,14 +23,21 @@ interface NoticeState {
   dismiss: (id: number) => void;
   markAllSeen: () => void;
   clearHistory: () => void;
+  /** Bumped to ask the title bar to open the history (the summary's "See all"). */
+  historyAsked: number;
+  askHistory: () => void;
 }
 
 const MAX_VISIBLE = 3;
 const AUTO_DISMISS_MS: Record<Notice["tone"], number> = { success: 3500, info: 4500, error: 9000 };
 /** A notice with a button stays long enough to reach it. */
 const WITH_ACTION_MS = 8000;
+/** The "while you played" summary: read once after a session. */
+const SUMMARY_MS = 12000;
 
 let nextId = 1;
+let holding = false;
+let held: Notice[] = [];
 
 export const useNotices = create<NoticeState>()((set) => ({
   notices: [],
@@ -34,6 +45,8 @@ export const useNotices = create<NoticeState>()((set) => ({
   dismiss: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id), history: seenOne(s.history, id) })),
   markAllSeen: () => set((s) => ({ history: seenAll(s.history) })),
   clearHistory: () => set({ history: [] }),
+  historyAsked: 0,
+  askHistory: () => set((s) => ({ historyAsked: s.historyAsked + 1 })),
 }));
 
 /** Faded by its timer: stays unseen in the history. */
@@ -41,12 +54,38 @@ function expire(id: number): void {
   useNotices.setState((s) => ({ notices: s.notices.filter((n) => n.id !== id) }));
 }
 
+function show(notice: Notice, ms: number): void {
+  useNotices.setState((s) => ({ notices: [...s.notices, notice].slice(-MAX_VISIBLE) }));
+  window.setTimeout(() => expire(notice.id), ms);
+}
+
 export function notify(notice: Omit<Notice, "id">): void {
   const id = nextId++;
-  useNotices.setState((s) => ({
-    notices: [...s.notices, { ...notice, id }].slice(-MAX_VISIBLE),
-    history: remember(s.history, { ...notice, id }, Date.now()),
-  }));
-  const ms = notice.action ? Math.max(WITH_ACTION_MS, AUTO_DISMISS_MS[notice.tone]) : AUTO_DISMISS_MS[notice.tone];
-  window.setTimeout(() => expire(id), ms);
+  useNotices.setState((s) => ({ history: remember(s.history, { ...notice, id }, Date.now()) }));
+  if (holds(notice, holding)) {
+    held.push({ ...notice, id });
+    return;
+  }
+  show({ ...notice, id }, notice.action ? Math.max(WITH_ACTION_MS, AUTO_DISMISS_MS[notice.tone]) : AUTO_DISMISS_MS[notice.tone]);
+}
+
+/** A game started: background notices wait from now on. */
+export function holdNotices(): void {
+  holding = true;
+}
+
+/**
+ * The last game closed: stop holding and hand back what waited (oldest
+ * first). The caller turns it into the summary with `showSummary`.
+ */
+export function releaseNotices(): Notice[] {
+  holding = false;
+  const out = held;
+  held = [];
+  return out;
+}
+
+/** The summary is not kept in the history: what it sums up already is. */
+export function showSummary(notice: Omit<Notice, "id">): void {
+  show({ ...notice, id: nextId++ }, SUMMARY_MS);
 }

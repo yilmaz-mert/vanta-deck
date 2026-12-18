@@ -10,6 +10,10 @@ export interface NoticeItem {
   tone: NoticeTone;
   title: string;
   message?: string | undefined;
+  /** Short points under the title (the "while you played" summary). */
+  lines?: readonly string[] | undefined;
+  /** A tail after the message in the numeric face ("1 sa 12 dk"). */
+  aside?: string | undefined;
   /** One button under the text; pressing it also closes the notice. */
   action?: { label: string; run: () => void } | undefined;
 }
@@ -56,8 +60,22 @@ export function NoticeStack({
               <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-medium break-words text-foreground">{notice.title}</p>
-                {notice.message ? (
-                  <p className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">{notice.message}</p>
+                {notice.message || notice.aside ? (
+                  <p className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">
+                    {notice.message}
+                    {notice.message && notice.aside ? " · " : null}
+                    {notice.aside ? <span className="numeric">{notice.aside}</span> : null}
+                  </p>
+                ) : null}
+                {notice.lines?.length ? (
+                  <ul className="mt-1.5 flex flex-col gap-1">
+                    {notice.lines.map((line) => (
+                      <li key={line} className="flex gap-2 text-[12px] leading-snug text-muted-foreground">
+                        <span aria-hidden className="mt-[7px] size-1 shrink-0 rounded-full bg-faint" />
+                        <span className="min-w-0 break-words">{line}</span>
+                      </li>
+                    ))}
+                  </ul>
                 ) : null}
                 {notice.action ? (
                   <button

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { HISTORY_LIMIT, type PastNotice, useNotices } from "@/app/notices";
 import { unseen as unseenOf } from "@/app/notice-log";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,16 @@ export function NoticeHistoryChip() {
   const [open, setOpen] = useState(false);
   // What was new when the list opened keeps its dot until it closes.
   const [fresh, setFresh] = useState<ReadonlySet<number>>(new Set());
+  const asked = useNotices((s) => s.historyAsked);
+
+  // The summary's "See all" opens the list here, where it always opens.
+  useEffect(() => {
+    if (asked === 0) return;
+    const now = useNotices.getState();
+    setFresh(new Set(unseenOf(now.history, now.notices).map((n) => n.id)));
+    now.markAllSeen();
+    setOpen(true);
+  }, [asked]);
 
   if (history.length === 0) return null;
   const unseen = unseenOf(history, showing);

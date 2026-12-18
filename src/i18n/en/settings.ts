@@ -281,6 +281,7 @@ export const settings: Messages["settings"] = {
       noticeHistory: "Notice history",
       gameTone: "The game's own tone",
       otherStores: "Epic, GOG and Xbox games",
+      playQuiet: "Quiet while playing",
       gameMode: "Game mode",
       noticeLog: "Diagnostics log",
       installForget: "Install and forget",
