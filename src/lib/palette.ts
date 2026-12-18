@@ -2,8 +2,8 @@
  * The colours a palette element shows, shared by the app's windows, the
  * preview in Settings and the splash (which loads neither React nor a store).
  */
-import { accentColors, companionTone } from "./contrast";
-import { pastelColors } from "./pastel";
+import { colorsOn } from "./accent-space";
+import { companionTone } from "./contrast";
 
 export const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
 
@@ -31,7 +31,7 @@ export function accentOverrides(
   dark: boolean,
 ): Record<string, string | undefined> {
   // The light palettes are pastel, so a picked accent is too: its own hue, softened like theirs.
-  const colors = accent === null ? null : dark ? accentColors(accent, surfaces, dark) : pastelColors(accent, surfaces);
+  const colors = accent === null ? null : colorsOn(accent, { surfaces, dark });
   return {
     "--brand": colors?.ink,
     "--brand-strong": colors?.fill,
@@ -44,7 +44,7 @@ export function accentOverrides(
 
 /**
  * Gives an element that carries `data-palette` (<html>, or a preview) the
- * picked accent, fitted to that palette's surfaces (`accentColors`), and the
+ * picked accent, fitted to that palette's surfaces (`colorsOn`: `accentColors` dark, `pastelColors` light), and the
  * download colour that stands apart from it; `null` leaves it the palette's
  * own colours.
  *

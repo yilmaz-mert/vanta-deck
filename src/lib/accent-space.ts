@@ -1,10 +1,11 @@
 /**
  * The space the accent picker walks in: OKLCH (equal steps look equal), only
- * the part sRGB can show (accents are stored as `#rrggbb`), and what
- * `accentColors` makes of each point on a palette. Pure: also run by Node's
- * test runner.
+ * the part sRGB can show (accents are stored as `#rrggbb`), and what the
+ * engine makes of each point on a palette: `accentColors` on a dark one,
+ * `pastelColors` on a light one (the light palettes are pastel). Pure: also
+ * run by Node's test runner.
  */
-import { type AccentColors, accentColors, APART, contrast, distance } from "./contrast.ts";
+import { type AccentColors, accentColors, APART, contrast, darkenedFor, distance } from "./contrast.ts";
 
 export interface Lch {
   /** Lightness, 0–1. */
@@ -37,8 +38,8 @@ function linearRgb({ l, c, h }: Lch): Rgb {
 const EPS = 1e-4;
 export const inGamut = (p: Lch): boolean => linearRgb(p).every((v) => v >= -EPS && v <= 1 + EPS);
 
-/** 0–255 channels of a point sRGB can show (clamped), for drawing. */
-export function rgb255(p: Lch): Rgb {
+/** 0–255 channels of a point sRGB can show (clamped). */
+function rgb255(p: Lch): Rgb {
   return linearRgb(p).map((v) => Math.round(255 * Math.min(1, Math.max(0, encoded(Math.min(1, Math.max(0, v))))))) as Rgb;
 }
 
@@ -52,16 +53,6 @@ export function maxChroma(l: number, h: number): number {
     else hi = mid;
   }
   return lo;
-}
-
-/** Where a hue is most colourful: its chroma there is the plane's right edge. */
-export function cusp(h: number): { l: number; c: number } {
-  let best = { l: 0.5, c: 0 };
-  for (let l = 0.05; l < 1; l += 0.01) {
-    const c = maxChroma(l, h);
-    if (c > best.c) best = { l, c };
-  }
-  return best;
 }
 
 /** The point sRGB can show: chroma reduced, lightness and hue kept. */
@@ -86,6 +77,41 @@ export function fromHex(hex: string, hueIfGrey = 0): Lch {
   return { l: L, c, h };
 }
 
+/**
+ * A picked accent on a light palette: the shape of the light palettes' own
+ * pastel accents (`index.css`), drawn from the picked colour's hue. A soft
+ * fill with a deep label of its own hue, and an ink deep enough to read as
+ * text on the page; the pick's lightness does not reach it.
+ */
+export function pastelColors(accent: string, surfaces: readonly string[]): AccentColors {
+  const { c, h } = fromHex(accent.toLowerCase());
+  const deep = Math.min(0.12, c);
+  const fill = pastelFill(accent);
+  const fillHover = toHex({ l: 0.81, c: pastelChroma(c), h });
+  const ink = darkenedFor(toHex({ l: 0.5, c: deep, h }), surfaces, 4.5);
+  const control = darkenedFor(toHex({ l: 0.62, c: deep, h }), surfaces, 3);
+  const label = toHex({ l: 0.25, c: Math.min(0.05, c * 0.4), h });
+  const onFill = contrast(label, fill) >= 4.5 && contrast(label, fillHover) >= 4.5 ? label : darkenedFor(label, [fill, fillHover], 4.5);
+  return { ink, fill, fillHover, onFill, control };
+}
+
+// A grey stays grey; a loud colour is calmed, like the palettes' own pastels.
+const pastelChroma = (c: number) => Math.min(0.085, c * 0.55 + 0.015);
+
+/**
+ * The pastel button fill of `accent`: on every light palette the same (only
+ * the ink and the switch's edge depend on the surfaces), so a swatch can show
+ * it without the palette.
+ */
+export function pastelFill(accent: string): string {
+  const { c, h } = fromHex(accent.toLowerCase());
+  return toHex({ l: 0.85, c: pastelChroma(c), h });
+}
+
+/** What the engine paints for `accent` on a palette (`paintAccent`). */
+export const colorsOn = (accent: string, on: { surfaces: readonly string[]; dark: boolean }): AccentColors =>
+  on.dark ? accentColors(accent, on.surfaces, true) : pastelColors(accent, on.surfaces);
+
 /** The palette an accent is judged on: its surfaces and the two colours an accent must not be mistaken for. */
 export interface Stage {
   surfaces: readonly string[];
@@ -105,14 +131,15 @@ export interface Stage {
  * nearer its brick red than `APART`), and never from further than `APART`.
  */
 export function stageOf(tokens: Omit<Stage, "near">): Stage {
-  const colors = accentColors(tokens.own, tokens.surfaces, tokens.dark);
+  const colors = colorsOn(tokens.own, tokens);
   const own = Math.min(mistakenFor(colors, tokens.warning), mistakenFor(colors, tokens.destructive));
   return { ...tokens, near: Math.min(APART, own - 0.5) };
 }
 
 /**
  * What the engine does with a colour, worst first:
- * - `faint`: a filled button melts into the surfaces;
+ * - `faint`: a filled button melts into the surfaces (dark only: a pastel fill
+ *   is soft by design, its label and the switch's edge read);
  * - `warning` / `danger`: reads as the warning or the error colour;
  * - `grey`: hardly a colour, selection stops standing out;
  * - `shifted`: fine, but text or fill is moved away from the pick;
@@ -131,7 +158,8 @@ const SAME_HUE = 45;
 
 /**
  * How close (as `distance`) the accent's text or fill comes to a status
- * colour; a different hue never counts (deep teal is not the olive warning).
+ * colour; a different hue never counts (deep teal is not the olive warning),
+ * nor does a grey beside a colourful one (a grey is not the amber warning).
  */
 export function mistakenFor(colors: AccentColors, other: string): number {
   const o = fromHex(other);
@@ -139,7 +167,8 @@ export function mistakenFor(colors: AccentColors, other: string): number {
     ...[colors.ink, colors.fill].map((tone) => {
       const t = fromHex(tone);
       const turn = Math.abs(((t.h - o.h + 540) % 360) - 180);
-      return t.c > GREY && o.c > GREY && turn > SAME_HUE ? Number.POSITIVE_INFINITY : distance(tone, other);
+      const apart = o.c > GREY && (t.c <= GREY || turn > SAME_HUE);
+      return apart ? Number.POSITIVE_INFINITY : distance(tone, other);
     }),
   );
 }
@@ -156,12 +185,12 @@ export interface Judgement {
 }
 
 export function judge(hex: string, stage: Stage, chroma = fromHex(hex).c): Judgement {
-  const colors = accentColors(hex, stage.surfaces, stage.dark);
+  const colors = colorsOn(hex, stage);
   const edge = Math.min(...stage.surfaces.map((s) => contrast(colors.fill, s)));
   const warning = mistakenFor(colors, stage.warning);
   const danger = mistakenFor(colors, stage.destructive);
   const verdict: Verdict =
-    edge < FAINT
+    stage.dark && edge < FAINT
       ? "faint"
       : Math.min(warning, danger) < stage.near
         ? warning < danger
@@ -181,7 +210,7 @@ export function judge(hex: string, stage: Stage, chroma = fromHex(hex).c): Judge
   };
 }
 
-/** The verdicts the plane hatches: the picker steers away from them. */
+/** The verdicts the picker warns about and offers a way out of. */
 export const avoided = (v: Verdict): boolean => v === "faint" || v === "warning" || v === "danger";
 
 /**
@@ -213,54 +242,38 @@ export function nearestSafe(p: Lch, stage: Stage): Lch | null {
   return best?.q ?? null;
 }
 
-/** Hue turns of the pick (analogous, split, complement), each moved to a safe point. */
-export const HARMONIES = [-30, 30, 150, 180, 210] as const;
-
 /**
- * A turned hue keeps the pick's place within its own gamut: as colourful
- * relative to what the hue can reach, and as far from its brightest point,
- * so violet's complement is a clear yellow, not an olive.
+ * The picker's sliders: hue, colourfulness and (dark only) lightness. On a
+ * dark palette colourfulness is a share of what sRGB shows at that hue and
+ * lightness, so every point of the slider is a real colour. On a light one
+ * the pastel takes only hue and chroma, and its chroma stops changing at
+ * `PASTEL_C`: lightness has no slider there.
  */
-export function harmonies(p: Lch, stage: Stage): Array<{ turn: number; hex: string }> {
-  const here = cusp(p.h);
-  return HARMONIES.flatMap((turn) => {
-    const h = (p.h + turn + 360) % 360;
-    const there = cusp(h);
-    const l = Math.min(PLANE_L[0], Math.max(PLANE_L[1], p.l + (there.l - here.l) * 0.6));
-    const q = { l, c: (fitted(p).c / here.c) * there.c, h };
-    const safe = avoided(judge(toHex(q), stage, q.c).verdict) ? nearestSafe(q, stage) : fitted(q);
-    // Moved so far it is another colour: that turn has no good tone here.
-    return safe && distance(toHex(safe), toHex(q)) < 14 ? [{ turn, hex: toHex(safe) }] : [];
-  });
+export interface Pick {
+  h: number;
+  /** 0–1. */
+  s: number;
+  l: number;
+  /** A typed or stored colour, kept as it is until a slider moves. */
+  hex?: string | undefined;
 }
 
-/** Lightness the plane shows, top to bottom. */
-export const PLANE_L = [0.97, 0.16] as const;
+/** The lightness the dark slider spans: darker melts into the card, lighter is white. */
+export const PICK_L = [0.45, 0.93] as const;
+/** Above this chroma `pastelColors` no longer changes. */
+export const PASTEL_C = 0.14;
+/** The light slider's colours are drawn at this lightness (any would do: the pastel ignores it). */
+const PASTEL_L = 0.64;
 
-/** Lightness at `t` (0 top, 1 bottom) of the plane. */
-export const planeLight = (t: number): number => PLANE_L[0] - t * (PLANE_L[0] - PLANE_L[1]);
-
-/**
- * The plane's colourful side at one hue: for `rows + 1` lightnesses top to
- * bottom, the most chroma sRGB shows as a share (0–1) of `edge`, the width's
- * chroma (`cusp(h).c`). Beyond it the plane is empty.
- */
-export function gamutEdge(h: number, edge: number, rows: number): number[] {
-  return Array.from({ length: rows + 1 }, (_, i) => Math.min(1, maxChroma(planeLight(i / rows), h) / edge));
+export function pickHex(q: Pick, dark: boolean): string {
+  if (q.hex) return q.hex;
+  return dark ? toHex({ l: q.l, c: q.s * maxChroma(q.l, q.h), h: q.h }) : toHex(fitted({ l: PASTEL_L, c: q.s * PASTEL_C, h: q.h }));
 }
 
-/** A hue at its most telling: the hue strip's colour. */
-export const vivid = (h: number): Lch => ({ l: 0.74, c: maxChroma(0.74, h) * 0.92, h });
-
-/** One keyboard step of the plane or the hue strip; Shift takes a big one. */
-export function nudge(p: Lch, key: string, big: boolean, target: "plane" | "hue", cusp: number): Lch | null {
-  const sign = key === "ArrowRight" || key === "ArrowUp" ? 1 : key === "ArrowLeft" || key === "ArrowDown" ? -1 : 0;
-  if (sign === 0) return null;
-  if (target === "hue") return { ...p, h: (p.h + sign * (big ? 10 : 1) + 360) % 360 };
-  if (key === "ArrowUp" || key === "ArrowDown") {
-    const l = Math.min(PLANE_L[0], Math.max(PLANE_L[1], p.l + sign * (big ? 0.05 : 0.01)));
-    return { ...p, l };
-  }
-  const c = Math.min(maxChroma(p.l, p.h), Math.max(0, fitted(p).c + sign * cusp * (big ? 0.1 : 0.02)));
-  return { ...p, c };
+export function pickOf(hex: string, dark: boolean): Pick {
+  const p = fromHex(hex);
+  if (!dark) return { h: p.h, l: PASTEL_L, s: Math.min(1, p.c / PASTEL_C), hex };
+  const l = Math.min(PICK_L[1], Math.max(PICK_L[0], p.l));
+  const max = maxChroma(l, p.h);
+  return { h: p.h, l, s: max > 0 ? Math.min(1, p.c / max) : 0, hex };
 }

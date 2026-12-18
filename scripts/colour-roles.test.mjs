@@ -2,9 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fromHex } from "../src/lib/accent-space.ts";
+import { fromHex, pastelColors } from "../src/lib/accent-space.ts";
 import { accentColors, APART, companionTone, contrast, distance } from "../src/lib/contrast.ts";
-import { pastelColors } from "../src/lib/pastel.ts";
 
 /** What `paintAccent` makes of a picked accent: pastel on a light palette. */
 const picked = (accent, p) => (p.dark ? accentColors(accent, p.surfaces, true) : pastelColors(accent, p.surfaces));

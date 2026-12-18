@@ -461,7 +461,7 @@
  * soft tone with a deep label of its own hue, the ink (`--brand`) stays deep
  * enough to read as text (≥4.5:1) and `--brand-control` is the switch's edge
  * (≥3:1). A picked accent is made the same way (`paintAccent` →
- * `lib/pastel.ts`). Warm Paper's is a peach coral: amber stays the warning's.
+ * `accent-space.ts` `pastelColors`). Warm Paper's is a peach coral: amber stays the warning's.
  * Where the second colour lies too close to the ink for a download to be
  * told from an install, the download takes its own.
  */

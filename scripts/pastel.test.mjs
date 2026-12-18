@@ -2,9 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fromHex } from "../src/lib/accent-space.ts";
+import { fromHex, pastelColors, pastelFill } from "../src/lib/accent-space.ts";
 import { contrast } from "../src/lib/contrast.ts";
-import { pastelColors } from "../src/lib/pastel.ts";
 
 const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").replaceAll("\r", "");
 const LIGHT = [...css.matchAll(/\[data-palette="([\w-]+)"\] \{\n {2}color-scheme: light;([^}]*)\}/g)].map(([, name, body]) => ({
@@ -46,4 +45,8 @@ test("the pastel keeps the picked colour's hue", () => {
     const off = Math.abs((((got - want) % 360) + 540) % 360 - 180);
     assert.ok(off < 12, `${accent}: hue ${want.toFixed(0)} became ${got.toFixed(0)}`);
   }
+});
+
+test("a light swatch shows the fill the button gets, on every light palette", () => {
+  for (const { surfaces } of LIGHT) for (const accent of ACCENTS) assert.equal(pastelFill(accent), pastelColors(accent, surfaces).fill, accent);
 });

@@ -13,6 +13,7 @@ import {
 import { LogoMark } from "@/components/brand/LogoMark";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { LOCALE_NAMES, useT } from "@/i18n";
+import { pastelFill } from "@/lib/accent-space";
 import { isHexColor, paintAccent } from "@/lib/palette";
 import type { DarkPalette, Language, LightPalette } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
@@ -236,6 +237,8 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
     if (valid) onChange(value.toLowerCase());
   };
   const paletteName = theme === "dark" ? DARK_PALETTES[palette as DarkPalette] : LIGHT_PALETTES[palette as LightPalette];
+  // A light palette paints every accent pastel: a swatch shows the button it becomes, not the raw colour.
+  const shown = (hex: string) => (theme === "light" ? pastelFill(hex) : hex);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +253,7 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
           title={t.accents[preset.id]}
           aria-pressed={accent === preset[theme]}
           onClick={() => onChange(preset[theme])}
-          style={{ backgroundColor: preset[theme] }}
+          style={{ backgroundColor: shown(preset[theme]) }}
           className={cn(
             "size-7 rounded-full border border-hairline outline-none focus-visible:ring-2 focus-visible:ring-ring",
             accent === preset[theme] && "ring-2 ring-foreground ring-offset-2 ring-offset-surface",
@@ -258,7 +261,8 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
         />
       ))}
       <form onSubmit={submit} className="flex items-center gap-2">
-        <Popover open={open} onOpenChange={setOpen}>
+        {/* Modal: the list under it does not scroll while it is open, so it stays beside its field. */}
+        <Popover modal open={open} onOpenChange={setOpen}>
           <PopoverAnchor asChild>
             <div className="flex h-8 w-[128px] items-center gap-1.5 rounded-lg border border-hairline bg-canvas pr-1 pl-1 transition-[border-color] duration-150 focus-within:border-brand hover:border-hairline-strong">
               <PopoverTrigger asChild>
@@ -268,7 +272,7 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
                   aria-label={t.picker.open}
                   title={t.picker.open}
                   className="relative size-6 shrink-0 overflow-hidden rounded-[5px] border border-hairline outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  style={{ backgroundColor: valid ? value : (accent ?? undefined) }}
+                  style={{ backgroundColor: valid ? shown(value) : accent ? shown(accent) : undefined }}
                 >
                   {valid || accent ? null : <span aria-hidden className="absolute inset-0 bg-hatch" />}
                 </button>
