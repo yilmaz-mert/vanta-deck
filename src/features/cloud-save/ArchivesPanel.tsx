@@ -1,4 +1,4 @@
-import { ChevronDown, HardDriveDownload, History, ScanSearch } from "lucide-react";
+import { ChevronDown, HardDriveDownload, History, ScanSearch, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
@@ -11,16 +11,18 @@ import { isActivePhase } from "@/lib/cloud-sync";
 import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
+import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
 import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
-/** Save folders of games that are not in the library: find, back up, restore. */
+/** Save folders of games that are not in the library: find, back up, restore, delete from Drive. */
 export function ArchivesPanel() {
   const a = useT().cloud.archives;
   const archives = useCloud((s) => s.archives);
   const connected = useCloud((s) => s.status?.connected ?? false);
   const [scanning, setScanning] = useState(false);
   const [restore, setRestore] = useState<RestoreRequest | null>(null);
+  const [removal, setRemoval] = useState<DeleteRequest | null>(null);
 
   const scan = async () => {
     setScanning(true);
@@ -45,11 +47,12 @@ export function ArchivesPanel() {
       ) : (
         <ul className="px-3 pb-3">
           {archives.map((a) => (
-            <ArchiveRow key={a.gameId} archive={a} connected={connected} onRestore={setRestore} />
+            <ArchiveRow key={a.gameId} archive={a} connected={connected} onRestore={setRestore} onDelete={setRemoval} />
           ))}
         </ul>
       )}
       <RestoreDialog request={restore} onClose={() => setRestore(null)} />
+      <DeleteBackupDialog request={removal} onClose={() => setRemoval(null)} />
     </Panel>
   );
 }
@@ -58,10 +61,12 @@ function ArchiveRow({
   archive,
   connected,
   onRestore,
+  onDelete,
 }: {
   archive: CloudGame;
   connected: boolean;
   onRestore: (request: RestoreRequest) => void;
+  onDelete: (request: DeleteRequest) => void;
 }) {
   const t = useT().cloud;
   const job = useCloud((s) => s.jobs[archive.gameId]);
@@ -124,7 +129,7 @@ function ArchiveRow({
           {t.page.backup}
         </BackupButton>
       </div>
-      {open ? <Versions archive={archive} disabled={!connected || active} onRestore={onRestore} /> : null}
+      {open ? <Versions archive={archive} disabled={!connected || active} onRestore={onRestore} onDelete={onDelete} /> : null}
     </li>
   );
 }
@@ -133,10 +138,12 @@ function Versions({
   archive,
   disabled,
   onRestore,
+  onDelete,
 }: {
   archive: CloudGame;
   disabled: boolean;
   onRestore: (request: RestoreRequest) => void;
+  onDelete: (request: DeleteRequest) => void;
 }) {
   const t = useT().cloud;
   const revision = useCloud((s) => s.revision);
@@ -184,6 +191,27 @@ function Versions({
           </Button>
         </li>
       ))}
+      {snapshots.length > 0 ? (
+        <li className="flex justify-end pt-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            title={t.page.deleteTitle}
+            onClick={() =>
+              onDelete({
+                gameId: archive.gameId,
+                title: archive.title,
+                versions: snapshots.length,
+                bytes: snapshots.reduce((sum, s) => sum + s.sizeBytes, 0),
+              })
+            }
+          >
+            <Trash2 />
+            {t.archives.deleteAll}
+          </Button>
+        </li>
+      ) : null}
     </ul>
   );
 }

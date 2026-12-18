@@ -122,6 +122,13 @@ pub async fn cloud_link_backup(cloud: State<'_, CloudSave>, game_id: String, orp
     cloud.link_backup(game_id, orphan_id).await
 }
 
+/// Moves the Drive backups of a game that is not in the library to the Drive
+/// trash; the saves on this PC stay. Returns how many versions went.
+#[tauri::command]
+pub async fn cloud_delete_backup(cloud: State<'_, CloudSave>, game_id: String) -> AppResult<u32> {
+    cloud.delete_backup(game_id).await
+}
+
 #[tauri::command]
 pub async fn cloud_restore(cloud: State<'_, CloudSave>, game_id: String, snapshot_id: String) -> AppResult<RestoreReport> {
     cloud.restore(game_id, snapshot_id).await

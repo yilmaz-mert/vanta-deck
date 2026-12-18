@@ -1,5 +1,6 @@
-import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2, Trash2 } from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   backupAll,
   backupGame,
@@ -35,6 +36,7 @@ import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
+import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
 import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
@@ -43,6 +45,13 @@ export function CloudSavePage() {
   const status = useCloud((s) => s.status);
   const load = useCloud((s) => s.load);
   const [query, setQuery] = useState("");
+  // A row asked for (after a link) is shown whatever was typed.
+  const focusAt = useCloud((s) => s.focus?.at ?? null);
+  const [seenFocus, setSeenFocus] = useState<number | null>(null);
+  if (focusAt !== null && focusAt !== seenFocus) {
+    setSeenFocus(focusAt);
+    if (query !== "") setQuery("");
+  }
 
   useEffect(() => {
     loadCloudGames();
@@ -239,8 +248,11 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
 
   const followed = games.filter((g) => !g.ignored);
   const located = followed.filter((g) => g.paths.length > 0);
-  const unlocated = matching(followed.filter((g) => g.paths.length === 0), query);
-  const found = matching(located, query);
+  // A game with versions on Drive is listed even before its saves are found here (a linked backup).
+  const shown = (g: CloudGame) => g.paths.length > 0 || g.snapshotCount > 0;
+  const listed = followed.filter(shown);
+  const unlocated = matching(followed.filter((g) => !shown(g)), query);
+  const found = matching(listed, query);
   const rows = [...found.filter((g) => first?.has(g.gameId)), ...found.filter((g) => !first?.has(g.gameId))];
   return (
     <>
@@ -259,7 +271,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
             </div>
           }
         />
-        {located.length === 0 ? (
+        {listed.length === 0 ? (
           <p className="max-w-[68ch] px-5 pt-1 pb-5 text-[13px] leading-relaxed text-muted-foreground">
             {p.noneLocated}
           </p>
@@ -273,7 +285,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
           </ul>
         )}
       </Panel>
-      {unlocated.length > 0 ? <UnlocatedPanel games={unlocated} searching={query.trim() !== ""} startsOpen={located.length === 0} /> : null}
+      {unlocated.length > 0 ? <UnlocatedPanel games={unlocated} searching={query.trim() !== ""} startsOpen={listed.length === 0} /> : null}
     </>
   );
 }
@@ -312,9 +324,32 @@ function GameRow({ game }: { game: CloudGame }) {
   const openGame = useUiStore((s) => s.openGame);
   const active = job ? isActivePhase(job.phase) : game.busy;
   const steady = useSteady(active);
+  const focus = useCloud((s) => (s.focus?.gameId === game.gameId ? s.focus : null));
+  const row = useRef<HTMLLIElement>(null);
+
+  useEffect(() => {
+    if (focus === null) return;
+    // After the page's own scroll to the top, and once the list is laid out.
+    const frame = window.requestAnimationFrame(() => {
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      row.current?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focus]);
 
   return (
-    <li className={cn(ROW_GRID, "rounded-xl px-2 py-2.5 hover:bg-elevated")}>
+    <li ref={row} className={cn(ROW_GRID, "relative rounded-xl px-2 py-2.5 hover:bg-elevated")}>
+      {/* Lights up once over the row: no size or place changes. */}
+      {focus ? (
+        <motion.span
+          key={focus.at}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-xl border border-brand bg-brand/10"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: [0, 1, 1, 0] }}
+          transition={{ duration: 1.8, times: [0, 0.12, 0.6, 1], ease: "easeOut" }}
+        />
+      ) : null}
       <button
         type="button"
         onClick={() => openGame(game.gameId)}
@@ -470,24 +505,42 @@ function UnmatchedPanel() {
   const p = useT().cloud.page;
   const unmatched = useCloud((s) => s.unmatched);
   const [request, setRequest] = useState<RestoreRequest | null>(null);
-  if (unmatched.length === 0) return null;
+  const [removal, setRemoval] = useState<DeleteRequest | null>(null);
+  if (unmatched.length === 0 && removal === null) return null;
   return (
     <Panel className="mt-3">
       <PanelHeader title={p.unmatchedTitle} />
       <p className="max-w-[72ch] px-5 pt-1 text-[13px] leading-relaxed text-muted-foreground">
         {p.unmatchedBody}
       </p>
+      <dl className="mt-2 grid max-w-[72ch] grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-5 text-[13px] leading-relaxed">
+        {p.unmatchedHelp.map(({ term, text }) => (
+          <Fragment key={term}>
+            <dt className="font-medium text-foreground">{term}</dt>
+            <dd className="text-muted-foreground">{text}</dd>
+          </Fragment>
+        ))}
+      </dl>
       <ul className="px-5 pt-2 pb-3">
         {unmatched.map((u) => (
-          <UnmatchedRow key={u.gameId} backup={u} onRestore={setRequest} />
+          <UnmatchedRow key={u.gameId} backup={u} onRestore={setRequest} onDelete={setRemoval} />
         ))}
       </ul>
       <RestoreDialog request={request} onClose={() => setRequest(null)} />
+      <DeleteBackupDialog request={removal} onClose={() => setRemoval(null)} />
     </Panel>
   );
 }
 
-function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestore: (r: RestoreRequest) => void }) {
+function UnmatchedRow({
+  backup,
+  onRestore,
+  onDelete,
+}: {
+  backup: UnmatchedBackup;
+  onRestore: (r: RestoreRequest) => void;
+  onDelete: (r: DeleteRequest) => void;
+}) {
   const p = useT().cloud.page;
   const games = useLibrary((s) => s.games);
   const [target, setTarget] = useState(backup.suggestedGameId ?? "");
@@ -528,12 +581,20 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
         className="w-[220px]"
         options={[{ value: "", label: p.pickGame }, ...games.map((g) => ({ value: g.id, label: g.title }))]}
       />
-      <BusyButton size="sm" busy={linking} disabled={!targetGame || linking} icon={<Link2 />} onClick={() => void link()}>
+      <BusyButton
+        size="sm"
+        busy={linking}
+        disabled={!targetGame || linking}
+        title={targetGame ? p.linkTitle : p.pickFirst}
+        icon={<Link2 />}
+        onClick={() => void link()}
+      >
         {p.link}
       </BusyButton>
       <Button
         size="sm"
         disabled={!targetGame || linking}
+        title={targetGame ? p.restoreTitle : p.pickFirst}
         onClick={() =>
           targetGame &&
           onRestore({
@@ -550,6 +611,19 @@ function UnmatchedRow({ backup, onRestore }: { backup: UnmatchedBackup; onRestor
       >
         <HardDriveDownload />
         {p.restore}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={linking}
+        title={p.deleteTitle}
+        aria-label={p.deleteOf(backup.title)}
+        onClick={() =>
+          onDelete({ gameId: backup.gameId, title: backup.title, versions: backup.snapshotCount, bytes: backup.totalSizeBytes })
+        }
+      >
+        <Trash2 />
+        {p.deleteFromDrive}
       </Button>
     </li>
   );

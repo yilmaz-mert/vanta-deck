@@ -22,6 +22,8 @@
 //!   to every window — also for library games started outside Vanta Deck
 //!   (Steam, shortcuts), which a passive watcher finds while the
 //!   `capture_external` setting is on.
+//! - Publishes `DomainEvent::GamesAdded` when an import or a manual add brings
+//!   new games (Cloud Save then links the backups an earlier install left).
 //! - Adds play sessions Cloud Save found on Drive (`DomainEvent::PlaySessionsFound`),
 //!   by start, so the same session never counts twice.
 //! - Reports running games, a move and a removal to `core::busy`, so quitting asks first

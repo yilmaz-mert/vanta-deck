@@ -225,10 +225,21 @@ pub struct UnmatchedBackup {
     pub latest_snapshot_id: String,
     pub latest_at: i64,
     pub latest_size_bytes: u64,
+    /// All its versions together.
+    pub total_size_bytes: u64,
     /// A library game whose title matches, if any.
     pub suggested_game_id: Option<String>,
     /// Played time its folder's `playtime.json` holds, if it has one.
     pub playtime_secs: Option<u64>,
+}
+
+/// A game whose earlier backups linked themselves to it (payload of
+/// `vanta://cloud-linked`, a list).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedBackup {
+    pub game_id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

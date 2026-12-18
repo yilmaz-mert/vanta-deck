@@ -10,6 +10,8 @@ export interface NoticeItem {
   tone: NoticeTone;
   title: string;
   message?: string | undefined;
+  /** One button under the text; pressing it also closes the notice. */
+  action?: { label: string; run: () => void } | undefined;
 }
 
 const ICONS = { success: CircleCheck, error: CircleAlert, info: Info } as const;
@@ -56,6 +58,18 @@ export function NoticeStack({
                 <p className="text-[13px] font-medium break-words text-foreground">{notice.title}</p>
                 {notice.message ? (
                   <p className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">{notice.message}</p>
+                ) : null}
+                {notice.action ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      notice.action?.run();
+                      onDismiss(notice.id);
+                    }}
+                    className="-ml-2 mt-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-foreground outline-none hover:bg-highlight focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {notice.action.label}
+                  </button>
                 ) : null}
               </div>
               <button

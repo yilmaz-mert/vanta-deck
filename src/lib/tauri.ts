@@ -526,9 +526,17 @@ export interface UnmatchedBackup {
   latestSnapshotId: string;
   latestAt: number;
   latestSizeBytes: number;
+  /** All its versions together. */
+  totalSizeBytes: number;
   suggestedGameId: string | null;
   /** Played time its folder's `playtime.json` holds, if it has one. */
   playtimeSecs: number | null;
+}
+
+/** `model::LinkedBackup` — payload (a list) of `vanta://cloud-linked`: earlier backups that linked themselves to this game. */
+export interface LinkedBackup {
+  gameId: string;
+  title: string;
 }
 
 /** `model::RemoteScanReport` */
@@ -1756,6 +1764,7 @@ interface Commands {
   cloud_scan_remote: { args: NoArgs; result: RemoteScanReport };
   cloud_unmatched: { args: NoArgs; result: UnmatchedBackup[] };
   cloud_link_backup: { args: { gameId: string; orphanId: string }; result: null };
+  cloud_delete_backup: { args: { gameId: string }; result: number };
   cloud_restore: { args: { gameId: string; snapshotId: string }; result: RestoreReport };
   cloud_set_game_ignored: { args: { gameId: string; ignored: boolean }; result: CloudGame };
   cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
@@ -2062,6 +2071,8 @@ export const ipc = {
     scanRemote: () => call("cloud_scan_remote", {}),
     unmatched: () => call("cloud_unmatched", {}),
     linkBackup: (gameId: string, orphanId: string) => call("cloud_link_backup", { gameId, orphanId }),
+    /** Moves the Drive backups of a game not in the library to the Drive trash; saves on this PC stay. Resolves to the versions removed. */
+    deleteBackup: (gameId: string) => call("cloud_delete_backup", { gameId }),
     /** Overwrites (never deletes) after a local safety backup of every overwritten file. */
     restore: (gameId: string, snapshotId: string) => call("cloud_restore", { gameId, snapshotId }),
     setGameIgnored: (gameId: string, ignored: boolean) => call("cloud_set_game_ignored", { gameId, ignored }),
@@ -2270,6 +2281,8 @@ const DOWNLOAD_MOVE_EVENT = "vanta://download-move-progress";
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
 const CLOUD_CHANGED_EVENT = "vanta://cloud-changed";
+/** Mirrors `cloud_save::service::CLOUD_LINKED_EVENT`; broadcast to every window. */
+const CLOUD_LINKED_EVENT = "vanta://cloud-linked";
 
 /** Mirrors `catalog::service::CATALOG_CHANGED_EVENT`; broadcast to every window. */
 const CATALOG_CHANGED_EVENT = "vanta://catalog-changed";
@@ -2357,6 +2370,10 @@ function isSyncProgress(p: unknown): p is SyncProgress {
 
 function isRecord(p: unknown): p is Record<string, unknown> {
   return typeof p === "object" && p !== null;
+}
+
+function isLinkedBackup(p: unknown): p is LinkedBackup {
+  return isRecord(p) && typeof p.gameId === "string" && typeof p.title === "string";
 }
 
 const isMovePhase = oneOf<GameMovePhase>({ scanning: true, copying: true, verifying: true, finalizing: true });
@@ -2632,6 +2649,13 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onCloudChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(CLOUD_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  /** Earlier backups linked themselves to these games (after a Drive scan, at start-up, or a game was added). */
+  onCloudLinked: (handler: (linked: LinkedBackup[]) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(CLOUD_LINKED_EVENT, (e) => {
+          if (Array.isArray(e.payload) && e.payload.every(isLinkedBackup)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
   onCatalogChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(CATALOG_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onCatalogRefresh: (handler: (progress: CatalogRefreshProgress) => void): Promise<UnlistenFn> =>

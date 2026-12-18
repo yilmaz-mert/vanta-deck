@@ -325,6 +325,9 @@ impl Library {
         report.skipped = requested.saturating_sub(report.added);
         self.discover_steam_ids().await;
         self.changed();
+        if !ids.is_empty() {
+            self.bus.publish(DomainEvent::GamesAdded { game_ids: ids.clone() });
+        }
         self.fetch_artwork_in_background(ids);
         Ok(report)
     }
@@ -342,6 +345,7 @@ impl Library {
         };
         self.discover_steam_ids().await;
         self.changed();
+        self.bus.publish(DomainEvent::GamesAdded { game_ids: vec![id.clone()] });
         self.fetch_artwork_in_background(vec![id.clone()]);
         self.game(&id).await
     }

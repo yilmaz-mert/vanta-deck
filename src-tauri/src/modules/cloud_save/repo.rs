@@ -8,7 +8,7 @@
 //! backup or restore only its own results ([`BackupMark`]). So a backup that
 //! took minutes never puts back the settings it started with.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -444,6 +444,50 @@ pub fn orphan_snapshots(c: &Connection) -> AppResult<Vec<Snapshot>> {
 /// The Drive folder the cached snapshots of `game_id` lie in.
 pub fn snapshot_folder(c: &Connection, game_id: &str) -> AppResult<Option<String>> {
     Ok(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE game_id = ?1 LIMIT 1", [game_id], |r| r.get(0)).optional()?)
+}
+
+/// Every Drive folder the cached snapshots of `game_id` lie in.
+pub fn snapshot_folders(c: &Connection, game_id: &str) -> AppResult<Vec<String>> {
+    let mut stmt = c.prepare("SELECT DISTINCT folder_id FROM cloud_snapshots WHERE game_id = ?1 ORDER BY folder_id")?;
+    let rows = stmt.query_map([game_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
+}
+
+/// Whether `game_id` is a game of the library (one set aside is not).
+pub fn in_library(c: &Connection, game_id: &str) -> AppResult<bool> {
+    Ok(c.query_row("SELECT 1 FROM games WHERE id = ?1 AND gone_at IS NULL", [game_id], |_| Ok(())).optional()?.is_some())
+}
+
+/// The Drive folders library games keep their backups in: the one their
+/// config knows and every one their cached snapshots lie in.
+pub fn library_folders(c: &Connection) -> AppResult<HashSet<String>> {
+    let mut stmt = c.prepare(
+        "SELECT drive_folder_id FROM game_save_configs
+            WHERE drive_folder_id IS NOT NULL AND game_id IN (SELECT id FROM games WHERE gone_at IS NULL)
+         UNION SELECT folder_id FROM cloud_snapshots WHERE game_id IN (SELECT id FROM games WHERE gone_at IS NULL)",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
+    Ok(rows)
+}
+
+/// `game_id`'s backups went to the Drive trash (`folders`): its cached
+/// versions and their playtime go, and its config forgets Drive, so its next
+/// backup uploads again.
+pub fn forget_backups(c: &mut Connection, game_id: &str, folders: &[String], now: i64) -> AppResult<()> {
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM cloud_snapshots WHERE game_id = ?1", [game_id])?;
+    for folder in folders {
+        tx.execute("DELETE FROM cloud_playtime WHERE folder_id = ?1", [folder])?;
+    }
+    let (table, key) = config_table(game_id);
+    tx.execute(
+        &format!(
+            "UPDATE {table} SET drive_folder_id = NULL, last_local_hash = NULL, last_backup_at = NULL, updated_at = ?2 WHERE {key} = ?1"
+        ),
+        params![game_id, now],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// The cached snapshots of `from` are `to`'s now (its folder was adopted, or

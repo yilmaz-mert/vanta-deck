@@ -207,7 +207,8 @@ impl Automation {
             | DomainEvent::CloudBackupRequested { .. }
             | DomainEvent::NetworkDpiAutomation { .. }
             | DomainEvent::HardwareFanAutomation { .. }
-            | DomainEvent::PlaySessionsFound { .. } => return None,
+            | DomainEvent::PlaySessionsFound { .. }
+            | DomainEvent::GamesAdded { .. } => return None,
         })
     }
 

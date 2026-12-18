@@ -34,6 +34,10 @@ pub enum DomainEvent {
     /// (Steam did not launch it in time). It is no longer "running", and its
     /// saves are not backed up automatically.
     NeverStarted { game_id: String },
+    /// Games came into the library: imported or added by hand (a game set
+    /// aside that came back with an import counts too). Cloud save links the
+    /// backups an earlier install left on Drive, when the match is plain.
+    GamesAdded { game_ids: Vec<String> },
     /// A save snapshot was uploaded and verified. `snapshot_id` is the Drive file id.
     SaveSynced { game_id: String, snapshot_id: String },
     /// A save backup failed. `reason` is user-facing text and never carries a secret.

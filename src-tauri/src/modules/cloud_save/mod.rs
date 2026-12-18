@@ -16,14 +16,18 @@
 //! - A game's play sessions travel with its backups (`playtime`): what Drive
 //!   has and this PC lacks goes to the library as
 //!   `DomainEvent::PlaySessionsFound`.
+//! - Backups an earlier install left on Drive (`orphans`) link themselves to
+//!   their game when the match is plain: after a Drive scan, at start-up and
+//!   on `DomainEvent::GamesAdded`. The user may move such a backup, or one of
+//!   a game that is not installed, to the Drive trash; never a library game's.
 //! - Publishes `DomainEvent::SaveSynced` / `DomainEvent::SaveSyncFailed`;
-//!   pushes `vanta://cloud-sync` (progress) and `vanta://cloud-changed` to
-//!   every window.
+//!   pushes `vanta://cloud-sync` (progress), `vanta://cloud-changed` and
+//!   `vanta://cloud-linked` (backups that linked themselves) to every window.
 //!
 //! Inside: `paths` (portable templates) · `manifest` (Ludusavi index) ·
 //! `archive` (collect, hash, tar+zstd, safe unpack) · `discovery` (saves of games
 //! that are not in the library) · `online` (games with nothing to back up)
-//! · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
+//! · `orphans` (earlier installs' backups: linking, deleting) · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
 //! · `sync` (rotation seam) · `playtime` (sessions on Drive, merged by start) · `swap` (replaces files, all or none)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
@@ -41,6 +45,7 @@ mod manifest;
 mod model;
 mod oauth;
 mod online;
+mod orphans;
 mod paths;
 mod playtime;
 mod repo;

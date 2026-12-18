@@ -32,12 +32,13 @@ use super::drive::{self, Drive, DriveRemote};
 use super::jobs::{BulkRun, Jobs};
 use super::manifest::{self, ManifestStore};
 use super::model::{
-    BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, GameRef, ManifestRefresh, ManifestStatus,
+    BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, GameRef, LinkedBackup, ManifestRefresh, ManifestStatus,
     PathSource, RemoteScanReport, RestoreReport, SaveConfig, SavePath, SavePathView, SaveState, Snapshot, SyncPhase,
     SyncProgress, UnmatchedBackup,
 };
 use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
 use super::online::{self, SteamStore, StoreCategories};
+use super::orphans::{self, group_unmatched, sole_match};
 use super::paths::KnownFolders;
 use super::playtime;
 use super::repo::{self, BackupMark, SnapshotRow};
@@ -54,6 +55,8 @@ use crate::core::event_bus::{DomainEvent, EventBus, PlaySpan};
 pub const CLOUD_SYNC_EVENT: &str = "vanta://cloud-sync";
 /// Connection, settings or snapshot list changed. Payload: none.
 pub const CLOUD_CHANGED_EVENT: &str = "vanta://cloud-changed";
+/// Earlier backups linked themselves to library games. Payload: `Vec<LinkedBackup>`.
+pub const CLOUD_LINKED_EVENT: &str = "vanta://cloud-linked";
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Compressed snapshots are never larger than the saves plus framing.
 const MAX_DOWNLOAD_BYTES: u64 = archive::MAX_TOTAL_BYTES + 256 * 1024 * 1024;
@@ -267,6 +270,11 @@ impl CloudSave {
                     }
                     // An automation rule asked for this backup: it does not need the global "auto backup" switch.
                     Ok(DomainEvent::CloudBackupRequested { game_id }) => service.schedule_auto_backup(game_id, true),
+                    // A game back after a clean install takes the backups Drive keeps for it.
+                    Ok(DomainEvent::GamesAdded { .. }) => {
+                        let linking = service.clone();
+                        tauri::async_runtime::spawn(async move { linking.scan_once().await });
+                    }
                     Ok(_) => {}
                     Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "cloud save listener lagged"),
                     Err(RecvError::Closed) => break,
@@ -1072,7 +1080,15 @@ impl CloudSave {
         self.require_connected().await?;
         let result = {
             let _turn = self.scanning.lock().await;
-            self.scan_remote_inner().await
+            match self.scan_remote_inner().await {
+                Ok(mut report) => {
+                    if !self.link_found().await.is_empty() {
+                        report.unmatched = self.unmatched().await?;
+                    }
+                    Ok(report)
+                }
+                err => err,
+            }
         };
         if let Err(err) = &result {
             self.note_failure(err).await;
@@ -1093,7 +1109,8 @@ impl CloudSave {
         Ok(())
     }
 
-    /// `ensure_scanned` at start-up and after connecting: what a failure
+    /// `ensure_scanned` at start-up, after connecting and when the library
+    /// gains games, then the plain links (`link_found`): what a failure
     /// leaves undone, the next backup that needs a folder does.
     async fn scan_once(&self) {
         if !self.is_connected().await.unwrap_or(false) {
@@ -1102,7 +1119,65 @@ impl CloudSave {
         if let Err(err) = self.ensure_scanned().await {
             tracing::warn!(error = %err, "could not scan Drive for earlier backups");
             self.note_failure(&err).await;
+            return;
         }
+        let _turn = self.scanning.lock().await;
+        self.link_found().await;
+    }
+
+    /// Links every orphan whose game is plain to see (`orphans::plan_links`)
+    /// without touching a save on this PC, and tells the windows which games
+    /// got their backups (`vanta://cloud-linked`). A game at work is skipped:
+    /// its backup takes the orphan itself (`game_folder`). The caller holds
+    /// the scan turn. Never fails: what it could not do waits for the next
+    /// scan.
+    async fn link_found(&self) -> Vec<LinkedBackup> {
+        let linked = match self.try_link_found().await {
+            Ok(linked) => linked,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not link earlier backups to their games");
+                self.note_failure(&err).await;
+                Vec::new()
+            }
+        };
+        if !linked.is_empty() {
+            tracing::info!(games = linked.len(), "earlier backups linked themselves to their games");
+            self.changed();
+            self.emit(CLOUD_LINKED_EVENT, linked.clone());
+        }
+        linked
+    }
+
+    async fn try_link_found(&self) -> AppResult<Vec<LinkedBackup>> {
+        let plan = self
+            .db
+            .run(|c| {
+                let unmatched = unmatched_in(c)?;
+                Ok(orphans::plan_links(&unmatched, &repo::games(c)?, &repo::configs(c)?, &repo::snapshot_counts(c)?))
+            })
+            .await?;
+        if plan.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root = self.ensure_root().await?;
+        let mut linked = Vec::new();
+        for (game, orphan) in plan {
+            let Ok(job) = self.jobs.begin_restore(&game) else { continue };
+            let result = orphans::link_alone(&self.db, &self.drive, &root, &game, &orphan).await;
+            match result {
+                Ok(Some(folder)) => {
+                    tracing::info!(game_id = %game.id, "an earlier install's backups linked themselves to the game");
+                    self.sync_playtime_quietly(&game, &folder).await;
+                    linked.push(LinkedBackup { game_id: game.id.clone(), title: game.title.clone() });
+                }
+                Ok(None) => {}
+                // The connection is gone: the rest would fail the same way.
+                Err(err @ AppError::AuthRequired) => return Err(err),
+                Err(err) => tracing::warn!(error = %err, game_id = %game.id, "could not link an earlier backup"),
+            }
+            drop(job);
+        }
+        Ok(linked)
     }
 
     async fn scan_remote_inner(&self) -> AppResult<RemoteScanReport> {
@@ -1158,17 +1233,53 @@ impl CloudSave {
 
     /// Cached snapshots whose game is not in the library, one entry per game.
     pub async fn unmatched(&self) -> AppResult<Vec<UnmatchedBackup>> {
-        let (mut orphans, games, archives, played) = self
-            .db
-            .run(|c| Ok((repo::orphan_snapshots(c)?, repo::games(c)?, visible_archives(c)?, repo::playtime_by_game(c)?)))
-            .await?;
-        // Those already have their own section.
-        orphans.retain(|s| !archives.iter().any(|a| a.id == s.game_id));
-        let mut grouped = group_unmatched(&orphans, &games);
-        for backup in &mut grouped {
-            backup.playtime_secs = played.get(&backup.game_id).copied();
+        self.db.run(|c| unmatched_in(c)).await
+    }
+
+    /// Moves the Drive backups of an orphan or of a game that is not
+    /// installed to the Drive trash (`orphans::delete_backup`); the saves on
+    /// this PC stay. A game of the library is refused. Returns how many
+    /// versions went.
+    pub async fn delete_backup(&self, game_id: String) -> AppResult<u32> {
+        if !drive::valid_id(&game_id) {
+            return Err(AppError::InvalidInput("Geçersiz yedek kimliği".into()));
         }
-        Ok(grouped)
+        self.require_connected().await?;
+        let id = game_id.clone();
+        let doomed = self.db.run(move |c| orphans::doomed(c, &id)).await?;
+        let subject = GameRef { id: game_id.clone(), title: doomed.title, install_dir: String::new() };
+        let job = self.jobs.begin_restore(&subject)?;
+        self.changed();
+        let result = orphans::delete_backup(&self.db, &self.drive, &game_id).await;
+        match &result {
+            Ok(_) if is_standalone(&game_id) => self.drop_archive_if_empty(&game_id).await,
+            Ok(_) => {}
+            Err(err) => self.note_failure(err).await,
+        }
+        drop(job);
+        self.changed();
+        result
+    }
+
+    /// An uninstalled-save entry whose last trace was on Drive goes from the
+    /// list; one with saves on this PC stays, to be backed up again.
+    async fn drop_archive_if_empty(&self, id: &str) {
+        let id = id.to_owned();
+        let db = self.db.clone();
+        let dropped = blocking(move || {
+            let cfg = db.run_blocking(|c| repo::config(c, &id))?;
+            let templates = cfg.map(|cfg| cfg.templates()).unwrap_or_default();
+            let local = !templates.is_empty()
+                && archive::collect(&KnownFolders::current(), &templates).is_ok_and(|found| !found.files.is_empty());
+            if !local {
+                db.run_blocking(|c| repo::delete_standalone(c, &id))?;
+            }
+            Ok(())
+        })
+        .await;
+        if let Err(err) = dropped {
+            tracing::warn!(error = %err, "could not tidy the uninstalled-save entry");
+        }
     }
 
     // ── Restore ──────────────────────────────────────────────────────────
@@ -1328,16 +1439,7 @@ impl CloudSave {
     /// Re-labels the orphan's Drive folder for `game`; returns it, or `None`
     /// when no folder of the orphan is known.
     async fn adopt_orphan(&self, game: &GameRef, orphan_id: &str) -> AppResult<Option<String>> {
-        let id = orphan_id.to_owned();
-        let Some(folder) = self.db.run(move |c| repo::snapshot_folder(c, &id)).await? else { return Ok(None) };
-        let name = sync::folder_name(&game.title, &game.id);
-        self.drive.adopt_folder(&folder, &game.id, &name, &game.title).await?;
-        let (from, to, title) = (orphan_id.to_owned(), game.id.clone(), game.title.clone());
-        // Drive has it now: a stale cache only lasts until the next scan.
-        if let Err(err) = self.db.run(move |c| repo::move_snapshots(c, &from, &to, &title, None)).await {
-            tracing::warn!(error = %err, "could not move the adopted snapshots");
-        }
-        Ok(Some(folder))
+        orphans::adopt(&self.db, &self.drive, game, orphan_id).await
     }
 
     // ── Linking ──────────────────────────────────────────────────────────
@@ -1602,6 +1704,20 @@ fn manifest_paths(templates: &[String]) -> Vec<SavePath> {
     templates.iter().map(|t| SavePath { template: t.clone(), source: PathSource::Manifest }).collect()
 }
 
+/// Cached snapshots whose game is not in the library, one entry per game;
+/// the archives have their own section.
+fn unmatched_in(c: &rusqlite::Connection) -> AppResult<Vec<UnmatchedBackup>> {
+    let mut orphans = repo::orphan_snapshots(c)?;
+    let archives = visible_archives(c)?;
+    orphans.retain(|s| !archives.iter().any(|a| a.id == s.game_id));
+    let played = repo::playtime_by_game(c)?;
+    let mut grouped = group_unmatched(&orphans, &repo::games(c)?);
+    for backup in &mut grouped {
+        backup.playtime_secs = played.get(&backup.game_id).copied();
+    }
+    Ok(grouped)
+}
+
 /// Standalone entries to show: one whose game is in the library again is that
 /// game's business (its backups then show as unmatched, with a suggestion).
 fn visible_archives(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
@@ -1742,44 +1858,6 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
         snapshot_count,
         busy,
         ignored: cfg.ignored,
-    }
-}
-
-/// Groups orphan snapshots (newest first) by game, suggesting a library
-/// game with the same normalized title.
-fn group_unmatched(orphans: &[Snapshot], games: &[GameRef]) -> Vec<UnmatchedBackup> {
-    // Two library games with one title: neither is suggested.
-    let mut by_title: HashMap<String, Option<&str>> = HashMap::new();
-    for g in games {
-        by_title.entry(manifest::normalize_title(&g.title)).and_modify(|id| *id = None).or_insert(Some(g.id.as_str()));
-    }
-    let mut out: Vec<UnmatchedBackup> = Vec::new();
-    for s in orphans {
-        if let Some(entry) = out.iter_mut().find(|u| u.game_id == s.game_id) {
-            entry.snapshot_count += 1;
-            continue;
-        }
-        out.push(UnmatchedBackup {
-            game_id: s.game_id.clone(),
-            title: s.game_title.clone(),
-            snapshot_count: 1,
-            latest_snapshot_id: s.id.clone(),
-            latest_at: s.created_at,
-            latest_size_bytes: s.size_bytes,
-            suggested_game_id: by_title.get(&manifest::normalize_title(&s.game_title)).copied().flatten().map(str::to_owned),
-            playtime_secs: None,
-        });
-    }
-    out
-}
-
-/// The orphan a game takes over by itself: the only one suggested for it.
-/// Two orphans with its title are the user's choice.
-fn sole_match(unmatched: &[UnmatchedBackup], game_id: &str) -> Option<String> {
-    let mut found = unmatched.iter().filter(|u| u.suggested_game_id.as_deref() == Some(game_id));
-    match (found.next(), found.next()) {
-        (Some(only), None) => Some(only.game_id.clone()),
-        _ => None,
     }
 }
 
@@ -1945,37 +2023,6 @@ mod tests {
             sha256: String::new(),
             content_hash: String::new(),
         }
-    }
-
-    #[test]
-    fn orphans_group_per_game_with_a_title_suggestion() {
-        let orphans = vec![snap("s3", "old1", "Hades", 3), snap("s2", "old2", "Celeste", 2), snap("s1", "old1", "Hades", 1)];
-        let games = vec![game("new1", "HADES"), game("x", "Other")];
-        let grouped = group_unmatched(&orphans, &games);
-        assert_eq!(grouped.len(), 2);
-        assert_eq!((grouped[0].game_id.as_str(), grouped[0].snapshot_count, grouped[0].latest_snapshot_id.as_str()), ("old1", 2, "s3"));
-        assert_eq!(grouped[0].suggested_game_id.as_deref(), Some("new1"));
-        assert_eq!(grouped[1].suggested_game_id, None);
-    }
-
-    #[test]
-    fn a_title_two_library_games_share_suggests_neither() {
-        let orphans = vec![snap("s1", "old1", "Hades", 1)];
-        let games = vec![game("a", "Hades"), game("b", "HADES"), game("c", "Celeste")];
-        assert_eq!(group_unmatched(&orphans, &games)[0].suggested_game_id, None);
-    }
-
-    #[test]
-    fn a_game_takes_over_an_orphan_by_itself_only_when_it_is_the_only_one() {
-        let orphans = vec![snap("s2", "old1", "Hades", 2), snap("s1", "old2", "Celeste", 1)];
-        let games = vec![game("new1", "Hades"), game("new2", "Celeste")];
-        let grouped = group_unmatched(&orphans, &games);
-        assert_eq!(sole_match(&grouped, "new1").as_deref(), Some("old1"));
-        assert_eq!(sole_match(&grouped, "new2").as_deref(), Some("old2"));
-        assert_eq!(sole_match(&grouped, "other"), None);
-        // Two earlier installs left a Hades folder each: the user picks.
-        let twice = vec![snap("s3", "old1", "Hades", 3), snap("s4", "old3", "Hades", 4)];
-        assert_eq!(sole_match(&group_unmatched(&twice, &games), "new1"), None);
     }
 
     fn database_with_game(id: &str, title: &str) -> AppResult<Db> {

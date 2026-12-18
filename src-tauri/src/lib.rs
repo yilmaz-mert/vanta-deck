@@ -172,6 +172,7 @@ pub fn run() {
             cloud_cmd::cloud_scan_remote,
             cloud_cmd::cloud_unmatched,
             cloud_cmd::cloud_link_backup,
+            cloud_cmd::cloud_delete_backup,
             cloud_cmd::cloud_restore,
             cloud_cmd::cloud_set_game_ignored,
             cloud_cmd::cloud_scan_disk,

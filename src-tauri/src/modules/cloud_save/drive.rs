@@ -11,7 +11,11 @@
 //! - Uploads are resumable, 8 MiB chunks, with a progress callback; the
 //!   result includes Drive's own `sha256Checksum` for verification.
 //! - Downloads stream to a file with a size cap.
-//! - [`DriveRemote`] adapts this to `sync::SnapshotRemote`.
+//! - [`DriveRemote`] adapts this to `sync::SnapshotRemote`; [`Drive`] itself
+//!   is `orphans::BackupFolders`.
+//! - A backup the user deletes goes to the Drive **trash** ([`Drive::trash`]),
+//!   from where Drive deletes it after 30 days; rotation deletes old
+//!   versions for good ([`Drive::delete`]).
 //! - Ids coming from the frontend are checked by [`valid_id`] before they
 //!   are put in a URL.
 
@@ -26,6 +30,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::oauth::GoogleAuth;
+use super::orphans::BackupFolders;
 use super::sync::{PreparedUpload, RemoteSnapshot, SnapshotRemote};
 use crate::core::error::{AppError, AppResult};
 
@@ -369,6 +374,20 @@ impl Drive {
         if response.status().is_success() { Ok(()) } else { Err(api_error(response).await) }
     }
 
+    /// Moves `id` (a folder with everything in it) to the Drive trash. One
+    /// that is gone already counts as done.
+    pub async fn trash(&self, id: &str) -> AppResult<()> {
+        let id = checked_id(id)?;
+        let body = json!({ "trashed": true });
+        let response = self
+            .send(|http| http.patch(format!("{API}/{id}")).query(&[("fields", "id")]).json(&body).timeout(Duration::from_secs(20)))
+            .await?;
+        match response.status() {
+            s if s.is_success() || s == StatusCode::NOT_FOUND => Ok(()),
+            _ => Err(api_error(response).await),
+        }
+    }
+
     pub async fn delete(&self, id: &str) -> AppResult<()> {
         let id = checked_id(id)?;
         let response = self.send(|http| http.delete(format!("{API}/{id}")).timeout(Duration::from_secs(20))).await?;
@@ -560,6 +579,28 @@ impl SnapshotRemote for DriveRemote<'_> {
 
     async fn delete(&self, id: &str) -> AppResult<()> {
         self.drive.delete(id).await
+    }
+}
+
+impl BackupFolders for Drive {
+    async fn labelled_folder(&self, root: &str, game_id: &str) -> AppResult<Option<String>> {
+        self.find_game_folder(root, game_id).await
+    }
+
+    async fn folder_owner(&self, folder: &str) -> AppResult<Option<String>> {
+        match self.get(folder).await {
+            Ok(file) if !file.trashed => Ok(file.prop("vanta_game_id").map(str::to_owned)),
+            Ok(_) | Err(AppError::NotFound(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn relabel_folder(&self, folder: &str, game_id: &str, name: &str, title: &str) -> AppResult<()> {
+        self.adopt_folder(folder, game_id, name, title).await
+    }
+
+    async fn trash_folder(&self, folder: &str) -> AppResult<()> {
+        self.trash(folder).await
     }
 }
 

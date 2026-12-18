@@ -14,6 +14,7 @@ import {
   events,
   IpcCallError,
   ipc,
+  type LinkedBackup,
   type SaveState,
   type SyncProgress,
   type UnmatchedBackup,
@@ -21,8 +22,15 @@ import {
 import { isActivePhase, type SyncJobs, withoutLostJobs } from "@/lib/cloud-sync";
 import { dateFormat, getT, relativeFormat } from "@/i18n";
 import { notify } from "./notices";
+import { useUiStore } from "./ui-store";
 
 type LoadState = "loading" | "ready" | "offline";
+
+/** A game row the page scrolls to and lights up once (after a link). `at` tells two asks apart. */
+export interface CloudFocus {
+  gameId: string;
+  at: number;
+}
 
 interface CloudState {
   load: LoadState;
@@ -36,6 +44,8 @@ interface CloudState {
   archives: CloudGame[];
   /** Bumps on every `vanta://cloud-changed`: views that fetch on their own refetch on it. */
   revision: number;
+  /** The row to show (`showCloudGame`); clears itself. */
+  focus: CloudFocus | null;
   refreshStatus: () => Promise<void>;
   refreshGames: () => Promise<void>;
   setStatus: (status: CloudStatus) => void;
@@ -53,6 +63,7 @@ export const useCloud = create<CloudState>()((set, get) => ({
   unmatched: [],
   archives: [],
   revision: 0,
+  focus: null,
   refreshStatus: async () => {
     const request = ++latestStatus;
     const asked = get().jobs;
@@ -121,6 +132,33 @@ function onSync(progress: SyncProgress, withNotices: boolean) {
   if (progress.phase === "cancelled" && !stoppingAll) notify({ tone: "info", title: t.backupCancelled, message: progress.title });
 }
 
+/** How long a row asked for stays asked for: its list may still be on its way. */
+const FOCUS_MS = 3000;
+
+/** Goes to Cloud Save, where the game's row comes into view and lights up once. */
+export function showCloudGame(gameId: string): void {
+  const at = Date.now();
+  useCloud.setState({ focus: { gameId, at } });
+  if (useUiStore.getState().page !== "cloud-save") useUiStore.getState().navigate("cloud-save");
+  window.setTimeout(() => {
+    if (useCloud.getState().focus?.at === at) useCloud.setState({ focus: null });
+  }, FOCUS_MS);
+}
+
+/** Rust linked earlier backups by itself: say so, and show the game when asked (or at once on the page). */
+function onLinked(linked: LinkedBackup[]) {
+  const first = linked[0];
+  if (!first) return;
+  const t = getT().cloud.notices;
+  notify({
+    tone: "success",
+    title: linked.length === 1 ? t.linked(first.title) : t.autoLinked(linked.length),
+    message: t.autoLinkedHint,
+    action: { label: t.show, run: () => showCloudGame(first.gameId) },
+  });
+  if (useUiStore.getState().page === "cloud-save") showCloudGame(first.gameId);
+}
+
 /**
  * Idempotent per window: loads the status and follows the Rust events.
  * `withNotices` shows toasts for automatic backups (main window).
@@ -132,6 +170,7 @@ export function ensureCloudStatus(withNotices = false): void {
   // Window-lifetime subscriptions: these webviews never unmount their root.
   void events.onCloudChanged(onChanged);
   void events.onCloudSync((p) => onSync(p, withNotices));
+  if (withNotices) void events.onCloudLinked(onLinked);
 }
 
 /** Main window: the per-game list + unmatched backups. */
@@ -283,11 +322,28 @@ export async function linkBackup(game: { gameId: string; title: string }, orphan
   try {
     await ipc.cloud.linkBackup(game.gameId, orphanId);
     const t = getT().cloud.notices;
-    notify({ tone: "success", title: t.linked(game.title), message: t.linkedHint });
+    notify({ tone: "success", title: t.linked(game.title), message: t.linkedHint, action: { label: t.show, run: () => showCloudGame(game.gameId) } });
+    showCloudGame(game.gameId);
     return true;
   } catch (e) {
     notify({ tone: "error", title: getT().cloud.notices.linkFailed(game.title), message: errorMessage(e) });
     return false;
+  }
+}
+
+/**
+ * Moves the Drive backups of a game that is not in the library to the Drive
+ * trash; the saves on this PC stay. `null` = done; otherwise why not, for the
+ * dialog that asked.
+ */
+export async function deleteBackup(entry: { gameId: string; title: string }): Promise<string | null> {
+  try {
+    const versions = await ipc.cloud.deleteBackup(entry.gameId);
+    const t = getT().cloud.notices;
+    notify({ tone: "success", title: t.deleted(entry.title), message: t.deletedHint(versions) });
+    return null;
+  } catch (e) {
+    return errorMessage(e);
   }
 }
 
