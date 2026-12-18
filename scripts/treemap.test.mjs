@@ -1,7 +1,7 @@
 // Run with `pnpm test`: the folder map's layout, which entries get a box, and what kind each is.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mapEntries, mapKind, mapTone, squarify } from "../src/features/maintenance-hub/treemap.ts";
+import { labelSize, mapEntries, mapKind, mapTone, nests, squarify } from "../src/features/maintenance-hub/treemap.ts";
 
 const items = (values) => values.map((value, item) => ({ item, value }));
 
@@ -57,4 +57,17 @@ test("a game's folder, one that holds games and one inside a game are games; the
 
 test("the tone steps with the share", () => {
   assert.deepEqual([0.5, 0.15, 0.1, 0.05, 0.01].map(mapTone), [0, 0, 1, 1, 2]);
+});
+
+test("labels grow with the box", () => {
+  assert.deepEqual([labelSize(300, 200), labelSize(150, 60), labelSize(60, 30), labelSize(40, 20)], ["big", "medium", "small", "none"]);
+});
+
+test("only a big folder with things inside opens up in the map", () => {
+  const inside = { isDir: true, children: [{ bytes: 5 }, { bytes: 3 }] };
+  assert.equal(nests(inside, 0.8, 600, 400), true);
+  assert.equal(nests(inside, 0.1, 600, 400), false, "a small share");
+  assert.equal(nests(inside, 0.8, 200, 400), false, "too narrow to read");
+  assert.equal(nests({ isDir: true, children: [{ bytes: 5 }, { bytes: 0 }] }, 0.8, 600, 400), false, "one child is no map");
+  assert.equal(nests({ isDir: false, children: [] }, 0.8, 600, 400), false);
 });

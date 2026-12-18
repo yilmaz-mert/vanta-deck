@@ -141,3 +141,21 @@ export function mapTone(share: number): 0 | 1 | 2 {
   if (share >= 0.05) return 1;
   return 2;
 }
+
+/** How much of a box's label fits: name 15 + size 20 px, name 13 + size, the name, nothing. */
+export type LabelSize = "big" | "medium" | "small" | "none";
+
+export function labelSize(w: number, h: number): LabelSize {
+  if (w >= 200 && h >= 110) return "big";
+  if (w >= 104 && h >= 50) return "medium";
+  if (w >= 56 && h >= 26) return "small";
+  return "none";
+}
+
+/** A folder this big (share of the map and px) opens up inside it. */
+export const NEST = { share: 0.2, w: 240, h: 170 } as const;
+
+/** Whether a box shows the folder's own map inside it (it has two or more children worth a box). */
+export function nests(entry: { isDir: boolean; children: readonly { bytes: number }[] }, share: number, w: number, h: number): boolean {
+  return entry.isDir && entry.children.filter((c) => c.bytes > 0).length >= 2 && share >= NEST.share && w >= NEST.w && h >= NEST.h;
+}

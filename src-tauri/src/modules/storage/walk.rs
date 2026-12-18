@@ -12,6 +12,11 @@
 //! faster than the former `jwalk` walk, which asked for every entry's
 //! metadata a second time.
 //!
+//! [`tree`] also keeps the sizes of the folders a few levels down (the
+//! folder map's nesting) in the same single pass: every folder task carries
+//! the bucket of its ancestor at that depth, so no file is visited twice and
+//! nothing is looked up per file.
+//!
 //! The walk runs on one process-wide worker pool ([`pool`]) shared by every
 //! measurement, so a long drive scan and a game-size refresh queue on the same
 //! CPUs instead of each spawning threads.
@@ -20,7 +25,7 @@ use std::fs::Metadata;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use rayon::{Scope, ThreadPool, ThreadPoolBuilder};
 
@@ -103,7 +108,7 @@ pub fn dir_size(dir: &Path, cancel: &Arc<AtomicBool>) -> Tally {
         None => {
             let mut todo = vec![dir.to_path_buf()];
             while let Some(next) = todo.pop() {
-                todo.extend(list(&next, &counters, cancel));
+                todo.extend(list(&next, &counters, None, cancel));
             }
         }
     }
@@ -116,13 +121,105 @@ pub fn dir_size(dir: &Path, cancel: &Arc<AtomicBool>) -> Tally {
 
 /// One folder on a worker, its sub-folders handed back to the pool.
 fn walk<'s>(dir: PathBuf, scope: &Scope<'s>, counters: &'s Counters, cancel: &'s AtomicBool) {
-    for sub in list(&dir, counters, cancel) {
+    for sub in list(&dir, counters, None, cancel) {
         scope.spawn(move |scope| walk(sub, scope, counters, cancel));
     }
 }
 
-/// Adds up the files of one folder and answers its sub-folders; links vanish.
-fn list(dir: &Path, counters: &Counters, cancel: &AtomicBool) -> Vec<PathBuf> {
+/// A folder's size and its sub-folders' down to a depth; the folder map
+/// nests the biggest of them. `bytes` and `files` include everything under it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Branch {
+    pub name: String,
+    pub bytes: u64,
+    pub files: u64,
+    /// The files lying directly in it (and, below the depth, in its sub-folders).
+    pub own_bytes: u64,
+    pub own_files: u64,
+    /// The biggest [`BRANCHES`], biggest first; empty below the depth asked for.
+    pub branches: Vec<Branch>,
+}
+
+/// Sub-folders a [`Branch`] keeps: the map shows fewer, and a system drive
+/// has folders with thousands (`WinSxS`).
+pub const BRANCHES: usize = 32;
+
+/// One kept folder while the walk runs: its own files, and the kept folders
+/// under it. Everything deeper adds into the deepest kept ancestor.
+#[derive(Default)]
+struct Bucket {
+    name: String,
+    bytes: AtomicU64,
+    files: AtomicU64,
+    under: Mutex<Vec<Arc<Bucket>>>,
+}
+
+impl Bucket {
+    fn named(name: String) -> Arc<Self> {
+        Arc::new(Self { name, ..Self::default() })
+    }
+
+    /// A kept folder under this one.
+    fn open(&self, path: &Path) -> Arc<Bucket> {
+        let child = Bucket::named(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        self.under.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::clone(&child));
+        child
+    }
+
+    fn branch(&self) -> Branch {
+        let mut branches: Vec<Branch> = self.under.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|b| b.branch()).collect();
+        branches.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        let (own_bytes, own_files) = (self.bytes.load(Ordering::Relaxed), self.files.load(Ordering::Relaxed));
+        let (bytes, files) = branches.iter().fold((own_bytes, own_files), |(b, f), x| (b + x.bytes, f + x.files));
+        // The rest still count in `bytes`; the loose files stay the folder's own.
+        branches.truncate(BRANCHES);
+        Branch { name: self.name.clone(), bytes, files, own_bytes, own_files, branches }
+    }
+}
+
+/// Like [`walk`], keeping the folders `depth` levels under it apart.
+fn walk_kept<'s>(dir: PathBuf, depth: usize, bucket: Arc<Bucket>, scope: &Scope<'s>, counters: &'s Counters, cancel: &'s AtomicBool) {
+    for sub in list(&dir, counters, Some(&bucket), cancel) {
+        let (into, left) = if depth > 0 { (bucket.open(&sub), depth - 1) } else { (Arc::clone(&bucket), 0) };
+        scope.spawn(move |scope| walk_kept(sub, left, into, scope, counters, cancel));
+    }
+}
+
+/// [`dir_size`] and the sizes of the folders up to `depth` levels under
+/// `dir`, in the same pass.
+pub fn tree(dir: &Path, depth: usize, cancel: &Arc<AtomicBool>) -> (Tally, Branch) {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
+        Ok(_) => return (Tally::default(), Branch { name, ..Branch::default() }),
+        Err(_) => return (Tally { skipped: 1, ..Tally::default() }, Branch { name, ..Branch::default() }),
+    }
+    let counters = Counters::default();
+    let cancel: &AtomicBool = cancel;
+    let root = Bucket::named(name);
+    match pool() {
+        Some(pool) => pool.scope(|scope| walk_kept(dir.to_path_buf(), depth, Arc::clone(&root), scope, &counters, cancel)),
+        None => {
+            let mut todo = vec![(dir.to_path_buf(), depth, Arc::clone(&root))];
+            while let Some((next, left, bucket)) = todo.pop() {
+                for sub in list(&next, &counters, Some(&bucket), cancel) {
+                    let into = if left > 0 { bucket.open(&sub) } else { Arc::clone(&bucket) };
+                    todo.push((sub, left.saturating_sub(1), into));
+                }
+            }
+        }
+    }
+    let tally = Tally {
+        bytes: counters.bytes.load(Ordering::Relaxed),
+        files: counters.files.load(Ordering::Relaxed),
+        skipped: counters.skipped.load(Ordering::Relaxed),
+    };
+    (tally, root.branch())
+}
+
+/// Adds up the files of one folder (into `bucket` too, when the walk keeps
+/// them apart) and answers its sub-folders; links vanish.
+fn list(dir: &Path, counters: &Counters, bucket: Option<&Bucket>, cancel: &AtomicBool) -> Vec<PathBuf> {
     if cancel.load(Ordering::Relaxed) {
         return Vec::new();
     }
@@ -145,8 +242,11 @@ fn list(dir: &Path, counters: &Counters, cancel: &AtomicBool) -> Vec<PathBuf> {
             continue;
         }
         counters.files.fetch_add(1, Ordering::Relaxed);
-        if !is_cloud_only(meta.file_attributes()) {
-            counters.bytes.fetch_add(meta.len(), Ordering::Relaxed);
+        let bytes = if is_cloud_only(meta.file_attributes()) { 0 } else { meta.len() };
+        counters.bytes.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(bucket) = bucket {
+            bucket.files.fetch_add(1, Ordering::Relaxed);
+            bucket.bytes.fetch_add(bytes, Ordering::Relaxed);
         }
     }
     subs
@@ -164,6 +264,23 @@ pub fn sizes(dirs: &[PathBuf], cancel: &Arc<AtomicBool>, done: &(dyn Fn(usize, &
         let tally = dir_size(dir, cancel);
         done(index, &tally);
         results[index] = tally;
+    }
+    results
+}
+
+/// [`sizes`] with each folder's [`Branch`] down to `depth`.
+pub fn trees(dirs: &[PathBuf], depth: usize, cancel: &Arc<AtomicBool>, done: &(dyn Fn(usize, &Tally) + Sync)) -> Vec<(Tally, Branch)> {
+    let mut results: Vec<(Tally, Branch)> = dirs
+        .iter()
+        .map(|d| (Tally::default(), Branch { name: d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), ..Branch::default() }))
+        .collect();
+    for (index, dir) in dirs.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let measured = tree(dir, depth, cancel);
+        done(index, &measured.0);
+        results[index] = measured;
     }
     results
 }
@@ -278,6 +395,55 @@ mod tests {
         std::fs::write(root.join("a").join("f.bin"), vec![0u8; 500])?;
         assert_eq!(dir_size(&root, &flag(true)), Tally::default());
         std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_tree_keeps_the_levels_asked_for_and_adds_deeper_ones_into_them() -> AppResult<()> {
+        let root = scratch("walk-tree")?;
+        // root/lib/apps/common/{a,b}/deep/…, plus files on the way down.
+        let common = root.join("lib").join("apps").join("common");
+        for (game, bytes) in [("a", 700_usize), ("b", 200)] {
+            std::fs::create_dir_all(common.join(game).join("deep").join("deeper"))?;
+            std::fs::write(common.join(game).join("deep").join("deeper").join("data.bin"), vec![0u8; bytes])?;
+            std::fs::write(common.join(game).join("exe"), vec![0u8; 10])?;
+        }
+        std::fs::write(root.join("lib").join("apps").join("manifest"), vec![0u8; 5])?;
+        std::fs::write(root.join("top"), vec![0u8; 3])?;
+
+        let (tally, branch) = tree(&root, 4, &flag(false));
+        assert_eq!((tally.bytes, tally.files), (928, 6));
+        assert_eq!((branch.bytes, branch.files), (928, 6), "the branch adds up like the tally");
+        let lib = &branch.branches[0];
+        let apps = &lib.branches[0];
+        let common_branch = &apps.branches[0];
+        assert_eq!((lib.name.as_str(), lib.bytes, apps.bytes, common_branch.bytes), ("lib", 925, 925, 920));
+        let games: Vec<(&str, u64)> = common_branch.branches.iter().map(|g| (g.name.as_str(), g.bytes)).collect();
+        assert_eq!(games, [("a", 710), ("b", 210)], "biggest first, with what lies deeper");
+        assert!(common_branch.branches[0].branches.is_empty(), "nothing is kept below the depth asked for");
+        assert_eq!((apps.own_bytes, apps.own_files, common_branch.branches[0].own_bytes), (5, 1, 710), "deeper files are the kept folder's own");
+
+        let (_, shallow) = tree(&root, 1, &flag(false));
+        assert_eq!(shallow.branches[0].branches.len(), 0);
+        assert_eq!(shallow.branches[0].bytes, 925, "a shallow tree still counts everything");
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_tree_does_not_follow_a_junction() -> AppResult<()> {
+        let root = scratch("walk-tree-link")?;
+        let outside = scratch("walk-tree-out")?;
+        std::fs::write(outside.join("big.bin"), vec![0u8; 4_000])?;
+        std::fs::create_dir_all(root.join("a"))?;
+        std::fs::write(root.join("a").join("f"), vec![0u8; 7])?;
+        junction(&root.join("a").join("door"), &outside)?;
+        let (tally, branch) = tree(&root, 3, &flag(false));
+        assert_eq!((tally.bytes, branch.bytes), (7, 7));
+        assert!(branch.branches[0].branches.is_empty(), "the junction is no branch");
+        std::fs::remove_dir(root.join("a").join("door"))?;
+        std::fs::remove_dir_all(&root)?;
+        std::fs::remove_dir_all(&outside)?;
         Ok(())
     }
 

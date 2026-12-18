@@ -55,6 +55,11 @@ pub struct FolderEntry {
     /// A folder that measured `0 B` (empty or unreadable: `$RECYCLE.BIN`,
     /// `WindowsApps`, an empty `Games`…): the list hides it unless asked.
     pub hidden: bool,
+    /// Only for a folder big enough to open up in the map: the single-child
+    /// folders under it, folded (`steamapps`, `common`), then `children`, the
+    /// biggest of what lies in the last of them. Both empty otherwise.
+    pub chain: Vec<String>,
+    pub children: Vec<FolderEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
