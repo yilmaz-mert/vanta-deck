@@ -17,6 +17,7 @@ import {
   type GameStatus,
   IpcCallError,
   ipc,
+  type PlayState,
 } from "@/lib/tauri";
 import { collator, dateFormat, getT, lower, relativeFormat } from "@/i18n";
 import { succeeded, valueOr } from "@/lib/outcome";
@@ -180,9 +181,12 @@ export async function fetchMissingArtwork(): Promise<void> {
 
 // ── Derived views ─────────────────────────────────────────────────────────
 
-export type LibrarySort = "recent" | "title" | "playtime" | "favorites";
+/** The last three are filters on the game status (Step 16.19), like `favorites`. */
+export type LibrarySort = "recent" | "title" | "playtime" | "favorites" | PlayState;
 
-export const LIBRARY_SORTS: readonly LibrarySort[] = ["recent", "title", "playtime", "favorites"];
+export const LIBRARY_SORTS: readonly LibrarySort[] = ["recent", "title", "playtime", "favorites", "playing", "finished", "dropped"];
+
+export const isStateSort = (sort: LibrarySort): sort is PlayState => sort === "playing" || sort === "finished" || sort === "dropped";
 
 const byTitle = (a: Game, b: Game) => collator({ sensitivity: "base", numeric: true }).compare(a.title, b.title);
 
@@ -203,6 +207,11 @@ export function selectGames(games: readonly Game[], query: string, sort: Library
       return matched.filter((g) => g.isFavorite).sort(byTitle);
     case "recent":
       return matched.sort(compareRecent);
+    case "playing":
+    case "finished":
+    case "dropped":
+      // Most recently marked first.
+      return matched.filter((g) => g.playState === sort).sort((a, b) => (b.playStateAt ?? 0) - (a.playStateAt ?? 0) || byTitle(a, b));
   }
 }
 

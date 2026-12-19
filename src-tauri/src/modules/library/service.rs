@@ -20,7 +20,7 @@ use super::mover::{self, Fence, MoveError, Mover};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::model::{
     ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GameName, GamePatch, GameStatus, IgnoredPath,
-    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PresenceChange, ScanRoot, SessionSource, missing_artwork,
+    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PlayState, PresenceChange, ScanRoot, SessionSource, missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::presence::{self, Finding, Found, Listings};
@@ -607,6 +607,13 @@ impl Library {
 
     pub async fn set_favorite(&self, id: String, favorite: bool) -> AppResult<Game> {
         let game = self.db.run(move |c| repo::set_favorite(c, &id, favorite, unix_now())).await?;
+        self.changed();
+        Ok(game)
+    }
+
+    /// "Oynuyorum / Bitirdim / Bıraktım" (Step 16.19): only ever the user's choice.
+    pub async fn set_play_state(&self, id: String, state: Option<PlayState>) -> AppResult<Game> {
+        let game = self.db.run(move |c| repo::set_play_state(c, &id, state, unix_now())).await?;
         self.changed();
         Ok(game)
     }

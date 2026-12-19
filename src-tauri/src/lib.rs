@@ -121,6 +121,7 @@ pub fn run() {
             lib_cmd::add_game_manual,
             lib_cmd::update_game,
             lib_cmd::set_favorite,
+            lib_cmd::library_set_play_state,
             lib_cmd::set_run_as_admin,
             lib_cmd::library_find_store_games,
             lib_cmd::library_import_store_games,

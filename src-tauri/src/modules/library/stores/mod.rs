@@ -363,6 +363,8 @@ mod tests {
             total_playtime_secs: 0,
             last_played_at: None,
             is_favorite: false,
+            play_state: None,
+            play_state_at: None,
             added_at: 0,
             updated_at: 0,
             steam_app_id: None,

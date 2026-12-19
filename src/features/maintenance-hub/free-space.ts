@@ -32,7 +32,7 @@ export interface SpaceInput {
   now: number;
   /** Library `addedAt` (Unix seconds) by game id. */
   addedAt: ReadonlyMap<string, number>;
-  /** Never offered and not counted: favourites and running games. */
+  /** Never offered and not counted: favourites, games marked "Oynuyorum", running games. */
   keep: ReadonlySet<string>;
   /** "Bunu önerme": left out of the list, counted in `hidden`. */
   hidden: ReadonlySet<string>;

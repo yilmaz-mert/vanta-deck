@@ -13,6 +13,8 @@ import { useUiStore } from "@/app/ui-store";
 import { InkWash } from "@/components/brand/InkArt";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
+import { CoverStateBadge } from "@/components/game/PlayStateMark";
+import { PlayStateButton } from "./PlayStateButton";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { SessionClock } from "@/components/game/SessionClock";
 import { Button } from "@/components/ui/button";
@@ -89,11 +91,10 @@ export function GameDetailView({ id }: { id: string }) {
 
       {/* `data-cover-slot`: where a cover flight lands (`cover-flight.ts`); `data-part`: what opens after it. */}
       <div data-cover-slot={game.id} className="relative -mt-16 flex flex-wrap items-end gap-x-6 gap-y-4 px-6">
-        <GameCover
-          game={game}
-          eager
-          className="w-[128px] shrink-0 rounded-[12px] border border-hairline-strong shadow-2xl shadow-black/60"
-        />
+        <div className="relative w-[128px] shrink-0">
+          <GameCover game={game} eager className="w-full rounded-[12px] border border-hairline-strong shadow-2xl shadow-black/60" />
+          <CoverStateBadge state={game.playState} stamp />
+        </div>
         {/* Opens once the cover has passed: a cover gliding over a visible logo looked like an edge cropping it. */}
         <div data-part="title" className="flex min-w-0 flex-1 flex-col gap-4 pb-1">
           <Title game={game} />
@@ -114,6 +115,7 @@ export function GameDetailView({ id }: { id: string }) {
                 <Pencil />
                 <span className={labelled.text}>{d.edit}</span>
               </Button>
+              <PlayStateButton game={game} labelled={labelled} />
               <FavoriteButton game={game} />
               <UninstallIconButton gameId={game.id} className="hover:text-destructive" />
             </div>

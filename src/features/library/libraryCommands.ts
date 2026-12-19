@@ -2,11 +2,12 @@
  * Library palette commands: "Oyna: <Ad>" / "Detay: <Ad>" for every game plus
  * scan/add. Imported for its side effect by the main shell.
  */
-import { FilePlus2, FolderSearch, Gamepad2, Play } from "lucide-react";
-import { compareRecent, launchGame, pickAndScan, useLibrary } from "@/app/library";
+import { CircleCheck, CirclePause, CirclePlay, FilePlus2, FolderSearch, Gamepad2, type LucideIcon, Play } from "lucide-react";
+import { compareRecent, launchGame, mutateGame, pickAndScan, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { registerCommandProvider } from "@/features/command-palette/commandRegistry";
 import { getT } from "@/i18n";
+import { ipc, type PlayState } from "@/lib/tauri";
 import { useLibraryView } from "./library-view";
 
 registerCommandProvider("library", () => {
@@ -62,5 +63,34 @@ registerCommandProvider("library", () => {
     },
   ]);
 
-  return [...gameCommands, ...actions];
+  // Game status (Step 16.19): the three lists, and marking the game whose page is open.
+  const icon: Record<PlayState, LucideIcon> = { playing: CirclePlay, finished: CircleCheck, dropped: CirclePause };
+  const states: PlayState[] = ["playing", "finished", "dropped"];
+  const lists = states.map((s) => ({
+    id: `library:state:${s}`,
+    title: c.stateList[s],
+    group: c.group,
+    icon: icon[s],
+    keywords: c.stateListKeywords,
+    perform: () => {
+      useUiStore.getState().navigate("library");
+      useLibraryView.getState().setSort(s);
+    },
+  }));
+  const { page, detailGameId } = useUiStore.getState();
+  const open = page === "library" && detailGameId ? games.find((g) => g.id === detailGameId) : undefined;
+  const marks = open
+    ? states
+        .filter((s) => s !== open.playState)
+        .map((s) => ({
+          id: `game:state:${s}:${open.id}`,
+          title: c.setState(t.playState[s], open.title),
+          group: c.games,
+          icon: icon[s],
+          keywords: c.setStateKeywords,
+          perform: () => void mutateGame(t.notices.playStateFailed, () => ipc.library.setPlayState(open.id, s)),
+        }))
+    : [];
+
+  return [...marks, ...gameCommands, ...actions, ...lists];
 });

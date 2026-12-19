@@ -7,7 +7,7 @@ use super::artwork::{ArtworkOption, SgdbGame};
 use super::news::PatchNotes;
 use super::model::{
     ArtworkBatchReport, ArtworkKind, Game, GameMoveReport, GamePatch, GameStatus, IgnoredPath, ImportReport, LibrarySettings, NewGame,
-    ScanRoot,
+    PlayState, ScanRoot,
 };
 use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
@@ -123,6 +123,12 @@ pub async fn library_open_screenshot_folder(library: State<'_, Library>, game_id
 #[tauri::command]
 pub async fn set_favorite(library: State<'_, Library>, id: String, favorite: bool) -> AppResult<Game> {
     library.set_favorite(id, favorite).await
+}
+
+/// "Oynuyorum / Bitirdim / Bıraktım" or `null` to clear (Step 16.19).
+#[tauri::command]
+pub async fn library_set_play_state(library: State<'_, Library>, id: String, state: Option<PlayState>) -> AppResult<Game> {
+    library.set_play_state(id, state).await
 }
 
 /// "Mağazalardan bul": the games the stores' own records list that the

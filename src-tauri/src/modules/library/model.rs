@@ -37,6 +37,10 @@ pub struct Game {
     pub total_playtime_secs: i64,
     pub last_played_at: Option<i64>,
     pub is_favorite: bool,
+    /// What the user says about the game (Step 16.19); `None` until they do.
+    pub play_state: Option<PlayState>,
+    /// When `play_state` was last changed to what it is.
+    pub play_state_at: Option<i64>,
     pub added_at: i64,
     pub updated_at: i64,
     /// From the Steam library's `appmanifest_*.acf`.
@@ -59,6 +63,34 @@ pub struct Game {
 }
 
 pub const MAX_NOTES_CHARS: usize = 10_000;
+
+/// "Oynuyorum / Bitirdim / Bıraktım" (Step 16.19). Set only by the user,
+/// never by the tracker. Mirrored by `PlayState` in `src/lib/tauri.ts`; the
+/// stored names are identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayState {
+    Playing,
+    Finished,
+    Dropped,
+}
+
+impl PlayState {
+    pub const ALL: [PlayState; 3] = [PlayState::Playing, PlayState::Finished, PlayState::Dropped];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Playing => "playing",
+            Self::Finished => "finished",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    /// An unknown stored name reads as nothing said.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+}
 
 /// A game about to be inserted (from a scan confirmation or manual add).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -259,6 +291,8 @@ mod tests {
             total_playtime_secs: 0,
             last_played_at: None,
             is_favorite: false,
+            play_state: None,
+            play_state_at: None,
             added_at: 0,
             updated_at: 0,
             steam_app_id: None,

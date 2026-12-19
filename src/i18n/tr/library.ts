@@ -8,7 +8,15 @@ export const library = {
   search: "Kütüphanede ara",
   count: (_total: number) => "{count} oyun",
   sorting: "Sıralama",
-  sorts: { recent: "Son oynanan", title: "A–Z", playtime: "En çok oynanan", favorites: "Favoriler" },
+  sorts: {
+    recent: "Son oynanan",
+    title: "A–Z",
+    playtime: "En çok oynanan",
+    favorites: "Favoriler",
+    playing: "Oynuyorum",
+    finished: "Bitirdiklerim",
+    dropped: "Bıraktıklarım",
+  },
   /** The store menu beside the sort; the store names themselves are proper nouns (`lib/stores.ts`). */
   storeFilter: "Mağaza",
   allStores: "Tüm mağazalar",
@@ -20,6 +28,9 @@ export const library = {
   offlineBody: "Tarayıcı önizlemesinde yerel dosyalara erişilemez. Uygulamayı pnpm tauri dev ile başlat.",
   noFavorites: "Henüz favori yok",
   noFavoritesBody: "Bir kapağın üzerindeki yıldıza tıklayarak oyunu favorilerine ekle.",
+  /** An empty status filter (Step 16.19). */
+  noState: { playing: "Şu an oynadığın oyun yok", finished: "Henüz bitirdiğin oyun yok", dropped: "Bıraktığın oyun yok" },
+  noStateBody: "Bir oyunun sayfasındaki Durum düğmesinden Oynuyorum, Bitirdim ya da Bıraktım de.",
   noMatch: "Eşleşen oyun yok",
   noMatchBody: (query: string) => `"${query}" adında bir oyun bulunamadı. Aramayı değiştir ya da temizle.`,
   clearSearch: "Aramayı temizle",
@@ -34,6 +45,16 @@ export const library = {
   favoriteRemove: "Favorilerden çıkar",
   favoriteAddTitle: (title: string) => `${title} favorilere ekle`,
   favoriteRemoveTitle: (title: string) => `${title} favorilerden çıkar`,
+  /** Game status (Step 16.19): only ever set by the user. */
+  playState: {
+    playing: "Oynuyorum",
+    finished: "Bitirdim",
+    dropped: "Bıraktım",
+    none: "Durum",
+    button: "Oyun durumu",
+    buttonWith: (state: string) => `Oyun durumu: ${state}`,
+    clear: "Durumu kaldır",
+  },
   time: {
     lessThanMinute: "1 dk'dan az",
     minutes: (m: number) => `${m} dk`,
@@ -48,6 +69,7 @@ export const library = {
     noNewArtwork: "Yeni görsel bulunamadı",
     artworkSomeFailed: (n: number) => `${n} oyun için indirme başarısız oldu.`,
     favoriteFailed: "Favori güncellenemedi",
+    playStateFailed: "Oyun durumu değiştirilemedi",
     settingFailed: "Ayar kaydedilemedi",
     folderOpenFailed: "Klasör açılamadı",
     pageOpenFailed: "Sayfa açılamadı",
@@ -62,6 +84,10 @@ export const library = {
     addKeywords: ["exe", "manuel", "add"],
     playKeywords: ["oyna", "başlat", "play"],
     detailKeywords: ["detay", "aç", "sayfa"],
+    stateList: { playing: "Oynadığım oyunlar", finished: "Bitirdiğim oyunlar", dropped: "Bıraktığım oyunlar" },
+    stateListKeywords: ["durum", "liste", "bitirdim", "oynuyorum", "bıraktım"],
+    setState: (state: string, title: string) => `${state}: ${title}`,
+    setStateKeywords: ["durum", "işaretle"],
   },
   add: {
     title: "Oyun ekle",

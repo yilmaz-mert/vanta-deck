@@ -511,6 +511,11 @@ const MIGRATIONS: &[&str] = &[
         stop         TEXT
     );
     ALTER TABLE completed_torrents ADD COLUMN setup_wiped_at INTEGER;",
+    // 37 — Step 16.19 "Oyun durumu": what the user says about a game,
+    // 'playing' | 'finished' | 'dropped' (`library::PlayState`), and since
+    // when. Only the user sets it; NULL = nothing said.
+    "ALTER TABLE games ADD COLUMN play_state TEXT;
+     ALTER TABLE games ADD COLUMN play_state_at INTEGER;",
 ];
 
 #[derive(Clone)]

@@ -4,7 +4,9 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::model::{ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, ScanRoot, SessionSource, Store};
+use super::model::{
+    ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, PlayState, ScanRoot, SessionSource, Store,
+};
 use super::mover::MoveError;
 use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
@@ -14,7 +16,7 @@ use crate::core::event_bus::PlaySpan;
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store";
+     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store, play_state, play_state_at";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     let steam_app_id: Option<u32> = row.get(15)?;
@@ -40,6 +42,8 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         total_playtime_secs: row.get(10)?,
         last_played_at: row.get(11)?,
         is_favorite: row.get(12)?,
+        play_state: row.get::<_, Option<String>>(22)?.as_deref().and_then(PlayState::parse),
+        play_state_at: row.get(23)?,
         added_at: row.get(13)?,
         updated_at: row.get(14)?,
         steam_app_id,
@@ -276,6 +280,21 @@ pub fn set_extras(conn: &Connection, id: &str, launch_args: &str, notes: &str, n
 pub fn set_favorite(conn: &Connection, id: &str, favorite: bool, now: i64) -> AppResult<Game> {
     let changed =
         conn.execute("UPDATE games SET is_favorite = ?2, updated_at = ?3 WHERE id = ?1", params![id, favorite, now])?;
+    if changed == 0 {
+        return Err(AppError::NotFound("Oyun".into()));
+    }
+    get_game(conn, id)
+}
+
+/// "Oynuyorum / Bitirdim / Bıraktım" or nothing. Setting the state it
+/// already has keeps its date; `None` clears both.
+pub fn set_play_state(conn: &Connection, id: &str, state: Option<PlayState>, now: i64) -> AppResult<Game> {
+    let changed = conn.execute(
+        "UPDATE games SET play_state = ?2, updated_at = ?3, \
+         play_state_at = CASE WHEN ?2 IS NULL THEN NULL WHEN play_state IS ?2 THEN play_state_at ELSE ?3 END \
+         WHERE id = ?1",
+        params![id, state.map(PlayState::as_str), now],
+    )?;
     if changed == 0 {
         return Err(AppError::NotFound("Oyun".into()));
     }
@@ -701,6 +720,30 @@ mod tests {
 
             let titles: Vec<String> = list_games(c)?.into_iter().map(|g| g.title).collect();
             assert_eq!(titles, ["Celeste", "Hades"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn play_state_is_set_kept_and_cleared() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\Hades.exe")], 10)?;
+            let id = &ids[0];
+            assert_eq!((get_game(c, id)?.play_state, get_game(c, id)?.play_state_at), (None, None));
+
+            let g = set_play_state(c, id, Some(PlayState::Playing), 20)?;
+            assert_eq!((g.play_state, g.play_state_at), (Some(PlayState::Playing), Some(20)));
+            let g = set_play_state(c, id, Some(PlayState::Playing), 30)?;
+            assert_eq!(g.play_state_at, Some(20), "the same state keeps its date");
+            let g = set_play_state(c, id, Some(PlayState::Finished), 40)?;
+            assert_eq!((g.play_state, g.play_state_at, g.updated_at), (Some(PlayState::Finished), Some(40), 40));
+            let g = set_play_state(c, id, None, 50)?;
+            assert_eq!((g.play_state, g.play_state_at), (None, None));
+
+            c.execute("UPDATE games SET play_state = 'someday' WHERE id = ?1", [id])?;
+            assert_eq!(get_game(c, id)?.play_state, None, "an unknown name reads as nothing said");
+            assert!(matches!(set_play_state(c, "missing", None, 1), Err(AppError::NotFound(_))));
             Ok(())
         })
     }

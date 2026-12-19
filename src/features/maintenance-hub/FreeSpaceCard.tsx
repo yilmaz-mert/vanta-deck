@@ -17,7 +17,8 @@ function useSuggestion(): SpaceSuggestion<GameStorage> | null {
   const hidden = useUiStore((s) => s.prefs.freeSpaceHidden);
   if (!games) return null;
   const keep = new Set(Object.keys(running));
-  for (const g of library) if (g.isFavorite) keep.add(g.id);
+  // "Oynuyorum" (Step 16.19) says the user is still on it.
+  for (const g of library) if (g.isFavorite || g.playState === "playing") keep.add(g.id);
   return freeSpaceSuggestion(games, {
     now: Date.now() / 1000,
     addedAt: new Map(library.map((g) => [g.id, g.addedAt])),
@@ -29,8 +30,8 @@ function useSuggestion(): SpaceSuggestion<GameStorage> | null {
 /**
  * "Yer açma önerisi" (Step 16.18): big games not opened for a long time,
  * under the drives. Only offers the library's own move and uninstall
- * buttons; nothing is removed from here on its own. Favourites and running
- * games never show; "Bunu önerme" keeps a game out until brought back.
+ * buttons; nothing is removed from here on its own. Favourites, games marked
+ * "Oynuyorum" and running games never show; "Bunu önerme" keeps a game out until brought back.
  */
 export function FreeSpaceCard() {
   const fs = useT().maintenance.storage.freeSpace;

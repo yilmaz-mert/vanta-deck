@@ -5,6 +5,7 @@ import { libraryGridTop } from "@/app/page-scroll";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
+import { CoverStateBadge } from "@/components/game/PlayStateMark";
 import { StoreMark } from "@/components/game/StoreMark";
 import { type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -90,6 +91,7 @@ function GameCard({ game }: { game: Game }) {
         </button>
 
         {running ? <PlayingBadge onImage className="absolute top-2 left-2" /> : null}
+        <CoverStateBadge state={game.playState} className="absolute right-2 bottom-2" />
 
         <button
           type="button"
@@ -131,6 +133,7 @@ function GameCard({ game }: { game: Game }) {
         </h3>
         <p className="mt-0.5 flex items-baseline gap-2 text-[12px] text-faint">
           <span className="min-w-0 flex-1 truncate">{playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}</span>
+          {game.playState === "playing" ? <span className="shrink-0 text-muted-foreground">{l.playState.playing}</span> : null}
           {game.store ? <StoreMark store={game.store} /> : null}
         </p>
       </div>

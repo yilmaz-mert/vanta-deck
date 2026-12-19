@@ -130,6 +130,9 @@ export interface PatchNotes {
 }
 
 /** `modules::library::model::Game` — timestamps are unix seconds. */
+/** `library::model::PlayState`: what the user says about a game (Step 16.19). */
+export type PlayState = "playing" | "finished" | "dropped";
+
 export interface Game {
   id: string;
   title: string;
@@ -145,6 +148,10 @@ export interface Game {
   totalPlaytimeSecs: number;
   lastPlayedAt: number | null;
   isFavorite: boolean;
+  /** "Oynuyorum / Bitirdim / Bıraktım"; `null` until the user says. Only the user sets it. */
+  playState: PlayState | null;
+  /** When `playState` became what it is. */
+  playStateAt: number | null;
   addedAt: number;
   updatedAt: number;
   /** From the Steam library's manifest; `null` for other games. */
@@ -1869,6 +1876,7 @@ interface Commands {
   add_game_manual: { args: { title: string; exePath: string }; result: Game };
   update_game: { args: { id: string; patch: GamePatch }; result: Game };
   set_favorite: { args: { id: string; favorite: boolean }; result: Game };
+  library_set_play_state: { args: { id: string; state: PlayState | null }; result: Game };
   set_run_as_admin: { args: { id: string; enabled: boolean }; result: Game };
   library_find_store_games: { args: NoArgs; result: StoreFind };
   library_import_store_games: { args: { keys: StoreKey[] }; result: ImportReport };
@@ -2148,6 +2156,7 @@ export const ipc = {
     addManual: (title: string, exePath: string) => call("add_game_manual", { title, exePath }),
     update: (id: string, patch: GamePatch) => call("update_game", { id, patch }),
     setFavorite: (id: string, favorite: boolean) => call("set_favorite", { id, favorite }),
+    setPlayState: (id: string, state: PlayState | null) => call("library_set_play_state", { id, state }),
     /** Elevation goes through Windows' own UAC prompt; the app never runs as admin. */
     setRunAsAdmin: (id: string, enabled: boolean) => call("set_run_as_admin", { id, enabled }),
     /** "Mağazalardan bul": reads the stores' own records; writes nothing. */

@@ -47,6 +47,7 @@ const COMMANDS: &[&str] = &[
     "add_game_manual",
     "update_game",
     "set_favorite",
+    "library_set_play_state",
     "set_run_as_admin",
     "library_find_store_games",
     "library_import_store_games",

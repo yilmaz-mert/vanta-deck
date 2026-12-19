@@ -1,6 +1,6 @@
-import { FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star, Store as StoreIcon } from "lucide-react";
+import { CircleDashed, FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star, Store as StoreIcon } from "lucide-react";
 import { lazy, Suspense, useDeferredValue, useState } from "react";
-import { LIBRARY_SORTS, type LibrarySort, pickAndScan, selectGames, useLibrary } from "@/app/library";
+import { isStateSort, LIBRARY_SORTS, type LibrarySort, pickAndScan, selectGames, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -161,12 +161,18 @@ function LibraryGridView() {
         </EmptyState>
       ) : visible.length === 0 ? (
         <EmptyState
-          icon={sort === "favorites" && !deferredQuery ? Star : SearchX}
-          title={sort === "favorites" && !deferredQuery ? l.noFavorites : l.noMatch}
+          icon={sort === "favorites" && !deferredQuery ? Star : isStateSort(sort) && !deferredQuery ? CircleDashed : SearchX}
+          title={
+            deferredQuery ? l.noMatch : sort === "favorites" ? l.noFavorites : isStateSort(sort) ? l.noState[sort] : l.noMatch
+          }
           description={
-            sort === "favorites" && !deferredQuery
-              ? l.noFavoritesBody
-              : l.noMatchBody(deferredQuery.trim())
+            deferredQuery
+              ? l.noMatchBody(deferredQuery.trim())
+              : sort === "favorites"
+                ? l.noFavoritesBody
+                : isStateSort(sort)
+                  ? l.noStateBody
+                  : l.noMatchBody("")
           }
         >
           {deferredQuery ? (
