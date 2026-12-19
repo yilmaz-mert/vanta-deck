@@ -11,7 +11,14 @@ all-features = true
 [advisories]
 # Every vulnerability and unsound advisory is an error; `ignore` takes an id with a reason (and an expiry).
 yanked = "warn"
-ignore = []
+ignore = [
+  # Double free in Consumer::skip/clear when an element's Drop panics. Only
+  # librqbit-utp 0.7.0 (its latest) uses ringbuf, holding u8, which has no Drop.
+  # Remove when librqbit-utp moves to ringbuf >= 0.5.2.
+  { id = "RUSTSEC-2026-0293", reason = "librqbit-utp's ring buffer holds u8: no Drop, so the double free cannot happen; no fixed librqbit-utp yet" },
+  # Unmaintained, no fix. Only librqbit-dht 9.1.0 (its latest) uses chrono, for peer timestamps.
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; only librqbit-dht (latest) uses it; revisit when librqbit replaces it" },
+]
 
 [licenses]
 # Built from the `license` fields of the 705 crates in Cargo.lock (2026-12-19). Each crate needs one
