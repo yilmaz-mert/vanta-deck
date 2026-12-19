@@ -32,7 +32,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "g
 
 windows-service = { version = "0.8", optional = true }
 # The declarations behind the two `ffi.rs` files; nothing else may use it.
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.101", optional = true, features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
