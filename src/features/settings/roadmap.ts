@@ -95,6 +95,7 @@ export const ROADMAP: ReadonlyArray<Stage> = [
       step("roadmapView", "16.24"),
       step("catalogList", "16.25"),
       step("driveConnect", "16.26"),
+      release("0.2.0", "2026-12-19"),
       step("consentBrand", "", "current"),
       step("seasons", "15.8", "later"),
     ],
