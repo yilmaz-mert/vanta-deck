@@ -126,8 +126,20 @@ mod tests {
         inbox
     }
 
+    /// Like the app's client (`modules/hardware/client.rs`): a busy pipe is
+    /// waited for. The one test end is busy until the server has let the
+    /// previous client go, which on a slow machine takes a moment.
     fn client(name: &str) -> io::Result<File> {
-        OpenOptions::new().access_mode(PIPE_CLIENT_ACCESS).open(name)
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match OpenOptions::new().access_mode(PIPE_CLIENT_ACCESS).open(name) {
+                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) && std::time::Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                result => return result,
+            }
+        }
     }
 
     fn say(client: &File, line: &[u8]) -> io::Result<Response> {
