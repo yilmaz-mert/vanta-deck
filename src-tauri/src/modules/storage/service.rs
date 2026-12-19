@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::drives::{breakdown, drive_of, idle_rank};
 use super::model::{Drive, FolderEntry, FolderScan, GameStorage, MAX_ENTRIES, ScanProgress};
 use super::repo::{self, GameRow};
-use super::walk::{self, Branch, Tally, is_empty_folder};
+use super::walk::{self, Tally, is_empty_folder};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -243,7 +243,7 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
     let done = std::sync::atomic::AtomicU32::new(0);
     let last = Mutex::new(Instant::now() - PROGRESS_EVERY);
     let paths: Vec<PathBuf> = folders.iter().map(|(_, p)| p.clone()).collect();
-    let measured = walk::trees(&paths, NEST_DEPTH, cancel, &|index, _| {
+    let measured = walk::sizes(&paths, cancel, &|index, _| {
         let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
         let mut last = lock(&last);
         if finished == total || last.elapsed() >= PROGRESS_EVERY {
@@ -252,39 +252,24 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
         }
     });
     let cancelled = cancel.load(Ordering::Relaxed);
-    let skipped = skipped + measured.iter().map(|(t, _)| t.skipped).sum::<u64>();
-    let mut entries: Vec<(FolderEntry, Option<Branch>)> = folders
+    let skipped = skipped + measured.iter().map(|t| t.skipped).sum::<u64>();
+    let mut entries: Vec<FolderEntry> = folders
         .into_iter()
         .zip(measured)
-        .map(|((name, path), (t, branch))| {
-            let entry = FolderEntry {
-                hidden: is_empty_folder(t.bytes, cancelled),
-                name,
-                path: path.to_string_lossy().into_owned(),
-                bytes: t.bytes,
-                files: t.files,
-                is_dir: true,
-                chain: Vec::new(),
-                children: Vec::new(),
-            };
-            (entry, Some(branch))
+        .map(|((name, path), t)| FolderEntry {
+            hidden: is_empty_folder(t.bytes, cancelled),
+            name,
+            path: path.to_string_lossy().into_owned(),
+            bytes: t.bytes,
+            files: t.files,
+            is_dir: true,
         })
         .collect();
     if loose.files > 0 {
-        entries.push((loose_entry(dir, loose.bytes, loose.files), None));
+        entries.push(loose_entry(dir, loose.bytes, loose.files));
     }
-    entries.sort_by(|(a, _), (b, _)| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-    let (total_bytes, total_files) = entries.iter().fold((0, 0), |(b, f), (e, _)| (b + e.bytes, f + e.files));
-    let mut entries: Vec<FolderEntry> = entries
-        .into_iter()
-        .map(|(mut entry, branch)| {
-            // Only a big one opens up in the map: the rest would carry children for nothing.
-            if let Some(branch) = branch.filter(|_| entry.bytes.saturating_mul(NEST_SHARE_DIV) >= total_bytes && total_bytes > 0) {
-                (entry.chain, entry.children) = nested(Path::new(&entry.path), &branch);
-            }
-            entry
-        })
-        .collect();
+    entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+    let (total_bytes, total_files) = entries.iter().fold((0, 0), |(b, f), e| (b + e.bytes, f + e.files));
     let more = u32::try_from(entries.len().saturating_sub(MAX_ENTRIES)).unwrap_or(u32::MAX);
     entries.truncate(MAX_ENTRIES);
     FolderScan {
@@ -299,16 +284,6 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
     }
 }
 
-/// Levels under each child the scan keeps apart for the map's nesting:
-/// `SteamLibrary › steamapps › common › <game>`.
-const NEST_DEPTH: usize = 3;
-/// A child holding at least 1/`NEST_SHARE_DIV` of the folder carries its nesting.
-const NEST_SHARE_DIV: u64 = 10;
-/// A sub-folder holding this share (%) of its parent is folded into a chain.
-const CHAIN_PERCENT: u64 = 97;
-/// Children a nested folder shows at most.
-const NESTED_MAX: usize = 16;
-
 fn loose_entry(dir: &Path, bytes: u64, files: u64) -> FolderEntry {
     FolderEntry {
         name: "Bu klasördeki dosyalar".into(),
@@ -317,49 +292,7 @@ fn loose_entry(dir: &Path, bytes: u64, files: u64) -> FolderEntry {
         files,
         is_dir: false,
         hidden: false,
-        chain: Vec::new(),
-        children: Vec::new(),
     }
-}
-
-/// What a big folder shows inside the map: the single-child folders under
-/// it folded into a chain (one holding ≥ [`CHAIN_PERCENT`] of its parent and
-/// measured further down), then the biggest of what lies in the last of
-/// them, with its own loose files as one entry. Pure.
-fn nested(path: &Path, branch: &Branch) -> (Vec<String>, Vec<FolderEntry>) {
-    let mut node = branch;
-    let mut at = path.to_path_buf();
-    let mut chain = Vec::new();
-    while let Some(first) = node.branches.first() {
-        let holds_all = node.bytes > 0 && first.bytes.saturating_mul(100) >= node.bytes.saturating_mul(CHAIN_PERCENT);
-        if !holds_all || first.branches.is_empty() {
-            break;
-        }
-        at.push(&first.name);
-        chain.push(first.name.clone());
-        node = first;
-    }
-    let mut children: Vec<FolderEntry> = node
-        .branches
-        .iter()
-        .filter(|b| b.bytes > 0)
-        .take(NESTED_MAX)
-        .map(|b| FolderEntry {
-            name: b.name.clone(),
-            path: at.join(&b.name).to_string_lossy().into_owned(),
-            bytes: b.bytes,
-            files: b.files,
-            is_dir: true,
-            hidden: false,
-            chain: Vec::new(),
-            children: Vec::new(),
-        })
-        .collect();
-    if node.own_files > 0 && node.own_bytes > 0 {
-        children.push(loose_entry(&at, node.own_bytes, node.own_files));
-        children.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-    }
-    (chain, children)
 }
 
 /// Fixed (non-removable) drives with a drive-letter mount point.
@@ -423,55 +356,6 @@ mod tests {
         std::fs::remove_dir(root.join("elsewhere"))?;
         std::fs::remove_dir_all(&root)?;
         std::fs::remove_dir_all(&outside)?;
-        Ok(())
-    }
-
-    fn branch(name: &str, own: u64, branches: Vec<Branch>) -> Branch {
-        let (bytes, files) = branches.iter().fold((own, u64::from(own > 0)), |(b, f), x| (b + x.bytes, f + x.files));
-        Branch { name: name.into(), bytes, files, own_bytes: own, own_files: u64::from(own > 0), branches }
-    }
-
-    #[test]
-    fn a_single_child_chain_folds_and_its_end_shows_its_biggest() {
-        let games = vec![branch("Baldur's Gate 3", 148, vec![]), branch("Stellaris", 26, vec![]), branch("Empty", 0, vec![])];
-        let library = branch("SteamLibrary", 0, vec![branch("steamapps", 2, vec![branch("common", 0, games)])]);
-        let (chain, children) = nested(Path::new(r"D:\SteamLibrary"), &library);
-        assert_eq!(chain, ["steamapps", "common"], "steamapps holds 100%, common 176 of 176+2 (98.9%)");
-        let shown: Vec<(&str, &str, u64)> = children.iter().map(|c| (c.name.as_str(), c.path.as_str(), c.bytes)).collect();
-        assert_eq!(shown, [("Baldur's Gate 3", r"D:\SteamLibrary\steamapps\common\Baldur's Gate 3", 148), ("Stellaris", r"D:\SteamLibrary\steamapps\common\Stellaris", 26)], "an empty folder is left out");
-    }
-
-    #[test]
-    fn no_chain_when_no_child_holds_nearly_all_and_loose_files_show_as_one() {
-        let local = branch("Local", 30, vec![branch("Temp", 50, vec![]), branch("Google", 20, vec![])]);
-        let (chain, children) = nested(Path::new(r"C:\Local"), &local);
-        assert!(chain.is_empty());
-        let shown: Vec<(&str, bool, u64)> = children.iter().map(|c| (c.name.as_str(), c.is_dir, c.bytes)).collect();
-        assert_eq!(shown, [("Temp", true, 50), ("Bu klasördeki dosyalar", false, 30), ("Google", true, 20)]);
-        // A dominant child measured no further (the depth ran out) is shown, not folded into.
-        let deep = branch("Game", 0, vec![branch("Content", 900, vec![])]);
-        let (chain, children) = nested(Path::new(r"D:\Game"), &deep);
-        assert!(chain.is_empty());
-        assert_eq!(children.len(), 1);
-    }
-
-    #[test]
-    fn only_a_big_child_carries_its_nesting() -> AppResult<()> {
-        let root = scratch("analyse-nest")?;
-        let common = root.join("SteamLibrary").join("steamapps").join("common");
-        for (game, bytes) in [("a", 600_usize), ("b", 300)] {
-            std::fs::create_dir_all(common.join(game).join("bin"))?;
-            std::fs::write(common.join(game).join("bin").join("data"), vec![0u8; bytes])?;
-        }
-        std::fs::create_dir_all(root.join("Small").join("inner"))?;
-        std::fs::write(root.join("Small").join("inner").join("f"), vec![0u8; 50])?;
-        let scan = analyse(&root, &Arc::new(AtomicBool::new(false)), &|_| {});
-        let steam = scan.entries.iter().find(|e| e.name == "SteamLibrary");
-        let small = scan.entries.iter().find(|e| e.name == "Small");
-        assert_eq!(steam.map(|e| (e.chain.clone(), e.children.iter().map(|c| (c.name.clone(), c.bytes)).collect::<Vec<_>>())), Some((vec!["steamapps".to_string(), "common".to_string()], vec![("a".to_string(), 600), ("b".to_string(), 300)])));
-        assert_eq!(small.map(|e| (e.chain.len(), e.children.len())), Some((0, 0)), "50 of 950 is under a tenth");
-        assert_eq!(scan.total_bytes, 950, "the totals are the same as before");
-        std::fs::remove_dir_all(&root)?;
         Ok(())
     }
 

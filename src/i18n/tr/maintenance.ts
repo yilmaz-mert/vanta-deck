@@ -184,17 +184,6 @@ export const maintenance = {
     pickFolder: "Analiz edilecek klasörü seç",
     folderTitle: "Klasör analizi",
     chooseFolder: "Klasör seç",
-    view: "Görünüm",
-    views: { map: "Harita", list: "Liste" },
-    map: {
-      label: (path: string) => `${path} klasörünün haritası`,
-      open: (name: string, size: string) => `${name}, ${size}: içine gir`,
-      rest: (n: string) => `${n} küçük öğe`,
-      games: "Oyunlar",
-      downloads: "Vanta Deck indirmeleri",
-      other: "Diğer",
-      hint: "Bir klasöre tıkla, içine gir",
-    },
     folderIntro:
       "Üstten bir sürücü kartına tıkla; alt klasörleri boyutuna göre sıralanır ve tıklayarak içine inebilirsin. Analiz yalnızca okur: hiçbir dosya silinmez, bağlantılar ve junction'lar izlenmez.",
     parent: "Üst klasör",

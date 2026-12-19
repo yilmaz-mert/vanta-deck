@@ -1217,10 +1217,6 @@ export interface FolderEntry {
   isDir: boolean;
   /** A Windows housekeeping folder that measured 0 B (`$RECYCLE.BIN`…): hidden by default. */
   hidden: boolean;
-  /** Only for a folder big enough to open up in the map: the single-child folders folded under it (`steamapps`, `common`). */
-  chain: string[];
-  /** …and the biggest of what lies in the last of them; both empty otherwise. */
-  children: FolderEntry[];
 }
 
 /** `storage::model::FolderScan` */

@@ -25,11 +25,9 @@ interface FolderState {
   progress: StorageScanProgress | null;
   /** Finished analyses by lower-cased path. */
   cache: Record<string, FolderScan>;
-  /** Map or list (Step 16): kept while the app runs, the map first. */
-  view: "map" | "list";
 }
 
-export const useFolders = create<FolderState>()(() => ({ selected: null, scan: null, busy: false, progress: null, cache: {}, view: "map" }));
+export const useFolders = create<FolderState>()(() => ({ selected: null, scan: null, busy: false, progress: null, cache: {} }));
 
 const cacheKey = (path: string) => path.trim().replace(/\\+$/, "").toLowerCase();
 

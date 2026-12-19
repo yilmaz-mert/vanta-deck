@@ -20,7 +20,6 @@ import { MoveGameIconButton, UninstallIconButton } from "@/features/library";
 import { cleanableBytes } from "./care";
 import { breadcrumbs, crowdedSystemDrive } from "./disk";
 import { DriveCard, mountLabel } from "./DriveBar";
-import { FolderMap } from "./FolderMap";
 import { FreeSpaceCard } from "./FreeSpaceCard";
 import { analyseFolder, cancelFolderScan, ensureDefaultDrive, selectDrive, useFolders } from "./folder-store";
 import { visibleEntries } from "./folders";
@@ -274,7 +273,6 @@ function FolderPanel({ className }: { className?: string }) {
   const progress = useFolders((s) => s.progress);
   const selected = useFolders((s) => s.selected);
   const [showHidden, setShowHidden] = useState(false);
-  const view = useFolders((s) => s.view);
 
   const pick = async () => {
     const path = await dialogs.pickFolder(st.pickFolder);
@@ -295,7 +293,6 @@ function FolderPanel({ className }: { className?: string }) {
         title={st.folderTitle}
         aside={
           <span className="flex items-center gap-2">
-            <Segmented label={st.view} options={st.views} value={view} onChange={(v) => useFolders.setState({ view: v })} />
             <Button size="sm" disabled={busy} onClick={() => void pick()}>
               {st.chooseFolder}
             </Button>
@@ -363,9 +360,7 @@ function FolderPanel({ className }: { className?: string }) {
               />
             </p>
             {scan.cancelled ? <p className="mt-2 text-[12px] text-warning">{st.cancelled}</p> : null}
-            {view === "map" && shown.length > 0 ? (
-              <FolderMap scan={scan} busy={busy} onOpen={(path) => analyseFolder(path)} />
-            ) : shown.length === 0 && hiddenCount === 0 ? (
+            {shown.length === 0 && hiddenCount === 0 ? (
               <p className="mt-4 text-[13px] text-muted-foreground">{st.emptyFolder}</p>
             ) : (
               <ul className="mt-3 flex max-h-[560px] flex-col gap-1 overflow-y-auto @5xl:tall:max-h-none @5xl:tall:min-h-0 @5xl:tall:flex-1">
