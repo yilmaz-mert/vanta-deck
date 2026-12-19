@@ -223,7 +223,7 @@ export function CatalogView() {
 function ReadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
   const t = useT();
   return (
-    <EmptyState className="mt-6" icon={CircleAlert} title={t.catalog.notices.readFailed} description={message}>
+    <EmptyState className="mt-6" icon={CircleAlert} art="errorBlot" title={t.catalog.notices.readFailed} description={message}>
       <Button className="mt-5" onClick={onRetry}>
         <RotateCcw aria-hidden />
         {t.common.retry}

@@ -17,6 +17,7 @@ export function SlidePill({
   value,
   radius,
   className,
+  mask,
 }: {
   /** One per list (`useId`). */
   group: string;
@@ -25,6 +26,8 @@ export function SlidePill({
   /** Of what it fills, in px (`lib/radius`): a number, or it cannot keep its corners while it slides. */
   radius: number;
   className: string;
+  /** An image whose alpha shapes the pill (a brush stroke), stretched over it: `url(…)`. */
+  mask?: string | undefined;
 }) {
   return (
     <motion.span
@@ -33,7 +36,7 @@ export function SlidePill({
       layoutDependency={value}
       transition={SPRING}
       // In `style`: framer-motion then corrects it while the width changes.
-      style={{ borderRadius: radius }}
+      style={mask === undefined ? { borderRadius: radius } : { borderRadius: radius, maskImage: mask, maskSize: "100% 100%", maskRepeat: "no-repeat" }}
       className={cn("pointer-events-none absolute inset-0", className)}
     />
   );

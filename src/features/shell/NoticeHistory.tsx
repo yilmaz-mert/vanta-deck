@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { HISTORY_LIMIT, type PastNotice, useNotices } from "@/app/notices";
 import { unseen as unseenOf } from "@/app/notice-log";
+import { InkArt } from "@/components/brand/InkArt";
 import { Button } from "@/components/ui/button";
 import { NoticeHistoryList, type PastNoticeItem } from "@/components/ui/notice-history";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -61,7 +62,7 @@ export function NoticeHistoryChip() {
             open && "border-hairline-strong bg-elevated text-foreground",
           )}
         >
-          {error ? <span aria-hidden className="size-1.5 rounded-full bg-destructive" /> : null}
+          {quiet ? null : <InkArt name="noticeDrop" width={8} className={error ? "text-destructive" : "text-muted-foreground"} />}
           {quiet ? (
             t.quiet
           ) : (

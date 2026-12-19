@@ -61,7 +61,7 @@ function Content() {
         {t.loading}
       </p>
     ) : (
-      <EmptyState className="mt-6" icon={CircleAlert} title={t.loadFailed} description={loadError}>
+      <EmptyState className="mt-6" icon={CircleAlert} art="errorBlot" title={t.loadFailed} description={loadError}>
         <Button className="mt-5" onClick={() => void loadHardware()}>
           {m.common.retry}
         </Button>

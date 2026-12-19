@@ -37,7 +37,7 @@ export function DpiTab() {
         {t.loading}
       </p>
     ) : (
-      <EmptyState icon={CircleAlert} title={t.loadFailed} description={loadError}>
+      <EmptyState icon={CircleAlert} art="errorBlot" title={t.loadFailed} description={loadError}>
         <Button className="mt-5" onClick={() => void loadDpi()}>
           {m.common.retry}
         </Button>

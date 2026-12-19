@@ -21,6 +21,8 @@ interface Prefs {
   autoInstall: AutoInstallPrefs;
   /** "Bunu önerme": games the free-space card leaves out until brought back (Step 16.18). */
   freeSpaceHidden: string[];
+  /** "Fırçalı menü" (Step 16.23): the selected row and the downloads' progress are brush strokes. Off: a flat pill. */
+  brushMenu: boolean;
 }
 
 export interface AutoInstallPrefs {
@@ -60,12 +62,13 @@ interface UiState {
   setAutoInstall: (patch: Partial<AutoInstallPrefs>) => void;
   hideFreeSpace: (gameId: string) => void;
   showFreeSpaceAgain: () => void;
+  setBrushMenu: (on: boolean) => void;
 }
 
 /** First time: off; when turned on, the setup files go once verified and the PC stays awake. */
 const DEFAULT_AUTO_INSTALL: AutoInstallPrefs = { on: false, wipeSetup: true, sleepAfter: false };
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [] };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [], brushMenu: true };
 
 function readAutoInstall(value: unknown): AutoInstallPrefs {
   if (typeof value !== "object" || value === null) return DEFAULT_AUTO_INSTALL;
@@ -95,6 +98,7 @@ function readPrefs(persisted: unknown): Prefs {
     hardwareDetails: "hardwareDetails" in prefs && prefs.hardwareDetails === true,
     autoInstall: readAutoInstall("autoInstall" in prefs ? prefs.autoInstall : null),
     freeSpaceHidden: readIds("freeSpaceHidden" in prefs ? prefs.freeSpaceHidden : null),
+    brushMenu: !("brushMenu" in prefs && prefs.brushMenu === false),
   };
 }
 
@@ -126,6 +130,7 @@ export const useUiStore = create<UiState>()(
       hideFreeSpace: (gameId) =>
         set((s) => (s.prefs.freeSpaceHidden.includes(gameId) ? s : { prefs: { ...s.prefs, freeSpaceHidden: [...s.prefs.freeSpaceHidden, gameId] } })),
       showFreeSpaceAgain: () => set((s) => ({ prefs: { ...s.prefs, freeSpaceHidden: [] } })),
+      setBrushMenu: (brushMenu) => set((s) => ({ prefs: { ...s.prefs, brushMenu } })),
     }),
     {
       name: "vanta-deck:ui",

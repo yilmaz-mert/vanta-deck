@@ -60,7 +60,7 @@ export function GameDetailView({ id }: { id: string }) {
 
   if (!game) {
     return load === "loading" ? null : (
-      <EmptyState icon={HardDrive} title={d.notFound} description={d.notFoundBody}>
+      <EmptyState icon={HardDrive} art="errorBlot" title={d.notFound} description={d.notFoundBody}>
         <Button className="mt-5" onClick={closeGame}>
           <ArrowLeft />
           {d.backToLibrary}

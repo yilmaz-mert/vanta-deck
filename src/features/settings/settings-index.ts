@@ -41,6 +41,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "splash", title: a.splash, more: ["splash", a.splashPreview, a.splashHint] },
         { id: "splash-finish", title: a.splashFinish, more: Object.values(a.splashFinishes) },
         { id: "sidebar", title: s.interface.sidebarCollapsed, more: [s.interface.title] },
+        { id: "brush-menu", title: s.interface.brushMenu, more: [s.interface.title, s.interface.brushMenuHint] },
       ];
     }
     case "library": {
@@ -99,7 +100,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "window", title: s.window.title, more: [s.window.hideNow] },
         { id: "data", title: s.data.title, more: [s.data.folder, s.data.version] },
         { id: "diagnostics", title: s.diagnostics.title, more: [s.diagnostics.info, s.diagnostics.log, s.diagnostics.preview, s.services.copyInfo] },
-        { id: "core", title: s.core.title, more: [s.core.eventBus, s.core.shipped, s.core.next, s.core.releases] },
+        { id: "core", title: s.core.title, more: [s.core.eventBus, s.core.now, s.core.later] },
       ];
   }
 }

@@ -326,6 +326,8 @@ function ServicesTab() {
 function InterfaceSection() {
   const startsCollapsed = useUiStore((s) => s.prefs.sidebarStartsCollapsed);
   const setStartsCollapsed = useUiStore((s) => s.setSidebarStartsCollapsed);
+  const brushMenu = useUiStore((s) => s.prefs.brushMenu);
+  const setBrushMenu = useUiStore((s) => s.setBrushMenu);
   const t = useT().settings.interface;
 
   return (
@@ -346,6 +348,17 @@ function InterfaceSection() {
           aria-labelledby="pref-sidebar-title"
           aria-describedby="pref-sidebar-desc"
         />
+      </div>
+      <div data-setting="brush-menu" className="flex items-center gap-6 border-t border-hairline px-5 pt-4 pb-5">
+        <div className="min-w-0 flex-1">
+          <p id="pref-brush-title" className="text-[13px] font-medium text-foreground">
+            {t.brushMenu}
+          </p>
+          <p id="pref-brush-desc" className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
+            {t.brushMenuHint}
+          </p>
+        </div>
+        <Switch checked={brushMenu} onCheckedChange={setBrushMenu} aria-labelledby="pref-brush-title" aria-describedby="pref-brush-desc" />
       </div>
     </Panel>
   );

@@ -246,20 +246,12 @@ export function CoreSection() {
           ) : null
         }
       />
-      <ol className="grid grid-cols-4 gap-x-4 gap-y-6 px-5 pt-3 pb-5 @2xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)]">
+      <ol className="grid grid-cols-5 gap-x-3 px-5 pt-2 pb-4">
         {ROADMAP.map((stage) => (
-          <StageColumn key={stage.id} stage={stage} t={t} />
+          <StageCell key={stage.id} stage={stage} t={t} />
         ))}
       </ol>
-      {here ? (
-        <>
-          <NowCard step={here.step} t={t} />
-          <div className="grid gap-x-10 gap-y-6 border-t border-hairline px-5 pt-4 pb-5 @2xl:grid-cols-2">
-            <Upcoming stage={here.stage} t={t} />
-            <Changelog stage={here.stage} installed={installed} t={t} />
-          </div>
-        </>
-      ) : null}
+      {here ? <NowRow stage={here.stage} step={here.step} t={t} /> : null}
       <div className="border-t border-hairline px-5 pt-3 pb-4">
         <p className="text-[12px] font-medium text-muted-foreground">{t.coreTitle}</p>
         <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-8">
@@ -289,185 +281,51 @@ export function CoreSection() {
   );
 }
 
-/** One column of the route: a bar (ink when done, one segment per step while it runs), its name, its steps. */
-function StageColumn({ stage, t }: { stage: Stage; t: CoreText }) {
+/** One stage of the route: a bar (ink when done, ink up to where it is while it runs), its name, its days. */
+function StageCell({ stage, t }: { stage: Stage; t: CoreText }) {
   const state = stageState(stage);
   const { done, total } = progress(stage);
   return (
-    <li className={cn("min-w-0", state === "current" && "col-span-4 @2xl:col-span-1")}>
-      {state === "current" ? (
-        <SegmentBar stage={stage} />
-      ) : (
-        <div aria-hidden className={cn("h-[3px] rounded-full", state === "done" ? "bg-foreground/60" : "bg-track")} />
-      )}
-      <p className="mt-3 text-[11px] text-faint">{stage.phase ? t.phase(stage.phase) : t.step(stage.span)}</p>
-      <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">{t.stages[stage.id]}</p>
-      <p className="numeric mt-0.5 text-[11px] text-faint">{dateRange(stage)}</p>
-      {state === "current" ? (
-        <p className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
-          <span aria-hidden className="size-1.5 rounded-full bg-brand" />
-          <span className="numeric">{t.steps(done, total)}</span>
-          <span className="text-faint">·</span>
-          {t.inProgress}
-        </p>
-      ) : null}
-      {state === "current" ? (
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-muted-foreground">
-          <span aria-hidden className="size-[6px] rotate-45 border border-foreground/70" />
-          {t.releases}
-          {stage.entries.map((e) => (!isStep(e) ? <span key={e.version} className="numeric text-foreground">v{e.version}</span> : null))}
-        </p>
-      ) : (
-        <ul className="mt-2 hidden flex-col gap-1 text-[12px] leading-snug text-muted-foreground @2xl:flex">
-          {stage.entries.filter(isStep).map((s) => (
-            <li key={s.id}>
-              {t.roadmap[s.id]}
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-/** The running stage: ink up to what shipped, brand for the step at hand (with a dot), track ahead. */
-function SegmentBar({ stage }: { stage: Stage }) {
-  const { done, total } = progress(stage);
-  const at = (n: number) => `${(n / total) * 100}%`;
-  return (
-    <div aria-hidden className="relative h-[3px] rounded-full bg-track">
-      <span className="absolute inset-y-0 left-0 rounded-l-full bg-foreground/60" style={{ width: at(done) }} />
-      <span className="absolute inset-y-0 bg-brand" style={{ left: at(done), width: at(1) }} />
-      <span
-        className="absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand ring-2 ring-surface"
-        style={{ left: at(done + 0.5) }}
-      />
-    </div>
-  );
-}
-
-const TRACK = "relative before:absolute before:top-2 before:bottom-2 before:left-[6px] before:w-px";
-const ROW = "grid grid-cols-[13px_40px_minmax(0,1fr)] items-baseline gap-x-2";
-
-/** What comes next, in order, then what was put off. Empty rings: nothing has started there. */
-function Upcoming({ stage, t }: { stage: Stage; t: CoreText }) {
-  const steps = stage.entries.filter(isStep);
-  const next = steps.filter((s) => s.state === "next");
-  const later = steps.filter((s) => s.state === "later");
-  return (
-    <section className="min-w-0">
-      <Heading title={t.next} aside={<span className="numeric">{next.length}</span>} />
-      <ol className={cn("mt-2 flex flex-col", TRACK, "before:bg-hairline")}>
-        {next.map((s) => (
-          <UpcomingRow key={s.id} step={s} t={t} />
-        ))}
-      </ol>
-      {later.length ? (
-        <>
-          <p className="mt-4 text-[11px] text-faint">{t.later}</p>
-          <ol className="mt-1 flex flex-col opacity-70">
-            {later.map((s) => (
-              <UpcomingRow key={s.id} step={s} t={t} />
-            ))}
-          </ol>
-        </>
-      ) : null}
-    </section>
-  );
-}
-
-function UpcomingRow({ step, t }: { step: Step; t: CoreText }) {
-  const hint = t.hints[step.id as keyof CoreText["hints"]];
-  return (
-    <li className={cn(ROW, "py-[5px]")}>
-      <span aria-hidden className="relative mx-auto size-[7px] translate-y-[-1px] rounded-full border-[1.5px] border-faint bg-surface" />
-      <span className="numeric truncate text-[11px] text-faint">{step.code}</span>
-      <span className="min-w-0">
-        <span className="block text-[13px] text-foreground">{t.roadmap[step.id]}</span>
-        {hint ? <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{hint}</span> : null}
-      </span>
-    </li>
-  );
-}
-
-/** The step at hand, first and alone: what it is and what it will do. */
-function NowCard({ step, t }: { step: Step; t: CoreText }) {
-  return (
-    <div className="mx-5 mb-5 flex items-center gap-4 rounded-[9px] border border-brand bg-surface px-4 py-3.5">
-      <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full border border-brand">
-        <span className="size-2 rounded-full bg-brand" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-baseline gap-x-2 text-[11px] text-muted-foreground">
-          <span className="font-medium text-foreground">{t.now}</span>
-          <span className="text-faint">·</span>
-          <span className="numeric">{step.code}</span>
-        </p>
-        <p className="mt-0.5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.roadmap[step.id]}</p>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{t.hints[step.id as keyof CoreText["hints"]]}</p>
-      </div>
-    </div>
-  );
-}
-
-/** Shipped steps, newest first, under the release that carried them; the newest ones wait for a version. */
-function Changelog({ stage, installed, t }: { stage: Stage; installed: string | null; t: CoreText }) {
-  const groups: { release: { version: string; date: string } | null; steps: Step[] }[] = [{ release: null, steps: [] }];
-  for (const e of [...stage.entries].reverse()) {
-    if (!isStep(e)) groups.push({ release: e, steps: [] });
-    else if (e.state === "done") groups[groups.length - 1]?.steps.push(e);
-  }
-  const { done } = progress(stage);
-  return (
-    <section className="min-w-0">
-      <Heading title={t.shipped} aside={<span className="numeric">{done}</span>} />
-      <ol className={cn("mt-2 flex flex-col", TRACK, "before:bg-hairline-strong")}>
-        {groups.map((g) =>
-          g.release === null && g.steps.length === 0 ? null : (
-            <li key={g.release?.version ?? "unreleased"} className="flex flex-col">
-              <div className={cn(ROW, "items-center py-2")}>
-                <span
-                  aria-hidden
-                  className={cn(
-                    "relative mx-auto size-[9px] rotate-45 rounded-[2px] border bg-surface",
-                    g.release ? "border-foreground/70" : "border-faint",
-                  )}
-                />
-                <span className="col-span-2 flex min-w-0 items-center gap-2 text-[12px]">
-                  {g.release ? (
-                    <>
-                      <span className="numeric font-medium text-foreground">v{g.release.version}</span>
-                      <span className="numeric text-faint">{dateFormat(DAY).format(day(g.release.date))}</span>
-                      {g.release.version === installed ? <Badge size="sm">{t.installed}</Badge> : null}
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">{t.unreleased}</span>
-                  )}
-                  <span aria-hidden className="h-px min-w-4 flex-1 bg-hairline" />
-                </span>
-              </div>
-              <ol className="flex flex-col">
-                {g.steps.map((s) => (
-                  <li key={s.id} className={cn(ROW, "py-[3px]")}>
-                    <span aria-hidden className="relative mx-auto size-[7px] translate-y-[-1px] rounded-full bg-foreground/55" />
-                    <span className="numeric truncate text-[11px] text-faint">{s.code}</span>
-                    <span className="truncate text-[13px] text-muted-foreground">{t.roadmap[s.id]}</span>
-                  </li>
-                ))}
-              </ol>
-            </li>
-          ),
+    <li className="min-w-0">
+      <div aria-hidden className="relative h-[3px] overflow-hidden rounded-full bg-track">
+        {state === "next" ? null : (
+          <span className="absolute inset-y-0 left-0 rounded-full bg-foreground/60" style={{ width: `${(done / total) * 100}%` }} />
         )}
-      </ol>
-    </section>
+        {/* The step at hand, in the accent. */}
+        {state === "current" ? (
+          <span className="absolute inset-y-0 bg-brand" style={{ left: `${(done / total) * 100}%`, width: `${(1 / total) * 100}%` }} />
+        ) : null}
+      </div>
+      <p className={cn("mt-2.5 truncate text-[13px]", state === "next" ? "text-muted-foreground" : "font-medium text-foreground")}>
+        {t.stages[stage.id]}
+      </p>
+      <p className="numeric mt-0.5 truncate text-[11px] text-faint">
+        {state === "current" ? t.steps(done, total) : dateRange(stage)}
+      </p>
+    </li>
   );
 }
 
-function Heading({ title, aside }: { title: string; aside: ReactNode }) {
+/** The step at hand, one line: no card. What was put off follows it, quietly. */
+function NowRow({ stage, step, t }: { stage: Stage; step: Step; t: CoreText }) {
+  const hint = t.hints[step.id as keyof CoreText["hints"]];
+  const later = stage.entries.filter(isStep).filter((s) => s.state === "next" || s.state === "later");
   return (
-    <div className="flex items-baseline justify-between gap-3 text-[12px]">
-      <h3 className="font-medium text-foreground">{title}</h3>
-      <span className="text-faint">{aside}</span>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 border-t border-hairline px-5 py-3">
+      <span className="flex items-center gap-2 text-[12px] font-medium text-foreground">
+        <span aria-hidden className="size-1.5 rounded-full bg-brand" />
+        {t.now}
+      </span>
+      <p className="min-w-0 text-[13px] text-foreground">
+        {t.roadmap[step.id]}
+        {later.length ? (
+          <span className="text-faint">
+            {" · "}
+            {t.later}: {later.map((s) => t.roadmap[s.id]).join(", ")}
+          </span>
+        ) : null}
+      </p>
+      {hint ? <p className="col-start-2 mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }

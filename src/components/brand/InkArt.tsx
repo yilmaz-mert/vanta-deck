@@ -7,6 +7,10 @@ import stateDropped from "@/assets/ink/state-dropped.png";
 import stateFinished from "@/assets/ink/state-finished.png";
 import statePlaying from "@/assets/ink/state-playing.png";
 import washSoft from "@/assets/ink/wash-soft.png";
+import noticeDrop from "@/assets/ink/notice-drop.png";
+import errorBlot from "@/assets/ink/error-blot.png";
+import strokeWet from "@/assets/ink/stroke-wet.png";
+import strokeDry from "@/assets/ink/stroke-dry.png";
 import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
@@ -26,9 +30,24 @@ const INK = {
   stateFinished: { src: stateFinished, w: 96, h: 96 },
   stateDropped: { src: stateDropped, w: 120, h: 60 },
   statePlaying: { src: statePlaying, w: 96, h: 96 },
+  // Step 16.23: the title-bar notice drop, the error-page blot, and the two brush strokes the sidebar
+  // draws with (wet = the menu and downloads, dry = installs).
+  noticeDrop: { src: noticeDrop, w: 64, h: 104 },
+  errorBlot: { src: errorBlot, w: 320, h: 159 },
+  strokeWet: { src: strokeWet, w: 440, h: 62 },
+  strokeDry: { src: strokeDry, w: 440, h: 63 },
 } as const;
 
 export type InkName = keyof typeof INK;
+
+/** The drawing as a CSS image, for `SlidePill`'s `mask`. */
+export const inkUrl = (name: InkName) => `url(${INK[name].src})`;
+
+/** A mask that fills its box (stretched), for an element painted with `bg-current` or a tone. */
+export function inkMask(name: InkName): CSSProperties {
+  const url = inkUrl(name);
+  return { maskImage: url, WebkitMaskImage: url, maskSize: "100% 100%", WebkitMaskSize: "100% 100%", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat" };
+}
 
 /** At its drawn size (half the file), or as wide as `width` with the same proportions. */
 export function InkArt({ name, width, className }: { name: InkName; width?: number | undefined; className?: string | undefined }) {

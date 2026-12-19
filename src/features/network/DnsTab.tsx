@@ -29,7 +29,7 @@ export function DnsTab() {
         {t.network.dns.loading}
       </p>
     ) : (
-      <EmptyState icon={CircleAlert} title={t.network.dns.loadFailed} description={loadError}>
+      <EmptyState icon={CircleAlert} art="errorBlot" title={t.network.dns.loadFailed} description={loadError}>
         <Button className="mt-5" onClick={() => void loadDns()}>
           {t.common.retry}
         </Button>

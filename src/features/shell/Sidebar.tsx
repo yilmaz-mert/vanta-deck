@@ -1,6 +1,7 @@
 import { ArrowDown, type LucideIcon, PackageOpen, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { inkMask, inkUrl } from "@/components/brand/InkArt";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS } from "@/app/navigation";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
@@ -131,18 +132,35 @@ interface NavButtonProps extends ComponentProps<"button"> {
   about?: string;
 }
 
+const BRUSH_BOX = "-inset-x-1 inset-y-0.5 bg-brand/25";
+const BRUSH_HOVER = "pointer-events-none absolute -inset-x-1 inset-y-0.5 bg-foreground/[0.08]";
+
 function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, underlay = null, about, children, ...props }: NavButtonProps) {
+  const brush = useUiStore((s) => s.prefs.brushMenu);
   // The highlight lies outside the button, which would cut it off, and under
   // everything that is written: the buttons and the group names are `z-10`.
   return (
     <div className="group relative">
       {active ? (
-        <>
-          <SlidePill group={group} value={label} radius={RADIUS.lg} className="bg-elevated" />
-          <SlidePill group={`${group}-edge`} value={label} radius={1} className="inset-y-2 right-auto -left-2.5 w-[2px] bg-brand" />
-        </>
+        brush ? (
+          // "Fırçalı menü": one brush stroke, a little wider than the row; it slides as the pill does.
+          <SlidePill group={group} value={label} radius={0} className={BRUSH_BOX} mask={inkUrl("strokeWet")} />
+        ) : (
+          <>
+            <SlidePill group={group} value={label} radius={RADIUS.lg} className="bg-elevated" />
+            <SlidePill group={`${group}-edge`} value={label} radius={1} className="inset-y-2 right-auto -left-2.5 w-[2px] bg-brand" />
+          </>
+        )
       ) : null}
       {underlay}
+      {/* With the brush, the hover is a faint stroke of the same brush: a rounded box would show over the ink. */}
+      {brush && !active ? (
+        <span
+          aria-hidden
+          className={cn(BRUSH_HOVER, "z-[2] opacity-0 transition-opacity duration-150 group-hover:opacity-100")}
+          style={inkMask("strokeWet")}
+        />
+      ) : null}
       <button
         type="button"
         aria-label={collapsed ? [label, about].filter(Boolean).join(", ") : undefined}
@@ -152,7 +170,7 @@ function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, under
           "transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
           active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
           // The usual hover is nearly opaque and would hide the work under it.
-          !active && (underlay ? "hover:bg-highlight" : "hover:bg-elevated/60"),
+          !active && !brush && (underlay ? "hover:bg-highlight" : "hover:bg-elevated/60"),
         )}
         {...props}
       >
@@ -199,7 +217,7 @@ function DownloadsButton(props: NavButtonProps) {
     active > 0 ? [t.activeDownloads(active), downloads === null ? "" : formatPercent(downloads), formatSpeed(speed)].filter(Boolean).join(" · ") : "",
   ];
   return (
-    <NavButton {...props} about={about.filter(Boolean).join("\n")} underlay={<WorkFill key={work.kind} work={work} />}>
+    <NavButton {...props} about={about.filter(Boolean).join("\n")} underlay={<WorkFill key={work.kind} work={work} selected={props.active} />}>
       {props.collapsed ? null : <WorkShare work={work} />}
       {props.collapsed && work.ratio === null ? (
         <span aria-hidden className={cn("absolute top-2 left-[22px] size-2 rounded-full bg-current ring-2 ring-canvas", toneOf(work))} />
@@ -213,10 +231,52 @@ const toneOf = ({ kind, state }: ShownWork) =>
   state !== "normal" ? "text-muted-foreground" : kind === "install" ? "text-work-install" : "text-work-download";
 
 /**
- * The row as a progress bar: a soft fill whose leading edge carries the tone.
- * Downloads beside an install are a thin line along the bottom.
+ * "Fırçalı menü": ink drawn by a brush. What is drawn stays where it is and new
+ * ink appears at the front: a window opens over a stroke that does not move
+ * (the window slides right while the stroke inside slides back by the same
+ * amount, on the same timing; transform only). Its front edge is soft, the wet
+ * front of the brush. Wet ink for downloads, dry for an install; downloads
+ * beside an install are a thin stroke along the bottom, drawn the same way. No
+ * rounded clip: the stroke keeps its own brush ends, as the menu stroke does.
  */
-function WorkFill({ work }: { work: ShownWork }) {
+function WorkFill({ work, selected }: { work: ShownWork; selected: boolean }) {
+  const brush = useUiStore((s) => s.prefs.brushMenu);
+  if (!brush) return <FlatWorkFill work={work} />;
+  // Over the selection stroke the ink is darker: an install has nearly the brand colour.
+  const alpha = selected ? 0.62 : 0.3;
+  return (
+    <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 -inset-x-1 z-[1] overflow-hidden", toneOf(work))}>
+      {work.ratio === null ? null : (
+        <Drawn ratio={work.ratio} className="inset-y-0.5 inset-x-0">
+          <span className="absolute inset-0 bg-current" style={{ ...inkMask(work.kind === "install" ? "strokeDry" : "strokeWet"), opacity: alpha }} />
+        </Drawn>
+      )}
+      {work.beside === null ? null : (
+        <Drawn ratio={work.beside} className="inset-x-0 bottom-0 h-[3px]">
+          <span className="absolute inset-0 bg-work-download" style={inkMask("strokeWet")} />
+        </Drawn>
+      )}
+    </span>
+  );
+}
+
+const MOVE = "absolute inset-0 transition-transform duration-500 ease-out motion-reduce:transition-none";
+const WET_FRONT = { maskImage: "linear-gradient(to right, #000 calc(100% - 22px), transparent)" };
+
+function Drawn({ ratio, className, children }: { ratio: number; className: string; children: ReactNode }) {
+  return (
+    <span className={cn("absolute overflow-hidden", className)}>
+      <span className={MOVE} style={{ ...WET_FRONT, transform: `translateX(${(ratio - 1) * 100}%)` }}>
+        <span className={MOVE} style={{ transform: `translateX(${(1 - ratio) * 100}%)` }}>
+          {children}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+/** "Fırçalı menü" off: a soft fill whose leading edge carries the tone, a thin line for downloads beside an install. */
+function FlatWorkFill({ work }: { work: ShownWork }) {
   const slide = (ratio: number) => ({ transform: `translateX(${(ratio - 1) * 100}%)` });
   const SLIDE = "absolute transition-transform duration-500 ease-out motion-reduce:transition-none";
   return (
