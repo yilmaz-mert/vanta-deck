@@ -212,5 +212,22 @@ export const maintenance = {
     skipped: (n: number) => `${n} öğe atlandı (erişim izni yok ya da bağlantı).`,
     listing: "Klasörler listeleniyor…",
     stop: "Durdur",
+    freeSpace: {
+      title: "Yer açma önerisi",
+      games: (count: string, _n: number) => `${count} oyun`,
+      intro: (days: string) =>
+        `${days} günden uzun süredir açmadığın büyük oyunlar. Favorilerin önerilmez, hiçbir şey kendiliğinden silinmez; kaldırmadan önce kayıtların yedeğine bak.`,
+      idle: (days: string) => `${days} gündür açılmadı`,
+      never: (days: string) => `Vanta'da hiç açılmadı · ${days} gündür kurulu`,
+      played: (time: string) => `${time} oynandı`,
+      saveUnknown: "Kayıt yeri bilinmiyor",
+      saveBacked: "Kayıtlar yedekli",
+      saveChanged: "Son kayıtlar yedeklenmedi",
+      saveNever: "Kayıtlar hiç yedeklenmedi",
+      hideShort: "Bunu önerme",
+      hide: (title: string) => `${title}: bunu önerme`,
+      hiddenLine: (count: string, _n: number) => `${count} oyunu önermemeni istedin.`,
+      showAgain: "Yeniden öner",
+    },
   },
 };

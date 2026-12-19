@@ -211,5 +211,22 @@ export const maintenance: Messages["maintenance"] = {
     skipped: (n) => `${n} ${n === 1 ? "item" : "items"} skipped (no access or a link).`,
     listing: "Listing folders…",
     stop: "Stop",
+    freeSpace: {
+      title: "Free up space",
+      games: (count: string, n: number) => `${count} ${n === 1 ? "game" : "games"}`,
+      intro: (days: string) =>
+        `Big games you have not opened for over ${days} days. Favourites are never suggested and nothing is deleted on its own; check that their saves are backed up before you uninstall.`,
+      idle: (days: string) => `Not opened for ${days} days`,
+      never: (days: string) => `Never opened in Vanta · installed ${days} days ago`,
+      played: (time: string) => `${time} played`,
+      saveUnknown: "Save location unknown",
+      saveBacked: "Saves backed up",
+      saveChanged: "Latest saves not backed up",
+      saveNever: "Saves never backed up",
+      hideShort: "Don't suggest",
+      hide: (title: string) => `Don't suggest ${title}`,
+      hiddenLine: (count: string, n: number) => `You asked not to suggest ${count} ${n === 1 ? "game" : "games"}.`,
+      showAgain: "Suggest again",
+    },
   },
 };
