@@ -1,0 +1,43 @@
+# Step 16.22: weekly dependency updates. Minor and patch updates arrive as one
+# grouped pull request per ecosystem; a major update gets its own. Security
+# updates are not delayed by the cooldown. CI (ci.yml) checks every one of them;
+# nothing is merged automatically.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
+  # pnpm-lock.yaml is handled by the npm ecosystem.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  # Keeps the commit-SHA pins of release.yml and ci.yml current (with their `# vX.Y.Z` comments).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        update-types: [major, minor, patch]

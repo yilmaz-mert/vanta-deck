@@ -529,7 +529,24 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::configure(conn)
+        let db = Self::configure(conn)?;
+        // SQLite's advice for a connection that lives as long as the app: look
+        // at every table once at open, then again before it closes (`optimize`).
+        db.optimize("PRAGMA optimize=0x10002;");
+        Ok(db)
+    }
+
+    /// SQLite's own upkeep of the query planner's statistics. It limits its
+    /// own work (since 3.46) and does nothing when nothing changed; a failure
+    /// only costs speed, so it is logged and forgotten.
+    pub fn optimize(&self, sql: &'static str) {
+        let done = self.run_blocking(|conn| {
+            conn.execute_batch(sql)?;
+            Ok(())
+        });
+        if let Err(err) = done {
+            tracing::warn!(error = %err, "database upkeep failed");
+        }
     }
 
     /// A private in-memory database with the full schema, for tests.

@@ -52,17 +52,6 @@ export function cleanableByCategory(caches: readonly CacheTarget[]): Array<{ cat
   return [...totals].map(([category, bytes]) => ({ category, bytes })).sort((a, b) => b.bytes - a.bytes);
 }
 
-/** Cleanable bytes split in the two groups of the page: ordinary cleanup and shader caches. */
-export function cleanableSplit(caches: readonly CacheTarget[]): { safe: number; shader: number } {
-  let safe = 0;
-  let shader = 0;
-  for (const c of caches.filter(isCleanable)) {
-    if (isShaderCache(c)) shader += c.bytes;
-    else safe += c.bytes;
-  }
-  return { safe, shader };
-}
-
 /** The two sub-lists of the cache panel; targets keep the order Rust sent. */
 export function groupCaches(caches: readonly CacheTarget[]): { safe: CacheTarget[]; shader: CacheTarget[] } {
   return { safe: caches.filter((c) => !isShaderCache(c)), shader: caches.filter(isShaderCache) };

@@ -45,14 +45,6 @@ export function linePath(points: ReadonlyArray<readonly [number, number]>): stri
   return points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x} ${y}`).join(" ");
 }
 
-/** The line closed down to the baseline, for a gradient fill. */
-export function areaPath(points: ReadonlyArray<readonly [number, number]>, height: number): string {
-  const first = points[0];
-  const last = points[points.length - 1];
-  if (!first || !last) return "";
-  return `${linePath(points)} L${last[0]} ${height} L${first[0]} ${height} Z`;
-}
-
 /** What a download is before it is complete; `checking` can end either way. */
 const UNFINISHED: readonly TorrentRow["status"][] = ["downloading", "paused", "error"];
 

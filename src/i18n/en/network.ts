@@ -5,7 +5,6 @@ export const network: Messages["network"] = {
   tabsLabel: "Network sections",
   tabs: { dns: "DNS & DoH", dpi: "DPI Engine" },
   refresh: "Refresh",
-  refreshing: "Reading…",
   commands: {
     dns: "Open DNS settings",
     dnsKeywords: ["dns", "doh", "cloudflare", "quad9", "adguard", "nextdns", "network"],

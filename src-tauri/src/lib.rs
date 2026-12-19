@@ -66,6 +66,7 @@ pub fn run() {
                 let data_dir = app.path().app_data_dir()?;
                 std::fs::create_dir_all(&data_dir)?;
                 let db = Db::open(&data_dir.join(db::DB_FILE))?;
+                app.manage(db.clone());
                 retired::spawn_cleanup(&data_dir);
                 library::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
                 catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
@@ -329,4 +330,8 @@ fn wind_down(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(async {
         tokio::join!(cloud_save::shutdown(app), library::shutdown(app), torrent::shutdown(app));
     });
+    // Last: what the modules wrote while shutting down counts too.
+    if let Some(db) = app.try_state::<Db>() {
+        db.optimize("PRAGMA optimize;");
+    }
 }

@@ -383,7 +383,6 @@ export const torrent = {
       fallbackUnsupported: "Bu repack Vanta Motoru ile kurulamıyor; klasik kurulum sihirbazı kullanılacak.",
       fallbackFailed: "Kurulum bilgisi okunamadı; klasik kurulum sihirbazı kullanılacak.",
       fallbackFailedBefore: "Vanta Motoru bu paketi daha önce açamadı; klasik kurulum sihirbazı seçili. Motoru yeniden denemek istersen Gelişmiş seçenekler'den geçebilirsin.",
-      engineLabel: "Kurulum yöntemi",
       vanta: "Vanta Motoru",
       wizard: "Klasik Sihirbaz",
       vantaHint: "Ayrı bir kurulum penceresi açılmaz; ilerlemeyi buradan izlersin. DirectX ve Visual C++ kurulmaz.",

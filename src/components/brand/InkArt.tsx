@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
  * (`bg-current`), so they follow every theme and palette. Files are 2× their drawn size; the
  * empty-page scenes share one scale, so their ink is equally thick.
  */
-export const INK = {
+const INK = {
   library: { src: emptyLibrary, w: 622, h: 282 },
   downloads: { src: emptyDownloads, w: 286, h: 210 },
   backups: { src: emptyBackups, w: 262, h: 194 },

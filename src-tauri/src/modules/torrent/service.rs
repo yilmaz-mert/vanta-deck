@@ -1154,11 +1154,11 @@ impl Torrents {
                 tracing::warn!(error = %err, "could not emit download-move-progress");
             }
         };
-        let leftover = folder_move::rename(&route, &commit).and_then(|done| {
+        let leftover = folder_move::rename(&route, commit).and_then(|done| {
             if done {
                 return Ok(None);
             }
-            folder_move::transfer(&id.to_string(), &route, cancel, &space::free_space, &emit, &commit).map(|moved| moved.leftover)
+            folder_move::transfer(&id.to_string(), &route, cancel, &space::free_space, &emit, commit).map(|moved| moved.leftover)
         });
         if leftover.is_err() && made {
             drop(std::fs::remove_dir(&parent));

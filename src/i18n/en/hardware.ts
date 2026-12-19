@@ -72,7 +72,6 @@ export const hardware: Messages["hardware"] = {
     fan: "Fan",
     used: "RAM in use",
     of: (used, total) => `${used} / ${total}`,
-    free: (free, total) => `${free} free / ${total}`,
     freeShort: (free) => `${free} free`,
     needsService: "Temperature and power need the hardware service",
     ccd: (n) => `CCD ${n}`,

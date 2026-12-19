@@ -49,7 +49,7 @@ function seedOf(text: string): number {
   return h >>> 0;
 }
 
-export function initialsOf(title: string): string {
+function initialsOf(title: string): string {
   const words = title.split(/[\s:_\-–—.]+/u).filter((w) => /\p{L}|\p{N}/u.test(w));
   const letters = words.length > 1 ? words.slice(0, 2).map((w) => w[0] ?? "") : [title.slice(0, 2)];
   return upper(letters.join(""));

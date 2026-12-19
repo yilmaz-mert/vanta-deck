@@ -217,7 +217,7 @@ function Speed({ fan }: { fan: FanRow }) {
  * How hard a fan is driven, and with a tick where that is going. Both slide:
  * from one measurement to the next takes as long as the measurement itself.
  */
-export function DutyBar({ fan, label, className }: { fan: string; label: string; className?: string }) {
+function DutyBar({ fan, label, className }: { fan: string; label: string; className?: string }) {
   const { duty, goal } = useLive((telemetry) => {
     const now = Math.round(readingOf(telemetry, fan)?.dutyPercent ?? 0);
     return { duty: now, goal: telemetry?.service?.engine.fans[fan]?.goalDuty ?? now };

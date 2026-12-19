@@ -1,0 +1,55 @@
+# cargo-deny (Step 16.22): run by .github/workflows/ci.yml, from this folder locally:
+#   cargo deny --all-features check
+# Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Windows-only app: crates that only other platforms pull in (dbus, rustix…) are not checked.
+targets = ["x86_64-pc-windows-msvc"]
+# The services' own features too (`service`: WinDivert, PawnIO adapters), not only what the app links.
+all-features = true
+
+[advisories]
+# Every vulnerability and unsound advisory is an error; `ignore` takes an id with a reason (and an expiry).
+yanked = "warn"
+ignore = []
+
+[licenses]
+# Built from the `license` fields of the 705 crates in Cargo.lock (2026-12-19). Each crate needs one
+# alternative of its expression covered; crates offering MIT or Apache-2.0 need nothing else.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception", # target-lexicon
+    "BSD-2-Clause",                   # zstd-sys
+    "BSD-3-Clause",                   # zstd, subtle, alloc-no-stdlib, brotli, encoding_rs…
+    "ISC",                            # libloading, rustls-webpki, untrusted, ring
+    "Zlib",                           # zlib-rs, foldhash, const_panic…
+    "Unicode-3.0",                    # icu_* / unicode-ident data
+    "CDLA-Permissive-2.0",            # webpki-root-certs (root certificate data)
+    "MPL-2.0",                        # cssparser, selectors, dtoa-short (tauri-utils), option-ext (dirs): file-level copyleft, unmodified
+]
+# The list covers every platform in the lock file; with `targets` above some entries may go unused.
+unused-allowed-license = "allow"
+exceptions = [
+    # Only the DPI service binary, linked dynamically against the official signed WinDivert DLL (§3.5.9);
+    # never part of the app (`vanta-dpi-service` with `default-features = false`).
+    { crate = "windivert", allow = ["LGPL-3.0-or-later"] },
+    { crate = "windivert-sys", allow = ["LGPL-3.0-or-later"] },
+]
+
+[licenses.private]
+# vanta-deck, vanta-dpi-service and vanta-hw-service are `publish = false` and carry no licence field.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The two service crates are path dependencies of the app; they are never published.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# No git dependencies today; one would be added here by exact URL.
+allow-git = []

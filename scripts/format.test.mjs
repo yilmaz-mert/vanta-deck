@@ -77,7 +77,6 @@ test("only a crowded system drive gets the clean-up hint", () => {
 const {
   cleanableBytes,
   cleanableByCategory,
-  cleanableSplit,
   defaultSelection,
   gameModeLine,
   powerPlanLine,
@@ -115,7 +114,6 @@ test("only existing, non-empty targets are cleanable", () => {
     { category: "backups", bytes: 100 },
     { category: "apps", bytes: 50 },
   ]);
-  assert.deepEqual(cleanableSplit(caches), { safe: 350, shader: 700 });
 });
 
 test("shader caches start unticked; the safe group starts ticked, the user temp folder does not", () => {
@@ -199,7 +197,7 @@ test("the storage tab opens on the drive with the most games, else the system dr
 
 // ── Downloads page ────────────────────────────────────────────────────────
 
-const { areaPath, chartPoints, finishedSince, linePath, monotoneAreaPath, monotonePath, niceMax, peaks } = await import("../src/lib/speed-history.ts");
+const { chartPoints, finishedSince, linePath, monotoneAreaPath, monotonePath, niceMax, peaks } = await import("../src/lib/speed-history.ts");
 
 test("the peak of each direction is found on its own", () => {
   assert.deepEqual(peaks([{ down: 5, up: 9 }, { down: 74, up: 1 }, { down: 3, up: 2 }]), { down: 74, up: 9 });
@@ -219,8 +217,6 @@ test("a short series fills the 60 s axis from the left edge", () => {
   assert.deepEqual(points, [[0, 100], [10, 0]]);
   assert.deepEqual(chartPoints([], 100, 100, 100), []);
   assert.equal(linePath(points), "M0 100 L10 0");
-  assert.equal(areaPath(points, 100), "M0 100 L10 0 L10 100 L0 100 Z");
-  assert.equal(areaPath([], 100), "");
   const full = chartPoints(Array.from({ length: 60 }, () => 50), 590, 100, 100, 60);
   assert.equal(full[0][0], 0);
   assert.equal(full[59][0], 590, "a full window ends on the right edge");

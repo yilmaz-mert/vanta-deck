@@ -382,7 +382,6 @@ export const torrent: Messages["torrent"] = {
       fallbackUnsupported: "This repack can't be installed with the Vanta Engine; the classic setup wizard will be used.",
       fallbackFailed: "Couldn't read the install details; the classic setup wizard will be used.",
       fallbackFailedBefore: "The Vanta Engine couldn't unpack this one before, so the classic setup wizard is selected. To try the engine again, switch in Advanced options.",
-      engineLabel: "Install method",
       vanta: "Vanta Engine",
       wizard: "Classic Wizard",
       vantaHint: "No separate setup window opens; you follow the progress here. DirectX and Visual C++ are not installed.",

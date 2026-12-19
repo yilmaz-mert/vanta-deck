@@ -1,0 +1,3 @@
+# Tests that are run by hand (`#[ignore]`) print what they see; app code logs through `tracing`.
+allow-print-in-tests = true
+allow-dbg-in-tests = true

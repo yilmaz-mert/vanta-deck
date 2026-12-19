@@ -88,7 +88,6 @@ export const maintenance: Messages["maintenance"] = {
     missingCount: (n) => `${n} missing`,
     hideVersions: "Hide versions",
     showVersions: "Show versions",
-    missingHint: "The official download pages for the missing ones are below.",
     cleanable: "Cleanable space",
     breakdown: (parts) => `Cleanable space breakdown: ${parts}`,
     none: "none",

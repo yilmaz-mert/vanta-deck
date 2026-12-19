@@ -160,6 +160,7 @@ impl Detector {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn flow_count(&self) -> usize {
         self.flows.len()
     }

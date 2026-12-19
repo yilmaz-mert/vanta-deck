@@ -23,7 +23,8 @@ pub trait HardwareBackend {
 }
 
 /// A computer made of numbers. Clones share it, so a test can look at it
-/// after the runtime is gone.
+/// after the runtime is gone. Tests only.
+#[cfg(test)]
 pub mod mock {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

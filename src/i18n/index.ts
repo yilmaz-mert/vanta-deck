@@ -24,7 +24,6 @@ export type Locale = "tr" | "en";
 /** What the user picked: a language, or Windows' own. */
 export type Language = "system" | Locale;
 
-export const LOCALES: readonly Locale[] = ["tr", "en"];
 const DICTIONARIES: Record<Locale, Messages> = { tr, en };
 /** Native names: shown the same in every language. */
 export const LOCALE_NAMES: Record<Locale, string> = { tr: "Türkçe", en: "English" };

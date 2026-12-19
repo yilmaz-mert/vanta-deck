@@ -111,6 +111,7 @@ export function DiagnosticsSection() {
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -120,7 +121,10 @@ export function DiagnosticsSection() {
         setReport(got.report);
         setText(got.text);
       },
-      (e: unknown) => console.error("diagnostics report failed", e),
+      (e: unknown) => {
+        console.error("diagnostics report failed", e);
+        if (live) setFailed(true);
+      },
     );
     return () => {
       live = false;
@@ -174,7 +178,7 @@ export function DiagnosticsSection() {
             </p>
           </div>
           <span className="numeric shrink-0 text-[12px] whitespace-nowrap text-muted-foreground">
-            {report ? <Rich text={d.files(report.logFiles)} values={{ count: report.logFiles, size: formatBytes(report.logBytes) }} /> : "…"}
+            {report ? <Rich text={d.files(report.logFiles)} values={{ count: report.logFiles, size: formatBytes(report.logBytes) }} /> : failed ? d.loadFailed : "…"}
           </span>
           <Button size="icon" variant="ghost" className="size-7" aria-label={d.openFolder} title={d.openFolder} onClick={openLogDir}>
             <FolderOpen aria-hidden />

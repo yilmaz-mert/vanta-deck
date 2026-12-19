@@ -75,7 +75,6 @@ export const hardware = {
     fan: "Fan",
     used: "Kullanılan RAM",
     of: (used: string, total: string) => `${used} / ${total}`,
-    free: (free: string, total: string) => `${free} boş / ${total}`,
     freeShort: (free: string) => `${free} boş`,
     needsService: "Sıcaklık ve güç için donanım servisi gerekir",
     ccd: (n: number) => `CCD ${n}`,

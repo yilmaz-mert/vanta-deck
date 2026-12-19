@@ -87,7 +87,6 @@ export const maintenance = {
     missingCount: (n: number) => `${n} eksik`,
     hideVersions: "Sürümleri gizle",
     showVersions: "Sürümleri gör",
-    missingHint: "Eksik olanların resmî indirme sayfası aşağıda.",
     cleanable: "Temizlenebilir alan",
     breakdown: (parts: string) => `Temizlenebilir alan dağılımı: ${parts}`,
     none: "yok",

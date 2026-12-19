@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 const BINS = 96;
 
 /** Pieces `[start, end)` that bin `bin` covers; mirrors `torrent::pieces::range`. */
-export function pieceRange(bin: number, total: number): [number, number] {
+function pieceRange(bin: number, total: number): [number, number] {
   const start = Math.floor((bin * total) / BINS);
   const end = Math.min(total, Math.max(Math.floor(((bin + 1) * total) / BINS), start + 1));
   return [start, end];

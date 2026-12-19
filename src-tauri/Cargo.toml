@@ -89,6 +89,10 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+# CLAUDE.md: logging goes through `tracing`. Tests may print (`clippy.toml`); build scripts talk to cargo through stdout.
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
 
 [profile.release]
 codegen-units = 1

@@ -4,7 +4,6 @@ export const network = {
   tabsLabel: "Ağ bölümleri",
   tabs: { dns: "DNS & DoH", dpi: "DPI Motoru" },
   refresh: "Yenile",
-  refreshing: "Okunuyor…",
   commands: {
     dns: "DNS ayarlarını aç",
     dnsKeywords: ["dns", "doh", "cloudflare", "quad9", "adguard", "nextdns", "ağ"],
