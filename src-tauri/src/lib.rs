@@ -196,6 +196,7 @@ pub fn run() {
             catalog_cmd::catalog_resolve_covers,
             catalog_cmd::catalog_download_item,
             catalog_cmd::catalog_open_link,
+            catalog_cmd::catalog_suggested,
             torrent_cmd::torrent_inspect,
             torrent_cmd::torrent_cancel_inspect,
             torrent_cmd::torrent_add,

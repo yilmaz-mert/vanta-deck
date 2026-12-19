@@ -9,6 +9,12 @@ export interface BulkResult {
   failed: { url: string; message: string }[];
 }
 
+/** The suggested catalogs not added yet, in the list's order (both sides carry the address as Rust stores it). */
+export function notAdded<T extends { url: string }>(list: readonly T[], sources: readonly { url: string }[]): T[] {
+  const have = new Set(sources.map((s) => s.url));
+  return list.filter((c) => !have.has(c.url));
+}
+
 /** The pasted addresses, one per line (an address has no spaces, so any gap splits), each once. */
 export function parseAddresses(text: string): string[] {
   return [...new Set(text.split(/\s+/).filter((part) => part !== ""))];

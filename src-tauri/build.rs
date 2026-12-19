@@ -123,6 +123,7 @@ const COMMANDS: &[&str] = &[
     "catalog_resolve_covers",
     "catalog_download_item",
     "catalog_open_link",
+    "catalog_suggested",
     "torrent_inspect",
     "torrent_cancel_inspect",
     "torrent_add",

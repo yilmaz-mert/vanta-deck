@@ -285,6 +285,7 @@ export const settings: Messages["settings"] = {
       inkMarks: "Brush marks",
       roadmapView: "A simpler roadmap",
       catalogList: "Catalog list in one click",
+      driveConnect: "Connect with Google in one click",
       seasons: "Seasons",
     },
     hints: {
@@ -306,6 +307,7 @@ export const settings: Messages["settings"] = {
       inkMarks: "A brush stroke in the sidebar and progress drawn with the brush (can be turned off in Appearance), a drop on notices, an ink blot on error pages.",
       roadmapView: "The roadmap gets shorter: the stages in one row, the current step on one line.",
       catalogList: "Suggested catalogs are added from the list on GitHub in one click; the list changes without an app update.",
+      driveConnect: "Cloud Save needs no Google Cloud setup: sign in with a Google account, backups go to the user's own Drive.",
       seasons: "Waiting for your own design study.",
     },
   },

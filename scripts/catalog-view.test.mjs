@@ -104,7 +104,14 @@ test("a finished cover reaches every card of that title", () => {
   assert.deepEqual(withCover(list, { key: "game 3", imagePath: null })[2].coverChecked, true, "looked up, none");
 });
 
-const { addAll, parseAddresses } = await import("../src/features/catalog/bulk-add.ts");
+const { addAll, notAdded, parseAddresses } = await import("../src/features/catalog/bulk-add.ts");
+
+test("suggested catalogs: only the ones not added yet, in the list's order", () => {
+  const list = [{ url: "https://a.test/1.json" }, { url: "https://a.test/2.json" }, { url: "https://a.test/3.json" }];
+  assert.deepEqual(notAdded(list, [{ url: "https://a.test/2.json" }]), [list[0], list[2]]);
+  assert.deepEqual(notAdded(list, []), list);
+  assert.deepEqual(notAdded([], [{ url: "https://a.test/1.json" }]), []);
+});
 
 test("pasted addresses: one per line, blank lines and repeats dropped", () => {
   const text = "  https://a.example.com/x.json\r\n\r\nhttps://b.example.com/y.json\nhttps://a.example.com/x.json\n";

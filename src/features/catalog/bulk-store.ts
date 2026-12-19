@@ -17,6 +17,8 @@ interface BulkState {
   setOnlyFirstOn: (on: boolean) => void;
   dismiss: () => void;
   start: () => Promise<void>;
+  /** The suggested catalogs given, in turn; those the list marks off are added turned off. */
+  addSuggested: (items: readonly { name: string; url: string; enabled: boolean }[]) => Promise<void>;
 }
 
 export const useBulkAdd = create<BulkState>()((set, get) => ({
@@ -48,6 +50,28 @@ export const useBulkAdd = create<BulkState>()((set, get) => ({
     set({ running: null, result, text: result.failed.map((f) => f.url).join("\n") });
     const s = getT().catalog.settings;
     notify({ tone: result.added > 0 ? "success" : "error", title: s.bulkDone(result.added, result.failed.length) });
+    if (stillOn.length > 0) notify({ tone: "error", title: s.bulkStillOn(stillOn.length), message: stillOn.join(", ") });
+  },
+  addSuggested: async (items) => {
+    if (get().running || items.length === 0) return;
+    const total = items.length;
+    set({ running: { index: 1, total } });
+    const of = new Map(items.map((i) => [i.url, i]));
+    const stillOn: string[] = [];
+    const add = async (url: string) => {
+      const source = await ipc.catalog.addSource(url);
+      if (of.get(url)?.enabled !== false) return;
+      try {
+        await ipc.catalog.toggleSource(source.id, false);
+      } catch {
+        stillOn.push(source.name);
+      }
+    };
+    const result = await addAll([...of.keys()], add, errorMessage, (i) => set({ running: { index: i + 1, total } }));
+    set({ running: null });
+    const s = getT().catalog.settings;
+    const failed = result.failed.map((f) => `${of.get(f.url)?.name ?? f.url}: ${f.message}`).join("\n");
+    notify({ tone: result.added > 0 ? "success" : "error", title: s.bulkDone(result.added, result.failed.length), ...(failed ? { message: failed } : {}) });
     if (stillOn.length > 0) notify({ tone: "error", title: s.bulkStillOn(stillOn.length), message: stillOn.join(", ") });
   },
 }));

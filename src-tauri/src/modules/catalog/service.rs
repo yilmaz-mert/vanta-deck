@@ -19,6 +19,7 @@ use super::model::{
 };
 use super::parse::{self, ParsedCatalog};
 use super::repo::{self, Prepared, SourceRow};
+use super::suggested::{self, SuggestedCatalog};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -102,6 +103,13 @@ impl Catalog {
         }
         self.changed();
         Ok(())
+    }
+
+    /// The suggested catalogs, read from their fixed address (`suggested::LIST_URL`) now.
+    pub async fn suggested(&self) -> AppResult<Vec<SuggestedCatalog>> {
+        let fetched = net::fetch(&self.inner.http, suggested::LIST_URL, suggested::MAX_LIST_BYTES, &Validators::default()).await?;
+        let body = fetched.body.ok_or_else(|| AppError::Remote("Sunucu boş yanıt verdi".into()))?;
+        suggested::parse(&body)
     }
 
     pub async fn sources(&self) -> AppResult<Vec<CatalogSource>> {

@@ -2,7 +2,7 @@
 export const catalog = {
   page: {
     noSources: "Henüz katalog kaynağı yok",
-    noSourcesBody: "Hydra biçiminde bir JSON katalog adresi ekle; oyunlar burada anında aranabilir olur. Uygulama hazır kaynak getirmez.",
+    noSourcesBody: "Önerilen katalogları tek tuşla ekle ya da Hydra biçiminde kendi JSON katalog adresini gir; oyunlar burada anında aranabilir olur.",
     addSource: "Katalog ekle",
     searchLabel: "Katalogda ara",
     searchPlaceholder: "Oyun adı yaz…",
@@ -69,6 +69,14 @@ export const catalog = {
     bulkOnlyFirstHint: "Sonrakiler kapalı eklenir; istediğini sonra listeden açarsın.",
     bulkStart: (n: number) => (n === 0 ? "Hepsini ekle" : `${n} adresi ekle`),
     bulkDone: (added: number, failed: number) => (failed === 0 ? `${added} katalog eklendi` : `${added} katalog eklendi, ${failed} adres eklenemedi`),
+    suggested: "Önerilen kataloglar",
+    suggestedHint: "Vanta Deck'in GitHub'daki listesi. Ekli olmayanlar tek tuşla eklenir; listede kapalı işaretli olanlar kapalı eklenir, istediğinde açarsın.",
+    suggestedShow: "Listeyi getir",
+    suggestedAddAll: (n: number) => `Hepsini ekle (${n})`,
+    suggestedAllAdded: "Hepsi ekli",
+    suggestedAdded: "ekli",
+    suggestedOn: "açık eklenir",
+    suggestedOff: "kapalı eklenir",
     bulkStillOn: (n: number) => (n === 1 ? "Eklendi ama kapatılamadı" : `${n} katalog eklendi ama kapatılamadı`),
     added: (name: string) => `${name} eklendi`,
     entries: (n: number) => `${n} oyun okundu.`,

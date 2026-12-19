@@ -1,5 +1,5 @@
-import { ChevronDown, Plus, RefreshCw, Trash2, X } from "lucide-react";
-import { type FormEvent, useId, useState } from "react";
+import { ChevronDown, ListPlus, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
@@ -13,9 +13,9 @@ import { Switch } from "@/components/ui/switch";
 import { formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { describeError } from "@/lib/error-text";
-import { type CatalogSource, errorMessage, ipc } from "@/lib/tauri";
+import { type CatalogSource, errorMessage, ipc, type SuggestedCatalog } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { parseAddresses } from "./bulk-add";
+import { notAdded, parseAddresses } from "./bulk-add";
 import { useBulkAdd } from "./bulk-store";
 
 /** Settings › Katalog Kaynakları: add, switch, refresh one, remove (asked first). */
@@ -50,6 +50,7 @@ export function CatalogSourcesPanel() {
     <Panel data-setting="catalog-sources">
       <PanelHeader title={s.title} />
       <p className="px-5 text-[12px] leading-relaxed text-muted-foreground">{s.intro}</p>
+      <Suggested disabled={adding} />
       <form onSubmit={(e) => void add(e)} className="flex flex-wrap items-start gap-2 px-5 pt-3">
         <Field id="catalog-url" label={s.url} error={error} hint={adding ? <Verifying /> : s.urlHint} className="min-w-[260px] flex-1">
           <Input
@@ -86,6 +87,95 @@ export function CatalogSourcesPanel() {
         )}
       </ul>
     </Panel>
+  );
+}
+
+/**
+ * The suggested catalogs (Step 16.25): Vanta Deck's list on GitHub, read when asked (at once when no
+ * catalog is added yet), and the ones not added yet in one click.
+ */
+function Suggested({ disabled }: { disabled: boolean }) {
+  const s = useT().catalog.settings;
+  const sources = useCatalog((st) => st.sources);
+  const running = useBulkAdd((b) => b.running);
+  const addSuggested = useBulkAdd((b) => b.addSuggested);
+  const [list, setList] = useState<SuggestedCatalog[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async (alive: () => boolean = () => true) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const got = await ipc.catalog.suggested();
+      if (alive()) setList(got);
+    } catch (err) {
+      if (alive()) setError(errorMessage(err));
+    } finally {
+      if (alive()) setLoading(false);
+    }
+  };
+  const empty = sources !== null && sources.length === 0;
+  useEffect(() => {
+    if (!empty) return;
+    let alive = true;
+    void load(() => alive);
+    return () => {
+      alive = false;
+    };
+  }, [empty]);
+
+  const fresh = list === null ? [] : notAdded(list, sources ?? []);
+  return (
+    <div data-setting="catalog-suggested" className="mx-5 mt-3 rounded-lg border border-card-border px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium text-foreground">{s.suggested}</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{s.suggestedHint}</p>
+        </div>
+        {list === null ? (
+          <BusyButton busy={loading} icon={<ListPlus aria-hidden />} size="sm" onClick={() => void load()}>
+            {s.suggestedShow}
+          </BusyButton>
+        ) : fresh.length === 0 ? (
+          <span className="text-[12px] text-muted-foreground">{s.suggestedAllAdded}</span>
+        ) : (
+          <BusyButton
+            busy={running !== null}
+            icon={<Plus aria-hidden />}
+            size="sm"
+            variant="primary"
+            disabled={disabled || running !== null}
+            onClick={() => void addSuggested(fresh)}
+          >
+            {s.suggestedAddAll(fresh.length)}
+          </BusyButton>
+        )}
+      </div>
+      {error ? (
+        <p role="alert" className="mt-2 text-[12px] text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {running ? (
+        <p className="mt-2 text-[12px]">
+          <Verifying step={`${running.index}/${running.total}`} />
+        </p>
+      ) : null}
+      {list !== null && list.length > 0 ? (
+        <ul className="mt-2.5 grid gap-x-8 gap-y-1 @xl:grid-cols-2">
+          {list.map((c) => {
+            const added = !fresh.includes(c);
+            return (
+              <li key={c.url} className="flex min-w-0 items-baseline gap-3 text-[12px]">
+                <span className={cn("truncate", added ? "text-faint" : "text-foreground")}>{c.name}</span>
+                <span className="ml-auto shrink-0 text-faint">{added ? s.suggestedAdded : c.enabled ? s.suggestedOn : s.suggestedOff}</span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 

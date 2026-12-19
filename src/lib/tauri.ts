@@ -654,6 +654,14 @@ export interface CatalogSource {
   createdAt: number;
 }
 
+/** One suggested catalog (Step 16.25): `url` as `catalog_add_source` stores it. */
+export interface SuggestedCatalog {
+  name: string;
+  url: string;
+  /** Added turned on, or off for later. */
+  enabled: boolean;
+}
+
 /** How an entry relates to the library (`possibleUpdate`: looks newer than the installed game). */
 export type LibraryMatch = "none" | "installed" | "possibleUpdate";
 
@@ -1942,6 +1950,7 @@ interface Commands {
   cloud_scan_disk: { args: NoArgs; result: CloudGame[] };
   cloud_archives: { args: NoArgs; result: CloudGame[] };
   catalog_list_sources: { args: NoArgs; result: CatalogSource[] };
+  catalog_suggested: { args: NoArgs; result: SuggestedCatalog[] };
   catalog_add_source: { args: { url: string }; result: CatalogSource };
   catalog_remove_source: { args: { id: number }; result: null };
   catalog_toggle_source: { args: { id: number; enabled: boolean }; result: CatalogSource };
@@ -2273,6 +2282,8 @@ export const ipc = {
   /** Game catalogs (Hydra-style JSON). Rust fetches the addresses; links never reach the webview. */
   catalog: {
     sources: () => call("catalog_list_sources", {}),
+    /** The suggested list, read by Rust from its one fixed GitHub address; adding still goes through `addSource`. */
+    suggested: () => call("catalog_suggested", {}),
     /** Rust downloads it (https, public hosts, ≤ 32 MiB) and checks it is a catalog before storing. */
     addSource: (url: string) => call("catalog_add_source", { url }),
     removeSource: (id: number) => call("catalog_remove_source", { id }),

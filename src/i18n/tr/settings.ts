@@ -288,6 +288,7 @@ export const settings = {
       inkMarks: "Fırça işaretleri",
       roadmapView: "Daha sade yol haritası",
       catalogList: "Tek tuşla katalog listesi",
+      driveConnect: "Google ile tek tuşla bağlan",
       seasons: "Mevsimler",
     },
     hints: {
@@ -309,6 +310,7 @@ export const settings = {
       inkMarks: "Sol menüde fırça darbesi ve fırçayla çizilen ilerleme (Görünüm'den kapatılabilir), bildirimde damla, hata sayfasında mürekkep lekesi.",
       roadmapView: "Yol haritası kısalır: aşamalar tek sırada, şimdiki adım tek satırda.",
       catalogList: "Önerilen kataloglar GitHub'daki listeden tek tuşla eklenir; liste değişince uygulama güncellemesi gerekmez.",
+      driveConnect: "Cloud Save için Google Cloud'da kimlik oluşturmak gerekmez: Google hesabıyla giriş, yedekler kullanıcının kendi Drive'ına.",
       seasons: "Senin tasarım çalışmanı bekliyor.",
     },
   },

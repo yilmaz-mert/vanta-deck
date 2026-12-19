@@ -3,7 +3,7 @@ import type { Messages } from "../tr/index.ts";
 export const catalog: Messages["catalog"] = {
   page: {
     noSources: "No catalog sources yet",
-    noSourcesBody: "Add the address of a Hydra-style JSON catalog and its games become instantly searchable here. The app ships no sources.",
+    noSourcesBody: "Add the suggested catalogs in one click, or enter your own Hydra-style JSON catalog address; its games become instantly searchable here.",
     addSource: "Add catalog",
     searchLabel: "Search the catalog",
     searchPlaceholder: "Type a game name…",
@@ -71,6 +71,14 @@ export const catalog: Messages["catalog"] = {
     bulkStart: (n: number) => (n === 0 ? "Add all" : n === 1 ? "Add 1 address" : `Add ${n} addresses`),
     bulkDone: (added: number, failed: number) =>
       `${added} ${added === 1 ? "catalog" : "catalogs"} added${failed === 0 ? "" : `, ${failed} ${failed === 1 ? "address" : "addresses"} failed`}`,
+    suggested: "Suggested catalogs",
+    suggestedHint: "Vanta Deck's list on GitHub. The ones not added yet are added in one click; those the list marks off are added turned off, for you to turn on when you like.",
+    suggestedShow: "Get the list",
+    suggestedAddAll: (n: number) => `Add all (${n})`,
+    suggestedAllAdded: "All added",
+    suggestedAdded: "added",
+    suggestedOn: "added on",
+    suggestedOff: "added off",
     bulkStillOn: (n: number) => (n === 1 ? "Added, but could not be turned off" : `${n} added, but could not be turned off`),
     added: (name: string) => `${name} added`,
     entries: (n: number) => (n === 1 ? "1 game read." : `${n} games read.`),

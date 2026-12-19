@@ -5,11 +5,18 @@ use tauri::State;
 
 use super::model::{CatalogPage, CatalogQuery, CatalogRefreshReport, CatalogSource, CoverResolved};
 use super::service::Catalog;
+use super::suggested::SuggestedCatalog;
 use crate::core::error::AppResult;
 
 #[tauri::command]
 pub async fn catalog_list_sources(catalog: State<'_, Catalog>) -> AppResult<Vec<CatalogSource>> {
     catalog.sources().await
+}
+
+/// The suggested catalogs from their fixed list (no argument: Rust knows the address).
+#[tauri::command]
+pub async fn catalog_suggested(catalog: State<'_, Catalog>) -> AppResult<Vec<SuggestedCatalog>> {
+    catalog.suggested().await
 }
 
 /// Fetches the address, checks it is a catalog and stores it with its entries.

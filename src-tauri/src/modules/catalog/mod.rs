@@ -1,5 +1,5 @@
-//! Game catalogs: Hydra-style JSON download lists the user adds (no address
-//! ships with the app), searched locally with SQLite FTS5 and matched to the
+//! Game catalogs: Hydra-style JSON download lists the user adds (by hand, or
+//! from the suggested list of `suggested`), searched locally with SQLite FTS5 and matched to the
 //! library's games.
 //!
 //! # Interface
@@ -12,7 +12,7 @@
 //!
 //! Inside: `parse` (JSON → entries, pure) · `title_clean` (base name and
 //! version, pure) · `matching` (library status, pure) · `repo` (SQL, FTS5) ·
-//! `covers` (lazy Steam covers) · `service` (network, orchestration) ·
+//! `suggested` (the suggested list, pure) · `covers` (lazy Steam covers) · `service` (network, orchestration) ·
 //! `browser_fetch` (Cloudflare fallback: an isolated, capability-less
 //! `catalog-verify-*` window; see its header for the security boundary).
 //! Network access goes through `core::net`, which refuses non-`https` and
@@ -29,6 +29,7 @@ mod model;
 mod parse;
 mod repo;
 mod service;
+mod suggested;
 mod title_clean;
 
 use std::path::Path;
