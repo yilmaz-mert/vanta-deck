@@ -832,6 +832,25 @@ pub fn best_exe(game_dir: &Path) -> Option<PathBuf> {
     rank_exes(exes, &name_of(game_dir)).into_iter().next().map(|(file, _)| file.path)
 }
 
+/// How far the best `.exe` must lead the next for [`clear_game`].
+const CLEAR_LEAD: i32 = 15;
+
+/// The game a scan of one installed game's folder found beyond doubt: a
+/// single candidate, none of whose exes is in the library, whose best exe is
+/// its only one or leads the next by [`CLEAR_LEAD`] points. `None`: the user
+/// picks ("Kur ve unut", Step 16.17).
+pub fn clear_game(report: &ScanReport) -> Option<(&ScanCandidate, &ExeOption)> {
+    let [only] = report.candidates.as_slice() else { return None };
+    if only.already_added {
+        return None;
+    }
+    match only.exe_options.as_slice() {
+        [best] => Some((only, best)),
+        [best, next, ..] if best.score - next.score >= CLEAR_LEAD => Some((only, best)),
+        _ => None,
+    }
+}
+
 /// Scans `root` for games. `known_exes` are lower-cased exe paths already in
 /// the library; matching candidates are flagged, not hidden. `hidden` are the
 /// folders the user called "not a game" ([`path_key`] form): neither they nor
@@ -861,6 +880,26 @@ pub fn scan(root: &Path, known_exes: &HashSet<String>, hidden: &HashSet<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_plain_game_is_added_without_asking() {
+        let option = |name: &str, score: i32| ExeOption { path: format!(r"D:\G\{name}.exe"), relative: format!("{name}.exe"), size_bytes: 1, score };
+        let candidate = |options: Vec<ExeOption>, already_added: bool| ScanCandidate {
+            title: "G".into(),
+            install_dir: r"D:\G".into(),
+            exe_options: options,
+            already_added,
+        };
+        let report = |candidates: Vec<ScanCandidate>| ScanReport { candidates, folders_checked: 1, exes_ignored: 0, folders_hidden: 0, limit_reached: false };
+        let picked = |r: &ScanReport| clear_game(r).map(|(_, exe)| exe.relative.clone());
+        assert_eq!(picked(&report(vec![candidate(vec![option("Game", 50)], false)])), Some("Game.exe".into()));
+        assert_eq!(picked(&report(vec![candidate(vec![option("Game", 90), option("Tool", 60)], false)])), Some("Game.exe".into()), "far ahead");
+        assert_eq!(picked(&report(vec![candidate(vec![option("Game", 70), option("Launcher", 60)], false)])), None, "close: the user picks");
+        assert_eq!(picked(&report(vec![candidate(vec![option("Game", 50)], true)])), None, "in the library already");
+        let two = vec![candidate(vec![option("A", 50)], false), candidate(vec![option("B", 50)], false)];
+        assert_eq!(picked(&report(two)), None, "two games");
+        assert_eq!(picked(&report(Vec::new())), None, "none");
+    }
 
     fn exe(path: &str, depth: usize, size: u64) -> ExeFile {
         ExeFile { path: PathBuf::from(path), depth, size, engine: EngineHint::None }

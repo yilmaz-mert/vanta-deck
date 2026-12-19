@@ -4,7 +4,10 @@
 //! Nothing starts on its own: a source is first previewed (metadata only),
 //! and only a preview the user confirmed is added. Downloaded files are never
 //! opened or run on their own: the only exception is a download's installer,
-//! started after the user clicked "Kurulumu Başlat" and confirmed the folder.
+//! started after the user clicked "Kurulumu Başlat" and confirmed the folder,
+//! or — only for a download the user marked "Bitince kur" (Step 16.17,
+//! `autopilot`) — the silent install engine once it finished, behind a UAC
+//! prompt every time. The repack's wizard never opens by itself.
 //!
 //! A finished download leaves the engine (`completed_torrents` keeps it):
 //! librqbit holds a torrent's files open even while paused, and Windows then
@@ -29,6 +32,7 @@ use tokio::sync::OnceCell;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::automation::AutoHold;
+use super::autopilot::{self, Autopilot, Halt, Situation};
 use super::completion::{Phase, Watch};
 use super::inspect::{Inspections, Ready};
 use super::engine::{self, EngineArgs};
@@ -36,10 +40,10 @@ use super::install_run::{self, EngineRun, Installs, Started};
 use super::installer::{self, VerifyProgress, VerifyReport};
 use super::payload;
 use super::model::{
-    CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DestinationSpace, DownloadFailure, InspectSource, InspectState,
-    InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallProgress, InstallTarget, PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame,
-    ProbeReport, Preview, PreviewFile, SetupInfo, TorrentProgress, TorrentRow, TorrentSettings, TorrentSettingsInput, TorrentStatus,
-    VerifyUpdate, MAX_LIMIT_KBPS,
+    AutoInstallStage, AutoInstallStop, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DestinationSpace, DownloadFailure,
+    InspectSource, InspectState, InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallPlan, InstallProgress, InstallTarget,
+    PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame, PriorityMode, ProbeReport, Preview, PreviewFile, SetupInfo, TorrentProgress, TorrentRow,
+    TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
 };
 use super::pieces;
 use super::progress::Meter;
@@ -49,11 +53,11 @@ use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
-use crate::core::busy::{BusyItem, BusyKind};
+use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult};
-use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, TorrentAutomationCommand};
+use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, InstallLibraryOutcome, TorrentAutomationCommand};
 use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
 use crate::core::folder_remove::{TreeSize, tree_size};
 use crate::core::held_folders::{Held, Hold};
@@ -89,6 +93,14 @@ const MAX_TORRENT_BYTES: usize = 10 * 1024 * 1024;
 const TICK: Duration = Duration::from_secs(1);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const ALREADY_ADDED: &str = "Bu torrent zaten indirmeler listesinde";
+const OVERLAPS_DOWNLOAD: &str = "Oyun indirme klasörünün içine ya da onu kapsayan bir klasöre kurulamaz";
+/// "Kur ve unut": how often the line is looked at without a reason to.
+const PUMP_TICK: Duration = Duration::from_secs(3);
+/// After the start, before a chain left from the last run may start (the
+/// library first finds the games that are open).
+const PUMP_FIRST: Duration = Duration::from_secs(15);
+/// How long the library gets to answer `GameInstalled`.
+const LIBRARY_WAIT: Duration = Duration::from_secs(120);
 const BYTES_PER_MIB: f64 = 1_048_576.0;
 
 /// A source checked on the Rust side, ready to be read.
@@ -141,6 +153,12 @@ struct Inner {
     /// The last engine probe of each finished download (the allow-list its
     /// install's components are checked against).
     probes: Mutex<HashMap<i64, ProbeReport>>,
+    /// "Kur ve unut": the plans and the chains of finished downloads.
+    autopilot: Mutex<Autopilot>,
+    /// What the app is in the middle of (games open, for the line).
+    busy: Busy,
+    /// Moves the line now rather than at the next tick.
+    autopilot_wake: Arc<tokio::sync::Notify>,
 }
 
 /// A ready game being moved.
@@ -173,8 +191,10 @@ fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
 }
 
 impl Torrents {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, session_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy, session_dir: PathBuf) -> AppResult<Self> {
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
+        // Before the session resumes: a download finishing then finds its plan.
+        let autopilot = restored_autopilot(&db)?;
         let runs_root = app.path().app_local_data_dir()?.join(sidecar::RUNS_DIR);
         let taskbar = Arc::new(Feed::new(app.clone()));
         Ok(Self {
@@ -200,6 +220,9 @@ impl Torrents {
                 placing: Mutex::new(None),
                 runs_root,
                 probes: Mutex::new(HashMap::new()),
+                autopilot: Mutex::new(autopilot),
+                busy,
+                autopilot_wake: Arc::new(tokio::sync::Notify::new()),
             }),
         })
     }
@@ -382,11 +405,15 @@ impl Torrents {
 
     /// Adds a confirmed preview into a new folder of its own inside
     /// `destination` (or the download folder of the settings).
-    pub async fn add(&self, id: u64, destination: Option<String>, selected_files: Option<Vec<usize>>) -> AppResult<()> {
+    pub async fn add(&self, id: u64, destination: Option<String>, selected_files: Option<Vec<usize>>, plan: Option<InstallPlan>) -> AppResult<()> {
         // Confirmation first: an unknown or stale id creates nothing. The
-        // preview is used up even if the folder is refused below.
+        // preview is used up even if the folder or the plan is refused below.
         let ready = lock(&self.inner.inspections).take_ready(id, unix_now())?;
         let only_files = ready.only_files(selected_files)?;
+        let plan = match plan {
+            Some(plan) => Some(self.checked_plan(plan, ready.preview.name.clone(), None).await?),
+            None => None,
+        };
         let destination = match destination {
             Some(raw) => {
                 let forbidden = self.inner.forbidden.clone();
@@ -401,9 +428,14 @@ impl Torrents {
             Ok(folder)
         })
         .await?;
-        let output = folder.to_str().map(str::to_owned).ok_or_else(|| {
-            AppError::InvalidInput("İndirme klasörünün yolu desteklenmiyor; başka bir klasör seçin".into())
-        })?;
+        let refused = plan.as_ref().is_some_and(|plan| installer::overlaps(Path::new(&plan.target(&ready.preview.name)), &folder));
+        let Some(output) = folder.to_str().filter(|_| !refused).map(str::to_owned) else {
+            if let Err(err) = blocking(move || Ok(std::fs::remove_dir(&folder)?)).await {
+                tracing::warn!(error = %err, "could not remove an unused download folder");
+            }
+            let why = if refused { OVERLAPS_DOWNLOAD } else { "İndirme klasörünün yolu desteklenmiyor; başka bir klasör seçin" };
+            return Err(AppError::InvalidInput(why.into()));
+        };
         let options = AddTorrentOptions {
             output_folder: Some(output),
             // The folder was just made empty for this torrent alone.
@@ -424,6 +456,9 @@ impl Torrents {
             tracing::warn!(error = %err, "could not remove an unused download folder");
         }
         result?;
+        if let Some(plan) = plan {
+            self.save_plan(ready.info_hash, plan).await?;
+        }
         self.publish_progress(&session);
         Ok(())
     }
@@ -458,7 +493,14 @@ impl Torrents {
     /// Every download as the windows show it, by id.
     fn rows(&self, session: &Arc<Session>) -> Vec<TorrentRow> {
         let api = Api::new(session.clone(), None);
-        let mut rows: Vec<TorrentRow> = handles(session).iter().map(|h| row_of(&api, h)).collect();
+        let all = handles(session);
+        let mut rows: Vec<TorrentRow> = all.iter().map(|h| row_of(&api, h)).collect();
+        {
+            let pilot = self.pilot();
+            for (row, handle) in rows.iter_mut().zip(&all) {
+                row.install_plan = pilot.planned(&handle.info_hash().as_string(), &row.name);
+            }
+        }
         rows.sort_by_key(|r| r.id);
         lock(&self.inner.meter).fill(&mut rows);
         rows
@@ -479,7 +521,14 @@ impl Torrents {
             matches!(stats.state, TorrentStatsState::Live) && !stats.finished
         });
         let placing = lock(&self.inner.placing).as_ref().map(|p| BusyItem { kind: BusyKind::GameMove, title: p.name.clone() });
-        install.into_iter().chain(placing).chain(downloads.map(|h| BusyItem { kind: BusyKind::Download, title: name_of(h) })).collect()
+        // "Kur ve unut": waiting in line or in a step (the engine run is `install`).
+        let planned = self.pilot().busy().into_iter().map(|title| BusyItem { kind: BusyKind::Install, title });
+        install
+            .into_iter()
+            .chain(planned)
+            .chain(placing)
+            .chain(downloads.map(|h| BusyItem { kind: BusyKind::Download, title: name_of(h) }))
+            .collect()
     }
 
     /// Folders that must not go with a game that is deleted
@@ -502,6 +551,7 @@ impl Torrents {
         }));
         let running = self.inner.session.get().map(handles).unwrap_or_default();
         held.extend(running.iter().map(|h| Held { folder: h.output_folder().to_path_buf(), hold: Hold::InUse }));
+        held.extend(self.pilot().working_targets().into_iter().map(|target| Held { folder: PathBuf::from(target), hold: Hold::InUse }));
         Ok(held)
     }
 
@@ -534,9 +584,15 @@ impl Torrents {
     pub async fn remove(&self, id: usize, delete_files: bool) -> AppResult<()> {
         let (session, handle) = self.handle(id)?;
         let folder = handle.output_folder().to_path_buf();
+        let info_hash = handle.info_hash().as_string();
         drop(handle);
         session.delete(TorrentIdOrHash::Id(id), delete_files).await.map_err(fixed_error("İndirme kaldırılamadı"))?;
         lock(&self.inner.settled).remove(&id);
+        if self.pilot().has_plan(&info_hash)
+            && let Err(err) = self.forget_plan(info_hash).await
+        {
+            tracing::warn!(error = %err, "could not forget the install plan of a removed download");
+        }
         self.let_go(Some(id)).await;
         if delete_files {
             let cleaned = blocking(move || match paths::remove_empty_dirs(&folder) {
@@ -678,7 +734,9 @@ impl Torrents {
     /// turning it off later archives what is seeding. Returns the engine ids
     /// archived.
     async fn settle_finished(&self, session: &Arc<Session>) -> Vec<usize> {
-        if self.inner.seed_on_complete.load(Ordering::Relaxed) {
+        // Seeding: only a download marked "Bitince kur" leaves (to be installed).
+        let seeding = self.inner.seed_on_complete.load(Ordering::Relaxed);
+        if seeding && self.pilot().plan_hashes().is_empty() {
             return Vec::new();
         }
         let mut archived = Vec::new();
@@ -687,6 +745,9 @@ impl Torrents {
             let stats = handle.stats();
             let settled = lock(&self.inner.settled).contains(&handle.id());
             if !stats.finished || settled || !matches!(stats.state, TorrentStatsState::Live | TorrentStatsState::Paused) {
+                continue;
+            }
+            if seeding && !self.pilot().has_plan(&handle.info_hash().as_string()) {
                 continue;
             }
             match self.archive(session, &handle).await {
@@ -718,6 +779,7 @@ impl Torrents {
             return Err(AppError::Remote("İndirmenin bilgileri henüz okunmadı".into()));
         }
         let record = completed_record(handle, unix_now())?;
+        let (info_hash, name, setup_bytes) = (record.info_hash.clone(), record.name.clone(), record.total_bytes);
         let id = self.inner.db.run(move |c| repo::insert_completed(c, &record)).await?;
         let torrent_id = handle.id();
         lock(&self.inner.meter).complete(torrent_id);
@@ -730,6 +792,7 @@ impl Torrents {
         lock(&self.inner.settled).remove(&torrent_id);
         self.let_go(Some(torrent_id)).await;
         tracing::info!(torrent_id, completed_id = id, "finished download left the engine; its files are free");
+        self.plan_finished(&info_hash, id, &name, setup_bytes).await;
         Ok(id)
     }
 
@@ -755,7 +818,14 @@ impl Torrents {
     /// installer found in its folder.
     pub async fn completed(&self) -> AppResult<Vec<CompletedDownload>> {
         let records = self.inner.db.run(|c| repo::list_completed(c)).await?;
-        blocking(move || Ok(records.into_iter().map(|(id, record)| describe(id, &record)).collect())).await
+        let mut views = self.pilot().views();
+        blocking(move || {
+            Ok(records
+                .into_iter()
+                .map(|(id, record)| CompletedDownload { auto_install: views.remove(&id), ..describe(id, &record) })
+                .collect())
+        })
+        .await
     }
 
     async fn publish_completed(&self, just_finished: Vec<String>) {
@@ -777,7 +847,7 @@ impl Torrents {
     /// Refuses while this record is being verified, moved or installed from.
     fn ensure_idle(&self, id: i64) -> AppResult<()> {
         self.ensure_not_moving(id)?;
-        if self.inner.installs.is_running_for(id) || lock(&self.inner.verifying).contains(&id) {
+        if self.inner.installs.is_running_for(id) || lock(&self.inner.verifying).contains(&id) || self.pilot().is_running(id) {
             return Err(AppError::Conflict("Doğrulama ya da kurulum sürerken bu indirmeye dokunulamaz".into()));
         }
         Ok(())
@@ -798,6 +868,7 @@ impl Torrents {
         };
         self.inner.db.run(move |c| repo::delete_completed(c, id)).await?;
         self.inner.installs.forget(id);
+        self.drop_auto(id).await?;
         self.publish_completed(Vec::new()).await;
         Ok(freed)
     }
@@ -844,7 +915,7 @@ impl Torrents {
     }
 
     async fn run_verify(&self, id: i64) -> AppResult<VerifyReport> {
-        if self.inner.installs.is_running_for(id) {
+        if self.inner.installs.is_running_for(id) || self.pilot().is_running(id) {
             return Err(AppError::Conflict("Kurulum sürerken doğrulanamaz".into()));
         }
         self.ensure_not_moving(id)?;
@@ -899,6 +970,8 @@ impl Torrents {
         // No install may start meanwhile: it could be into or from this folder.
         let installing = self.inner.installs.claim()?;
         self.ensure_idle(id)?;
+        // The user acts on it by hand: its "Kur ve unut" chain goes.
+        self.drop_auto(id).await?;
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
         let slot = self.begin_placing(id, &record.name)?;
         self.release_engine_lock(&record.info_hash).await;
@@ -1015,8 +1088,9 @@ impl Torrents {
         Ok(report)
     }
 
-    /// Installs record `id` into `target` — only ever from the user's
-    /// confirmed dialog. `options.engine` picks the Vanta install engine (one
+    /// Installs record `id` into `target` from the user's confirmed dialog
+    /// (the "Kur ve unut" chain starts the engine itself: `auto_start`); its
+    /// plan, if it had one, goes. `options.engine` picks the Vanta install engine (one
     /// UAC prompt, no window; components checked against the probe) or the
     /// repack's own `setup.exe` wizard. The download leaves the engine first
     /// if it is still there (its files must not be locked). One install at a
@@ -1026,6 +1100,9 @@ impl Torrents {
         let slot = self.inner.installs.claim()?;
         if lock(&self.inner.verifying).contains(&id) {
             return Err(AppError::Conflict("Doğrulama bitmeden kurulum başlatılamaz".into()));
+        }
+        if self.drop_auto(id).await? {
+            self.publish_completed(Vec::new()).await;
         }
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
         self.release_engine_lock(&record.info_hash).await;
@@ -1043,9 +1120,7 @@ impl Torrents {
             };
             let target = installer::check_target(&target, &forbidden)?;
             if installer::overlaps(&target, &folder) {
-                return Err(AppError::Conflict(
-                    "Oyun indirme klasörünün içine ya da onu kapsayan bir klasöre kurulamaz".into(),
-                ));
+                return Err(AppError::Conflict(OVERLAPS_DOWNLOAD.into()));
             }
             let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or_else(|| folder.clone());
             let started = match options.engine {
@@ -1204,6 +1279,326 @@ impl Torrents {
         }
     }
 
+    // ── Kur ve unut (Step 16.17) ─────────────────────────────────────────
+
+    fn pilot(&self) -> MutexGuard<'_, Autopilot> {
+        lock(&self.inner.autopilot)
+    }
+
+    /// A plan for a download called `name`: the game's folder (the root plus
+    /// the proposed name) is checked like `install_target`, and never inside
+    /// or around the download's own folder.
+    async fn checked_plan(&self, plan: InstallPlan, name: String, download_folder: Option<PathBuf>) -> AppResult<autopilot::Plan> {
+        let forbidden = self.inner.forbidden.clone();
+        blocking(move || {
+            let root = plan.install_root.trim();
+            if root.is_empty() {
+                return Err(AppError::InvalidInput("Kurulum klasörü seçilmedi".into()));
+            }
+            let target = installer::check_target(&autopilot::target_of(root, &name), &forbidden)?;
+            if download_folder.is_some_and(|folder| installer::overlaps(&target, &folder)) {
+                return Err(AppError::InvalidInput(OVERLAPS_DOWNLOAD.into()));
+            }
+            let root = target.parent().ok_or_else(|| AppError::InvalidInput("Kurulum klasörü kullanılamaz".into()))?;
+            Ok(autopilot::Plan {
+                install_root: root.to_string_lossy().into_owned(),
+                wipe_setup: plan.wipe_setup,
+                sleep_after: plan.sleep_after,
+                created_at: unix_now(),
+            })
+        })
+        .await
+    }
+
+    async fn save_plan(&self, info_hash: String, plan: autopilot::Plan) -> AppResult<()> {
+        let (hash, stored) = (info_hash.clone(), plan.clone());
+        self.inner.db.run(move |c| repo::upsert_plan(c, &hash, &stored)).await?;
+        self.pilot().set_plan(&info_hash, plan);
+        Ok(())
+    }
+
+    async fn forget_plan(&self, info_hash: String) -> AppResult<()> {
+        self.pilot().drop_plan(&info_hash);
+        self.inner.db.run(move |c| repo::set_plan_row(c, &info_hash, None)).await
+    }
+
+    /// "Bitince kur" turned on, changed (`Some`) or off for running download `id`.
+    pub async fn set_install_plan(&self, id: usize, plan: Option<InstallPlan>) -> AppResult<()> {
+        let (session, handle) = self.handle(id)?;
+        let (info_hash, name, folder) = (handle.info_hash().as_string(), name_of(&handle), handle.output_folder().to_path_buf());
+        drop(handle);
+        match plan {
+            Some(plan) => {
+                let plan = self.checked_plan(plan, name, Some(folder)).await?;
+                self.save_plan(info_hash, plan).await?;
+                tracing::info!(torrent_id = id, "install plan set");
+            }
+            None => {
+                self.forget_plan(info_hash).await?;
+                tracing::info!(torrent_id = id, "install plan dropped");
+            }
+        }
+        self.publish_progress(&session);
+        Ok(())
+    }
+
+    /// "Vazgeç" on a finished download's card: its chain and plan go, unless
+    /// a step of it runs (`Conflict`).
+    pub async fn cancel_auto_install(&self, id: i64) -> AppResult<()> {
+        if self.drop_auto(id).await? {
+            tracing::info!(completed_id = id, "the user let go of a planned install");
+        }
+        self.publish_completed(Vec::new()).await;
+        self.inner.autopilot_wake.notify_one();
+        Ok(())
+    }
+
+    /// Record `id`'s chain and plan go (the user acts on it by hand). `true`
+    /// = it had one; `Conflict` while a step of it runs.
+    async fn drop_auto(&self, id: i64) -> AppResult<bool> {
+        let dropped = self.pilot().cancel(id).map_err(|()| AppError::Conflict("Otomatik kurulumun bir adımı sürüyor".into()))?;
+        let Some(info_hash) = dropped else { return Ok(false) };
+        self.inner.db.run(move |c| repo::set_plan_row(c, &info_hash, None)).await?;
+        Ok(true)
+    }
+
+    /// A download with a plan finished as record `completed_id`: its chain
+    /// gets in line.
+    async fn plan_finished(&self, info_hash: &str, completed_id: i64, name: &str, setup_bytes: u64) {
+        if !self.pilot().enqueue(completed_id, info_hash, name, setup_bytes) {
+            return;
+        }
+        tracing::info!(completed_id, "a planned download finished; its install waits in line");
+        self.save_row(completed_id).await;
+        self.inner.autopilot_wake.notify_one();
+    }
+
+    /// Writes where record `id`'s chain stands into its plan's row.
+    async fn save_row(&self, completed_id: i64) {
+        let found = {
+            let pilot = self.pilot();
+            pilot.ticket(completed_id).map(|t| t.info_hash.clone()).zip(pilot.row(completed_id))
+        };
+        let Some((info_hash, row)) = found else { return };
+        if let Err(err) = self.inner.db.run(move |c| repo::set_plan_row(c, &info_hash, row)).await {
+            tracing::warn!(error = %err, "could not save where a planned install stands");
+        }
+    }
+
+    /// Moves the line every [`PUMP_TICK`], and at once when woken.
+    pub fn spawn_autopilot(&self) {
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(PUMP_FIRST).await;
+            loop {
+                torrents.pump().await;
+                tokio::select! {
+                    () = torrents.inner.autopilot_wake.notified() => {}
+                    () = tokio::time::sleep(PUMP_TICK) => {}
+                }
+            }
+        });
+    }
+
+    /// One move of the line: the next chain starts when nothing is in the
+    /// way; when all is over and one asked for it, sleep is asked for.
+    async fn pump(&self) {
+        // Read before the line is locked: `Busy` asks this module too.
+        let games = self.inner.busy.current().into_iter().filter(|item| item.kind == BusyKind::Game).map(|item| item.title).collect();
+        let slot_holder = self
+            .inner
+            .installs
+            .status()
+            .filter(|run| run.phase == InstallPhase::Running)
+            .map(|run| run.name)
+            .or_else(|| lock(&self.inner.placing).as_ref().map(|p| p.name.clone()));
+        let step = self.pilot().pump(&Situation { slot_holder, games });
+        if step.changed {
+            self.publish_completed(Vec::new()).await;
+        }
+        if let Some(id) = step.start {
+            self.save_row(id).await;
+            self.auto_start(id).await;
+        }
+        let planned = self.downloads_planned();
+        if self.pilot().take_sleep(planned) {
+            tracing::info!("every planned install is over; sleep was asked for");
+            self.inner.bus.publish(DomainEvent::SleepRequested);
+        }
+    }
+
+    /// A download with a plan is still in the engine.
+    fn downloads_planned(&self) -> bool {
+        let Some(session) = self.inner.session.get() else { return false };
+        let planned = self.pilot().plan_hashes();
+        !planned.is_empty() && handles(session).iter().any(|h| planned.contains(&h.info_hash().as_string()))
+    }
+
+    async fn auto_start(&self, id: i64) {
+        let Err(halt) = self.try_auto_start(id).await else { return };
+        tracing::info!(completed_id = id, ?halt, "a planned install did not start");
+        self.pilot().not_started(id, halt);
+        self.save_row(id).await;
+        self.publish_completed(Vec::new()).await;
+        if halt != Halt::Later {
+            self.inner.autopilot_wake.notify_one();
+        }
+    }
+
+    /// Starts record `id`'s planned install with the engine: its default
+    /// components, automatic memory, balanced priority, through UAC. Never
+    /// the wizard. Blocks until the prompt is answered.
+    async fn try_auto_start(&self, id: i64) -> Result<(), Halt> {
+        let failed = move |err: AppError| {
+            tracing::warn!(completed_id = id, error = %err, "a planned install could not start");
+            Halt::Stop(AutoInstallStop::InstallFailed)
+        };
+        let slot = self.inner.installs.claim().map_err(|_| Halt::Later)?;
+        if self.ensure_not_moving(id).is_err() || lock(&self.inner.verifying).contains(&id) {
+            return Err(Halt::Later);
+        }
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await.map_err(failed)?;
+        let target = self.pilot().ticket(id).map(|t| t.target.clone()).ok_or(Halt::Stop(AutoInstallStop::InstallFailed))?;
+        if record.engine_failed.as_deref() == Some(sidecar::PINNED_SHA256) || in_place(&record) {
+            return Err(Halt::Wizard);
+        }
+        self.release_engine_lock(&record.info_hash).await;
+        let forbidden = self.inner.forbidden.clone();
+        let name = record.name.clone();
+        let Prepared { repack, target, probe } = blocking(move || Ok(prepare_auto(&record, &target, &forbidden))).await.map_err(failed)??;
+        lock(&self.inner.probes).insert(id, probe.clone());
+        let options = InstallOptionsInput {
+            engine: InstallEngine::Arc,
+            components: None,
+            memory_limit_gb: None,
+            priority_mode: PriorityMode::Balanced,
+            setup: None,
+        };
+        let (runs_root, started_at) = (self.inner.runs_root.clone(), unix_now());
+        let run_name = name.clone();
+        let started = blocking(move || {
+            let start = EngineStart { id, name: run_name, repack: &repack, target: &target, started_at, runs_root: &runs_root };
+            Ok(start_engine(&start, &options, Some(probe)).map(|run| (run, target)))
+        })
+        .await
+        .map_err(failed)?;
+        let (run, target) = match started {
+            Ok(started) => started,
+            Err(AppError::ElevationCancelled) => return Err(Halt::Stop(AutoInstallStop::PermissionDenied)),
+            Err(err) => return Err(failed(err)),
+        };
+        let pid = run.process.pid();
+        tracing::info!(completed_id = id, ?pid, "a planned install started with the install engine (Kur ve unut)");
+        let progress = install_run::new_progress(id, name, target.to_string_lossy().into_owned(), InstallEngine::Arc, pid, true, started_at);
+        self.pilot().started(id);
+        self.save_row(id).await;
+        self.inner.installs.begin(slot, progress, Started::Engine(run), started_at);
+        self.publish_completed(Vec::new()).await;
+        Ok(())
+    }
+
+    /// A run ended (any run: the line may move). A planned one goes on to
+    /// its check.
+    async fn run_ended(&self, progress: InstallProgress) {
+        let id = progress.completed_id;
+        let end = autopilot::install_end(progress.phase, progress.report.as_ref());
+        let moved = progress.engine == InstallEngine::Arc && self.pilot().install_ended(id, end);
+        if moved {
+            tracing::info!(completed_id = id, phase = ?progress.phase, "a planned install ended");
+            self.save_row(id).await;
+            self.publish_completed(Vec::new()).await;
+            let verifying = self.pilot().stage(id) == Some(AutoInstallStage::Verifying);
+            if verifying {
+                let torrents = self.clone();
+                tauri::async_runtime::spawn(async move { torrents.auto_verify(id).await });
+            }
+        }
+        self.inner.autopilot_wake.notify_one();
+    }
+
+    /// The installed game against the MD5 lists the repack left next to it
+    /// (none: the engine's own check was all there is). Progress as
+    /// [`VERIFY_EVENT`]. Reads only.
+    async fn auto_verify(&self, id: i64) {
+        let Some(target) = self.pilot().ticket(id).map(|t| PathBuf::from(&t.target)) else { return };
+        lock(&self.inner.verifying).insert(id);
+        let progress = verify_emitter(self.inner.app.clone(), id);
+        let checked = blocking(move || {
+            let manifests = installer::installed_manifests(&target);
+            if manifests.is_empty() {
+                return Ok(0);
+            }
+            let report = installer::verify(&target, &manifests, progress)?;
+            Ok(report.corrupt.saturating_add(report.missing).saturating_add(report.rejected))
+        })
+        .await;
+        lock(&self.inner.verifying).remove(&id);
+        let problems = checked.inspect_err(|err| tracing::warn!(error = %err, "could not check a planned install")).ok();
+        if !self.pilot().verified(id, problems) {
+            return;
+        }
+        tracing::info!(completed_id = id, ?problems, "a planned install was checked");
+        self.save_row(id).await;
+        self.publish_completed(Vec::new()).await;
+        let to_library = self.pilot().stage(id) == Some(AutoInstallStage::Library);
+        if to_library {
+            self.ask_library(id);
+        } else {
+            self.inner.autopilot_wake.notify_one();
+        }
+    }
+
+    /// Asks the library to add the game (`GameInstalled`); without an answer
+    /// in [`LIBRARY_WAIT`] the chain goes on.
+    fn ask_library(&self, id: i64) {
+        let Some(ticket) = self.pilot().ticket(id).cloned() else { return };
+        let title = installer::suggested_name(&ticket.name);
+        self.inner.bus.publish(DomainEvent::GameInstalled { completed_id: id, folder: ticket.target, title });
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(LIBRARY_WAIT).await;
+            torrents.library_answered(id, None, None).await;
+        });
+    }
+
+    async fn library_answered(&self, id: i64, outcome: Option<InstallLibraryOutcome>, game_id: Option<String>) {
+        if !self.pilot().library_done(id, outcome, game_id) {
+            return;
+        }
+        match outcome {
+            Some(outcome) => tracing::info!(completed_id = id, ?outcome, "the library answered for a planned install"),
+            None => tracing::warn!(completed_id = id, "the library did not answer in time; the planned install goes on"),
+        }
+        self.save_row(id).await;
+        self.publish_completed(Vec::new()).await;
+        let cleaning = self.pilot().stage(id) == Some(AutoInstallStage::Cleaning);
+        if cleaning {
+            let wiped = self.wipe_setup(id).await.inspect_err(|err| tracing::warn!(error = %err, "could not delete the setup files of a planned install")).unwrap_or(false);
+            self.pilot().cleaned(id, wiped);
+        }
+        tracing::info!(completed_id = id, "a planned install is done");
+        self.save_row(id).await;
+        self.publish_completed(Vec::new()).await;
+        self.inner.autopilot_wake.notify_one();
+    }
+
+    /// Deletes the files record `id` downloaded (nothing else in its folder),
+    /// the record stays. Never for a game that lives in that folder, never
+    /// when the game's folder and the download's touch. `false` = skipped.
+    async fn wipe_setup(&self, id: i64) -> AppResult<bool> {
+        let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+        let Some(target) = self.pilot().ticket(id).map(|t| PathBuf::from(&t.target)) else { return Ok(false) };
+        if in_place(&record) || installer::overlaps(&target, Path::new(&record.output_folder)) {
+            return Ok(false);
+        }
+        // Still seeding: the engine lets go first (its files stay for us to delete).
+        self.release_engine_lock(&record.info_hash).await;
+        let freed = blocking(move || installer::delete_listed(Path::new(&record.output_folder), &record.files)).await?;
+        self.inner.db.run(move |c| repo::set_setup_wiped(c, id, unix_now())).await?;
+        tracing::info!(completed_id = id, freed, "the setup files of a verified install were deleted");
+        Ok(true)
+    }
+
     // ── Requests from other modules ──────────────────────────────────────
 
     /// Previews what another module asks to download (`DownloadRequested`).
@@ -1215,6 +1610,12 @@ impl Torrents {
                 match rx.recv().await {
                     Ok(DomainEvent::DownloadRequested { source, title }) => torrents.requested(source, title),
                     Ok(DomainEvent::TorrentAutomation { command }) => torrents.automation(command).await,
+                    // A game closed: a planned install that waited for it may start.
+                    Ok(DomainEvent::GameExited { .. } | DomainEvent::NeverStarted { .. }) => torrents.inner.autopilot_wake.notify_one(),
+                    Ok(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id }) => {
+                        let torrents = torrents.clone();
+                        tauri::async_runtime::spawn(async move { torrents.library_answered(completed_id, Some(outcome), game_id).await });
+                    }
                     Ok(_) => {}
                     Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "torrent request listener lagged"),
                     Err(RecvError::Closed) => break,
@@ -1410,6 +1811,65 @@ fn start_engine(start: &EngineStart<'_>, options: &InstallOptionsInput, probe: O
     }
 }
 
+/// The plans of the last run back ("Kur ve unut"), their rows brought up
+/// to date. Blocking (at launch).
+fn restored_autopilot(db: &Db) -> AppResult<Autopilot> {
+    let (rows, records) = db.run_blocking(|c| Ok((repo::list_plans(c)?, repo::list_completed(c)?)))?;
+    let finished: Vec<autopilot::Finished> = records
+        .into_iter()
+        .map(|(id, r)| autopilot::Finished {
+            completed_id: id,
+            info_hash: r.info_hash,
+            name: r.name,
+            total_bytes: r.total_bytes,
+            completed_at: r.completed_at,
+        })
+        .collect();
+    let mut pilot = Autopilot::default();
+    let writes = autopilot::restore(&mut pilot, rows, &finished);
+    if !writes.is_empty() {
+        db.run_blocking(|c| writes.iter().try_for_each(|(info_hash, row)| repo::set_plan_row(c, info_hash, *row)))?;
+        tracing::info!(count = writes.len(), "install plans of the last run were brought up to date");
+    }
+    Ok(pilot)
+}
+
+/// A planned install ready to ask for UAC.
+struct Prepared {
+    repack: PathBuf,
+    target: PathBuf,
+    probe: ProbeReport,
+}
+
+/// Checks a planned install before the prompt: a repack the engine can
+/// install with its default components (else the wizard is the user's), a
+/// folder that may be used and is new or empty (an install never goes over
+/// files that are there). The probe runs as the user. Blocking.
+fn prepare_auto(record: &CompletedRecord, target: &str, forbidden: &Forbidden) -> Result<Prepared, Halt> {
+    let folder = PathBuf::from(&record.output_folder);
+    if !folder.is_dir() {
+        return Err(Halt::Stop(AutoInstallStop::InstallFailed));
+    }
+    let Ok(setup) = repack_setup(&folder) else { return Err(Halt::Wizard) };
+    let target = installer::check_target(target, forbidden).map_err(|_| Halt::Stop(AutoInstallStop::NoTarget))?;
+    if installer::overlaps(&target, &folder) || !installer::is_fresh_target(&target) {
+        return Err(Halt::Stop(AutoInstallStop::NoTarget));
+    }
+    let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or(folder);
+    let probe = LockedBinary::open(&sidecar::locate().map_err(probe_failed)?).and_then(|binary| sidecar::probe(&binary, &repack, &target));
+    let mut probe = probe.map_err(probe_failed)?;
+    if !probe.supported || !probe.missing_archives.is_empty() {
+        return Err(Halt::Wizard);
+    }
+    probe.memory = engine::memory_advice(total_ram());
+    Ok(Prepared { repack, target, probe })
+}
+
+fn probe_failed(err: AppError) -> Halt {
+    tracing::warn!(error = %err, "the install engine could not look at a planned download");
+    Halt::Stop(AutoInstallStop::InstallFailed)
+}
+
 /// Physical memory in bytes; `0` when it cannot be read.
 fn total_ram() -> u64 {
     let Ok(mut system) = sysinfo::System::new() else { return 0 };
@@ -1591,6 +2051,7 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
         completed_at: now,
         installed: None,
         engine_failed: None,
+        setup_wiped: false,
     })
 }
 
@@ -1667,6 +2128,8 @@ fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
         // Uninstalled (or its drive is gone): it can be installed again.
         installed: record.installed.clone().filter(|game| Path::new(&game.folder).is_dir()),
         engine_failed: record.engine_failed.as_deref() == Some(sidecar::PINNED_SHA256),
+        auto_install: None,
+        setup_wiped: record.setup_wiped,
     }
 }
 
@@ -1692,6 +2155,16 @@ fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>) -> impl Fn(&Insta
         if progress.phase == InstallPhase::Failed && progress.report.as_ref().is_some_and(|r| r.unpack_failure.is_some()) {
             let id = progress.completed_id;
             record(app.clone(), db.clone(), move |c| repo::set_engine_failed(c, id, Some(sidecar::PINNED_SHA256)));
+        }
+        if progress.phase != InstallPhase::Running {
+            // Called with the run's lock held: the chain goes on elsewhere.
+            let (app, progress) = (app.clone(), progress.clone());
+            tauri::async_runtime::spawn(async move {
+                let torrents = app.try_state::<Torrents>().map(|state| state.inner().clone());
+                if let Some(torrents) = torrents {
+                    torrents.run_ended(progress).await;
+                }
+            });
         }
     }
 }
@@ -1748,6 +2221,7 @@ fn row_of(api: &Api, handle: &ManagedTorrent) -> TorrentRow {
         pieces,
         piece_count,
         error: stats.error.as_deref().map(failure_of),
+        install_plan: None,
     }
 }
 
@@ -1957,6 +2431,7 @@ mod tests {
             completed_at: 9,
             installed: Some(Installed { at: 10, folder: r"Z:\definitely\missing\game".into() }),
             engine_failed: None,
+            setup_wiped: false,
         };
         let shown = describe(4, &record);
         assert_eq!(shown.installed, None, "the game's folder is gone: it can be installed again");

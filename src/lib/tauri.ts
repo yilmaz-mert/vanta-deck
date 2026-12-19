@@ -796,6 +796,69 @@ export interface TorrentRow {
   pieces: number[];
   /** Pieces the map stands for; `0` without a map. */
   pieceCount: number;
+  /** "Bitince kur" is on for this download (Step 16.17); `null` = off. */
+  installPlan: PlannedInstall | null;
+}
+
+// ── Kur ve unut (Step 16.17) ──────────────────────────────────────────────
+
+/** `model::InstallPlan` — what the user chose: games go into `installRoot` (the game's own folder is it + Rust's suggested name). */
+export interface InstallPlan {
+  installRoot: string;
+  wipeSetup: boolean;
+  sleepAfter: boolean;
+}
+
+/** `model::PlannedInstall` — a running download's plan; `target` = root + suggested name. */
+export interface PlannedInstall {
+  target: string;
+  wipeSetup: boolean;
+  sleepAfter: boolean;
+}
+
+/** `model::AutoInstallStage` — where a finished download's "Bitince kur" chain is. */
+export type AutoInstallStage =
+  /** Waits for the install slot; `waitingFor` = the install ahead. */
+  | "queued"
+  /** A game is running; `waitingFor` = its title. */
+  | "waitingGame"
+  /** The engine started, Windows' permission prompt is not answered yet. */
+  | "permission"
+  /** The engine runs (figures from the normal install progress, `completedId` matches). */
+  | "installing"
+  /** MD5 check of the installed files (figures from the normal install verify). */
+  | "verifying"
+  | "library"
+  | "cleaning"
+  | "done"
+  /** The engine cannot unpack this repack: nothing started, the user installs with the dialog. */
+  | "needsWizard"
+  /** See `AutoInstallView.stop`. */
+  | "stopped";
+
+/** `model::AutoInstallStop` */
+export type AutoInstallStop = "permissionDenied" | "installFailed" | "verifyFailed" | "noTarget";
+
+/** `model::AutoInstallView` */
+export interface AutoInstallView {
+  stage: AutoInstallStage;
+  /** Set only when `stage` is `stopped`. */
+  stop: AutoInstallStop | null;
+  /** The game's folder. */
+  target: string;
+  /** Size of the downloaded files (what wiping deletes). */
+  setupBytes: number;
+  wipeSetup: boolean;
+  sleepAfter: boolean;
+  waitingFor: string | null;
+  /** `verifyFailed`: corrupt + missing files. */
+  problems: number | null;
+  /** After the library step; `pick` = several candidates, the user picks. */
+  library: "added" | "already" | "pick" | null;
+  /** `added` / `already`: the game's id. */
+  gameId: string | null;
+  /** `done`: the downloaded files were deleted. */
+  wiped: boolean;
 }
 
 // ── Finished downloads & repack installer (Step 4.5) ──────────────────────
@@ -848,6 +911,10 @@ export interface CompletedDownload {
   inPlace: boolean;
   /** This engine version could not unpack it: the dialog starts with the wizard. */
   engineFailed: boolean;
+  /** "Bitince kur" chain (Step 16.17); `null` = none. */
+  autoInstall: AutoInstallView | null;
+  /** The downloaded files were deleted after a verified install (Kur ve unut); the folder being gone is expected, not a warning. */
+  setupWiped: boolean;
 }
 
 /** `model::UnpackFailure` — an archive the engine has no working decoder for. */
@@ -1326,7 +1393,10 @@ export interface SleepNotice {
   /** Unix seconds at which the PC sleeps unless cancelled. */
   deadlineAt: number;
   totalSecs: number;
+  /** `""` when `origin` is `installs`. */
   ruleName: string;
+  /** `installs`: "Kur ve unut" asked for it once its installs finished (Step 16.17). */
+  origin: "rule" | "installs";
 }
 
 /** `automation::model::EngineStatus` */
@@ -1878,7 +1948,9 @@ interface Commands {
   catalog_open_link: { args: { id: number; index: number }; result: null };
   torrent_inspect: { args: { source: TorrentInspectSource }; result: number };
   torrent_cancel_inspect: { args: { id: number }; result: null };
-  torrent_add: { args: { id: number; destination: string | null; selectedFiles: number[] | null }; result: null };
+  torrent_add: { args: { id: number; destination: string | null; selectedFiles: number[] | null; plan: InstallPlan | null }; result: null };
+  torrent_set_install_plan: { args: { id: number; plan: InstallPlan | null }; result: null };
+  torrent_cancel_auto_install: { args: { id: number }; result: null };
   torrent_destination_space: { args: { destination: string | null }; result: DestinationSpace };
   torrent_list: { args: NoArgs; result: TorrentRow[] };
   torrent_pause_all: { args: NoArgs; result: null };
@@ -2216,9 +2288,16 @@ export const ipc = {
     /** Starts a preview; its steps arrive through `events.onTorrentConfirm`. */
     inspect: (source: TorrentInspectSource) => call("torrent_inspect", { source }),
     cancelInspect: (id: number) => call("torrent_cancel_inspect", { id }),
-    /** Adds a confirmed preview; `destination` null = the settings' folder, `selectedFiles` (preview positions) null = every file. */
-    add: (id: number, destination: string | null, selectedFiles: number[] | null = null) =>
-      call("torrent_add", { id, destination, selectedFiles }),
+    /**
+     * Adds a confirmed preview; `destination` null = the settings' folder, `selectedFiles` (preview positions)
+     * null = every file, `plan` = "Bitince kur" (null = off).
+     */
+    add: (id: number, destination: string | null, selectedFiles: number[] | null = null, plan: InstallPlan | null = null) =>
+      call("torrent_add", { id, destination, selectedFiles, plan }),
+    /** Turns "Bitince kur" on, off (`null`) or changes it while a download runs (`id` = the running torrent). */
+    setInstallPlan: (id: number, plan: InstallPlan | null) => call("torrent_set_install_plan", { id, plan }),
+    /** "Vazgeç" on a finished download's chain (`id` = completed id); refused while a step is running. */
+    cancelAutoInstall: (id: number) => call("torrent_cancel_auto_install", { id }),
     /** Free space where a download would go (`null` = the settings' folder); rejects a folder `add` would refuse. */
     destinationSpace: (destination: string | null) => call("torrent_destination_space", { destination }),
     pauseAll: () => call("torrent_pause_all", {}),
@@ -2638,7 +2717,12 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     (p.error === null || p.error === "diskFull" || p.error === "other") &&
     Array.isArray(p.pieces) &&
     p.pieces.every((b: unknown) => typeof b === "number") &&
-    typeof p.pieceCount === "number"
+    typeof p.pieceCount === "number" &&
+    (p.installPlan === null ||
+      (isRecord(p.installPlan) &&
+        typeof p.installPlan.target === "string" &&
+        typeof p.installPlan.wipeSetup === "boolean" &&
+        typeof p.installPlan.sleepAfter === "boolean"))
   );
 }
 
@@ -2669,6 +2753,37 @@ function isSetupInfo(p: unknown): p is SetupInfo {
 
 const PAYLOAD_KINDS: readonly PayloadKind[] = ["repack", "installer", "ready", "archive", "unknown"];
 
+const AUTO_INSTALL_STAGES: readonly AutoInstallStage[] = [
+  "queued",
+  "waitingGame",
+  "permission",
+  "installing",
+  "verifying",
+  "library",
+  "cleaning",
+  "done",
+  "needsWizard",
+  "stopped",
+];
+const AUTO_INSTALL_STOPS: readonly AutoInstallStop[] = ["permissionDenied", "installFailed", "verifyFailed", "noTarget"];
+
+function isAutoInstallView(p: unknown): p is AutoInstallView {
+  return (
+    isRecord(p) &&
+    AUTO_INSTALL_STAGES.some((stage) => stage === p.stage) &&
+    (p.stop === null || AUTO_INSTALL_STOPS.some((stop) => stop === p.stop)) &&
+    typeof p.target === "string" &&
+    typeof p.setupBytes === "number" &&
+    typeof p.wipeSetup === "boolean" &&
+    typeof p.sleepAfter === "boolean" &&
+    (p.waitingFor === null || typeof p.waitingFor === "string") &&
+    (p.problems === null || typeof p.problems === "number") &&
+    (p.library === null || p.library === "added" || p.library === "already" || p.library === "pick") &&
+    (p.gameId === null || typeof p.gameId === "string") &&
+    typeof p.wiped === "boolean"
+  );
+}
+
 function isCompletedDownload(p: unknown): p is CompletedDownload {
   return (
     isRecord(p) &&
@@ -2684,7 +2799,9 @@ function isCompletedDownload(p: unknown): p is CompletedDownload {
     p.setups.every(isSetupInfo) &&
     typeof p.suggestedName === "string" &&
     typeof p.inPlace === "boolean" &&
-    (p.installed === null || (isRecord(p.installed) && typeof p.installed.at === "number" && typeof p.installed.folder === "string"))
+    (p.installed === null || (isRecord(p.installed) && typeof p.installed.at === "number" && typeof p.installed.folder === "string")) &&
+    (p.autoInstall === null || isAutoInstallView(p.autoInstall)) &&
+    typeof p.setupWiped === "boolean"
   );
 }
 
@@ -2854,7 +2971,8 @@ export const events = {
             typeof p.totalSecs === "number" &&
             typeof p.ruleName === "string"
           ) {
-            handler({ active: p.active, deadlineAt: p.deadlineAt, totalSecs: p.totalSecs, ruleName: p.ruleName });
+            const origin = p.origin === "installs" ? "installs" : "rule";
+            handler({ active: p.active, deadlineAt: p.deadlineAt, totalSecs: p.totalSecs, ruleName: p.ruleName, origin });
           }
         })
       : Promise.resolve(noopUnlisten),

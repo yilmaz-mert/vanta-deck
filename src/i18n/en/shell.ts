@@ -120,6 +120,7 @@ export const shell: Messages["shell"] = {
   sleep: {
     title: "The PC will go to sleep",
     description: (rule) => `Rule "${rule}": all downloads finished.`,
+    descriptionInstalls: "The installs are done; as you asked in Install when done, the computer will go to sleep.",
     seconds: (n) => `${n} s`,
     after: "until the computer goes to sleep.",
     remaining: "Time left until sleep",

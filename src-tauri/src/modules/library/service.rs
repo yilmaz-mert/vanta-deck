@@ -37,7 +37,7 @@ use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult, ErrorCode};
-use crate::core::event_bus::{DomainEvent, EventBus};
+use crate::core::event_bus::{DomainEvent, EventBus, InstallLibraryOutcome};
 use tokio::sync::broadcast::error::RecvError;
 use crate::core::held_folders::HeldFolders;
 use crate::core::inno;
@@ -321,6 +321,11 @@ impl Library {
 
     /// Adds the confirmed scan results; exes already in the library are skipped.
     pub async fn import(&self, games: Vec<NewGame>) -> AppResult<ImportReport> {
+        Ok(self.import_games(games).await?.0)
+    }
+
+    /// [`Self::import`], with the ids of the games it added.
+    async fn import_games(&self, games: Vec<NewGame>) -> AppResult<(ImportReport, Vec<String>)> {
         let requested = games.len();
         let valid = blocking(move || {
             let mut valid = Vec::with_capacity(games.len());
@@ -344,8 +349,56 @@ impl Library {
         if !ids.is_empty() {
             self.bus.publish(DomainEvent::GamesAdded { game_ids: ids.clone() });
         }
-        self.fetch_artwork_in_background(ids);
-        Ok(report)
+        self.fetch_artwork_in_background(ids.clone());
+        Ok((report, ids))
+    }
+
+    /// "Kur ve unut" installed a game into `folder` (`DomainEvent::
+    /// GameInstalled`): a folder the library has is `already`; one clear game
+    /// in it (`scanner::clear_game`) is added as `title`; anything else is
+    /// the user's to pick from the scan preview. Answers with
+    /// `DomainEvent::InstalledGameAdded`. Adds no scan root.
+    async fn installed_game(&self, completed_id: i64, folder: String, title: String) {
+        let (outcome, game_id) = self.add_installed(folder, title).await.unwrap_or_else(|err| {
+            tracing::warn!(error = %err, completed_id, "could not look at a game Kur ve unut installed");
+            (InstallLibraryOutcome::Pick, None)
+        });
+        tracing::info!(completed_id, ?outcome, "a game Kur ve unut installed was looked at");
+        self.bus.publish(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id });
+    }
+
+    async fn add_installed(&self, folder: String, title: String) -> AppResult<(InstallLibraryOutcome, Option<String>)> {
+        let key = scanner::path_key(&folder);
+        let inside = |dir: &str| {
+            let dir = scanner::path_key(dir);
+            dir == key || dir.strip_prefix(&key).is_some_and(|rest| rest.starts_with('\\'))
+        };
+        let games = self.list().await?;
+        if let Some(game) = games.iter().find(|g| inside(&g.install_dir) || inside(&g.exe_path)) {
+            return Ok((InstallLibraryOutcome::Already, Some(game.id.clone())));
+        }
+        let (known, hidden) = self
+            .db
+            .run(|c| {
+                let hidden: HashSet<String> = repo::list_ignored_paths(c)?.iter().map(|p| scanner::path_key(&p.path)).collect();
+                Ok((repo::known_exe_paths(c)?.into_iter().collect::<HashSet<_>>(), hidden))
+            })
+            .await?;
+        let root = PathBuf::from(&folder);
+        let report = blocking(move || {
+            if !root.is_absolute() || !root.is_dir() {
+                return Err(AppError::NotFound("Klasör".into()));
+            }
+            Ok(scanner::scan(&root, &known, &hidden))
+        })
+        .await?;
+        let Some((candidate, exe)) = scanner::clear_game(&report) else { return Ok((InstallLibraryOutcome::Pick, None)) };
+        let game = NewGame { title, exe_path: exe.path.clone(), install_dir: candidate.install_dir.clone() };
+        let (_, ids) = self.import_games(vec![game]).await?;
+        Ok(match ids.into_iter().next() {
+            Some(id) => (InstallLibraryOutcome::Added, Some(id)),
+            None => (InstallLibraryOutcome::Pick, None),
+        })
     }
 
     pub async fn add_manual(&self, title: String, exe_path: String) -> AppResult<Game> {
@@ -1156,7 +1209,8 @@ impl Library {
     /// started outside Vanta Deck while passive capture is on; parks on a
     /// notification when neither is needed.
     /// Adds the play sessions Cloud Save found on Drive (played on another
-    /// PC, or before a clean install) to their game.
+    /// PC, or before a clean install) to their game, and looks at the games
+    /// "Kur ve unut" installed (`DomainEvent::GameInstalled`).
     pub fn spawn_session_listener(&self) {
         let library = self.clone();
         let mut rx = self.bus.subscribe();
@@ -1173,6 +1227,10 @@ impl Library {
                             }
                             Err(err) => tracing::warn!(error = %err, %game_id, "could not add play sessions from Drive"),
                         }
+                    }
+                    Ok(DomainEvent::GameInstalled { completed_id, folder, title }) => {
+                        let library = library.clone();
+                        tauri::async_runtime::spawn(async move { library.installed_game(completed_id, folder, title).await });
                     }
                     Ok(_) => {}
                     // What was missed comes again with the next sync.

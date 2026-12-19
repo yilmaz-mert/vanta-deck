@@ -20,22 +20,34 @@
 //!   `vanta://download-move-progress` (a ready game being moved).
 //! - At launch, an engine install that ended while the app was closed is
 //!   shown again (`sidecar::RunDir`), and old run folders are pruned.
+//! - "Kur ve unut" (Step 16.17, `autopilot`): a download the user marked
+//!   "Bitince kur" installs by itself once it finishes — one at a time,
+//!   first in first out, never while a game is open (it learns of games from
+//!   `core::busy` and wakes on `DomainEvent::GameExited`), only with the
+//!   engine and a UAC prompt every time. Then its MD5 check, then
+//!   `DomainEvent::GameInstalled` (the library answers with
+//!   `DomainEvent::InstalledGameAdded`), then, only after a clean check and
+//!   when asked, its downloaded files go (the record stays). When all is
+//!   over and one asked for it: `DomainEvent::SleepRequested`.
 //!
 //! Nothing downloads without a confirmed preview (`inspect`). Every torrent
 //! goes into a new folder of its own; destinations and file paths are checked
 //! by `paths`. A finished download leaves the engine (`completed_torrents`)
 //! so Windows no longer sees its files as in use. Downloaded files are never
 //! opened or run on their own; a repack's `setup.exe` runs only from the
-//! user's confirmed install dialog (`installer`, UAC via `core::elevate`),
+//! user's confirmed install dialog (`installer`, UAC via `core::elevate`) or,
+//! for a download the user marked "Bitince kur", the engine alone (never the
+//! wizard),
 //! either through the repack's wizard or the Vanta install engine — the
 //! pinned `arc-unpack-vanta` sidecar, checked against its SHA-256 before
 //! every start (`sidecar`, `engine`).
 //!
-//! Inside: `automation` (what automation paused or limited, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `automation` (what automation paused or limited, pure) · `autopilot` (Kur ve unut: plans, the line and the chain, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `service` (session, network, files).
 //! Depends only on `core`.
 
 mod automation;
+mod autopilot;
 pub mod commands;
 mod completion;
 mod engine;
@@ -67,10 +79,11 @@ use crate::core::held_folders::HeldFolders;
 use service::{SESSION_DIR, Torrents};
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
-    let torrents = Torrents::new(app.clone(), db, bus.clone(), data_dir.join(SESSION_DIR))?;
+    let torrents = Torrents::new(app.clone(), db, bus.clone(), busy.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
     torrents.resume_saved_session();
     torrents.restore_install_runs();
+    torrents.spawn_autopilot();
     let watched = torrents.clone();
     busy.watch(move || watched.busy());
     let watched = torrents.clone();

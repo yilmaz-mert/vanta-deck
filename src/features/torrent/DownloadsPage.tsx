@@ -20,6 +20,7 @@ import { formatPercent, formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
+import { PlanMark, PlanToggle } from "./AutoInstallParts";
 import { CompletedDownloads } from "./CompletedDownloads";
 import { classifyDrop, rejectionMessage } from "./drop";
 import { DiskStrip } from "./DiskStrip";
@@ -339,8 +340,9 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
   const label = finished ? p.releaseOrStop : paused ? p.resume : p.pause;
 
   return (
-    // The same three buttons in the same places in every state (checking only
-    // disables the first); a failed download spells its first one out.
+    // The same four buttons in the same places in every state (checking only
+    // disables the first, a finished one "Bitince kur"); a failed download
+    // spells its first one out.
     <div className="flex shrink-0 items-center gap-1">
       {failed ? (
         <Button size="sm" className="mr-1" disabled={busy} title={p.retryHint} onClick={first}>
@@ -355,6 +357,7 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
       <Button size="icon" variant="ghost" aria-label={p.openFolder} title={p.openFolder} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(n.folderOpenFailed))}>
         <FolderOpen />
       </Button>
+      <PlanToggle row={row} />
       <Button size="icon" variant="ghost" aria-label={p.remove} title={p.remove} onClick={onRemove}>
         <Trash2 />
       </Button>
@@ -469,6 +472,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
       <Axis />
       <RowProgress row={row} className="mt-4" />
       <Failure row={row} className="mt-2.5" />
+      {row.installPlan ? <PlanMark target={row.installPlan.target} className="mt-2.5" /> : null}
     </Panel>
   );
 }
@@ -568,6 +572,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         <span className="numeric w-[6ch] shrink-0 text-right text-[12px] leading-[18px] whitespace-nowrap text-muted-foreground">{percentOf(row)}</span>
       </div>
       {row.error ? <Failure row={row} className="mt-auto pt-2" /> : null}
+      {row.installPlan ? <PlanMark target={row.installPlan.target} className="mt-2" /> : null}
       <p className={cn("numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground", row.error && "hidden")}>
         {live ? (
           <>

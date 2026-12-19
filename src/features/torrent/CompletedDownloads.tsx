@@ -15,6 +15,8 @@ import { moveRatio } from "@/lib/folder-move";
 import { formatPercent } from "@/lib/format";
 import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { ChainBadge, ChainBody } from "./AutoInstallParts";
+import { isChainBusy } from "./auto-install-view";
 import { RemoveCompletedDialog } from "./RemoveCompletedDialog";
 
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
@@ -24,8 +26,9 @@ const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour:
 /**
  * Finished downloads that left the torrent engine: their files are no longer
  * held open, so they can be installed, moved or deleted. Nothing in them runs
- * unless the user starts the installer from its dialog. `onInstall` opens the
- * dialog that fits: the install assistant, or the one for a ready game.
+ * unless the user starts the installer from its dialog, or marked the
+ * download "Bitince kur" (then its card shows the chain). `onInstall` opens
+ * the dialog that fits: the install assistant, or the one for a ready game.
  */
 export function CompletedDownloads({ items, onInstall }: { items: CompletedDownload[]; onInstall: (item: CompletedDownload) => void }) {
   const t = useT().torrent.completed;
@@ -76,7 +79,10 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
   const moving = useReadyMove((s) => s.movingId === item.id);
   const moved = useReadyMove((s) => (s.movingId === item.id && s.progress ? formatPercent(moveRatio(s.progress)) : ""));
   const inLibrary = useLibrary((s) => item.kind === "ready" && holdsLibraryGame(s.games, item.folder));
-  const busy = running || verifying || moving;
+  const chain = item.autoInstall;
+  // A chain step under way (or Windows' prompt on screen) cannot be called off.
+  const chainBusy = chain !== null && (isChainBusy(chain.stage) || chain.stage === "permission");
+  const busy = running || verifying || moving || chainBusy;
   const working = running || moving;
   const setup = item.setups[0] ?? null;
   const openFolder = () => void ipc.torrents.openCompletedFolder(item.id).catch(fail(t.notices.folderOpenFailed));
@@ -94,16 +100,22 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
           </h3>
           <p className="numeric mt-1.5 flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
             <Badge tone="strong" className={cn("font-sans", running && "border-work-install/35 bg-work-install/10")}>
-              {working ? <VantaLoader size={14} /> : installed ? <CircleCheck aria-hidden /> : null}
-              {running
-                ? t.completed.installingBadge
-                : moving
-                  ? t.completed.movingBadge
-                  : item.inPlace
-                    ? t.completed.inPlaceBadge
-                    : installed
-                      ? t.completed.installedBadge
-                      : t.completed.badge}
+              {chain ? (
+                <ChainBadge chain={chain} />
+              ) : (
+                <>
+                  {working ? <VantaLoader size={14} /> : installed ? <CircleCheck aria-hidden /> : null}
+                  {running
+                    ? t.completed.installingBadge
+                    : moving
+                      ? t.completed.movingBadge
+                      : item.inPlace
+                        ? t.completed.inPlaceBadge
+                        : installed
+                          ? t.completed.installedBadge
+                          : t.completed.badge}
+                </>
+              )}
             </Badge>
             <span className="truncate">
               {t.completed.meta(formatSize(item.totalBytes), item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))}
@@ -127,9 +139,16 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
         </div>
       </div>
 
-      {running && install ? <InstallLine install={install} className="mt-3" /> : null}
-      <div className="mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px]">
-        {!item.present ? (
+      {chain ? <ChainBody completedId={item.id} chain={chain} onInstall={onInstall} /> : null}
+      {!chain && running && install ? <InstallLine install={install} className="mt-3" /> : null}
+      <div className={cn("mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px]", chain && "hidden")}>
+        {item.setupWiped && !item.present ? (
+          // Deleted on purpose after a verified install: nothing is missing.
+          <span className="flex min-w-0 items-baseline gap-2 text-muted-foreground" title={installed?.folder}>
+            <span className="shrink-0">{t.auto.setupWiped}</span>
+            {installed ? <span className="numeric min-w-0 truncate text-faint">{installed.folder}</span> : null}
+          </span>
+        ) : !item.present ? (
           <span className="flex min-w-0 items-center gap-1.5 text-warning">
             <CircleAlert className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">{t.completed.folderMissing}</span>

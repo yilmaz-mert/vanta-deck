@@ -13,6 +13,7 @@ import {
   type CompletedUpdate,
   errorMessage,
   events,
+  type InstallPlan,
   type InstallProgress,
   ipc,
   type SpeedSample,
@@ -24,11 +25,14 @@ import {
   type VerifyUpdate,
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
-import { formatSpeed } from "@/lib/format";
+import { type ChainNotice, chainNotices } from "@/lib/auto-install-notice";
+import { formatSize, formatSpeed } from "@/lib/format";
 import { justEnded, mergeInstall, wizardFailure } from "@/lib/install-progress";
 import { finishedSince } from "@/lib/speed-history";
 import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
+import { requestScan } from "./library";
 import { type Notice, notify } from "./notices";
+import { useUiStore } from "./ui-store";
 
 interface TorrentsState {
   /** `null` until the first load. */
@@ -163,10 +167,15 @@ export function refreshCompleted(): void {
     .catch(() => {});
 }
 
-/** A finished download left the engine: the list is replaced; ones the app watched finish are announced once. */
+/**
+ * A finished download left the engine (or its "Bitince kur" chain moved): the
+ * list is replaced; ones the app watched finish, and chains that ended,
+ * stopped or need the wizard, are announced once.
+ */
 function applyCompleted(update: CompletedUpdate): void {
   const n = getT().torrent.notices;
   for (const name of update.justFinished) notify({ tone: "success", title: n.finished(name), message: n.finishedHint, kind: "download", subject: name });
+  for (const { item, notice } of chainNotices(useTorrents.getState().completed, update.items)) notify(chainEnded(item, notice));
   useTorrents.setState((s) => ({
     completed: update.items,
     session: { ...s.session, completed: s.session.completed + update.justFinished.length },
@@ -210,6 +219,41 @@ function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
   }
 }
 
+/** The notice for a "Bitince kur" chain that ended, stopped or waits for the wizard. */
+function chainEnded(item: CompletedDownload, notice: ChainNotice): Omit<Notice, "id"> {
+  const a = getT().torrent.auto;
+  const chain = item.autoInstall;
+  const base = { kind: "install" as const, subject: item.name };
+  if (!chain) return { ...base, tone: "info", title: item.name };
+  switch (notice) {
+    case "done": {
+      const parts = [
+        ...(chain.library !== null ? [a.done[chain.library]] : []),
+        ...(chain.wiped ? [a.done.wiped(formatSize(chain.setupBytes))] : []),
+      ];
+      const gameId = chain.gameId;
+      const action =
+        gameId !== null
+          ? { label: a.actions.openGame, run: () => useUiStore.getState().openGame(gameId) }
+          : chain.library === "pick"
+            ? { label: a.notices.pick, run: () => requestScan(chain.target) }
+            : undefined;
+      return { ...base, tone: "success", title: a.notices.installed(item.name), message: parts.join(" · ") || undefined, action };
+    }
+    case "needsWizard":
+      return { ...base, tone: "info", title: a.notices.needsWizard(item.name), message: a.notices.needsWizardHint };
+    case "stopped": {
+      const stop = chain.stop ?? "installFailed";
+      return {
+        ...base,
+        tone: "error",
+        title: a.notices.stopped(item.name),
+        message: stop === "verifyFailed" ? a.sentence.verifyFailed(chain.problems) : a.sentence[stop],
+      };
+    }
+  }
+}
+
 /** "Dosya kilidini bırak": a finished torrent leaves the engine (files kept). */
 export async function releaseTorrent(id: number): Promise<CompletedDownload | null> {
   try {
@@ -239,13 +283,17 @@ export function closeConfirm(): void {
   useTorrents.setState({ confirm: null, adding: false });
 }
 
-/** Starts the confirmed download; `destination` null = the settings' folder, `selectedFiles` null = every file. */
-export async function confirmDownload(destination: string | null, selectedFiles: number[] | null = null): Promise<void> {
+/**
+ * Starts the confirmed download; `destination` null = the settings' folder, `selectedFiles` null = every file,
+ * `plan` = "Bitince kur" (null = off). Its folder becomes the one the next install proposes.
+ */
+export async function confirmDownload(destination: string | null, selectedFiles: number[] | null = null, plan: InstallPlan | null = null): Promise<void> {
   const current = useTorrents.getState().confirm;
   if (!current || current.state !== "ready" || useTorrents.getState().adding) return;
   useTorrents.setState({ adding: true });
   try {
-    await ipc.torrents.add(current.id, destination, selectedFiles);
+    await ipc.torrents.add(current.id, destination, selectedFiles, plan);
+    if (plan) useUiStore.getState().setInstallRoot(plan.installRoot);
     useTorrents.setState({ confirm: null, adding: false });
     notify({ tone: "success", title: getT().torrent.notices.started, message: current.preview.name });
   } catch (e) {

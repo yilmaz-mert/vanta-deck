@@ -221,6 +221,8 @@ pub fn run() {
             torrent_cmd::torrent_install_partial_info,
             torrent_cmd::torrent_install_clean_partial,
             torrent_cmd::torrent_verify_installed,
+            torrent_cmd::torrent_set_install_plan,
+            torrent_cmd::torrent_cancel_auto_install,
             torrent_cmd::torrent_settings,
             torrent_cmd::set_torrent_settings,
             storage_cmd::storage_drives,

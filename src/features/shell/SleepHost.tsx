@@ -7,7 +7,8 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { useT } from "@/i18n";
 
 /**
- * The 60 second countdown before an automation rule puts the PC to sleep.
+ * The 60 second countdown before an automation rule (or "Kur ve unut", once
+ * its installs are done) puts the PC to sleep.
  * Cancelling (button, Esc, closing the dialog) stops it; if it runs out,
  * Rust puts the PC to sleep — never earlier.
  */
@@ -29,7 +30,7 @@ export function SleepHost() {
   return (
     <Dialog open={countdown !== null} onOpenChange={(open) => (open ? undefined : cancelSleep())}>
       {countdown ? (
-        <DialogContent size="sm" title={t.title} description={t.description(countdown.ruleName)}>
+        <DialogContent size="sm" title={t.title} description={countdown.origin === "installs" ? t.descriptionInstalls : t.description(countdown.ruleName)}>
           <DialogBody>
             <div className="flex items-center gap-4" aria-live="polite">
               <span className="grid size-12 shrink-0 place-items-center rounded-xl border border-hairline bg-elevated">

@@ -5,7 +5,8 @@
 //!   it what must not be slept into), puts back a
 //!   power plan a crash left switched, and starts listening to
 //!   `GameLaunched` / `GameExited` / `NeverStarted` / `SaveSynced` / `SaveSyncFailed`
-//!   / `AllDownloadsCompleted`.
+//!   / `AllDownloadsCompleted`, and to `SleepRequested` ("Kur ve unut": the
+//!   same countdown without a rule, `SleepNotice.origin = installs`).
 //! - [`shutdown`] restores a power plan a running game still holds (app exit).
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window
 //!   only, but for `automation_game_mode` / `automation_set_game_mode`, which

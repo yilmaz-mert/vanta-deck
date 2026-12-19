@@ -12,7 +12,8 @@ use super::engine::{self, Happened, Holds, RuleRef, Step};
 use super::focus;
 use super::game_mode::{self, Change, GameMode, GameModeSettings, GameModeView, Part, PartOutcome};
 use super::model::{
-    self, Action, Effect, EngineStatus, LogEntry, MAX_RULES, Notice, Outcome, PowerPlan, Rule, RuleInput, SleepNotice, Template, format_rate,
+    self, Action, Effect, EngineStatus, LogEntry, MAX_RULES, Notice, Outcome, PowerPlan, Rule, RuleInput, SleepNotice, SleepOrigin, Template,
+    format_rate,
 };
 use super::sleep::{COUNTDOWN_SECS, Countdown, Pending, Request, Tick};
 use super::repo::{self, NewLog, POWER_RESTORE};
@@ -57,6 +58,42 @@ struct Inner {
     high_performance: Mutex<Option<bool>>,
     /// Held while a bus event's or a game mode switch's steps run, so the two never interleave.
     steps_turn: tokio::sync::Mutex<()>,
+}
+
+/// Who asked for sleep.
+#[derive(Debug, Clone)]
+enum Requester {
+    Rule(RuleRef),
+    /// "Kur ve unut": every planned install is over (`DomainEvent::SleepRequested`).
+    Installs,
+}
+
+impl Requester {
+    fn rule(&self) -> Option<&RuleRef> {
+        match self {
+            Self::Rule(rule) => Some(rule),
+            Self::Installs => None,
+        }
+    }
+
+    fn rule_name(&self) -> &str {
+        self.rule().map_or("", |rule| rule.name.as_str())
+    }
+
+    fn origin(&self) -> SleepOrigin {
+        match self {
+            Self::Rule(_) => SleepOrigin::Rule,
+            Self::Installs => SleepOrigin::Installs,
+        }
+    }
+
+    /// The history's event for a step of its sleep.
+    fn event(&self, what: &str) -> String {
+        match self {
+            Self::Rule(_) => what.to_owned(),
+            Self::Installs => format!("Kur ve unut · {what}"),
+        }
+    }
 }
 
 /// One step's history line.
@@ -177,6 +214,12 @@ impl Automation {
         if matches!(event, DomainEvent::GameLaunched { .. }) && self.countdown_runs() && self.cancel_countdown() {
             self.log_line(None, "Oyun açıldı", Outcome::Ok, "Oyun açıldığı için uyku geri sayımı iptal edildi").await;
         }
+        if matches!(event, DomainEvent::SleepRequested) {
+            let requester = Requester::Installs;
+            let (outcome, message) = self.start_sleep(&requester);
+            self.log_line(None, &requester.event("Tüm kurulumlar bitti"), outcome, &message).await;
+            return;
+        }
         let Some((happened, label)) = self.happened(event).await else { return };
         // One turn at a time: a game mode switch never interleaves its steps with these.
         let _turn = self.inner.steps_turn.lock().await;
@@ -259,7 +302,10 @@ impl Automation {
             | DomainEvent::NetworkDpiAutomation { .. }
             | DomainEvent::HardwareFanAutomation { .. }
             | DomainEvent::PlaySessionsFound { .. }
-            | DomainEvent::GamesAdded { .. } => return None,
+            | DomainEvent::GamesAdded { .. }
+            | DomainEvent::GameInstalled { .. }
+            | DomainEvent::InstalledGameAdded { .. }
+            | DomainEvent::SleepRequested => return None,
         })
     }
 
@@ -341,7 +387,7 @@ impl Automation {
                 }
                 None => (Outcome::Skipped, "Yedeklenecek oyun belli değil".into()),
             },
-            Action::SystemSleep => self.start_sleep(rule),
+            Action::SystemSleep => self.start_sleep(&Requester::Rule(rule.clone())),
             Action::CloseProcesses { names } => {
                 let closed = blocking(move || Ok(focus::close(&names))).await.unwrap_or_default();
                 match (closed.names.is_empty(), closed.failed) {
@@ -360,7 +406,13 @@ impl Automation {
     // ── Sleep countdown ──────────────────────────────────────────────────
 
     fn sleep_notice(pending: &Pending, active: bool) -> SleepNotice {
-        SleepNotice { active, deadline_at: pending.deadline, total_secs: COUNTDOWN_SECS, rule_name: pending.rule_name.clone() }
+        SleepNotice {
+            active,
+            deadline_at: pending.deadline,
+            total_secs: COUNTDOWN_SECS,
+            rule_name: pending.rule_name.clone(),
+            origin: pending.origin,
+        }
     }
 
     fn emit_sleep(&self, notice: &SleepNotice) {
@@ -369,23 +421,26 @@ impl Automation {
         }
     }
 
-    /// A rule asks for sleep. Nothing going on: the cancellable countdown
-    /// opens; otherwise it opens once that is over. The PC sleeps only when
-    /// the countdown runs out.
-    fn start_sleep(&self, rule: &RuleRef) -> (Outcome, String) {
+    /// A rule (or "Kur ve unut") asks for sleep. Nothing going on: the
+    /// cancellable countdown opens; otherwise it opens once that is over. The
+    /// PC sleeps only when the countdown runs out. Only a rule's postponement
+    /// is a notice (the installs' own notices are the webview's).
+    fn start_sleep(&self, requester: &Requester) -> (Outcome, String) {
         let busy = self.inner.busy.current();
-        let request = self.countdown().request(unix_now(), &rule.name, !busy.is_empty());
+        let request = self.countdown().request(unix_now(), requester.rule_name(), requester.origin(), !busy.is_empty());
         match request {
             Request::Already => (Outcome::Skipped, "Bir uyku geri sayımı zaten sürüyor".into()),
             Request::Counting(pending) => {
                 self.show_countdown(&pending);
-                self.spawn_sleep_timer(rule.clone(), pending.id, true);
+                self.spawn_sleep_timer(requester.clone(), pending.id, true);
                 (Outcome::Ok, format!("{COUNTDOWN_SECS} sn geri sayım başladı; iptal edilmezse sistem uyutulacak"))
             }
             Request::Waiting(id) => {
                 let message = postponed(&busy);
-                self.notify(&rule.name, &message);
-                self.spawn_sleep_timer(rule.clone(), id, false);
+                if let Some(rule) = requester.rule() {
+                    self.notify(&rule.name, &message);
+                }
+                self.spawn_sleep_timer(requester.clone(), id, false);
                 (Outcome::Ok, message)
             }
         }
@@ -399,8 +454,14 @@ impl Automation {
         }
     }
 
-    fn hide_countdown(&self, rule: &RuleRef) {
-        self.emit_sleep(&SleepNotice { active: false, deadline_at: 0, total_secs: COUNTDOWN_SECS, rule_name: rule.name.clone() });
+    fn hide_countdown(&self, requester: &Requester) {
+        self.emit_sleep(&SleepNotice {
+            active: false,
+            deadline_at: 0,
+            total_secs: COUNTDOWN_SECS,
+            rule_name: requester.rule_name().to_owned(),
+            origin: requester.origin(),
+        });
     }
 
     fn notify(&self, title: &str, message: &str) {
@@ -411,7 +472,7 @@ impl Automation {
     }
 
     /// Follows sleep request `id` until the PC sleeps or it is cancelled.
-    fn spawn_sleep_timer(&self, rule: RuleRef, id: u64, mut counting: bool) {
+    fn spawn_sleep_timer(&self, requester: Requester, id: u64, mut counting: bool) {
         let automation = self.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -422,28 +483,32 @@ impl Automation {
                     Tick::Wait => {}
                     Tick::Gone => break,
                     Tick::Started(pending) => {
-                        if !automation.still_enabled(&rule.id).await {
+                        if let Some(rule) = requester.rule()
+                            && !automation.still_enabled(&rule.id).await
+                        {
                             automation.cancel_countdown();
-                            automation.log_line(Some(&rule), "Uyku", Outcome::Skipped, "Kural bu arada kapatıldı; sistem uyutulmadı").await;
+                            automation.log_line(Some(rule), "Uyku", Outcome::Skipped, "Kural bu arada kapatıldı; sistem uyutulmadı").await;
                             break;
                         }
                         counting = true;
                         automation.show_countdown(&pending);
                         let message = format!("Süren işler bitti; {COUNTDOWN_SECS} sn geri sayım başladı");
-                        automation.log_line(Some(&rule), "Uyku", Outcome::Ok, &message).await;
+                        automation.log_line(requester.rule(), &requester.event("Uyku"), Outcome::Ok, &message).await;
                     }
                     Tick::Postponed => {
                         counting = false;
-                        automation.hide_countdown(&rule);
+                        automation.hide_countdown(&requester);
                         let message = postponed(&busy);
-                        automation.notify(&rule.name, &message);
-                        automation.log_line(Some(&rule), "Uyku", Outcome::Ok, &message).await;
+                        if let Some(rule) = requester.rule() {
+                            automation.notify(&rule.name, &message);
+                        }
+                        automation.log_line(requester.rule(), &requester.event("Uyku"), Outcome::Ok, &message).await;
                     }
                     Tick::Fire => {
-                        automation.hide_countdown(&rule);
-                        automation.log_line(Some(&rule), "Uyku geri sayımı bitti", Outcome::Ok, "Sistem uyutuluyor").await;
+                        automation.hide_countdown(&requester);
+                        automation.log_line(requester.rule(), &requester.event("Uyku geri sayımı bitti"), Outcome::Ok, "Sistem uyutuluyor").await;
                         if let Err(err) = blocking(power::suspend).await {
-                            automation.log_line(Some(&rule), "Uyku", Outcome::Failed, &err.to_string()).await;
+                            automation.log_line(requester.rule(), &requester.event("Uyku"), Outcome::Failed, &err.to_string()).await;
                         }
                         break;
                     }

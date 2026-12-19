@@ -304,7 +304,18 @@ pub struct SleepNotice {
     /// Unix seconds at which the PC sleeps unless cancelled.
     pub deadline_at: i64,
     pub total_secs: u32,
+    /// `""` when `origin` is `installs`.
     pub rule_name: String,
+    pub origin: SleepOrigin,
+}
+
+/// Who asked for sleep: a rule, or "Kur ve unut" once every planned
+/// install is over (`DomainEvent::SleepRequested`, Step 16.17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SleepOrigin {
+    Rule,
+    Installs,
 }
 
 /// What the engine is doing right now (`automation_status`).

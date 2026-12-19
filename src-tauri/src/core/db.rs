@@ -495,6 +495,22 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE games ADD COLUMN store_id TEXT;
      ALTER TABLE games ADD COLUMN launch_via_store INTEGER NOT NULL DEFAULT 0;
      CREATE UNIQUE INDEX games_store_key ON games(store, store_id) WHERE store IS NOT NULL;",
+    // 36 — Step 16.17 "Kur ve unut": a download the user marked to install
+    // by itself once it finishes (`torrent::autopilot`), by its torrent.
+    // `state` is 'pending' (downloading) | 'queued' | 'running' |
+    // 'needsWizard' | 'stopped' (with `stop`); a plan whose chain ended
+    // cleanly is deleted. `setup_wiped_at`: the downloaded files were
+    // deleted after a verified install, the record (and its install) stays.
+    "CREATE TABLE install_plans (
+        info_hash    TEXT PRIMARY KEY,
+        install_root TEXT NOT NULL,
+        wipe_setup   INTEGER NOT NULL,
+        sleep_after  INTEGER NOT NULL,
+        created_at   INTEGER NOT NULL,
+        state        TEXT NOT NULL DEFAULT 'pending',
+        stop         TEXT
+    );
+    ALTER TABLE completed_torrents ADD COLUMN setup_wiped_at INTEGER;",
 ];
 
 #[derive(Clone)]

@@ -122,6 +122,7 @@ export const shell = {
   sleep: {
     title: "Sistem uyutulacak",
     description: (rule: string) => `"${rule}" kuralı: tüm indirmeler bitti.`,
+    descriptionInstalls: "Kurulumlar bitti; «Bitince kur»da istediğin gibi bilgisayar uyuyacak.",
     seconds: (n: number) => `${n} sn`,
     after: "sonra bilgisayar uyku moduna geçecek.",
     remaining: "Uykuya kalan süre",

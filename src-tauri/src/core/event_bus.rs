@@ -76,6 +76,30 @@ pub enum DomainEvent {
     /// Larger than other payloads on purpose: the receiver has no other way
     /// to read them, and it is rare (after a backup that found new ones).
     PlaySessionsFound { game_id: String, sessions: Vec<PlaySpan> },
+    /// "Kur ve unut" (Step 16.17): the torrent module installed a download
+    /// the user marked "Bitince kur" and its files checked out. The library
+    /// looks in `folder` (the game's own) and answers with
+    /// [`DomainEvent::InstalledGameAdded`]; `title` is the name it gets.
+    GameInstalled { completed_id: i64, folder: String, title: String },
+    /// The library's answer to [`DomainEvent::GameInstalled`].
+    InstalledGameAdded { completed_id: i64, outcome: InstallLibraryOutcome, game_id: Option<String> },
+    /// "Kur ve unut": every planned install is over and one the user marked
+    /// "Hepsi bitince uyut" finished. The automation engine starts the same
+    /// cancellable 60 s countdown a sleep rule does (and waits while anything
+    /// is going on); the torrent module knows nothing of it.
+    SleepRequested,
+}
+
+/// What the library did with a game "Kur ve unut" installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallLibraryOutcome {
+    /// One clear game was found and added.
+    Added,
+    /// The folder is in the library already.
+    Already,
+    /// Several (or no) candidates: the user picks from the scan preview.
+    Pick,
 }
 
 /// One finished play session (unix seconds).

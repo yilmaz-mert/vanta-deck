@@ -149,6 +149,8 @@ const COMMANDS: &[&str] = &[
     "torrent_install_partial_info",
     "torrent_install_clean_partial",
     "torrent_verify_installed",
+    "torrent_set_install_plan",
+    "torrent_cancel_auto_install",
     "torrent_settings",
     "set_torrent_settings",
     // storage (Step 4)

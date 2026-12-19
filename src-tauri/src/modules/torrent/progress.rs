@@ -121,6 +121,7 @@ mod tests {
             error: None,
             pieces: Vec::new(),
             piece_count: 0,
+            install_plan: None,
         }
     }
 

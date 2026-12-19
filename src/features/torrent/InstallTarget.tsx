@@ -21,23 +21,25 @@ export interface TargetFolder {
   pick: (title: string) => Promise<void>;
 }
 
+/** The folder games go into: the one the last game went into (before any: the library's own); `null` = none known. */
+export async function proposedInstallRoot(): Promise<string | null> {
+  const roots = await ipc.library.scanRoots().catch(() => []);
+  const games = (useLibrary.getState().games ?? []).map((g) => g.installDir);
+  const installed = (useTorrents.getState().completed ?? []).flatMap((c) => (c.installed ? [c.installed.folder] : []));
+  return defaultInstallRoot(useUiStore.getState().prefs.installRoot, roots, [...games, ...installed]);
+}
+
 /** The folder a game goes into: proposed from the last one used, checked by Rust as it is typed. */
 export function useTargetFolder(suggestedName: string): TargetFolder {
   const [target, setTarget] = useState("");
   const [check, setCheck] = useState<TargetCheck>({ state: "idle" });
 
-  // Default: the folder the last game went into (before any: the library's own), plus a clean game name.
+  // Default: the proposed root plus a clean game name.
   useEffect(() => {
     let gone = false;
-    ipc.library
-      .scanRoots()
-      .catch(() => [])
-      .then((roots) => {
-        const games = (useLibrary.getState().games ?? []).map((g) => g.installDir);
-        const installed = (useTorrents.getState().completed ?? []).flatMap((c) => (c.installed ? [c.installed.folder] : []));
-        const root = defaultInstallRoot(useUiStore.getState().prefs.installRoot, roots, [...games, ...installed]);
-        if (!gone && root !== null) setTarget((t) => (t === "" ? joinPath(root, suggestedName) : t));
-      });
+    void proposedInstallRoot().then((root) => {
+      if (!gone && root !== null) setTarget((t) => (t === "" ? joinPath(root, suggestedName) : t));
+    });
     return () => {
       gone = true;
     };

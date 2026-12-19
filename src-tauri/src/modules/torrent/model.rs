@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::elevate::StartPriority;
 use crate::core::error::{AppError, ErrorCode};
+use crate::core::event_bus::InstallLibraryOutcome;
 
 /// Files listed in a preview; the rest is only counted.
 pub const PREVIEW_FILES: usize = 500;
@@ -136,6 +137,96 @@ pub struct TorrentRow {
     pub pieces: Vec<u8>,
     /// Pieces the map stands for (`0` without a map): hover shows ranges.
     pub piece_count: u32,
+    /// "Bitince kur": what happens once it finishes (Step 16.17).
+    pub install_plan: Option<PlannedInstall>,
+}
+
+/// What the user chose for a download ("Bitince kur", Step 16.17):
+/// `torrent_add` and `torrent_set_install_plan`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallPlan {
+    /// The folder games go into; the game's own folder is this plus
+    /// `installer::suggested_name` of the download's name.
+    pub install_root: String,
+    /// Delete the downloaded files once the install was verified clean.
+    pub wipe_setup: bool,
+    /// Put the PC to sleep once every planned install is over.
+    pub sleep_after: bool,
+}
+
+/// A running download's plan, as its row shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedInstall {
+    /// The game's folder.
+    pub target: String,
+    pub wipe_setup: bool,
+    pub sleep_after: bool,
+}
+
+/// Where a finished download's "Kur ve unut" chain stands (`autopilot`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoInstallStage {
+    /// Waits for the install slot (`waiting_for` = the install ahead).
+    Queued,
+    /// A game is running (`waiting_for` = its title).
+    WaitingGame,
+    /// The engine is being started: the UAC prompt may be on screen.
+    Permission,
+    /// The engine runs (its progress is the usual `vanta://install-progress`).
+    Installing,
+    /// The installed files are checked against their MD5 lists.
+    Verifying,
+    /// The library is asked to add the game.
+    Library,
+    /// The downloaded files are being deleted.
+    Cleaning,
+    Done,
+    /// The engine cannot install this download: nothing was started, the
+    /// user installs it from the dialog (the wizard never opens by itself).
+    NeedsWizard,
+    /// The chain stopped (`stop` says why); nothing was deleted.
+    Stopped,
+}
+
+/// Why a chain stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoInstallStop {
+    /// The UAC prompt was declined.
+    PermissionDenied,
+    InstallFailed,
+    /// The engine's own check or the MD5 lists found a problem.
+    VerifyFailed,
+    /// The folder may not be installed into (refused, overlaps the
+    /// download, or not empty).
+    NoTarget,
+}
+
+/// A finished download's chain, on its card (`CompletedDownload.autoInstall`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoInstallView {
+    pub stage: AutoInstallStage,
+    /// Only when `stage` is `stopped`.
+    pub stop: Option<AutoInstallStop>,
+    /// The game's folder.
+    pub target: String,
+    /// What wiping deletes: the downloaded files.
+    pub setup_bytes: u64,
+    pub wipe_setup: bool,
+    pub sleep_after: bool,
+    pub waiting_for: Option<String>,
+    /// `verifyFailed`: the files that were corrupt, missing or refused.
+    pub problems: Option<u32>,
+    /// After the library step.
+    pub library: Option<InstallLibraryOutcome>,
+    /// `library` is `added` or `already`: the game's id.
+    pub game_id: Option<String>,
+    /// `done`: the downloaded files were deleted.
+    pub wiped: bool,
 }
 
 /// The room for a new download on the drive it would go to.
@@ -180,6 +271,8 @@ pub struct CompletedRecord {
     pub installed: Option<Installed>,
     /// SHA-256 of the install engine that could not unpack it.
     pub engine_failed: Option<String>,
+    /// Its downloaded files were deleted after a verified install.
+    pub setup_wiped: bool,
 }
 
 /// A finished install of a download.
@@ -245,6 +338,11 @@ pub struct CompletedDownload {
     /// This version of the install engine could not unpack it: the dialog
     /// starts with the repack's wizard.
     pub engine_failed: bool,
+    /// "Kur ve unut": where its chain stands, while it has one.
+    pub auto_install: Option<AutoInstallView>,
+    /// The downloaded files were deleted after a verified install (Kur ve
+    /// unut): the folder being gone is expected, not a warning.
+    pub setup_wiped: bool,
 }
 
 /// Payload of `vanta://torrent-completed`: the whole list, and the names of

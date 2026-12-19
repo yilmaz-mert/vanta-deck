@@ -2,7 +2,8 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::model::{CompletedFile, CompletedRecord, Installed};
+use super::autopilot::{Plan, PlanState, RowState, parse_stop, stop_str};
+use super::model::{AutoInstallStop, CompletedFile, CompletedRecord, Installed};
 use crate::core::error::{AppError, AppResult};
 
 /// `(download_dir, seed_on_complete)`; `None` = the default folder.
@@ -43,7 +44,7 @@ pub fn insert_completed(c: &Connection, record: &CompletedRecord) -> AppResult<i
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(info_hash) DO UPDATE SET name = excluded.name, total_bytes = excluded.total_bytes,
              output_folder = excluded.output_folder, files_json = excluded.files_json, completed_at = excluded.completed_at,
-             engine_failed = NULL",
+             engine_failed = NULL, setup_wiped_at = NULL",
         params![record.info_hash, record.name, total, record.output_folder, files, record.completed_at],
     )?;
     Ok(c.query_row("SELECT id FROM completed_torrents WHERE info_hash = ?1", [&record.info_hash], |r| r.get(0))?)
@@ -64,11 +65,12 @@ fn record_from(row: &Row<'_>) -> rusqlite::Result<(i64, CompletedRecord)> {
             completed_at: row.get(6)?,
             installed: row.get::<_, Option<i64>>(7)?.zip(row.get::<_, Option<String>>(8)?).map(|(at, folder)| Installed { at, folder }),
             engine_failed: row.get(9)?,
+            setup_wiped: row.get::<_, Option<i64>>(10)?.is_some(),
         },
     ))
 }
 
-const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at, installed_at, install_dir, engine_failed";
+const COMPLETED_COLUMNS: &str = "id, info_hash, name, total_bytes, output_folder, files_json, completed_at, installed_at, install_dir, engine_failed, setup_wiped_at";
 
 /// Newest first.
 pub fn list_completed(c: &Connection) -> AppResult<Vec<(i64, CompletedRecord)>> {
@@ -109,6 +111,73 @@ pub fn delete_completed(c: &Connection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// The downloaded files of `id` were deleted after a verified install; the
+/// record (and what was installed from it) stays.
+pub fn set_setup_wiped(c: &Connection, id: i64, at: i64) -> AppResult<()> {
+    c.execute("UPDATE completed_torrents SET setup_wiped_at = ?2 WHERE id = ?1", params![id, at])?;
+    Ok(())
+}
+
+// ── Install plans ("Kur ve unut", Step 16.17) ─────────────────────────────
+
+/// A row of `install_plans`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPlan {
+    pub info_hash: String,
+    pub plan: Plan,
+    pub state: PlanState,
+    pub stop: Option<AutoInstallStop>,
+}
+
+/// A new plan for a download (or a changed one): back to `pending`.
+pub fn upsert_plan(c: &Connection, info_hash: &str, plan: &Plan) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO install_plans (info_hash, install_root, wipe_setup, sleep_after, created_at, state, stop)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'pending', NULL)
+         ON CONFLICT(info_hash) DO UPDATE SET install_root = excluded.install_root, wipe_setup = excluded.wipe_setup,
+             sleep_after = excluded.sleep_after, created_at = excluded.created_at, state = 'pending', stop = NULL",
+        params![info_hash, plan.install_root, plan.wipe_setup, plan.sleep_after, plan.created_at],
+    )?;
+    Ok(())
+}
+
+/// Where the plan's chain stands; `None` = it is over (the row goes).
+pub fn set_plan_row(c: &Connection, info_hash: &str, row: Option<RowState>) -> AppResult<()> {
+    match row {
+        Some((state, stop)) => {
+            c.execute(
+                "UPDATE install_plans SET state = ?2, stop = ?3 WHERE info_hash = ?1",
+                params![info_hash, state.as_str(), stop.map(stop_str)],
+            )?;
+        }
+        None => {
+            c.execute("DELETE FROM install_plans WHERE info_hash = ?1", [info_hash])?;
+        }
+    }
+    Ok(())
+}
+
+/// Oldest first. A row whose state or stop no longer reads counts as
+/// stopped (it never starts an install by itself).
+pub fn list_plans(c: &Connection) -> AppResult<Vec<StoredPlan>> {
+    let mut stmt = c.prepare_cached(
+        "SELECT info_hash, install_root, wipe_setup, sleep_after, created_at, state, stop FROM install_plans ORDER BY created_at, info_hash",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            let state: String = r.get(5)?;
+            let stop: Option<String> = r.get(6)?;
+            Ok(StoredPlan {
+                info_hash: r.get(0)?,
+                plan: Plan { install_root: r.get(1)?, wipe_setup: r.get(2)?, sleep_after: r.get(3)?, created_at: r.get(4)? },
+                state: PlanState::parse(&state).unwrap_or(PlanState::Stopped),
+                stop: stop.as_deref().and_then(parse_stop),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +193,7 @@ mod tests {
             completed_at: at,
             installed: None,
             engine_failed: None,
+            setup_wiped: false,
         }
     }
 
@@ -161,6 +231,47 @@ mod tests {
             assert_eq!(get_completed(c, a)?.engine_failed, None, "new files, another try");
             set_installed(c, a, "E:\\A", 60)?;
             assert_eq!(get_completed(c, a)?.installed, Some(Installed { at: 60, folder: "E:\\A".into() }), "the last one counts");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn wiped_setup_files_are_remembered_until_the_torrent_comes_again() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let a = insert_completed(c, &record("aa", 1))?;
+            set_installed(c, a, "D:\\Games\\A", 5)?;
+            set_setup_wiped(c, a, 6)?;
+            let wiped = get_completed(c, a)?;
+            assert!(wiped.setup_wiped && wiped.installed.is_some(), "the record and its install stay");
+            insert_completed(c, &record("aa", 7))?;
+            assert!(!get_completed(c, a)?.setup_wiped, "downloaded again: the files are there");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_plan_is_kept_by_torrent_moves_through_its_states_and_goes_when_over() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let plan = |root: &str, at: i64| Plan { install_root: root.into(), wipe_setup: true, sleep_after: false, created_at: at };
+            upsert_plan(c, "bb", &plan("E:\\Games", 2))?;
+            upsert_plan(c, "aa", &plan("D:\\Games", 1))?;
+            let listed = list_plans(c)?;
+            assert_eq!(listed.iter().map(|p| p.info_hash.as_str()).collect::<Vec<_>>(), ["aa", "bb"], "oldest first");
+            assert_eq!((listed[0].state, listed[0].stop), (PlanState::Pending, None));
+
+            set_plan_row(c, "aa", Some((PlanState::Stopped, Some(AutoInstallStop::VerifyFailed))))?;
+            let stopped = list_plans(c)?.into_iter().find(|p| p.info_hash == "aa");
+            assert_eq!(stopped.map(|p| (p.state, p.stop)), Some((PlanState::Stopped, Some(AutoInstallStop::VerifyFailed))));
+            upsert_plan(c, "aa", &plan("F:\\G", 3))?;
+            let again = list_plans(c)?.into_iter().find(|p| p.info_hash == "aa");
+            assert_eq!(again.map(|p| (p.state, p.stop, p.plan.install_root)), Some((PlanState::Pending, None, "F:\\G".into())), "chosen again");
+
+            c.execute("UPDATE install_plans SET state = 'nonsense' WHERE info_hash = 'bb'", [])?;
+            assert_eq!(list_plans(c)?.iter().find(|p| p.info_hash == "bb").map(|p| p.state), Some(PlanState::Stopped), "never starts by itself");
+            set_plan_row(c, "aa", None)?;
+            assert_eq!(list_plans(c)?.len(), 1);
             Ok(())
         })
     }

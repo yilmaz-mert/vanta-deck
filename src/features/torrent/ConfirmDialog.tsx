@@ -16,12 +16,13 @@ import {
   type TorrentInspectUpdate,
   type TorrentPreview,
 } from "@/lib/tauri";
+import { AutoInstallSection, useAutoInstallChoice } from "./AutoInstallParts";
 import { missingBytes } from "./space-check";
 
 /**
  * The one place a download can start: shows what a torrent holds, where it
  * goes and whether it fits there, and adds it only when the user presses
- * İndir. Mounted once by the shell.
+ * İndir — with "Bitince kur" when its switch is on. Mounted once by the shell.
  */
 export function ConfirmDialog() {
   const confirm = useTorrents((s) => s.confirm);
@@ -127,6 +128,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
   const space = room.state === "known" ? room.space : null;
   const needed = selectable ? selectedBytes : preview.totalBytes;
   const missing = space ? missingBytes(space, needed) : 0;
+  const auto = useAutoInstallChoice();
 
   const toggle = (index: number) =>
     setSelected((prev) => {
@@ -243,6 +245,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
             </p>
           ) : null}
         </div>
+        <AutoInstallSection choice={auto} setupBytes={needed} disabled={adding} />
       </DialogBody>
       <DialogFooter className="justify-end">
         <Button variant="ghost" onClick={closeConfirm} disabled={adding}>
@@ -250,8 +253,8 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
         </Button>
         <Button
           variant="primary"
-          onClick={() => void confirmDownload(destination, selectable ? [...selected].sort((a, b) => a - b) : null)}
-          disabled={adding || selectedCount === 0 || room.state !== "known"}
+          onClick={() => void confirmDownload(destination, selectable ? [...selected].sort((a, b) => a - b) : null, auto.plan)}
+          disabled={adding || selectedCount === 0 || room.state !== "known" || auto.blocked}
         >
           {adding ? <VantaLoader tone="mono" /> : null}
           {missing > 0 ? c.downloadAnyway : c.download}

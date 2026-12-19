@@ -5,7 +5,7 @@ use tauri::State;
 
 use super::installer::VerifyReport;
 use super::model::{
-    CompletedDownload, DestinationSpace, InspectSource, InstallOptionsInput, InstallProgress, InstallTarget, PartialInstall, PlacedGame,
+    CompletedDownload, DestinationSpace, InspectSource, InstallOptionsInput, InstallPlan, InstallProgress, InstallTarget, PartialInstall, PlacedGame,
     ProbeReport, TorrentRow, TorrentSettings, TorrentSettingsInput,
 };
 use super::service::Torrents;
@@ -23,15 +23,30 @@ pub fn torrent_cancel_inspect(torrents: State<'_, Torrents>, id: u64) {
 }
 
 /// Adds a confirmed preview. `destination` overrides the settings' folder;
-/// `selected_files` (positions in the previewed list) limits what is downloaded.
+/// `selected_files` (positions in the previewed list) limits what is
+/// downloaded; `plan` ("Bitince kur") installs it once it finishes.
 #[tauri::command]
 pub async fn torrent_add(
     torrents: State<'_, Torrents>,
     id: u64,
     destination: Option<String>,
     selected_files: Option<Vec<usize>>,
+    plan: Option<InstallPlan>,
 ) -> AppResult<()> {
-    torrents.add(id, destination, selected_files).await
+    torrents.add(id, destination, selected_files, plan).await
+}
+
+/// "Bitince kur" on (`Some`), changed or off for a running download.
+#[tauri::command]
+pub async fn torrent_set_install_plan(torrents: State<'_, Torrents>, id: usize, plan: Option<InstallPlan>) -> AppResult<()> {
+    torrents.set_install_plan(id, plan).await
+}
+
+/// "Vazgeç" on a finished download's "Kur ve unut" chain that waits,
+/// needs its wizard or stopped; refused while a step of it runs.
+#[tauri::command]
+pub async fn torrent_cancel_auto_install(torrents: State<'_, Torrents>, id: i64) -> AppResult<()> {
+    torrents.cancel_auto_install(id).await
 }
 
 /// The room for a new download (`None` = the settings' folder). Reads only;

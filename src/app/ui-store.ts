@@ -17,6 +17,14 @@ interface Prefs {
   installRoot: string | null;
   /** The hardware page's cards show every value they have. */
   hardwareDetails: boolean;
+  /** "Bitince kur" as last chosen in the download confirmation (Step 16.17). */
+  autoInstall: AutoInstallPrefs;
+}
+
+export interface AutoInstallPrefs {
+  on: boolean;
+  wipeSetup: boolean;
+  sleepAfter: boolean;
 }
 
 interface UiState {
@@ -47,9 +55,23 @@ interface UiState {
   setSidebarStartsCollapsed: (value: boolean) => void;
   setInstallRoot: (folder: string) => void;
   setHardwareDetails: (on: boolean) => void;
+  setAutoInstall: (patch: Partial<AutoInstallPrefs>) => void;
 }
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false };
+/** First time: off; when turned on, the setup files go once verified and the PC stays awake. */
+const DEFAULT_AUTO_INSTALL: AutoInstallPrefs = { on: false, wipeSetup: true, sleepAfter: false };
+
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL };
+
+function readAutoInstall(value: unknown): AutoInstallPrefs {
+  if (typeof value !== "object" || value === null) return DEFAULT_AUTO_INSTALL;
+  const flag = (v: unknown, fallback: boolean): boolean => (typeof v === "boolean" ? v : fallback);
+  return {
+    on: flag("on" in value ? value.on : null, DEFAULT_AUTO_INSTALL.on),
+    wipeSetup: flag("wipeSetup" in value ? value.wipeSetup : null, DEFAULT_AUTO_INSTALL.wipeSetup),
+    sleepAfter: flag("sleepAfter" in value ? value.sleepAfter : null, DEFAULT_AUTO_INSTALL.sleepAfter),
+  };
+}
 
 /** Takes what it knows; a preference that no longer exists is left behind with the next save. */
 function readPrefs(persisted: unknown): Prefs {
@@ -63,6 +85,7 @@ function readPrefs(persisted: unknown): Prefs {
         : DEFAULT_PREFS.sidebarStartsCollapsed,
     installRoot: "installRoot" in prefs && typeof prefs.installRoot === "string" && prefs.installRoot !== "" ? prefs.installRoot : null,
     hardwareDetails: "hardwareDetails" in prefs && prefs.hardwareDetails === true,
+    autoInstall: readAutoInstall("autoInstall" in prefs ? prefs.autoInstall : null),
   };
 }
 
@@ -90,6 +113,7 @@ export const useUiStore = create<UiState>()(
       setSidebarStartsCollapsed: (value) => set((s) => ({ prefs: { ...s.prefs, sidebarStartsCollapsed: value } })),
       setInstallRoot: (installRoot) => set((s) => ({ prefs: { ...s.prefs, installRoot } })),
       setHardwareDetails: (hardwareDetails) => set((s) => ({ prefs: { ...s.prefs, hardwareDetails } })),
+      setAutoInstall: (patch) => set((s) => ({ prefs: { ...s.prefs, autoInstall: { ...s.prefs.autoInstall, ...patch } } })),
     }),
     {
       name: "vanta-deck:ui",

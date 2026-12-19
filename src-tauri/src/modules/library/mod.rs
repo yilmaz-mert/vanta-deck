@@ -31,6 +31,9 @@
 //!   new games (Cloud Save then links the backups an earlier install left).
 //! - Adds play sessions Cloud Save found on Drive (`DomainEvent::PlaySessionsFound`),
 //!   by start, so the same session never counts twice.
+//! - Looks at a game "Kur ve unut" installed (`DomainEvent::GameInstalled`):
+//!   adds it when one clear game is there (`scanner::clear_game`) and answers
+//!   with `DomainEvent::InstalledGameAdded` (`added | already | pick`).
 //! - Reports running games, a move and a removal to `core::busy`, so quitting asks first
 //!   and the PC is not put to sleep meanwhile.
 //! - A game whose exe demands admin rights (or that the user marked "run as
