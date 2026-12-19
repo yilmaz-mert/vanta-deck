@@ -431,6 +431,7 @@ impl CloudSave {
             connected: email.is_some(),
             connecting: lock(&self.consent).is_some(),
             client_configured,
+            built_in_client: ClientCredentials::built_in().is_some(),
             account_email: email,
             last_sync_at: last_sync,
             active_jobs: self.jobs.active(),
@@ -464,10 +465,11 @@ impl CloudSave {
 
     // ── Connecting ───────────────────────────────────────────────────────
 
-    /// Runs the browser consent flow. Empty id/secret reuse the stored client.
+    /// Runs the browser consent flow. Empty id/secret use the stored own
+    /// client, else the built-in one.
     pub async fn connect(&self, client_id: String, client_secret: String) -> AppResult<CloudStatus> {
         let client = if client_id.trim().is_empty() && client_secret.trim().is_empty() {
-            blocking(ClientCredentials::load)
+            blocking(ClientCredentials::active)
                 .await?
                 .ok_or_else(|| AppError::InvalidInput("Client ID ve Client Secret gerekli".into()))?
         } else {
@@ -510,6 +512,7 @@ impl CloudSave {
             ));
         }
         let email = self.auth.email(grant.access_token()).await?;
+        let own_client = client.own;
         self.auth.store(client, grant).await?;
         let account = email.clone();
         self.db
@@ -522,7 +525,7 @@ impl CloudSave {
                 repo::set_setting(c, repo::KEY_CONNECTED_AT, &unix_now().to_string())
             })
             .await?;
-        tracing::info!("Google Drive connected");
+        tracing::info!(own_client, "Google Drive connected");
         match self.ensure_root().await {
             Ok(_) => {}
             Err(err) => tracing::warn!(error = %err, "could not prepare the Drive folder yet"),

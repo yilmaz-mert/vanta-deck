@@ -289,6 +289,7 @@ export const settings = {
       roadmapView: "Daha sade yol haritası",
       catalogList: "Tek tuşla katalog listesi",
       driveConnect: "Google ile tek tuşla bağlan",
+      consentBrand: "Google onay ekranında Vanta Deck",
       seasons: "Mevsimler",
     },
     hints: {
@@ -311,6 +312,7 @@ export const settings = {
       roadmapView: "Yol haritası kısalır: aşamalar tek sırada, şimdiki adım tek satırda.",
       catalogList: "Önerilen kataloglar GitHub'daki listeden tek tuşla eklenir; liste değişince uygulama güncellemesi gerekmez.",
       driveConnect: "Cloud Save için Google Cloud'da kimlik oluşturmak gerekmez: Google hesabıyla giriş, yedekler kullanıcının kendi Drive'ına.",
+      consentBrand: "Doğrulanmış bir alan adıyla Google'ın izin ekranı uygulamanın adını ve simgesini gösterir.",
       seasons: "Senin tasarım çalışmanı bekliyor.",
     },
   },

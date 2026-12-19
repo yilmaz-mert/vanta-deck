@@ -14,6 +14,9 @@
 //!   type holding a token implements `Debug`.
 //! - A refresh rejected with `invalid_grant` deletes the stored tokens and
 //!   returns [`AppError::AuthRequired`].
+//! - [`ClientCredentials::active`]: the user's own client when one is stored,
+//!   else the one built into a release (Step 16.26). Only the own client is
+//!   written to Credential Manager.
 
 use std::time::Duration;
 
@@ -68,11 +71,22 @@ impl Pkce {
     }
 }
 
-/// The user's own Google Cloud "Desktop app" client.
+/// Step 16.26: the release build's "Desktop app" client, from the
+/// repository's Actions secrets at build time (`release.yml`); absent in dev
+/// builds and forks. Google treats an installed app as a public client whose
+/// secret cannot stay secret: PKCE and the loopback `state` protect the
+/// grant, and `drive.file` reaches only files the app created. The values
+/// are never logged and never reach the frontend.
+const BUILT_IN_ID: Option<&str> = option_env!("VANTA_GOOGLE_CLIENT_ID");
+const BUILT_IN_SECRET: Option<&str> = option_env!("VANTA_GOOGLE_CLIENT_SECRET");
+
+/// A Google Cloud "Desktop app" client: the user's own or the built-in one.
 #[derive(Clone)]
 pub struct ClientCredentials {
     pub id: String,
     pub secret: String,
+    /// The user's own client (kept in Credential Manager); false = built in.
+    pub own: bool,
 }
 
 impl ClientCredentials {
@@ -89,17 +103,38 @@ impl ClientCredentials {
         if secret.is_empty() || secret.len() > 200 || secret.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(AppError::InvalidInput("Client Secret biçimi geçersiz".into()));
         }
-        Ok(Self { id: id.to_owned(), secret: secret.to_owned() })
+        Ok(Self { id: id.to_owned(), secret: secret.to_owned(), own: true })
     }
 
+    /// The user's own stored client.
     pub fn load() -> AppResult<Option<Self>> {
         match (secrets::get(SecretKey::GoogleClientId)?, secrets::get(SecretKey::GoogleClientSecret)?) {
-            (Some(id), Some(secret)) => Ok(Some(Self { id, secret })),
+            (Some(id), Some(secret)) => Ok(Some(Self { id, secret, own: true })),
             _ => Ok(None),
         }
     }
 
+    /// The client built into this program, if any (a malformed one counts as none).
+    pub fn built_in() -> Option<Self> {
+        Self::from_build(BUILT_IN_ID, BUILT_IN_SECRET)
+    }
+
+    fn from_build(id: Option<&str>, secret: Option<&str>) -> Option<Self> {
+        let (Some(id), Some(secret)) = (id, secret) else { return None };
+        Self::parse(id, secret).ok().map(|client| Self { own: false, ..client })
+    }
+
+    /// The client to sign in and refresh with: the user's own first, so an
+    /// existing connection keeps working, else the built-in one.
+    pub fn active() -> AppResult<Option<Self>> {
+        Ok(Self::load()?.or_else(Self::built_in))
+    }
+
+    /// Keeps the user's own client; the built-in one already lives in the program.
     pub fn store(&self) -> AppResult<()> {
+        if !self.own {
+            return Ok(());
+        }
         secrets::set(SecretKey::GoogleClientId, &self.id)?;
         secrets::set(SecretKey::GoogleClientSecret, &self.secret)
     }
@@ -350,7 +385,7 @@ impl GoogleAuth {
                 return Ok(value);
             }
         }
-        let (client, refresh) = blocking(|| Ok((ClientCredentials::load()?, secrets::get(SecretKey::GoogleRefreshToken)?))).await?;
+        let (client, refresh) = blocking(|| Ok((ClientCredentials::active()?, secrets::get(SecretKey::GoogleRefreshToken)?))).await?;
         let (Some(client), Some(refresh)) = (client, refresh) else { return Err(AppError::AuthRequired) };
         let response = self
             .token_request(&[
@@ -493,6 +528,20 @@ mod tests {
         assert!(ClientCredentials::parse("x y.apps.googleusercontent.com", "s").is_err());
         assert!(ClientCredentials::parse("123.apps.googleusercontent.com", "").is_err());
         assert!(ClientCredentials::parse("123.apps.googleusercontent.com", "has space").is_err());
+    }
+
+    #[test]
+    fn the_built_in_client_is_used_only_when_whole_and_well_formed() {
+        let id = Some("123-abc.apps.googleusercontent.com");
+        let built = ClientCredentials::from_build(id, Some("GOCSPX-x"));
+        assert!(built.as_ref().is_some_and(|c| !c.own && c.id == "123-abc.apps.googleusercontent.com"));
+        // An unset or empty Actions secret builds a program without one.
+        assert!(ClientCredentials::from_build(id, None).is_none());
+        assert!(ClientCredentials::from_build(id, Some("")).is_none());
+        assert!(ClientCredentials::from_build(Some(""), Some("GOCSPX-x")).is_none());
+        assert!(ClientCredentials::from_build(Some("not-a-client"), Some("GOCSPX-x")).is_none());
+        // What the user pastes is their own.
+        assert!(ClientCredentials::parse("123.apps.googleusercontent.com", "s").is_ok_and(|c| c.own));
     }
 
     async fn send(port: u16, request: &str) -> AppResult<String> {

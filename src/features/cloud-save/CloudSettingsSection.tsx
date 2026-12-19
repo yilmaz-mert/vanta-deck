@@ -183,13 +183,15 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
   const t = useT();
   const s = t.cloud.settings;
   const setStatus = useCloud((s) => s.setStatus);
+  // Only an own client can be forgotten; the built-in one lives in the program.
+  const ownStored = useCloud((s) => s.status?.clientConfigured ?? false);
   const [forget, setForget] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const disconnect = async () => {
     setBusy(true);
     try {
-      setStatus(await ipc.cloud.disconnect(forget));
+      setStatus(await ipc.cloud.disconnect(forget && ownStored));
       notify({ tone: "info", title: getT().cloud.settings.disconnected, message: getT().cloud.settings.disconnectedHint });
       onClose();
     } catch (e) {
@@ -206,19 +208,21 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
         title={s.disconnectTitle}
         description={s.disconnectBody}
       >
-        <DialogBody className="pb-1">
-          <label className="flex items-start gap-3 rounded-lg border border-hairline bg-canvas px-3 py-2.5">
-            <Switch checked={forget} onCheckedChange={setForget} aria-labelledby="cloud-forget-title" className="mt-0.5" />
-            <span>
-              <span id="cloud-forget-title" className="block text-[13px] text-foreground">
-                {s.forget}
+        {ownStored ? (
+          <DialogBody className="pb-1">
+            <label className="flex items-start gap-3 rounded-lg border border-hairline bg-canvas px-3 py-2.5">
+              <Switch checked={forget} onCheckedChange={setForget} aria-labelledby="cloud-forget-title" className="mt-0.5" />
+              <span>
+                <span id="cloud-forget-title" className="block text-[13px] text-foreground">
+                  {s.forget}
+                </span>
+                <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">
+                  {s.forgetHint}
+                </span>
               </span>
-              <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">
-                {s.forgetHint}
-              </span>
-            </span>
-          </label>
-        </DialogBody>
+            </label>
+          </DialogBody>
+        ) : null}
         <DialogFooter className="justify-end">
           <Button onClick={onClose} disabled={busy}>
             {t.common.cancel}

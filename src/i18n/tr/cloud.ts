@@ -202,7 +202,17 @@ export const cloud = {
     ],
     ownClient: "Kendi Google istemcinle bağlan",
     ownClientBody:
-      "Vanta Deck ortak bir anahtar kullanmaz: yedekler senin Google Cloud projen üzerinden, yalnızca uygulamanın kendi oluşturduğu dosyalara erişen {scope} izniyle yazılır.",
+      "Yedekler senin Google Cloud projen üzerinden, yalnızca uygulamanın kendi oluşturduğu dosyalara erişen {scope} izniyle yazılır.",
+    ownFormTitle: "İstemci bilgileri",
+    quickBody: "Google hesabınla giriş yap; oyun kayıtların kendi Google Drive'ında Vanta Deck klasörüne yedeklenir.",
+    quickPoints: [
+      "Yedekler senin Drive'ında durur, başka kimse göremez.",
+      "Vanta Deck yalnızca kendi oluşturduğu dosyalara erişir ({scope}); Drive'ındaki diğer dosyaları göremez.",
+      "Bağlantıyı istediğin an Ayarlar'dan kesebilirsin; yedekler Drive'ında kalır.",
+    ],
+    withGoogle: "Google ile bağlan",
+    usesStored: "Kayıtlı kendi istemcin kullanılır.",
+    advanced: "Gelişmiş: kendi Google istemcinle bağlan",
     connected: "Google Drive bağlandı",
     title: "Google Drive'ı bağla",
     waiting: "Tarayıcıda Google onayı bekleniyor",

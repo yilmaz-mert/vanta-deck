@@ -205,7 +205,17 @@ export const cloud: Messages["cloud"] = {
     ],
     ownClient: "Connect with your own Google client",
     ownClientBody:
-      "Vanta Deck uses no shared key: backups are written through your own Google Cloud project with the {scope} permission, which only reaches files the app itself created.",
+      "Backups are written through your own Google Cloud project with the {scope} permission, which only reaches files the app itself created.",
+    ownFormTitle: "Client details",
+    quickBody: "Sign in with your Google account; your game saves are backed up to a Vanta Deck folder in your own Google Drive.",
+    quickPoints: [
+      "Backups stay in your Drive; nobody else can see them.",
+      "Vanta Deck only reaches files it created itself ({scope}); it can't see the rest of your Drive.",
+      "Disconnect any time in Settings; the backups stay in your Drive.",
+    ],
+    withGoogle: "Sign in with Google",
+    usesStored: "Your stored own client is used.",
+    advanced: "Advanced: connect with your own Google client",
     connected: "Google Drive connected",
     title: "Connect Google Drive",
     waiting: "Waiting for Google approval in the browser",

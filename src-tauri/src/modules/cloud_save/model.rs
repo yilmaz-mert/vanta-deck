@@ -163,6 +163,9 @@ pub struct CloudStatus {
     pub connecting: bool,
     /// The user's OAuth client is stored (the values never leave Rust).
     pub client_configured: bool,
+    /// This build carries Vanta Deck's own client: "Sign in with Google"
+    /// needs nothing pasted (Step 16.26). Only the flag leaves Rust.
+    pub built_in_client: bool,
     pub account_email: Option<String>,
     pub last_sync_at: Option<i64>,
     /// Games being backed up or restored right now.

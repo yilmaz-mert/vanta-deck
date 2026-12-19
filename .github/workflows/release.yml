@@ -5,7 +5,8 @@
 #
 # The signing key is seen only by the signing step of the second job (the
 # `release` environment), never by the build or by any third-party action.
-# Actions are pinned to commit SHAs.
+# Actions are pinned to commit SHAs. The build sees only the Google desktop
+# client (Step 16.26), which ends up inside the installer anyway.
 name: Release
 
 on:
@@ -46,8 +47,25 @@ jobs:
       - name: Tag matches the version
         run: node scripts/release-manifest.mjs check "$env:TAG"
       - run: pnpm test
+      # Step 16.26: Vanta Deck's own Google client is built into the program,
+      # from repository secrets (not the `release` environment): a desktop
+      # client's secret cannot stay secret, so the signing key's protection is
+      # not needed here. Checked, never printed.
+      - name: Google client is set
+        env:
+          VANTA_GOOGLE_CLIENT_ID: ${{ secrets.VANTA_GOOGLE_CLIENT_ID }}
+          VANTA_GOOGLE_CLIENT_SECRET: ${{ secrets.VANTA_GOOGLE_CLIENT_SECRET }}
+        run: |
+          if (-not "$env:VANTA_GOOGLE_CLIENT_ID".Trim().EndsWith(".apps.googleusercontent.com") -or "$env:VANTA_GOOGLE_CLIENT_SECRET".Trim() -eq "") {
+            Write-Output "::error title=Google client::VANTA_GOOGLE_CLIENT_ID or VANTA_GOOGLE_CLIENT_SECRET is missing or malformed"
+            exit 1
+          }
+          Write-Output "Google client: set"
       # The wrapper fetches the pinned sidecar and builds both services.
       - run: pnpm tauri build
+        env:
+          VANTA_GOOGLE_CLIENT_ID: ${{ secrets.VANTA_GOOGLE_CLIENT_ID }}
+          VANTA_GOOGLE_CLIENT_SECRET: ${{ secrets.VANTA_GOOGLE_CLIENT_SECRET }}
       - name: Name the installer
         run: node scripts/release-manifest.mjs prepare "$env:TAG" src-tauri/target/release/bundle/nsis release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

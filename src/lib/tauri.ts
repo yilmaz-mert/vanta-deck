@@ -531,11 +531,14 @@ export interface ManifestStatus {
   games: number;
 }
 
-/** `model::CloudStatus` — OAuth values never reach the frontend, only `clientConfigured`. */
+/** `model::CloudStatus` — OAuth values never reach the frontend, only `clientConfigured` and `builtInClient`. */
 export interface CloudStatus {
   connected: boolean;
   connecting: boolean;
+  /** The user's own client is stored. */
   clientConfigured: boolean;
+  /** This build carries Vanta Deck's own client: one "Sign in with Google" button (Step 16.26). */
+  builtInClient: boolean;
   accountEmail: string | null;
   lastSyncAt: number | null;
   activeJobs: string[];

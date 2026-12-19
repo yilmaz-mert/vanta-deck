@@ -286,6 +286,7 @@ export const settings: Messages["settings"] = {
       roadmapView: "A simpler roadmap",
       catalogList: "Catalog list in one click",
       driveConnect: "Connect with Google in one click",
+      consentBrand: "Vanta Deck on Google's consent screen",
       seasons: "Seasons",
     },
     hints: {
@@ -308,6 +309,7 @@ export const settings: Messages["settings"] = {
       roadmapView: "The roadmap gets shorter: the stages in one row, the current step on one line.",
       catalogList: "Suggested catalogs are added from the list on GitHub in one click; the list changes without an app update.",
       driveConnect: "Cloud Save needs no Google Cloud setup: sign in with a Google account, backups go to the user's own Drive.",
+      consentBrand: "With a verified domain, Google's consent screen shows the app's name and icon.",
       seasons: "Waiting for your own design study.",
     },
   },

@@ -17,7 +17,8 @@ pub async fn cloud_status(cloud: State<'_, CloudSave>) -> AppResult<CloudStatus>
 }
 
 /// Opens Google's consent page and waits (≤ 5 min) for the loopback redirect.
-/// Empty `client_id` and `client_secret` reuse the stored client.
+/// Empty `client_id` and `client_secret` use the stored own client, else the
+/// one built into a release.
 #[tauri::command]
 pub async fn cloud_connect(cloud: State<'_, CloudSave>, client_id: String, client_secret: String) -> AppResult<CloudStatus> {
     cloud.connect(client_id, client_secret).await
