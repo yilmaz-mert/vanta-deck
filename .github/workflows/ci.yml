@@ -63,7 +63,7 @@ jobs:
         # A failing test also becomes an annotation: readable on the run page without the log.
         run: |
           # Through cmd: pwsh turns redirected stderr into errors.
-          cmd /c "cargo test --workspace > test.log 2>&1"
+          cmd /c "cargo test --workspace --no-fail-fast > test.log 2>&1"
           $code = $LASTEXITCODE
           Get-Content test.log
           if ($code -ne 0) {

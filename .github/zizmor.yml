@@ -1,0 +1,6 @@
+# zizmor (CI job "zizmor"). pnpm is installed with a pinned version (`npm install --global pnpm@<x.y.z>`),
+# the same pin the release workflow and scripts/release-manifest.test.mjs check; there is no lockfile for a
+# global tool, so the ad-hoc install warning is accepted here instead of on every run.
+rules:
+  adhoc-packages:
+    disable: true

@@ -244,7 +244,9 @@ mod tests {
         let missing = base.join("nope");
         assert!(matches!(check_destination(&missing.to_string_lossy(), &windows_like()), Err(AppError::InvalidInput(m)) if m.contains("bulunamadı")));
         // A real folder outside the system ones is fine; a similarly named one is not confused with Windows.
-        assert_eq!(check_destination(&base.to_string_lossy(), &windows_like())?, base);
+        // Compared with the folder as Windows resolves it: a temp folder may come as an 8.3 short name
+        // (`C:\Users\RUNNER~1\…` on CI), and the check returns the long one.
+        assert_eq!(check_destination(&base.to_string_lossy(), &windows_like())?, plain(std::fs::canonicalize(&base)?));
         let lookalike = base.join("Windows Games");
         std::fs::create_dir_all(&lookalike)?;
         assert!(check_destination(&lookalike.to_string_lossy(), &Forbidden { trees: vec![base.join("Windows")], exactly: vec![] }).is_ok());
