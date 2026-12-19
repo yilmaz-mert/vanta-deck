@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { everyWhileVisible } from "../src/lib/visible-interval.ts";
+import { everyWhileVisible, whenVisible } from "../src/lib/visible-interval.ts";
 
 let page;
 beforeEach(() => {
@@ -48,4 +48,26 @@ test("a component that mounts in a hidden window waits", (t) => {
   show(true);
   assert.equal(ticks, 1);
   stop();
+});
+
+test("once visible: at once on screen, else when the window comes out of the tray", () => {
+  let runs = 0;
+  whenVisible(() => runs++);
+  assert.equal(runs, 1);
+
+  page.hidden = true;
+  const cancel = whenVisible(() => runs++);
+  show(false);
+  assert.equal(runs, 1, "nothing walks the disk in the tray");
+  show(true);
+  assert.equal(runs, 2);
+  show(false);
+  show(true);
+  assert.equal(runs, 2, "only once");
+  cancel();
+
+  page.hidden = true;
+  whenVisible(() => runs++)();
+  show(true);
+  assert.equal(runs, 2, "gone with the component");
 });

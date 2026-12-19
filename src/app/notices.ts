@@ -11,9 +11,9 @@
  * what waited into one summary.
  */
 import { create } from "zustand";
-import { holds, type Notice, type PastNotice, remember, seenAll, seenOne } from "./notice-log";
+import { hold, type HeldNotice, holds, type Notice, type PastNotice, remember, seenAll, seenOne } from "./notice-log";
 
-export type { HeldGroup, Notice, NoticeAction, NoticeKind, NoticeTone, PastNotice } from "./notice-log";
+export type { HeldGroup, HeldNotice, Notice, NoticeAction, NoticeKind, NoticeTone, PastNotice } from "./notice-log";
 export { HISTORY_LIMIT, summarize } from "./notice-log";
 
 interface NoticeState {
@@ -37,7 +37,8 @@ const SUMMARY_MS = 12000;
 
 let nextId = 1;
 let holding = false;
-let held: Notice[] = [];
+/** Only what the summary reads, and a bounded amount of it (`hold`). */
+let held: HeldNotice[] = [];
 
 export const useNotices = create<NoticeState>()((set) => ({
   notices: [],
@@ -63,7 +64,7 @@ export function notify(notice: Omit<Notice, "id">): void {
   const id = nextId++;
   useNotices.setState((s) => ({ history: remember(s.history, { ...notice, id }, Date.now()) }));
   if (holds(notice, holding)) {
-    held.push({ ...notice, id });
+    held = hold(held, notice);
     return;
   }
   show({ ...notice, id }, notice.action ? Math.max(WITH_ACTION_MS, AUTO_DISMISS_MS[notice.tone]) : AUTO_DISMISS_MS[notice.tone]);
@@ -78,7 +79,7 @@ export function holdNotices(): void {
  * The last game closed: stop holding and hand back what waited (oldest
  * first). The caller turns it into the summary with `showSummary`.
  */
-export function releaseNotices(): Notice[] {
+export function releaseNotices(): HeldNotice[] {
   holding = false;
   const out = held;
   held = [];

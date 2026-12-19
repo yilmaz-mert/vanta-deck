@@ -59,8 +59,19 @@ impl Records for ThisPc {
     }
 
     fn drive_roots(&self) -> Vec<PathBuf> {
-        // Only letters that are there: an unplugged drive is skipped, not an error.
-        ('C'..='Z').map(|letter| PathBuf::from(format!("{letter}:\\"))).filter(|root| root.is_dir()).collect()
+        // Only the local disks Windows lists, external USB disks included (Xbox
+        // installs there too): a network share, a disc drive or an unplugged
+        // letter is never touched.
+        let Ok(disks) = sysinfo::Disks::new_with_refreshed_list_specifics(sysinfo::DiskRefreshKind::nothing()) else { return Vec::new() };
+        let mut roots: Vec<PathBuf> = disks
+            .iter()
+            .map(|disk| disk.mount_point().to_path_buf())
+            // A letter, not a folder another drive is mounted in.
+            .filter(|mount| mount.parent().is_none())
+            .collect();
+        roots.sort();
+        roots.dedup();
+        roots
     }
 
     fn steam_root(&self) -> Option<PathBuf> {

@@ -26,7 +26,8 @@
 //!   event bus and pushes `vanta://game-status` / `vanta://library-changed`
 //!   to every window — also for library games started outside Vanta Deck
 //!   (Steam, shortcuts), which a passive watcher finds while the
-//!   `capture_external` setting is on.
+//!   `capture_external` setting is on. A favourite or play state change
+//!   pushes only `vanta://library-game-changed` with the updated game.
 //! - Publishes `DomainEvent::GamesAdded` when an import or a manual add brings
 //!   new games (Cloud Save then links the backups an earlier install left).
 //! - Adds play sessions Cloud Save found on Drive (`DomainEvent::PlaySessionsFound`),
@@ -62,6 +63,7 @@ mod uninstall;
 mod watcher;
 
 use std::path::Path;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
@@ -78,6 +80,9 @@ use service::Library;
 const COVERS_DIR: &str = "covers";
 /// Screenshot previews; in the asset scope as `$APPDATA/screenshot-thumbs/**`.
 const PREVIEWS_DIR: &str = "screenshot-thumbs";
+/// The first look in the Steam manifests and the stores' records waits for
+/// the window to settle: it is not needed to show the library.
+const FIRST_DISCOVERY_AFTER: Duration = Duration::from_secs(5);
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
     let covers_dir = data_dir.join(COVERS_DIR);
@@ -94,7 +99,10 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     let watched = library.clone();
     busy.watch(move || watched.busy());
     let discovery = library.clone();
-    tauri::async_runtime::spawn(async move { discovery.discover_steam_ids().await });
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FIRST_DISCOVERY_AFTER).await;
+        discovery.discover_steam_ids().await;
+    });
     app.manage(library);
     Ok(())
 }

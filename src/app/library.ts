@@ -4,8 +4,9 @@
  * (`useLibrary((s) => s.games)`).
  *
  * `ensureLibrary()` loads once per window and keeps the store live from the
- * Rust events (`vanta://library-changed`, `vanta://game-status`), so the main
- * window and the tray widget agree without talking to each other.
+ * Rust events (`vanta://library-changed`, `vanta://library-game-changed`,
+ * `vanta://game-status`), so the main window and the tray widget agree
+ * without talking to each other.
  */
 import { create } from "zustand";
 import {
@@ -97,7 +98,7 @@ function scheduleRefresh() {
 export function ensureLibrary(): void {
   if (initialized) return;
   initialized = true;
-  const { refresh, refreshKeyStatus, applyStatus } = useLibrary.getState();
+  const { refresh, refreshKeyStatus, applyStatus, upsert } = useLibrary.getState();
   void refresh();
   void refreshKeyStatus();
   ipc.library
@@ -106,6 +107,8 @@ export function ensureLibrary(): void {
     .catch(() => {});
   // Window-lifetime subscriptions: these webviews never unmount their root.
   void events.onLibraryChanged(scheduleRefresh);
+  // One game changed (favourite, play state): merged in place, no refetch.
+  void events.onLibraryGameChanged(upsert);
   void events.onArtworkProgress((p) => useLibrary.setState({ artwork: p.finished ? null : p }));
   void events.onGameStatus((status) => useLibrary.getState().applyStatus(status));
 }
@@ -188,30 +191,41 @@ export const LIBRARY_SORTS: readonly LibrarySort[] = ["recent", "title", "playti
 
 export const isStateSort = (sort: LibrarySort): sort is PlayState => sort === "playing" || sort === "finished" || sort === "dropped";
 
-const byTitle = (a: Game, b: Game) => collator({ sensitivity: "base", numeric: true }).compare(a.title, b.title);
+const TITLE_ORDER: Intl.CollatorOptions = { sensitivity: "base", numeric: true };
 
-/** Most recently played first; never-played games last, newest additions first among them. */
-export const compareRecent = (a: Game, b: Game) =>
-  (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) || b.addedAt - a.addedAt || byTitle(a, b);
+type GameOrder = (a: Game, b: Game) => number;
+
+/** By title. One comparer per sort: the collator is looked up once, not on every comparison. */
+function byTitle(): GameOrder {
+  const { compare } = collator(TITLE_ORDER);
+  return (a, b) => compare(a.title, b.title);
+}
+
+/** Most recently played first; never-played games last, newest additions first among them. One per sort. */
+export function byRecent(): GameOrder {
+  const title = byTitle();
+  return (a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) || b.addedAt - a.addedAt || title(a, b);
+}
 
 /** Filters by `query` (title, case/diacritic-insensitive) and orders by `sort`. */
 export function selectGames(games: readonly Game[], query: string, sort: LibrarySort): Game[] {
   const needle = lower(query.trim());
   const matched = needle ? games.filter((g) => lower(g.title).includes(needle)) : [...games];
+  const title = byTitle();
   switch (sort) {
     case "title":
-      return matched.sort(byTitle);
+      return matched.sort(title);
     case "playtime":
-      return matched.sort((a, b) => b.totalPlaytimeSecs - a.totalPlaytimeSecs || byTitle(a, b));
+      return matched.sort((a, b) => b.totalPlaytimeSecs - a.totalPlaytimeSecs || title(a, b));
     case "favorites":
-      return matched.filter((g) => g.isFavorite).sort(byTitle);
+      return matched.filter((g) => g.isFavorite).sort(title);
     case "recent":
-      return matched.sort(compareRecent);
+      return matched.sort(byRecent());
     case "playing":
     case "finished":
     case "dropped":
       // Most recently marked first.
-      return matched.filter((g) => g.playState === sort).sort((a, b) => (b.playStateAt ?? 0) - (a.playStateAt ?? 0) || byTitle(a, b));
+      return matched.filter((g) => g.playState === sort).sort((a, b) => (b.playStateAt ?? 0) - (a.playStateAt ?? 0) || title(a, b));
   }
 }
 
@@ -220,7 +234,7 @@ export function selectGames(games: readonly Game[], query: string, sort: Library
  * played, or — before anything was played — the newest additions.
  */
 export function featuredGames(games: readonly Game[], limit: number): { games: Game[]; played: boolean } {
-  const ordered = [...games].sort(compareRecent).slice(0, limit);
+  const ordered = [...games].sort(byRecent()).slice(0, limit);
   return { games: ordered, played: ordered.some((g) => g.lastPlayedAt !== null) };
 }
 

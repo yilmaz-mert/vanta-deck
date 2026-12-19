@@ -33,7 +33,9 @@ pub const MAX_SHOTS: usize = 60;
 const EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_SOURCE_SIDE: u32 = 16_384;
-const MAX_DECODE_BYTES: u64 = 768 * 1024 * 1024;
+/// Up to three pictures are decoded at once; a larger one (beyond an 8K
+/// picture with 8 bits a channel) shows as one that cannot be opened.
+const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 const THUMB: Size = Size { side: 480, quality: 82, suffix: "" };
 const LARGE: Size = Size { side: 1_600, quality: 88, suffix: "-large" };
 /// Copies kept (~40 KB and ~400 KB each).

@@ -32,14 +32,22 @@ export const useBulkAdd = create<BulkState>()((set, get) => ({
     if (get().running || urls.length === 0) return;
     set({ running: { index: 1, total: urls.length }, result: null });
     const onlyFirstOn = get().onlyFirstOn;
+    // Added, but the switch-off failed: the address is in, so it is not "failed" and leaves the field.
+    const stillOn: string[] = [];
     const add = async (url: string, first: boolean) => {
       const source = await ipc.catalog.addSource(url);
-      if (onlyFirstOn && !first) await ipc.catalog.toggleSource(source.id, false);
+      if (!onlyFirstOn || first) return;
+      try {
+        await ipc.catalog.toggleSource(source.id, false);
+      } catch {
+        stillOn.push(source.name);
+      }
     };
     const result = await addAll(urls, add, errorMessage, (i) => set({ running: { index: i + 1, total: urls.length } }));
     // What failed stays in the field, ready to be corrected or tried again.
     set({ running: null, result, text: result.failed.map((f) => f.url).join("\n") });
     const s = getT().catalog.settings;
     notify({ tone: result.added > 0 ? "success" : "error", title: s.bulkDone(result.added, result.failed.length) });
+    if (stillOn.length > 0) notify({ tone: "error", title: s.bulkStillOn(stillOn.length), message: stillOn.join(", ") });
   },
 }));

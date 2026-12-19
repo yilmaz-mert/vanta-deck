@@ -66,10 +66,15 @@ pub struct Engine<M> {
     hold: Mutex<Hold>,
     /// The service's hash, read again only when the file was replaced by us.
     files: Mutex<Option<(Instant, InstalledFiles)>>,
+    /// The other DPI tools seen running, for the page's warning.
+    others: Mutex<Option<(Instant, Vec<String>)>>,
 }
 
 /// Reading and hashing the installed files on every look would be waste.
 const FILES_FRESH: Duration = Duration::from_secs(20);
+/// Listing every process for the page's poll (every 2 s) would be too: a
+/// tool started or closed shows within this. Starting the service asks anew.
+const OTHERS_FRESH: Duration = Duration::from_secs(10);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -82,7 +87,7 @@ fn is_builtin(groups: &[DefaultGroup], domain: &str) -> bool {
 impl<M: Machine> Engine<M> {
     /// `staging` is a folder of its own under the app's local data.
     pub fn new(db: Db, machine: M, data: DataDir, staging: PathBuf, waits: Waits) -> Self {
-        Self { db, machine, data, staging, waits, hold: Mutex::default(), files: Mutex::default() }
+        Self { db, machine, data, staging, waits, hold: Mutex::default(), files: Mutex::default(), others: Mutex::default() }
     }
 
     fn files(&self) -> InstalledFiles {
@@ -99,6 +104,22 @@ impl<M: Machine> Engine<M> {
 
     fn forget_files(&self) {
         *lock(&self.files) = None;
+    }
+
+    /// The other DPI tools running, as seen at most [`OTHERS_FRESH`] ago.
+    fn other_tools(&self) -> Vec<String> {
+        let mut cached = lock(&self.others);
+        match cached.as_ref() {
+            Some((read_at, names)) if read_at.elapsed() < OTHERS_FRESH => names.clone(),
+            _ => self.other_tools_now(&mut cached),
+        }
+    }
+
+    /// Lists the processes now, and keeps the answer for the poll.
+    fn other_tools_now(&self, cached: &mut Option<(Instant, Vec<String>)>) -> Vec<String> {
+        let names = self.machine.other_tools();
+        *cached = Some((Instant::now(), names.clone()));
+        names
     }
 
     // ── Reading ──────────────────────────────────────────────────────────
@@ -156,7 +177,7 @@ impl<M: Machine> Engine<M> {
             auto_learned,
             include: DomainList::of(Tier::Include, DEFAULT_INCLUDE, &rows),
             exclude: DomainList::of(Tier::Exclude, DEFAULT_EXCLUDE, &rows),
-            conflicting_processes: self.machine.other_tools(),
+            conflicting_processes: self.other_tools(),
             doh_active,
             service_version: vanta_dpi_service::VERSION,
             update_available: lock::service_sha256().is_some_and(|ours| files.service_sha256.as_deref().is_some_and(|theirs| theirs != ours)),
@@ -278,7 +299,7 @@ impl<M: Machine> Engine<M> {
             _ => {}
         }
         if !despite_others {
-            let others = self.machine.other_tools();
+            let others = self.other_tools_now(&mut lock(&self.others));
             if !others.is_empty() {
                 return Err(DpiSetupError::Conflict(others).into());
             }

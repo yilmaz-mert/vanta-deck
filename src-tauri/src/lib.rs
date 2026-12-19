@@ -322,10 +322,11 @@ fn wind_down(app: &tauri::AppHandle) {
     // And the fan profile a rule asked for.
     hardware::shutdown(app);
     storage::shutdown(app);
-    // Saves being put back are finished, never left half replaced (bounded to 5 s).
-    tauri::async_runtime::block_on(cloud_save::shutdown(app));
-    // A game being moved keeps its original; the partial copy goes (bounded to 5 s).
-    tauri::async_runtime::block_on(library::shutdown(app));
-    // Resumes what automation paused, writes the downloads' resume data; bounded to 5 s.
-    tauri::async_runtime::block_on(torrent::shutdown(app));
+    // Each bounded to 5 s, and side by side: none needs another to be done.
+    // - Saves being put back are finished, never left half replaced.
+    // - A game being moved keeps its original; the partial copy goes.
+    // - Resumes what automation paused, writes the downloads' resume data.
+    tauri::async_runtime::block_on(async {
+        tokio::join!(cloud_save::shutdown(app), library::shutdown(app), torrent::shutdown(app));
+    });
 }

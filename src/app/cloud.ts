@@ -5,7 +5,13 @@
  *
  * `ensureCloudStatus()` is safe in every window (the tray may only call
  * `cloud_status`); `loadCloudGames()` is for the main window.
+ *
+ * Reading the list walks every game's save folders, so a change only reads it
+ * again while a view that shows it is on screen (`useCloudGames`) and the
+ * window can be seen; otherwise the list is marked stale and read when the
+ * next view mounts or the window comes back.
  */
+import { useEffect } from "react";
 import { create } from "zustand";
 import {
   type CloudGame,
@@ -54,6 +60,14 @@ interface CloudState {
 
 let latestStatus = 0;
 let latestGames = 0;
+/** List reads asked for and not answered yet. */
+let gamesPending = 0;
+/** Views on screen that show the per-game list (`useCloudGames`). */
+let gamesViewers = 0;
+/** A change came while nobody could see the list: the next look reads it. */
+let gamesStale = false;
+/** `loadCloudGames` was asked for in a hidden window: it reads when the window is seen. */
+let loadOnShow = false;
 
 export const useCloud = create<CloudState>()((set, get) => ({
   load: "loading",
@@ -76,11 +90,15 @@ export const useCloud = create<CloudState>()((set, get) => ({
   },
   refreshGames: async () => {
     const request = ++latestGames;
+    gamesStale = false;
+    gamesPending += 1;
     try {
       const [games, unmatched, archives] = await Promise.all([ipc.cloud.games(), ipc.cloud.unmatched(), ipc.cloud.archives()]);
       if (request === latestGames) set({ games, unmatched, archives });
     } catch {
       if (request === latestGames) set((s) => ({ games: s.games ?? [] }));
+    } finally {
+      gamesPending -= 1;
     }
   },
   setStatus: (status) => set({ status }),
@@ -100,14 +118,71 @@ let ownRuns = 0;
 let initialized = false;
 let changedTimer: number | undefined;
 
+/** A change came while the window was hidden: views that fetch on their own refetch when it is back. */
+let revisionOwed = false;
+let followingVisibility = false;
+
+const canShowGames = () => gamesViewers > 0 && !document.hidden;
+
+/** Never read, and no read on its way. */
+const unread = () => useCloud.getState().games === null && gamesPending === 0;
+
+/** Reads the list now if somebody looks and it is stale (or never read). */
+function refreshIfLooked(): void {
+  if (canShowGames() && (gamesStale || unread())) void useCloud.getState().refreshGames();
+}
+
+function followVisibility(): void {
+  if (followingVisibility) return;
+  followingVisibility = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (loadOnShow) {
+      loadOnShow = false;
+      void useCloud.getState().refreshGames();
+    } else {
+      refreshIfLooked();
+    }
+    if (revisionOwed) {
+      revisionOwed = false;
+      useCloud.setState((st) => ({ revision: st.revision + 1 }));
+    }
+  });
+}
+
 function onChanged() {
   window.clearTimeout(changedTimer);
   changedTimer = window.setTimeout(() => {
     const s = useCloud.getState();
     void s.refreshStatus();
-    if (s.games !== null) void s.refreshGames();
-    useCloud.setState((st) => ({ revision: st.revision + 1 }));
+    if (canShowGames()) void s.refreshGames();
+    else gamesStale = true;
+    if (document.hidden) revisionOwed = true;
+    else useCloud.setState((st) => ({ revision: st.revision + 1 }));
   }, 200);
+}
+
+/**
+ * Keeps the per-game list current while the component is on screen: read when
+ * it mounts if a change came meanwhile (`always`: in any case), and on every
+ * change while the window can be seen. Main window only.
+ */
+export function useCloudGames(always = false): void {
+  useEffect(() => watchCloudGames(always), [always]);
+}
+
+/** `useCloudGames` outside React; returns the release. */
+export function watchCloudGames(always = false): () => void {
+  followVisibility();
+  gamesViewers += 1;
+  if (always) gamesStale = true;
+  refreshIfLooked();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    gamesViewers -= 1;
+  };
 }
 
 function onSync(progress: SyncProgress, withNotices: boolean) {
@@ -174,9 +249,19 @@ export function ensureCloudStatus(withNotices = false): void {
   if (withNotices) void events.onCloudLinked(onLinked);
 }
 
-/** Main window: the per-game list + unmatched backups. */
+/**
+ * Main window: the per-game list + unmatched backups, read once the window
+ * can be seen (a quiet start in the tray walks no save folder).
+ */
 export function loadCloudGames(): void {
-  void useCloud.getState().refreshGames();
+  followVisibility();
+  if (document.hidden) {
+    gamesStale = true;
+    loadOnShow = true;
+  } else if (useCloud.getState().games !== null || gamesPending === 0) {
+    // A first read already on its way answers this one too.
+    void useCloud.getState().refreshGames();
+  }
 }
 
 function isKind(e: unknown, kind: IpcCallError["kind"]): boolean {

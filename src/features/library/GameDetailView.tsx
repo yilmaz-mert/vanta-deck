@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
-import { GameCloudSection } from "@/features/cloud-save";
+import { GameCloudSection } from "@/features/cloud-save/GameCloudSection";
 import { getT, useT } from "@/i18n";
 import { hasStoreSwitch, isPackaged, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";

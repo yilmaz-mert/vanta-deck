@@ -15,7 +15,7 @@
 //!   (`core::busy`: an engine install, a game being moved, a restore): then
 //!   `main` comes forward and asks. Only its answer (`confirm_quit`, a command
 //!   no other window may call) quits anyway.
-//! - [`any_window_shown`] — whether anybody can see the app right now.
+//! - [`shown_windows`] — the windows somebody can see right now.
 //! - Commands: `show_main_window`, `hide_main_window`, `quit_app`,
 //!   `confirm_quit`.
 //!
@@ -144,11 +144,15 @@ fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
-/// Whether a window can be seen now: neither hidden to the tray nor
-/// minimized. Asks the main thread, so never call it from there or from an
-/// async worker. What cannot be told counts as shown.
-pub fn any_window_shown(app: &AppHandle) -> bool {
-    app.webview_windows().values().any(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+/// The labels of the windows that can be seen now: neither hidden to the
+/// tray nor minimized. Asks the main thread, so never call it from there or
+/// from an async worker. What cannot be told counts as shown.
+pub fn shown_windows(app: &AppHandle) -> Vec<String> {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(_, w)| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+        .map(|(label, _)| label)
+        .collect()
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {

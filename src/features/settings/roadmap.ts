@@ -18,7 +18,7 @@ export type StepId =
   | "trayStart" | "lessFlicker" | "portrait" | "updater" | "steadyButtons" | "brush"
   | "cloudReinstall" | "playtimeSync" | "gameFirst" | "folderMap" | "coverFlight" | "inkTheme" | "cloudGaps" | "lightPastel" | "accentPicker" | "folderNest" | "noticeHistory" | "playQuiet"
   | "gameTone" | "otherStores" | "gameMode" | "noticeLog" | "installForget" | "freeSpace"
-  | "gameStatus" | "folderList" | "inkMarks" | "seasons";
+  | "gameStatus" | "folderList" | "lessWork" | "inkMarks" | "seasons";
 
 export type Step = { kind: "step"; id: StepId; code: string; state: StepState };
 /** A published version, placed after the last step it carries. `date` is the tag's day (YYYY-MM-DD). */
@@ -89,6 +89,7 @@ export const ROADMAP: ReadonlyArray<Stage> = [
       step("freeSpace", "16.18"),
       step("gameStatus", "16.19"),
       step("folderList", "16.20"),
+      step("lessWork", "16.21"),
       step("inkMarks", "", "current"),
       step("seasons", "15.8", "later"),
     ],

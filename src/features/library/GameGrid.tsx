@@ -1,4 +1,5 @@
 import { Play, Star } from "lucide-react";
+import { memo } from "react";
 import { formatPlaytime, launchGame, mutateGame, useLibrary } from "@/app/library";
 import { getT, useT } from "@/i18n";
 import { libraryGridTop } from "@/app/page-scroll";
@@ -17,8 +18,8 @@ const GAP = 16;
 const BODY_HEIGHT = 50;
 const minCardWidth = (gridWidth: number) => Math.min(Math.max(gridWidth / 9, 156), 210);
 
-/** Virtualized 2:3 cover grid. */
-export function GameGrid({ games }: { games: readonly Game[] }) {
+/** Virtualized 2:3 cover grid. Memo: a keystroke in the search redraws it only once the (deferred) list changes. */
+export const GameGrid = memo(function GameGrid({ games }: { games: readonly Game[] }) {
   const t = useT();
   const grid = useVirtualGrid({
     count: games.length,
@@ -52,7 +53,7 @@ export function GameGrid({ games }: { games: readonly Game[] }) {
       ))}
     </div>
   );
-}
+});
 
 function GameCard({ game }: { game: Game }) {
   const openGame = useUiStore((s) => s.openGame);

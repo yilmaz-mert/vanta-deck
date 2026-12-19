@@ -2,7 +2,12 @@
  * Automation rules and history, shared by the maintenance hub, the overview
  * card and the palette. Follows `vanta://automation-changed`; a "notify"
  * rule's `vanta://automation-notice` becomes an in-app notice. Read with selectors.
+ *
+ * The engine's `status` (its power plan read spawns `powercfg`) is read only
+ * while a view that shows it is on screen (`useAutomationStatus`) and the
+ * window can be seen; a change meanwhile marks it stale for the next look.
  */
+import { useEffect } from "react";
 import { create } from "zustand";
 import {
   type AutomationLog,
@@ -30,12 +35,52 @@ interface AutomationState {
 export const useAutomation = create<AutomationState>()(() => ({ rules: null, logs: [], status: null }));
 
 let latest = 0;
+let latestStatus = 0;
+/** Views on screen that show the status (`useAutomationStatus`). */
+let statusViewers = 0;
+/** The status may have changed since it was read (or was never read). */
+let statusStale = true;
+let followingVisibility = false;
+
+async function loadStatus(): Promise<void> {
+  const request = ++latestStatus;
+  statusStale = false;
+  const status = await ipc.automation.status().catch(() => null);
+  if (request === latestStatus && status) useAutomation.setState({ status });
+}
+
+/** Reads the status now if somebody can see it, else leaves it for the next look. */
+function statusIfLooked(): void {
+  if (statusViewers > 0 && !document.hidden) void loadStatus();
+  else statusStale = true;
+}
+
+function followVisibility(): void {
+  if (followingVisibility) return;
+  followingVisibility = true;
+  document.addEventListener("visibilitychange", () => {
+    if (statusStale && statusViewers > 0 && !document.hidden) void loadStatus();
+  });
+}
+
+/** Keeps the engine's status current while the component is on screen. */
+export function useAutomationStatus(): void {
+  useEffect(() => {
+    followVisibility();
+    statusViewers += 1;
+    if (statusStale && !document.hidden) void loadStatus();
+    return () => {
+      statusViewers -= 1;
+    };
+  }, []);
+}
 
 export async function loadAutomation(): Promise<void> {
   const request = ++latest;
+  statusIfLooked();
   try {
-    const [rules, logs, status] = await Promise.all([ipc.automation.rules(), ipc.automation.logs(), ipc.automation.status().catch(() => null)]);
-    if (request === latest) useAutomation.setState((s) => ({ rules, logs, status: status ?? s.status }));
+    const [rules, logs] = await Promise.all([ipc.automation.rules(), ipc.automation.logs()]);
+    if (request === latest) useAutomation.setState({ rules, logs });
   } catch {
     if (request === latest) useAutomation.setState((s) => ({ rules: s.rules ?? [] }));
   }

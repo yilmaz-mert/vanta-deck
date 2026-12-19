@@ -9,8 +9,9 @@
 //! games keep their files in a package: Vanta never moves or deletes them,
 //! and runs them neither elevated nor with arguments.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -46,14 +47,26 @@ fn is_plain_relative(name: &str) -> bool {
     !name.trim().is_empty() && !path.is_absolute() && !name.contains(':') && path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+/// Patterns built from a name, compiled once per name: the names are a
+/// fixed few, and a store read parses every game's two files.
+type Compiled = Mutex<HashMap<&'static str, Option<Regex>>>;
+
+fn compiled(cache: &Compiled, name: &'static str, source: impl FnOnce(&str) -> String) -> Option<Regex> {
+    // Entries are only ever added whole: a poisoned lock is consistent.
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.entry(name).or_insert_with(|| Regex::new(&source(&regex::escape(name))).ok()).clone()
+}
+
 /// The attributes of the first start tag named `element` (namespace prefix ignored).
-fn start_tag<'a>(xml: &'a str, element: &str) -> Option<&'a str> {
-    let pattern = Regex::new(&format!(r"<(?:[A-Za-z0-9_.-]+:)?{}\b([^>]*)>", regex::escape(element))).ok()?;
+fn start_tag<'a>(xml: &'a str, element: &'static str) -> Option<&'a str> {
+    static TAGS: LazyLock<Compiled> = LazyLock::new(Compiled::default);
+    let pattern = compiled(&TAGS, element, |name| format!(r"<(?:[A-Za-z0-9_.-]+:)?{name}\b([^>]*)>"))?;
     pattern.captures(xml).and_then(|c| c.get(1)).map(|m| m.as_str())
 }
 
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let pattern = Regex::new(&format!(r#"(?:^|\s){}\s*=\s*(?:"([^"]*)"|'([^']*)')"#, regex::escape(name))).ok()?;
+fn attribute(tag: &str, name: &'static str) -> Option<String> {
+    static ATTRIBUTES: LazyLock<Compiled> = LazyLock::new(Compiled::default);
+    let pattern = compiled(&ATTRIBUTES, name, |name| format!(r#"(?:^|\s){name}\s*=\s*(?:"([^"]*)"|'([^']*)')"#))?;
     let found = pattern.captures(tag)?;
     let raw = found.get(1).or_else(|| found.get(2))?.as_str();
     Some(unescape(raw)).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
@@ -101,8 +114,9 @@ pub fn parse_appx_manifest(xml: &str) -> Option<Appx> {
     let xml = without_comments(xml);
     let identity = start_tag(&xml, "Identity")?;
     let application = start_tag(&xml, "Application")?;
+    static DISPLAY_NAME: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?s)<(?:[A-Za-z0-9_.-]+:)?DisplayName>\s*([^<]*?)\s*<").ok());
     let display_name = start_tag(&xml, "Properties").and_then(|_| {
-        let re = Regex::new(r"(?s)<(?:[A-Za-z0-9_.-]+:)?DisplayName>\s*([^<]*?)\s*<").ok()?;
+        let re = DISPLAY_NAME.as_ref()?;
         re.captures(&xml).and_then(|c| c.get(1)).map(|m| unescape(m.as_str()))
     });
     Some(Appx {
@@ -258,6 +272,19 @@ pub(super) mod tests {
         assert_eq!(parse_appx_manifest(&appx("X", "ms-resource:Title")).and_then(|a| a.display_name), None);
         assert_eq!(parse_game_config(CONFIG), Some(GameConfig { executable: Some("Ara.exe".into()), display_name: Some("Ara: History Untold".into()) }));
         assert_eq!(parse_game_config("<Package/>"), None, "an app, not a game");
+    }
+
+    #[test]
+    fn tags_and_attributes_are_found_on_every_call() {
+        // The patterns are compiled once per name; each call still reads its own text.
+        for _ in 0..2 {
+            let tag = start_tag(r#"<a:Executable Name='Ara &amp; Co.exe' Id="Game">"#, "Executable");
+            assert_eq!(tag, Some(r#" Name='Ara &amp; Co.exe' Id="Game""#));
+            assert_eq!(tag.and_then(|t| attribute(t, "Name")).as_deref(), Some("Ara & Co.exe"));
+            assert_eq!(tag.and_then(|t| attribute(t, "Id")).as_deref(), Some("Game"));
+        }
+        assert_eq!(start_tag("<ExecutableList>", "Executable"), None, "a longer name is another tag");
+        assert_eq!(attribute(r#" DefaultDisplayName="X""#, "Name"), None, "a longer name is another attribute");
     }
 
     #[test]

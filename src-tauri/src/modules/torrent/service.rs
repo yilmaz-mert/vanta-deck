@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use librqbit::api::{Api, TorrentIdOrHash};
 use librqbit::dht::DhtPersistenceConfig;
@@ -40,7 +40,7 @@ use super::install_run::{self, EngineRun, Installs, Started};
 use super::installer::{self, VerifyProgress, VerifyReport};
 use super::payload;
 use super::model::{
-    AutoInstallStage, AutoInstallStop, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DestinationSpace, DownloadFailure,
+    AutoInstallStage, AutoInstallStop, AutoInstallView, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DestinationSpace, DownloadFailure,
     InspectSource, InspectState, InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallPlan, InstallProgress, InstallTarget,
     PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame, PriorityMode, ProbeReport, Preview, PreviewFile, SetupInfo, TorrentProgress, TorrentRow,
     TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
@@ -68,8 +68,8 @@ use crate::core::{magnet, shell};
 
 /// A preview step (`InspectUpdate`), to every window.
 pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
-/// The downloads (`TorrentProgress`): looked at every second, sent when they
-/// changed and a window is there to show them.
+/// The downloads (`TorrentProgress`): looked at every second, sent to each
+/// shown window that does not have them yet.
 pub const PROGRESS_EVENT: &str = "vanta://torrent-progress";
 /// Finished downloads out of the engine (`CompletedUpdate`), on every change.
 pub const COMPLETED_EVENT: &str = "vanta://torrent-completed";
@@ -102,6 +102,10 @@ const PUMP_FIRST: Duration = Duration::from_secs(15);
 /// How long the library gets to answer `GameInstalled`.
 const LIBRARY_WAIT: Duration = Duration::from_secs(120);
 const BYTES_PER_MIB: f64 = 1_048_576.0;
+/// How long an answer to "which windows can be seen" is used without asking
+/// again, and at most how often a running install's snapshot reaches the
+/// windows nobody sees.
+const SHOWN_FOR: Duration = Duration::from_secs(1);
 
 /// A source checked on the Rust side, ready to be read.
 enum Source {
@@ -139,9 +143,13 @@ struct Inner {
     /// The last figures of every download, the last minute and this session.
     meter: Mutex<Meter>,
     /// What the windows have.
-    sent: Mutex<Option<TorrentProgress>>,
+    sent: Mutex<Sent>,
+    /// Which windows can be seen (progress goes only to those).
+    viewers: Arc<Viewers>,
     /// Completed records being verified (one run per record).
     verifying: Mutex<HashSet<i64>>,
+    /// What each finished download's folder held when last read, by record.
+    surveys: Mutex<HashMap<i64, Survey>>,
     /// The ready game being moved into its place.
     placing: Mutex<Option<Placing>>,
     /// What the taskbar button shows of all this.
@@ -166,6 +174,69 @@ struct Placing {
     id: i64,
     name: String,
     cancel: Arc<AtomicBool>,
+}
+
+/// The downloads last sent, and the windows that have them.
+#[derive(Default)]
+struct Sent {
+    progress: Option<TorrentProgress>,
+    to: HashSet<String>,
+}
+
+/// Which windows can be seen. Asking waits for the main thread, so it is
+/// asked off the async workers; the last answer serves whoever cannot wait.
+#[derive(Default)]
+struct Viewers {
+    /// The windows shown at the last look, and when that was.
+    last: Mutex<Option<(Instant, Vec<String>)>>,
+    asking: AtomicBool,
+}
+
+impl Viewers {
+    /// Looks now.
+    async fn ask(&self, app: &AppHandle) -> Vec<String> {
+        let handle = app.clone();
+        let shown = tauri::async_runtime::spawn_blocking(move || shell::shown_windows(&handle))
+            .await
+            // What cannot be told counts as shown.
+            .unwrap_or_else(|_| app.webview_windows().into_keys().collect());
+        *lock(&self.last) = Some((Instant::now(), shown.clone()));
+        shown
+    }
+
+    /// The last answer (`None`: there is none yet); one older than
+    /// [`SHOWN_FOR`] is asked again in the background.
+    fn known(self: &Arc<Self>, app: &AppHandle) -> Option<Vec<String>> {
+        let last = lock(&self.last).clone();
+        let stale = last.as_ref().is_none_or(|(at, _)| at.elapsed() >= SHOWN_FOR);
+        if stale && !self.asking.swap(true, Ordering::SeqCst) {
+            let (viewers, app) = (self.clone(), app.clone());
+            tauri::async_runtime::spawn(async move {
+                viewers.ask(&app).await;
+                viewers.asking.store(false, Ordering::SeqCst);
+            });
+        }
+        last.map(|(_, shown)| shown)
+    }
+}
+
+/// What `payload::detect` found in a finished download's folder, and the
+/// facts it holds for.
+struct Survey {
+    key: SurveyKey,
+    payload: payload::Payload,
+}
+
+/// A record's facts and its folder's last change (an entry added, removed or
+/// renamed in it): when any differs, the folder is read again.
+#[derive(PartialEq, Eq)]
+struct SurveyKey {
+    folder: String,
+    files: usize,
+    bytes: u64,
+    installed_at: Option<i64>,
+    wiped: bool,
+    modified: Option<SystemTime>,
 }
 
 /// Holds `Inner::placing` for one move; free again when dropped.
@@ -197,9 +268,10 @@ impl Torrents {
         let autopilot = restored_autopilot(&db)?;
         let runs_root = app.path().app_local_data_dir()?.join(sidecar::RUNS_DIR);
         let taskbar = Arc::new(Feed::new(app.clone()));
+        let viewers = Arc::new(Viewers::default());
         Ok(Self {
             inner: Arc::new(Inner {
-                installs: Installs::with_emitter(install_emitter(app.clone(), db.clone(), taskbar.clone())),
+                installs: Installs::with_emitter(install_emitter(app.clone(), db.clone(), taskbar.clone(), viewers.clone())),
                 taskbar,
                 app,
                 db,
@@ -215,8 +287,10 @@ impl Torrents {
                 completion: Mutex::new(Watch::default()),
                 downloading_seen: Mutex::new(HashSet::new()),
                 meter: Mutex::new(Meter::default()),
-                sent: Mutex::new(None),
+                sent: Mutex::new(Sent::default()),
+                viewers,
                 verifying: Mutex::new(HashSet::new()),
+                surveys: Mutex::new(HashMap::new()),
                 placing: Mutex::new(None),
                 runs_root,
                 probes: Mutex::new(HashMap::new()),
@@ -655,27 +729,42 @@ impl Torrents {
         let rows = self.rows(session);
         self.inner.taskbar.downloads(&rows);
         let progress = lock(&self.inner.meter).report(rows);
-        self.send(progress);
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let shown = torrents.inner.viewers.ask(&torrents.inner.app).await;
+            torrents.send(progress, &shown);
+        });
     }
 
-    /// Sends the downloads unless the windows have exactly this already.
-    fn send(&self, progress: TorrentProgress) {
+    /// Sends the downloads to the windows in `shown` that do not have exactly
+    /// this already.
+    fn send(&self, progress: TorrentProgress, shown: &[String]) {
         // Held while sending, so two of them never overtake each other.
-        let mut sent = lock(&self.inner.sent);
-        if sent.as_ref() == Some(&progress) {
-            return;
+        let mut guard = lock(&self.inner.sent);
+        let sent = &mut *guard;
+        if sent.progress.as_ref() != Some(&progress) {
+            sent.progress = Some(progress);
+            sent.to.clear();
         }
-        match self.inner.app.emit(PROGRESS_EVENT, &progress) {
-            Ok(()) => *sent = Some(progress),
-            Err(err) => tracing::warn!(error = %err, "could not emit torrent-progress"),
+        let Some(progress) = &sent.progress else { return };
+        for label in shown {
+            if sent.to.contains(label) {
+                continue;
+            }
+            match self.inner.app.emit_to(label.as_str(), PROGRESS_EVENT, progress) {
+                Ok(()) => {
+                    sent.to.insert(label.clone());
+                }
+                Err(err) => tracing::warn!(error = %err, "could not emit torrent-progress"),
+            }
         }
     }
 
-    /// Whether a window is there to show them. One shown later gets what it
-    /// missed with the next tick (the tray widget also asks for the list).
-    async fn watched(&self) -> bool {
-        let app = self.inner.app.clone();
-        tauri::async_runtime::spawn_blocking(move || shell::any_window_shown(&app)).await.unwrap_or(true)
+    /// Whether a window lacks `progress`: it changed, or a window has not had
+    /// it (it was hidden then). Asks nothing of the windows.
+    fn lacking(&self, progress: &TorrentProgress) -> bool {
+        let sent = lock(&self.inner.sent);
+        sent.progress.as_ref() != Some(progress) || self.inner.app.webview_windows().keys().any(|label| !sent.to.contains(label))
     }
 
     fn spawn_progress_loop(&self) {
@@ -718,11 +807,13 @@ impl Torrents {
                     meter.second(&rows);
                     meter.report(rows)
                 };
-                // Nothing new (all paused, stalled, no downloads) or nobody
-                // looking (a game is played, the app is in the tray): no event.
-                let news = lock(&torrents.inner.sent).as_ref() != Some(&progress);
-                if news && torrents.watched().await {
-                    torrents.send(progress);
+                // Nothing new (all paused, stalled, no downloads) and every
+                // window has it: no event. Nobody looking (a game is played,
+                // the app is in the tray): none either; a window shown again
+                // gets it with the next tick.
+                if torrents.lacking(&progress) {
+                    let shown = torrents.inner.viewers.ask(&torrents.inner.app).await;
+                    torrents.send(progress, &shown);
                 }
             }
         });
@@ -807,7 +898,7 @@ impl Torrents {
         drop(handle);
         self.publish_progress(&session);
         self.publish_completed(Vec::new()).await;
-        self.completed()
+        self.completed(false)
             .await?
             .into_iter()
             .find(|c| c.id == completed_id)
@@ -815,21 +906,53 @@ impl Torrents {
     }
 
     /// Every finished download out of the engine, newest first, with the
-    /// installer found in its folder.
-    pub async fn completed(&self) -> AppResult<Vec<CompletedDownload>> {
+    /// installer found in its folder. A folder is read again when its record
+    /// or its own entries changed, and for every record with `look_again`
+    /// (the user came back to the list: something deeper may have changed).
+    pub async fn completed(&self, look_again: bool) -> AppResult<Vec<CompletedDownload>> {
         let records = self.inner.db.run(|c| repo::list_completed(c)).await?;
         let mut views = self.pilot().views();
+        let torrents = self.clone();
         blocking(move || {
-            Ok(records
+            let ids: HashSet<i64> = records.iter().map(|(id, _)| *id).collect();
+            let items = records
                 .into_iter()
-                .map(|(id, record)| CompletedDownload { auto_install: views.remove(&id), ..describe(id, &record) })
-                .collect())
+                .map(|(id, record)| {
+                    let (present, found) = torrents.survey(id, &record, look_again);
+                    CompletedDownload { auto_install: views.remove(&id), ..describe(id, &record, present, &found) }
+                })
+                .collect();
+            // A record that is gone takes its survey along.
+            lock(&torrents.inner.surveys).retain(|id, _| ids.contains(id));
+            Ok(items)
         })
         .await
     }
 
+    /// Whether record `id`'s folder is there, and what it holds: the last
+    /// survey while it still holds, else the folder is read. Blocking.
+    fn survey(&self, id: i64, record: &CompletedRecord, look_again: bool) -> (bool, payload::Payload) {
+        let folder = Path::new(&record.output_folder);
+        let meta = std::fs::metadata(folder).ok();
+        let present = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let key = SurveyKey {
+            folder: record.output_folder.clone(),
+            files: record.files.len(),
+            bytes: record.total_bytes,
+            installed_at: record.installed.as_ref().map(|game| game.at),
+            wiped: record.setup_wiped,
+            modified: meta.and_then(|m| m.modified().ok()),
+        };
+        if !look_again && let Some(known) = lock(&self.inner.surveys).get(&id).filter(|known| known.key == key) {
+            return (present, known.payload.clone());
+        }
+        let payload = payload::detect(folder);
+        lock(&self.inner.surveys).insert(id, Survey { key, payload: payload.clone() });
+        (present, payload)
+    }
+
     async fn publish_completed(&self, just_finished: Vec<String>) {
-        match self.completed().await {
+        match self.completed(false).await {
             Ok(items) => {
                 if let Err(err) = self.inner.app.emit(COMPLETED_EVENT, CompletedUpdate { items, just_finished }) {
                     tracing::warn!(error = %err, "could not emit torrent-completed");
@@ -911,6 +1034,8 @@ impl Torrents {
         }
         let result = self.run_verify(id).await;
         lock(&self.inner.verifying).remove(&id);
+        // Read again with the next list.
+        lock(&self.inner.surveys).remove(&id);
         result
     }
 
@@ -1412,13 +1537,18 @@ impl Torrents {
             .filter(|run| run.phase == InstallPhase::Running)
             .map(|run| run.name)
             .or_else(|| lock(&self.inner.placing).as_ref().map(|p| p.name.clone()));
-        let step = self.pilot().pump(&Situation { slot_holder, games });
-        if step.changed {
-            self.publish_completed(Vec::new()).await;
-        }
-        if let Some(id) = step.start {
-            self.save_row(id).await;
-            self.auto_start(id).await;
+        let verifying = lock(&self.inner.verifying).iter().copied().collect();
+        let now = Situation { slot_holder, slot_claimed: self.inner.installs.is_claimed(), verifying, games };
+        let (step, shown) = {
+            let mut pilot = self.pilot();
+            let shown = pilot.views();
+            (pilot.pump(&now), shown)
+        };
+        match step.start {
+            // Sent once the start goes ahead (`try_auto_start`).
+            Some(id) => self.auto_start(id, shown).await,
+            None if step.changed => self.publish_completed(Vec::new()).await,
+            None => {}
         }
         let planned = self.downloads_planned();
         if self.pilot().take_sleep(planned) {
@@ -1434,15 +1564,28 @@ impl Torrents {
         !planned.is_empty() && handles(session).iter().any(|h| planned.contains(&h.info_hash().as_string()))
     }
 
-    async fn auto_start(&self, id: i64) {
+    /// Starts record `id`'s chain; `shown` = the cards as they were before the
+    /// line moved.
+    async fn auto_start(&self, id: i64, shown: HashMap<i64, AutoInstallView>) {
         let Err(halt) = self.try_auto_start(id).await else { return };
         tracing::info!(completed_id = id, ?halt, "a planned install did not start");
+        if halt == Halt::Later {
+            // Nothing was written or sent for this start: only a card that
+            // changed otherwise is sent.
+            let unchanged = {
+                let mut pilot = self.pilot();
+                pilot.not_started(id, halt);
+                pilot.views() == shown
+            };
+            if !unchanged {
+                self.publish_completed(Vec::new()).await;
+            }
+            return;
+        }
         self.pilot().not_started(id, halt);
         self.save_row(id).await;
         self.publish_completed(Vec::new()).await;
-        if halt != Halt::Later {
-            self.inner.autopilot_wake.notify_one();
-        }
+        self.inner.autopilot_wake.notify_one();
     }
 
     /// Starts record `id`'s planned install with the engine: its default
@@ -1457,6 +1600,9 @@ impl Torrents {
         if self.ensure_not_moving(id).is_err() || lock(&self.inner.verifying).contains(&id) {
             return Err(Halt::Later);
         }
+        // It goes ahead: the card waits for the prompt.
+        self.save_row(id).await;
+        self.publish_completed(Vec::new()).await;
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await.map_err(failed)?;
         let target = self.pilot().ticket(id).map(|t| t.target.clone()).ok_or(Halt::Stop(AutoInstallStop::InstallFailed))?;
         if record.engine_failed.as_deref() == Some(sidecar::PINNED_SHA256) || in_place(&record) {
@@ -2099,11 +2245,10 @@ fn in_place(record: &CompletedRecord) -> bool {
     record.installed.as_ref().is_some_and(|game| same_folder(&game.folder, &record.output_folder))
 }
 
-/// A record as the list shows it, with what was found in its folder. Blocking.
-fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
+/// A record as the list shows it, with whether its folder is there and what
+/// was found in it.
+fn describe(id: i64, record: &CompletedRecord, present: bool, found: &payload::Payload) -> CompletedDownload {
     let folder = PathBuf::from(&record.output_folder);
-    let present = folder.is_dir();
-    let found = payload::detect(&folder);
     CompletedDownload {
         id,
         name: record.name.clone(),
@@ -2135,10 +2280,27 @@ fn describe(id: i64, record: &CompletedRecord) -> CompletedDownload {
 
 /// Every install snapshot: to the windows, to the taskbar button, and a
 /// finished one (or an archive the engine cannot unpack) into the download's
-/// record.
-fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>) -> impl Fn(&InstallProgress) + Send + Sync + 'static {
+/// record. A running snapshot reaches the windows shown; every window gets a
+/// new phase, and one running snapshot per [`SHOWN_FOR`] at most.
+fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>, viewers: Arc<Viewers>) -> impl Fn(&InstallProgress) + Send + Sync + 'static {
+    // The last snapshot every window got: its run, phase and when.
+    let to_all: Mutex<Option<(u64, InstallPhase, Instant)>> = Mutex::new(None);
     move |progress| {
-        if let Err(err) = app.emit(install_run::INSTALL_EVENT, progress) {
+        let everyone = {
+            let (mut last, now) = (lock(&to_all), Instant::now());
+            let due = to_every_window(last.as_ref(), progress, now);
+            if due {
+                *last = Some((progress.run_id, progress.phase, now));
+            }
+            due
+        };
+        // Not known yet which windows are shown: every window.
+        let shown = if everyone { None } else { viewers.known(&app) };
+        let sent = match shown {
+            Some(shown) => shown.iter().try_for_each(|label| app.emit_to(label.as_str(), install_run::INSTALL_EVENT, progress)),
+            None => app.emit(install_run::INSTALL_EVENT, progress),
+        };
+        if let Err(err) = sent {
             tracing::warn!(error = %err, "could not emit install-progress");
         }
         taskbar.install(progress);
@@ -2167,6 +2329,15 @@ fn install_emitter(app: AppHandle, db: Db, taskbar: Arc<Feed>) -> impl Fn(&Insta
             });
         }
     }
+}
+
+/// Whether an install snapshot goes to every window, also those nobody sees:
+/// a new run or phase, anything but a running one, and a running one once
+/// [`SHOWN_FOR`] passed since the last that did.
+fn to_every_window(last: Option<&(u64, InstallPhase, Instant)>, progress: &InstallProgress, now: Instant) -> bool {
+    last.is_none_or(|(run, phase, at)| {
+        *run != progress.run_id || *phase != progress.phase || progress.phase != InstallPhase::Running || now.saturating_duration_since(*at) >= SHOWN_FOR
+    })
 }
 
 /// Writes how a run ended into its download's record and sends the list again.
@@ -2291,6 +2462,27 @@ mod tests {
         // Finished: exactly what is verified; checked above fetched never underflows.
         assert_eq!(shown_progress(200 * MIB, 200 * MIB, 10, 20), 200 * MIB);
         assert_eq!(shown_progress(0, 0, 0, 0), 0);
+    }
+
+    #[test]
+    fn hidden_windows_get_a_running_install_once_a_second_and_every_new_phase() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let snapshot = |run: u64, phase: InstallPhase| InstallProgress {
+            run_id: run,
+            phase,
+            ..install_run::new_progress(1, "Game".into(), r"D:\Games\Game".into(), InstallEngine::Arc, None, true, 0)
+        };
+        let running = snapshot(1, InstallPhase::Running);
+        assert!(to_every_window(None, &running, at(0)), "the first one");
+        let last = (1, InstallPhase::Running, at(0));
+        assert!(!to_every_window(Some(&last), &running, at(250)));
+        assert!(!to_every_window(Some(&last), &running, at(999)));
+        assert!(to_every_window(Some(&last), &running, at(1_000)), "a second later");
+        assert!(to_every_window(Some(&last), &snapshot(1, InstallPhase::Completed), at(10)), "the end");
+        assert!(to_every_window(Some(&last), &snapshot(2, InstallPhase::Running), at(10)), "another run");
+        let ended = (1, InstallPhase::Cancelled, at(0));
+        assert!(to_every_window(Some(&ended), &snapshot(1, InstallPhase::Cancelled), at(10)), "a change after the end");
     }
 
     #[test]
@@ -2433,11 +2625,12 @@ mod tests {
             engine_failed: None,
             setup_wiped: false,
         };
-        let shown = describe(4, &record);
+        let found = payload::detect(Path::new(&record.output_folder));
+        let shown = describe(4, &record, false, &found);
         assert_eq!(shown.installed, None, "the game's folder is gone: it can be installed again");
         assert_eq!((shown.id, shown.present, shown.file_count, shown.kind), (4, false, 1, PayloadKind::Unknown));
         let installed = Some(Installed { at: 10, folder: std::env::temp_dir().to_string_lossy().into_owned() });
-        assert_eq!(describe(4, &CompletedRecord { installed: installed.clone(), ..record }).installed, installed, "known after a restart");
+        assert_eq!(describe(4, &CompletedRecord { installed: installed.clone(), ..record }, false, &found).installed, installed, "known after a restart");
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { ArrowRight, Gamepad2, Play } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useCatalog } from "@/app/catalog";
 import { loadHardware, useHardware } from "@/app/hardware";
-import { formatAgo, useCloud } from "@/app/cloud";
+import { formatAgo, useCloud, useCloudGames } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
@@ -22,6 +22,7 @@ import { flyToGame, openStageOf } from "@/features/library";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
 import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { whenVisible } from "@/lib/visible-interval";
 import { HardwareStrip } from "./HardwareStrip";
 import { formatCount, getT, useT } from "@/i18n";
 
@@ -51,9 +52,13 @@ export function OverviewPage() {
     introPlayed = true;
     // The fan service may have been started or stopped since: at every visit.
     void loadHardware();
-    ensureGameStorage();
-    ensureSystemScan();
     ensureDriveTotals();
+    // These walk every game folder and the caches: not while the window waits
+    // hidden in the tray (a start with Windows), only once somebody looks.
+    return whenVisible(() => {
+      ensureGameStorage();
+      ensureSystemScan();
+    });
   }, []);
   const hardware = useHardware((s) => s.state?.status.state === "running");
 
@@ -115,6 +120,7 @@ function Stage() {
   const navigate = useUiStore((s) => s.navigate);
   const cloudGames = useCloud((s) => s.games);
   const connected = useCloud((s) => s.status?.connected ?? false);
+  useCloudGames();
 
   const { games: top, played } = featuredGames(games, 1);
   const game = top[0];
@@ -305,8 +311,11 @@ function QuietRow() {
   const cloudLoad = useCloud((s) => s.load);
   const cloudStatus = useCloud((s) => s.status);
   const cloudGames = useCloud((s) => s.games);
-  const rows = useTorrents((s) => s.rows);
-  const install = useTorrents((s) => (isInstalling(s.install) ? s.install : null));
+  useCloudGames();
+  // Only what the row shows: a new list or install snapshot alone re-renders nothing.
+  const unlisted = useTorrents((s) => s.rows === null);
+  const installName = useTorrents((s) => (isInstalling(s.install) ? s.install.name : null));
+  const installPercent = useTorrents((s) => (isInstalling(s.install) ? s.install.percent : null));
   const { active, speed } = useDownloadSummary();
 
   // The most crowded drive if one is, else the system drive.
@@ -333,10 +342,10 @@ function QuietRow() {
                 warn: pending > 0,
               };
 
-  const ratio = install ? installRatio(install) : null;
-  const downloads: Pick<QuietProps, "value" | "sub" | "live"> = install
-    ? { value: ratio === null ? q.installing : `${q.installing} ${formatPercent(ratio)}`, sub: install.name, live: true }
-    : rows === null
+  const ratio = installRatio({ percent: installPercent });
+  const downloads: Pick<QuietProps, "value" | "sub" | "live"> = installName !== null
+    ? { value: ratio === null ? q.installing : `${q.installing} ${formatPercent(ratio)}`, sub: installName, live: true }
+    : unlisted
       ? { value: null, sub: null }
       : active > 0
         ? { value: formatSpeed(speed), sub: q.downloading(formatCount(active)), live: true }

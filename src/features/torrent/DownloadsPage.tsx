@@ -80,7 +80,6 @@ function useTorrentDrop(): boolean {
 
 export function DownloadsPage() {
   const t = useT().torrent;
-  const rows = useTorrents((s) => s.rows);
   const completed = useTorrents((s) => s.completed);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
   // By id: the dialog follows the list (and closes once the download is cleaned up).
@@ -117,20 +116,7 @@ export function DownloadsPage() {
       <AddPanel />
       <DiskStrip aside={<LimitControl />} />
 
-      {rows === null ? null : rows.length === 0 ? (
-        completed === null || completed.length === 0 ? <EmptyDownloads /> : null
-      ) : rows.length === 1 && rows[0] ? (
-        <FocusedDownload row={rows[0]} onRemove={() => rows[0] && setRemoving(rows[0])} />
-      ) : (
-        <>
-          <AggregateCard />
-          <ul className="mt-3 grid grid-cols-1 items-stretch gap-3 @4xl:grid-cols-2" aria-label={t.page.listLabel}>
-            {rows.map((row) => (
-              <DownloadRow key={row.id} row={row} onRemove={() => setRemoving(row)} />
-            ))}
-          </ul>
-        </>
-      )}
+      <ActiveDownloads noCompleted={completed === null || completed.length === 0} onRemove={setRemoving} />
 
       <CompletedDownloads items={completed ?? []} onInstall={(item) => setInstallFor(item.id)} />
 
@@ -153,6 +139,30 @@ export function DownloadsPage() {
       <InstallDialog item={installing?.kind === "ready" ? null : installing} onClose={() => setInstallFor(null)} />
       <ReadyGameDialog item={installing?.kind === "ready" ? installing : null} onClose={() => setInstallFor(null)} />
     </div>
+  );
+}
+
+/**
+ * The running downloads, apart from the page: `rows` changes every second, and
+ * only this part (the focused card, the aggregate card and the list) follows it.
+ */
+function ActiveDownloads({ noCompleted, onRemove }: { noCompleted: boolean; onRemove: (row: TorrentRow) => void }) {
+  const t = useT().torrent;
+  const rows = useTorrents((s) => s.rows);
+
+  return rows === null ? null : rows.length === 0 ? (
+    noCompleted ? <EmptyDownloads /> : null
+  ) : rows.length === 1 && rows[0] ? (
+    <FocusedDownload row={rows[0]} onRemove={() => rows[0] && onRemove(rows[0])} />
+  ) : (
+    <>
+      <AggregateCard />
+      <ul className="mt-3 grid grid-cols-1 items-stretch gap-3 @4xl:grid-cols-2" aria-label={t.page.listLabel}>
+        {rows.map((row) => (
+          <DownloadRow key={row.id} row={row} onRemove={() => onRemove(row)} />
+        ))}
+      </ul>
+    </>
   );
 }
 

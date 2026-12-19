@@ -813,6 +813,8 @@ impl CloudSave {
         self.require_connected().await?;
         let subjects = self.db.run(|c| backup_all_subjects(c)).await?;
         let run = self.jobs.begin_bulk(subjects.len())?;
+        // The run's bar shows now; each game then announces only its end.
+        self.changed();
         let result = self.backup_each(&subjects, &run).await;
         drop(run);
         // The last job announced its end while the run still was at work.
@@ -864,7 +866,8 @@ impl CloudSave {
     async fn run_backup(&self, game: &GameRef, force: bool, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
         let _job = self.jobs.begin_backup(game, cancel)?;
         let began = unix_now();
-        self.changed();
+        // No `changed()` here: the row learns of the start from its progress
+        // event, and every view that lists games would read them all again.
         let result = self.backup_locked(game, force, cancel).await;
         if matches!(result, Ok(_) | Err(AppError::Cancelled)) {
             self.settle(game, began).await;

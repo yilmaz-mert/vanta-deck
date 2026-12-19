@@ -101,7 +101,7 @@ pub async fn torrent_release(torrents: State<'_, Torrents>, id: usize) -> AppRes
 
 #[tauri::command]
 pub async fn torrent_completed_list(torrents: State<'_, Torrents>) -> AppResult<Vec<CompletedDownload>> {
-    torrents.completed().await
+    torrents.completed(true).await
 }
 
 /// Returns the bytes freed (`0` without `delete_files`).

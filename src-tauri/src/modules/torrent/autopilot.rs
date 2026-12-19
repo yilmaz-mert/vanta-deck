@@ -142,6 +142,11 @@ struct Entry {
 pub struct Situation {
     /// What holds the install slot now (a run from the dialog, a move).
     pub slot_holder: Option<String>,
+    /// The install slot is taken, also before its run shows (a prompt being
+    /// answered, a run about to end).
+    pub slot_claimed: bool,
+    /// Finished downloads whose files are being checked now.
+    pub verifying: Vec<i64>,
     /// The games open now.
     pub games: Vec<String>,
 }
@@ -303,6 +308,12 @@ impl Autopilot {
             } else if let Some(holder) = &now.slot_holder {
                 entry.stage = Stage::Queued;
                 entry.waiting_for = Some(holder.clone());
+            } else if now.slot_claimed || now.verifying.contains(&entry.ticket.completed_id) {
+                // Nothing to name yet: it waits as it is.
+                if entry.stage != Stage::Queued {
+                    entry.stage = Stage::Queued;
+                    entry.waiting_for = None;
+                }
             } else {
                 entry.stage = Stage::Permission;
                 entry.waiting_for = None;
@@ -598,18 +609,32 @@ mod tests {
         let mut pilot = Autopilot::default();
         queued(&mut pilot, 1, false, false);
         queued(&mut pilot, 2, false, false);
-        let playing = Situation { slot_holder: None, games: vec!["Celeste".into()] };
+        let playing = Situation { games: vec!["Celeste".into()], ..free() };
         assert_eq!(pilot.pump(&playing).start, None);
         let first = view(&pilot, 1);
         assert_eq!(first.as_ref().map(|v| (v.stage, v.waiting_for.clone())), Some((Stage::WaitingGame, Some("Celeste".into()))));
         assert_eq!(view(&pilot, 2).map(|v| (v.stage, v.waiting_for)), Some((Stage::Queued, Some("Game 1".into()))));
         assert!(!pilot.pump(&playing).changed, "the same again changes nothing");
 
-        let manual = Situation { slot_holder: Some("Tunic".into()), games: Vec::new() };
+        let manual = Situation { slot_holder: Some("Tunic".into()), ..free() };
         assert_eq!(pilot.pump(&manual).start, None);
         assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.waiting_for)), Some((Stage::Queued, Some("Tunic".into()))));
         assert_eq!(pilot.pump(&free()).start, Some(1), "the game closed and the slot is free");
         assert_eq!(view(&pilot, 1).and_then(|v| v.waiting_for), None);
+    }
+
+    #[test]
+    fn a_slot_taken_before_its_run_shows_or_a_record_being_checked_starts_nothing() {
+        let mut pilot = Autopilot::default();
+        queued(&mut pilot, 1, false, false);
+        let shown = pilot.views();
+        let claimed = Situation { slot_claimed: true, ..free() };
+        let checked = Situation { verifying: vec![1], ..free() };
+        for now in [&claimed, &claimed, &claimed, &checked, &checked, &checked] {
+            assert_eq!(pilot.pump(now), Pump { start: None, changed: false });
+            assert_eq!(pilot.views(), shown, "no state changes while it waits");
+        }
+        assert_eq!(pilot.pump(&Situation { verifying: vec![2], ..free() }).start, Some(1), "another record's check is not in the way");
     }
 
     #[test]

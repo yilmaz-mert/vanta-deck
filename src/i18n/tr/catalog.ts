@@ -69,6 +69,7 @@ export const catalog = {
     bulkOnlyFirstHint: "Sonrakiler kapalı eklenir; istediğini sonra listeden açarsın.",
     bulkStart: (n: number) => (n === 0 ? "Hepsini ekle" : `${n} adresi ekle`),
     bulkDone: (added: number, failed: number) => (failed === 0 ? `${added} katalog eklendi` : `${added} katalog eklendi, ${failed} adres eklenemedi`),
+    bulkStillOn: (n: number) => (n === 1 ? "Eklendi ama kapatılamadı" : `${n} katalog eklendi ama kapatılamadı`),
     added: (name: string) => `${name} eklendi`,
     entries: (n: number) => `${n} oyun okundu.`,
     loading: "Yükleniyor…",

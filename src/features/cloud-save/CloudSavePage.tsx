@@ -8,10 +8,10 @@ import {
   formatAgo,
   formatDateTime,
   linkBackup,
-  loadCloudGames,
   mutateCloudGame,
   scanRemote,
   useCloud,
+  useCloudGames,
 } from "@/app/cloud";
 import { formatBytes, formatPlaytime, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -53,9 +53,8 @@ export function CloudSavePage() {
     if (query !== "") setQuery("");
   }
 
-  useEffect(() => {
-    loadCloudGames();
-  }, []);
+  // Read again at every visit: saves change on disk without any event.
+  useCloudGames(true);
 
   if (load === "offline") {
     return (

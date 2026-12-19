@@ -13,7 +13,6 @@ import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { ensurePresence, useUninstall } from "@/app/uninstall";
-import { CloudSavePage } from "@/features/cloud-save";
 import "@/features/cloud-save/cloudCommands";
 import "@/features/catalog/catalogCommands";
 import "@/features/game-mode/gameModeCommands";
@@ -51,6 +50,8 @@ const loadHardware = () => import("@/features/hardware/HardwarePage");
 const HardwarePage = lazy(() => loadHardware().then((m) => ({ default: m.HardwarePage })));
 const loadLibrary = () => import("@/features/library/LibraryPage");
 const LibraryPage = lazy(() => loadLibrary().then((m) => ({ default: m.LibraryPage })));
+const loadCloudSave = () => import("@/features/cloud-save/CloudSavePage");
+const CloudSavePage = lazy(() => loadCloudSave().then((m) => ({ default: m.CloudSavePage })));
 
 /**
  * Loaded one at a time while the shell is idle: a page opened for the first
@@ -58,7 +59,7 @@ const LibraryPage = lazy(() => loadLibrary().then((m) => ({ default: m.LibraryPa
  * `Suspense` fallback), and the page state lives in zustand, whose updates a
  * transition cannot hold back. The palette and Settings first, the library next.
  */
-const WARM_UP = [loadPalette, loadSettings, loadLibrary, loadDownloads, loadCatalog, loadMaintenance, loadHardware, loadNetwork];
+const WARM_UP = [loadPalette, loadSettings, loadLibrary, loadDownloads, loadCloudSave, loadCatalog, loadMaintenance, loadHardware, loadNetwork];
 
 /** One width for every page; the cover grid widens further, a game's page keeps the reading width. */
 function pageWidth(page: PageId, inDetail: boolean): string {

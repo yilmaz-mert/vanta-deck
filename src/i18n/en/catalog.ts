@@ -71,6 +71,7 @@ export const catalog: Messages["catalog"] = {
     bulkStart: (n: number) => (n === 0 ? "Add all" : n === 1 ? "Add 1 address" : `Add ${n} addresses`),
     bulkDone: (added: number, failed: number) =>
       `${added} ${added === 1 ? "catalog" : "catalogs"} added${failed === 0 ? "" : `, ${failed} ${failed === 1 ? "address" : "addresses"} failed`}`,
+    bulkStillOn: (n: number) => (n === 1 ? "Added, but could not be turned off" : `${n} added, but could not be turned off`),
     added: (name: string) => `${name} added`,
     entries: (n: number) => (n === 1 ? "1 game read." : `${n} games read.`),
     loading: "Loading…",

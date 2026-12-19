@@ -1,5 +1,5 @@
 import { AppWindow, ArrowDown, ArrowRight, CloudUpload, Download, Maximize2, PackageOpen, Pause, Play, Power } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, useCloud } from "@/app/cloud";
 import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
 import { ensureLibrary, featuredGames, formatLastPlayed, launchGame, useLibrary } from "@/app/library";
@@ -44,14 +44,14 @@ export function TrayWidget() {
   const w = t.tray;
   const snapshot = useCoreStatus((s) => s.snapshot);
   const running = snapshot.state === "ready";
-  const downloads = useTorrentStatus();
-  const showDownloads = downloads.lead !== null;
+  // Only which cards stand, not the numbers: those change every second, in `DownloadsArea` alone.
+  const [cards, setCards] = useState<DownloadCards>(NO_CARDS);
   // The flyout never scrolls: each card takes the room of a game row.
-  const gameRows = 3 - (showDownloads ? 1 : 0) - (downloads.install ? 1 : 0);
+  const gameRows = 3 - (cards.downloads ? 1 : 0) - (cards.install ? 1 : 0);
   const gamesLoaded = useLibrary((s) => s.load !== "loading");
   const cloudLoaded = useCloud((s) => s.load !== "loading");
   const gameModeRead = useGameMode((s) => s.read);
-  const complete = snapshot.state !== "loading" && gamesLoaded && cloudLoaded && downloads.loaded && gameModeRead;
+  const complete = snapshot.state !== "loading" && gamesLoaded && cloudLoaded && cards.loaded && gameModeRead;
 
   // Rust builds the window hidden and shows it once everything stands: no empty card, nothing that moves.
   useEffect(() => {
@@ -109,12 +109,7 @@ export function TrayWidget() {
 
       <div className="relative flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-3 pb-2.5">
         <CloudCard />
-        {/* Spoken when something starts or ends; the numbers change every second. */}
-        <p role="status" className="sr-only">
-          {t.overview.activity.status(downloads.active, downloads.install?.name ?? null)}
-        </p>
-        {downloads.install ? <InstallCard install={downloads.install} /> : null}
-        {showDownloads ? <DownloadsCard status={downloads} compact={downloads.install !== null} /> : null}
+        <DownloadsArea onCards={setCards} />
         <QuickLaunch rowCount={gameRows} />
       </div>
 
@@ -130,6 +125,40 @@ export function TrayWidget() {
       </footer>
       <WidgetNotices />
     </div>
+  );
+}
+
+/** Which download cards stand (each takes a game row) and whether Rust has answered. */
+interface DownloadCards {
+  downloads: boolean;
+  install: boolean;
+  loaded: boolean;
+}
+
+const NO_CARDS: DownloadCards = { downloads: false, install: false, loaded: false };
+
+/**
+ * The live downloads and install. Every progress tick renders this part only;
+ * the widget hears (before paint) just when a card comes or goes, or the first
+ * answer arrives.
+ */
+function DownloadsArea({ onCards }: { onCards: (cards: DownloadCards) => void }) {
+  const t = useT();
+  const downloads = useTorrentStatus();
+  const showDownloads = downloads.lead !== null;
+  const installing = downloads.install !== null;
+  const { loaded } = downloads;
+  useLayoutEffect(() => onCards({ downloads: showDownloads, install: installing, loaded }), [onCards, showDownloads, installing, loaded]);
+
+  return (
+    <>
+      {/* Spoken when something starts or ends; the numbers change every second. */}
+      <p role="status" className="sr-only">
+        {t.overview.activity.status(downloads.active, downloads.install?.name ?? null)}
+      </p>
+      {downloads.install ? <InstallCard install={downloads.install} /> : null}
+      {showDownloads ? <DownloadsCard status={downloads} compact={downloads.install !== null} /> : null}
+    </>
   );
 }
 

@@ -21,10 +21,17 @@ pub async fn hardware_get_state(hardware: State<'_, Hardware>) -> AppResult<Hard
 /// Nothing is measured for a window nobody can see.
 #[tauri::command]
 pub async fn hardware_next_telemetry(window: WebviewWindow, hardware: State<'_, Hardware>, after: Option<u64>) -> AppResult<Arc<Telemetry>> {
-    while !window.is_visible()? || window.is_minimized()? {
+    while !seen(&window).await? {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     hardware.next_telemetry(after).await
+}
+
+/// Whether the window is neither hidden nor minimized. Asks the main thread,
+/// so off the async workers.
+async fn seen(window: &WebviewWindow) -> AppResult<bool> {
+    let window = window.clone();
+    tauri::async_runtime::spawn_blocking(move || Ok(window.is_visible()? && !window.is_minimized()?)).await?
 }
 
 /// Downloads the pinned PawnIO files and installs (repairs, updates) the

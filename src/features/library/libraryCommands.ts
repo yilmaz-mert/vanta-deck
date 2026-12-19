@@ -3,7 +3,7 @@
  * scan/add. Imported for its side effect by the main shell.
  */
 import { CircleCheck, CirclePause, CirclePlay, FilePlus2, FolderSearch, Gamepad2, type LucideIcon, Play } from "lucide-react";
-import { compareRecent, launchGame, mutateGame, pickAndScan, useLibrary } from "@/app/library";
+import { byRecent, launchGame, mutateGame, pickAndScan, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { registerCommandProvider } from "@/features/command-palette/commandRegistry";
 import { getT } from "@/i18n";
@@ -39,7 +39,7 @@ registerCommandProvider("library", () => {
   ];
 
   // Recently played first so the likeliest targets top the unfiltered list.
-  const ordered = [...games].sort(compareRecent);
+  const ordered = [...games].sort(byRecent());
   const gameCommands = ordered.flatMap((game) => [
     ...(game.id in running
       ? []

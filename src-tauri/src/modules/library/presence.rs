@@ -1,7 +1,8 @@
 //! Whether the games of the library are still on this PC (Step 15.9.1).
 //!
 //! # Interface
-//! - [`look`] — what differs from the records. Reads only.
+//! - [`look`] — what differs from the records. Reads only; a store's records
+//!   only when one of its games needs them (an `.exe` missing, or back).
 //!
 //! A game that went is not forgotten: its record is set aside (`gone_at`) with
 //! its playtime and notes, and taken out again when the game is back. So a
@@ -81,32 +82,47 @@ fn drive_is_there(path: &Path) -> bool {
     path.ancestors().last().is_some_and(Path::is_dir)
 }
 
-/// The ids each store (other than Steam) listed, for the stores whose
-/// records could be read.
-pub type Listings = HashMap<Store, HashSet<String>>;
+/// The ids a store (other than Steam) lists; `None` when its records cannot
+/// be read.
+pub type Listing = Option<HashSet<String>>;
+
+/// What the other stores list; each is read once, and only when asked about.
+struct Listings<'a> {
+    read: &'a dyn Fn(Store) -> Listing,
+    cache: RefCell<HashMap<Store, Option<Rc<HashSet<String>>>>>,
+}
+
+impl Listings<'_> {
+    fn ids(&self, store: Store) -> Option<Rc<HashSet<String>>> {
+        self.cache.borrow_mut().entry(store).or_insert_with(|| (self.read)(store).map(Rc::new)).clone()
+    }
+}
 
 /// A store game other than Steam's: its store and id.
 fn store_game(game: &Game) -> Option<(Store, &str)> {
     game.store.filter(|s| *s != Store::Steam).zip(game.store_id.as_deref())
 }
 
-/// `listed`: the library as it is shown; `aside`: the records set aside.
+/// `listed`: the library as it is shown; `aside`: the records set aside;
+/// `read_store`: a store's records, asked for only when a game needs them.
 /// Blocking.
-pub fn look(listed: &[Game], aside: &[Game], handed_over: &HashSet<String>, steam_root: Option<&Path>, stores: &Listings) -> Vec<Found> {
+pub fn look(listed: &[Game], aside: &[Game], handed_over: &HashSet<String>, steam_root: Option<&Path>, read_store: &dyn Fn(Store) -> Listing) -> Vec<Found> {
     let shelves = Shelves { root: steam_root, libraries: OnceCell::new(), read: RefCell::default() };
+    let stores = Listings { read: read_store, cache: RefCell::default() };
+    let stores = &stores;
     let gone = listed.iter().filter_map(|game| went(game, listed, handed_over, &shelves, stores).map(|finding| Found { game: game.clone(), finding }));
     let back = aside.iter().filter_map(|game| came_back(game, listed, &shelves, stores).map(|finding| Found { game: game.clone(), finding }));
     gone.chain(back).collect()
 }
 
-fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &Shelves<'_>, stores: &Listings) -> Option<Finding> {
+fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &Shelves<'_>, stores: &Listings<'_>) -> Option<Finding> {
     let exe = Path::new(&game.exe_path);
     if !is_missing(exe) {
         return None;
     }
     if let Some((store, id)) = store_game(game) {
-        let unlisted = stores.get(&store).is_some_and(|ids| !ids.contains(id));
-        return ((unlisted || handed_over.contains(&game.id)) && drive_is_there(exe)).then_some(Finding::Gone);
+        let unlisted = || stores.ids(store).is_some_and(|ids| !ids.contains(id));
+        return (drive_is_there(exe) && (handed_over.contains(&game.id) || unlisted())).then_some(Finding::Gone);
     }
     let Some(place) = steam::place_of(Path::new(&game.install_dir)) else {
         return (handed_over.contains(&game.id) && drive_is_there(exe)).then_some(Finding::Gone);
@@ -121,11 +137,11 @@ fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &S
     }
 }
 
-fn came_back(game: &Game, listed: &[Game], shelves: &Shelves<'_>, stores: &Listings) -> Option<Finding> {
+fn came_back(game: &Game, listed: &[Game], shelves: &Shelves<'_>, stores: &Listings<'_>) -> Option<Finding> {
     let there = Path::new(&game.exe_path).is_file();
     if let Some((store, id)) = store_game(game) {
         // Its files are back; a store that does not list it yet is still installing it.
-        return (there && stores.get(&store).is_none_or(|ids| ids.contains(id))).then_some(Finding::Back);
+        return (there && stores.ids(store).is_none_or(|ids| ids.contains(id))).then_some(Finding::Back);
     }
     let Some(place) = steam::place_of(Path::new(&game.install_dir)) else {
         return there.then_some(Finding::Back);
@@ -151,6 +167,7 @@ fn moved(game: &Game, place: &Place, folder: &Path) -> Option<Finding> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
 
     use super::*;
@@ -192,11 +209,11 @@ mod tests {
 
         fn listed(&self, handed_over: &[&str]) -> Vec<Finding> {
             let handed_over = handed_over.iter().map(|id| (*id).to_owned()).collect();
-            findings(look(std::slice::from_ref(&self.game), &[], &handed_over, Some(&self.steam), &Listings::default()))
+            findings(look(std::slice::from_ref(&self.game), &[], &handed_over, Some(&self.steam), &no_store))
         }
 
         fn aside(&self) -> Vec<Finding> {
-            findings(look(&[], std::slice::from_ref(&self.game), &HashSet::new(), Some(&self.steam), &Listings::default()))
+            findings(look(&[], std::slice::from_ref(&self.game), &HashSet::new(), Some(&self.steam), &no_store))
         }
 
         fn clean(self) -> AppResult<()> {
@@ -214,20 +231,38 @@ mod tests {
         let mut game = record(&dir, None)?;
         game.store = Some(Store::Epic);
         game.store_id = Some("n:i:Control".into());
-        let look_with = |stores: &Listings| findings(look(std::slice::from_ref(&game), &[], &HashSet::new(), None, stores));
-        let listing = |ids: &[&str]| Listings::from([(Store::Epic, ids.iter().map(|id| (*id).to_owned()).collect())]);
+        let reads = Cell::new(0);
+        let look_with = |ids: Option<&[&str]>| findings(look(std::slice::from_ref(&game), &[], &HashSet::new(), None, &epic(&reads, ids)));
+        let back = |ids: Option<&[&str]>| findings(look(&[], std::slice::from_ref(&game), &HashSet::new(), None, &epic(&reads, ids)));
+
+        assert!(look_with(Some(&[])).is_empty(), "its files are there");
+        assert_eq!(reads.get(), 0, "Epic is not read while the game's files are there");
 
         fs::remove_file(&game.exe_path)?;
-        assert!(look_with(&Listings::default()).is_empty(), "Epic could not be read: nothing is said");
-        assert!(look_with(&listing(&["n:i:Control"])).is_empty(), "still listed: an update replaces files");
-        assert_eq!(look_with(&listing(&[])), [Finding::Gone]);
+        assert!(look_with(None).is_empty(), "Epic could not be read: nothing is said");
+        assert!(look_with(Some(&["n:i:Control"])).is_empty(), "still listed: an update replaces files");
+        assert_eq!(look_with(Some(&[])), [Finding::Gone]);
+        reads.set(0);
+        assert!(back(Some(&["n:i:Control"])).is_empty());
+        assert_eq!(reads.get(), 0, "Epic is not read for a set-aside game whose files are still away");
 
         fs::write(&game.exe_path, b"MZ")?;
-        let back = |stores: &Listings| findings(look(&[], std::slice::from_ref(&game), &HashSet::new(), None, stores));
-        assert!(back(&listing(&[])).is_empty(), "files back, Epic not done yet");
-        assert_eq!(back(&listing(&["n:i:Control"])), [Finding::Back]);
+        assert!(back(Some(&[])).is_empty(), "files back, Epic not done yet");
+        assert_eq!(back(Some(&["n:i:Control"])), [Finding::Back]);
         fs::remove_dir_all(base)?;
         Ok(())
+    }
+
+    fn no_store(_: Store) -> Listing {
+        None
+    }
+
+    /// Epic lists `ids`, or cannot be read (`None`); every read is counted.
+    fn epic<'a>(reads: &'a Cell<u32>, ids: Option<&'a [&'a str]>) -> impl Fn(Store) -> Listing + 'a {
+        move |store| {
+            reads.set(reads.get() + 1);
+            (store == Store::Epic).then_some(ids).flatten().map(|ids| ids.iter().map(|id| (*id).to_owned()).collect())
+        }
     }
 
     fn findings(found: Vec<Found>) -> Vec<Finding> {
@@ -317,7 +352,7 @@ mod tests {
         assert_eq!(bench.aside(), [moved]);
 
         let there = record(&dir, Some(APP))?;
-        let both = look(&[bench.game.clone(), there], &[], &HashSet::new(), Some(&bench.steam), &Listings::default());
+        let both = look(&[bench.game.clone(), there], &[], &HashSet::new(), Some(&bench.steam), &no_store);
         assert_eq!(findings(both), [Finding::Gone], "the user had added it at its new place");
         bench.clean()
     }

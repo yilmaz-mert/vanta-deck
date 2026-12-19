@@ -1,6 +1,6 @@
 import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, Gamepad2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useCloud } from "@/app/cloud";
+import { useCloud, useCloudGames } from "@/app/cloud";
 import { formatBytes, formatLastPlayed, formatPlaytime } from "@/app/library";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -159,6 +159,7 @@ function GamesPanel({ className }: { className?: string }) {
   const st = t.maintenance.storage;
   const games = useSystem((s) => s.games);
   const cloudGames = useCloud((s) => s.games);
+  useCloudGames();
   const [sort, setSort] = useState<GameSort>("smart");
   const [all, setAll] = useState(false);
 

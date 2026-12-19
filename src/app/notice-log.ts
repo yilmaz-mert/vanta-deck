@@ -71,6 +71,24 @@ export function holds(notice: Pick<Notice, "tone" | "kind">, playing: boolean): 
   return playing && notice.kind !== undefined && notice.tone !== "error";
 }
 
+/** What waits for the summary: all it reads of a notice. */
+export type HeldNotice = Pick<Notice, "kind" | "subject">;
+
+/** At most this many notices wait; a quiet spell of days must not grow without end. */
+export const HELD_LIMIT = 200;
+
+/**
+ * `notice` put after what waits. A subject already waiting under the same
+ * kind adds nothing to the summary and is not kept again; past `limit` the
+ * oldest falls off.
+ */
+export function hold(held: readonly HeldNotice[], notice: HeldNotice, limit = HELD_LIMIT): HeldNotice[] {
+  const kind = notice.kind ?? "other";
+  const known = notice.subject !== undefined && held.some((n) => (n.kind ?? "other") === kind && n.subject === notice.subject);
+  if (known) return [...held];
+  return [...held, { kind: notice.kind, subject: notice.subject }].slice(-limit);
+}
+
 export interface HeldGroup {
   kind: NoticeKind;
   count: number;

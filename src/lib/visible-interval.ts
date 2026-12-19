@@ -26,3 +26,22 @@ export function everyWhileVisible(tick: () => void, ms: number): () => void {
     document.removeEventListener("visibilitychange", onChange);
   };
 }
+
+/**
+ * Runs `run` once, as soon as somebody can see the window: at once when they
+ * can, else when it comes out of the tray. Returns the cleanup of an effect
+ * (nothing runs after it).
+ */
+export function whenVisible(run: () => void): () => void {
+  if (!document.hidden) {
+    run();
+    return () => {};
+  }
+  const onChange = () => {
+    if (document.hidden) return;
+    document.removeEventListener("visibilitychange", onChange);
+    run();
+  };
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}

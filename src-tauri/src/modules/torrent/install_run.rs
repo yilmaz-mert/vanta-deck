@@ -9,8 +9,9 @@
 //!   or the run ends (error, close, dismissal).
 //! - [`Installs::begin`] publishes the started run and follows it on a task of
 //!   its own until it ends, whichever comes first:
-//!   - wizard ([`Started::Wizard`]): every [`INSTALL_TICK`] the folder size,
-//!     the helper processes and whether the installer process (pid + start
+//!   - wizard ([`Started::Wizard`]): every [`INSTALL_TICK`] the helper
+//!     processes, the folder size (walked less often as it fills,
+//!     [`walk_every`]) and whether the installer process (pid + start
 //!     time) is still there. The run ends on the installer's exit code
 //!     ([`RunningSetup::wait`]) **or** when its process is gone for
 //!     [`MISSES_TO_END`] ticks (the code is then given [`LATE_EXIT_GRACE`]
@@ -45,7 +46,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::engine::{self, EngineState, LineBuffer};
 use super::installer::{self, Helper};
@@ -61,6 +62,10 @@ pub const INSTALL_EVENT: &str = "vanta://install-progress";
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 /// How often a running installer's folder and processes are looked at.
 const INSTALL_TICK: Duration = Duration::from_secs(2);
+/// The wizard's folder is walked every tick while it is small; each
+/// [`FILES_PER_EXTRA_SECOND`] files it holds add a second, up to [`WALK_SLOWEST`].
+const FILES_PER_EXTRA_SECOND: u64 = 5_000;
+const WALK_SLOWEST: Duration = Duration::from_secs(10);
 /// Ticks in a row the installer's process may be missing before the run ends
 /// without its exit code.
 const MISSES_TO_END: u8 = 2;
@@ -146,6 +151,12 @@ impl Installs {
         let run = self.inner.next_run.fetch_add(1, Ordering::SeqCst) + 1;
         *busy = Some(run);
         Ok(InstallSlot { inner: self.inner.clone(), run })
+    }
+
+    /// Whether a run holds the install slot, also before it shows (its prompt
+    /// is being answered) and until it lets go.
+    pub fn is_claimed(&self) -> bool {
+        lock(&self.inner.busy).is_some()
     }
 
     pub fn status(&self) -> Option<InstallProgress> {
@@ -330,6 +341,7 @@ impl Installs {
             tokio::pin!(closed);
             let mut scanner = HelperScan::new();
             let mut liveness = Liveness::default();
+            let mut next_walk = Instant::now();
             let exit = loop {
                 let gone = tokio::select! {
                     exit = &mut closed => break joined(exit),
@@ -339,16 +351,22 @@ impl Installs {
                             return;
                         }
                         let folder = target.clone();
+                        let walk = Instant::now() >= next_walk;
                         let looked = tokio::task::spawn_blocking(move || {
                             let seen = scanner.scan(pid);
-                            (scanner, seen, installer::dir_size(&folder))
+                            (scanner, seen, walk.then(|| installer::dir_tally(&folder)))
                         })
                         .await;
                         match looked {
-                            Ok((back, seen, written)) => {
+                            Ok((back, seen, walked)) => {
                                 scanner = back;
+                                if let Some((_, files)) = walked {
+                                    next_walk = Instant::now() + walk_every(files);
+                                }
                                 installs.update(run, |p| {
-                                    p.written_bytes = written;
+                                    if let Some((written, _)) = walked {
+                                        p.written_bytes = written;
+                                    }
                                     p.redist_running = seen.redist;
                                     p.file_check_open = seen.file_check;
                                 });
@@ -542,10 +560,10 @@ impl EngineWatch {
     }
 
     /// The engine's process (pid from the start, else from `hello`) missing
-    /// for [`MISSES_TO_END`] looks in a row.
+    /// for [`MISSES_TO_END`] looks in a row. Only that process is refreshed.
     fn process_gone(&mut self) -> bool {
         let Some(pid) = self.pid.or(self.state.pid) else { return false };
-        self.liveness.observe(self.scanner.scan(Some(pid)).installer)
+        self.liveness.observe(self.scanner.start_time(pid))
     }
 }
 
@@ -653,6 +671,12 @@ impl Liveness {
         self.missed = if same { 0 } else { self.missed.saturating_add(1) };
         self.missed >= MISSES_TO_END
     }
+}
+
+/// How long the wizard's folder rests after a walk that counted `files`:
+/// 2 s, plus a second per [`FILES_PER_EXTRA_SECOND`] files, at most 10 s.
+fn walk_every(files: u64) -> Duration {
+    (INSTALL_TICK + Duration::from_secs(files / FILES_PER_EXTRA_SECOND)).min(WALK_SLOWEST)
 }
 
 /// A started run: the repack's wizard, or the install engine.
@@ -770,6 +794,17 @@ impl HelperScan {
         }
         seen
     }
+
+    /// The start time of `pid` alone, when it is in the table; only that
+    /// process is refreshed.
+    fn start_time(&mut self, pid: u32) -> Option<u64> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate};
+        // Without a process table the process counts as present, as in `scan`.
+        let Some(system) = self.0.as_mut() else { return Some(0) };
+        let pid = Pid::from_u32(pid);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+        system.process(pid).map(sysinfo::Process::start_time)
+    }
 }
 
 #[cfg(test)]
@@ -784,6 +819,25 @@ mod tests {
 
     fn progress(completed_id: i64) -> InstallProgress {
         new_progress(completed_id, "Game".into(), r"D:\Games\Game".into(), InstallEngine::Wizard, Some(4242), true, 1_000)
+    }
+
+    #[test]
+    fn a_full_folder_is_walked_less_often() {
+        assert_eq!(walk_every(0), INSTALL_TICK, "a small folder: every tick");
+        assert_eq!(walk_every(4_999), INSTALL_TICK);
+        assert_eq!(walk_every(20_000), Duration::from_secs(6));
+        assert_eq!(walk_every(40_000), WALK_SLOWEST);
+        assert_eq!(walk_every(u64::MAX), WALK_SLOWEST, "never slower than 10 s");
+    }
+
+    #[test]
+    fn one_process_is_found_without_the_whole_table() {
+        // Read only: this test's own process.
+        let mut scanner = HelperScan::new();
+        let me = std::process::id();
+        let alone = scanner.start_time(me);
+        assert!(alone.is_some());
+        assert_eq!(HelperScan::new().scan(Some(me)).installer, alone, "the same start time as a full look");
     }
 
     #[test]

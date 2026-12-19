@@ -567,7 +567,13 @@ pub fn suggested_name(title: &str) -> String {
 
 /// Total size of the files under `dir`, links not followed. Blocking.
 pub fn dir_size(dir: &Path) -> u64 {
+    dir_tally(dir).0
+}
+
+/// [`dir_size`] and how many files it counted. Blocking.
+pub fn dir_tally(dir: &Path) -> (u64, u64) {
     let mut total = 0_u64;
+    let mut files = 0_u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(read) = fs::read_dir(&dir) else { continue };
@@ -580,10 +586,11 @@ pub fn dir_size(dir: &Path) -> u64 {
                 stack.push(entry.path());
             } else {
                 total = total.saturating_add(meta.len());
+                files += 1;
             }
         }
     }
-    total
+    (total, files)
 }
 
 /// Deletes the downloaded files listed in `files` from `root`, then the
@@ -980,6 +987,7 @@ mod tests {
         write(&root.join("a.bin"), &[0; 10])?;
         write(&root.join("sub").join("b.bin"), &[0; 32])?;
         assert_eq!(dir_size(&root), 42);
+        assert_eq!(dir_tally(&root).0, 42);
         fs::remove_dir_all(root)?;
         Ok(())
     }

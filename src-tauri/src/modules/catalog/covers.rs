@@ -17,13 +17,19 @@
 //!    `$APPDATA/catalog-images/`.
 //!
 //! Only an answer is remembered: a timeout, a refusal (`429`, `5xx`…) or an
-//! unreadable reply leaves no `not_found` behind ([`record`]).
+//! unreadable reply leaves no `not_found` behind ([`record`]). Such a failure
+//! is kept in memory for [`FAILURE_PAUSE`] instead, so a page visited again
+//! does not queue the same lookups at once ([`Lookups`]).
+//!
+//! The queue has no cancel, so it keeps itself short: when a lookup's turn
+//! comes and [`STILL_WANTED`] newer ones have been asked for since (the user
+//! paged on), it ends without a request and without an event.
 //!
 //! Every address is on a fixed Steam host, fetched through `core::net`;
 //! nothing remote reaches the webview, which gets the local path in
 //! `vanta://catalog-covers-updated`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -69,6 +75,11 @@ const MAX_SOURCE_PIXELS: u64 = 40_000_000;
 const JPEG_QUALITY: u8 = 82;
 /// A result must share every word of the name (`match_score` > 300).
 const MIN_SCORE: u32 = 301;
+/// A lookup is still made when at most this many were asked for after it
+/// (two pages of cards); an older one is a page the user has left.
+const STILL_WANTED: u64 = 48;
+/// A title whose lookup failed (timeout, refusal) is not asked for again this soon.
+const FAILURE_PAUSE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
 pub struct Covers {
@@ -82,8 +93,44 @@ struct Inner {
     dir: PathBuf,
     permits: Semaphore,
     last_request: tokio::sync::Mutex<Option<Instant>>,
-    /// Keys being looked up now: a second request for one waits for the first's event.
-    in_flight: Mutex<HashSet<String>>,
+    lookups: Mutex<Lookups>,
+}
+
+/// The lookup queue's bookkeeping (pure: no network, no clock of its own).
+#[derive(Default)]
+struct Lookups {
+    /// Keys queued or being looked up: a second request for one waits for the first's event.
+    in_flight: HashSet<String>,
+    /// Counts every lookup asked for; each gets the next number.
+    asked: u64,
+    /// Keys whose last lookup failed, and when.
+    failed: HashMap<String, Instant>,
+}
+
+impl Lookups {
+    /// The lookup's number when `key` is to be looked up; `None` when it
+    /// already is, or failed less than [`FAILURE_PAUSE`] ago.
+    fn enqueue(&mut self, key: &str, now: Instant) -> Option<u64> {
+        self.failed.retain(|_, at| now.saturating_duration_since(*at) < FAILURE_PAUSE);
+        if self.failed.contains_key(key) || !self.in_flight.insert(key.to_owned()) {
+            return None;
+        }
+        self.asked += 1;
+        Some(self.asked)
+    }
+
+    /// Whether lookup `ticket` is still worth a request now that its turn has come.
+    fn still_wanted(&self, ticket: u64) -> bool {
+        self.asked.saturating_sub(ticket) <= STILL_WANTED
+    }
+
+    /// `key`'s lookup ended (or was dropped); `failed`: Steam gave no answer.
+    fn finish(&mut self, key: &str, failed: bool, now: Instant) {
+        self.in_flight.remove(key);
+        if failed {
+            self.failed.insert(key.to_owned(), now);
+        }
+    }
 }
 
 /// How one lookup ended, once Steam answered.
@@ -103,7 +150,7 @@ impl Covers {
                 dir,
                 permits: Semaphore::new(LOOKUPS_AT_ONCE),
                 last_request: tokio::sync::Mutex::new(None),
-                in_flight: Mutex::new(HashSet::new()),
+                lookups: Mutex::new(Lookups::default()),
             }),
         }
     }
@@ -128,14 +175,15 @@ impl Covers {
             })
             .await?;
         for (key, title) in wanted {
-            if !self.in_flight().insert(key.clone()) {
+            let Some(ticket) = self.lookups().enqueue(&key, Instant::now()) else {
                 continue;
-            }
+            };
             let covers = self.clone();
             tauri::async_runtime::spawn(async move {
-                let resolved = covers.look_up(&key, &title).await;
-                covers.in_flight().remove(&key);
-                if let Err(err) = covers.inner.app.emit(COVERS_UPDATED_EVENT, resolved) {
+                let resolved = covers.look_up(&key, &title, ticket).await;
+                if let Some(resolved) = resolved
+                    && let Err(err) = covers.inner.app.emit(COVERS_UPDATED_EVENT, resolved)
+                {
                     tracing::warn!(error = %err, "could not emit catalog-covers-updated");
                 }
             });
@@ -143,17 +191,26 @@ impl Covers {
         Ok(known)
     }
 
-    fn in_flight(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.inner.in_flight.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lookups(&self) -> std::sync::MutexGuard<'_, Lookups> {
+        self.inner.lookups.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// One title, start to end.
-    async fn look_up(&self, key: &str, title: &str) -> CoverResolved {
+    /// One title, start to end. `None`: dropped unasked, the page has moved on.
+    async fn look_up(&self, key: &str, title: &str, ticket: u64) -> Option<CoverResolved> {
         let Ok(_slot) = self.inner.permits.acquire().await else {
-            return CoverResolved { key: key.to_owned(), image_path: None };
+            self.lookups().finish(key, false, Instant::now());
+            return Some(CoverResolved { key: key.to_owned(), image_path: None });
         };
+        if !self.lookups().still_wanted(ticket) {
+            self.lookups().finish(key, false, Instant::now());
+            return None;
+        }
         let found = self.find(key, title).await;
-        CoverResolved { key: key.to_owned(), image_path: record(&self.inner.db, key, found).await }
+        let failed = found.is_err();
+        // Stored first: a request in between finds the answer, not an empty queue.
+        let image_path = record(&self.inner.db, key, found).await;
+        self.lookups().finish(key, failed, Instant::now());
+        Some(CoverResolved { key: key.to_owned(), image_path })
     }
 
     async fn find(&self, key: &str, title: &str) -> AppResult<Outcome> {
@@ -529,6 +586,30 @@ mod tests {
         assert!(shrink(&png(9_000, 2)?).is_err());
         assert!(shrink(b"not a picture").is_err());
         Ok(())
+    }
+
+    #[test]
+    fn only_the_newest_lookups_are_made_and_a_failure_waits() {
+        let start = Instant::now();
+        let mut lookups = Lookups::default();
+        let first = lookups.enqueue("a", start);
+        assert_eq!(first, Some(1));
+        assert_eq!(lookups.enqueue("a", start), None, "already queued");
+        for n in 0..STILL_WANTED {
+            assert!(lookups.enqueue(&format!("k{n}"), start).is_some());
+        }
+        assert!(first.is_some_and(|t| lookups.still_wanted(t)), "{STILL_WANTED} newer ones: still on the page");
+        assert!(lookups.enqueue("one more", start).is_some());
+        assert!(first.is_some_and(|t| !lookups.still_wanted(t)), "the page was left");
+        assert!(lookups.still_wanted(lookups.asked));
+
+        lookups.finish("a", true, start);
+        assert_eq!(lookups.enqueue("a", start + Duration::from_secs(60)), None, "failed a minute ago");
+        let later = start + FAILURE_PAUSE;
+        assert!(lookups.enqueue("a", later).is_some(), "asked again after the pause");
+        lookups.finish("a", false, later);
+        assert!(lookups.enqueue("a", later).is_some(), "an answer or a drop leaves no pause");
+        assert!(lookups.failed.is_empty(), "expired failures are let go");
     }
 
     #[test]

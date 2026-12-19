@@ -1,6 +1,6 @@
 import { Info, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useId } from "react";
-import { useAutomation } from "@/app/automation";
+import { useAutomation, useAutomationStatus } from "@/app/automation";
 import { saveGameMode, setGameMode, useGameMode } from "@/app/game-mode";
 import { dpiAvailable, fansAvailability, overlaps } from "@/app/game-mode-view";
 import { useFreshHardware } from "@/app/hardware";
@@ -40,6 +40,7 @@ export function GameModeSection() {
   const switching = useGameMode((st) => st.switching);
   const rules = useAutomation((st) => st.rules);
   const plan = useAutomation((st) => st.status?.powerPlan ?? null);
+  useAutomationStatus();
   const openSettings = useUiStore((u) => u.openSettings);
   const services = useServicesNow();
   useFreshHardware();

@@ -2,6 +2,8 @@
 //!
 //! # Interface
 //! - [`plan`]: how this game goes, or why it does not. Reads only.
+//! - [`check`]: [`plan`]'s gates again, without measuring the folder: the
+//!   confirmed dialog's second look.
 //!   - [`Method::Steam`]: Steam removes it and asks the user itself.
 //!   - [`Method::Own`]: the game's own Inno uninstaller does, in its own window.
 //!   - [`Method::Windows`]: another installer registered the folder; only
@@ -235,6 +237,16 @@ fn from_gate(err: MoveError) -> AppError {
 /// `listed`: whether another installer registered a folder with Windows
 /// (`inno::is_listed`; tests pass their own answer).
 pub fn plan(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) -> AppResult<Route> {
+    route(game, around, listed, true)
+}
+
+/// Every gate of [`plan`], without walking the folder: `files`, `bytes`,
+/// `links` and `contents` stay empty. No gate depends on that walk.
+pub fn check(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) -> AppResult<Route> {
+    route(game, around, listed, false)
+}
+
+fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, measure: bool) -> AppResult<Route> {
     let stored = PathBuf::from(game.install_dir.trim());
     let bare = |method: Method| UninstallPlan {
         method,
@@ -271,17 +283,15 @@ pub fn plan(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) 
     } else if around.held.iter().any(|held| held.hold == Hold::InUse && held.blocks(&folder)) {
         return Err(UninstallError::InUse.into());
     }
-    let TreeSize { files, bytes, links } = tree_size(&folder);
-    let (contents, more_contents) = contents_of(&folder);
-    let plan = UninstallPlan {
-        files,
-        bytes,
-        links,
-        contents,
-        more_contents,
+    let mut plan = UninstallPlan {
         uninstaller: uninstaller.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()),
         ..bare(method)
     };
+    if measure {
+        let TreeSize { files, bytes, links } = tree_size(&folder);
+        let (contents, more_contents) = contents_of(&folder);
+        plan = UninstallPlan { files, bytes, links, contents, more_contents, ..plan };
+    }
     Ok(Route { plan, folder, uninstaller, steam_app_id: None })
 }
 
@@ -327,13 +337,14 @@ pub fn delete(route: &Route) -> UninstallReport {
 /// deleted: saves and mods may be in it. Blocking.
 pub fn run_own(route: &Route) -> AppResult<UninstallReport> {
     let exe = route.uninstaller.as_deref().ok_or(UninstallError::Changed)?;
+    let before = tree_size(&route.folder);
     let code = start_and_wait(exe)?;
     let deadline = Instant::now() + SETTLE;
     while code == Some(0) && exe.exists() && Instant::now() < deadline {
         std::thread::sleep(SETTLE_TICK);
     }
     tracing::info!(?code, gone = !exe.exists(), "the game's own uninstaller closed");
-    Ok(after_own(route, exe))
+    Ok(after_own(route, exe, before))
 }
 
 /// Waits inside this call; no argument is ever given. Started away from the
@@ -350,7 +361,8 @@ fn start_and_wait(exe: &Path) -> AppResult<Option<i32>> {
 }
 
 /// The folder read again after the uninstaller: gone when its uninstaller is.
-fn after_own(route: &Route, exe: &Path) -> UninstallReport {
+/// `before`: the folder as it was when the uninstaller started.
+fn after_own(route: &Route, exe: &Path, before: TreeSize) -> UninstallReport {
     if exe.exists() {
         return UninstallReport { left: tree_size(&route.folder).files, ..UninstallReport::default() };
     }
@@ -361,8 +373,8 @@ fn after_own(route: &Route, exe: &Path) -> UninstallReport {
     }
     UninstallReport {
         gone: true,
-        files: route.plan.files.saturating_sub(rest.files),
-        freed_bytes: route.plan.bytes.saturating_sub(rest.bytes),
+        files: before.files.saturating_sub(rest.files),
+        freed_bytes: before.bytes.saturating_sub(rest.bytes),
         left: rest.files + rest.links,
         record_removed: false,
     }
@@ -441,6 +453,9 @@ mod tests {
         assert_eq!(route.plan.folder, text(&bench.dir), "what the user confirms");
         assert_eq!((route.plan.contents.as_slice(), route.plan.more_contents), (["data".to_owned(), "h.exe".to_owned()].as_slice(), 0));
         assert!(bench.dir.join("h.exe").exists(), "a plan touches nothing");
+        let checked = check(&record(&bench.dir, None)?, &alone(), UNLISTED)?;
+        assert_eq!((checked.plan.method, checked.plan.folder.as_str(), checked.folder.as_path()), (Method::Folder, route.plan.folder.as_str(), route.folder.as_path()));
+        assert_eq!((checked.plan.files, checked.plan.bytes, checked.plan.contents.len()), (0, 0, 0), "the second look does not walk the folder");
 
         assert_eq!(delete(&route), UninstallReport { gone: true, files: 2, freed_bytes: 9, left: 0, record_removed: false });
         assert!(!bench.dir.exists() && neighbour.is_dir());
@@ -505,20 +520,21 @@ mod tests {
         let exe = bench.dir.join("unins000.exe");
         fs::write(&exe, b"x")?;
         fs::write(bench.dir.join("unins000.dat"), b"x")?;
-        let route = bench.plan(&alone())?;
-        let still = after_own(&route, &exe);
+        let route = check(&record(&bench.dir, None)?, &alone(), UNLISTED)?;
+        let before = tree_size(&bench.dir);
+        let still = after_own(&route, &exe, before);
         assert!(!still.gone && still.left == 4, "closed without removing: {still:?}");
 
         for removed in ["unins000.exe", "unins000.dat", "h.exe"] {
             fs::remove_file(bench.dir.join(removed))?;
         }
-        let report = after_own(&route, &exe);
+        let report = after_own(&route, &exe, before);
         assert_eq!((report.gone, report.files, report.left), (true, 3, 1));
         assert!(bench.dir.join("data").join("level0").exists(), "left for the user to decide");
         assert_eq!(bench.plan(&alone())?.plan.method, Method::Folder, "what is left can be deleted next");
 
         fs::remove_file(bench.dir.join("data").join("level0"))?;
-        assert_eq!(after_own(&route, &exe).left, 0);
+        assert_eq!(after_own(&route, &exe, before).left, 0);
         assert!(!bench.dir.exists(), "empty folders are not worth a question");
         bench.clean()
     }

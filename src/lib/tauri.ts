@@ -2473,6 +2473,12 @@ const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 const GAME_STATUS_EVENT = "vanta://game-status";
 /** Mirrors `library::service::LIBRARY_CHANGED_EVENT`; broadcast to every window. */
 const LIBRARY_CHANGED_EVENT = "vanta://library-changed";
+/**
+ * Mirrors `library::service::LIBRARY_GAME_CHANGED_EVENT`; broadcast to every
+ * window. One game changed (favourite, play state): its new row, in place of
+ * `library-changed`, so the list is not asked for again.
+ */
+const LIBRARY_GAME_CHANGED_EVENT = "vanta://library-game-changed";
 /** Mirrors `library::service::PRESENCE_EVENT`; broadcast to every window. */
 const LIBRARY_PRESENCE_EVENT = "vanta://library-presence";
 /** Mirrors `library::service::GAME_MOVE_EVENT`. */
@@ -2600,6 +2606,44 @@ function isGameModeView(p: unknown): p is GameModeView {
 
 function isLinkedBackup(p: unknown): p is LinkedBackup {
   return isRecord(p) && typeof p.gameId === "string" && typeof p.title === "string";
+}
+
+const isPlayState = oneOf<PlayState>({ playing: true, finished: true, dropped: true });
+const isStore = oneOf<Store>({ steam: true, epic: true, gog: true, ubisoft: true, xbox: true });
+
+function isGame(p: unknown): p is Game {
+  const text = (v: unknown) => typeof v === "string";
+  const textOrNull = (v: unknown) => v === null || typeof v === "string";
+  const num = (v: unknown) => typeof v === "number";
+  const numOrNull = (v: unknown) => v === null || typeof v === "number";
+  const bool = (v: unknown) => typeof v === "boolean";
+  return (
+    isRecord(p) &&
+    text(p.id) &&
+    text(p.title) &&
+    text(p.exePath) &&
+    text(p.installDir) &&
+    text(p.launchArgs) &&
+    textOrNull(p.coverPath) &&
+    textOrNull(p.heroPath) &&
+    textOrNull(p.logoPath) &&
+    textOrNull(p.accentColor) &&
+    numOrNull(p.steamgriddbId) &&
+    num(p.totalPlaytimeSecs) &&
+    numOrNull(p.lastPlayedAt) &&
+    bool(p.isFavorite) &&
+    (p.playState === null || isPlayState(p.playState)) &&
+    numOrNull(p.playStateAt) &&
+    num(p.addedAt) &&
+    num(p.updatedAt) &&
+    numOrNull(p.steamAppId) &&
+    bool(p.launchViaSteam) &&
+    (p.store === null || isStore(p.store)) &&
+    textOrNull(p.storeId) &&
+    bool(p.launchViaStore) &&
+    bool(p.runAsAdmin) &&
+    text(p.notes)
+  );
 }
 
 const isMovePhase = oneOf<GameMovePhase>({ scanning: true, copying: true, verifying: true, finalizing: true });
@@ -2887,6 +2931,13 @@ export const events = {
       : Promise.resolve(noopUnlisten),
   onLibraryChanged: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? listen(LIBRARY_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  /** One game's new row (favourite, play state); the rest of the list is unchanged. */
+  onLibraryGameChanged: (handler: (game: Game) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(LIBRARY_GAME_CHANGED_EVENT, (e) => {
+          if (isGame(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
   onLibraryPresence: (handler: (change: LibraryPresence) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(LIBRARY_PRESENCE_EVENT, (e) => {

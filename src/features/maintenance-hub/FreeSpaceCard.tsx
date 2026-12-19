@@ -1,5 +1,5 @@
 import { CloudAlert, CloudCheck, CloudOff, EyeOff, Gamepad2 } from "lucide-react";
-import { useCloud } from "@/app/cloud";
+import { useCloud, useCloudGames } from "@/app/cloud";
 import { formatBytes, formatPlaytime, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
@@ -72,6 +72,7 @@ export function FreeSpaceCard() {
 
 function Rows({ picks }: { picks: SpacePick<GameStorage>[] }) {
   const cloud = useCloud((s) => s.games);
+  useCloudGames();
   const byId = cloud ? new Map(cloud.map((c) => [c.gameId, c])) : null;
   return (
     <ul>

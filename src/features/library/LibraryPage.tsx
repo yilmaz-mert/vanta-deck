@@ -1,5 +1,5 @@
 import { CircleDashed, FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star, Store as StoreIcon } from "lucide-react";
-import { lazy, Suspense, useDeferredValue, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
 import { isStateSort, LIBRARY_SORTS, type LibrarySort, pickAndScan, selectGames, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,10 @@ function LibraryGridView() {
   // The store menu shows only while there are two sources or more.
   const sources = storeSources(games);
   const store = effectiveFilter(useLibraryView((s) => s.store), sources);
-  const visible = filterByStore(selectGames(games, deferredQuery, sort), store);
+  // Memoised with the (memo) grid: the urgent render of a keystroke still has
+  // the old deferred query, so it neither filters and sorts again nor redraws
+  // the grid; only the deferred render does, once.
+  const visible = useMemo(() => filterByStore(selectGames(games, deferredQuery, sort), store), [games, deferredQuery, sort, store]);
   const desktop = load !== "offline";
   const sourceName = (key: StoreFilter) => (key === "all" ? l.allStores : key === "other" ? l.otherSource : STORE_NAME[key].split(" ")[0]);
 

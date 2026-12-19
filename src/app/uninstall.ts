@@ -10,7 +10,7 @@ import { getT } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { errorMessage, events, type Game, IpcCallError, ipc, type LibraryPresence, type UninstallMethod, type UninstallPlan, type UninstallReport } from "@/lib/tauri";
 import { endOf, type UninstallEnd } from "@/lib/uninstall-rules";
-import { useCloud } from "./cloud";
+import { useCloud, watchCloudGames } from "./cloud";
 import { attempt, attemptDone } from "./library";
 import { notify } from "./notices";
 import { refreshCompleted } from "./torrents";
@@ -32,6 +32,17 @@ interface UninstallState {
 }
 
 export const useUninstall = create<UninstallState>()(() => ({ target: null, working: null, ended: null, failure: null, finished: 0 }));
+
+// The open dialog says whether the saves are backed up: it follows the
+// cloud list like a page that shows it (a backup from the dialog updates it).
+let releaseCloud: (() => void) | null = null;
+useUninstall.subscribe((s) => {
+  if (s.target !== null && releaseCloud === null) releaseCloud = watchCloudGames();
+  else if (s.target === null && releaseCloud !== null) {
+    releaseCloud();
+    releaseCloud = null;
+  }
+});
 
 export function openUninstall({ id, title, installDir, steamAppId }: UninstallTarget): void {
   useUninstall.setState({ target: { id, title, installDir, steamAppId } });

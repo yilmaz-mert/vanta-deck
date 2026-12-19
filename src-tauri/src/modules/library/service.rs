@@ -23,7 +23,7 @@ use super::model::{
     ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PlayState, PresenceChange, ScanRoot, SessionSource, missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
-use super::presence::{self, Finding, Found, Listings};
+use super::presence::{self, Finding, Found, Listing};
 use super::repo::{self, NewStoreGame, SlotOutcome, SlotWrite, ToneSource};
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
@@ -49,6 +49,9 @@ use crate::core::title::{match_score, normalize_title};
 pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
 /// Pushed to every window after any library mutation. Payload: none.
 pub const LIBRARY_CHANGED_EVENT: &str = "vanta://library-changed";
+/// Pushed to every window when only a game's favourite or play state changed
+/// (instead of [`LIBRARY_CHANGED_EVENT`]). Payload: the updated [`Game`].
+pub const LIBRARY_GAME_CHANGED_EVENT: &str = "vanta://library-game-changed";
 /// Progress of a "fetch missing artwork" run. Payload: [`ArtworkProgress`].
 pub const ARTWORK_PROGRESS_EVENT: &str = "vanta://artwork-progress";
 /// A game's folder being moved. Payload: [`mover::MoveProgress`].
@@ -110,11 +113,30 @@ struct Presence {
     looking: AtomicBool,
     /// Games Steam or Windows was asked to remove since the app started.
     handed_over: Mutex<HashSet<String>>,
+    /// Games a follow loop (`follow_hand_over`) is looking after now.
+    following: Mutex<HashSet<String>>,
 }
 
 impl Presence {
     fn handed_over(&self) -> MutexGuard<'_, HashSet<String>> {
         self.handed_over.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn following(&self) -> MutexGuard<'_, HashSet<String>> {
+        // Plain data changed in one statement: a poisoned lock is consistent.
+        self.following.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A follow loop's game; given back when the loop ends, whichever way.
+struct Following {
+    presence: Arc<Presence>,
+    game_id: String,
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.presence.following().remove(&self.game_id);
     }
 }
 
@@ -150,6 +172,8 @@ pub struct Library {
     /// One automatic lookup talks to SteamGridDB at a time.
     artwork_queue: Arc<tokio::sync::Mutex<()>>,
     batch_running: Arc<AtomicBool>,
+    /// One look in the Steam manifests and the stores' records at a time.
+    discovery_turn: Arc<tokio::sync::Mutex<()>>,
     pcgw: PcgwWeb,
     /// One PCGamingWiki lookup at a time (their limit is 60 requests/minute).
     pcgw_turn: Arc<tokio::sync::Mutex<()>>,
@@ -265,6 +289,7 @@ impl Library {
             manifest_index: Arc::new(manifest_index),
             artwork_queue: Arc::new(tokio::sync::Mutex::new(())),
             batch_running: Arc::new(AtomicBool::new(false)),
+            discovery_turn: Arc::new(tokio::sync::Mutex::new(())),
             pcgw: PcgwWeb::new()?,
             pcgw_turn: Arc::new(tokio::sync::Mutex::new(())),
             previews: PreviewStore::new(previews_dir),
@@ -344,11 +369,8 @@ impl Library {
         let (mut report, ids) = self.db.run(move |c| repo::insert_games(c, &valid, unix_now())).await?;
         // Entries dropped by validation (exe gone, not an .exe) count as skipped too.
         report.skipped = requested.saturating_sub(report.added);
-        self.discover_steam_ids().await;
         self.changed();
-        if !ids.is_empty() {
-            self.bus.publish(DomainEvent::GamesAdded { game_ids: ids.clone() });
-        }
+        self.discover_in_background(ids.clone());
         self.fetch_artwork_in_background(ids.clone());
         Ok((report, ids))
     }
@@ -412,9 +434,8 @@ impl Library {
         let Some(id) = ids.into_iter().next() else {
             return Err(AppError::Conflict("Bu oyun zaten kütüphanede".into()));
         };
-        self.discover_steam_ids().await;
         self.changed();
-        self.bus.publish(DomainEvent::GamesAdded { game_ids: vec![id.clone()] });
+        self.discover_in_background(vec![id.clone()]);
         self.fetch_artwork_in_background(vec![id.clone()]);
         self.game(&id).await
     }
@@ -445,8 +466,8 @@ impl Library {
                 repo::update_details(c, &id, &details, unix_now())
             })
             .await?;
-        self.discover_steam_ids().await;
         self.changed();
+        self.discover_in_background(Vec::new());
         self.game(&game.id).await
     }
 
@@ -464,9 +485,24 @@ impl Library {
         Ok(game)
     }
 
+    /// [`Self::discover_steam_ids`] without making the caller wait for the
+    /// manifests and the stores' records; what it links is announced
+    /// (`changed`). `added`: games just added, announced with
+    /// `DomainEvent::GamesAdded` once their ids are filled in.
+    fn discover_in_background(&self, added: Vec<String>) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            library.discover_steam_ids().await;
+            if !added.is_empty() {
+                library.bus.publish(DomainEvent::GamesAdded { game_ids: added });
+            }
+        });
+    }
+
     /// Fills the missing app ids of Steam games from the local manifests.
     /// Best effort: a failure only means the game starts from its `.exe`.
     pub async fn discover_steam_ids(&self) {
+        let _turn = self.discovery_turn.lock().await;
         if let Err(err) = self.try_discover_steam_ids().await {
             tracing::warn!(error = %err, "could not read Steam app ids");
         }
@@ -545,11 +581,8 @@ impl Library {
         let (mut report, ids) = self.db.run(move |c| repo::insert_store_games(c, &games, unix_now())).await?;
         report.skipped = requested.saturating_sub(report.added);
         tracing::info!(added = report.added, skipped = report.skipped, "store games added");
-        self.discover_steam_ids().await;
         self.changed();
-        if !ids.is_empty() {
-            self.bus.publish(DomainEvent::GamesAdded { game_ids: ids.clone() });
-        }
+        self.discover_in_background(ids.clone());
         self.fetch_artwork_in_background(ids);
         Ok(report)
     }
@@ -607,14 +640,14 @@ impl Library {
 
     pub async fn set_favorite(&self, id: String, favorite: bool) -> AppResult<Game> {
         let game = self.db.run(move |c| repo::set_favorite(c, &id, favorite, unix_now())).await?;
-        self.changed();
+        self.emit(LIBRARY_GAME_CHANGED_EVENT, &game);
         Ok(game)
     }
 
     /// "Oynuyorum / Bitirdim / Bıraktım" (Step 16.19): only ever the user's choice.
     pub async fn set_play_state(&self, id: String, state: Option<PlayState>) -> AppResult<Game> {
         let game = self.db.run(move |c| repo::set_play_state(c, &id, state, unix_now())).await?;
-        self.changed();
+        self.emit(LIBRARY_GAME_CHANGED_EVENT, &game);
         Ok(game)
     }
 
@@ -796,16 +829,18 @@ impl Library {
     pub async fn uninstall_plan(&self, id: String) -> AppResult<UninstallPlan> {
         let game = self.game(&id).await?;
         self.untouched(&id)?;
-        Ok(self.uninstall_route(game).await?.plan)
+        Ok(self.uninstall_route(game, true).await?.plan)
     }
 
-    async fn uninstall_route(&self, game: Game) -> AppResult<uninstall::Route> {
+    /// `measured`: the dialog's plan, with the folder walked; otherwise only
+    /// its gates (`uninstall::check`).
+    async fn uninstall_route(&self, game: Game, measured: bool) -> AppResult<uninstall::Route> {
         let others = self.paths_of_others(&game.id).await?;
         let scan_roots = self.scan_roots().await?.into_iter().map(|root| root.path).collect();
         let holders = self.holders.clone();
         blocking(move || {
             let around = Surroundings { fence: Fence::of_this_pc(), others, scan_roots, held: holders.current()? };
-            uninstall::plan(&game, &around, &inno::is_listed)
+            if measured { uninstall::plan(&game, &around, &inno::is_listed) } else { uninstall::check(&game, &around, &inno::is_listed) }
         })
         .await
     }
@@ -823,7 +858,8 @@ impl Library {
             return Err(UninstallError::Running.into());
         }
         let reservation = Reservation { tracker: self.tracker.clone(), game_id: game.id.clone() };
-        let route = self.uninstall_route(game.clone()).await?;
+        // Every gate again; the folder is not walked a second time.
+        let route = self.uninstall_route(game.clone(), false).await?;
         if route.plan.method != method || route.plan.folder != folder {
             return Err(UninstallError::Changed.into());
         }
@@ -891,12 +927,17 @@ impl Library {
     /// Steam or Windows removes the game in its own window and does not say
     /// when it is done: the library looks by itself until it is, or for ten
     /// minutes. After that the next look at the window finds it.
+    /// A second hand-over of the same game while one loop follows it adds no
+    /// loop; one after that loop ended starts a new one.
     fn follow_hand_over(&self, id: String) {
-        if !self.presence.handed_over().insert(id.clone()) {
+        self.presence.handed_over().insert(id.clone());
+        if !self.presence.following().insert(id.clone()) {
             return;
         }
+        let following = Following { presence: self.presence.clone(), game_id: id.clone() };
         let library = self.clone();
         tauri::async_runtime::spawn(async move {
+            let _following = following;
             for _ in 0..FOLLOW_LOOKS {
                 tokio::time::sleep(FOLLOW_EVERY).await;
                 library.look_once().await;
@@ -945,16 +986,14 @@ impl Library {
         let (listed, aside) = self.db.run(|c| Ok((repo::list_games(c)?, repo::games_aside(c)?))).await?;
         let handed_over = self.presence.handed_over().clone();
         let mut found = blocking(move || {
-            // Only the stores of games that could have gone (or come back) are read.
-            let wanted: HashSet<Store> = listed.iter().chain(&aside).filter_map(|g| g.store).filter(|s| *s != Store::Steam).collect();
-            let stores: Listings = wanted
-                .into_iter()
-                .filter_map(|store| match stores::read(store, &ThisPc) {
-                    Shelf::Read(games) => Some((store, games.into_iter().map(|g| g.store_id).collect())),
+            // A store is read only when one of its games could have gone (or come back).
+            let read_store = |store: Store| -> Listing {
+                match stores::read(store, &ThisPc) {
+                    Shelf::Read(games) => Some(games.into_iter().map(|g| g.store_id).collect()),
                     Shelf::NotInstalled | Shelf::Unreadable => None,
-                })
-                .collect();
-            Ok(presence::look(&listed, &aside, &handed_over, store_roots::steam_root().as_deref(), &stores))
+                }
+            };
+            Ok(presence::look(&listed, &aside, &handed_over, store_roots::steam_root().as_deref(), &read_store))
         })
         .await?;
         found.retain(|f| self.untouched(&f.game.id).is_ok() && !self.tracker.is_busy(&f.game.id));
@@ -1714,6 +1753,10 @@ impl Library {
     }
 
     pub async fn pcgw_info(&self, game_id: String, force_refresh: bool) -> AppResult<PcgwInfo> {
+        // A fresh answer does not wait behind other games' lookups.
+        if !force_refresh && let Some(info) = pcgw::fresh(&self.db, &game_id, unix_now()).await? {
+            return Ok(info);
+        }
         let _turn = self.pcgw_turn.lock().await;
         let game = self.game(&game_id).await?;
         let steam_app_id = self.known_steam_app_id(&game).await?;

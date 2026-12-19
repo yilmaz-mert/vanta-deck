@@ -193,6 +193,14 @@ fn is_fresh(checked_at: i64, now: i64) -> bool {
     now >= checked_at && now - checked_at < TTL_SECS
 }
 
+/// The cached answer while it is fresh; `None` when a lookup is due. Asks
+/// nothing online, so it needs no turn.
+pub async fn fresh(db: &Db, game_id: &str, now: i64) -> AppResult<Option<PcgwInfo>> {
+    let id = game_id.to_owned();
+    let cached = db.run(move |c| repo::pcgw_cache(c, &id)).await?;
+    Ok(cached.filter(|c| is_fresh(c.checked_at, now)).map(|c| PcgwInfo::new(c, false)))
+}
+
 pub async fn pcgw_info(
     db: &Db,
     api: &impl WikiApi,
@@ -686,6 +694,8 @@ mod tests {
         assert_eq!(api.calls(), ["idlookup", "search", "revisions"], "an unknown app id falls back to the title");
         assert_eq!(ask(&db, &api, "Hades", Some(1), false, 99 + TTL_SECS).await?, info);
         assert_eq!(api.calls().len(), 3, "fresh: nothing asked");
+        assert_eq!(fresh(&db, "g", 99 + TTL_SECS).await?, Some(info.clone()));
+        assert_eq!(fresh(&db, "g", 100 + TTL_SECS).await?, None, "a week old: a lookup is due");
         ask(&db, &api, "Hades", None, true, 200).await?;
         assert_eq!(api.calls()[3..], ["search", "revisions"], "refresh asks again");
         let url = db.run_blocking(|c| repo::pcgw_cache(c, "g"))?.and_then(|c| c.page_url);

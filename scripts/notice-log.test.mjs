@@ -1,7 +1,7 @@
 // Run with `pnpm test`: the notice history behind the title bar's "3 bildirim" chip.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HISTORY_LIMIT, holds, remember, seenAll, seenOne, summarize, unseen } from "../src/app/notice-log.ts";
+import { HELD_LIMIT, HISTORY_LIMIT, hold, holds, remember, seenAll, seenOne, summarize, unseen } from "../src/app/notice-log.ts";
 
 const notice = (id, tone = "info") => ({ id, tone, title: `n${id}` });
 
@@ -84,4 +84,27 @@ test("more kinds than points: the last point counts the rest", () => {
   assert.equal(groups[2].count, 4);
   assert.deepEqual(groups[2].subjects, []);
   assert.deepEqual(summarize([]), []);
+});
+
+test("what waits stays bounded and sums up the same", () => {
+  const notices = [
+    { kind: "download", subject: "Disco Elysium" },
+    { kind: "backup", subject: "Silksong" },
+    { kind: "download", subject: "Disco Elysium" },
+    { kind: "other" },
+    { kind: "other" },
+    { kind: "backup", subject: "Disco Elysium" },
+  ];
+  let held = [];
+  for (const n of notices) held = hold(held, n);
+  assert.equal(held.length, 5, "the same game under the same kind waits once");
+  assert.deepEqual(summarize(held), summarize(notices));
+
+  // A long quiet spell: one rule firing every few minutes for days.
+  for (let i = 0; i < 10_000; i++) held = hold(held, { kind: "rule", subject: "Quiet fans" });
+  assert.equal(held.length, 6);
+  for (let i = 0; i < 10_000; i++) held = hold(held, { kind: "other" });
+  assert.equal(held.length, HELD_LIMIT, "the oldest fall off");
+  assert.deepEqual(held[0], { kind: "other", subject: undefined });
+  assert.equal(hold([], { kind: "rule", subject: "A" }, 1).length, 1);
 });

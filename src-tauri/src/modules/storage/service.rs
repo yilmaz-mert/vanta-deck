@@ -23,6 +23,10 @@ use crate::core::links::is_link;
 pub const SCAN_PROGRESS_EVENT: &str = "vanta://storage-scan-progress";
 /// Game and app folders are measured again after this long.
 const SIZE_TTL: Duration = Duration::from_secs(30 * 60);
+/// Even a `refresh` takes a size measured this recently: "Measure again"
+/// asks for the drives and the games at once, and both need every game
+/// folder. The second waits for the first and reads what it measured.
+const JUST_MEASURED: Duration = Duration::from_secs(10);
 /// Progress events at most this often.
 const PROGRESS_EVERY: Duration = Duration::from_millis(120);
 /// The torrent module's default folder inside the user's Downloads.
@@ -48,6 +52,11 @@ struct Inner {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a size measured `age` ago may be shown instead of walking the folder again.
+fn still_fresh(age: Duration, refresh: bool) -> bool {
+    age < if refresh { JUST_MEASURED } else { SIZE_TTL }
 }
 
 impl Storage {
@@ -131,16 +140,15 @@ impl Storage {
     }
 
     /// Sizes of `dirs` (`None` = missing), from the cache unless stale or
-    /// `refresh`; the rest are measured in parallel.
+    /// `refresh` (then only what was [`JUST_MEASURED`] counts); the rest are
+    /// measured in parallel.
     async fn measure(&self, dirs: Vec<PathBuf>, refresh: bool) -> Vec<Option<u64>> {
         let _one_at_a_time = self.inner.measuring.lock().await;
         let key = |p: &Path| p.to_string_lossy().to_lowercase();
         let now = Instant::now();
         let cached: Vec<Option<u64>> = {
             let sizes = lock(&self.inner.sizes);
-            dirs.iter()
-                .map(|d| if refresh { None } else { sizes.get(&key(d)).filter(|(_, at)| now.duration_since(*at) < SIZE_TTL).map(|(s, _)| *s) })
-                .collect()
+            dirs.iter().map(|d| sizes.get(&key(d)).filter(|(_, at)| still_fresh(now.saturating_duration_since(*at), refresh)).map(|(s, _)| *s)).collect()
         };
         let todo: Vec<PathBuf> = dirs.iter().zip(&cached).filter(|(_, c)| c.is_none()).map(|(d, _)| d.clone()).collect();
         let measured = tauri::async_runtime::spawn_blocking(move || {
@@ -329,6 +337,14 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
 mod tests {
     use super::*;
     use crate::core::test_support::{junction, scratch};
+
+    #[test]
+    fn measuring_again_walks_once_for_two_askers() {
+        assert!(still_fresh(Duration::from_secs(29 * 60), false));
+        assert!(!still_fresh(SIZE_TTL, false));
+        assert!(still_fresh(Duration::from_secs(2), true), "the drives and the games asked at once");
+        assert!(!still_fresh(Duration::from_secs(60), true), "a minute old is measured again");
+    }
 
     #[test]
     fn a_folder_is_analysed_biggest_first_without_following_links() -> AppResult<()> {

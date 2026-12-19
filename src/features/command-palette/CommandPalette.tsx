@@ -1,5 +1,5 @@
 import { PALETTE_GLOBAL_KEYS } from "@/app/core-status";
-import { Command } from "cmdk";
+import { Command, defaultFilter } from "cmdk";
 import { Search } from "lucide-react";
 import { useMemo } from "react";
 import { useUiStore } from "@/app/ui-store";
@@ -7,6 +7,16 @@ import { Kbd, KeyCombo } from "@/components/ui/kbd";
 import { useT } from "@/i18n";
 import "./builtinCommands";
 import { collectCommandGroups, type PaletteCommand } from "./commandRegistry";
+
+// cmdk selects by `value`, so two games with the same title would share one
+// selection. The value carries the id after this separator; search still
+// scores the title alone.
+const ID_SEPARATOR = "\u0000";
+
+function filterByTitle(value: string, search: string, keywords?: string[]) {
+  const end = value.indexOf(ID_SEPARATOR);
+  return defaultFilter(end === -1 ? value : value.slice(0, end), search, keywords);
+}
 
 export function CommandPalette() {
   const open = useUiStore((s) => s.paletteOpen);
@@ -27,6 +37,7 @@ export function CommandPalette() {
       open={open}
       onOpenChange={setOpen}
       label={t.label}
+      filter={filterByTitle}
       loop
       overlayClassName="palette-overlay fixed inset-0 z-50 bg-scrim backdrop-blur-[2px]"
       contentClassName="palette-content fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-48px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-hairline-strong bg-elevated shadow-2xl shadow-shade outline-none"
@@ -53,7 +64,7 @@ export function CommandPalette() {
             {commands.map((command) => (
               <Command.Item
                 key={command.id}
-                value={command.title}
+                value={`${command.title}${ID_SEPARATOR}${command.id}`}
                 keywords={[...(command.keywords ?? []), group]}
                 onSelect={() => run(command)}
                 className="flex h-10 cursor-default items-center gap-3 rounded-[7px] px-2.5 text-[13px] text-muted-foreground data-[selected=true]:bg-highlight data-[selected=true]:text-foreground"

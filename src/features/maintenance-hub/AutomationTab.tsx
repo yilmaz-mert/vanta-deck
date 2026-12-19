@@ -28,6 +28,7 @@ import {
   triggerLabel,
   describeAction,
   useAutomation,
+  useAutomationStatus,
 } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
 import { useLibrary } from "@/app/library";
@@ -116,6 +117,8 @@ export function AutomationTab() {
   const a = useT().automation.tab;
   const rules = useAutomation((s) => s.rules);
   const logs = useAutomation((s) => s.logs);
+  // The band and each rule's "in force" read it.
+  useAutomationStatus();
   const creating = useHub((s) => s.ruleDialog);
   const setCreating = useHub((s) => s.setRuleDialog);
   const names = new Set(rules?.map((r) => r.name));
