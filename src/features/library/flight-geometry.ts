@@ -6,12 +6,15 @@
 export type Box = { left: number; top: number; width: number; height: number };
 
 /**
- * The transform that shows a box laid out at `end` where `now` is. Covers are
- * all 2:3, so one scale is enough; the origin is the top-left corner.
+ * The transforms that show a box laid out at `end` where `now` is, in two
+ * parts: `move` for the stand-in, `size` for the frame inside it. Together
+ * they are `translate(…) scale(…)` with the origin at the top-left corner;
+ * covers are all 2:3, so one scale is enough. Apart, the size can finish
+ * before the move (`cover-flight.ts`).
  */
-export function flightFrom(now: Box, end: Box): string {
+export function flightFrom(now: Box, end: Box): { move: string; size: string } {
   const s = end.width > 0 ? now.width / end.width : 1;
-  return `translate(${round(now.left - end.left)}px, ${round(now.top - end.top)}px) scale(${round(s, 4)})`;
+  return { move: `translate(${round(now.left - end.left)}px, ${round(now.top - end.top)}px)`, size: `scale(${round(s, 4)})` };
 }
 
 /**

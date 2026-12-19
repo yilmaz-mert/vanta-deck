@@ -6,21 +6,21 @@ import { flightFrom, inView } from "../src/features/library/flight-geometry.ts";
 const box = (left, top, width, height) => ({ left, top, width, height });
 
 test("a cover already in place needs no movement", () => {
-  assert.equal(flightFrom(box(40, 60, 128, 192), box(40, 60, 128, 192)), "translate(0px, 0px) scale(1)");
+  assert.deepEqual(flightFrom(box(40, 60, 128, 192), box(40, 60, 128, 192)), { move: "translate(0px, 0px)", size: "scale(1)" });
 });
 
 test("a grid card is moved and scaled onto the game page's cover", () => {
   // A 200 px card at the right of the grid; the page's cover is 128 px.
-  assert.equal(flightFrom(box(1100, 300, 200, 300), box(120, 400, 128, 192)), "translate(980px, -100px) scale(1.5625)");
+  assert.deepEqual(flightFrom(box(1100, 300, 200, 300), box(120, 400, 128, 192)), { move: "translate(980px, -100px)", size: "scale(1.5625)" });
 });
 
 test("going back, the page's cover is drawn at the card's size", () => {
-  assert.equal(flightFrom(box(120, 400, 128, 192), box(1100, 300, 200, 300)), "translate(-980px, 100px) scale(0.64)");
+  assert.deepEqual(flightFrom(box(120, 400, 128, 192), box(1100, 300, 200, 300)), { move: "translate(-980px, 100px)", size: "scale(0.64)" });
 });
 
 test("fractions are rounded, and an empty target does not divide by zero", () => {
-  assert.equal(flightFrom(box(10.333, 0.1666, 100, 150), box(0, 0, 300, 450)), "translate(10.33px, 0.17px) scale(0.3333)");
-  assert.equal(flightFrom(box(0, 0, 100, 150), box(0, 0, 0, 0)), "translate(0px, 0px) scale(1)");
+  assert.deepEqual(flightFrom(box(10.333, 0.1666, 100, 150), box(0, 0, 300, 450)), { move: "translate(10.33px, 0.17px)", size: "scale(0.3333)" });
+  assert.deepEqual(flightFrom(box(0, 0, 100, 150), box(0, 0, 0, 0)), { move: "translate(0px, 0px)", size: "scale(1)" });
 });
 
 test("a landing place is flown to only if at least half of it can be seen", () => {

@@ -19,6 +19,18 @@ import { type Box, flightFrom, inView } from "./flight-geometry";
 const EASE = "cubic-bezier(0.25, 0.1, 0.25, 1)";
 const TO_PAGE_MS = 320;
 const TO_GRID_MS = 240;
+/**
+ * The share of the glide in which the cover takes its new size; it keeps
+ * moving after that. While a layer is being scaled, the browser draws its
+ * picture from a copy made at the largest scale of the animation and keeps that
+ * copy until the layer is painted again: a card larger than the page's cover
+ * arrived as a shrunken copy, softer than the cover the page draws, and the
+ * swap at the end showed as a "click" (measured in a wide window: up to 17/255
+ * mean difference, half the sharpness, at 100, 125 and 150 % alike). Once the
+ * scale has stopped, the copy is drawn again at the cover's own size, while it
+ * is still moving; it lands identical to the real cover.
+ */
+const SIZE_SHARE = 0.7;
 const PATIENCE = 500;
 
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -82,14 +94,14 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
   const ghost = document.createElement("div");
   ghost.setAttribute("aria-hidden", "");
   ghost.dataset.coverFlight = to;
-  ghost.className = "pointer-events-none fixed z-40 origin-top-left";
+  ghost.className = "pointer-events-none fixed z-40";
   place(ghost, start);
   // The page's cover has a shadow, the card has none: it arrives (or leaves) by opacity alone.
   const shadow = document.createElement("div");
   shadow.className = "absolute inset-0 rounded-[12px] shadow-2xl shadow-black/60";
   shadow.style.opacity = to === "page" ? "0" : "1";
   const frame = document.createElement("div");
-  frame.className = "absolute inset-0 overflow-hidden rounded-[12px] border border-hairline-strong bg-elevated";
+  frame.className = "absolute inset-0 overflow-hidden rounded-[12px] border border-transparent bg-elevated";
   const copy = picture.cloneNode(true);
   if (copy instanceof HTMLElement) {
     copy.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;box-shadow:none;opacity:1";
@@ -97,7 +109,18 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
     copy.querySelectorAll("img").forEach((img) => (img.style.opacity = "1"));
     frame.append(copy);
   }
-  ghost.append(shadow, frame);
+  // The ghost moves, `body` inside it takes the size: see `SIZE_SHARE`.
+  const body = document.createElement("div");
+  body.className = "absolute inset-0 origin-top-left";
+  // The edge it leaves with, and the one it lands with: the grid's card has a
+  // fainter border than the page's cover (stronger only under the mouse), and
+  // the ghost had the page's on both ways, so the card's edge changed colour as
+  // it landed. Read from the two elements themselves, crossed by opacity alone.
+  const leaving = edge(borderOf(from));
+  const arriving = edge("transparent");
+  arriving.style.opacity = "0";
+  body.append(shadow, frame, leaving, arriving);
+  ghost.append(body);
   document.body.append(ghost);
 
   let landed: HTMLElement | null = null;
@@ -145,16 +168,27 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
     const now = ghost.getBoundingClientRect();
     place(ghost, end);
     const duration = to === "page" ? TO_PAGE_MS : TO_GRID_MS;
-    const glide = ghost.animate([{ transform: flightFrom(now, end) }, { transform: "none" }], { duration, easing: EASE });
+    const { move, size } = flightFrom(now, end);
+    const glide = ghost.animate([{ transform: move }, { transform: "none" }], { duration, easing: EASE });
+    body.animate([{ transform: size }, { transform: "none" }], { duration: duration * SIZE_SHARE, easing: EASE });
     shadow.animate([{ opacity: to === "page" ? 0 : 1 }, { opacity: to === "page" ? 1 : 0 }], { duration, easing: "ease-out", fill: "forwards" });
+    arriving.style.borderColor = borderOf(target);
+    if (arriving.style.borderColor !== leaving.style.borderColor) {
+      leaving.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: "ease-out", fill: "forwards" });
+      arriving.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out", fill: "forwards" });
+    } else {
+      leaving.remove();
+      arriving.style.opacity = "";
+    }
     if (to === "page") openStage(target, true);
     glide.finished.then(() => handOver(target), stop);
   }
 
   /**
    * The real cover takes the ghost's place in the very frame the glide stops,
-   * with its picture fully there: they stand on the same pixels (measured), so
-   * nothing moves. No cross-fade: while it moves or fades, the browser draws the
+   * with its picture fully there: they stand on the same pixels and, the size
+   * having settled first (`SIZE_SHARE`), look the same (measured), so nothing
+   * moves. No cross-fade: while it is being scaled, the browser draws the
    * ghost's large picture scaled down a shade softer than the page draws the
    * cover, and a fade let that difference show as the cover "settling" for 90 ms.
    * Swapped as the motion ends, it is not seen.
@@ -214,6 +248,19 @@ function settledRect(el: HTMLElement): Box {
     dy += m.f;
   }
   return { left: r.left - dx, top: r.top - dy, width: r.width, height: r.height };
+}
+
+/** The colour of an element's border as it is drawn now (hover included). */
+function borderOf(el: HTMLElement): string {
+  return getComputedStyle(el).borderTopColor;
+}
+
+/** A border alone, laid over the ghost's frame. */
+function edge(color: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "pointer-events-none absolute inset-0 rounded-[12px] border";
+  el.style.borderColor = color;
+  return el;
 }
 
 function place(el: HTMLElement, r: Box) {
