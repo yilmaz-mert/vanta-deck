@@ -132,8 +132,9 @@ interface NavButtonProps extends ComponentProps<"button"> {
   about?: string;
 }
 
-const BRUSH_BOX = "-inset-x-1 inset-y-0.5 bg-brand/25";
-const BRUSH_HOVER = "pointer-events-none absolute -inset-x-1 inset-y-0.5 bg-foreground/[0.08]";
+// The nav has 10 px (px-2.5) beside it: the ink starts at the window's edge, like the plain pill's 2 px mark.
+const BRUSH_BOX = "-left-2.5 -right-1 inset-y-0.5 bg-brand/25";
+const BRUSH_HOVER = "pointer-events-none absolute -left-2.5 -right-1 inset-y-0.5 bg-foreground/[0.08]";
 
 function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, underlay = null, about, children, ...props }: NavButtonProps) {
   const brush = useUiStore((s) => s.prefs.brushMenu);
@@ -245,7 +246,7 @@ function WorkFill({ work, selected }: { work: ShownWork; selected: boolean }) {
   // Over the selection stroke the ink is darker: an install has nearly the brand colour.
   const alpha = selected ? 0.62 : 0.3;
   return (
-    <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 -inset-x-1 z-[1] overflow-hidden", toneOf(work))}>
+    <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 -left-2.5 -right-1 z-[1] overflow-hidden", toneOf(work))}>
       {work.ratio === null ? null : (
         <Drawn ratio={work.ratio} className="inset-y-0.5 inset-x-0">
           <span className="absolute inset-0 bg-current" style={{ ...inkMask(work.kind === "install" ? "strokeDry" : "strokeWet"), opacity: alpha }} />

@@ -766,14 +766,24 @@
 @keyframes palette-content-in {
   from { opacity: 0; transform: translateY(6px) scale(0.985); }
 }
+/*
+ * Dialogs only fade. A heavy first render (Settings opened for the first time)
+ * starves the animation: it stayed at 98.5 % for ~340 ms and then jumped, so the
+ * icons and text visibly shifted. A fade that skips frames moves nothing.
+ */
+@keyframes dialog-content-in {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .palette-overlay[data-state="open"],
   .dialog-overlay[data-state="open"] {
     animation: palette-overlay-in 120ms ease-out;
   }
-  .palette-content[data-state="open"],
-  .dialog-content[data-state="open"] {
+  .palette-content[data-state="open"] {
     animation: palette-content-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dialog-content[data-state="open"] {
+    animation: dialog-content-in 150ms ease-out;
   }
 }
 
