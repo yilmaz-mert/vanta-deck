@@ -95,11 +95,9 @@ export function CareTab() {
         </Panel>
       ) : null}
 
-      {/* Side by side the startup panel takes exactly the cache panel's height (h-0 + min-h-full) and scrolls inside. */}
-      <div className="grid grid-cols-1 items-stretch gap-3 @5xl:grid-cols-12">
-        <CachePanel className="@5xl:col-span-8" caches={care.caches} />
-        <StartupPanel className="@5xl:col-span-4 @5xl:h-0 @5xl:min-h-full" />
-      </div>
+      {/* One above the other: beside the tall cache panel a short startup list left a hole; its rows flow in columns instead. */}
+      <CachePanel caches={care.caches} />
+      <StartupPanel />
 
       <SetupFilesPanel />
     </div>
@@ -218,7 +216,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
                   text={c.freedRuns}
                   values={{
                     runs: <span className="numeric">{stats.cleanRuns}</span>,
-                    ago: <span className="numeric">{formatAgo(stats.lastCleanedAt)}</span>,
+                    ago: <span className="numeric whitespace-nowrap">{formatAgo(stats.lastCleanedAt)}</span>,
                   }}
                 />
               ) : (
@@ -311,9 +309,9 @@ function ReadinessStrip() {
 }
 
 /**
- * The user's `Run` key: what starts with Windows (read-only). A column: the
- * header, the list scrolling in what is left, and the note in its own fixed
- * band below, so rows never run under it.
+ * The user's `Run` key: what starts with Windows (read-only). The header, the
+ * rows in up to three columns (scrolling past a few rows), and the note in its
+ * own fixed band below, so rows never run under it.
  */
 function StartupPanel({ className }: { className?: string }) {
   const c = useT().maintenance.care;
@@ -327,9 +325,9 @@ function StartupPanel({ className }: { className?: string }) {
         aside={<span className="numeric text-[12px] text-muted-foreground">{readiness === null ? "…" : items.length === 0 ? c.startupNone : c.startupCount(items.length)}</span>}
       />
       {items.length > 0 ? (
-        <ul className="mt-1 max-h-[320px] min-h-0 flex-1 overflow-y-auto px-2 pb-2 @5xl:max-h-none">
+        <ul className="mt-1 grid max-h-[320px] min-h-0 flex-1 grid-cols-1 content-start gap-x-6 overflow-y-auto px-2 pb-2 @3xl:grid-cols-2 @6xl:grid-cols-3">
           {items.map((item) => (
-            <li key={item.name} className="flex min-w-0 items-baseline gap-3 border-t border-hairline px-3 py-2 text-[12px] first:border-t-0">
+            <li key={item.name} className="flex min-w-0 items-baseline gap-3 border-t border-hairline px-3 py-2 text-[12px]">
               <span className="min-w-0 flex-1 truncate text-foreground" title={item.name}>
                 {item.name}
               </span>

@@ -154,7 +154,7 @@ function Swatches<T extends string>({
           aria-pressed={value === key}
           onClick={() => onChange(key)}
           className={cn(
-            "rounded-lg border p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "relative rounded-lg border p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
             value === key ? "border-brand" : "border-hairline hover:border-hairline-strong",
           )}
         >
@@ -167,9 +167,10 @@ function Swatches<T extends string>({
             <span className={cn("size-3 rounded-full", light ? "bg-brand-strong" : "bg-brand")} />
             <span className="size-3 rounded-full bg-brand-alt" />
           </span>
-          <span className="mt-1 flex items-center gap-1 px-0.5 text-[12px] text-foreground">
-            <span className="min-w-0 flex-1 truncate">{palettes[key]}</span>
-            {value === key ? <Check className="size-3.5 shrink-0 text-brand" aria-hidden /> : null}
+          {/* The tick sits in the preview's free corner, so the whole name fits under it. */}
+          {value === key ? <Check className={cn("absolute top-2.5 right-2.5 size-3.5", light ? "text-brand-strong" : "text-brand")} aria-hidden /> : null}
+          <span className="mt-1 block truncate px-0.5 text-[12px] text-foreground" title={palettes[key]}>
+            {palettes[key]}
           </span>
         </button>
       ))}
@@ -284,7 +285,7 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
                 id={id}
                 value={hex}
                 onChange={(e) => setHex(e.target.value)}
-                placeholder="#7c6cff"
+                placeholder="#5c9ac4"
                 maxLength={7}
                 spellCheck={false}
                 autoComplete="off"

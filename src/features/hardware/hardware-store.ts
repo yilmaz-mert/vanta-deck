@@ -36,6 +36,8 @@ interface HardwarePageStore {
   showHidden: boolean;
   /** The list as it lies under the user's hand, until Rust has it. */
   order: string[] | null;
+  /** The user is moving fans, and a moment after: only then do cards glide (`FanList`). */
+  arranging: boolean;
   /** The fan moved last, for screen readers. */
   placed: { fan: string; place: number; count: number } | null;
   unsaved: Unsaved;
@@ -56,6 +58,7 @@ export const useHardwarePage = create<HardwarePageStore>()((set) => ({
   selected: null,
   showHidden: false,
   order: null,
+  arranging: false,
   placed: null,
   unsaved: NOTHING_UNSAVED,
   history: {},
@@ -203,8 +206,13 @@ function listed(): readonly FanRow[] {
 
 /** While a fan is dragged: only the page knows. The fan that is shown stays the same one, also when nobody picked it. */
 export function dragFans(order: string[]): void {
-  useHardwarePage.setState((s) => ({ order, selected: s.selected ?? firstFan(listed())?.id ?? null }));
+  window.clearTimeout(settleTimer);
+  useHardwarePage.setState((s) => ({ order, arranging: true, selected: s.selected ?? firstFan(listed())?.id ?? null }));
 }
+
+/** Long enough for the last glide to end. */
+const SETTLE_MS = 600;
+let settleTimer = 0;
 
 /** Where the fan was let go. */
 export function dropFan(fan: string): void {
@@ -239,6 +247,8 @@ async function saveOrder(): Promise<void> {
   } finally {
     savingOrder = false;
     useHardwarePage.setState({ order: null });
+    window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => useHardwarePage.setState({ arranging: false }), SETTLE_MS);
   }
 }
 

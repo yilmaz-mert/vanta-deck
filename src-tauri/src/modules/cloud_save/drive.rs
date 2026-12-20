@@ -9,7 +9,10 @@
 //!   reinstall — as long as the **same OAuth client** is used (`drive.file`
 //!   only sees files this client created).
 //! - Uploads are resumable, 8 MiB chunks, with a progress callback; the
-//!   result includes Drive's own `sha256Checksum` for verification.
+//!   result includes Drive's own `sha256Checksum` for verification. A
+//!   passing failure (dropped line, timeout, 408/429/5xx, rate limit) is
+//!   tried again with a growing wait, bounded in tries and time ([`Retries`]),
+//!   and sending goes on from the last byte Drive confirmed.
 //! - Downloads stream to a file with a size cap.
 //! - [`DriveRemote`] adapts this to `sync::SnapshotRemote`; [`Drive`] itself
 //!   is `orphans::BackupFolders`.
@@ -44,7 +47,20 @@ const CHUNK: usize = 8 * 1024 * 1024;
 const FILE_FIELDS: &str = "id,name,size,createdTime,sha256Checksum,appProperties,trashed,parents";
 /// Separates the parts of a multipart upload; never in the JSON we send.
 const BOUNDARY: &str = "vanta_deck_part_7f3c9a1e";
-const CHUNK_RETRIES: u32 = 3;
+/// An upload gives up after this many failed tries in a row (no byte
+/// confirmed in between)…
+const STREAK_LIMIT: u32 = 6;
+/// …or this many over the whole upload…
+const RETRY_LIMIT: u32 = 20;
+/// …or once it would have waited longer than this in all.
+const WAIT_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// The first wait; each failure in a row doubles it, up to [`WAIT_STEP_MAX`].
+const WAIT_FIRST: Duration = Duration::from_secs(2);
+const WAIT_STEP_MAX: Duration = Duration::from_secs(32);
+/// A `Retry-After` longer than this is not waited for whole.
+const RETRY_AFTER_MAX: Duration = Duration::from_secs(60);
+/// An upload session Drive let expire is opened again at most this often.
+const SESSION_RESTARTS: u32 = 2;
 
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 200 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -130,8 +146,16 @@ struct ApiErrorReason {
 async fn api_error(response: Response) -> AppError {
     let status = response.status();
     let body: Option<ApiError> = response.json().await.ok();
-    let reason = body.as_ref().and_then(|b| b.error.errors.first()).map(|r| r.reason.as_str()).unwrap_or_default();
-    let message: String = body.as_ref().map(|b| b.error.message.chars().take(160).collect()).unwrap_or_default();
+    error_from(status, body.as_ref())
+}
+
+fn reason_of(body: Option<&ApiError>) -> &str {
+    body.and_then(|b| b.error.errors.first()).map(|r| r.reason.as_str()).unwrap_or_default()
+}
+
+fn error_from(status: StatusCode, body: Option<&ApiError>) -> AppError {
+    let reason = reason_of(body);
+    let message: String = body.map(|b| b.error.message.chars().take(160).collect()).unwrap_or_default();
     match (status, reason) {
         (StatusCode::NOT_FOUND, _) => AppError::NotFound("Drive dosyası".into()),
         (_, "storageQuotaExceeded") => AppError::Remote("Google Drive depolama alanı dolu".into()),
@@ -141,6 +165,136 @@ async fn api_error(response: Response) -> AppError {
         (StatusCode::UNAUTHORIZED, _) => AppError::AuthRequired,
         _ => AppError::Remote(format!("Google Drive hatası ({status}) {message}")),
     }
+}
+
+// ── Retrying an upload ─────────────────────────────────────────────────────
+
+/// What a failed request of an upload leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Passing trouble (the line dropped, Drive is busy): try again after a wait.
+    Again,
+    /// The upload session is gone: open a new one and send from byte 0.
+    Expired,
+    /// Ends the upload (sign-in, permission, quota, a bad request…).
+    Stop,
+}
+
+/// An answer's status and Drive's error reason. Pure.
+fn verdict_of_status(status: u16, reason: &str) -> Verdict {
+    match status {
+        408 | 429 | 500..=599 => Verdict::Again,
+        403 if matches!(reason, "rateLimitExceeded" | "userRateLimitExceeded") => Verdict::Again,
+        // Only a session address answers these for an expired session; the
+        // request that opens one treats them as the end (`Drive::open_upload`).
+        404 | 410 => Verdict::Expired,
+        _ => Verdict::Stop,
+    }
+}
+
+/// A request that got no answer (the connection dropped, it timed out, the
+/// token could not be renewed for the same reason). Pure.
+fn verdict_of_error(err: &AppError) -> Verdict {
+    match err {
+        AppError::Http(e) if !e.is_builder() && !e.is_redirect() => Verdict::Again,
+        _ => Verdict::Stop,
+    }
+}
+
+/// `Retry-After` in seconds (Drive's form; a date is not looked at). Pure.
+fn parse_retry_after(value: &str) -> Option<Duration> {
+    value.trim().parse::<u64>().ok().map(Duration::from_secs)
+}
+
+/// The tries one upload has spent and the time it waited.
+#[derive(Debug, Default)]
+struct Retries {
+    streak: u32,
+    total: u32,
+    waited: Duration,
+}
+
+impl Retries {
+    /// The wait before the next try, or `None`: the upload gives up. Doubles
+    /// with every failure in a row; a `Retry-After` the server sent is waited
+    /// for (at most [`RETRY_AFTER_MAX`]). Pure.
+    fn next_wait(&mut self, retry_after: Option<Duration>) -> Option<Duration> {
+        if self.streak >= STREAK_LIMIT || self.total >= RETRY_LIMIT {
+            return None;
+        }
+        let backoff = WAIT_FIRST.saturating_mul(1u32 << self.streak.min(16)).min(WAIT_STEP_MAX);
+        let wait = retry_after.map_or(backoff, |asked| asked.min(RETRY_AFTER_MAX).max(backoff));
+        let waited = self.waited.saturating_add(wait);
+        if waited > WAIT_LIMIT {
+            return None;
+        }
+        self.streak += 1;
+        self.total += 1;
+        self.waited = waited;
+        Some(wait)
+    }
+
+    /// Drive confirmed more bytes: the failures in a row start over.
+    fn progressed(&mut self) {
+        self.streak = 0;
+    }
+}
+
+/// A request of an upload that did not go through.
+struct Failure {
+    verdict: Verdict,
+    /// The answer's status; `None` = no answer.
+    status: Option<u16>,
+    retry_after: Option<Duration>,
+    error: AppError,
+}
+
+impl Failure {
+    fn unanswered(error: AppError) -> Self {
+        Self { verdict: verdict_of_error(&error), status: None, retry_after: None, error }
+    }
+
+    async fn answered(response: Response) -> Self {
+        let status = response.status();
+        let retry_after = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(parse_retry_after);
+        let body: Option<ApiError> = response.json().await.ok();
+        Self {
+            verdict: verdict_of_status(status.as_u16(), reason_of(body.as_ref())),
+            status: Some(status.as_u16()),
+            retry_after,
+            error: error_from(status, body.as_ref()),
+        }
+    }
+}
+
+/// Waits before another try of `step`, or hands the failure's error back: it
+/// is not worth one, or the upload's tries are spent. Logs only the step, the
+/// status and the counts (no name, id or address).
+async fn wait_out(retries: &mut Retries, failure: Failure, step: &'static str) -> AppResult<()> {
+    if failure.verdict != Verdict::Again {
+        return Err(failure.error);
+    }
+    let Some(wait) = retries.next_wait(failure.retry_after) else {
+        tracing::warn!(step, status = ?failure.status, tries = retries.total, waited_secs = retries.waited.as_secs(), "a Drive upload gave up retrying");
+        return Err(failure.error);
+    };
+    tracing::info!(step, status = ?failure.status, in_a_row = retries.streak, wait_secs = wait.as_secs(), "a Drive upload request failed; trying again");
+    tokio::time::sleep(wait).await;
+    Ok(())
+}
+
+/// How an upload session ended.
+enum Sent {
+    Done(DriveFile),
+    /// Drive let it expire: start over with a new one.
+    Expired,
+}
+
+/// What Drive says it has of an upload.
+enum Status {
+    Done(DriveFile),
+    /// Bytes confirmed.
+    Has(u64),
 }
 
 /// Cheap `Clone` handle.
@@ -398,6 +552,13 @@ impl Drive {
     }
 
     /// Resumable upload of `upload.path`. `progress(sent, total)` after each chunk.
+    ///
+    /// A request that fails for a passing reason (no answer, a timeout, 408,
+    /// 429, 5xx, Drive's rate limit) is tried again after a growing wait
+    /// ([`Retries`]); after such a failure Drive is first asked how much it
+    /// has, and sending goes on from there. A session Drive let expire is
+    /// opened again ([`SESSION_RESTARTS`]). Sign-in, permission and quota
+    /// errors end the upload at once.
     pub async fn upload(&self, upload: &PreparedUpload, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> AppResult<DriveFile> {
         let created = upload.created_at.to_string();
         let files = upload.file_count.to_string();
@@ -415,30 +576,88 @@ impl Drive {
             },
         });
         let total = upload.size;
-        let start = self
-            .send(|http| {
-                http.post(UPLOAD_API)
-                    .query(&[("uploadType", "resumable"), ("fields", FILE_FIELDS)])
-                    .header("X-Upload-Content-Type", "application/zstd")
-                    .header("X-Upload-Content-Length", total.to_string())
-                    .json(&metadata)
-                    .timeout(Duration::from_secs(30))
-            })
-            .await?;
-        if !start.status().is_success() {
-            return Err(api_error(start).await);
-        }
-        let session = start
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| reqwest::Url::parse(s).ok())
-            .filter(|u| u.scheme() == "https" && u.host_str() == Some(UPLOAD_HOST))
-            .ok_or_else(|| AppError::Remote("Drive yükleme oturumu açılamadı".into()))?;
-
-        let mut offset = 0u64;
-        let mut retries = 0u32;
+        let mut retries = Retries::default();
+        let mut restarts = 0u32;
         loop {
+            let session = self.open_upload(&metadata, total, &mut retries).await?;
+            match self.send_chunks(&session, upload, progress, &mut retries).await? {
+                Sent::Done(file) => return Ok(file),
+                Sent::Expired if restarts < SESSION_RESTARTS => {
+                    restarts += 1;
+                    tracing::warn!(restarts, "a Drive upload session expired; the upload starts over");
+                    progress(0, total);
+                }
+                Sent::Expired => return Err(AppError::Remote("Drive yükleme oturumu sona erdi; yedek yeniden denenebilir".into())),
+            }
+        }
+    }
+
+    /// Opens a resumable upload session; its address.
+    async fn open_upload(&self, metadata: &serde_json::Value, total: u64, retries: &mut Retries) -> AppResult<reqwest::Url> {
+        loop {
+            let sent = self
+                .send(|http| {
+                    http.post(UPLOAD_API)
+                        .query(&[("uploadType", "resumable"), ("fields", FILE_FIELDS)])
+                        .header("X-Upload-Content-Type", "application/zstd")
+                        .header("X-Upload-Content-Length", total.to_string())
+                        .json(metadata)
+                        .timeout(Duration::from_secs(30))
+                })
+                .await;
+            let failure = match sent {
+                Ok(start) if start.status().is_success() => {
+                    return start
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| reqwest::Url::parse(s).ok())
+                        .filter(|u| u.scheme() == "https" && u.host_str() == Some(UPLOAD_HOST))
+                        .ok_or_else(|| AppError::Remote("Drive yükleme oturumu açılamadı".into()));
+                }
+                Ok(start) => Failure::answered(start).await,
+                Err(err) => Failure::unanswered(err),
+            };
+            // Here a 404 is the folder, not an expired session: `wait_out` ends it.
+            wait_out(retries, failure, "open").await?;
+        }
+    }
+
+    /// Sends the file into `session` chunk by chunk.
+    async fn send_chunks(
+        &self,
+        session: &reqwest::Url,
+        upload: &PreparedUpload,
+        progress: &(dyn Fn(u64, u64) + Send + Sync),
+        retries: &mut Retries,
+    ) -> AppResult<Sent> {
+        let total = upload.size;
+        let mut offset = 0u64;
+        // After a failure the chunk may have arrived in part, whole or not
+        // at all: Drive is asked before anything more is sent.
+        let mut unsure = false;
+        loop {
+            if unsure {
+                match self.upload_status(session, total).await {
+                    Ok(Status::Done(file)) => {
+                        progress(total, total);
+                        return Ok(Sent::Done(file));
+                    }
+                    Ok(Status::Has(confirmed)) => {
+                        if confirmed > offset {
+                            retries.progressed();
+                        }
+                        offset = confirmed;
+                        unsure = false;
+                        progress(offset, total);
+                    }
+                    Err(failure) if failure.verdict == Verdict::Expired => return Ok(Sent::Expired),
+                    Err(failure) => {
+                        wait_out(retries, failure, "status").await?;
+                        continue;
+                    }
+                }
+            }
             let path = upload.path.clone();
             let chunk = tauri::async_runtime::spawn_blocking(move || read_chunk(&path, offset)).await??;
             let end = offset + chunk.len() as u64;
@@ -451,42 +670,57 @@ impl Drive {
                         .timeout(Duration::from_secs(300))
                 })
                 .await;
-            let response = match sent {
-                Ok(r) if r.status().is_server_error() && retries < CHUNK_RETRIES => {
-                    retries += 1;
-                    tokio::time::sleep(Duration::from_secs(2u64.pow(retries))).await;
-                    continue;
-                }
-                Err(AppError::Http(_)) if retries < CHUNK_RETRIES => {
-                    retries += 1;
-                    tokio::time::sleep(Duration::from_secs(2u64.pow(retries))).await;
-                    offset = self.resume_offset(&session, total).await?.unwrap_or(offset);
-                    continue;
-                }
-                other => other?,
+            let failure = match sent {
+                Ok(response) => match response.status().as_u16() {
+                    200 | 201 => match response.json::<DriveFile>().await {
+                        Ok(file) => {
+                            progress(total, total);
+                            return Ok(Sent::Done(file));
+                        }
+                        // The answer was cut off on the way: Drive tells it again.
+                        Err(err) => Failure::unanswered(AppError::Http(err.without_url())),
+                    },
+                    308 => {
+                        let confirmed = confirmed_offset(&response).unwrap_or(0);
+                        if confirmed > offset {
+                            retries.progressed();
+                            offset = confirmed;
+                            progress(offset, total);
+                            continue;
+                        }
+                        // Nothing of the chunk was kept: not sent again without end.
+                        offset = confirmed;
+                        Failure {
+                            verdict: Verdict::Again,
+                            status: Some(308),
+                            retry_after: None,
+                            error: AppError::Remote("Google Drive yüklemeyi ilerletmedi".into()),
+                        }
+                    }
+                    _ => Failure::answered(response).await,
+                },
+                Err(err) => Failure::unanswered(err),
             };
-            match response.status().as_u16() {
-                200 | 201 => {
-                    progress(total, total);
-                    return Ok(response.json().await?);
-                }
-                308 => {
-                    offset = confirmed_offset(&response).unwrap_or(0);
-                    retries = 0;
-                    progress(offset, total);
-                }
-                _ => return Err(api_error(response).await),
+            if failure.verdict == Verdict::Expired {
+                return Ok(Sent::Expired);
             }
+            wait_out(retries, failure, "chunk").await?;
+            unsure = true;
         }
     }
 
-    /// Asks a resumable session how much it has (None = could not tell).
-    async fn resume_offset(&self, session: &reqwest::Url, total: u64) -> AppResult<Option<u64>> {
+    /// Asks an upload session how much it has.
+    async fn upload_status(&self, session: &reqwest::Url, total: u64) -> Result<Status, Failure> {
         let range = format!("bytes */{total}");
         let response = self
             .send(|http| http.put(session.clone()).header(reqwest::header::CONTENT_RANGE, &range).timeout(Duration::from_secs(30)))
-            .await?;
-        Ok((response.status().as_u16() == 308).then(|| confirmed_offset(&response).unwrap_or(0)))
+            .await
+            .map_err(Failure::unanswered)?;
+        match response.status().as_u16() {
+            200 | 201 => response.json().await.map(Status::Done).map_err(|err| Failure::unanswered(AppError::Http(err.without_url()))),
+            308 => Ok(Status::Has(confirmed_offset(&response).unwrap_or(0))),
+            _ => Err(Failure::answered(response).await),
+        }
     }
 
     /// Streams file `id` into `dest`, at most `max_bytes`.
@@ -626,6 +860,72 @@ mod tests {
         assert_eq!(parse_range_end("bytes=0-8388607"), Some(8_388_608));
         assert_eq!(parse_range_end("bytes=0-"), None);
         assert_eq!(parse_range_end("garbage"), None);
+    }
+
+    #[test]
+    fn passing_failures_are_tried_again_and_auth_or_permission_ones_are_not() {
+        for status in [408, 429, 500, 502, 503, 504] {
+            assert_eq!(verdict_of_status(status, ""), Verdict::Again, "{status}");
+        }
+        assert_eq!(verdict_of_status(403, "rateLimitExceeded"), Verdict::Again);
+        assert_eq!(verdict_of_status(403, "userRateLimitExceeded"), Verdict::Again);
+        for (status, reason) in [(401, ""), (403, "insufficientPermissions"), (403, "storageQuotaExceeded"), (403, ""), (400, ""), (413, "")] {
+            assert_eq!(verdict_of_status(status, reason), Verdict::Stop, "{status} {reason}");
+        }
+        assert_eq!(verdict_of_status(404, ""), Verdict::Expired);
+        assert_eq!(verdict_of_status(410, ""), Verdict::Expired);
+    }
+
+    #[test]
+    fn only_a_request_without_an_answer_is_tried_again() -> AppResult<()> {
+        let Err(built) = reqwest::Client::new().get("not a url").build() else {
+            return Err(AppError::Integrity("a bad address must not build".into()));
+        };
+        assert_eq!(verdict_of_error(&AppError::Http(built)), Verdict::Stop, "a request that cannot be made never will be");
+        assert_eq!(verdict_of_error(&AppError::AuthRequired), Verdict::Stop);
+        assert_eq!(verdict_of_error(&AppError::Remote("x".into())), Verdict::Stop);
+        assert_eq!(verdict_of_error(&AppError::Cancelled), Verdict::Stop);
+        Ok(())
+    }
+
+    #[test]
+    fn retry_after_is_read_in_seconds() {
+        assert_eq!(parse_retry_after(" 7 "), Some(Duration::from_secs(7)));
+        assert_eq!(parse_retry_after("Wed, 21 Oct 2026 07:28:00 GMT"), None);
+        assert_eq!(parse_retry_after(""), None);
+    }
+
+    #[test]
+    fn waits_grow_and_end_after_a_bounded_streak() {
+        let mut retries = Retries::default();
+        let waits: Vec<u64> = std::iter::from_fn(|| retries.next_wait(None)).map(|w| w.as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 32], "doubling, capped, then given up");
+        assert!(retries.waited <= WAIT_LIMIT);
+    }
+
+    #[test]
+    fn retry_after_is_honoured_but_capped() {
+        let mut retries = Retries::default();
+        assert_eq!(retries.next_wait(Some(Duration::from_secs(20))), Some(Duration::from_secs(20)));
+        assert_eq!(retries.next_wait(Some(Duration::from_secs(1))), Some(Duration::from_secs(4)), "never shorter than the backoff");
+        assert_eq!(retries.next_wait(Some(Duration::from_secs(3600))), Some(RETRY_AFTER_MAX));
+    }
+
+    #[test]
+    fn progress_restarts_the_streak_but_not_the_whole_uploads_budget() {
+        let mut retries = Retries::default();
+        let mut tries = 0;
+        // Every other try confirms more bytes: only the upload's own limits end it.
+        while retries.next_wait(None).is_some() {
+            tries += 1;
+            if tries % 2 == 0 {
+                retries.progressed();
+            }
+            assert!(tries <= RETRY_LIMIT, "bounded over the whole upload");
+        }
+        assert!(retries.total <= RETRY_LIMIT);
+        assert!(retries.waited <= WAIT_LIMIT, "bounded in time too");
+        assert!(tries > STREAK_LIMIT, "progress let it go past one streak");
     }
 
     #[test]

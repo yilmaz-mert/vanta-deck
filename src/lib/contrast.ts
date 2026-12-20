@@ -112,8 +112,8 @@ export function distance(a: string, b: string): number {
 /** From here on two bars beside each other are told apart at a glance. */
 export const APART = 13;
 
-/** Blue, violet, teal: never near the amber of a warning. */
-const SPARE = { dark: ["#60a5fa", "#a78bfa", "#2dd4bf"], light: ["#026fa7", "#6d28d9", "#0e6f67"] } as const;
+/** Ai blue, violet, teal: never near the amber of a warning. */
+const SPARE = { dark: ["#5c9ac4", "#a78bfa", "#2dd4bf"], light: ["#2c668c", "#6d28d9", "#0e6f67"] } as const;
 
 /**
  * The colour of a download beside a picked accent, which installs wear: the

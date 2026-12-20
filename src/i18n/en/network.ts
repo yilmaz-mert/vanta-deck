@@ -58,7 +58,7 @@ export const network: Messages["network"] = {
       quad9: { name: "Quad9", text: "Blocks known malicious domains." },
       adguard: { name: "AdGuard", text: "Blocks ads and trackers." },
       google: { name: "Google", text: "Widely used and stable, blocks nothing." },
-      custom: { name: "Custom", text: "Your own servers: NextDNS, Pi-hole…" },
+      custom: { name: "Custom", text: "Your own servers: NextDNS, Pi\u2011hole…" },
     },
     custom: {
       title: "Custom DNS",

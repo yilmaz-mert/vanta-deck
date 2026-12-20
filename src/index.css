@@ -16,6 +16,9 @@
  * themes the app and on any element previews a palette. The canvas values are
  * mirrored in `core/appearance.rs` for the native window background.
  * `--text-faint` keeps ≥4.5:1 on surface and elevated.
+ * Vanta, Obsidian, Daylight and Slate Light wear 藍 Ai, the aizome indigo
+ * dye: OKLCH hue 240, chroma ≈0.085, each tone's lightness fitted to its
+ * palette's role (text ≥4.5:1, a white or deep label on the fill ≥4.5:1).
  */
 :root,
 [data-palette="vanta"] {
@@ -27,10 +30,10 @@
   --text: #fafafa;
   --text-muted: #a1a1aa;
   --text-faint: #85858f;
-  --brand: #7c6cff;
-  --brand-strong: #6656f5;
-  --brand-strong-hover: #5a4aec;
-  --brand-alt: #4fc3d9;
+  --brand: #5c9ac4;
+  --brand-strong: #2f729d;
+  --brand-strong-hover: #246892;
+  --brand-alt: #2dd4bf;
   --destructive: #ef4444;
   --warning: #fbbf24;
   --scrollbar: #2a2a30;
@@ -76,7 +79,7 @@
  * Obsidian (OLED), "Ink": ground and cards one true black (lit pixels off), a
  * 1 px light line draws the structure; only what floats (menus, dialogs,
  * notices: `--popover`, set below the aliases) is lifted off the black.
- * Off-white text and a calmer indigo keep a black page from glaring.
+ * Off-white text and a lighter, calmer Ai keep a black page from glaring.
  */
 [data-palette="obsidian"] {
   color-scheme: dark;
@@ -87,10 +90,10 @@
   --text: #e8e8ec;
   --text-muted: #a8a8b2;
   --text-faint: #8e8e99;
-  --brand: #939ff8;
-  --brand-strong: #5a5edd;
-  --brand-strong-hover: #5051cf;
-  --brand-alt: #38bdf8;
+  --brand: #74a7ca;
+  --brand-strong: #397298;
+  --brand-strong-hover: #2e688d;
+  --brand-alt: #2dd4bf;
   --destructive: #f87171;
   --warning: #fbbf24;
   --scrollbar: #2a2a30;
@@ -249,10 +252,10 @@
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #59677a;
-  --brand: #575ca2;
-  --brand-strong: #bac2ff;
-  --brand-strong-hover: #a9b2f4;
-  --brand-alt: #2b6790;
+  --brand: #2c668c;
+  --brand-strong: #b9d5ea;
+  --brand-strong-hover: #a9cbe3;
+  --brand-alt: #7a3f8f;
   --destructive: #ca2323;
   --warning: #a94e08;
   --scrollbar: #b8c3d2;
@@ -260,7 +263,7 @@
   --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.045);
   --scrim: rgb(15 23 42 / 0.35);
-  --primary-foreground: #1b1d32;
+  --primary-foreground: #17415c;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
   --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -357,10 +360,10 @@
   --text: #0f172a;
   --text-muted: #475569;
   --text-faint: #556274;
-  --brand: #545ba1;
-  --brand-strong: #b9c3ff;
-  --brand-strong-hover: #a8b2f4;
-  --brand-alt: #026984;
+  --brand: #2c668c;
+  --brand-strong: #b9d5ea;
+  --brand-strong-hover: #a9cbe3;
+  --brand-alt: #7a3f8f;
   --destructive: #ca2323;
   --warning: #a64c08;
   --scrollbar: #b8c3d2;
@@ -368,7 +371,7 @@
   --hairline-strong: rgb(15 23 42 / 0.2);
   --highlight: rgb(15 23 42 / 0.05);
   --scrim: rgb(15 23 42 / 0.35);
-  --primary-foreground: #1a1d32;
+  --primary-foreground: #17415c;
   --ambient: color-mix(in srgb, var(--brand) 8%, transparent);
   --card-border: rgb(15 23 42 / 0.17);
   --card-rim: rgb(255 255 255 / 0);
@@ -432,9 +435,6 @@
 [data-palette="abyssal-aqua"] {
   --work-download: #818cf8;
 }
-[data-palette="obsidian"] {
-  --work-download: #22d3ee;
-}
 [data-palette="tokyo-night"] {
   --work-download: #73daca;
 }
@@ -466,8 +466,7 @@
  * told from an install, the download takes its own.
  */
 [data-palette="daylight"] {
-  --work-download: #00665e;
-  --brand-control: #787fc1;
+  --brand-control: #518ab1;
 }
 [data-palette="glacier-glass"] {
   --work-download: #047857;
@@ -481,8 +480,7 @@
   --brand-control: #4486b6;
 }
 [data-palette="slate-light"] {
-  --work-download: #00665e;
-  --brand-control: #757fc0;
+  --brand-control: #4f88b0;
 }
 [data-palette="catppuccin-latte"] {
   --brand-control: #8571b3;

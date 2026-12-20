@@ -112,9 +112,10 @@ function DrivesSection() {
         <p className="text-[13px] text-muted-foreground">{t.noDrives}</p>
       ) : (
         <div className={cn("grid grid-cols-1 gap-3", drives.length === 2 ? "@3xl:grid-cols-2" : drives.length > 2 && "@3xl:grid-cols-2 @5xl:grid-cols-3")}>
-          {drives.map((d) => (
+          {drives.map((d, i) => (
             <DriveCard
               key={d.mount}
+              className={loneLast(drives.length, i)}
               drive={d}
               measuring={measuring}
               selected={selected === d.mount}
@@ -126,6 +127,12 @@ function DrivesSection() {
       )}
     </section>
   );
+}
+
+/** A last drive that would sit alone in its row takes the whole row (2 columns, then 3). */
+function loneLast(count: number, index: number): string | undefined {
+  if (count < 3 || index !== count - 1) return undefined;
+  return cn(count % 2 === 1 && "@3xl:@max-5xl:col-span-2", count % 3 === 1 && "@5xl:col-span-3");
 }
 
 // ── Games by size × last played ───────────────────────────────────────────

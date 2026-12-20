@@ -42,7 +42,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 
 /** Buttons that shrink to their icon where the action row is short; the running badge takes more of it than Play. */
 const LABELLED = {
-  idle: { button: "@max-2xl:w-9 @max-2xl:px-0", text: "@max-2xl:hidden" },
+  idle: { button: "@max-3xl:w-9 @max-3xl:px-0", text: "@max-3xl:hidden" },
   running: { button: "@max-4xl:w-9 @max-4xl:px-0", text: "@max-4xl:hidden" },
 } as const;
 

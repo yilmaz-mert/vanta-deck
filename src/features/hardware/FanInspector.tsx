@@ -247,9 +247,13 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
     change(withMode({ ...fan, settings }, next, reading?.dutyPercent ?? null, floor), "now");
   };
 
+  // Wide, the left column reads from the top: the mode, its note, the curve's
+  // source (its place is kept in the other modes) and "keep turning" right
+  // under them, where it stands in every mode. Kept at the bottom before, it
+  // left a hole in the middle beside the taller fixed-speed body.
   return (
-    <div className="grid gap-x-8 border-t border-hairline px-5 pt-4 pb-3 @4xl:grid-cols-[352px_minmax(0,1fr)] @4xl:grid-rows-[1fr_auto]">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 @4xl:flex-col @4xl:flex-nowrap @4xl:items-stretch @4xl:justify-start @4xl:gap-y-3">
+    <div className="grid gap-x-8 border-t border-hairline px-5 pt-4 pb-3 @4xl:grid-cols-[352px_minmax(0,1fr)] @4xl:grid-rows-[auto_1fr]">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 @4xl:h-[188px] @4xl:flex-col @4xl:flex-nowrap @4xl:items-stretch @4xl:justify-start @4xl:gap-y-3">
         <div className="flex h-9 items-center gap-2">
           {!fan.controllable ? (
             <p className="text-[13px] leading-snug text-muted-foreground">{t.notes.readOnly}</p>
@@ -272,6 +276,9 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
             <span className="text-[12px] text-muted-foreground">{t.source}</span>
             <Segmented label={t.source} options={t.sources} value={sourceOf(settings)} disabled={calibrating} onChange={(source) => change(withSource(settings, source), "now")} />
           </div>
+        ) : kind === "fixed" ? (
+          // In the source's place, wide only: what a fixed speed does not do.
+          <p className="hidden max-w-[44ch] text-[12px] leading-relaxed text-faint @4xl:order-3 @4xl:mt-1 @4xl:block">{t.fixedNote}</p>
         ) : null}
       </div>
 
@@ -303,7 +310,7 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
         </motion.div>
       </div>
 
-      <div className="mt-3 min-h-8 @4xl:mt-0">{fan.controllable ? <KeepTurning key={fan.id} fan={fan} /> : null}</div>
+      <div className="mt-3 min-h-8 @4xl:mt-5">{fan.controllable ? <KeepTurning key={fan.id} fan={fan} /> : null}</div>
 
       <div className="mt-2 border-t border-hairline pt-2 @4xl:col-span-2 @4xl:mt-4">
         <Button size="sm" variant="ghost" className={cn("-ml-2.5", kind === "bios" && "invisible")} aria-expanded={tuning} onClick={() => setTuning(!tuning)}>

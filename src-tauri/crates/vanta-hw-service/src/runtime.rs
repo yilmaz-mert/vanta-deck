@@ -42,6 +42,9 @@ pub struct Runtime<B: HardwareBackend> {
     taken: BTreeMap<FanId, Applied>,
     readings: Readings,
     control_error: Option<ReportedError>,
+    /// Why `config.json` was not used at the start; until a `reload_config`
+    /// works the fans follow the BIOS profile.
+    config_error: Option<ReportedError>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -51,13 +54,20 @@ struct Applied {
 }
 
 impl<B: HardwareBackend> Runtime<B> {
-    /// Reads the files and undoes what a killed service left behind.
+    /// Undoes what a killed service left behind, then reads the files.
     pub fn open(mut backend: B, files: Files, boot: Boot) -> HwResult<Self> {
-        let config = files.read_config()?;
-        let engine = Engine::new(&config, files.read_data(CALIBRATION_FILE).unwrap_or_default())?;
+        // First, and whatever `config.json` says: nothing may keep the fans
+        // where a killed run left them. Tried again at every tick until it works.
         let mut failsafe = Failsafe::new(files.clone(), boot);
-        // Tried again at every tick until it works.
         let recovered = failsafe.recover(&mut backend);
+        // A file that cannot be used (damaged, missing, or with a field of a
+        // newer version) leaves every fan to the BIOS and is reported; failing
+        // here instead would end in a restart loop of the service.
+        let (config, config_error) = match files.read_config() {
+            Ok(config) => (config, None),
+            Err(err) => (Config::default(), Some(err.report())),
+        };
+        let engine = Engine::new(&config, files.read_data(CALIBRATION_FILE).unwrap_or_default())?;
         Ok(Self {
             backend,
             files,
@@ -68,6 +78,7 @@ impl<B: HardwareBackend> Runtime<B> {
             taken: BTreeMap::new(),
             readings: Readings::default(),
             control_error: recovered.err().map(|err| err.report()),
+            config_error,
         })
     }
 
@@ -139,7 +150,8 @@ impl<B: HardwareBackend> Runtime<B> {
             engine: self.engine.status(),
             driver: self.backend.driver(),
             calibrations: self.engine.calibrations().clone(),
-            control_error: self.control_error.clone(),
+            // A fan that cannot be written to is the more urgent news.
+            control_error: self.control_error.clone().or_else(|| self.config_error.clone()),
         }
     }
 
@@ -190,6 +202,7 @@ impl<B: HardwareBackend> Runtime<B> {
                 let config = self.files.read_config()?;
                 self.engine.configure(&config)?;
                 self.config = config;
+                self.config_error = None;
                 Ok(())
             }
         }
@@ -398,6 +411,46 @@ mod tests {
         assert!(world.all_bios());
         assert_eq!(world.active(), Some(false));
         drop(runtime);
+        Ok(())
+    }
+
+    /// The old start read `config.json` first and failed on it, so a killed
+    /// run's fans stayed where it had left them.
+    #[test]
+    fn a_killed_runs_fans_go_back_even_when_the_config_cannot_be_used() -> HwResult<()> {
+        let cases = [
+            (Some("{ broken"), "hardware.configInvalid"),
+            // Written by a newer Vanta Deck.
+            (Some(r#"{ "activeProfile": "max", "fanCurveSmoothing": 2 }"#), "hardware.configInvalid"),
+            (None, "hardware.configUnreadable"),
+        ];
+        for (config, code) in cases {
+            let world = World::new("bad-config", MAX_PROFILE)?;
+            let mut runtime = world.open()?;
+            ticks(&mut runtime, 2);
+            world.backend.fail(true);
+            drop(runtime);
+            assert_eq!((world.backend.duty("a/0"), world.active()), (Some(100), Some(true)), "killed while it had them");
+            world.backend.fail(false);
+            match config {
+                Some(text) => world.write_config(text)?,
+                None => std::fs::remove_file(world.dir.0.join(CONFIG_FILE)).map_err(HwError::ReadConfig)?,
+            }
+
+            let mut runtime = world.open()?;
+            assert!(world.all_bios(), "{code}");
+            assert_eq!(world.active(), Some(false));
+            let written = world.backend.writes().len();
+            ticks(&mut runtime, 5);
+            assert!(world.all_bios() && world.backend.writes().len() == written, "the BIOS keeps them: {code}");
+            let status = runtime.snapshot();
+            assert_eq!((status.profile.as_str(), status.control_error.map(|e| e.code)), ("bios", Some(code.to_owned())));
+
+            world.write_config(MAX_PROFILE)?;
+            assert!(runtime.handle(Request::ReloadConfig).into_result().is_ok_and(|s| s.control_error.is_none()));
+            ticks(&mut runtime, 2);
+            assert_eq!((world.backend.duty("a/0"), runtime.snapshot().control_error), (Some(100), None), "a good file takes over");
+        }
         Ok(())
     }
 

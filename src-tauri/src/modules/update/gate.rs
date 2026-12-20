@@ -8,7 +8,7 @@ pub const RELEASES_URL: &str = "https://github.com/yilmaz-mert/vanta-deck/releas
 
 /// What installing now would cut short or leave half done. Installing closes
 /// the app: a game, an install, a wizard, a move, a removal, an uninstaller,
-/// a backup and a restore are waited for. A download is not: it picks up
+/// a backup and a restore are named in the question. A download is not: it picks up
 /// where it was after the restart.
 pub fn blockers(going_on: Vec<BusyItem>) -> Vec<BusyItem> {
     going_on.into_iter().filter(|item| item.kind != BusyKind::Download).collect()
@@ -46,6 +46,7 @@ mod tests {
         assert!(blockers(vec![item(Download), item(Download)]).is_empty(), "downloads resume after the restart");
         assert!(blockers(Vec::new()).is_empty());
     }
+
 
     #[test]
     fn only_a_plain_version_reaches_an_address() {

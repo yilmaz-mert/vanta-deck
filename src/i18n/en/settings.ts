@@ -286,6 +286,7 @@ export const settings: Messages["settings"] = {
       roadmapView: "A simpler roadmap",
       catalogList: "Catalog list in one click",
       driveConnect: "Connect with Google in one click",
+      updateAsk: "Updates ask first, a new icon, aizome blue",
       consentBrand: "Vanta Deck on Google's consent screen",
       seasons: "Seasons",
     },

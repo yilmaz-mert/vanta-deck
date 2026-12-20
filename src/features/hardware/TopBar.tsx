@@ -6,49 +6,34 @@ import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Panel } from "@/components/ui/panel";
 import { SlidePill } from "@/components/ui/slide-pill";
-import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import { nested, RADIUS } from "@/lib/radius";
 import type { HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { profileName } from "./fan-text";
 import { boost, calibrate, canUndo, resetProfile, setProfile, startHardware, stopHardware, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, FAN_PROFILES, profileOf, type Situation, situationOf } from "./hardware-view";
+import { BOARD, FAN_PROFILES, profileOf, situationOf } from "./hardware-view";
 
 /** The border (1) and padding (3) of the profile group lie around the pill. */
 const PILL_RADIUS = nested(RADIUS.lg, 4);
 
-const TONES: Record<Situation, StatusTone> = {
-  stopped: "idle",
-  starting: "idle",
-  silent: "warn",
-  critical: "warn",
-  boost: "ok",
-  calibrating: "ok",
-  paused: "idle",
-  held: "ok",
-  board: "idle",
-  profile: "ok",
-};
-
 /**
- * One bar, two groups: what the fans should do (profile, back to default,
- * Boost), and who does it (the service). Beside each other where there is
- * room, else the service on a line above. Nothing in it wraps or moves.
+ * One line, at every width (measured from the narrowest window, 1024 px): what
+ * the fans should do (profile, back to default, Boost) on the left, the
+ * service on the right. The page shows what the fans do; where things stand
+ * is said to screen readers only (`Sentence`), a dot and a sentence above the
+ * profiles told the user what the picked profile already shows. Under 880 px
+ * of bar "back to default" keeps its icon only. Nothing in it wraps or moves.
  */
 export function TopBar({ state }: { state: HardwareState }) {
   const t = useT().hardware;
   return (
-    <Panel className="flex-row flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3 @[1080px]:flex-nowrap">
-      <div className="flex min-w-0 shrink-0 items-center gap-2">
-        <ProfilePicker state={state} label={t.profile} />
-        <ProfileDefault state={state} />
-        <BoostButton running={state.status.state === "running"} />
-      </div>
-      <div className="order-first flex h-9 min-w-0 basis-full items-center gap-2 @[1080px]:order-last @[1080px]:flex-1 @[1080px]:basis-0 @[1080px]:border-l @[1080px]:border-hairline @[1080px]:pl-5">
-        <Sentence state={state} />
-        <ServiceButtons state={state} />
-      </div>
+    <Panel className="flex-row items-center gap-2 px-4 py-3">
+      <ProfilePicker state={state} label={t.profile} />
+      <ProfileDefault state={state} />
+      <BoostButton running={state.status.state === "running"} />
+      <Sentence state={state} />
+      <ServiceButtons state={state} />
     </Panel>
   );
 }
@@ -73,9 +58,8 @@ function Sentence({ state }: { state: HardwareState }) {
           ? t.situations[situation](used)
           : t.situations[situation];
   return (
-    <p role="status" title={text} className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium text-foreground">
-      <StatusDot tone={stale && situation !== "stopped" ? "warn" : TONES[situation]} />
-      <span className="truncate">{text}</span>
+    <p role="status" className="min-w-0 flex-1">
+      <span className="sr-only">{text}</span>
     </p>
   );
 }
@@ -133,13 +117,13 @@ function ProfileDefault({ state }: { state: HardwareState }) {
     <Button
       size="sm"
       variant="ghost"
-      className={cn("px-2 @[720px]:min-w-[142px] @[720px]:justify-start", !changed && !undoable && "invisible")}
+      className={cn("px-2 @[880px]:min-w-[142px] @[880px]:justify-start", !changed && !undoable && "invisible")}
       aria-label={words}
       title={undoable ? t.undo : `${t.resetProfile}: ${t.resetProfileHint}`}
       onClick={() => (changed || last === undefined ? resetProfile(id) : undoFan(id, last))}
     >
       <Undo2 aria-hidden />
-      <span className="hidden @[720px]:inline">{words}</span>
+      <span className="hidden @[880px]:inline">{words}</span>
     </Button>
   );
 }

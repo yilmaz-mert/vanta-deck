@@ -164,6 +164,7 @@ export const hardware: Messages["hardware"] = {
     board: "In this profile the motherboard runs this fan; the BIOS setting decides its speed.",
     lastMinute: "Last minute",
     source: "Temperature source",
+    fixedNote: "A fixed speed ignores temperature: the fan turns at it whether the PC is idle or in a game. If the processor gets very hot, the safety limit still steps in.",
     sources: { cpu: "CPU", gpu: "GPU", max: "The hotter" },
     fineTuning: "Fine tuning",
     hysteresis: "Hysteresis",

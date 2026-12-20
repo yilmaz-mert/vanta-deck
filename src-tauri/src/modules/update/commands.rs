@@ -17,8 +17,8 @@ pub async fn update_check(updates: State<'_, Updates>) -> AppResult<UpdateStatus
 }
 
 #[tauri::command]
-pub async fn update_install(updates: State<'_, Updates>) -> AppResult<UpdateStatus> {
-    updates.install().await
+pub async fn update_install(updates: State<'_, Updates>, confirmed: bool) -> AppResult<UpdateStatus> {
+    updates.install(confirmed).await
 }
 
 #[tauri::command]

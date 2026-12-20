@@ -23,6 +23,7 @@ import "@/features/hardware/hardwareCommands";
 import "@/features/network/networkCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
 import "@/features/settings/settingsCommands";
+import { UpdateQuestion } from "@/features/update";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { events } from "@/lib/tauri";
@@ -138,6 +139,7 @@ export function MainShell() {
       <UninstallHost />
       <SleepHost />
       <QuitHost />
+      <UpdateQuestion />
       <Notices />
     </div>
   );

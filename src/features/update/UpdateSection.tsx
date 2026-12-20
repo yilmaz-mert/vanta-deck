@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
-import { checkForUpdate, installUpdate, openUpdateNotes, setAutoCheck, startUpdates, useUpdate } from "./store";
+import { askUpdate, checkForUpdate, openUpdateNotes, setAutoCheck, startUpdates, useUpdate } from "./store";
 import { updateLine } from "./update-view";
 
 /** Settings → system: the version, "Check now", what is new and the automatic check. */
@@ -30,7 +30,7 @@ export function UpdateSection() {
           upToDate: line.kind === "upToDate" ? t.upToDate(formatAgo(line.at)) : "",
           offered: line.kind === "offered" ? t.offered(line.version) : "",
         }[line.kind];
-  const offered = status?.phase.state === "available" || status?.phase.state === "failed";
+  const offered = status?.phase.state === "available" || status?.phase.state === "ready" || status?.phase.state === "failed";
 
   return (
     <Panel data-setting="update">
@@ -47,7 +47,7 @@ export function UpdateSection() {
           </div>
           <div className="flex flex-wrap gap-2">
             {offered ? (
-              <Button size="sm" variant="primary" onClick={() => void installUpdate()}>
+              <Button size="sm" variant="primary" onClick={() => void askUpdate()}>
                 <ArrowDownToLine />
                 {t.install}
               </Button>
@@ -70,10 +70,9 @@ export function UpdateSection() {
           </div>
           <Switch
             checked={status?.autoCheck ?? false}
-            disabled={!status}
             aria-label={t.auto}
-            // Hidden until Rust has answered: it does not slide from off to on.
-            className={cn("mt-0.5", !status && "invisible")}
+            pending={!status}
+            className="mt-0.5"
             onCheckedChange={(on) => void setAutoCheck(on)}
           />
         </div>

@@ -289,6 +289,7 @@ export const settings = {
       roadmapView: "Daha sade yol haritası",
       catalogList: "Tek tuşla katalog listesi",
       driveConnect: "Google ile tek tuşla bağlan",
+      updateAsk: "Güncelleme önce sorar, yeni simge, Ai mavisi",
       consentBrand: "Google onay ekranında Vanta Deck",
       seasons: "Mevsimler",
     },

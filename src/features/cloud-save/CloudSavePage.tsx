@@ -169,27 +169,30 @@ function AccountStrip() {
   if (!status) return null;
   const { settings } = status;
   return (
-    <Panel className="mt-7 flex-row flex-wrap items-center gap-x-10 gap-y-4 px-5 py-4">
-      <Fact term={p.account}>
-        <span className="flex items-center gap-2">
-          <StatusDot tone="ok" />
-          <span className="truncate">{status.accountEmail}</span>
-        </span>
-      </Fact>
-      <Fact term={p.lastBackup}>
-        <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
-      </Fact>
-      <Fact term={p.onExit}>
-        {settings.autoBackup ? (
-          <Rich text={p.backupAfter} values={{ secs: <span className="numeric">{settings.backupDelaySecs}</span> }} />
-        ) : (
-          p.autoOff
-        )}
-      </Fact>
-      <Fact term={p.kept}>
-        <Rich text={p.perGame} values={{ count: <span className="numeric">{settings.keepCount}</span> }} />
-      </Fact>
-      <Button variant="ghost" size="sm" className="ml-auto" onClick={() => openSettings("cloud")}>
+    // The facts wrap among themselves; Settings keeps its place on the right.
+    <Panel className="mt-7 flex-row items-center gap-x-6 px-5 py-4">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-4 @4xl:gap-x-10">
+        <Fact term={p.account}>
+          <span className="flex items-center gap-2">
+            <StatusDot tone="ok" />
+            <span className="truncate">{status.accountEmail}</span>
+          </span>
+        </Fact>
+        <Fact term={p.lastBackup}>
+          <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
+        </Fact>
+        <Fact term={p.onExit}>
+          {settings.autoBackup ? (
+            <Rich text={p.backupAfter} values={{ secs: <span className="numeric">{settings.backupDelaySecs}</span> }} />
+          ) : (
+            p.autoOff
+          )}
+        </Fact>
+        <Fact term={p.kept}>
+          <Rich text={p.perGame} values={{ count: <span className="numeric">{settings.keepCount}</span> }} />
+        </Fact>
+      </div>
+      <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openSettings("cloud")}>
         <Settings2 />
         {p.settings}
       </Button>

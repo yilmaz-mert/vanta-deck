@@ -67,8 +67,8 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
       </div>
       {/* It knows the hidden ones too: they keep their places. */}
       <Reorder.Group ref={grid.ref} style={grid.style} as="ul" axis="xy" values={placed.map((fan) => fan.id)} onReorder={dragFans} className={GRID}>
-        {visible.map((fan) => (
-          <Card key={fan.id} fan={fan} selected={fan.id === selected} />
+        {visible.map((fan, place) => (
+          <Card key={fan.id} fan={fan} place={place} selected={fan.id === selected} />
         ))}
       </Reorder.Group>
       <Placed rows={rows} />
@@ -106,11 +106,12 @@ function Placed({ rows }: { rows: readonly FanRow[] }) {
 }
 
 /** Does not read the measurements: its parts do. */
-const Card = memo(function Card({ fan, selected }: { fan: FanRow; selected: boolean }) {
+const Card = memo(function Card({ fan, place, selected }: { fan: FanRow; place: number; selected: boolean }) {
   const t = useT().hardware.fans;
   const select = useHardwarePage((s) => s.select);
   const controls = useDragControls();
   const [held, setHeld] = useState(false);
+  const arranging = useHardwarePage((s) => s.arranging);
   const name = fanName(fan);
   const drop = () => {
     setHeld(false);
@@ -123,6 +124,12 @@ const Card = memo(function Card({ fan, selected }: { fan: FanRow; selected: bool
       value={fan.id}
       tabIndex={undefined}
       layout="position"
+      // A card glides only while the user moves fans (a drag, the keyboard).
+      // Moved by anything else it stands where it is laid out: as the page
+      // opened, the cards above grew with the service's first answer, or the
+      // list was sorted again as the fans' state came in, and the fans slid
+      // into place every time, as if they were being sorted.
+      layoutDependency={arranging ? place : -1}
       dragListener={false}
       dragControls={controls}
       onDragStart={() => setHeld(true)}

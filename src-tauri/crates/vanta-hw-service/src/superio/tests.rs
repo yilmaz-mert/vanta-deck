@@ -369,6 +369,37 @@ fn a_held_bus_is_an_error_and_not_a_wrong_reading() {
     assert!(matches!(superio.set_duty("nct6798d/0", 50), Err(HwError::BusBusy)));
 }
 
+/// Not even its index port: that alone would move another program's
+/// register selection.
+#[test]
+fn however_long_the_bus_is_held_the_chip_is_not_touched() -> HwResult<()> {
+    let chip = FakeChip::nct6798d();
+    let (mut superio, _) = detect(&[&chip], "");
+    let saved = superio.backup()?;
+    superio.set_duty("nct6798d/1", 80)?;
+    let (registers, keys, index) = {
+        let bus = chip.bus.borrow();
+        (bus.registers.clone(), bus.keys.len(), bus.index)
+    };
+    let written = chip.writes().len();
+    chip.bus.borrow_mut().busy = true;
+    for _ in 0..20 {
+        assert!(matches!(superio.set_duty("nct6798d/1", 20), Err(HwError::BusBusy)));
+        assert!(saved.iter().all(|fan| matches!(superio.restore(fan), Err(HwError::BusBusy))));
+        assert!(matches!(superio.backup(), Err(HwError::BusBusy)));
+        assert!(matches!(superio.read(), (_, _, Some(HwError::BusBusy))));
+    }
+    {
+        let bus = chip.bus.borrow();
+        assert!(bus.registers == registers && bus.keys.len() == keys && bus.index == index && !bus.locked);
+    }
+    assert_eq!(chip.writes().len(), written);
+    chip.bus.borrow_mut().busy = false;
+    saved.iter().try_for_each(|fan| superio.restore(fan))?;
+    assert_eq!(chip.register(0x209), 0x55, "given back once the bus is free");
+    Ok(())
+}
+
 #[test]
 fn a_backup_that_is_not_this_fans_is_refused() -> HwResult<()> {
     let chip = FakeChip::nct6798d();

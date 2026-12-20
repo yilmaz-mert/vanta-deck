@@ -27,9 +27,13 @@ const NAME_BYTES: usize = 32;
 const ISA_BUS: &str = r"Global\Access_ISABUS.HTP.Method";
 const PCI_BUS: &str = r"Global\Access_PCI";
 const LOCK_TIMEOUT: Duration = Duration::from_millis(500);
-/// Whoever holds a bus through this many tries in a row is not talking to the
-/// chip but stuck, or wants the fans to stay as they are: go on without.
-const IGNORED_AFTER: u32 = 5;
+/// Whoever holds a bus through this many tries in a row is stuck: from then on
+/// it is asked only briefly, so that a tick (and giving the fans back at the
+/// end) does not take seconds. The chip is still never touched without the
+/// bus: another program's index and data writes in between would put values
+/// into the wrong registers.
+const STUCK_AFTER: u32 = 5;
+const STUCK_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// One module in the driver; gone with its handle.
 pub struct Module {
@@ -86,28 +90,57 @@ fn read_pinned(folder: &Path, pinned: &PinnedFile) -> HwResult<Vec<u8>> {
     if bytes.len() as u64 == pinned.size && hash == pinned.sha256 { Ok(bytes) } else { Err(HwError::ModuleHash(pinned.name.clone())) }
 }
 
+/// What [`Bus`] needs of the named mutex; the tests put in one that is held by
+/// someone else.
+trait Gate {
+    /// `false`: someone else held it all the time.
+    fn wait(&self, timeout: Duration) -> io::Result<bool>;
+    fn release(&self);
+}
+
+impl Gate for NamedMutex {
+    fn wait(&self, timeout: Duration) -> io::Result<bool> {
+        self.lock(timeout)
+    }
+
+    fn release(&self) {
+        self.unlock();
+    }
+}
+
 /// A shared bus.
-struct Bus {
-    mutex: NamedMutex,
+struct Bus<G: Gate = NamedMutex> {
+    gate: G,
     held: bool,
+    /// Tries in a row that someone else won.
     refused: u32,
 }
 
 impl Bus {
     fn open(name: &str) -> HwResult<Self> {
         let mutex = NamedMutex::open(name).map_err(|err| HwError::Driver(format!("{name}: {err}")))?;
-        Ok(Self { mutex, held: false, refused: 0 })
+        Ok(Self::with(mutex))
+    }
+}
+
+impl<G: Gate> Bus<G> {
+    fn with(gate: G) -> Self {
+        Self { gate, held: false, refused: 0 }
     }
 
+    /// `Ok` only while the bus is ours. Otherwise the caller does not talk to
+    /// the chip: the fans keep what they have and the next tick tries again
+    /// (`hardware.busBusy` in the status meanwhile).
     fn lock(&mut self) -> HwResult<()> {
-        self.held = self.mutex.lock(LOCK_TIMEOUT).map_err(|err| HwError::Driver(err.to_string()))?;
+        let patience = if self.refused >= STUCK_AFTER { STUCK_TIMEOUT } else { LOCK_TIMEOUT };
+        self.held = self.gate.wait(patience).map_err(|err| HwError::Driver(err.to_string()))?;
         self.refused = if self.held { 0 } else { self.refused.saturating_add(1) };
-        if self.held || self.refused >= IGNORED_AFTER { Ok(()) } else { Err(HwError::BusBusy) }
+        if self.held { Ok(()) } else { Err(HwError::BusBusy) }
     }
 
     fn unlock(&mut self) {
         if std::mem::take(&mut self.held) {
-            self.mutex.unlock();
+            self.gate.release();
         }
     }
 }
@@ -196,11 +229,60 @@ impl CpuPort for CpuModule {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
     use std::fs;
 
     use vanta_hw_service::pins::pins;
 
     use super::*;
+
+    /// A mutex another program holds while `taken` is set.
+    #[derive(Default)]
+    struct OtherProgram {
+        taken: Cell<bool>,
+        ours: Cell<bool>,
+        waits: RefCell<Vec<Duration>>,
+        releases: Cell<u32>,
+    }
+
+    impl Gate for &OtherProgram {
+        fn wait(&self, timeout: Duration) -> io::Result<bool> {
+            self.waits.borrow_mut().push(timeout);
+            let free = !self.taken.get();
+            self.ours.set(free);
+            Ok(free)
+        }
+
+        fn release(&self) {
+            self.releases.set(self.releases.get() + 1);
+            self.ours.set(false);
+        }
+    }
+
+    /// The old bus gave up waiting after five tries and talked to the chip
+    /// anyway, between another program's index and data writes.
+    #[test]
+    fn a_bus_someone_else_holds_is_never_used_however_long_it_lasts() {
+        let other = OtherProgram { taken: Cell::new(true), ..OtherProgram::default() };
+        let mut bus = Bus::with(&other);
+        for _ in 0..50 {
+            assert!(matches!(bus.lock(), Err(HwError::BusBusy)));
+            assert!(!bus.held && !other.ours.get());
+            bus.unlock();
+        }
+        assert_eq!(other.releases.get(), 0, "what is not ours is not released");
+        let waits = other.waits.borrow().clone();
+        assert_eq!(waits.len(), 50);
+        assert!(waits.iter().take(5).all(|wait| *wait == LOCK_TIMEOUT));
+        assert!(waits.iter().skip(5).all(|wait| *wait == STUCK_TIMEOUT), "a stuck bus is asked briefly");
+
+        other.taken.set(false);
+        assert!(bus.lock().is_ok() && bus.held && other.ours.get());
+        bus.unlock();
+        assert_eq!((other.releases.get(), other.ours.get()), (1, false));
+        assert!(bus.lock().is_ok());
+        assert_eq!(other.waits.borrow().last(), Some(&LOCK_TIMEOUT), "patient again once it was free");
+    }
 
     /// Never opens the driver: the file is refused before that.
     #[test]

@@ -107,6 +107,11 @@ pub fn set_shown(window: &WebviewWindow, shown: bool) -> tauri::Result<()> {
     }
 }
 
+/// `main` is on the screen: shown and not minimized.
+pub fn main_in_view(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN_WINDOW).is_some_and(|main| main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false))
+}
+
 /// Restores, shows and focuses `main`; the opening animation makes way.
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
     splash::dismiss(app);

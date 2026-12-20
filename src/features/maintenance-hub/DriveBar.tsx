@@ -84,12 +84,14 @@ export function DriveCard({
   selected = false,
   onSelect,
   action,
+  className,
 }: {
   drive: Drive;
   measuring?: boolean;
   selected?: boolean;
   onSelect?: () => void;
   action?: ReactNode;
+  className?: string | undefined;
 }) {
   const d = useT().maintenance.drive;
   const crowded = isCrowded(drive);
@@ -102,6 +104,7 @@ export function DriveCard({
         "card-edge relative flex min-w-0 flex-col rounded-[14px] border bg-surface transition-colors duration-150",
         crowded ? "border-warning/45" : "border-card-border",
         selected && "border-brand! ring-1 ring-brand/50",
+        className,
       )}
     >
       <ScanBeam active={measuring && pending} />

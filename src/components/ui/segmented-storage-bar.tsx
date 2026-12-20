@@ -52,7 +52,10 @@ export function SegmentedStorageBar({
   );
 }
 
-/** Two-column legend: swatch, label, and the value right-aligned in mono. */
+/**
+ * Legend: swatch, label, and the value right-aligned in mono. Two columns when
+ * a whole label fits in each, else one, so labels are not cut.
+ */
 export function StorageLegend({
   segments,
   format,
@@ -63,11 +66,13 @@ export function StorageLegend({
   className?: string;
 }) {
   return (
-    <ul className={cn("grid gap-x-6 gap-y-1.5 text-[12px] grid-cols-2", className)}>
+    <ul className={cn("grid grid-cols-[repeat(auto-fill,minmax(min(100%,13.5rem),1fr))] gap-x-6 gap-y-1.5 text-[12px]", className)}>
       {segments.map((s) => (
         <li key={s.key} className="flex min-w-0 items-center gap-2 text-muted-foreground">
           <StorageSwatch tone={s.tone} />
-          <span className="min-w-0 truncate">{s.label}</span>
+          <span className="min-w-0 truncate" title={s.label}>
+            {s.label}
+          </span>
           <span className="numeric ml-auto shrink-0 text-right font-medium text-foreground">{s.value > 0 ? format(s.value) : "—"}</span>
         </li>
       ))}

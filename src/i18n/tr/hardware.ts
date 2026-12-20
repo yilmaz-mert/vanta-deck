@@ -171,6 +171,7 @@ export const hardware = {
     board: "Bu fanı bu profilde anakart yönetiyor; hızını BIOS ayarı belirler.",
     lastMinute: "Son dakika",
     source: "Sıcaklık kaynağı",
+    fixedNote: "Sabit hız sıcaklığa bakmaz: bilgisayar boştayken de oyundayken de bu hızda döner. İşlemci çok ısınırsa güvenlik yine de devreye girer.",
     sources: { cpu: "CPU", gpu: "GPU", max: "Sıcak olan" },
     fineTuning: "İnce ayar",
     hysteresis: "Histerezis",

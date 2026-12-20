@@ -4,7 +4,10 @@
 //! - [`plugin`]: Tauri's updater, registered in `lib.rs`. It is used from Rust
 //!   only: the webview gets no `updater:*` permission.
 //! - [`init`]: reads the setting, checks 30 s after start and then every 6 hours
-//!   (release builds only, and only while the setting is on).
+//!   (release builds only, and only while the setting is on). What a check
+//!   finds is downloaded and checked right away; if the window is away then
+//!   (in the tray, minimized), one Windows notification says so
+//!   (`core::toast`), and a click on it brings the window with the question.
 //! - [`Updates`]: the state behind the commands `update_status`, `update_check`,
 //!   `update_install`, `update_set_auto_check` and `update_open_notes`; every
 //!   change goes out as `vanta://update-status`.
@@ -15,8 +18,10 @@
 //! public key built into the app.
 //!
 //! Installing ends the app (the plugin calls `std::process::exit` once the
-//! installer has started), so it waits for what that would cut short
-//! ([`gate::blockers`]) and runs `lib.rs`'s `wind_down` first.
+//! installer has started), so it is never started without the user's word:
+//! `update_install` without it downloads and says what installing would cut
+//! short ([`gate::blockers`]); the window asks, and only its yes installs.
+//! `lib.rs`'s `wind_down` runs first.
 
 pub mod commands;
 mod gate;
@@ -31,14 +36,18 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
+use crate::core::appearance::{AppearanceStore, Locale, system_locale};
 use crate::core::autostart;
 use crate::core::busy::{Busy, BusyItem};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::{shell, toast};
 
 /// Payload: [`UpdateStatus`].
 pub const STATUS_EVENT: &str = "vanta://update-status";
+/// To `main`, no payload: ask the user now (they clicked the notification).
+pub const ASK_EVENT: &str = "vanta://update-ask";
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -55,7 +64,7 @@ pub enum Phase {
     Idle,
     Available { version: String },
     Downloading { version: String, done: u64, total: Option<u64> },
-    /// Downloaded and checked; installing would cut `waiting` short.
+    /// Downloaded and checked, waiting for the user's word; installing now would cut `waiting` short.
     Ready { version: String, waiting: Vec<BusyItem> },
     /// The installer is starting: the app ends in a moment.
     Installing { version: String },
@@ -90,6 +99,8 @@ struct Held {
     /// What the last check found, and its checked bytes once downloaded.
     pending: Option<Update>,
     bytes: Option<Arc<Vec<u8>>>,
+    /// The version a Windows notification was shown for: one each.
+    announced: Option<String>,
 }
 
 pub struct Updates {
@@ -122,7 +133,7 @@ pub fn init(app: &AppHandle, db: Db, busy: &Busy, data_dir: &Path, wind_down: fn
         data_dir: data_dir.to_path_buf(),
         wind_down,
         wound_down: Arc::new(AtomicBool::new(false)),
-        held: Mutex::new(Held { status, pending: None, bytes: None }),
+        held: Mutex::new(Held { status, pending: None, bytes: None, announced: None }),
         work: tokio::sync::Mutex::new(()),
     });
     // A development build would be offered the published release: it asks only when told to.
@@ -132,10 +143,12 @@ pub fn init(app: &AppHandle, db: Db, busy: &Busy, data_dir: &Path, wind_down: fn
             tokio::time::sleep(FIRST_CHECK).await;
             loop {
                 let updates = app.state::<Updates>();
-                if updates.status().auto_check
-                    && let Err(err) = updates.check().await
-                {
-                    tracing::debug!(error = %err, "scheduled update check failed");
+                if updates.status().auto_check {
+                    match updates.check().await {
+                        Ok(status) if matches!(status.phase, Phase::Available { .. }) => updates.prepare().await,
+                        Ok(_) => {}
+                        Err(err) => tracing::debug!(error = %err, "scheduled update check failed"),
+                    }
                 }
                 tokio::time::sleep(CHECK_EVERY).await;
             }
@@ -213,9 +226,35 @@ impl Updates {
         }))
     }
 
-    /// Downloads (once), checks the signature, waits for nothing that would be
-    /// cut short, then starts the installer. On success the app ends here.
-    pub async fn install(&self) -> AppResult<UpdateStatus> {
+    /// Found by a scheduled check: downloaded and checked now, so that the
+    /// update is a restart away; told by a notification while the window is away.
+    async fn prepare(&self) {
+        let status = match self.install(false).await {
+            Ok(status) => status,
+            Err(err) => return tracing::debug!(error = %err, "could not download the update"),
+        };
+        let Phase::Ready { version, .. } = status.phase else { return };
+        if shell::main_in_view(&self.app) {
+            return;
+        }
+        let first = {
+            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            let first = held.announced.as_deref() != Some(version.as_str());
+            held.announced = Some(version.clone());
+            first
+        };
+        if !first {
+            return;
+        }
+        let (title, text) = notification_text(self.app.state::<AppearanceStore>().get().locale(system_locale()), &version);
+        toast::show(&self.app, title, text, ask);
+    }
+
+    /// Downloads (once) and checks the signature. Without `confirmed` that is
+    /// all: the phase becomes `Ready` with what installing now would cut
+    /// short, for the window to ask. With it (the user said yes, after being
+    /// told) the installer starts, and on success the app ends here.
+    pub async fn install(&self, confirmed: bool) -> AppResult<UpdateStatus> {
         let Ok(_work) = self.work.try_lock() else { return Ok(self.status()) };
         let (pending, bytes) = {
             let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -256,9 +295,8 @@ impl Updates {
             }
         };
 
-        let waiting = gate::blockers(self.busy.current());
-        if !waiting.is_empty() {
-            return Ok(self.set_phase(Phase::Ready { version, waiting }));
+        if !confirmed {
+            return Ok(self.set_phase(Phase::Ready { version, waiting: gate::blockers(self.busy.current()) }));
         }
         self.set_phase(Phase::Installing { version: version.clone() });
         // Started by Windows with `--tray`, the app comes back with the same
@@ -285,14 +323,33 @@ impl Updates {
         Ok(self.change(|held| held.status.auto_check = on))
     }
 
-    /// The release page of the version on offer, else the list of releases.
+    /// The release page of the version on offer, else of the one running (just updated to).
     pub async fn open_notes(&self) -> AppResult<()> {
-        let version = self.held.lock().unwrap_or_else(PoisonError::into_inner).pending.as_ref().map(|u| u.version.clone());
+        let pending = self.held.lock().unwrap_or_else(PoisonError::into_inner).pending.as_ref().map(|u| u.version.clone());
+        let version = pending.or_else(|| Some(self.app.package_info().version.to_string()));
         let url = gate::notes_url(version.as_deref());
         tauri::async_runtime::spawn_blocking(move || {
             tauri_plugin_opener::open_url(url, None::<&str>).map_err(|_| AppError::Remote("Sürüm notları açılamadı".into()))
         })
         .await?
+    }
+}
+
+/// A click on the notification: the window, and the question in it.
+fn ask(app: &AppHandle) {
+    if let Err(err) = shell::show_main(app) {
+        tracing::warn!(error = %err, "could not show the window for the update");
+    }
+    if let Err(err) = app.emit_to(shell::MAIN_WINDOW, ASK_EVENT, ()) {
+        tracing::warn!(error = %err, "could not ask about the update");
+    }
+}
+
+/// The notification's words; the version is `x.y.z` from our own manifest.
+fn notification_text(locale: Locale, version: &str) -> (String, String) {
+    match locale {
+        Locale::Tr => (format!("Vanta Deck {version} hazır"), "Güncellemek için tıkla. Uygulama kapanmadan önce sorulur.".to_owned()),
+        Locale::En => (format!("Vanta Deck {version} is ready"), "Click to update. You will be asked before the app closes.".to_owned()),
     }
 }
 

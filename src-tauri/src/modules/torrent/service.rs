@@ -12,6 +12,11 @@
 //! A finished download leaves the engine (`completed_torrents` keeps it):
 //! librqbit holds a torrent's files open even while paused, and Windows then
 //! refuses installers and deletes with "in use by another process".
+//!
+//! The session itself (with its DHT and the DHT's minute-by-minute file
+//! write) stops once it held nothing — no download, paused, failed or
+//! seeding, no preview being read — for [`IDLE_STOP`]; the next preview or
+//! download starts a new one.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,7 +33,6 @@ use librqbit::{
 };
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::OnceCell;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::automation::AutoHold;
@@ -106,6 +110,47 @@ const BYTES_PER_MIB: f64 = 1_048_576.0;
 /// again, and at most how often a running install's snapshot reaches the
 /// windows nobody sees.
 const SHOWN_FOR: Duration = Duration::from_secs(1);
+/// A session that held no download and was not asked for this long stops
+/// (its DHT and its file writes with it); the next preview or download
+/// starts a new one.
+const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
+/// A session started right after one stopped may find the DHT port not free
+/// yet: it is tried once more after this.
+const RESTART_WAIT: Duration = Duration::from_secs(2);
+
+/// The running session and when it was last needed.
+struct SessionSlot<S = Session> {
+    running: Option<Arc<S>>,
+    /// Last asked for ([`SessionSlot::in_use`]) or seen holding a download.
+    needed_at: Instant,
+}
+
+impl<S> SessionSlot<S> {
+    /// The running session for a use that may add to it (a preview, a new
+    /// download): it is not stopped as idle under that use.
+    fn in_use(&mut self, now: Instant) -> Option<Arc<S>> {
+        self.needed_at = now;
+        self.running.clone()
+    }
+
+    /// One look at session `seen`: it holds downloads (or previews), or not.
+    /// Gives the session back to stop when it is still the running one and
+    /// has held nothing, unasked for, for [`IDLE_STOP`]; it is then no
+    /// longer running.
+    fn idle_check(&mut self, seen: &Arc<S>, holds: bool, now: Instant) -> Option<Arc<S>> {
+        if !self.running.as_ref().is_some_and(|running| Arc::ptr_eq(running, seen)) {
+            return None;
+        }
+        if holds {
+            self.needed_at = now;
+            return None;
+        }
+        if now.saturating_duration_since(self.needed_at) < IDLE_STOP {
+            return None;
+        }
+        self.running.take()
+    }
+}
 
 /// A source checked on the Rust side, ready to be read.
 enum Source {
@@ -125,8 +170,13 @@ struct Inner {
     bus: EventBus,
     session_dir: PathBuf,
     forbidden: Forbidden,
-    /// Started on first use (or at launch when there are downloads to resume).
-    session: OnceCell<Arc<Session>>,
+    /// Started on first use (or at launch when there are downloads to
+    /// resume), stopped after [`IDLE_STOP`] with nothing in it.
+    session: Mutex<SessionSlot>,
+    /// Sessions start one at a time.
+    session_start: tokio::sync::Mutex<()>,
+    /// A session was stopped for being idle in this run.
+    idle_stopped: AtomicBool,
     inspections: Mutex<Inspections>,
     /// Running previews, so a cancel stops the work too.
     resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
@@ -278,7 +328,9 @@ impl Torrents {
                 bus,
                 session_dir,
                 forbidden: Forbidden::of_this_system(),
-                session: OnceCell::new(),
+                session: Mutex::new(SessionSlot { running: None, needed_at: Instant::now() }),
+                session_start: tokio::sync::Mutex::new(()),
+                idle_stopped: AtomicBool::new(false),
                 inspections: Mutex::new(Inspections::default()),
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
@@ -347,53 +399,95 @@ impl Torrents {
         });
     }
 
+    /// The running session for a preview or a new download; started when
+    /// there is none (at first use, or after it stopped for being idle).
     async fn session(&self) -> AppResult<Arc<Session>> {
-        let session = self
-            .inner
-            .session
-            .get_or_try_init(|| async {
-                let dir = self.inner.session_dir.clone();
-                tokio::fs::create_dir_all(&dir).await?;
-                let (down, up) = self.inner.db.run(|c| repo::limits(c)).await?;
-                // A game started before the first download: its temporary limit
-                // applies, never looser than the user's own.
-                let down = lock(&self.inner.auto).effective_limit(down);
-                let options = SessionOptions {
-                    dht: Some(DhtSessionConfig {
-                        bootstrap_addrs: None,
-                        port: None,
-                        persistence: Some(DhtPersistenceConfig {
-                            dump_interval: None,
-                            config_filename: Some(dir.join("dht.json")),
-                        }),
-                    }),
-                    persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.clone()) }),
-                    fastresume: true,
-                    // Outgoing connections only: no listening port, no UPnP, no LAN broadcast.
-                    listen: None,
-                    disable_local_service_discovery: true,
-                    ratelimits: LimitsConfig { download_bps: limit_bps(down), upload_bps: limit_bps(up) },
-                    client_name_and_version: Some(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")).into()),
-                    ..SessionOptions::default()
-                };
-                // Every torrent gets its own folder, so the default is never used.
-                let session = Session::new_with_opts(dir, options).await.map_err(|_| {
-                    tracing::warn!("torrent session did not start");
-                    AppError::Remote("Torrent istemcisi başlatılamadı".into())
-                })?;
-                self.resume_after_crash(&session).await;
-                self.spawn_progress_loop();
-                Ok::<_, AppError>(session)
-            })
-            .await?;
-        Ok(session.clone())
+        let running = lock(&self.inner.session).in_use(Instant::now());
+        if let Some(session) = running {
+            return Ok(session);
+        }
+        let _starting = self.inner.session_start.lock().await;
+        let running = lock(&self.inner.session).in_use(Instant::now());
+        if let Some(session) = running {
+            return Ok(session);
+        }
+        let session = match self.start_session().await {
+            // The stopped session's DHT socket may not be closed yet.
+            Err(_) if self.inner.idle_stopped.load(Ordering::SeqCst) => {
+                tokio::time::sleep(RESTART_WAIT).await;
+                self.start_session().await?
+            }
+            started => started?,
+        };
+        self.resume_after_crash(&session).await;
+        {
+            let mut slot = lock(&self.inner.session);
+            slot.running = Some(session.clone());
+            slot.needed_at = Instant::now();
+        }
+        self.spawn_progress_loop(&session);
+        tracing::info!("torrent session started");
+        Ok(session)
+    }
+
+    /// The session if it runs; never starts one.
+    fn running(&self) -> Option<Arc<Session>> {
+        lock(&self.inner.session).running.clone()
+    }
+
+    async fn start_session(&self) -> AppResult<Arc<Session>> {
+        let dir = self.inner.session_dir.clone();
+        tokio::fs::create_dir_all(&dir).await?;
+        let (down, up) = self.inner.db.run(|c| repo::limits(c)).await?;
+        // A game started before the first download: its temporary limit
+        // applies, never looser than the user's own.
+        let down = lock(&self.inner.auto).effective_limit(down);
+        let options = SessionOptions {
+            dht: Some(DhtSessionConfig {
+                bootstrap_addrs: None,
+                port: None,
+                persistence: Some(DhtPersistenceConfig {
+                    dump_interval: None,
+                    config_filename: Some(dir.join("dht.json")),
+                }),
+            }),
+            persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.clone()) }),
+            fastresume: true,
+            // Outgoing connections only: no listening port, no UPnP, no LAN broadcast.
+            listen: None,
+            disable_local_service_discovery: true,
+            ratelimits: LimitsConfig { download_bps: limit_bps(down), upload_bps: limit_bps(up) },
+            client_name_and_version: Some(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")).into()),
+            ..SessionOptions::default()
+        };
+        // Every torrent gets its own folder, so the default is never used.
+        Session::new_with_opts(dir, options).await.map_err(|_| {
+            tracing::warn!("torrent session did not start");
+            AppError::Remote("Torrent istemcisi başlatılamadı".into())
+        })
+    }
+
+    /// Stops a session the progress loop found idle ([`IDLE_STOP`]): it held
+    /// no download, so nothing is paused and no resume data is lost. What is
+    /// kept by engine id goes with it (a new session numbers anew).
+    async fn stop_idle(&self, session: Arc<Session>) {
+        self.inner.idle_stopped.store(true, Ordering::SeqCst);
+        lock(&self.inner.settled).clear();
+        lock(&self.inner.downloading_seen).clear();
+        if lock(&self.inner.auto).let_go_all() {
+            self.save_hold().await;
+        }
+        match tokio::time::timeout(STOP_TIMEOUT, session.stop()).await {
+            Ok(()) => tracing::info!(idle_minutes = IDLE_STOP.as_secs() / 60, "idle torrent session stopped"),
+            Err(_) => tracing::warn!("idle torrent session did not stop in time"),
+        }
     }
 
     /// Stops the session (pauses everything, writes resume data). Bounded, so
     /// closing the app never hangs on the network.
     pub async fn shutdown(&self) {
         self.stop_placing().await;
-        let Some(session) = self.inner.session.get() else { return };
+        let Some(session) = self.running() else { return };
         // Downloads automation paused for a game must not stay paused in the
         // saved session: the next run would find them stopped for no reason.
         self.automation(TorrentAutomationCommand::ResumeAll).await;
@@ -547,10 +641,10 @@ impl Torrents {
             }
             None => self.preview_destination().await?,
         };
-        let unfinished: Vec<(PathBuf, u64)> = match self.inner.session.get() {
+        let unfinished: Vec<(PathBuf, u64)> = match self.running() {
             Some(session) => {
                 let meter = lock(&self.inner.meter);
-                handles(session)
+                handles(&session)
                     .iter()
                     .filter_map(|h| meter.left(h.id()).map(|left| (h.output_folder().to_path_buf(), left)))
                     .collect()
@@ -561,7 +655,7 @@ impl Torrents {
     }
 
     pub fn list(&self) -> Vec<TorrentRow> {
-        self.inner.session.get().map(|session| self.rows(session)).unwrap_or_default()
+        self.running().map(|session| self.rows(&session)).unwrap_or_default()
     }
 
     /// Every download as the windows show it, by id.
@@ -589,7 +683,7 @@ impl Torrents {
             },
             title: run.name,
         });
-        let all = self.inner.session.get().map(handles).unwrap_or_default();
+        let all = self.running().as_ref().map(handles).unwrap_or_default();
         let downloads = all.iter().filter(|h| {
             let stats = h.stats();
             matches!(stats.state, TorrentStatsState::Live) && !stats.finished
@@ -623,16 +717,16 @@ impl Torrents {
             folder: PathBuf::from(record.output_folder),
             hold: if at_work.contains(&id) { Hold::InUse } else { Hold::Own },
         }));
-        let running = self.inner.session.get().map(handles).unwrap_or_default();
+        let running = self.running().as_ref().map(handles).unwrap_or_default();
         held.extend(running.iter().map(|h| Held { folder: h.output_folder().to_path_buf(), hold: Hold::InUse }));
         held.extend(self.pilot().working_targets().into_iter().map(|target| Held { folder: PathBuf::from(target), hold: Hold::InUse }));
         Ok(held)
     }
 
     fn handle(&self, id: usize) -> AppResult<(Arc<Session>, Arc<ManagedTorrent>)> {
-        let session = self.inner.session.get().ok_or_else(|| AppError::NotFound("İndirme".into()))?;
+        let session = self.running().ok_or_else(|| AppError::NotFound("İndirme".into()))?;
         let handle = session.get(TorrentIdOrHash::Id(id)).ok_or_else(|| AppError::NotFound("İndirme".into()))?;
-        Ok((session.clone(), handle))
+        Ok((session, handle))
     }
 
     pub async fn pause(&self, id: usize) -> AppResult<()> {
@@ -697,29 +791,29 @@ impl Torrents {
     /// Pauses every download (the user's choice: automation lets go of them).
     pub async fn pause_all(&self) {
         self.let_go(None).await;
-        let Some(session) = self.inner.session.get() else { return };
-        for handle in handles(session) {
+        let Some(session) = self.running() else { return };
+        for handle in handles(&session) {
             if let Err(err) = session.pause(&handle).await {
                 tracing::debug!(error = %err, "could not pause a download");
             }
         }
-        self.publish_progress(session);
+        self.publish_progress(&session);
     }
 
     /// Resumes every paused download that is not complete and tries the
     /// failed ones again (the user's choice: automation lets go of them).
     pub async fn resume_all(&self) {
         self.let_go(None).await;
-        let Some(session) = self.inner.session.get() else { return };
-        for handle in handles(session) {
+        let Some(session) = self.running() else { return };
+        for handle in handles(&session) {
             let stats = handle.stats();
             if resumes_with_all(&stats.state, handle.is_paused(), stats.finished)
-                && let Err(err) = start(session, &handle).await
+                && let Err(err) = start(&session, &handle).await
             {
                 tracing::debug!(error = %err, "could not resume a download");
             }
         }
-        self.publish_progress(session);
+        self.publish_progress(&session);
     }
 
     // ── Progress ─────────────────────────────────────────────────────────
@@ -767,17 +861,23 @@ impl Torrents {
         sent.progress.as_ref() != Some(progress) || self.inner.app.webview_windows().keys().any(|label| !sent.to.contains(label))
     }
 
-    fn spawn_progress_loop(&self) {
+    /// Looks at `session` every [`TICK`] until it stops (the app closes, or
+    /// it is found idle here and stopped).
+    fn spawn_progress_loop(&self, session: &Arc<Session>) {
         let torrents = self.clone();
+        let weak = Arc::downgrade(session);
         tauri::async_runtime::spawn(async move {
             loop {
                 tokio::time::sleep(TICK).await;
-                let Some(session) = torrents.inner.session.get() else { continue };
+                let Some(session) = weak.upgrade() else { break };
+                let session = &session;
                 if session.cancellation_token().is_cancelled() {
                     break;
                 }
                 let archived = torrents.settle_finished(session).await;
                 let rows = torrents.rows(session);
+                // A preview being read needs the session as much as a download.
+                let holds = !rows.is_empty() || !lock(&torrents.inner.resolving).is_empty();
                 torrents.inner.taskbar.downloads(&rows);
                 {
                     // Seen downloading → announced when it leaves the engine. One
@@ -814,6 +914,11 @@ impl Torrents {
                 if torrents.lacking(&progress) {
                     let shown = torrents.inner.viewers.ask(&torrents.inner.app).await;
                     torrents.send(progress, &shown);
+                }
+                let idle = lock(&torrents.inner.session).idle_check(session, holds, Instant::now());
+                if let Some(idle) = idle {
+                    torrents.stop_idle(idle).await;
+                    break;
                 }
             }
         });
@@ -1099,7 +1204,7 @@ impl Torrents {
         self.drop_auto(id).await?;
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
         let slot = self.begin_placing(id, &record.name)?;
-        self.release_engine_lock(&record.info_hash).await;
+        self.release_engine_lock(&record).await;
         // The folder all downloads go into, and the other downloads' own.
         let shared = self.preview_destination().await?;
         let others = self.inner.db.run(|c| repo::list_completed(c)).await?;
@@ -1230,7 +1335,7 @@ impl Torrents {
             self.publish_completed(Vec::new()).await;
         }
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
-        self.release_engine_lock(&record.info_hash).await;
+        self.release_engine_lock(&record).await;
         let forbidden = self.inner.forbidden.clone();
         let folder = PathBuf::from(&record.output_folder);
         let started_at = unix_now();
@@ -1315,11 +1420,15 @@ impl Torrents {
         Ok(removal.freed_bytes)
     }
 
-    /// A torrent with this info hash still in the engine leaves it (files kept).
-    async fn release_engine_lock(&self, info_hash: &str) {
-        let Some(session) = self.inner.session.get() else { return };
-        let held: Vec<usize> =
-            handles(session).iter().filter(|h| h.info_hash().as_string() == info_hash).map(|h| h.id()).collect();
+    /// `record`'s own download, if it is still in the engine, leaves it
+    /// (files kept). Only that one ([`record_downloads`]): the same torrent
+    /// downloaded again since runs on.
+    async fn release_engine_lock(&self, record: &CompletedRecord) {
+        let Some(session) = self.running() else { return };
+        let session = &session;
+        let all: Vec<(usize, String, PathBuf)> =
+            handles(session).iter().map(|h| (h.id(), h.info_hash().as_string(), h.output_folder().to_path_buf())).collect();
+        let held = record_downloads(record, &all);
         for torrent_id in held {
             match session.delete(TorrentIdOrHash::Id(torrent_id), false).await {
                 Ok(()) => tracing::info!(torrent_id, "released the files of a download before installing"),
@@ -1365,7 +1474,7 @@ impl Torrents {
         lock(&self.inner.auto).drop_temp_limit();
         // A running session takes the new limits at once; a session started
         // later reads them from the database.
-        if let Some(session) = self.inner.session.get() {
+        if let Some(session) = self.running() {
             session.ratelimits.set_download_bps(limit_bps(down));
             session.ratelimits.set_upload_bps(limit_bps(up));
         }
@@ -1559,9 +1668,9 @@ impl Torrents {
 
     /// A download with a plan is still in the engine.
     fn downloads_planned(&self) -> bool {
-        let Some(session) = self.inner.session.get() else { return false };
+        let Some(session) = self.running() else { return false };
         let planned = self.pilot().plan_hashes();
-        !planned.is_empty() && handles(session).iter().any(|h| planned.contains(&h.info_hash().as_string()))
+        !planned.is_empty() && handles(&session).iter().any(|h| planned.contains(&h.info_hash().as_string()))
     }
 
     /// Starts record `id`'s chain; `shown` = the cards as they were before the
@@ -1608,7 +1717,7 @@ impl Torrents {
         if record.engine_failed.as_deref() == Some(sidecar::PINNED_SHA256) || in_place(&record) {
             return Err(Halt::Wizard);
         }
-        self.release_engine_lock(&record.info_hash).await;
+        self.release_engine_lock(&record).await;
         let forbidden = self.inner.forbidden.clone();
         let name = record.name.clone();
         let Prepared { repack, target, probe } = blocking(move || Ok(prepare_auto(&record, &target, &forbidden))).await.map_err(failed)??;
@@ -1738,7 +1847,7 @@ impl Torrents {
             return Ok(false);
         }
         // Still seeding: the engine lets go first (its files stay for us to delete).
-        self.release_engine_lock(&record.info_hash).await;
+        self.release_engine_lock(&record).await;
         let freed = blocking(move || installer::delete_listed(Path::new(&record.output_folder), &record.files)).await?;
         self.inner.db.run(move |c| repo::set_setup_wiped(c, id, unix_now())).await?;
         tracing::info!(completed_id = id, freed, "the setup files of a verified install were deleted");
@@ -1774,7 +1883,8 @@ impl Torrents {
     /// earlier command did (`AutoHold`). Without a session there is nothing
     /// to pause, and a limit waits for the session to start.
     async fn automation(&self, command: TorrentAutomationCommand) {
-        let session = self.inner.session.get();
+        let session = self.running();
+        let session = session.as_ref();
         match command {
             TorrentAutomationCommand::PauseAll | TorrentAutomationCommand::ResumeAll => {
                 let Some(session) = session else { return };
@@ -2245,6 +2355,20 @@ fn in_place(record: &CompletedRecord) -> bool {
     record.installed.as_ref().is_some_and(|game| same_folder(&game.folder, &record.output_folder))
 }
 
+/// The engine's torrents (id, info hash, folder) that are `record`'s own
+/// download: its info hash *and* its folder. The same torrent added again
+/// later always gets a new folder of its own (`paths::unique_folder`), so a
+/// download that runs now is never taken for an old record's.
+fn record_downloads(record: &CompletedRecord, torrents: &[(usize, String, PathBuf)]) -> Vec<usize> {
+    torrents
+        .iter()
+        .filter(|(_, hash, folder)| {
+            hash.eq_ignore_ascii_case(&record.info_hash) && same_folder(&folder.to_string_lossy(), &record.output_folder)
+        })
+        .map(|(id, ..)| *id)
+        .collect()
+}
+
 /// A record as the list shows it, with whether its folder is there and what
 /// was found in it.
 fn describe(id: i64, record: &CompletedRecord, present: bool, found: &payload::Payload) -> CompletedDownload {
@@ -2631,6 +2755,49 @@ mod tests {
         assert_eq!((shown.id, shown.present, shown.file_count, shown.kind), (4, false, 1, PayloadKind::Unknown));
         let installed = Some(Installed { at: 10, folder: std::env::temp_dir().to_string_lossy().into_owned() });
         assert_eq!(describe(4, &CompletedRecord { installed: installed.clone(), ..record }, false, &found).installed, installed, "known after a restart");
+    }
+
+    #[test]
+    fn releasing_a_record_takes_only_its_own_download_out_of_the_engine() {
+        let record = CompletedRecord {
+            info_hash: "ab12".into(),
+            name: "Game".into(),
+            total_bytes: 3,
+            output_folder: r"D:\Downloads\Vanta Deck\Game".into(),
+            files: Vec::new(),
+            completed_at: 9,
+            installed: None,
+            engine_failed: None,
+            setup_wiped: false,
+        };
+        let engine = [
+            // The record's own copy, left by a crash between the record and the removal.
+            (3, "AB12".to_owned(), PathBuf::from(r"d:\downloads\vanta deck\Game\")),
+            // The same torrent downloaded again since: a new folder, running now.
+            (7, "ab12".to_owned(), PathBuf::from(r"D:\Downloads\Vanta Deck\Game (2)")),
+            // Another torrent in the same folder.
+            (9, "cd34".to_owned(), PathBuf::from(r"D:\Downloads\Vanta Deck\Game")),
+        ];
+        assert_eq!(record_downloads(&record, &engine), vec![3]);
+        assert!(record_downloads(&record, &engine[1..]).is_empty(), "a new download of the same torrent runs on");
+    }
+
+    #[test]
+    fn an_idle_session_is_stopped_only_after_it_held_nothing_for_a_while() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let idle = IDLE_STOP.as_secs();
+        let session = Arc::new(1u8);
+        let mut slot = SessionSlot { running: Some(session.clone()), needed_at: start };
+        assert!(slot.idle_check(&session, true, at(idle * 2)).is_none(), "a download is in it");
+        assert!(slot.idle_check(&session, false, at(idle * 3 - 1)).is_none(), "empty, but not for long enough");
+        assert!(slot.in_use(at(idle * 3 - 1)).is_some(), "a preview or a download asks for it");
+        assert!(slot.idle_check(&session, false, at(idle * 4 - 2)).is_none(), "asked for a moment ago");
+        let other = Arc::new(1u8);
+        assert!(slot.idle_check(&other, false, at(idle * 9)).is_none(), "only the running session is stopped");
+        assert!(slot.idle_check(&session, false, at(idle * 9)).is_some_and(|stopped| Arc::ptr_eq(&stopped, &session)));
+        assert!(slot.running.is_none() && slot.in_use(at(idle * 9)).is_none(), "the next use starts a new one");
+        assert!(slot.idle_check(&session, false, at(idle * 10)).is_none(), "stopped once");
     }
 
     #[test]

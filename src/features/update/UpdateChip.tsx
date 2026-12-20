@@ -4,7 +4,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { useT } from "@/i18n";
 import { formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { installUpdate, startUpdates, useUpdate } from "./store";
+import { askUpdate, startUpdates, useUpdate } from "./store";
 import { updateChip } from "./update-view";
 
 /**
@@ -20,12 +20,10 @@ export function UpdateChip() {
 
   if (chip.kind === "none") return null;
 
-  const waiting =
-    chip.kind === "ready" ? chip.waiting.map((item) => `${t.kinds[item.kind]}: ${item.title}`).join(", ") : "";
   const { label, hint } = {
     available: { label: t.available, hint: t.availableHint(chip.version) },
     downloading: { label: t.downloading, hint: t.downloadingHint(chip.version) },
-    ready: { label: t.ready, hint: t.readyHint(chip.version, waiting) },
+    ready: { label: t.ready, hint: t.readyHint(chip.version) },
     installing: { label: t.installing, hint: t.installingHint(chip.version) },
     failed: { label: t.failed, hint: chip.kind === "failed" && chip.signature ? t.signatureHint : t.failedHint },
   }[chip.kind];
@@ -37,7 +35,7 @@ export function UpdateChip() {
       title={hint}
       aria-label={`${label}. ${hint}`}
       disabled={running}
-      onClick={() => void installUpdate()}
+      onClick={() => void askUpdate()}
       className={cn(
         "relative mr-2 flex h-7 shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border px-2.5 text-[12px] font-medium transition-colors duration-150",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring",

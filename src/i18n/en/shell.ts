@@ -75,8 +75,31 @@ export const shell: Messages["shell"] = {
     downloading: "Downloading",
     downloadingHint: (version: string) => `Downloading Vanta Deck ${version}. Its signature is checked when it is done.`,
     ready: "Restart",
-    readyHint: (version: string, waiting: string) =>
-      `Vanta Deck ${version} is downloaded and its signature is valid. Installing closes the app, so it waits for this to finish: ${waiting}. Click once it is done.`,
+    readyHint: (version: string) => `Vanta Deck ${version} is downloaded and its signature is valid. Click to update; you will be asked before the app closes.`,
+    /** The question before the app closes for the update (0.2.2). */
+    ask: {
+      title: (version: string) => `Install Vanta Deck ${version}?`,
+      body: "The app closes, updates and opens again in a few seconds. Downloads pick up where they were.",
+      busy: (n: number) => (n === 1 ? "Something is going on right now:" : `${n} things are going on right now:`),
+      /** What the restart does to each (`BusyKind`; a download is never named). */
+      effects: {
+        game: "The game stays open; only Vanta Deck closes for a few seconds.",
+        install: "The install stops and its partial files stay on disk. You can clean them up or install again later.",
+        setupWizard: "The setup wizard stays open and goes on by itself.",
+        gameMove: "The move is cancelled and the partial copy deleted. The game stays in its old folder.",
+        gameRemoval: "The deletion stops and part of the game stays on disk. Finish it later with Uninstall Game.",
+        uninstaller: "The uninstaller stays open and goes on by itself.",
+        saveRestore: "The restore is cancelled; your saves stay as they are now.",
+        saveBackup: "The backup may stop halfway; your save files are not touched.",
+        download: "It picks up where it was.",
+      },
+      later: "Later",
+      confirm: "Restart and update",
+      confirmAnyway: "Restart anyway",
+      notes: "What's new",
+    },
+    updatedTitle: (version: string) => `Vanta Deck ${version} is installed`,
+    updatedMessage: "The update is done.",
     installing: "Restarting…",
     installingHint: (version: string) => `Installing Vanta Deck ${version}; the app opens again in a moment.`,
     failed: "Update failed",

@@ -11,6 +11,8 @@ import noticeDrop from "@/assets/ink/notice-drop.png";
 import errorBlot from "@/assets/ink/error-blot.png";
 import strokeWet from "@/assets/ink/stroke-wet.png";
 import strokeDry from "@/assets/ink/stroke-dry.png";
+import tabWashA from "@/assets/ink/tab-wash-a.png";
+import tabWashB from "@/assets/ink/tab-wash-b.png";
 import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +38,9 @@ const INK = {
   errorBlot: { src: errorBlot, w: 320, h: 159 },
   strokeWet: { src: strokeWet, w: 440, h: 62 },
   strokeDry: { src: strokeDry, w: 440, h: 63 },
+  // The pale wash under a page's selected tab (`TabStrip`): two shapes, so a change crossfades two stains.
+  tabWashA: { src: tabWashA, w: 360, h: 104 },
+  tabWashB: { src: tabWashB, w: 360, h: 104 },
 } as const;
 
 export type InkName = keyof typeof INK;

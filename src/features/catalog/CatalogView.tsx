@@ -378,8 +378,11 @@ function CatalogCard({ item }: { item: CatalogItem }) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col px-1 pt-2.5">
-        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-faint">
-          <span className="min-w-0 truncate rounded border border-hairline px-1.5 leading-[18px] text-muted-foreground">{item.sourceName}</span>
+        {/* The date goes under the source when both do not fit, rather than cutting the source's name. */}
+        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-faint">
+          <span className="max-w-full truncate rounded border border-hairline px-1.5 leading-[18px] text-muted-foreground" title={item.sourceName}>
+            {item.sourceName}
+          </span>
           {item.uploadTs !== null ? (
             <span className="numeric shrink-0">{dateFormat({ dateStyle: "medium" }).format(new Date(item.uploadTs * 1000))}</span>
           ) : null}

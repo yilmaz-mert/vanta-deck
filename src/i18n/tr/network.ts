@@ -58,7 +58,7 @@ export const network = {
       quad9: { name: "Quad9", text: "Bilinen zararlı alan adlarını engeller." },
       adguard: { name: "AdGuard", text: "Reklam ve izleyicileri engeller." },
       google: { name: "Google", text: "Yaygın ve kararlı, içerik engellemez." },
-      custom: { name: "Özel", text: "Kendi sunucuların: NextDNS, Pi-hole…" },
+      custom: { name: "Özel", text: "Kendi sunucuların: NextDNS, Pi\u2011hole…" },
     },
     custom: {
       title: "Özel DNS",

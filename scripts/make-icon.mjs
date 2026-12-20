@@ -1,8 +1,10 @@
 /**
- * Draws the transparent Classic Vanta Blue app icon using the optical 14-cubic
- * mark geometry (`viewBox="0 0 100 100"`) and writes every file in
- * `src-tauri/icons`: `pnpm icon`. Zero dark outline halo so it reads cleanly
- * on both dark and light Windows 11 taskbars.
+ * Writes every file in `src-tauri/icons` from one picture: `pnpm icon`.
+ *
+ * The source (0.2.2) is `src-tauri/icons/source-1024.png`: the ensō ring of
+ * `design-lab/sumi-e/enso-open.png` with a vermilion drop soaked into the
+ * paper in its gap, on a paper tile (22 % corners) with the app's own paper
+ * texture. The tile carries it on dark and light taskbars alike.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,30 +14,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
-const VANTA_RING_PATH =
-  "M45.558 7.733C28.328 9.544 13.922 21.632 9.146 38.285C4.371 54.939 10.182 72.824 23.834 83.49C37.486 94.157 56.246 95.468 71.25 86.806C86.254 78.144 94.498 61.241 92.086 44.085C91.794 42.007 89.873 40.559 87.795 40.851C85.716 41.143 84.268 43.065 84.56 45.143C85.841 54.258 82.971 63.881 77.153 70.71C71.335 77.54 62.569 81.576 54.097 81.837C45.626 82.099 37.45 78.586 31.961 73.089C26.472 67.591 23.671 60.108 23.679 53.076C23.687 46.045 26.505 39.464 30.909 34.724C35.314 29.983 41.306 27.083 47.523 26.43C52.686 25.887 56.431 21.262 55.889 16.099C55.346 10.936 50.721 7.19 45.558 7.733Z";
-const VANTA_DOT = { cx: 72.627, cy: 27.373, r: 10.6 };
-const CLASSIC_VANTA_BLUE = { ringFrom: "#3b82f6", ringTo: "#1d4ed8", dot: "#60a5fa" };
-
 /** Windows picks the first layer for the window and the tray (32 px), the rest by size. */
 const LAYERS = [32, 16, 20, 24, 40, 48, 64, 256];
 
 const ICONS = fileURLToPath(new URL("../src-tauri/icons/", import.meta.url));
+const SOURCE = join(ICONS, "source-1024.png");
 const CLI = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
-
-/** Transparent Classic Vanta Blue SVG at `size` px (`viewBox="4 4 92 92"` for full taskbar presence). */
-function drawing(size) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="4 4 92 92">
-  <defs>
-    <linearGradient id="vanta-ring" gradientUnits="userSpaceOnUse" x1="20" y1="8" x2="86" y2="82">
-      <stop offset="0%" stop-color="${CLASSIC_VANTA_BLUE.ringFrom}"/>
-      <stop offset="100%" stop-color="${CLASSIC_VANTA_BLUE.ringTo}"/>
-    </linearGradient>
-  </defs>
-  <path d="${VANTA_RING_PATH}" fill="url(#vanta-ring)"/>
-  <circle cx="${VANTA_DOT.cx}" cy="${VANTA_DOT.cy}" r="${VANTA_DOT.r}" fill="${CLASSIC_VANTA_BLUE.dot}"/>
-</svg>`;
-}
 
 function tauriIcon(...args) {
   const run = spawnSync(process.execPath, [CLI, "icon", ...args], { encoding: "utf8" });
@@ -114,14 +98,9 @@ function ico(layers) {
 
 const work = mkdtempSync(join(tmpdir(), "vanta-icon-"));
 try {
-  const svg = (size) => {
-    const file = join(work, `${size}.svg`);
-    writeFileSync(file, drawing(size));
-    return file;
-  };
   const all = join(work, "all");
   mkdirSync(all);
-  tauriIcon(svg(1024), "-o", all);
+  tauriIcon(SOURCE, "-o", all);
   // Desktop only: the files that are already there, nothing for phones.
   const names = ["icon.png", "icon.icns", "32x32.png", "64x64.png", "128x128.png", "128x128@2x.png", "StoreLogo.png"];
   for (const side of [30, 44, 71, 89, 107, 142, 150, 284, 310]) names.push(`Square${side}x${side}Logo.png`);
@@ -130,7 +109,7 @@ try {
   const layers = LAYERS.map((size) => {
     const out = join(work, `png${size}`);
     mkdirSync(out);
-    tauriIcon(svg(size), "-p", String(size), "-o", out);
+    tauriIcon(SOURCE, "-p", String(size), "-o", out);
     const png = readFileSync(join(out, `${size}x${size}.png`));
     if (size === 32 || size === 64) writeFileSync(join(ICONS, `${size}x${size}.png`), png);
     return { size, data: size === 256 ? png : bitmap(png) };

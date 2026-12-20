@@ -77,8 +77,31 @@ export const shell = {
     downloading: "İndiriliyor",
     downloadingHint: (version: string) => `Vanta Deck ${version} indiriliyor. Bitince imzası denetlenir.`,
     ready: "Yeniden başlat",
-    readyHint: (version: string, waiting: string) =>
-      `Vanta Deck ${version} indi ve imzası doğru. Kurmak uygulamayı kapatır, bu yüzden şunun bitmesi bekleniyor: ${waiting}. Bitince tıkla.`,
+    readyHint: (version: string) => `Vanta Deck ${version} indi ve imzası doğru. Güncellemek için tıkla; uygulama kapanmadan önce sorulur.`,
+    /** The question before the app closes for the update (0.2.2). */
+    ask: {
+      title: (version: string) => `Vanta Deck ${version} kurulsun mu?`,
+      body: "Uygulama kapanır, güncellenir ve birkaç saniye içinde yeniden açılır. İndirmeler kaldığı yerden sürer.",
+      busy: (n: number) => (n === 1 ? "Şu an süren bir iş var:" : `Şu an ${n} iş sürüyor:`),
+      /** What the restart does to each (`BusyKind`; a download is never named). */
+      effects: {
+        game: "Oyun açık kalır; yalnızca Vanta Deck birkaç saniyeliğine kapanır.",
+        install: "Kurulum durur, yarım kalan dosyalar diskte kalır. Sonra temizleyebilir ya da yeniden kurabilirsin.",
+        setupWizard: "Kurulum sihirbazı açık kalır ve kendi başına sürer.",
+        gameMove: "Taşıma iptal olur, yarım kopya silinir. Oyun eski klasöründe kalır.",
+        gameRemoval: "Silme durur, oyunun bir kısmı diskte kalır. Sonra Oyunu Kaldır ile bitirebilirsin.",
+        uninstaller: "Kaldırıcı açık kalır ve kendi başına sürer.",
+        saveRestore: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır.",
+        saveBackup: "Yedekleme yarıda kalabilir; kayıt dosyalarına bir şey olmaz.",
+        download: "Kaldığı yerden sürer.",
+      },
+      later: "Sonra",
+      confirm: "Yeniden başlat ve güncelle",
+      confirmAnyway: "Yine de yeniden başlat",
+      notes: "Yenilikler",
+    },
+    updatedTitle: (version: string) => `Vanta Deck ${version} kuruldu`,
+    updatedMessage: "Güncelleme tamamlandı.",
     installing: "Yeniden başlatılıyor…",
     installingHint: (version: string) => `Vanta Deck ${version} kuruluyor; uygulama birazdan yeniden açılır.`,
     failed: "Güncellenemedi",

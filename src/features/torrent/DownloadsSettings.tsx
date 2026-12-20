@@ -62,7 +62,7 @@ export function DownloadsSettingsSection() {
           </div>
           <Switch
             checked={settings?.seedOnComplete ?? false}
-            disabled={!settings}
+            pending={!settings}
             onCheckedChange={(seed) => void updateTorrentSettings({ seedOnComplete: seed })}
             aria-labelledby="torrent-seed-title"
             aria-describedby="torrent-seed-desc"

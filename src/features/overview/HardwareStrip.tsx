@@ -25,8 +25,9 @@ export function HardwareStrip() {
         <Item term={t.cards.gpu} value={gpu === null ? "—" : formatTemp(gpu)} numeric />
         <Item term={t.profile} value={paused ? t.profiles.bios : (names[profile] ?? profile)} />
       </dl>
-      <Button size="sm" variant="ghost" onClick={() => navigate("hardware")}>
-        {t.overview.open}
+      {/* Only its arrow where the strip is short, so the fan profile stays on the readings' line. */}
+      <Button size="sm" variant="ghost" className="@max-3xl:w-8 @max-3xl:px-0" aria-label={t.overview.open} title={t.overview.open} onClick={() => navigate("hardware")}>
+        <span className="@max-3xl:hidden">{t.overview.open}</span>
         <ArrowRight />
       </Button>
     </Panel>

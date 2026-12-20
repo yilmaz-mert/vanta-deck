@@ -230,7 +230,8 @@ function FlowLine({ trigger, action }: { trigger: AutomationTrigger; action: Aut
       <span aria-hidden>
         {flow.trigger}
         <ArrowRight className="mx-1.5 inline size-3.5 align-[-0.2em] text-faint" />
-        <span className="font-medium text-foreground">{flow.action}</span>
+        {/* The step is a short chip: the line breaks at the arrow, never inside `Güç: Yüksek Performans`. */}
+        <span className="font-medium whitespace-nowrap text-foreground">{flow.action}</span>
         {flow.undo ? <span className="whitespace-nowrap text-faint"> · {flow.undo}</span> : null}
       </span>
     </p>

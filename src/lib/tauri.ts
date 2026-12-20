@@ -1862,7 +1862,7 @@ interface Commands {
   app_set_start_with_windows: { args: { on: boolean }; result: StartWithWindows };
   update_status: { args: NoArgs; result: UpdateStatus };
   update_check: { args: NoArgs; result: UpdateStatus };
-  update_install: { args: NoArgs; result: UpdateStatus };
+  update_install: { args: { confirmed: boolean }; result: UpdateStatus };
   update_set_auto_check: { args: { on: boolean }; result: UpdateStatus };
   update_open_notes: { args: NoArgs; result: void };
   get_appearance: { args: NoArgs; result: Appearance };
@@ -2134,8 +2134,12 @@ export const ipc = {
   updateStatus: () => call("update_status", {}),
   /** Main window only: asks the project's GitHub releases now. */
   updateCheck: () => call("update_check", {}),
-  /** Main window only: downloads, checks the signature, waits for nothing to be cut short, then installs (the app ends). */
-  updateInstall: () => call("update_install", {}),
+  /**
+   * Main window only: downloads and checks the signature. Without `confirmed`
+   * that is all (`ready`, with what installing now would cut short, for the
+   * question); with it, the user said yes: it installs and the app ends.
+   */
+  updateInstall: (confirmed: boolean) => call("update_install", { confirmed }),
   updateSetAutoCheck: (on: boolean) => call("update_set_auto_check", { on }),
   /** Main window only: the release page of the version on offer (an address Rust builds). */
   updateOpenNotes: () => call("update_open_notes", {}),
@@ -2481,6 +2485,8 @@ const NAVIGATE_EVENT = "vanta://navigate";
 const QUIT_BLOCKED_EVENT = "vanta://quit-blocked";
 /** Mirrors `update::STATUS_EVENT`. */
 const UPDATE_STATUS_EVENT = "vanta://update-status";
+/** Mirrors `update::ASK_EVENT`: the user clicked the Windows notification. */
+const UPDATE_ASK_EVENT = "vanta://update-ask";
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
 const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 /** Mirrors `library::service::GAME_STATUS_EVENT`; broadcast to every window. */
@@ -2923,13 +2929,16 @@ export const events = {
           if (e.payload === "downloads") handler();
         })
       : Promise.resolve(noopUnlisten),
-  /** Quitting needs the user's yes: it would cut these short. */
+  /** Ask about the update now: the user clicked its Windows notification. */
+  onUpdateAsk: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? getCurrentWindow().listen(UPDATE_ASK_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onUpdateStatus: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
     isTauri()
       ? getCurrentWindow().listen<unknown>(UPDATE_STATUS_EVENT, (e) => {
           if (isUpdateStatus(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
+  /** Quitting needs the user's yes: it would cut these short. */
   onQuitBlocked: (handler: (items: BusyItem[]) => void): Promise<UnlistenFn> =>
     isTauri()
       ? getCurrentWindow().listen<unknown>(QUIT_BLOCKED_EVENT, (e) => {

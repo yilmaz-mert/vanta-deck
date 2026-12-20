@@ -18,7 +18,7 @@ export type StepId =
   | "trayStart" | "lessFlicker" | "portrait" | "updater" | "steadyButtons" | "brush"
   | "cloudReinstall" | "playtimeSync" | "gameFirst" | "folderMap" | "coverFlight" | "inkTheme" | "cloudGaps" | "lightPastel" | "accentPicker" | "folderNest" | "noticeHistory" | "playQuiet"
   | "gameTone" | "otherStores" | "gameMode" | "noticeLog" | "installForget" | "freeSpace"
-  | "gameStatus" | "folderList" | "lessWork" | "guard" | "inkMarks" | "roadmapView" | "catalogList" | "driveConnect" | "consentBrand" | "seasons";
+  | "gameStatus" | "folderList" | "lessWork" | "guard" | "inkMarks" | "roadmapView" | "catalogList" | "driveConnect" | "updateAsk" | "consentBrand" | "seasons";
 
 export type Step = { kind: "step"; id: StepId; code: string; state: StepState };
 /** A published version, placed after the last step it carries. `date` is the tag's day (YYYY-MM-DD). */
@@ -97,6 +97,8 @@ export const ROADMAP: ReadonlyArray<Stage> = [
       step("driveConnect", "16.26"),
       release("0.2.0", "2026-12-19"),
       release("0.2.1", "2026-12-20"),
+      step("updateAsk", "16.27"),
+      release("0.2.2", "2026-12-20"),
       step("consentBrand", "", "current"),
       step("seasons", "15.8", "later"),
     ],

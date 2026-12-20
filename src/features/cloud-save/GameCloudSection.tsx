@@ -337,7 +337,8 @@ function LocationsPanel({
               ))}
             </ul>
           )}
-          <div className="mt-3 flex flex-wrap gap-2">
+          {/* Beside the versions two by two, so no button is left alone on a second row. */}
+          <div className="mt-3 flex flex-wrap gap-2 @3xl:grid @3xl:grid-cols-[auto_auto] @3xl:justify-start @3xl:justify-items-start">
             <Button size="sm" onClick={() => void detect()} disabled={busy !== null}>
               {busy === "detect" ? <VantaLoader tone="mono" /> : <FolderSearch />}
               {g.detect}

@@ -4,9 +4,16 @@ import { cn } from "@/lib/utils";
 type SwitchProps = Omit<ComponentProps<"button">, "onChange" | "role"> & {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  /**
+   * The value is not known yet: an empty place of the same size. The switch
+   * is drawn once it is known, already where it belongs; one kept hidden
+   * meanwhile still slid from off to on as it appeared (its knob's transition).
+   */
+  pending?: boolean;
 };
 
-export function Switch({ checked, onCheckedChange, className, ...props }: SwitchProps) {
+export function Switch({ checked, onCheckedChange, pending = false, className, ...props }: SwitchProps) {
+  if (pending) return <span aria-hidden className={cn("inline-block h-5 w-9 shrink-0", className)} />;
   return (
     <button
       type="button"

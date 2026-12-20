@@ -34,5 +34,6 @@ pub mod taskbar;
 #[cfg(test)]
 pub mod test_support;
 pub mod title;
+pub mod toast;
 pub mod tray;
 pub mod win_service;

@@ -567,7 +567,8 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
           <h2 className="truncate text-[13px] font-medium text-foreground select-text" title={row.name}>
             {row.name}
           </h2>
-          <p className="mt-1.5 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
+          {/* Beside a failed row's labelled Retry the sizes go under the chip rather than being cut. */}
+          <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
             <StatusChip status={row.status} />
             <span className="truncate whitespace-nowrap">
               <Sizes row={row} />

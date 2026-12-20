@@ -49,6 +49,8 @@ export function NoticeStack({
           return (
             <motion.div
               key={notice.id}
+              // Its timer waits while it is pointed at or focused (`app/notices.ts`).
+              data-notice={notice.id}
               layout
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}

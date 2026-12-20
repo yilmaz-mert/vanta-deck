@@ -1,12 +1,9 @@
 /** Tray flyout widget. */
 export const tray = {
-  runningInBackground: "Arka planda çalışıyor",
-  connecting: "Bağlanıyor…",
-  preview: "Önizleme",
   openMain: "Ana pencereyi aç",
   quit: "Çıkış",
   lastBackup: (ago: string) => `Son yedek ${ago}`,
-  noBackupYet: "Google Drive bağlı, henüz yedek yok",
+  noBackupYet: "Henüz yedek yok",
   disconnected: "Google Drive bağlı değil",
   backupAllTitle: "Tüm oyunların kayıtlarını yedekle",
   backupAll: "Tümünü yedekle",
@@ -16,6 +13,7 @@ export const tray = {
   activeCount: (n: number) => `${n} aktif`,
   pausedCount: (n: number) => `${n} duraklatıldı`,
   failedCount: (n: number) => `${n} hatalı`,
+  moreDownloads: (n: number) => `ve ${n} indirme daha`,
   installing: "Kuruluyor",
   totalSpeed: "Toplam indirme hızı",
   progress: (name: string) => `${name} ilerlemesi`,
@@ -24,7 +22,13 @@ export const tray = {
   resumeAll: "Tüm indirmeleri sürdür",
   pause: "Duraklat",
   resume: "Sürdür",
-  lastPlayed: "Son oynanan",
+  /** `when`: "dün", "3 gün önce", "12 Ara 2026" (the library's own words). */
+  playedWhen: (when: string) => `${when.charAt(0).toLocaleUpperCase("tr")}${when.slice(1)} oynandı`,
   lastAdded: "Son eklenen",
+  total: "Toplam",
+  libraryTime: "Toplam oynama",
+  playedLastWeek: (n: number) => (n === 0 ? "Son 7 günde oynanmadı" : `Son 7 günde ${n} oyun`),
   empty: "Kütüphanede henüz oyun yok",
+  emptyHint: "Oyunlarını ana pencerede ekle ya da bir klasörü tarat.",
+  addGames: "Oyun ekle",
 };

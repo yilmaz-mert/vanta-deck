@@ -9,6 +9,7 @@ import { formatPercent, formatSpeed } from "@/lib/format";
 import { RADIUS } from "@/lib/radius";
 import { isInstalling, type ShownWork, shownWork } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
+import { Drawn } from "@/components/ui/progress-bar";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -257,21 +258,6 @@ function WorkFill({ work, selected }: { work: ShownWork; selected: boolean }) {
           <span className="absolute inset-0 bg-work-download" style={inkMask("strokeWet")} />
         </Drawn>
       )}
-    </span>
-  );
-}
-
-const MOVE = "absolute inset-0 transition-transform duration-500 ease-out motion-reduce:transition-none";
-const WET_FRONT = { maskImage: "linear-gradient(to right, #000 calc(100% - 22px), transparent)" };
-
-function Drawn({ ratio, className, children }: { ratio: number; className: string; children: ReactNode }) {
-  return (
-    <span className={cn("absolute overflow-hidden", className)}>
-      <span className={MOVE} style={{ ...WET_FRONT, transform: `translateX(${(ratio - 1) * 100}%)` }}>
-        <span className={MOVE} style={{ transform: `translateX(${(1 - ratio) * 100}%)` }}>
-          {children}
-        </span>
-      </span>
     </span>
   );
 }

@@ -1,13 +1,10 @@
 import type { Messages } from "../tr/index.ts";
 
 export const tray: Messages["tray"] = {
-  runningInBackground: "Running in the background",
-  connecting: "Connecting…",
-  preview: "Preview",
   openMain: "Open main window",
   quit: "Quit",
   lastBackup: (ago: string) => `Last backup ${ago}`,
-  noBackupYet: "Google Drive connected, no backup yet",
+  noBackupYet: "No backup yet",
   disconnected: "Google Drive not connected",
   backupAllTitle: "Back up saves for all games",
   backupAll: "Back up all",
@@ -17,6 +14,7 @@ export const tray: Messages["tray"] = {
   activeCount: (n: number) => `${n} active`,
   pausedCount: (n: number) => `${n} paused`,
   failedCount: (n: number) => `${n} failed`,
+  moreDownloads: (n: number) => (n === 1 ? "and 1 more download" : `and ${n} more downloads`),
   installing: "Installing",
   totalSpeed: "Total download speed",
   progress: (name: string) => `${name} progress`,
@@ -25,7 +23,12 @@ export const tray: Messages["tray"] = {
   resumeAll: "Resume all downloads",
   pause: "Pause",
   resume: "Resume",
-  lastPlayed: "Last played",
+  playedWhen: (when: string) => `Played ${when}`,
   lastAdded: "Last added",
+  total: "Total",
+  libraryTime: "Total playtime",
+  playedLastWeek: (n: number) => (n === 0 ? "Nothing played in 7 days" : n === 1 ? "1 game in the last 7 days" : `${n} games in the last 7 days`),
   empty: "No games in the library yet",
+  emptyHint: "Add your games in the main window, or scan a folder.",
+  addGames: "Add games",
 };

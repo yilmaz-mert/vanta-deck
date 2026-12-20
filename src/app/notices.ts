@@ -2,6 +2,7 @@
  * Transient notices (toasts) for one window. Any code may `notify(…)`; each
  * window root renders `useNotices` with `<NoticeStack />`. Every notice fades
  * on its own (errors last longest) or can be dismissed; at most three show.
+ * Its time stands still while it is pointed at, focused or the window hidden.
  *
  * Every notice also lands in `history` (`notice-log.ts`): the main window's
  * title bar lists the ones that faded unread (`features/shell/NoticeHistory`).
@@ -43,7 +44,11 @@ let held: HeldNotice[] = [];
 export const useNotices = create<NoticeState>()((set) => ({
   notices: [],
   history: [],
-  dismiss: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id), history: seenOne(s.history, id) })),
+  dismiss: (id) => {
+    stop(id);
+    timers.delete(id);
+    set((s) => ({ notices: s.notices.filter((n) => n.id !== id), history: seenOne(s.history, id) }));
+  },
   markAllSeen: () => set((s) => ({ history: seenAll(s.history) })),
   clearHistory: () => set({ history: [] }),
   historyAsked: 0,
@@ -52,12 +57,77 @@ export const useNotices = create<NoticeState>()((set) => ({
 
 /** Faded by its timer: stays unseen in the history. */
 function expire(id: number): void {
+  timers.delete(id);
   useNotices.setState((s) => ({ notices: s.notices.filter((n) => n.id !== id) }));
+}
+
+// ── Timers that wait while the notice is being read (WCAG 2.2.1) ──────────
+// A notice's time does not run while the pointer is over it, while it holds
+// the keyboard focus, or while the window is hidden; it goes on with what
+// was left. `NoticeStack` marks each notice with `data-notice`.
+
+interface Timer {
+  /** Time still to run, as of `since`. */
+  left: number;
+  since: number;
+  handle: number | undefined;
+}
+
+const timers = new Map<number, Timer>();
+let pointed: number | null = null;
+let focused: number | null = null;
+
+const waits = (id: number) => document.hidden || pointed === id || focused === id;
+
+function stop(id: number): void {
+  const timer = timers.get(id);
+  if (timer?.handle === undefined) return;
+  window.clearTimeout(timer.handle);
+  timer.handle = undefined;
+  timer.left = Math.max(0, timer.left - (Date.now() - timer.since));
+}
+
+function sync(id: number): void {
+  const timer = timers.get(id);
+  if (!timer) return;
+  if (waits(id)) stop(id);
+  else if (timer.handle === undefined) {
+    timer.since = Date.now();
+    timer.handle = window.setTimeout(() => expire(id), timer.left);
+  }
+}
+
+/** Which notice an event's element belongs to. */
+function noticeOf(target: EventTarget | null): number | null {
+  const el = target instanceof Element ? target.closest<HTMLElement>("[data-notice]") : null;
+  return el ? Number(el.dataset.notice) : null;
+}
+
+function move(to: number | null, which: "pointed" | "focused"): void {
+  const from = which === "pointed" ? pointed : focused;
+  if (from === to) return;
+  if (which === "pointed") pointed = to;
+  else focused = to;
+  if (from !== null) sync(from);
+  if (to !== null) sync(to);
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerover", (e) => move(noticeOf(e.target), "pointed"));
+  document.addEventListener("pointerout", (e) => {
+    if (e.relatedTarget === null) move(null, "pointed");
+  });
+  document.addEventListener("focusin", (e) => move(noticeOf(e.target), "focused"));
+  document.addEventListener("focusout", (e) => move(noticeOf(e.relatedTarget), "focused"));
+  document.addEventListener("visibilitychange", () => {
+    for (const id of timers.keys()) sync(id);
+  });
 }
 
 function show(notice: Notice, ms: number): void {
   useNotices.setState((s) => ({ notices: [...s.notices, notice].slice(-MAX_VISIBLE) }));
-  window.setTimeout(() => expire(notice.id), ms);
+  timers.set(notice.id, { left: ms, since: Date.now(), handle: undefined });
+  sync(notice.id);
 }
 
 export function notify(notice: Omit<Notice, "id">): void {
