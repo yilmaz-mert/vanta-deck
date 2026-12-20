@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import type { DpiDomainList, DpiLearnedDomain, DpiTier } from "@/lib/tauri";
+import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { addDomain, editDomain, manageLearned, useDpi } from "./dpi-store";
 
@@ -176,6 +177,7 @@ function BuiltinGroup({ tier, id, domains }: { tier: DpiTier; id: string; domain
   const busy = useDpi((s) => s.busy !== null);
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const shown = useRef<HTMLDivElement>(null);
   const on = domains.filter((d) => d.enabled).length;
   return (
     <div className="border-t border-hairline first:border-t-0">
@@ -183,7 +185,10 @@ function BuiltinGroup({ tier, id, domains }: { tier: DpiTier; id: string; domain
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) revealSoon(shown);
+          setOpen(!open);
+        }}
         className="flex h-10 w-full items-center gap-2 rounded-md text-left text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ChevronDown className={cn("size-4 shrink-0 text-faint transition-transform duration-150", !open && "-rotate-90")} aria-hidden />
@@ -191,7 +196,7 @@ function BuiltinGroup({ tier, id, domains }: { tier: DpiTier; id: string; domain
         <Count>{on === domains.length ? on : `${on}/${domains.length}`}</Count>
       </button>
       {open ? (
-        <div id={panelId} className="pb-3 pl-6">
+        <div id={panelId} ref={shown} className="reveal-in pb-3 pl-6">
           <p className="mb-2 text-[12px] leading-relaxed text-faint">{t.builtinHint[tier]}</p>
           <ul className="grid gap-x-4 gap-y-1 @lg:grid-cols-2">
             {domains.map((d) => (

@@ -1,5 +1,5 @@
 import { ChevronDown, ListPlus, Plus, RefreshCw, Trash2, X } from "lucide-react";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { formatAgo } from "@/app/cloud";
 import { useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
@@ -14,6 +14,7 @@ import { formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { describeError } from "@/lib/error-text";
 import { type CatalogSource, errorMessage, ipc, type SuggestedCatalog } from "@/lib/tauri";
+import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { notAdded, parseAddresses } from "./bulk-add";
 import { useBulkAdd } from "./bulk-store";
@@ -198,15 +199,26 @@ function BulkAdd({ disabled }: { disabled: boolean }) {
   const { text, onlyFirstOn, running, result, setText, setOnlyFirstOn, dismiss, start } = useBulkAdd();
   const [open, setOpen] = useState(running !== null || result !== null || text !== "");
   const panel = useId();
+  const shown = useRef<HTMLDivElement>(null);
   const count = parseAddresses(text).length;
   return (
     <div data-setting="catalog-bulk" className="px-5 pt-2">
-      <Button size="sm" variant="ghost" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((v) => !v)} className="-ml-3">
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-expanded={open}
+        aria-controls={panel}
+        onClick={() => {
+          if (!open) revealSoon(shown);
+          setOpen(!open);
+        }}
+        className="-ml-3"
+      >
         <ChevronDown aria-hidden className={cn("transition-transform duration-150", open && "rotate-180")} />
         {s.bulkAdd}
       </Button>
       {open ? (
-        <div id={panel} className="pt-2">
+        <div id={panel} ref={shown} className="reveal-in pt-2">
           <Field id="catalog-bulk" label={s.bulkLabel} hint={running ? <Verifying step={`${running.index}/${running.total}`} /> : s.bulkHint}>
             <Textarea
               id="catalog-bulk"

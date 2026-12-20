@@ -126,7 +126,6 @@ export const torrent: Messages["torrent"] = {
     resolvingBody: "Fetching metadata… Nothing is downloading yet; for magnet links this can take up to 25 seconds.",
     cancel: "Cancel",
     failed: "Couldn't preview the torrent",
-    fileCount: (n, size) => `${files(n)}, ${size} in total`,
     selected: (selected, total, size) => `${selected}/${files(total)} selected, ${size}`,
     all: (size) => `All files will be downloaded, ${size}`,
     filesLabel: "Files in the torrent",

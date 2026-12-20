@@ -125,7 +125,6 @@ export const torrent = {
     resolvingBody: "Meta veri alınıyor… Henüz hiçbir şey indirilmiyor; magnet bağlantılarında bu 25 saniyeye kadar sürebilir.",
     cancel: "İptal",
     failed: "Torrent önizlenemedi",
-    fileCount: (n: number, size: string) => `${n} dosya, toplam ${size}`,
     selected: (selected: number, total: number, size: string) => `${selected}/${total} dosya seçili, ${size}`,
     all: (size: string) => `Tüm dosyalar indirilecek, ${size}`,
     filesLabel: "Torrentteki dosyalar",

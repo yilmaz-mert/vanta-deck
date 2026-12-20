@@ -18,12 +18,15 @@ import { BOARD, FAN_PROFILES, profileOf, situationOf } from "./hardware-view";
 const PILL_RADIUS = nested(RADIUS.lg, 4);
 
 /**
- * One line, at every width (measured from the narrowest window, 1024 px): what
- * the fans should do (profile, back to default, Boost) on the left, the
- * service on the right. The page shows what the fans do; where things stand
- * is said to screen readers only (`Sentence`), a dot and a sentence above the
- * profiles told the user what the picked profile already shows. Under 880 px
- * of bar "back to default" keeps its icon only. Nothing in it wraps or moves.
+ * One line, at every width: what the fans should do (profile, back to
+ * default, Boost) on the left, the service on the right. The page shows what
+ * the fans do; where things stand is said to screen readers only
+ * (`Sentence`), a dot and a sentence above the profiles told the user what
+ * the picked profile already shows. The thresholds are the page's width, and
+ * hold for English at the "Comfortable" scale (110 %) in the narrowest window
+ * (1024 px, so 617 px of bar): under 920 px "back to default" keeps its icon
+ * only, under 820 px so do Boost (with its seconds while it runs) and the
+ * service button. Nothing in it wraps or moves.
  */
 export function TopBar({ state }: { state: HardwareState }) {
   const t = useT().hardware;
@@ -117,13 +120,13 @@ function ProfileDefault({ state }: { state: HardwareState }) {
     <Button
       size="sm"
       variant="ghost"
-      className={cn("px-2 @[880px]:min-w-[142px] @[880px]:justify-start", !changed && !undoable && "invisible")}
+      className={cn("px-2 @[920px]:min-w-[142px] @[920px]:justify-start", !changed && !undoable && "invisible")}
       aria-label={words}
       title={undoable ? t.undo : `${t.resetProfile}: ${t.resetProfileHint}`}
       onClick={() => (changed || last === undefined ? resetProfile(id) : undoFan(id, last))}
     >
       <Undo2 aria-hidden />
-      <span className="hidden @[880px]:inline">{words}</span>
+      <span className="hidden @[920px]:inline">{words}</span>
     </Button>
   );
 }
@@ -139,17 +142,26 @@ function BoostButton({ running }: { running: boolean }) {
   }));
   if (calibrating) {
     return (
-      <Button size="sm" className="min-w-[118px]" disabled={telling === "calibrate"} aria-label={t.calibration.cancel} title={t.calibration.cancel} onClick={() => void calibrate([])}>
+      <Button size="sm" className="w-16 px-2 @[820px]:w-auto @[820px]:min-w-[118px] @[820px]:px-3" disabled={telling === "calibrate"} aria-label={t.calibration.cancel} title={t.calibration.cancel} onClick={() => void calibrate([])}>
         <Square aria-hidden />
-        <span className="hidden @[720px]:inline">{t.calibration.cancel}</span>
-        <span className="@[720px]:hidden">{t.stop}</span>
+        <span className="hidden @[820px]:inline">{t.calibration.cancel}</span>
       </Button>
     );
   }
+  const words = left > 0 ? t.boost.off(left) : t.boost.on;
+  // Narrow, it is as wide with its seconds as without them.
   return (
-    <Button size="sm" className="min-w-[118px]" disabled={!running || !answers || telling === "boost"} title={running ? t.boost.hint : t.needsRunning} onClick={() => void boost(left === 0)}>
+    <Button
+      size="sm"
+      className="w-16 px-2 @[820px]:w-auto @[820px]:min-w-[118px] @[820px]:px-3"
+      disabled={!running || !answers || telling === "boost"}
+      aria-label={words}
+      title={running ? t.boost.hint : t.needsRunning}
+      onClick={() => void boost(left === 0)}
+    >
       <Gauge aria-hidden />
-      <span className="numeric font-sans">{left > 0 ? t.boost.off(left) : t.boost.on}</span>
+      <span className="numeric hidden font-sans @[820px]:inline">{words}</span>
+      {left > 0 ? <span className="numeric @[820px]:hidden">{left}</span> : null}
     </Button>
   );
 }
@@ -167,12 +179,13 @@ function ServiceButtons({ state }: { state: HardwareState }) {
         busy={working}
         icon={running ? <Square aria-hidden /> : <Play aria-hidden />}
         size="sm"
-        className="min-w-[96px]"
+        className="w-9 px-0 @[820px]:w-auto @[820px]:min-w-[96px] @[820px]:px-3"
         disabled={busy !== null}
+        aria-label={running ? t.stop : t.start}
         title={running ? t.commands.stop : t.commands.start}
         onClick={() => void (running ? stopHardware() : startHardware())}
       >
-        {running ? t.stop : t.start}
+        <span className="hidden @[820px]:inline">{running ? t.stop : t.start}</span>
       </BusyButton>
       <Button size="icon" variant="ghost" className="-mr-1" aria-label={m.settings.services.open} title={m.settings.services.open} onClick={() => openSettings("services")}>
         <ServerCog aria-hidden />

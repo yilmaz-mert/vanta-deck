@@ -801,6 +801,16 @@
   }
 }
 
+/* What a disclosure opens: fades in from just above, enter only (`lib/reveal.ts` scrolls it into view). */
+@keyframes reveal-in {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-in {
+    animation: reveal-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
 /* ── 01-A card language ─────────────────────────────────────────────────
  * Flat surfaces, a 1 px `--card-border` (a step above the inner `--hairline`
  * dividers), a 1 px top inner light (`--card-rim`) on dark palettes and a

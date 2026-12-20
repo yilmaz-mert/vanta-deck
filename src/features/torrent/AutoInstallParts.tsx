@@ -5,7 +5,7 @@
  * looks like is decided in `auto-install-view.ts`.
  */
 import { Check, CircleAlert, CircleCheck, FolderInput, Hourglass, LibraryBig, PackageCheck, PackageOpen, ShieldCheck, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { requestScan } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatEta, formatSize, useTorrents } from "@/app/torrents";
@@ -18,6 +18,7 @@ import { useT } from "@/i18n";
 import { formatPercent } from "@/lib/format";
 import { type AutoInstallView, dialogs, errorMessage, type InstallPlan, ipc, type TorrentRow } from "@/lib/tauri";
 import { installBarState, installRatio } from "@/lib/torrent-summary";
+import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, doneParts, isChainBusy } from "./auto-install-view";
 import { joinPath } from "./install-options";
@@ -116,6 +117,11 @@ export function AutoInstallSection({ choice, setupBytes, disabled }: { choice: A
   const t = useT();
   const a = t.torrent.auto;
   const noRoot = !choice.reading && choice.root === null;
+  const options = useRef<HTMLDivElement>(null);
+  const turn = (on: boolean) => {
+    choice.setOn(on);
+    if (on) revealSoon(options);
+  };
   return (
     <div className="border-t border-hairline pt-4">
       <div className="flex items-start gap-4">
@@ -132,13 +138,22 @@ export function AutoInstallSection({ choice, setupBytes, disabled }: { choice: A
         <Switch
           className="mt-0.5"
           checked={choice.on}
-          onCheckedChange={choice.setOn}
+          onCheckedChange={turn}
           disabled={disabled || choice.root === null}
           aria-label={a.title}
         />
       </div>
-      {choice.on && choice.root !== null ? (
-        <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-hairline bg-canvas px-4 py-3">
+      {/* Its options stay in place while the switch is off, only faint and out of reach: turning it on pushes nothing. */}
+      {choice.root !== null ? (
+        <div
+          ref={options}
+          inert={!choice.on}
+          aria-hidden={!choice.on || undefined}
+          className={cn(
+            "mt-3 flex flex-col gap-2.5 rounded-xl border border-hairline bg-canvas px-4 py-3 transition-opacity duration-200",
+            choice.on ? "opacity-100" : "opacity-45",
+          )}
+        >
           <div className="flex items-center gap-3">
             <span className="w-[13ch] shrink-0 text-[12px] text-faint">{a.where}</span>
             <span className="min-w-0 flex-1 truncate text-[13px] text-foreground" title={`${choice.root}\n${a.whereHint}`}>
@@ -150,7 +165,7 @@ export function AutoInstallSection({ choice, setupBytes, disabled }: { choice: A
               {t.common.change}
             </Button>
           </div>
-          {choice.check.state === "error" ? (
+          {choice.on && choice.check.state === "error" ? (
             <p role="alert" className="-mt-1 flex items-start gap-1.5 text-[12px] leading-relaxed text-destructive">
               <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
               {choice.check.message}
@@ -409,7 +424,8 @@ export function ChainBody({ completedId, chain, onInstall }: { completedId: numb
 
   return (
     <>
-      <Steps chain={chain} />
+      {/* Done, the sentence below says it all (installed, in the library, setup files removed). */}
+      {chain.stage === "done" ? null : <Steps chain={chain} />}
       <ChainProgress completedId={completedId} chain={chain} />
       <div className="mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px]">
         <span className={cn("flex min-w-0 items-start gap-1.5 leading-relaxed", warning ? "text-warning" : "text-muted-foreground")} title={chain.target}>

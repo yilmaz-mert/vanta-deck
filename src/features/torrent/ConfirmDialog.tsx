@@ -144,15 +144,8 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
   };
 
   return (
-    <DialogContent
-      title={preview.name}
-      description={
-        <span className="numeric">
-          {c.fileCount(preview.fileCount, formatSize(preview.totalBytes))}
-        </span>
-      }
-      size="md"
-    >
+    // The line above the list says how many files and how much; the header only names the torrent.
+    <DialogContent title={preview.name} size="md">
       <DialogBody className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <p className="numeric text-[12px] text-muted-foreground" role="status">
@@ -168,7 +161,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
             </Button>
           ) : null}
         </div>
-        <ul aria-label={c.filesLabel} className="-mt-2 max-h-[260px] overflow-y-auto rounded-lg border border-hairline bg-canvas">
+        <ul aria-label={c.filesLabel} className="-mt-2 max-h-[260px] shrink-0 overflow-y-auto rounded-lg border border-hairline bg-canvas">
           {preview.files.map((f, i) => (
             <li key={f.path} className="border-b border-hairline last:border-b-0">
               <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-[13px]">

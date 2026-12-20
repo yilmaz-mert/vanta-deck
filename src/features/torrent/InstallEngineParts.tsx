@@ -1,5 +1,5 @@
 import { ChevronDown, CircleAlert, Info, Package } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { formatEta, formatSize } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { type Messages, useT } from "@/i18n";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import type { ComponentOption, EngineReport, InstallEngine, InstallPriority, InstallProgress, ProbeReport } from "@/lib/tauri";
 import { installBarState, installRatio } from "@/lib/torrent-summary";
+import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { isLocked, isMissing, type MemoryMode, missingRuntimes } from "./install-options";
 
@@ -190,6 +191,7 @@ export function AdvancedDrawer({
   const e = useT().torrent.install.engine;
   const [open, setOpen] = useState(false);
   const panel = useId();
+  const shown = useRef<HTMLDivElement>(null);
   const autoGb = report.memory.autoLimitGb;
   return (
     <div className="rounded-xl border border-card-border">
@@ -197,14 +199,17 @@ export function AdvancedDrawer({
         type="button"
         aria-expanded={open}
         aria-controls={panel}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) revealSoon(shown);
+          setOpen(!open);
+        }}
         className="flex w-full items-center gap-2 px-4 py-3 text-left text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="flex-1">{e.advanced}</span>
         <ChevronDown className={cn("size-4 text-faint transition-transform duration-150", open && "rotate-180")} aria-hidden />
       </button>
       {open ? (
-        <div id={panel} className="space-y-4 border-t border-hairline px-4 py-3.5">
+        <div id={panel} ref={shown} className="reveal-in space-y-4 border-t border-hairline px-4 py-3.5">
           <div className="space-y-2">
             <p className="text-[12px] text-muted-foreground">{e.memory}</p>
             <Segmented<MemoryMode>
@@ -311,6 +316,7 @@ export function EngineLog({ report }: { report: EngineReport }) {
   const e = useT().torrent.install.engine;
   const [open, setOpen] = useState(false);
   const panel = useId();
+  const shown = useRef<HTMLUListElement>(null);
   const lines = [...report.problems.map((text) => ({ level: "error" as const, text })), ...report.messages];
   if (report.error) lines.unshift({ level: "error", text: report.error });
   if (lines.length === 0) return null;
@@ -320,7 +326,10 @@ export function EngineLog({ report }: { report: EngineReport }) {
         type="button"
         aria-expanded={open}
         aria-controls={panel}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) revealSoon(shown);
+          setOpen(!open);
+        }}
         className="flex items-center gap-1.5 text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
       >
         <ChevronDown className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")} aria-hidden />
@@ -328,7 +337,7 @@ export function EngineLog({ report }: { report: EngineReport }) {
         <span className="numeric text-faint">· {e.logLines(lines.length)}</span>
       </button>
       {open ? (
-        <ul id={panel} aria-label={e.logLabel} className="numeric mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-hairline bg-canvas p-2.5 text-[11px] select-text">
+        <ul id={panel} ref={shown} aria-label={e.logLabel} className="reveal-in numeric mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-hairline bg-canvas p-2.5 text-[11px] select-text">
           {lines.map((m, idx) => (
             // The log may repeat a line; its order is the identity.
             // biome-ignore lint/suspicious/noArrayIndexKey: ordered, append-only list
