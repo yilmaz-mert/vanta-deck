@@ -43,7 +43,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 tauri-plugin-opener = "2"                                      # Rust-only: opens the Google consent URL (no JS permission)
 tauri-winrt-notification = "0.8"                              # 0.2.2: one Windows notification when an update is ready while the window is away; Rust only
 tar = { version = "0.4", default-features = false }            # snapshot container (no xattrs)
-zstd = "0.13"                                                  # snapshot compression
+zstd = "0.14"                                                  # snapshot compression
 sha2 = "0.11"                                                  # content / archive hashes, PKCE S256
 md-5 = "0.11"                                                  # 4.5: repack MD5 manifests (streamed, pure Rust)
 base64 = "0.23"                                                # PKCE verifier/challenge (base64url)
