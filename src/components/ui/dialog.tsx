@@ -1,14 +1,25 @@
 /**
  * Modal dialog (Radix): focus trap, Esc/overlay close, labelled by its title.
  * Content scrolls inside `DialogBody`; header and footer stay put.
+ * `resizes`: a dialog whose content grows or shrinks while it is open (a
+ * switch that opens options) changes its size smoothly: framer's layout
+ * animation (a transform), with its three parts kept unstretched.
  */
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { motion, type Transition } from "framer-motion";
+import { createContext, type ReactNode, useContext } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
+
+/** As fast as a switch: the size follows its knob. */
+const RESIZE: Transition = { duration: 0.22, ease: [0.22, 1, 0.36, 1] };
+/** Framer corrects the radius only from `style`: as `rounded-[16px]`. */
+const RADIUS = { borderRadius: 16 };
+/** Inside a `resizes` dialog: its parts keep their size while the box glides. */
+const Resizing = createContext(false);
 
 const SIZES = {
   sm: "w-[min(440px,calc(100vw-48px))]",
@@ -22,60 +33,78 @@ export function DialogContent({
   description,
   size = "md",
   className,
+  resizes = false,
   children,
 }: {
   title: string;
   description?: ReactNode;
   size?: keyof typeof SIZES;
   className?: string;
+  resizes?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
+  const Box = resizes ? motion.div : "div";
+  const Head = resizes ? motion.header : "header";
+  const glide = resizes ? { layout: true, transition: RESIZE, style: RADIUS } : {};
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-50 bg-scrim" />
       <DialogPrimitive.Content
-        className={cn(
-          "dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[min(720px,calc(100vh-64px))] -translate-x-1/2 -translate-y-1/2 flex-col",
-          "rounded-[16px] border border-card-border bg-popover shadow-[inset_0_1px_0_var(--card-rim),0_24px_60px_-24px_var(--shade)] outline-none",
-          SIZES[size],
-          className,
-        )}
+        asChild
         {...(description ? {} : { "aria-describedby": undefined })}
       >
-        <header className="flex shrink-0 items-start gap-4 px-6 pt-5 pb-4">
-          <div className="min-w-0 flex-1">
-            <DialogPrimitive.Title className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-              {title}
-            </DialogPrimitive.Title>
-            {description ? (
-              <DialogPrimitive.Description className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-                {description}
-              </DialogPrimitive.Description>
-            ) : null}
-          </div>
-          <DialogPrimitive.Close
-            aria-label={t.common.close}
-            className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <X className="size-4" aria-hidden />
-          </DialogPrimitive.Close>
-        </header>
-        {children}
+        <Box
+          {...glide}
+          className={cn(
+            "dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[min(720px,calc(100vh-64px))] -translate-x-1/2 -translate-y-1/2 flex-col",
+            "rounded-[16px] border border-card-border bg-popover shadow-[inset_0_1px_0_var(--card-rim),0_24px_60px_-24px_var(--shade)] outline-none",
+            SIZES[size],
+            className,
+          )}
+        >
+          <Head {...(resizes ? { layout: "position" as const, transition: RESIZE } : {})} className="flex shrink-0 items-start gap-4 px-6 pt-5 pb-4">
+            <div className="min-w-0 flex-1">
+              <DialogPrimitive.Title className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+                {title}
+              </DialogPrimitive.Title>
+              {description ? (
+                <DialogPrimitive.Description className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+                  {description}
+                </DialogPrimitive.Description>
+              ) : null}
+            </div>
+            <DialogPrimitive.Close
+              aria-label={t.common.close}
+              className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="size-4" aria-hidden />
+            </DialogPrimitive.Close>
+          </Head>
+          <Resizing.Provider value={resizes}>{children}</Resizing.Provider>
+        </Box>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );
 }
 
 export function DialogBody({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn("min-h-0 flex-1 overflow-y-auto px-6 pb-5", className)}>{children}</div>;
+  const resizes = useContext(Resizing);
+  const Box = resizes ? motion.div : "div";
+  return (
+    <Box {...(resizes ? { layout: "position" as const, transition: RESIZE } : {})} className={cn("min-h-0 flex-1 overflow-y-auto px-6 pb-5", className)}>
+      {children}
+    </Box>
+  );
 }
 
 export function DialogFooter({ className, children }: { className?: string; children: ReactNode }) {
+  const resizes = useContext(Resizing);
+  const Box = resizes ? motion.footer : "footer";
   return (
-    <footer className={cn("flex shrink-0 items-center gap-3 border-t border-hairline px-6 py-4", className)}>
+    <Box {...(resizes ? { layout: "position" as const, transition: RESIZE } : {})} className={cn("flex shrink-0 items-center gap-3 border-t border-hairline px-6 py-4", className)}>
       {children}
-    </footer>
+    </Box>
   );
 }
 

@@ -145,7 +145,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
 
   return (
     // The line above the list says how many files and how much; the header only names the torrent.
-    <DialogContent title={preview.name} size="md">
+    <DialogContent title={preview.name} size="md" resizes>
       <DialogBody className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <p className="numeric text-[12px] text-muted-foreground" role="status">
