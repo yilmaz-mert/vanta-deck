@@ -191,6 +191,8 @@ export const torrent = {
     startInstall: "Kurulumu Başlat",
     deleted: (size: string) => `Dosyalar silindi · ${size} yer açıldı`,
     removedKept: "Listeden kaldırıldı; dosyalar diskte duruyor",
+    removed: "Listeden kaldırıldı",
+    goneRemove: "İndirilen dosyalar artık diskte değil. Yalnızca bu listeden çıkar.",
     removeFailed: "Kaldırılamadı",
     confirmDeleteTitle: "Dosyalar kalıcı olarak silinsin mi?",
     removeTitle: "Listeden kaldırılsın mı?",

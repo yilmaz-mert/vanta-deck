@@ -204,19 +204,46 @@ function listed(): readonly FanRow[] {
   return state === null ? [] : inOrder(fanRows(state, sockets), order);
 }
 
+/** A fan is held: from now until it is let go, a new order is the user's. */
+let dragging = false;
+
+export function holdFan(): void {
+  dragging = true;
+}
+
 /** While a fan is dragged: only the page knows. The fan that is shown stays the same one, also when nobody picked it. */
 export function dragFans(order: string[]): void {
   window.clearTimeout(settleTimer);
   useHardwarePage.setState((s) => ({ order, arranging: true, selected: s.selected ?? firstFan(listed())?.id ?? null }));
+  // The last glide after the fan was let go may still reorder: saved like a drop, so `arranging` ends.
+  if (!dragging) void saveOrder();
 }
 
 /** Long enough for the last glide to end. */
 const SETTLE_MS = 600;
 let settleTimer = 0;
 
+/** Cards glide no more once the last glide has ended. */
+function settleSoon(): void {
+  window.clearTimeout(settleTimer);
+  settleTimer = window.setTimeout(() => useHardwarePage.setState({ arranging: false }), SETTLE_MS);
+}
+
+/**
+ * The page opened or closed: nothing is being arranged. A card that was left
+ * gliding would slide in from wherever it was measured as the page opened.
+ */
+export function settleNow(): void {
+  dragging = false;
+  window.clearTimeout(settleTimer);
+  if (useHardwarePage.getState().arranging) useHardwarePage.setState({ arranging: false });
+}
+
 /** Where the fan was let go. */
 export function dropFan(fan: string): void {
-  if (useHardwarePage.getState().order === null) return;
+  dragging = false;
+  // Let go where it was: nothing to save, and nothing glides any more.
+  if (useHardwarePage.getState().order === null) return settleSoon();
   const seen = listed().filter((row) => useHardwarePage.getState().showHidden || !row.hidden);
   useHardwarePage.setState({ placed: { fan, place: seen.findIndex((row) => row.id === fan) + 1, count: seen.length } });
   void saveOrder();
@@ -247,8 +274,7 @@ async function saveOrder(): Promise<void> {
   } finally {
     savingOrder = false;
     useHardwarePage.setState({ order: null });
-    window.clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(() => useHardwarePage.setState({ arranging: false }), SETTLE_MS);
+    settleSoon();
   }
 }
 

@@ -124,6 +124,16 @@ pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
     main.set_focus()
 }
 
+/// Shows `main` on the Downloads page: a notification about a download was clicked.
+pub fn open_downloads(app: &AppHandle) {
+    if let Err(err) = show_main(app) {
+        tracing::warn!(error = %err, "could not show the window for a notification");
+    }
+    if let Err(err) = app.emit_to(MAIN_WINDOW, NAVIGATE_EVENT, "downloads") {
+        tracing::warn!(error = %err, "could not ask main to change page");
+    }
+}
+
 fn hide_main(app: &AppHandle) -> tauri::Result<()> {
     match app.get_webview_window(MAIN_WINDOW) {
         Some(main) => set_shown(&main, false),

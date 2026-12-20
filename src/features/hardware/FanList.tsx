@@ -7,7 +7,7 @@ import { formatWholePercent } from "@/lib/format";
 import type { HardwareTelemetry } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { lineText } from "./fan-text";
-import { dragFans, dropFan, stepFan, useHardwarePage, useLive } from "./hardware-store";
+import { dragFans, dropFan, holdFan, settleNow, stepFan, useHardwarePage, useLive } from "./hardware-store";
 import { calibratable, fanColumns, fanLine, fanName, type FanRow, inOrder } from "./hardware-view";
 
 const readingOf = (telemetry: HardwareTelemetry | null, fan: string) => telemetry?.readings.fans.find((f) => f.id === fan);
@@ -53,6 +53,11 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
   const hidden = rows.filter((fan) => fan.hidden).length;
   const visible = showHidden ? placed : placed.filter((fan) => !fan.hidden);
   const grid = useFanGrid<HTMLUListElement>(visible.length);
+  // Opening the page never glides the cards, whatever an earlier visit left.
+  useLayoutEffect(() => {
+    settleNow();
+    return settleNow;
+  }, []);
   return (
     <section aria-label={t.title}>
       <div className="mb-2 flex h-8 items-center gap-1">
@@ -67,8 +72,8 @@ export function FanList({ rows, selected }: { rows: readonly FanRow[]; selected:
       </div>
       {/* It knows the hidden ones too: they keep their places. */}
       <Reorder.Group ref={grid.ref} style={grid.style} as="ul" axis="xy" values={placed.map((fan) => fan.id)} onReorder={dragFans} className={GRID}>
-        {visible.map((fan, place) => (
-          <Card key={fan.id} fan={fan} place={place} selected={fan.id === selected} />
+        {visible.map((fan) => (
+          <Card key={fan.id} fan={fan} selected={fan.id === selected} />
         ))}
       </Reorder.Group>
       <Placed rows={rows} />
@@ -105,8 +110,14 @@ function Placed({ rows }: { rows: readonly FanRow[] }) {
   );
 }
 
+/**
+ * `Reorder.Item` types `layout` as `true | "position"` but hands it to `motion`
+ * as it is (framer-motion 15), where `false` turns its layout animation off.
+ */
+const STILL = false as unknown as "position";
+
 /** Does not read the measurements: its parts do. */
-const Card = memo(function Card({ fan, place, selected }: { fan: FanRow; place: number; selected: boolean }) {
+const Card = memo(function Card({ fan, selected }: { fan: FanRow; selected: boolean }) {
   const t = useT().hardware.fans;
   const select = useHardwarePage((s) => s.select);
   const controls = useDragControls();
@@ -123,16 +134,21 @@ const Card = memo(function Card({ fan, place, selected }: { fan: FanRow; place: 
       as="li"
       value={fan.id}
       tabIndex={undefined}
-      layout="position"
       // A card glides only while the user moves fans (a drag, the keyboard).
       // Moved by anything else it stands where it is laid out: as the page
       // opened, the cards above grew with the service's first answer, or the
       // list was sorted again as the fans' state came in, and the fans slid
-      // into place every time, as if they were being sorted.
-      layoutDependency={arranging ? place : -1}
+      // into place every time, as if they were being sorted. A draggable item
+      // is measured on every render whatever `layoutDependency` says, and any
+      // other layout animation on the page (the profile pill) moved it too:
+      // only `layout` itself keeps it still.
+      layout={arranging ? "position" : STILL}
       dragListener={false}
       dragControls={controls}
-      onDragStart={() => setHeld(true)}
+      onDragStart={() => {
+        holdFan();
+        setHeld(true);
+      }}
       onDragEnd={drop}
       className={cn(
         CARD,

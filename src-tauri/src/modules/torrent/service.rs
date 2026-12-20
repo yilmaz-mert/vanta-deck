@@ -35,6 +35,7 @@ use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
 
+use super::announce::{self, Announcer, Card, Chain, News};
 use super::automation::AutoHold;
 use super::autopilot::{self, Autopilot, Halt, Situation};
 use super::completion::{Phase, Watch};
@@ -57,6 +58,7 @@ use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
+use crate::core::appearance::{AppearanceStore, system_locale};
 use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
@@ -68,7 +70,7 @@ use crate::core::held_folders::{Held, Hold};
 use crate::core::inno::same_folder;
 use crate::core::links::is_link;
 use crate::core::sidecar::LockedBinary;
-use crate::core::{magnet, shell};
+use crate::core::{magnet, shell, toast};
 
 /// A preview step (`InspectUpdate`), to every window.
 pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
@@ -217,6 +219,8 @@ struct Inner {
     busy: Busy,
     /// Moves the line now rather than at the next tick.
     autopilot_wake: Arc<tokio::sync::Notify>,
+    /// What the Windows notifications said, and what waits for a game to end.
+    announcer: Mutex<Announcer>,
 }
 
 /// A ready game being moved.
@@ -301,6 +305,20 @@ impl Drop for PlacingSlot {
     }
 }
 
+/// A game is open: notifications wait.
+fn games_open(busy: &Busy) -> bool {
+    busy.current().iter().any(|item| item.kind == BusyKind::Game)
+}
+
+/// What the notifications read of a card.
+fn card_of(item: &CompletedDownload) -> Card<'_> {
+    Card {
+        id: item.id,
+        name: &item.name,
+        chain: item.auto_install.as_ref().map(|chain| Chain { stage: chain.stage, stop: chain.stop, library: chain.library }),
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -348,6 +366,7 @@ impl Torrents {
                 probes: Mutex::new(HashMap::new()),
                 autopilot: Mutex::new(autopilot),
                 busy,
+                announcer: Mutex::new(Announcer::default()),
                 autopilot_wake: Arc::new(tokio::sync::Notify::new()),
             }),
         })
@@ -1059,11 +1078,58 @@ impl Torrents {
     async fn publish_completed(&self, just_finished: Vec<String>) {
         match self.completed(false).await {
             Ok(items) => {
+                let news = {
+                    let cards: Vec<Card<'_>> = items.iter().map(card_of).collect();
+                    lock(&self.inner.announcer).seen(&cards, &just_finished)
+                };
+                self.announce(news);
                 if let Err(err) = self.inner.app.emit(COMPLETED_EVENT, CompletedUpdate { items, just_finished }) {
                     tracing::warn!(error = %err, "could not emit torrent-completed");
                 }
             }
             Err(err) => tracing::warn!(error = %err, "could not list finished downloads"),
+        }
+    }
+
+    /// Tells the user away from the window (Windows notification), once;
+    /// while a game is open it waits for the game to end.
+    fn announce(&self, news: Vec<News>) {
+        if news.is_empty() {
+            return;
+        }
+        let torrents = self.clone();
+        // Asking about the window waits for the main thread.
+        tauri::async_runtime::spawn_blocking(move || {
+            if shell::main_in_view(&torrents.inner.app) {
+                return;
+            }
+            if games_open(&torrents.inner.busy) {
+                lock(&torrents.inner.announcer).hold(news);
+                return;
+            }
+            torrents.toast(&news);
+        });
+    }
+
+    /// What waited for a game, now that none is open: said if the window is
+    /// still away, else the window has said it already.
+    fn announce_held(&self) {
+        let held = lock(&self.inner.announcer).take_held();
+        if held.is_empty() {
+            return;
+        }
+        let torrents = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !shell::main_in_view(&torrents.inner.app) {
+                torrents.toast(&held);
+            }
+        });
+    }
+
+    fn toast(&self, news: &[News]) {
+        let locale = self.inner.app.state::<AppearanceStore>().get().locale(system_locale());
+        if let Some((title, text)) = announce::toast_text(locale, news) {
+            toast::show(&self.inner.app, title, text, shell::open_downloads);
         }
     }
 
@@ -1099,6 +1165,44 @@ impl Torrents {
         self.drop_auto(id).await?;
         self.publish_completed(Vec::new()).await;
         Ok(freed)
+    }
+
+    /// The library removed the game installed into `folder`. A download whose
+    /// files are gone too (deleted after the install, or the game was the
+    /// download itself) is forgotten: nothing of it is left, and removing it
+    /// by hand freed nothing. One whose files are still there stays, ready to
+    /// install again, without its install mark and its finished chain.
+    async fn game_folder_removed(&self, folder: String) {
+        let records = match self.inner.db.run(|c| repo::list_completed(c)).await {
+            Ok(records) => records,
+            Err(err) => return tracing::warn!(error = %err, "could not read finished downloads after a game was removed"),
+        };
+        let mut changed = false;
+        for (id, record) in records {
+            if self.ensure_idle(id).is_err() {
+                continue;
+            }
+            let output = PathBuf::from(&record.output_folder);
+            let files_there = blocking(move || Ok(output.is_dir())).await.unwrap_or(true);
+            let Some(effect) = game_gone(&record, &folder, files_there) else { continue };
+            let done = match effect {
+                GameGone::Forget => {
+                    self.inner.installs.forget(id);
+                    self.inner.db.run(move |c| repo::delete_completed(c, id)).await
+                }
+                GameGone::Unmark => self.inner.db.run(move |c| repo::clear_installed(c, id)).await,
+            };
+            match done.and(self.drop_auto(id).await.map(|_| ())) {
+                Ok(()) => {
+                    tracing::info!(completed_id = id, ?effect, "the game installed from a finished download was removed");
+                    changed = true;
+                }
+                Err(err) => tracing::warn!(completed_id = id, error = %err, "could not update a finished download after its game was removed"),
+            }
+        }
+        if changed {
+            self.publish_completed(Vec::new()).await;
+        }
     }
 
     /// Shows a finished download's folder; the path comes from the record.
@@ -1638,7 +1742,10 @@ impl Torrents {
     /// way; when all is over and one asked for it, sleep is asked for.
     async fn pump(&self) {
         // Read before the line is locked: `Busy` asks this module too.
-        let games = self.inner.busy.current().into_iter().filter(|item| item.kind == BusyKind::Game).map(|item| item.title).collect();
+        let games: Vec<String> = self.inner.busy.current().into_iter().filter(|item| item.kind == BusyKind::Game).map(|item| item.title).collect();
+        if games.is_empty() {
+            self.announce_held();
+        }
         let slot_holder = self
             .inner
             .installs
@@ -1867,6 +1974,10 @@ impl Torrents {
                     Ok(DomainEvent::TorrentAutomation { command }) => torrents.automation(command).await,
                     // A game closed: a planned install that waited for it may start.
                     Ok(DomainEvent::GameExited { .. } | DomainEvent::NeverStarted { .. }) => torrents.inner.autopilot_wake.notify_one(),
+                    Ok(DomainEvent::GameFolderRemoved { folder }) => {
+                        let torrents = torrents.clone();
+                        tauri::async_runtime::spawn(async move { torrents.game_folder_removed(folder).await });
+                    }
                     Ok(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id }) => {
                         let torrents = torrents.clone();
                         tauri::async_runtime::spawn(async move { torrents.library_answered(completed_id, Some(outcome), game_id).await });
@@ -2351,6 +2462,24 @@ fn ready_folder(record: &CompletedRecord, shared: &Path, others: &[PathBuf]) -> 
 }
 
 /// The download's folder is the game's own (`repo::set_in_place`).
+/// What becomes of a finished download when the library removed the game in `folder`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GameGone {
+    /// Nothing of it is left: its files went after the install, or the game was the download itself.
+    Forget,
+    /// Its files are still there: it can be installed again.
+    Unmark,
+}
+
+/// `None`: the game in `folder` was not installed from `record`. `files_there`:
+/// the download's folder is still on the disk.
+fn game_gone(record: &CompletedRecord, folder: &str, files_there: bool) -> Option<GameGone> {
+    if !record.installed.as_ref().is_some_and(|game| same_folder(&game.folder, folder)) {
+        return None;
+    }
+    Some(if in_place(record) || record.setup_wiped || !files_there { GameGone::Forget } else { GameGone::Unmark })
+}
+
 fn in_place(record: &CompletedRecord) -> bool {
     record.installed.as_ref().is_some_and(|game| same_folder(&game.folder, &record.output_folder))
 }
@@ -2806,6 +2935,29 @@ mod tests {
         assert!(!has_saved_downloads(br#"{"torrents":{}}"#));
         assert!(!has_saved_downloads(b"not json"));
         assert!(!has_saved_downloads(b""));
+    }
+
+    #[test]
+    fn a_removed_game_forgets_a_download_with_nothing_left_and_unmarks_one_with_its_files() {
+        let record = CompletedRecord {
+            info_hash: "ac".into(),
+            name: "The Strange City [FitGirl Repack]".into(),
+            total_bytes: 3,
+            output_folder: r"C:\Downloads\The Strange City".into(),
+            files: vec![CompletedFile { path: "setup.exe".into(), bytes: 3 }],
+            completed_at: 9,
+            installed: Some(Installed { at: 10, folder: r"D:\Games\The Strange City".into() }),
+            engine_failed: None,
+            setup_wiped: false,
+        };
+        let game = r"d:\games\the strange city\";
+        assert_eq!(game_gone(&record, r"D:\Games\Other", true), None, "another game");
+        assert_eq!(game_gone(&CompletedRecord { installed: None, ..record.clone() }, game, true), None, "never installed");
+        assert_eq!(game_gone(&record, game, true), Some(GameGone::Unmark), "files still there, same folder in another spelling");
+        assert_eq!(game_gone(&record, game, false), Some(GameGone::Forget), "download folder gone");
+        assert_eq!(game_gone(&CompletedRecord { setup_wiped: true, ..record.clone() }, game, true), Some(GameGone::Forget), "files deleted after the install");
+        let in_place = CompletedRecord { output_folder: r"D:\Games\The Strange City".into(), ..record };
+        assert_eq!(game_gone(&in_place, game, true), Some(GameGone::Forget), "the game was the download itself");
     }
 
     #[test]

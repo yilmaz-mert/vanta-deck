@@ -192,6 +192,8 @@ export const torrent: Messages["torrent"] = {
     startInstall: "Start Installation",
     deleted: (size) => `Files deleted · ${size} freed`,
     removedKept: "Removed from the list; the files stay on disk",
+    removed: "Removed from the list",
+    goneRemove: "The downloaded files are no longer on the disk. It only leaves this list.",
     removeFailed: "Couldn't remove",
     confirmDeleteTitle: "Delete the files permanently?",
     removeTitle: "Remove from the list?",

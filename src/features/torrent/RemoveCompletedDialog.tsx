@@ -5,12 +5,15 @@ import { Rich } from "@/i18n/rich";
 import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
 import { RemoveFilesDialog } from "./RemoveFilesDialog";
 
+/** Its downloaded files are not on the disk any more (deleted after a verified install, or the folder is gone). */
+const filesGone = (item: CompletedDownload) => !item.inPlace && (item.setupWiped || !item.present);
+
 /** Forgets a finished download, with or without its files. */
 async function removeCompleted(item: CompletedDownload, deleteFiles: boolean): Promise<boolean> {
   const c = getT().torrent.completed;
   try {
     const freed = await ipc.torrents.removeCompleted(item.id, deleteFiles);
-    notify({ tone: "success", title: deleteFiles ? c.deleted(formatSize(freed)) : c.removedKept, message: item.name });
+    notify({ tone: "success", title: deleteFiles ? c.deleted(formatSize(freed)) : filesGone(item) ? c.removed : c.removedKept, message: item.name });
     return true;
   } catch (e) {
     notify({ tone: "error", title: c.removeFailed, message: errorMessage(e) });
@@ -27,8 +30,9 @@ export function RemoveCompletedDialog({ item, onClose }: { item: CompletedDownlo
         item && {
           name: item.name,
           title: t.removeTitle,
-          note: t.inPlaceRemove,
-          warning: item.inPlace ? null : (
+          note: item.inPlace ? t.inPlaceRemove : t.goneRemove,
+          // Nothing to delete: no box to tick, no "N files will go".
+          warning: item.inPlace || filesGone(item) ? null : (
             <Rich
               text={t.deleteBody}
               values={{

@@ -83,6 +83,10 @@ pub enum DomainEvent {
     GameInstalled { completed_id: i64, folder: String, title: String },
     /// The library's answer to [`DomainEvent::GameInstalled`].
     InstalledGameAdded { completed_id: i64, outcome: InstallLibraryOutcome, game_id: Option<String> },
+    /// The library removed a game and nothing is left of its `folder` (its
+    /// own uninstaller ran, the folder was deleted, or it was gone already).
+    /// The torrent module forgets the install it made there.
+    GameFolderRemoved { folder: String },
     /// "Kur ve unut": every planned install is over and one the user marked
     /// "Hepsi bitince uyut" finished. The automation engine starts the same
     /// cancellable 60 s countdown a sleep rule does (and waits while anything

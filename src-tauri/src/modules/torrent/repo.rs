@@ -90,6 +90,12 @@ pub fn set_installed(c: &Connection, id: i64, folder: &str, at: i64) -> AppResul
     Ok(())
 }
 
+/// The game installed from download `id` was removed.
+pub fn clear_installed(c: &Connection, id: i64) -> AppResult<()> {
+    c.execute("UPDATE completed_torrents SET installed_at = NULL, install_dir = NULL WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
 /// The game of download `id` is ready to play in `folder`: the download's
 /// folder and the game's are one from now on. `false` = the record is gone.
 pub fn set_in_place(c: &Connection, id: i64, folder: &str, at: i64) -> AppResult<bool> {
@@ -231,6 +237,9 @@ mod tests {
             assert_eq!(get_completed(c, a)?.engine_failed, None, "new files, another try");
             set_installed(c, a, "E:\\A", 60)?;
             assert_eq!(get_completed(c, a)?.installed, Some(Installed { at: 60, folder: "E:\\A".into() }), "the last one counts");
+            clear_installed(c, a)?;
+            assert_eq!(get_completed(c, a)?.installed, None, "the game was removed");
+            assert_eq!(get_completed(c, a)?.name, record("aa", 3).name, "the download stays");
             Ok(())
         })
     }

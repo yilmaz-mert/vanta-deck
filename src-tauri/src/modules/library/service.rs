@@ -895,6 +895,9 @@ impl Library {
             }
         };
         tracing::info!(game_id = %id, ?report, "game removal ended");
+        if report.gone {
+            self.bus.publish(DomainEvent::GameFolderRemoved { folder: folder.clone() });
+        }
         if report.gone && report.left == 0 && !keep_record {
             let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
             self.forget_cached(removed).await?;
