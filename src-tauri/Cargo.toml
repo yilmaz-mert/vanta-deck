@@ -70,6 +70,10 @@ flate2 = "1"                                                   # single files of
 # PawnIO code and no `unsafe` is part of the app. Config, profiles and the pipe's protocol are the service's own types.
 vanta-hw-service = { path = "crates/vanta-hw-service", default-features = false, features = ["driverless"] }
 
+# 0.2.3 — WebView2 keeps less memory while `main` is away. Tauri does not pass wry's setting on; the two `unsafe` COM calls
+# it takes live in their own package, so `vanta-deck` still forbids `unsafe`.
+vanta-webview-memory = { path = "crates/vanta-webview-memory" }
+
 [dev-dependencies]
 anyhow = "1"                                                   # already in the tree; librqbit's storage trait, which a test implements, is written in it
 
@@ -78,9 +82,10 @@ workspace = true
 
 # 8.2a: `vanta-dpi-service` is its own package so that WinDivert never becomes a dependency of the app. Plain
 # `cargo build` builds the app and the service's library; `--workspace` (and `pnpm tauri dev|build`) the service too.
-# 9.1: the same for `vanta-hw-service` (PawnIO, fans). It has lints of its own: the only package with `unsafe`, in two files.
+# 9.1: the same for `vanta-hw-service` (PawnIO, fans). It has lints of its own: `unsafe` in two files.
+# 0.2.3: `vanta-webview-memory`, lints of its own too: `unsafe` in one function. No other package has any.
 [workspace]
-members = ["crates/vanta-dpi-service", "crates/vanta-hw-service"]
+members = ["crates/vanta-dpi-service", "crates/vanta-hw-service", "crates/vanta-webview-memory"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

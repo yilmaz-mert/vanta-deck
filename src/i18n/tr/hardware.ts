@@ -170,6 +170,7 @@ export const hardware = {
     floorTurns: (duty: string) => `${duty} altına inmez.`,
     board: "Bu fanı bu profilde anakart yönetiyor; hızını BIOS ayarı belirler.",
     lastMinute: "Son dakika",
+    boardWatch: "Hızını BIOS ayarı belirler; son dakikada ne yaptığı aşağıda.",
     source: "Sıcaklık kaynağı",
     fixedNote: "Sabit hız sıcaklığa bakmaz: bilgisayar boştayken de oyundayken de bu hızda döner. İşlemci çok ısınırsa güvenlik yine de devreye girer.",
     sources: { cpu: "CPU", gpu: "GPU", max: "Sıcak olan" },

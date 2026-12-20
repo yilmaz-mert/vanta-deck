@@ -2,7 +2,8 @@
  * Hardware telemetry and the state of its service, shared by the hardware
  * page and the overview. Rust measures only while somebody asks
  * (`hardware::telemetry`), so the loop here runs exactly as long as a
- * component uses {@link useLiveHardware}.
+ * component uses {@link useLiveHardware} and the window is on screen: in the
+ * tray or minimized nothing is asked (0.2.3), back on screen at once.
  */
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -82,7 +83,8 @@ function accept(telemetry: HardwareTelemetry): void {
     stale: false,
   }));
   window.clearTimeout(staleTimer);
-  staleTimer = window.setTimeout(() => useHardware.setState({ stale: watching > 0 }), STALE_MS);
+  // Out of sight nothing comes, and nothing is shown to be old: back on screen the next second arrives.
+  staleTimer = window.setTimeout(() => useHardware.setState({ stale: watching > 0 && !document.hidden }), STALE_MS);
   if (state !== null && outOfStep(state, telemetry) && now - reloadedAt > RELOAD_MS) {
     reloadedAt = now;
     void loadHardware();
@@ -96,7 +98,8 @@ async function follow(): Promise<void> {
   if (following) return;
   following = true;
   let after: number | null = null;
-  while (watching > 0) {
+  // Hidden (tray, minimized): the loop ends, and Rust stops measuring a few seconds later.
+  while (watching > 0 && !document.hidden) {
     try {
       const next = await ipc.hardware.nextTelemetry(after);
       after = next.seq;
@@ -108,12 +111,19 @@ async function follow(): Promise<void> {
   following = false;
 }
 
+/** Back on screen: the loop starts again (a gap starts a new minute, `remember`). */
+function onVisibility(): void {
+  if (!document.hidden && watching > 0) void follow();
+}
+
 /** Keeps `telemetry` and `history` current while the component is on screen. */
 export function useLiveHardware(): void {
   useEffect(() => {
     watching++;
     void follow();
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
       watching--;
       // What comes when somebody looks again is fresh.
       if (watching === 0) useHardware.setState({ stale: false });

@@ -6443,6 +6443,7 @@ dependencies = [
  "uuid",
  "vanta-dpi-service",
  "vanta-hw-service",
+ "vanta-webview-memory",
  "windows-service",
  "winreg",
  "zstd",
@@ -6475,6 +6476,14 @@ dependencies = [
  "windows-service",
  "windows-sys 0.61.2",
  "winreg",
+]
+
+[[package]]
+name = "vanta-webview-memory"
+version = "0.1.0"
+dependencies = [
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

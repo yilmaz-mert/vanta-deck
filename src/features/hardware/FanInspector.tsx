@@ -11,19 +11,26 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { formatCount, useT } from "@/i18n";
-import { formatWholePercent } from "@/lib/format";
+import { formatTemp, formatWholePercent } from "@/lib/format";
 import type { FanSettings, HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { CurveEditor } from "./CurveEditor";
 import { profileName } from "./fan-text";
 import { calibrate, canUndo, identifyFan, setFanLabel, setFanProtected, setFans, setProfile, stepFan, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, copyTargets, CPU_FLOOR, FAN_PROFILES, type FanModeKind, fanName, type FanRow, floorOf, moveFan, mustTurn, profileOf, rpmScale, snapDuty, sourceOf, withMode, withSource } from "./hardware-view";
+import { BOARD, copyTargets, CPU_FLOOR, CRITICAL_TEMP, FAN_PROFILES, type FanModeKind, fanName, type FanRow, floorOf, moveFan, mustTurn, profileOf, rpmScale, snapDuty, sourceOf, sourceTemp, withMode, withSource } from "./hardware-view";
+import { PlotGrid, scaleOf, useSize } from "./PlotFrame";
 import { Range, type Touch } from "./Range";
 
 /** `hardware::repo::MAX_NAME_CHARS` */
 const MAX_NAME = 40;
 /** As high as the curve with everything around it: another mode moves nothing. */
 const BODY = "h-[344px] @4xl:h-[380px]";
+/**
+ * The top of the body in the modes without a curve: as high as the mode, its
+ * note and its gap on the left, so that the plot below starts where the left
+ * column's own text does.
+ */
+const HEAD = "h-[124px]";
 /** Keys are pressed one after the other; the fan gets the last one. */
 const KEY_PAUSE_MS = 400;
 
@@ -299,11 +306,18 @@ function Settings({ fan, state, tuning, setTuning }: { fan: FanRow; state: Hardw
           ) : mode.kind === "fixed" && !boards ? (
             <>
               <FixedSpeed duty={mode.duty} floor={floor} mayStop={!mustTurn(fan)} onChange={(duty, touch) => patch({ mode: { kind: "fixed", duty } }, touch)} onRelease={release} />
-              <LastMinute fan={fan} />
+              <SpeedPlot fan={fan} settings={settings} duty={snapDuty(mode.duty, floor, !mustTurn(fan))} floor={floor} />
             </>
           ) : (
             <>
-              <p className="h-[132px] max-w-[52ch] pt-2 text-[13px] leading-relaxed text-muted-foreground">{!fan.controllable ? null : profile === BOARD ? t.notes.board : t.board}</p>
+              <div className={cn(HEAD, "pt-2")}>
+                {fan.controllable ? (
+                  <>
+                    <p className="text-[15px] font-medium tracking-[-0.01em] text-foreground">{m.hardware.fans.lines.board}</p>
+                    <p className="mt-1.5 max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">{profile === BOARD ? t.boardWatch : t.board}</p>
+                  </>
+                ) : null}
+              </div>
               <LastMinute fan={fan} />
             </>
           )}
@@ -379,7 +393,8 @@ function Note({ fan, state }: { fan: FanRow; state: HardwareState }) {
     calibrating: telemetry?.service?.engine.calibration?.fan === fan.id,
   }));
   let text = fan.custom ? t.own : t.shared;
-  if (!fan.controllable || state.activeProfile === BOARD) text = "";
+  if (!fan.controllable) text = "";
+  else if (state.activeProfile === BOARD) text = t.board;
   else if (boosting > 0) text = t.boost(boosting);
   else if (calibrating) text = t.calibrating;
   else if (state.heldProfile !== null) text = t.held(profileName(m, profileOf(state, state.heldProfile), state.heldProfile));
@@ -399,7 +414,7 @@ function FixedSpeed({ duty, floor, mayStop, onChange, onRelease }: { duty: numbe
   // One press at the edge of the gap crosses it.
   const pressed = (value: number) => (value >= floor ? value : mayStop && value < shown ? 0 : floor);
   return (
-    <div className="h-[132px] pt-2">
+    <div className={cn(HEAD, "pt-2")}>
       <Range
         label={t.duty}
         {...(floor > 0 ? { hint } : {})}
@@ -415,6 +430,47 @@ function FixedSpeed({ duty, floor, mayStop, onChange, onRelease }: { duty: numbe
   );
 }
 
+/**
+ * The curve's frame, read only: a fixed speed is a flat line on it (it does
+ * not look at the temperature) up to the critical temperature, where the
+ * safety takes the fan to full speed.
+ */
+function SpeedPlot({ fan, settings, duty, floor }: { fan: FanRow; settings: FanSettings; duty: number; floor: number }) {
+  const t = useT().hardware.curve;
+  const [box, { width, height }] = useSize();
+  const id = useId();
+  const temp = useLive((telemetry) => {
+    const reading = telemetry === null ? null : sourceTemp(sourceOf(settings), telemetry.readings);
+    return reading === null ? null : Math.round(reading);
+  });
+  const scale = scaleOf(width, height);
+  const { bottom, right, x, y } = scale;
+  const flat = `M${x(0)} ${y(duty)} L${x(CRITICAL_TEMP)} ${y(duty)}`;
+  // Past the critical temperature the safety has it.
+  const now = temp === null ? null : { temp, duty: temp >= CRITICAL_TEMP ? 100 : duty };
+  return (
+    <div ref={box} className="min-h-0 flex-1">
+      {width > 0 && height > 0 ? (
+        <svg width={width} height={height} role="img" aria-label={now === null ? t.label : t.now(formatTemp(now.temp), formatWholePercent(now.duty))} className="block select-none">
+          <PlotGrid scale={scale} id={id} floor={floor} stops={settings.zeroRpm && !mustTurn(fan)} />
+          <path d={`${flat} L${x(CRITICAL_TEMP)} ${bottom} L${x(0)} ${bottom} Z`} fill="var(--brand)" fillOpacity="0.1" />
+          <path d={flat} fill="none" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" />
+          {/* The safety: full speed when it is this hot. */}
+          <path d={`M${x(CRITICAL_TEMP)} ${y(duty)} L${x(CRITICAL_TEMP)} ${y(100)} L${right} ${y(100)}`} fill="none" stroke="var(--brand)" strokeOpacity="0.45" strokeWidth="2" strokeDasharray="4 4" />
+          {now === null ? null : (
+            <g className="transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translate(${x(Math.min(now.temp, 100))}px, ${y(now.duty)}px)` }}>
+              <circle r="5" fill="var(--brand-alt)" stroke="var(--surface)" strokeWidth="2" />
+              <text x={now.temp > 80 ? -10 : 10} y={now.duty > 85 ? 20 : -10} textAnchor={now.temp > 80 ? "end" : "start"} stroke="var(--surface)" strokeWidth="3" paintOrder="stroke" className="numeric fill-foreground text-[11px]">
+                {t.now(formatTemp(now.temp), formatWholePercent(now.duty))}
+              </text>
+            </g>
+          )}
+        </svg>
+      ) : null}
+    </div>
+  );
+}
+
 /** The fan's own last minute, on a scale that fits its top speed. */
 function LastMinute({ fan }: { fan: FanRow }) {
   const t = useT().hardware;
@@ -424,15 +480,32 @@ function LastMinute({ fan }: { fan: FanRow }) {
   const max = rpmScale(Math.max(top, ...values.map((value) => value ?? 0)));
   const rpm = (value: number) => `${formatCount(Math.round(value))} RPM`;
   const now = values[values.length - 1] ?? null;
+  const [box, { height: room }] = useSize();
+  // The chart's own bottom edge stays inside.
+  const height = room - 4;
   return (
-    <div className="mt-auto">
+    <div className="flex min-h-0 flex-1 flex-col">
       <p className="mb-2 flex items-baseline justify-between text-[12px] text-muted-foreground">
         {t.fan.lastMinute}
         <span className="numeric text-[11px] text-faint">0–{rpm(max)}</span>
       </p>
-      <MiniSparkline height={176} values={values} range={[0, max]} format={rpm} label={t.cards.history(fanName(fan), now === null ? "—" : rpm(now))} />
+      <div ref={box} className="relative min-h-0 flex-1 pb-1">
+        {/* The curve's grid, so that a steady line has something to stand against. */}
+        {ticks(max).map((tick) => (
+          <div key={tick} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-hairline" style={{ bottom: `calc(${(tick / max) * 100}% - ${(tick / max) * 4}px + 4px)` }}>
+            <span className="numeric absolute right-0 -top-[8px] bg-surface pl-1.5 text-[11px] leading-4 text-faint">{formatCount(tick)}</span>
+          </div>
+        ))}
+        {height > 0 ? <MiniSparkline height={height} values={values} range={[0, max]} format={rpm} label={t.cards.history(fanName(fan), now === null ? "—" : rpm(now))} /> : null}
+      </div>
     </div>
   );
+}
+
+/** Round steps under `max`: two to four of them. */
+function ticks(max: number): number[] {
+  const step = [100, 250, 500, 1000, 2500, 5000].find((s) => max / s <= 4) ?? max / 2;
+  return Array.from({ length: Math.ceil(max / step) - 1 }, (_, i) => (i + 1) * step);
 }
 
 /** In the place of the settings while this fan is measured or waits for it. */

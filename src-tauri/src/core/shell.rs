@@ -95,15 +95,39 @@ fn open_command_palette(app: &AppHandle) {
 /// nothing about the window around it: without this the page of a hidden
 /// window counts as visible (`document.hidden`) and goes on drawing and
 /// counting. The page wakes before the window shows and rests after it is gone,
-/// so no empty window is seen.
+/// so no empty window is seen. `main`'s page also keeps less memory while it
+/// rests ([`keep_less`]).
 pub fn set_shown(window: &WebviewWindow, shown: bool) -> tauri::Result<()> {
     let page: &Webview = window.as_ref();
+    let main = window.label() == MAIN_WINDOW;
     if shown {
+        if main {
+            keep_less(page, false);
+        }
         page.show()?;
         window.show()
     } else {
         window.hide()?;
-        page.hide()
+        page.hide()?;
+        if main {
+            keep_less(page, true);
+        }
+        Ok(())
+    }
+}
+
+/// Asks WebView2 to keep less memory while nobody sees the page (`low`), or
+/// what it needs again. Best effort (`vanta-webview-memory`): scripts go on,
+/// a runtime without the setting only misses the saving. Runs on WebView2's
+/// thread, after what was asked of the page before it.
+fn keep_less(page: &Webview, low: bool) {
+    let asked = page.with_webview(move |platform| {
+        if let Err(err) = vanta_webview_memory::set_low(&platform.controller(), low) {
+            tracing::debug!(error = %err, low, "WebView2 kept its memory level");
+        }
+    });
+    if let Err(err) = asked {
+        tracing::debug!(error = %err, low, "could not reach WebView2 for its memory level");
     }
 }
 
@@ -198,8 +222,11 @@ fn rest_while_minimized(window: &Window, minimized: bool) -> tauri::Result<()> {
     let Some(main) = window.app_handle().get_webview_window(MAIN_WINDOW) else { return Ok(()) };
     let page: &Webview = main.as_ref();
     if minimized {
-        return page.hide();
+        page.hide()?;
+        keep_less(page, true);
+        return Ok(());
     }
+    keep_less(page, false);
     page.show()?;
     // The window may have got the keyboard while the page could not take it.
     if window.is_focused()? { page.set_focus() } else { Ok(()) }
