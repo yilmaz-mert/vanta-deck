@@ -104,7 +104,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           VERSION="${TAG#v}"
-          pnpm dlx @tauri-apps/cli@2.13.0 signer sign --app-version "$VERSION" "release/Vanta-Deck_${VERSION}_x64-setup.exe"
+          pnpm dlx @tauri-apps/cli@2.13.1 signer sign --app-version "$VERSION" "release/Vanta-Deck_${VERSION}_x64-setup.exe"
       - name: Check the signature, write latest.json
         run: node scripts/release-manifest.mjs manifest "$TAG" release
       - name: Draft release
