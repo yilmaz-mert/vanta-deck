@@ -10,7 +10,8 @@ export const settings = {
     /** Other words people look for, by setting (`settings-index.ts`). */
     words: {
       theme: ["karanlık", "aydınlık", "gece"],
-      palette: ["tema", "arka plan"],
+      // The names the palettes had before 0.2.4, so that they are still found.
+      palette: ["tema", "arka plan", "Obsidian", "OLED", "Abyssal Aqua", "Carbon Amber", "Emerald Night", "Daylight", "Glacier Glass", "Warm Paper", "Arctic Mist", "Slate Light"],
       accent: ["tema rengi"],
       scale: ["boyut", "yakınlaştır", "büyüt"],
       sidebar: ["kenar çubuğu", "menü"],
@@ -79,6 +80,17 @@ export const settings = {
     modes: { system: "Sistem", dark: "Koyu", light: "Açık" },
     darkPalette: "Koyu palet",
     lightPalette: "Açık palet",
+    paletteMeanings: {
+      "abyssal-aqua": "derin deniz",
+      obsidian: "lake siyahı; OLED ekranlar için tam siyah",
+      "carbon-amber": "kehribar",
+      "emerald-night": "her mevsim yeşil kalan çam",
+      daylight: "beyaz porselen",
+      "glacier-glass": "ince buz",
+      "warm-paper": "Japon kâğıdı",
+      "arctic-mist": "sabah pusu",
+      "slate-light": "gümüş grisi",
+    },
     accent: "Vurgu rengi",
     accentHint: "Butonlar, seçim ve odak halkası. Koyu ve açık tema için ayrı seçilir; açık temada yumuşak, pastel tonda görünür.",
     accentFor: { dark: "Koyu tema", light: "Açık tema" },
@@ -293,7 +305,7 @@ export const settings = {
       consentBrand: "Google onay ekranında Vanta Deck",
     },
     hints: {
-      inkTheme: "Obsidian tam siyah, ilk kurulumda sisteme uyan tema, pastel vurgular ve renk seçici.",
+      inkTheme: "Shikkoku (Obsidian) tam siyah, ilk kurulumda sisteme uyan tema, pastel vurgular ve renk seçici.",
       cloudGaps: "Eşleşen yedekler kendiliğinden bağlanır; bilgisayarda olmayan oyunun yedeği Drive'dan silinir.",
       lightPastel: "Açık paletler anahtarsız yumuşak vurgu alır, seçilen vurgu da; oyunun logosu kapak geçtikten sonra gelir.",
       accentPicker: "Ton, doygunluk ve açıklık, her biri çıkacak düğmeyi gösterir; açıkken liste kaymaz.",

@@ -45,7 +45,7 @@ Laboratuvar görüntüsü kullanıcıya gösterilmeden önce bu listeyle değerl
 2. **Hiyerarşi:** göz önce o an önemli olana gidiyor.
 3. **Boşluk ritmi:** aynı ilişkideki öğeler aynı aralıkta; sıkışık ya da boşlukta yüzen yer yok.
 4. **Mürekkep yalnızca imza yerinde.**
-5. **İki temada okunuyor:** Warm Paper ve Obsidian (gerekirse bir koyu ve bir açık palet daha).
+5. **İki temada okunuyor:** Washi (`warm-paper`) ve Shikkoku (`obsidian`) (gerekirse bir koyu ve bir açık palet daha).
 6. **Dar pencere ve ölçek:** 931 px (Rahat ölçekte en dar pencere) ve İngilizce metinle taşma, ikinci satıra düşen başlık yok.
 7. **0 px kayma:** veri, kip ya da dil değişince hiçbir şey yer değiştirmiyor (gerekirse kare kare ölçülür).
 8. **Kontrast:** metin ≥ 4,5:1, kontrol kenarı ≥ 3:1.

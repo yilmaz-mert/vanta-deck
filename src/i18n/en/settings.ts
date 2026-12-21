@@ -9,7 +9,8 @@ export const settings: Messages["settings"] = {
     palette: "Colour palette",
     words: {
       theme: ["night", "day"],
-      palette: ["theme", "color", "background"],
+      // The names the palettes had before 0.2.4, so that they are still found.
+      palette: ["theme", "color", "background", "Obsidian", "OLED", "Abyssal Aqua", "Carbon Amber", "Emerald Night", "Daylight", "Glacier Glass", "Warm Paper", "Arctic Mist", "Slate Light"],
       accent: ["theme color"],
       scale: ["size", "zoom", "bigger"],
       sidebar: ["menu"],
@@ -77,6 +78,17 @@ export const settings: Messages["settings"] = {
     modes: { system: "System", dark: "Dark", light: "Light" },
     darkPalette: "Dark palette",
     lightPalette: "Light palette",
+    paletteMeanings: {
+      "abyssal-aqua": "deep sea",
+      obsidian: "lacquer black; true black for OLED screens",
+      "carbon-amber": "amber",
+      "emerald-night": "evergreen pine",
+      daylight: "white porcelain",
+      "glacier-glass": "thin ice",
+      "warm-paper": "Japanese paper",
+      "arctic-mist": "morning haze",
+      "slate-light": "silver grey",
+    },
     accent: "Accent colour",
     accentHint: "Buttons, selection and the focus ring. Dark and light theme each have their own; the light theme shows it in a soft pastel tone.",
     accentFor: { dark: "Dark theme", light: "Light theme" },
@@ -290,7 +302,7 @@ export const settings: Messages["settings"] = {
       consentBrand: "Vanta Deck on Google's consent screen",
     },
     hints: {
-      inkTheme: "Obsidian in true black, a first theme that follows the system, pastel accents and a colour picker.",
+      inkTheme: "Shikkoku (Obsidian) in true black, a first theme that follows the system, pastel accents and a colour picker.",
       cloudGaps: "Matching backups link themselves; a backup of a game no longer on this PC can be deleted from Drive.",
       lightPastel: "Light palettes take soft accents with no switch, a picked accent too; the game's logo comes after the cover has passed.",
       accentPicker: "Hue, colourfulness and lightness, each showing the button you get; the list stays still while it is open.",

@@ -4,6 +4,7 @@
  * and matching, no components.
  */
 import { Boxes, CloudUpload, Download, Gamepad2, Keyboard, type LucideIcon, Palette, ServerCog } from "lucide-react";
+import { DARK_PALETTES, LIGHT_PALETTES } from "@/app/appearance";
 import type { SettingsTab } from "@/app/ui-store";
 import type { Messages } from "@/i18n";
 
@@ -32,7 +33,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       return [
         { id: "language", title: a.language, more: ["Türkçe", "English"] },
         { id: "theme", title: a.themeMode, more: Object.values(a.modes) },
-        { id: "palette", title: s.search.palette, more: [a.darkPalette, a.lightPalette] },
+        { id: "palette", title: s.search.palette, more: [a.darkPalette, a.lightPalette, ...Object.values(DARK_PALETTES), ...Object.values(LIGHT_PALETTES), ...Object.values(a.paletteMeanings)] },
         { id: "accent", title: a.accent, more: [a.accentHint, a.customAccent, a.picker.title, a.picker.open, "pastel", ...Object.values(a.accents)] },
         { id: "font", title: a.font, more: [] },
         { id: "scale", title: a.scale, more: Object.values(a.scales) },

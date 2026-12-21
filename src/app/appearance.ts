@@ -29,23 +29,28 @@ export const UI_SCALES: readonly UiScale[] = ["compact", "default", "comfortable
 export const LANGUAGES: readonly Language[] = ["system", "tr", "en"];
 export const INK_STYLES: readonly InkStyle[] = ["mono", "tinted"];
 export const SPLASH_FINISHES: readonly SplashFinish[] = ["absorb", "wet"];
-/** Palette names are proper names: the same in every language. */
+/**
+ * Palette names are proper names: the same in every language. Our own are
+ * Japanese names with their kanji (their meaning is `settings.appearance.paletteMeanings`);
+ * Tokyo Night, Catppuccin and Nord keep the names of the themes they come from.
+ * The ids are what is stored and never change with a name.
+ */
 export const DARK_PALETTES: Record<DarkPalette, string> = {
   vanta: "Vanta",
-  "abyssal-aqua": "Abyssal Aqua",
-  obsidian: "Obsidian (OLED)",
+  "abyssal-aqua": "Shinkai 深海",
+  obsidian: "Shikkoku 漆黒",
   "tokyo-night": "Tokyo Night",
   "catppuccin-mocha": "Catppuccin Mocha",
   "nord-slate": "Nord Slate",
-  "carbon-amber": "Carbon Amber",
-  "emerald-night": "Emerald Night",
+  "carbon-amber": "Kohaku 琥珀",
+  "emerald-night": "Tokiwa 常盤",
 };
 export const LIGHT_PALETTES: Record<LightPalette, string> = {
-  daylight: "Daylight",
-  "glacier-glass": "Glacier Glass",
-  "warm-paper": "Warm Paper",
-  "arctic-mist": "Arctic Mist",
-  "slate-light": "Slate Light",
+  daylight: "Hakuji 白磁",
+  "glacier-glass": "Usugōri 薄氷",
+  "warm-paper": "Washi 和紙",
+  "arctic-mist": "Kasumi 霞",
+  "slate-light": "Ginnezu 銀鼠",
   "catppuccin-latte": "Catppuccin Latte",
 };
 export const FONT_LABELS: Record<UiFont, string> = { geist: "Geist", inter: "Inter", system: "System UI" };

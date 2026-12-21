@@ -50,6 +50,7 @@ export function AppearanceSection() {
             <Swatches
               label={t.darkPalette}
               palettes={DARK_PALETTES}
+              meanings={t.paletteMeanings}
               value={a.darkPalette}
               onChange={(darkPalette) => void changeAppearance({ darkPalette })}
             />
@@ -60,6 +61,7 @@ export function AppearanceSection() {
             <Swatches
               label={t.lightPalette}
               palettes={LIGHT_PALETTES}
+              meanings={t.paletteMeanings}
               light
               value={a.lightPalette}
               onChange={(lightPalette) => void changeAppearance({ lightPalette })}
@@ -134,12 +136,15 @@ function Row({ id, label, hint, children }: { id: string; label: string; hint?: 
 function Swatches<T extends string>({
   label,
   palettes,
+  meanings,
   light = false,
   value,
   onChange,
 }: {
   label: string;
   palettes: Record<T, string>;
+  /** What a Japanese name means, in the interface language: the tooltip. */
+  meanings: Partial<Record<string, string>>;
   /** Light palettes: their accent is pastel. */
   light?: boolean;
   value: T;
@@ -152,6 +157,7 @@ function Swatches<T extends string>({
           key={key}
           type="button"
           aria-pressed={value === key}
+          title={meanings[key] ? `${palettes[key]} · ${meanings[key]}` : palettes[key]}
           onClick={() => onChange(key)}
           className={cn(
             "relative rounded-lg border p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -169,7 +175,7 @@ function Swatches<T extends string>({
           </span>
           {/* The tick sits in the preview's free corner, so the whole name fits under it. */}
           {value === key ? <Check className={cn("absolute top-2.5 right-2.5 size-3.5", light ? "text-brand-strong" : "text-brand")} aria-hidden /> : null}
-          <span className="mt-1 block truncate px-0.5 text-[12px] text-foreground" title={palettes[key]}>
+          <span className="mt-1 block truncate px-0.5 text-[12px] text-foreground">
             {palettes[key]}
           </span>
         </button>
