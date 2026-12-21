@@ -244,13 +244,12 @@ const toneOf = ({ kind, state }: ShownWork) =>
 function WorkFill({ work, selected }: { work: ShownWork; selected: boolean }) {
   const brush = useUiStore((s) => s.prefs.brushMenu);
   if (!brush) return <FlatWorkFill work={work} />;
-  // Over the selection stroke the ink is darker: an install has nearly the brand colour.
-  const alpha = selected ? 0.62 : 0.3;
   return (
     <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 -left-2.5 -right-1 z-[1] overflow-hidden", toneOf(work))}>
+      {/* Over the selection stroke the ink is darker (chū, else awai): an install has nearly the brand colour. */}
       {work.ratio === null ? null : (
         <Drawn ratio={work.ratio} className="inset-y-0.5 inset-x-0">
-          <span className="absolute inset-0 bg-current" style={{ ...inkMask(work.kind === "install" ? "strokeDry" : "strokeWet"), opacity: alpha }} />
+          <span className="absolute inset-0 bg-current" style={{ ...inkMask(work.kind === "install" ? "strokeDry" : "strokeWet"), opacity: selected ? "var(--ink-chu)" : "var(--ink-awai)" }} />
         </Drawn>
       )}
       {work.beside === null ? null : (

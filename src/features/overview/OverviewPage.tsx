@@ -170,7 +170,7 @@ function Stage() {
         </>
       ) : (
         // No picture of its own: the brush wash of the game page.
-        <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint opacity-60" />
+        <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint ink-usu" />
       )}
 
       <div className="relative flex max-w-[560px] min-w-0 flex-1 flex-col justify-end gap-4 px-7 py-7">

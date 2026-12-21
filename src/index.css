@@ -526,6 +526,23 @@
 :root {
   --display-font: "Commissioner Variable", var(--ui-font);
 }
+/*
+ * The five tones of ink (docs/DESIGN.md), from the darkest: koi, chū, usu, awai, kasumi. How dark a
+ * brush drawing stands is picked from this scale, never as a loose opacity (design-tokens test).
+ */
+:root {
+  --ink-koi: 0.9;
+  --ink-chu: 0.7;
+  --ink-usu: 0.45;
+  --ink-awai: 0.22;
+  --ink-kasumi: 0.08;
+}
+@utility ink-koi { opacity: var(--ink-koi); }
+@utility ink-chu { opacity: var(--ink-chu); }
+@utility ink-usu { opacity: var(--ink-usu); }
+@utility ink-awai { opacity: var(--ink-awai); }
+@utility ink-kasumi { opacity: var(--ink-kasumi); }
+
 @utility font-signature {
   font-family: var(--display-font);
   font-variation-settings: "FLAR" 100;

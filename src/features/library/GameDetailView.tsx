@@ -196,7 +196,7 @@ function Hero({ game }: { game: Game }) {
           <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
         ) : (
           // No picture of its own: a brush wash instead of a pattern.
-          <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint opacity-60" />
+          <InkWash className="absolute inset-x-[-8%] top-[4%] bottom-[-6%] text-faint ink-usu" />
         )}
       </div>
     </div>

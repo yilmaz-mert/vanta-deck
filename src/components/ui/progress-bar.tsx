@@ -83,7 +83,7 @@ export function ProgressBar({
                 <span data-fill className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5", fill)} />
               </span>
             ) : state === "error" ? (
-              <span data-fill className={cn("absolute inset-0 opacity-40", FILL.error)} style={stroke} />
+              <span data-fill className={cn("absolute inset-0 ink-usu", FILL.error)} style={stroke} />
             ) : null
           ) : (
             <Drawn ratio={share} className="inset-0">

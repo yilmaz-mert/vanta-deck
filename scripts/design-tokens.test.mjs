@@ -56,6 +56,15 @@ test("the signature typeface stays in its signature places (docs/DESIGN.md)", ()
   assert.deepEqual(used.sort(), PLACES);
 });
 
+test("a brush drawing takes its darkness from the five ink tones (docs/DESIGN.md)", () => {
+  const loose = files.flatMap(({ path, text }) =>
+    text.split("\n").flatMap((line, i) =>
+      /<InkArt|<InkWash|inkMask\(|inkUrl\(/.test(line) && /\bopacity-(?:\d|\[)|opacity:\s*[\d.]/.test(line) ? [`${path}:${i + 1}`] : [],
+    ),
+  );
+  assert.deepEqual(loose, []);
+});
+
 test("motion curves come from lib/motion.ts or the --ease-* tokens (docs/DESIGN.md)", () => {
   const code = readdirSync(SRC, { recursive: true })
     .map((path) => path.replaceAll("\\", "/"))
