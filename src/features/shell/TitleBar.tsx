@@ -13,9 +13,11 @@ import { useSubscription } from "@/lib/use-subscription";
 import { cn } from "@/lib/utils";
 
 /**
- * Frameless window chrome. The header and its empty space are the drag region
- * (double-click toggles maximize); interactive children are not. It stays
- * usable while Settings is open below it (`data-beside-dialog`).
+ * Frameless window chrome. The header is Windows' own caption (`data-caption`,
+ * CSS `app-region: drag` in index.css): dragging, double-click to maximize,
+ * right-click for the system menu and dragging to a screen edge come from
+ * Windows; buttons are not part of it. It stays usable while Settings is open
+ * below it (`data-beside-dialog`).
  */
 export function TitleBar() {
   const isMaximized = useIsMaximized();
@@ -24,11 +26,11 @@ export function TitleBar() {
 
   return (
     <header
-      data-tauri-drag-region
+      data-caption
       data-beside-dialog
       className="pointer-events-auto relative z-20 grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline"
     >
-      <div data-tauri-drag-region className="flex h-full items-center gap-2.5 pl-4">
+      <div className="flex h-full items-center gap-2.5 pl-4">
         <LiveLogo />
         <span className="pointer-events-none text-[13px] font-semibold tracking-[-0.01em] text-foreground">
           Vanta Deck
@@ -52,7 +54,7 @@ export function TitleBar() {
         <KeyCombo keys={["Ctrl", "K"]} className="ml-auto" />
       </button>
 
-      <div data-tauri-drag-region className="flex h-full items-center justify-self-end">
+      <div className="flex h-full items-center justify-self-end">
       {/* Take room from the empty right side only: the search box stays in the middle. */}
       <NoticeHistoryChip />
       <UpdateChip />

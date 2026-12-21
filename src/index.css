@@ -1032,3 +1032,14 @@
   [role="switch"][aria-checked="true"] { background-color: Highlight; border-color: Highlight; }
   [role="switch"][aria-checked="true"] > span { background-color: HighlightText; }
 }
+
+/*
+ * The title bar is Windows' own caption (WebView2 non-client regions, on in wry):
+ * drag, double-click to maximize, right-click for the system menu. Every control
+ * in it is not. The regions come from layout, not from what is painted on top,
+ * so whatever floats above the bar (dialogs, their backdrops, menus: portals in
+ * <body>) takes its clicks back.
+ */
+[data-caption] { -webkit-app-region: drag; app-region: drag; }
+[data-caption] :is(button, a, input, [role="button"], [role="menu"], [role="dialog"]),
+body > :not(#root) { -webkit-app-region: no-drag; app-region: no-drag; }
