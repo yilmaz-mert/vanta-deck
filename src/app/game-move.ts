@@ -5,6 +5,7 @@
  */
 import { create } from "zustand";
 import { getT } from "@/i18n";
+import { STORE_NAME } from "@/lib/stores";
 import { errorMessage, events, type Game, type GameMoveProgress, type GameMoveReport, IpcCallError, ipc } from "@/lib/tauri";
 import { useLibrary } from "./library";
 import { notify } from "./notices";
@@ -56,10 +57,12 @@ export async function startGameMove(game: Pick<Game, "id" | "title">, targetPare
     useGameMove.setState((s) => ({ ...over, report, finished: s.finished + 1 }));
     if (useGameMove.getState().viewing !== game.id) {
       const t = getT().library.move;
+      const where = report.sourceCleanupWarning === null ? report.game.installDir : `${t.leftover} ${report.sourceCleanupWarning}`;
+      const store = report.storeLaunchTurnedOff && report.game.store !== null ? STORE_NAME[report.game.store] : null;
       notify({
         tone: report.sourceCleanupWarning === null ? "success" : "info",
         title: t.doneTitle(game.title),
-        message: report.sourceCleanupWarning === null ? report.game.installDir : `${t.leftover} ${report.sourceCleanupWarning}`,
+        message: store === null ? where : `${where} ${t.storeLaunchOff(store)}`,
       });
     }
   } catch (e) {

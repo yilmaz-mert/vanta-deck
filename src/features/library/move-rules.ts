@@ -3,7 +3,7 @@
  * `pnpm test` runs them under Node). Rust checks everything again
  * (`library::mover`); these only word and disable what it would refuse.
  */
-import type { Drive, Game } from "../../lib/tauri.ts";
+import type { Drive, Game, Store } from "../../lib/tauri.ts";
 
 export { canCancelMove, missingSpace, moveRatio, SPACE_MARGIN } from "../../lib/folder-move.ts";
 
@@ -32,6 +32,14 @@ export function moveBlock(
   if (state.folderMissing) return "noFolder";
   return state.movingId !== null ? "busy" : null;
 }
+
+/**
+ * Whether the store keeps its own record of the folder, which a move leaves
+ * pointing at the old place (Epic's manifest, GOG's and Ubisoft's registry
+ * keys; `mover::store_record_left_behind`). Vanta never writes them: it says so.
+ */
+export const storeRecordLeftBehind = (store: Store | null): store is "epic" | "gog" | "ubisoft" =>
+  store === "epic" || store === "gog" || store === "ubisoft";
 
 const trimEnd = (path: string) => path.replace(/[\\/]+$/, "");
 

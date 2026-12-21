@@ -238,13 +238,16 @@ pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i
 
 /// The game's folder was moved: both paths change together, and only while the
 /// record still says what it said when the move began (`game`).
-pub fn relocate_game(conn: &mut Connection, game: &Game, install_dir: &str, exe_path: &str, now: i64) -> AppResult<Game> {
+/// `store_launch_off` turns off starting through the store in the same update
+/// (a move its store's record does not follow, `mover::store_record_left_behind`).
+pub fn relocate_game(conn: &mut Connection, game: &Game, install_dir: &str, exe_path: &str, store_launch_off: bool, now: i64) -> AppResult<Game> {
     let tx = conn.transaction()?;
     let changed = tx
         .execute(
-            "UPDATE games SET install_dir = ?2, exe_path = ?3, updated_at = ?4
+            "UPDATE games SET install_dir = ?2, exe_path = ?3, updated_at = ?4,
+                launch_via_store = CASE WHEN ?7 THEN 0 ELSE launch_via_store END
              WHERE id = ?1 AND install_dir = ?5 AND exe_path = ?6",
-            params![game.id, install_dir, exe_path, now, game.install_dir, game.exe_path],
+            params![game.id, install_dir, exe_path, now, game.install_dir, game.exe_path, store_launch_off],
         )
         .map_err(exe_taken)?;
     if changed == 0 {
@@ -1092,16 +1095,40 @@ mod tests {
             let (_, ids) = insert_games(c, &[new_game("A", "C:\\Games\\A.exe"), new_game("B", "D:\\B\\b.exe")], 0)?;
             set_extras(c, &ids[0], "-dx11", "not", 1)?;
             let before = get_game(c, &ids[0])?;
-            let moved = relocate_game(c, &before, "D:\\Games", "D:\\Games\\A.exe", 9)?;
+            let moved = relocate_game(c, &before, "D:\\Games", "D:\\Games\\A.exe", false, 9)?;
             assert_eq!((moved.install_dir.as_str(), moved.exe_path.as_str(), moved.updated_at), ("D:\\Games", "D:\\Games\\A.exe", 9));
             assert_eq!((moved.launch_args.as_str(), moved.notes.as_str()), ("-dx11", "not"), "the rest stays");
 
             // `before` is out of date now: the record was changed meanwhile.
-            let stale = relocate_game(c, &before, "E:\\X", "E:\\X\\A.exe", 10);
+            let stale = relocate_game(c, &before, "E:\\X", "E:\\X\\A.exe", false, 10);
             assert!(matches!(stale, Err(AppError::InvalidCoded { ref code, .. }) if code.code == "move.recordChanged"), "{stale:?}");
-            let taken = relocate_game(c, &moved, "D:\\B", "d:\\b\\B.EXE", 11);
+            let taken = relocate_game(c, &moved, "D:\\B", "d:\\b\\B.EXE", false, 11);
             assert!(matches!(taken, Err(AppError::Conflict(_))));
             assert_eq!(get_game(c, &ids[0])?, moved, "nothing changed");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_move_turns_off_store_launch_only_when_asked() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("A", "C:\\Games\\A.exe"), new_game("B", "C:\\B\\b.exe")], 0)?;
+            for id in &ids {
+                set_launch_via_store(c, id, false, true, 1)?;
+            }
+            let kept = relocate_game(c, &get_game(c, &ids[0])?, "D:\\Games", "D:\\Games\\A.exe", false, 2)?;
+            assert!(kept.launch_via_store, "a store that follows the folder keeps starting it");
+            let before = get_game(c, &ids[1])?;
+            let off = relocate_game(c, &before, "D:\\B", "D:\\B\\b.exe", true, 3)?;
+            assert!(!off.launch_via_store, "turned off with the new folder");
+            assert_eq!((off.install_dir.as_str(), off.updated_at), ("D:\\B", 3));
+
+            // A refused update (`before` names the old folder) changes neither.
+            set_launch_via_store(c, &ids[1], false, true, 4)?;
+            let stale = relocate_game(c, &before, "E:\\B", "E:\\B\\b.exe", true, 5);
+            assert!(stale.is_err(), "{stale:?}");
+            assert!(get_game(c, &ids[1])?.launch_via_store);
             Ok(())
         })
     }

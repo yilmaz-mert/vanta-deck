@@ -307,6 +307,8 @@ export interface GameMoveReport {
   skippedLinks: number;
   /** The old folder, when something in it could not be deleted. */
   sourceCleanupWarning: string | null;
+  /** Starting through the store was on and is now off: its own record still names the old folder. */
+  storeLaunchTurnedOff: boolean;
 }
 
 /** `uninstall::Method` — who removes the game: Steam, its own uninstaller, Windows' list, Vanta (the folder), or nobody (only the entry is left). */

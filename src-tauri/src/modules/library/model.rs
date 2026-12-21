@@ -158,6 +158,9 @@ pub struct GameMoveReport {
     /// The old folder, when something in it could not be deleted (locked by
     /// another program, changed meanwhile, or a link): the user may delete it.
     pub source_cleanup_warning: Option<String>,
+    /// Starting through the store was on and is now off: the store's own
+    /// record still names the old folder (`mover::store_record_left_behind`).
+    pub store_launch_turned_off: bool,
 }
 
 /// Which artwork slot an image fills.

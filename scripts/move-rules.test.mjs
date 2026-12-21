@@ -1,7 +1,17 @@
 // Run with `pnpm test`: the pure rules of moving a game to another drive.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canCancelMove, destinationOf, driveFor, isSteamManaged, missingSpace, moveBlock, moveRatio, SPACE_MARGIN } from "../src/features/library/move-rules.ts";
+import {
+  canCancelMove,
+  destinationOf,
+  driveFor,
+  isSteamManaged,
+  missingSpace,
+  moveBlock,
+  moveRatio,
+  SPACE_MARGIN,
+  storeRecordLeftBehind,
+} from "../src/features/library/move-rules.ts";
 
 const game = (over = {}) => ({ id: "g", installDir: "D:\\Games\\Hades", steamAppId: null, ...over });
 const idle = { running: false, movingId: null };
@@ -23,6 +33,11 @@ test("what keeps a game from being moved", () => {
   assert.equal(moveBlock(game(), { ...idle, folderMissing: true }), "noFolder");
   assert.equal(moveBlock(game(), { ...idle, movingId: "other" }), "busy", "one move at a time");
   assert.equal(moveBlock(game(), { ...idle, movingId: "g" }), null, "its own button reopens the progress");
+});
+
+test("Epic, GOG and Ubisoft keep a record of the folder that a move leaves behind", () => {
+  assert.deepEqual(["epic", "gog", "ubisoft"].map(storeRecordLeftBehind), [true, true, true]);
+  assert.deepEqual([null, "steam", "xbox"].map(storeRecordLeftBehind), [false, false, false], "refused before, or no store");
 });
 
 test("the new place is the picked folder plus the game's own folder name", () => {

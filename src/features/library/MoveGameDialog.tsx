@@ -6,11 +6,12 @@ import { Fact, MoveProgress } from "@/components/game/MoveProgress";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { formatCount, getT, useT } from "@/i18n";
+import { STORE_NAME } from "@/lib/stores";
 import { dialogs, type Drive, type Game, type GameMoveReport, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { destinationOf, driveFor, missingSpace } from "./move-rules";
+import { destinationOf, driveFor, missingSpace, storeRecordLeftBehind } from "./move-rules";
 
-type MovableGame = Pick<Game, "id" | "title" | "installDir">;
+type MovableGame = Pick<Game, "id" | "title" | "installDir" | "store">;
 
 /**
  * Moves a game to another folder: pick → live progress → summary. Closing it
@@ -140,6 +141,13 @@ function PickView({
           ) : null}
         </div>
 
+        {storeRecordLeftBehind(game.store) ? (
+          <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
+            <Info className="mt-px size-3.5 shrink-0" aria-hidden />
+            {m.storeRecord(STORE_NAME[game.store])}
+          </p>
+        ) : null}
+
         {failure ? (
           <p
             role="alert"
@@ -169,6 +177,7 @@ function DoneView({ report, onClose }: { report: GameMoveReport; onClose: () => 
   const t = useT();
   const m = t.library.move;
   const old = report.sourceCleanupWarning;
+  const store = report.storeLaunchTurnedOff && report.game.store !== null ? STORE_NAME[report.game.store] : null;
   return (
     <>
       <DialogBody className="space-y-4">
@@ -180,6 +189,7 @@ function DoneView({ report, onClose }: { report: GameMoveReport; onClose: () => 
           <p className="numeric mt-2 truncate text-[12px] text-muted-foreground select-text" title={report.game.installDir}>
             {report.game.installDir}
           </p>
+          {store !== null ? <p className="mt-3 border-t border-hairline pt-3 text-[12px] leading-relaxed text-muted-foreground">{m.storeLaunchOff(store)}</p> : null}
         </div>
         {old !== null ? (
           <div className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4 text-[12px] leading-relaxed text-foreground">

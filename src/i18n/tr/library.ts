@@ -186,6 +186,10 @@ export const library = {
     leftover: "Eski klasörde silinemeyen dosyalar kaldı (başka bir program kullanıyor ya da taşıma sırasında değişti). Oyun yeni yerinde çalışır; eski klasörü elle silebilirsin:",
     links: (n: number) => `${n} bağlantı (symlink/junction) taşınmadı ve eski klasörde duruyor; oyun bunları kullanıyorsa yeni konumda yeniden oluştur.`,
     openOld: "Eski klasörü aç",
+    storeRecord: (store: string) =>
+      `${store} bu oyunu eski klasörde arar. Taşıdıktan sonra oyunun yeni klasörünü ${store} içinde yeniden göstermen gerekir.`,
+    storeLaunchOff: (store: string) =>
+      `${store} üzerinden başlatma kapatıldı; oyun artık yeni klasördeki .exe'den açılır. ${store} yeni klasörü gördükten sonra oyun sayfasının Kurulum bölümünden yeniden açabilirsin.`,
   },
   /** Games that left the library (or came back) because Steam removed or installed them. */
   presence: {

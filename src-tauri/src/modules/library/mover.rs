@@ -13,6 +13,8 @@
 //! - [`transfer`]: the work itself (`core::folder_move`): copy, verify, point
 //!   the library at the copy, and only then delete the source.
 //! - [`relocated`]: a path inside the old folder → its place in the new one.
+//! - [`store_record_left_behind`]: whether the game's store keeps a record of
+//!   the folder that the move leaves pointing at the old place.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -21,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::model::Game;
 use super::steam;
+use super::stores::Store;
 use super::tracker::{GameFingerprint, ProcessInfo, claimable_dir, is_under, normalize_path};
 pub use crate::core::folder_move::{MoveError, MoveProgress, Route, transfer};
 use crate::core::folder_move::{io_failed, is_free, resolved};
@@ -112,6 +115,16 @@ impl Mover {
 /// only Steam may move it.
 pub fn is_steam_managed(game: &Game) -> bool {
     game.steam_app_id.is_some() || steam::in_steam_library(&game.install_dir)
+}
+
+/// Whether the game's store keeps its own record of the folder, which a move
+/// leaves pointing at the old place: Epic's manifest, GOG's and Ubisoft's
+/// registry keys. Those records are never written (that needs admin, and they
+/// are another program's data): the user is told before, and starting through
+/// the store is turned off after. Steam and Xbox games are refused before this;
+/// a game of no store has no such record.
+pub fn store_record_left_behind(store: Option<Store>) -> bool {
+    matches!(store, Some(Store::Epic | Store::Gog | Store::Ubisoft))
 }
 
 /// Whether anything of the game runs, tracked by us or not: one of its own
@@ -363,6 +376,18 @@ mod tests {
     }
 
     #[test]
+    fn only_epic_gog_and_ubisoft_keep_a_record_a_move_leaves_behind() -> AppResult<()> {
+        for store in [Store::Epic, Store::Gog, Store::Ubisoft] {
+            assert!(store_record_left_behind(Some(store)), "{store:?}");
+        }
+        // Steam and Xbox are refused before; a game of no store has no record.
+        for store in [None, Some(Store::Steam), Some(Store::Xbox)] {
+            assert!(!store_record_left_behind(store), "{store:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_running_game_is_seen_even_when_nobody_tracks_it() -> AppResult<()> {
         let game = stored_game(r"D:\Games\Hades", None)?;
         let source = Path::new(r"E:\Real\Hades");
@@ -501,7 +526,7 @@ mod tests {
         let moved = transfer(&game.id, &route, &off(), &plenty, &|p| lock(&seen).push(p.clone()), |dest| {
             assert!(exe.exists(), "the original is still there when the library switches over");
             let new_exe = relocated(&game.exe_path, &bench.game, dest).ok_or(MoveError::RecordChanged)?;
-            db.run_blocking(|c| repo::relocate_game(c, &game, &text(dest), &text(&new_exe), 50).map(|_| ()))
+            db.run_blocking(|c| repo::relocate_game(c, &game, &text(dest), &text(&new_exe), false, 50).map(|_| ()))
         })?;
 
         let dest = bench.to.join("Hades");

@@ -186,6 +186,9 @@ export const library: Messages["library"] = {
     leftover: "Some files in the old folder couldn't be deleted (another program is using them, or they changed during the move). The game works from its new place; you can delete the old folder yourself:",
     links: (n) => `${n} ${n === 1 ? "link was" : "links were"} not moved (symlink/junction) and ${n === 1 ? "is" : "are"} still in the old folder; if the game uses ${n === 1 ? "it" : "them"}, create ${n === 1 ? "it" : "them"} again in the new place.`,
     openOld: "Open old folder",
+    storeRecord: (store) => `${store} keeps looking for this game in the old folder. After the move, you'll need to show ${store} the game's new folder.`,
+    storeLaunchOff: (store) =>
+      `Launching through ${store} was turned off, so the game now starts from its .exe in the new folder. Once ${store} sees the new folder, turn it back on in the Installation section of the game page.`,
   },
   presence: {
     gone: (title) => `${title} left the library`,

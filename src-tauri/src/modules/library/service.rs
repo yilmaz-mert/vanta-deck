@@ -786,6 +786,8 @@ impl Library {
                 Err(err) => tracing::warn!(error = %err, "process table unavailable before a move"),
             }
             tracing::info!(game_id = %game.id, "moving a game to another folder");
+            // The store's own record keeps the old folder: from now on the exe starts it.
+            let store_launch_off = game.launch_via_store && mover::store_record_left_behind(game.store);
             let mut stored = None;
             let emit = |progress: &mover::MoveProgress| library.emit(GAME_MOVE_EVENT, progress.clone());
             let moved = mover::transfer(&game.id, &route, slot.cancel_flag(), &mover::free_space, &emit, |dest| {
@@ -797,7 +799,7 @@ impl Library {
                 let (dir, exe) = (dest.to_string_lossy(), exe.to_string_lossy());
                 // On the disk before the original goes: a power cut must not
                 // bring back a record that points at the deleted folder.
-                stored = Some(library.db.run_blocking(|c| db::durably(c, |c| repo::relocate_game(c, &game, &dir, &exe, unix_now())))?);
+                stored = Some(library.db.run_blocking(|c| db::durably(c, |c| repo::relocate_game(c, &game, &dir, &exe, store_launch_off, unix_now())))?);
                 library.changed();
                 Ok(())
             })
@@ -809,6 +811,7 @@ impl Library {
                 moved_files: moved.files,
                 skipped_links: moved.skipped_links,
                 source_cleanup_warning: moved.leftover.map(|dir| dir.to_string_lossy().into_owned()),
+                store_launch_turned_off: store_launch_off,
             })
         })
         .await
@@ -1011,7 +1014,8 @@ impl Library {
                 Finding::Gone => repo::set_gone(c, &game.id, Some(now)),
                 Finding::Back => repo::set_gone(c, &game.id, None),
                 Finding::Moved { install_dir, exe_path } => {
-                    repo::relocate_game(c, &game, &install_dir.to_string_lossy(), &exe_path.to_string_lossy(), now)
+                    // The store moved it: its record follows, starting through it stays.
+                    repo::relocate_game(c, &game, &install_dir.to_string_lossy(), &exe_path.to_string_lossy(), false, now)
                         .and_then(|_| repo::set_gone(c, &game.id, None))
                 }
             };
