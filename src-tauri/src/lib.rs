@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{Manager, RunEvent};
 
+use crate::core::away_log::{self, AwayLog};
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
@@ -91,6 +92,7 @@ pub fn run() {
         .manage(busy)
         .manage(taskbar::Taskbar::default())
         .manage(shell::ShellState::default())
+        .manage(AwayLog::default())
         .on_window_event(|window, event| {
             shell::on_window_event(window, event);
             splash::on_window_event(window, event);
@@ -118,6 +120,7 @@ pub fn run() {
             splash::splash_done,
             splash::main_ready,
             main_sleep::main_sleep_answer,
+            away_log::take_missed_events,
             tray::toggle_tray_widget,
             tray::tray_widget_ready,
             lib_cmd::list_games,

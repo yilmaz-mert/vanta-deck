@@ -67,6 +67,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
+use crate::core::away_log::{self, Keep};
 use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
@@ -104,6 +105,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
         discovery.discover_steam_ids().await;
     });
     app.manage(library);
+    // Games Steam removed or put back while `main` slept.
+    away_log::keep(app, service::PRESENCE_EVENT, Keep::Every);
     Ok(())
 }
 

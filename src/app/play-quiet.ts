@@ -63,12 +63,13 @@ function watch(running: Record<string, number>, gameMode: { on: boolean; since: 
     title: t.title,
     message: titles.length > 0 ? titles.join(", ") : undefined,
     aside: formatPlaytime(secs) ?? undefined,
-    lines: summarize(held).map(line),
+    lines: summarize(held).map(quietLine),
     action: { label: t.seeAll, run: () => useNotices.getState().askHistory() },
   });
 }
 
-function line(group: HeldGroup): string {
+/** One point of a summary (also deep sleep's "while you were away"). */
+export function quietLine(group: HeldGroup): string {
   const t = getT().shell.quiet;
   const names = group.subjects.join(", ");
   switch (group.kind) {

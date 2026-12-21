@@ -53,6 +53,7 @@ mod sleep;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::away_log::{self, Keep};
 use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::event_bus::EventBus;
@@ -63,6 +64,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: Busy) {
     automation.restore_after_crash();
     automation.spawn_listener();
     app.manage(automation);
+    // A rule's own notice, kept while `main` sleeps.
+    away_log::keep(app, service::NOTICE_EVENT, Keep::Every);
 }
 
 /// Called once on `RunEvent::Exit`.

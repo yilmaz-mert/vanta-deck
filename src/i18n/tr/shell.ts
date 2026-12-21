@@ -135,6 +135,8 @@ export const shell = {
   /** The "while you played" summary (Step 16.15): at most three points. */
   quiet: {
     title: "Sen oynarken",
+    /** Deep sleep (0.2.4): what happened while the window was closed. */
+    away: "Sen yokken",
     download: (n: number, names: string) => `${n} indirme bitti${names ? `: ${names}` : ""}`,
     install: (n: number, names: string) => `${n} kurulum bitti${names ? `: ${names}` : ""}`,
     backup: (_n: number, names: string) => (names ? `Kayıtlar yedeklendi: ${names}` : "Kayıtlar yedeklendi"),

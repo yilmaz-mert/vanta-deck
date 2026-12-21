@@ -1878,6 +1878,7 @@ interface Commands {
   splash_done: { args: NoArgs; result: void };
   main_ready: { args: NoArgs; result: boolean };
   main_sleep_answer: { args: { leaves: unknown }; result: void };
+  take_missed_events: { args: NoArgs; result: unknown[] };
   tray_widget_ready: { args: NoArgs; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
@@ -2153,6 +2154,16 @@ export const ipc = {
    * what the next page gets back as `window.__VANTA_WOKE__` (plain JSON, at most 256 KiB).
    */
   mainSleepAnswer: (leaves: unknown) => call("main_sleep_answer", { leaves }),
+  /**
+   * Main window only, once after deep sleep: what Rust kept while there was no
+   * page (`core::away_log`), oldest first, narrowed like the live events; an
+   * entry that does not read is left out.
+   */
+  takeMissedEvents: async (): Promise<MissedEvent[]> =>
+    (await call("take_missed_events", {})).flatMap((entry) => {
+      const missed = readMissed(entry);
+      return missed ? [missed] : [];
+    }),
   /** Tray widget only: its page has drawn, the window may be shown. */
   trayWidgetReady: () => call("tray_widget_ready", {}),
   /** The splash window only. */
@@ -2606,6 +2617,38 @@ function isSyncProgress(p: unknown): p is SyncProgress {
     "message" in p &&
     (p.message === null || typeof p.message === "string")
   );
+}
+
+/** An event `core::away_log` kept while `main` slept: the live events' payloads. */
+export type MissedEvent =
+  | { kind: "cloudSync"; payload: SyncProgress }
+  | { kind: "cloudLinked"; payload: LinkedBackup[] }
+  | { kind: "automationNotice"; payload: AutomationNotice }
+  | { kind: "libraryPresence"; payload: LibraryPresence }
+  | { kind: "torrentCompleted"; payload: CompletedUpdate }
+  | { kind: "installProgress"; payload: InstallProgress };
+
+function readMissed(entry: unknown): MissedEvent | null {
+  if (!isRecord(entry)) return null;
+  const p = entry.payload;
+  switch (entry.event) {
+    case CLOUD_SYNC_EVENT:
+      return isSyncProgress(p) ? { kind: "cloudSync", payload: p } : null;
+    case CLOUD_LINKED_EVENT:
+      return Array.isArray(p) && p.every(isLinkedBackup) ? { kind: "cloudLinked", payload: p } : null;
+    case AUTOMATION_NOTICE_EVENT:
+      return isRecord(p) && typeof p.title === "string" && typeof p.message === "string"
+        ? { kind: "automationNotice", payload: { title: p.title, message: p.message } }
+        : null;
+    case LIBRARY_PRESENCE_EVENT:
+      return isLibraryPresence(p) ? { kind: "libraryPresence", payload: p } : null;
+    case TORRENT_COMPLETED_EVENT:
+      return isCompletedUpdate(p) ? { kind: "torrentCompleted", payload: p } : null;
+    case INSTALL_PROGRESS_EVENT:
+      return isInstallProgress(p) ? { kind: "installProgress", payload: p } : null;
+    default:
+      return null;
+  }
 }
 
 function isRecord(p: unknown): p is Record<string, unknown> {

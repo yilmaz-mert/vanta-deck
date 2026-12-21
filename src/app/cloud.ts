@@ -27,7 +27,7 @@ import {
 } from "@/lib/tauri";
 import { isActivePhase, type SyncJobs, withoutLostJobs } from "@/lib/cloud-sync";
 import { dateFormat, getT, relativeFormat } from "@/i18n";
-import { notify } from "./notices";
+import { type Notice, notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
 type LoadState = "loading" | "ready" | "offline";
@@ -200,11 +200,17 @@ function onSync(progress: SyncProgress, withNotices: boolean) {
   if (!withNotices || ownJobs.has(progress.gameId)) return;
   const t = getT().cloud.notices;
   const inBulk = ownRuns > 0 || Boolean(useCloud.getState().status?.backupAll);
-  if (progress.phase === "done" && !inBulk) notify({ tone: "success", title: t.savesBackedUp(progress.title), kind: "backup", subject: progress.title });
-  if (progress.phase === "failed") {
-    notify({ tone: "error", title: t.backupFailed(progress.title), message: progress.message ?? undefined });
-  }
+  const ended = backupNotice(progress);
+  if (ended && (progress.phase === "failed" || !inBulk)) notify(ended);
   if (progress.phase === "cancelled" && !stoppingAll) notify({ tone: "info", title: t.backupCancelled, message: progress.title, kind: "other" });
+}
+
+/** What a backup that ended says (also one that ended while the window slept, `deep-sleep.ts`). */
+export function backupNotice(progress: SyncProgress): Omit<Notice, "id"> | null {
+  const t = getT().cloud.notices;
+  if (progress.phase === "done") return { tone: "success", title: t.savesBackedUp(progress.title), kind: "backup", subject: progress.title };
+  if (progress.phase === "failed") return { tone: "error", title: t.backupFailed(progress.title), message: progress.message ?? undefined };
+  return null;
 }
 
 /** How long a row asked for stays asked for: its list may still be on its way. */
@@ -222,17 +228,25 @@ export function showCloudGame(gameId: string): void {
 
 /** Rust linked earlier backups by itself: say so, and show the game when asked (or at once on the page). */
 function onLinked(linked: LinkedBackup[]) {
+  const notice = linkedNotice(linked);
   const first = linked[0];
-  if (!first) return;
+  if (!notice || !first) return;
+  notify(notice);
+  if (useUiStore.getState().page === "cloud-save") showCloudGame(first.gameId);
+}
+
+/** What earlier backups Rust linked by itself say (also while the window slept). */
+export function linkedNotice(linked: LinkedBackup[]): Omit<Notice, "id"> | null {
+  const first = linked[0];
+  if (!first) return null;
   const t = getT().cloud.notices;
-  notify({
+  return {
     tone: "success",
     title: linked.length === 1 ? t.linked(first.title) : t.autoLinked(linked.length),
     message: t.autoLinkedHint,
     action: { label: t.show, run: () => showCloudGame(first.gameId) },
     kind: "other",
-  });
-  if (useUiStore.getState().page === "cloud-save") showCloudGame(first.gameId);
+  };
 }
 
 /**

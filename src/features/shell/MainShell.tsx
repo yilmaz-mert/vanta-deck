@@ -4,7 +4,7 @@ import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
-import { ensureDeepSleep, wakeUp } from "@/app/deep-sleep";
+import { ensureDeepSleep, replayMissed, wakeUp } from "@/app/deep-sleep";
 import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
@@ -90,6 +90,8 @@ export function MainShell() {
     ensureSleepCountdown();
     ensureQuitQuestion();
     ensureDeepSleep();
+    // After the listeners above: what came later they hear themselves.
+    void replayMissed();
     ensureCloudStatus(true);
     loadCloudGames();
     // The tray widget's "İndirmeler'i aç".

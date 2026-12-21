@@ -4,18 +4,27 @@
  * (`vanta://may-sleep`): the page says no while the user is in the middle of
  * something, otherwise it leaves its page, open game and notice history.
  * Rust hands that, unread, to the next `main` as `window.__VANTA_WOKE__`,
- * which `wakeUp` puts back before the first render.
+ * which `wakeUp` puts back before the first render. What happened meanwhile
+ * Rust kept (`core::away_log`); `replayMissed` turns it into the notices the
+ * page would have shown: errors as they are, the rest into the history,
+ * unread, and one "while you were away" summary. Only the notices: the
+ * stores load their own fresh state, an old event never overwrites it.
  *
- * Main window only: `wakeUp()` and `ensureDeepSleep()` from `MainShell`.
+ * Main window only: `wakeUp()`, `ensureDeepSleep()` and `replayMissed()` from `MainShell`.
  */
-import { ipc, events } from "@/lib/tauri";
+import { getT } from "@/i18n";
+import { type CompletedDownload, events, ipc, type MissedEvent } from "@/lib/tauri";
+import { ruleNotice } from "./automation";
+import { backupNotice, linkedNotice } from "./cloud";
 import { useGameMove } from "./game-move";
 import { ALL_NAV_ITEMS, type PageId } from "./navigation";
-import { restoreHistory, useNotices } from "./notices";
+import { keepUnseen, type Notice, notify, restoreHistory, showSummary, summarize, useNotices } from "./notices";
+import { quietLine } from "./play-quiet";
 import { useQuit } from "./quit";
 import { useReadyMove } from "./ready-move";
 import { useSleep } from "./sleep";
-import { useTorrents } from "./torrents";
+import { completedNotices, installEndNotice, useTorrents } from "./torrents";
+import { presenceNotices } from "./uninstall";
 import { useUiStore } from "./ui-store";
 import { leave, readWoke } from "./woke";
 
@@ -29,11 +38,14 @@ declare global {
 const PAGES: readonly string[] = ALL_NAV_ITEMS.map((item) => item.id);
 
 let woken = false;
+/** This window was built after deep sleep: Rust kept what happened meanwhile. */
+let asleepBefore = false;
 
 /** Once, before `MainShell` first renders: the page the sleeping window was on. */
 export function wakeUp(): void {
   if (woken) return;
   woken = true;
+  asleepBefore = window.__VANTA_WOKE__ !== undefined;
   const woke = readWoke(window.__VANTA_WOKE__, PAGES);
   delete window.__VANTA_WOKE__;
   if (!woke) return;
@@ -56,6 +68,59 @@ function busyHere(): boolean {
     useGameMove.getState().movingId !== null ||
     useReadyMove.getState().movingId !== null
   );
+}
+
+/** The notices the page would have shown for what it missed, oldest first. */
+function noticesOf(missed: readonly MissedEvent[]): Omit<Notice, "id">[] {
+  // A download list says what moved on since the one before it.
+  let completed: CompletedDownload[] | null = null;
+  return missed.flatMap((m): Omit<Notice, "id">[] => {
+    switch (m.kind) {
+      case "cloudSync":
+        return [backupNotice(m.payload)].filter((n) => n !== null);
+      case "cloudLinked":
+        return [linkedNotice(m.payload)].filter((n) => n !== null);
+      case "automationNotice":
+        return [ruleNotice(m.payload)];
+      case "libraryPresence":
+        return presenceNotices(m.payload);
+      case "torrentCompleted": {
+        const notices = completedNotices(completed, m.payload);
+        completed = m.payload.items;
+        return notices;
+      }
+      case "installProgress":
+        return [installEndNotice(m.payload)].filter((n) => n !== null);
+    }
+  });
+}
+
+/** Once, after the listeners are up: what happened while this window slept. */
+export async function replayMissed(): Promise<void> {
+  if (!asleepBefore) return;
+  asleepBefore = false;
+  let missed: MissedEvent[];
+  try {
+    missed = await ipc.takeMissedEvents();
+  } catch {
+    return;
+  }
+  const quiet: Omit<Notice, "id">[] = [];
+  for (const notice of noticesOf(missed)) {
+    if (notice.tone === "error") notify(notice);
+    else {
+      keepUnseen(notice);
+      quiet.push(notice);
+    }
+  }
+  if (quiet.length === 0) return;
+  const t = getT().shell.quiet;
+  showSummary({
+    tone: "info",
+    title: t.away,
+    lines: summarize(quiet).map(quietLine),
+    action: { label: t.seeAll, run: () => useNotices.getState().askHistory() },
+  });
 }
 
 let listening = false;

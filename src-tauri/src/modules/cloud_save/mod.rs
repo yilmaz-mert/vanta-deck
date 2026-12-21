@@ -57,6 +57,7 @@ use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::away_log::{self, Keep};
 use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
@@ -86,6 +87,9 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     let watched = cloud.clone();
     holders.watch(move || watched.held_folders());
     app.manage(cloud);
+    // What its page says of a backup that ended, or of earlier backups linked, while `main` slept.
+    away_log::keep(app, service::CLOUD_SYNC_EVENT, Keep::LatestBy("gameId"));
+    away_log::keep(app, service::CLOUD_LINKED_EVENT, Keep::Every);
     Ok(())
 }
 

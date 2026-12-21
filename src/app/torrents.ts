@@ -173,9 +173,7 @@ export function refreshCompleted(): void {
  * stopped or need the wizard, are announced once.
  */
 function applyCompleted(update: CompletedUpdate): void {
-  const n = getT().torrent.notices;
-  for (const name of update.justFinished) notify({ tone: "success", title: n.finished(name), message: n.finishedHint, kind: "download", subject: name });
-  for (const { item, notice } of chainNotices(useTorrents.getState().completed, update.items)) notify(chainEnded(item, notice));
+  for (const notice of completedNotices(useTorrents.getState().completed, update)) notify(notice);
   useTorrents.setState((s) => ({
     completed: update.items,
     session: { ...s.session, completed: s.session.completed + update.justFinished.length },
@@ -202,6 +200,24 @@ function failureNotice(progress: InstallProgress): { title: string; message: str
   if (stuck) return { title: t.install.engine.unpackTitle, message: t.notices.installStuckHint(progress.name, stuck.archive) };
   const reason = progress.engine === "arc" ? t.install.engine.failed : wizardFailure(t.install, progress.exitCode);
   return { title: t.notices.installFailed, message: t.notices.installFailedHint(progress.name, reason) };
+}
+
+/**
+ * What a finished-downloads update says: each download that just finished, and
+ * each "Bitince kur" chain that moved on since `before` (also while the window slept).
+ */
+export function completedNotices(before: readonly CompletedDownload[] | null, update: CompletedUpdate): Omit<Notice, "id">[] {
+  const n = getT().torrent.notices;
+  return [
+    ...update.justFinished.map((name): Omit<Notice, "id"> => ({ tone: "success", title: n.finished(name), message: n.finishedHint, kind: "download", subject: name })),
+    ...chainNotices(before, update.items).map(({ item, notice }) => chainEnded(item, notice)),
+  ];
+}
+
+/** How an installer run that ended while the window slept went; `null`: it still runs, or nobody follows it. */
+export function installEndNotice(progress: InstallProgress): Omit<Notice, "id"> | null {
+  if (progress.phase === "running" || progress.dismissed) return null;
+  return { ...installEnded(progress), kind: "install", subject: progress.name };
 }
 
 /** The notice for an installer run that just ended, by how it ended. */

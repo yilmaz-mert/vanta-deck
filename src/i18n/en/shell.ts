@@ -133,6 +133,7 @@ export const shell: Messages["shell"] = {
   /** The "while you played" summary (Step 16.15): at most three points. */
   quiet: {
     title: "While you played",
+    away: "While you were away",
     download: (n: number, names: string) => `${n === 1 ? "1 download" : `${n} downloads`} finished${names ? `: ${names}` : ""}`,
     install: (n: number, names: string) => `${n === 1 ? "1 install" : `${n} installs`} finished${names ? `: ${names}` : ""}`,
     backup: (_n: number, names: string) => (names ? `Saves backed up: ${names}` : "Saves backed up"),

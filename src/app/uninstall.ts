@@ -12,7 +12,7 @@ import { errorMessage, events, type Game, IpcCallError, ipc, type LibraryPresenc
 import { endOf, type UninstallEnd } from "@/lib/uninstall-rules";
 import { useCloud, watchCloudGames } from "./cloud";
 import { attempt, attemptDone } from "./library";
-import { notify } from "./notices";
+import { type Notice, notify } from "./notices";
 import { refreshCompleted } from "./torrents";
 import { useUiStore } from "./ui-store";
 
@@ -124,17 +124,24 @@ export async function ignoreGame(game: UninstallTarget): Promise<boolean> {
 
 // ── Games that leave (or come back) by themselves ────────────────────────
 
-function onPresence({ gone, back }: LibraryPresence): void {
-  const t = getT().library.presence;
-  for (const game of gone) {
+function onPresence(change: LibraryPresence): void {
+  for (const game of change.gone) {
     if (isShown(game.id)) closeUninstall();
     leavePage(game.id);
   }
-  if (gone.length > 0) useUninstall.setState((s) => ({ finished: s.finished + 1 }));
+  if (change.gone.length > 0) useUninstall.setState((s) => ({ finished: s.finished + 1 }));
+  for (const notice of presenceNotices(change)) notify(notice);
+}
+
+/** What games Steam removed or put back say (also while the window slept). */
+export function presenceNotices({ gone, back }: LibraryPresence): Omit<Notice, "id">[] {
+  const t = getT().library.presence;
   const names = (games: { title: string }[]) => games.map((g) => g.title).join(", ");
   const [left, came] = [gone[0], back[0]];
-  if (left) notify({ tone: "info", title: gone.length === 1 ? t.gone(left.title) : t.goneMany(gone.length), message: gone.length === 1 ? t.goneHint : names(gone) });
-  if (came) notify({ tone: "success", title: back.length === 1 ? t.back(came.title) : t.backMany(back.length), message: back.length === 1 ? t.backHint : names(back) });
+  return [
+    ...(left ? [{ tone: "info" as const, title: gone.length === 1 ? t.gone(left.title) : t.goneMany(gone.length), message: gone.length === 1 ? t.goneHint : names(gone) }] : []),
+    ...(came ? [{ tone: "success" as const, title: back.length === 1 ? t.back(came.title) : t.backMany(back.length), message: back.length === 1 ? t.backHint : names(back) }] : []),
+  ];
 }
 
 let watching = false;

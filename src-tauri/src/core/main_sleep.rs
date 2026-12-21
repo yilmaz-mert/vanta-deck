@@ -13,6 +13,7 @@
 //! - [`waking`] — `shell` asks it when it builds `main`: what the sleeping
 //!   one left (`None`: none slept).
 //! - [`put_back`] — puts a new `main` where the old one was, before it shows.
+//! - What happens while it sleeps is kept by `away_log`, opened here.
 //! - Command `main_sleep_answer` (`main` only): the page's answer to
 //!   [`MAY_SLEEP_EVENT`].
 //!
@@ -33,6 +34,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, 
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::oneshot;
 
+use super::away_log;
 use super::busy::Busy;
 use super::error::{AppError, AppResult};
 use super::event_bus::{DomainEvent, EventBus};
@@ -281,6 +283,8 @@ fn close(app: &AppHandle, turn: u64, page: Value, why: Why) -> bool {
     let now = rect_of(main.outer_position(), main.inner_size()).unwrap_or(Rect { x: 0, y: 0, width: 0, height: 0 });
     let geometry = state.place().leave(now, main.is_maximized().unwrap_or(false));
     *state.left() = Some(Left { geometry, page });
+    // What its page would have said meanwhile is kept for the next one.
+    away_log::open(app);
     match main.destroy() {
         Ok(()) => {
             tracing::info!(?why, maximized = geometry.maximized, "main asleep");
@@ -289,6 +293,7 @@ fn close(app: &AppHandle, turn: u64, page: Value, why: Why) -> bool {
         Err(err) => {
             tracing::warn!(error = %err, "could not close the main window to sleep");
             state.left().take();
+            away_log::close(app);
             false
         }
     }

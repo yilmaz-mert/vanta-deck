@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "splash_done",
     "main_ready",
     "main_sleep_answer",
+    "take_missed_events",
     "toggle_tray_widget",
     "tray_widget_ready",
     // library

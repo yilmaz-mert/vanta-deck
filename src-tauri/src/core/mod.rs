@@ -3,6 +3,7 @@
 
 pub mod app_info;
 pub mod autostart;
+pub mod away_log;
 pub mod appearance;
 pub mod busy;
 pub mod clock;

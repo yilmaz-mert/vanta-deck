@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import {
   type AutomationLog,
+  type AutomationNotice,
   type AutomationRule,
   type AutomationRuleInput,
   type AutomationTemplate,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
 import { ruleDisplayName } from "./automation-copy";
-import { notify } from "./notices";
+import { type Notice, notify } from "./notices";
 
 interface AutomationState {
   /** `null` until the first load. */
@@ -100,10 +101,13 @@ export function ensureAutomation(): void {
   });
   // A rule's own notice: background work, so it waits while a game runs (its name is the summary's subject).
   // Rust sends the stored name; a template rule's shows in the interface language.
-  void events.onAutomationNotice(({ title, message }) => {
-    const name = ruleDisplayName(title);
-    notify({ tone: "info", title: name, message, kind: "rule", subject: name });
-  });
+  void events.onAutomationNotice((notice) => notify(ruleNotice(notice)));
+}
+
+/** A rule's own notice (also one that came while the window slept). */
+export function ruleNotice({ title, message }: AutomationNotice): Omit<Notice, "id"> {
+  const name = ruleDisplayName(title);
+  return { tone: "info", title: name, message, kind: "rule", subject: name };
 }
 
 async function attempt(failure: string, action: () => Promise<unknown>): Promise<boolean> {

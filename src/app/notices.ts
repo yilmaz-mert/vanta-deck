@@ -165,6 +165,12 @@ export function restoreHistory(history: PastNotice[]): void {
   useNotices.setState({ history });
 }
 
+/** Into the history, unread, without being shown: a summary says it (deep sleep's "while you were away"). */
+export function keepUnseen(notice: Omit<Notice, "id">): void {
+  const id = nextId++;
+  useNotices.setState((s) => ({ history: remember(s.history, { ...notice, id }, Date.now()) }));
+}
+
 /** The summary is not kept in the history: what it sums up already is. */
 export function showSummary(notice: Omit<Notice, "id">): void {
   show({ ...notice, id: nextId++ }, SUMMARY_MS);

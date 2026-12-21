@@ -72,6 +72,7 @@ use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+use crate::core::away_log::{self, Keep};
 use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
@@ -90,6 +91,9 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     let watched = torrents.clone();
     holders.watch(move || watched.held_folders());
     app.manage(torrents);
+    // Finished downloads (each names its own) and how each install ended, while `main` slept.
+    away_log::keep(app, service::COMPLETED_EVENT, Keep::Every);
+    away_log::keep(app, install_run::INSTALL_EVENT, Keep::LatestBy("runId"));
     Ok(())
 }
 
