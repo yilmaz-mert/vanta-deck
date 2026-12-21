@@ -1,10 +1,10 @@
 /**
  * Writes every file in `src-tauri/icons` from one picture: `pnpm icon`.
  *
- * The source (0.2.2) is `src-tauri/icons/source-1024.png`: the ensō ring of
- * `design-lab/sumi-e/enso-open.png` with a vermilion drop soaked into the
- * paper in its gap, on a paper tile (22 % corners) with the app's own paper
- * texture. The tile carries it on dark and light taskbars alike.
+ * The source (after 0.2.3) is `src-tauri/icons/source-1024.png`: the washi
+ * ensō of `design-lab/icon/icon-r1-transparent-hero-washi.png` (cream ring,
+ * vermilion drop, no tile) with a 22 px dark ink edge around its shape. The
+ * cream reads on a dark taskbar, the edge on a light one; on dark it melts in.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
