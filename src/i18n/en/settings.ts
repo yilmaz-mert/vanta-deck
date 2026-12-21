@@ -288,7 +288,6 @@ export const settings: Messages["settings"] = {
       driveConnect: "Connect with Google in one click",
       updateAsk: "Updates ask first, a new icon, aizome blue",
       consentBrand: "Vanta Deck on Google's consent screen",
-      seasons: "Seasons",
     },
     hints: {
       inkTheme: "Obsidian in true black, a first theme that follows the system, pastel accents and a colour picker.",
@@ -311,7 +310,6 @@ export const settings: Messages["settings"] = {
       catalogList: "Suggested catalogs are added from the list on GitHub in one click; the list changes without an app update.",
       driveConnect: "Cloud Save needs no Google Cloud setup: sign in with a Google account, backups go to the user's own Drive.",
       consentBrand: "With a verified domain, Google's consent screen shows the app's name and icon.",
-      seasons: "Waiting for your own design study.",
     },
   },
   library: {
