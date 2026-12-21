@@ -18,7 +18,8 @@
 //!   [`MAY_SLEEP_EVENT`].
 //!
 //! `main` sleeps only when ([`may_sleep`]) it is hidden to the tray, the
-//! opening animation is over, nothing would be cut short (`Busy`), no
+//! opening animation is over, nothing but a game goes on (`Busy`: a game is
+//! the very reason to sleep), no
 //! download or install runs (`tray`), and its page agrees within
 //! [`ANSWER_WAIT`]: it refuses while a dialog, the Settings window, the sleep
 //! countdown or a download's confirmation is open. Refused after the wait, it
@@ -35,7 +36,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::oneshot;
 
 use super::away_log;
-use super::busy::Busy;
+use super::busy::{Busy, BusyKind};
 use super::error::{AppError, AppResult};
 use super::event_bus::{DomainEvent, EventBus};
 use super::shell::{self, MAIN_WINDOW};
@@ -59,7 +60,7 @@ struct Gates {
     /// It exists and is hidden to the tray (not minimized: that keeps the taskbar button).
     hidden: bool,
     splash_over: bool,
-    /// Something quitting would cut short (`Busy`).
+    /// Something other than a game goes on (`Busy`, [`keeps_awake`]).
     busy: bool,
     /// A download or an install runs (`tray`).
     working: bool,
@@ -67,6 +68,11 @@ struct Gates {
 
 fn may_sleep(g: Gates) -> bool {
     g.hidden && g.splash_over && !g.busy && !g.working
+}
+
+/// Whether this work keeps `main` awake: all of it but a running game.
+fn keeps_awake(kind: BusyKind) -> bool {
+    kind != BusyKind::Game
 }
 
 /// A window's place in physical pixels: outer position, inner size.
@@ -218,7 +224,7 @@ async fn try_sleep(app: &AppHandle, turn: u64, why: Why) -> bool {
 
 async fn attempt(app: &AppHandle, turn: u64, why: Why) -> bool {
     // Read here, not on the main thread: a module's answer may take its own lock.
-    let busy = !app.state::<Busy>().current().is_empty();
+    let busy = app.state::<Busy>().current().iter().any(|item| keeps_awake(item.kind));
     let working = tray::working(app);
     let Some(window) = on_main(app, window_gates).await else { return false };
     let gates = Gates { busy, working, ..window };
@@ -364,8 +370,25 @@ mod tests {
         assert!(may_sleep(OPEN));
         assert!(!may_sleep(Gates { hidden: false, ..OPEN }), "shown, minimized or not there");
         assert!(!may_sleep(Gates { splash_over: false, ..OPEN }));
-        assert!(!may_sleep(Gates { busy: true, ..OPEN }), "quitting would cut something short");
+        assert!(!may_sleep(Gates { busy: true, ..OPEN }), "something other than a game goes on");
         assert!(!may_sleep(Gates { working: true, ..OPEN }), "a download or an install runs");
+    }
+
+    #[test]
+    fn a_running_game_is_no_reason_to_stay_awake_anything_else_is() {
+        assert!(!keeps_awake(BusyKind::Game));
+        for kind in [
+            BusyKind::Install,
+            BusyKind::SetupWizard,
+            BusyKind::GameMove,
+            BusyKind::GameRemoval,
+            BusyKind::Uninstaller,
+            BusyKind::SaveRestore,
+            BusyKind::SaveBackup,
+            BusyKind::Download,
+        ] {
+            assert!(keeps_awake(kind), "{kind:?}");
+        }
     }
 
     fn rect(x: i32, width: u32) -> Rect {
