@@ -4,6 +4,7 @@ import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
+import { ensureDeepSleep, wakeUp } from "@/app/deep-sleep";
 import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
@@ -60,6 +61,9 @@ const CloudSavePage = lazy(() => loadCloudSave().then((m) => ({ default: m.Cloud
  * `Suspense` fallback), and the page state lives in zustand, whose updates a
  * transition cannot hold back. The palette and Settings first, the library next.
  */
+// A window built after deep sleep opens where the one before was, before its first render.
+wakeUp();
+
 const WARM_UP = [loadPalette, loadSettings, loadLibrary, loadDownloads, loadCloudSave, loadCatalog, loadMaintenance, loadHardware, loadNetwork];
 
 /** One width for every page; the cover grid widens further, a game's page keeps the reading width. */
@@ -85,6 +89,7 @@ export function MainShell() {
     ensureAutomation();
     ensureSleepCountdown();
     ensureQuitQuestion();
+    ensureDeepSleep();
     ensureCloudStatus(true);
     loadCloudGames();
     // The tray widget's "İndirmeler'i aç".

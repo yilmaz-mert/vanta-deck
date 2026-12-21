@@ -13,6 +13,7 @@
 //! - [`work_goes_on`] — told by whoever downloads or installs: while it does,
 //!   the widget is kept ready (built hidden if need be), so a look at the
 //!   progress is there at once. When the work ends, the wait starts anew.
+//! - [`working`] — whether such work runs now (`main_sleep` waits for its end).
 //! - [`relabel`] — the context menu in another interface language.
 //! - Command `toggle_tray_widget` — the same, for the frontend.
 //! - [`on_window_event`] — route every window event here; only the widget's
@@ -245,6 +246,11 @@ pub fn work_goes_on(app: &AppHandle, working: bool) {
             build(&app);
         }
     });
+}
+
+/// Whether a download or an install runs now.
+pub fn working(app: &AppHandle) -> bool {
+    app.try_state::<WidgetState>().is_some_and(|s| s.working.load(Ordering::Relaxed))
 }
 
 /// Closes the hidden widget for good unless it is asked for again in time. One

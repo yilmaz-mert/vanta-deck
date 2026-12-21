@@ -15,7 +15,7 @@ use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
-use crate::core::{app_info, appearance, autostart, diagnostics, logging, retired, secrets, shell, splash, taskbar, tray};
+use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, retired, secrets, shell, splash, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -78,6 +78,7 @@ pub fn run() {
                 automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
                 cloud_save::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
                 update::init(app.handle(), db, &busy, &data_dir, wind_down)?;
+                main_sleep::init(app.handle(), &bus);
                 // After every state a page may ask for, before anything that looks up a window.
                 appearance::create_windows(app, &data_dir)?;
                 tray::init(app.handle())?;
@@ -96,6 +97,7 @@ pub fn run() {
             tray::on_window_event(window, event);
             taskbar::on_window_event(window, event);
             appearance::on_window_event(window, event);
+            main_sleep::on_window_event(window, event);
             library::on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
@@ -115,6 +117,7 @@ pub fn run() {
             splash::splash_show,
             splash::splash_done,
             splash::main_ready,
+            main_sleep::main_sleep_answer,
             tray::toggle_tray_widget,
             tray::tray_widget_ready,
             lib_cmd::list_games,

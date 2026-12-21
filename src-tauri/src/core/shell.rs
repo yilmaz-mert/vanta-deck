@@ -42,6 +42,7 @@ use tokio::sync::oneshot;
 use super::appearance;
 use super::busy::Busy;
 use super::error::{AppError, AppResult};
+use super::main_sleep;
 use super::splash;
 
 pub const MAIN_WINDOW: &str = "main";
@@ -171,6 +172,11 @@ fn send(app: &AppHandle, (event, payload): Letter) {
     }
 }
 
+/// Whether `main`'s page has said that it listens (and `main` has not gone since).
+pub fn main_listens(app: &AppHandle) -> bool {
+    app.try_state::<ShellState>().is_some_and(|s| s.mailbox().listening)
+}
+
 /// `main`'s page has drawn and listens (`main_ready`): a `main` being built
 /// may be shown, and the events that waited for it go now.
 pub fn main_drawn(app: &AppHandle) {
@@ -196,6 +202,7 @@ pub fn set_shown(window: &WebviewWindow, shown: bool) -> tauri::Result<()> {
     let main = window.label() == MAIN_WINDOW;
     if shown {
         if main {
+            main_sleep::shown(window.app_handle());
             keep_less(page, false);
         }
         page.show()?;
@@ -205,6 +212,7 @@ pub fn set_shown(window: &WebviewWindow, shown: bool) -> tauri::Result<()> {
         page.hide()?;
         if main {
             keep_less(page, true);
+            main_sleep::hidden(window.app_handle());
         }
         Ok(())
     }
@@ -285,8 +293,17 @@ async fn build_unseen(app: &AppHandle) -> AppResult<WebviewWindow> {
     let (drawn, seen) = oneshot::channel();
     *app.state::<ShellState>().drawn.lock().unwrap_or_else(PoisonError::into_inner) = Some(drawn);
     let handle = app.clone();
+    // What a `main` that slept left: the new one opens where it was, on its page.
+    let left = main_sleep::waking(app);
     // Never on the main thread: that thread creates the webview, so it must not be the one waiting.
-    let main = tauri::async_runtime::spawn_blocking(move || appearance::create_main(&handle)).await??;
+    let main = tauri::async_runtime::spawn_blocking(move || {
+        let main = appearance::create_main(&handle, left.as_ref().map(main_sleep::Left::page))?;
+        if let Some(left) = &left {
+            main_sleep::put_back(&main, left);
+        }
+        AppResult::Ok(main)
+    })
+    .await??;
     let built = started.elapsed();
     if tokio::time::timeout(READY_WAIT, seen).await.is_err() {
         tracing::warn!("the main window's page did not answer in time; taking it as it is");

@@ -1877,6 +1877,7 @@ interface Commands {
   splash_show: { args: NoArgs; result: void };
   splash_done: { args: NoArgs; result: void };
   main_ready: { args: NoArgs; result: boolean };
+  main_sleep_answer: { args: { leaves: unknown }; result: void };
   tray_widget_ready: { args: NoArgs; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
@@ -2147,6 +2148,11 @@ export const ipc = {
   updateOpenNotes: () => call("update_open_notes", {}),
   /** Main window only: the page has rendered. `true` = the opening animation is still up. */
   mainReady: () => call("main_ready", {}),
+  /**
+   * Main window only: the answer to `events.onMaySleep`. `null` = stay; otherwise
+   * what the next page gets back as `window.__VANTA_WOKE__` (plain JSON, at most 256 KiB).
+   */
+  mainSleepAnswer: (leaves: unknown) => call("main_sleep_answer", { leaves }),
   /** Tray widget only: its page has drawn, the window may be shown. */
   trayWidgetReady: () => call("tray_widget_ready", {}),
   /** The splash window only. */
@@ -2481,6 +2487,8 @@ export const ipc = {
   },
 } as const;
 
+/** Mirrors `core::main_sleep::MAY_SLEEP_EVENT`: hidden long enough (or a game started), may `main` close? */
+const MAY_SLEEP_EVENT = "vanta://may-sleep";
 /** Mirrors `core::shell::NAVIGATE_EVENT`; emitted to `main` when the tray widget opens a page. */
 const NAVIGATE_EVENT = "vanta://navigate";
 /** Mirrors `core::shell::QUIT_BLOCKED_EVENT`; emitted to `main`: what quitting would cut short. */
@@ -2931,6 +2939,9 @@ export const events = {
           if (e.payload === "downloads") handler();
         })
       : Promise.resolve(noopUnlisten),
+  /** Rust asks whether `main` may go to deep sleep; answer with `ipc.mainSleepAnswer`. */
+  onMaySleep: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? getCurrentWindow().listen(MAY_SLEEP_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   /** Ask about the update now: the user clicked its Windows notification. */
   onUpdateAsk: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? getCurrentWindow().listen(UPDATE_ASK_EVENT, () => handler()) : Promise.resolve(noopUnlisten),

@@ -156,6 +156,15 @@ export function releaseNotices(): HeldNotice[] {
   return out;
 }
 
+/**
+ * The history a page before this one had (deep sleep, `app/deep-sleep.ts`):
+ * before anything is shown, so new notices go on top and never take its ids.
+ */
+export function restoreHistory(history: PastNotice[]): void {
+  nextId = Math.max(nextId, ...history.map((n) => n.id + 1));
+  useNotices.setState({ history });
+}
+
 /** The summary is not kept in the history: what it sums up already is. */
 export function showSummary(notice: Omit<Notice, "id">): void {
   show({ ...notice, id: nextId++ }, SUMMARY_MS);

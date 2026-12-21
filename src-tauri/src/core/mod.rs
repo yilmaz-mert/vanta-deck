@@ -18,6 +18,7 @@ pub mod inno;
 pub mod links;
 pub mod logging;
 pub mod magnet;
+pub mod main_sleep;
 pub mod markup;
 pub mod net;
 pub mod power;

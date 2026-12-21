@@ -311,8 +311,16 @@ impl Appearance {
     /// Hands the preferences (and the system's language) to the webview
     /// before any of its scripts run.
     /// `held_back`: the window keeps its content hidden until the splash is over.
-    fn init_script(&self, system: Locale, held_back: bool) -> AppResult<String> {
+    /// `woke`: handed to the page as `window.__VANTA_WOKE__`, as JSON (no other text goes in).
+    fn init_script(&self, system: Locale, held_back: bool, woke: Option<&serde_json::Value>) -> AppResult<String> {
         let json = serde_json::to_string(self).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        let woke = match woke {
+            Some(left) => {
+                let left = serde_json::to_string(left).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+                format!("\n  window.__VANTA_WOKE__ = {left};")
+            }
+            None => String::new(),
+        };
         let system_tag = system.tag();
         let lang = self.locale(system).tag();
         let arriving = if held_back { r#"root.dataset.arriving = "wait";"# } else { "" };
@@ -321,7 +329,7 @@ impl Appearance {
         Ok(format!(
             r#"(() => {{
   const a = (window.__VANTA_APPEARANCE__ = {json});
-  window.__VANTA_SYSTEM_LOCALE__ = "{system_tag}";
+  window.__VANTA_SYSTEM_LOCALE__ = "{system_tag}";{woke}
   const apply = () => {{
     document.documentElement.lang = "{lang}";
     const dark = a.mode === "dark" || (a.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -427,7 +435,7 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
         };
         if wanted {
             let main = config.label == MAIN_WINDOW;
-            build(app.handle(), config, &appearance, splash && main, false)?;
+            build(app.handle(), config, &appearance, splash && main, false, None)?;
         }
     }
     Ok(())
@@ -438,15 +446,16 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
 pub fn create_widget(app: &AppHandle) -> AppResult<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|w| w.label == tray::WIDGET_WINDOW);
     let config = config.ok_or_else(|| AppError::NotFound("Tepsi paneli".into()))?;
-    build(app, config, &app.state::<AppearanceStore>().get(), false, false)
+    build(app, config, &app.state::<AppearanceStore>().get(), false, false, None)
 }
 
 /// Builds `main` out of sight, its page awake so that it draws; `shell` shows
-/// it then. Never call it on the main thread (see [`create_widget`]).
-pub fn create_main(app: &AppHandle) -> AppResult<WebviewWindow> {
+/// it then. `woke`: what the page of a `main` that slept left for this one
+/// (`window.__VANTA_WOKE__`). Never call it on the main thread (see [`create_widget`]).
+pub fn create_main(app: &AppHandle, woke: Option<&serde_json::Value>) -> AppResult<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|w| w.label == MAIN_WINDOW);
     let config = config.ok_or_else(|| AppError::NotFound("Ana pencere".into()))?;
-    build(app, config, &app.state::<AppearanceStore>().get(), false, true)
+    build(app, config, &app.state::<AppearanceStore>().get(), false, true, woke)
 }
 
 /// `held_back`: shown by the splash once it ends. `unseen`: shown by whoever
@@ -457,9 +466,10 @@ fn build(
     appearance: &Appearance,
     held_back: bool,
     unseen: bool,
+    woke: Option<&serde_json::Value>,
 ) -> AppResult<WebviewWindow> {
     let window = WebviewWindowBuilder::from_config(app, config)?
-        .initialization_script(appearance.init_script(system_locale(), held_back)?)
+        .initialization_script(appearance.init_script(system_locale(), held_back, woke)?)
         .visible(config.visible && !held_back && !unseen)
         .theme(appearance.window_theme())
         // Zoom set before the first navigation is dropped by WebView2:
