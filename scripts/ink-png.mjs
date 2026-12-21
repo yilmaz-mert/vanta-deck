@@ -1,6 +1,5 @@
 /**
- * The little PNG and image maths the brush-mask generators share (`make-ink-wet.mjs`,
- * `make-washi-edge.mjs`): no dependencies. Masks are white with the ink in alpha,
+ * The little PNG and image maths of the brush-mask generator (`make-ink-wet.mjs`): no dependencies. Masks are white with the ink in alpha,
  * as `InkArt` expects, so only an alpha plane goes in and out.
  */
 import { readFileSync } from "node:fs";
@@ -100,14 +99,6 @@ export function noise(x, y, cell, seed) {
   const top = hash(x0, y0, seed) + (hash(x0 + 1, y0, seed) - hash(x0, y0, seed)) * u;
   const bottom = hash(x0, y0 + 1, seed) + (hash(x0 + 1, y0 + 1, seed) - hash(x0, y0 + 1, seed)) * u;
   return top + (bottom - top) * v;
-}
-
-/** One-dimensional value noise that repeats every `period` px, with `cells` cells in it. */
-export function loopNoise(x, cells, period, seed) {
-  const s = (x / period) * cells;
-  const i = Math.floor(s);
-  const at = (k) => hash(((k % cells) + cells) % cells, 0, seed);
-  return at(i) + (at(i + 1) - at(i)) * ease(s - i);
 }
 
 const FAR = 1e12;

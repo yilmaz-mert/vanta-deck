@@ -19,7 +19,6 @@ import emptyBackupsWet from "@/assets/ink/empty-backups-wet.png";
 import emptyNetworkWet from "@/assets/ink/empty-network-wet.png";
 import errorBlotWet from "@/assets/ink/error-blot-wet.png";
 import ensoOpenWet from "@/assets/ink/enso-open-wet.png";
-import washiEdge from "@/assets/ink/washi-edge.png";
 import { useEffect, useState, type CSSProperties } from "react";
 import { useMotionGate } from "@/lib/motion";
 import { cn } from "@/lib/utils";
@@ -135,20 +134,6 @@ export function InkArt({
     </div>
   );
 }
-
-/**
- * The bottom of a cover picture as torn washi (`pnpm ink:edge`), under a soft fade to half: the
- * fade, intersected with the paper (everything above the edge, plus the edge itself). Still.
- */
-const EDGE = { src: washiEdge, w: 1600, h: 48 };
-export const tornEdge: CSSProperties = {
-  maskImage: `linear-gradient(#000 50%, rgb(0 0 0 / 0.5)), url(${EDGE.src}), linear-gradient(#000 0 0)`,
-  maskPosition: "top, bottom, top",
-  // Shown 1:1; the solid part stops 1 px into the edge so no seam shows between them.
-  maskSize: `100% 100%, ${EDGE.w}px ${EDGE.h}px, 100% calc(100% - ${EDGE.h - 1}px)`,
-  maskRepeat: "no-repeat, repeat-x, no-repeat",
-  maskComposite: "intersect, add, add",
-};
 
 /** A wash that fills its box (stretched), for an area without a picture of its own. */
 export function InkWash({ className }: { className?: string }) {

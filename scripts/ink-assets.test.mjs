@@ -23,7 +23,7 @@ test("every drawing is a small RGBA mask", () => {
     assert.ok(bytes <= 64 * 1024, `${file}: ${bytes} bytes`);
     total += bytes;
   }
-  // 384 KB since the wet drawings and the washi edge (plan 2, 2026-12-22): they only add to the
+  // 384 KB since the wet drawings (plan 2, 2026-12-22): they only add to the
   // installer, a mask loads when its screen opens.
   assert.ok(total <= 384 * 1024, `all drawings: ${total} bytes`);
 });

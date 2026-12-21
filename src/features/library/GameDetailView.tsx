@@ -10,7 +10,7 @@ import {
   useLibrary,
 } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
-import { InkWash, tornEdge } from "@/components/brand/InkArt";
+import { InkWash } from "@/components/brand/InkArt";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { CoverStateBadge } from "@/components/game/PlayStateMark";
@@ -186,12 +186,12 @@ export function GameDetailView({ id }: { id: string }) {
 function Hero({ game }: { game: Game }) {
   const hero = assetUrl(game.heroPath);
   return (
-    // The picture fades to half and ends in torn washi (`tornEdge`, a mask, not a gradient to one
-    // colour): no box bottom, no corners and no border line where the paper has torn away.
+    // The picture fades into the page itself (a mask, not a gradient to one colour): no box
+    // bottom, no corners and no border line where the picture has already gone.
     // `data-part` (fades in on opening) wraps the masked frame instead of carrying the mask itself:
     // a mask on an element whose opacity or contents are animated can flicker on the GPU.
     <div data-part="hero">
-      <div style={tornEdge} className="relative h-[260px] overflow-hidden rounded-[18px] border border-hairline bg-surface @5xl:h-[320px] @7xl:h-[380px]">
+      <div className="relative h-[260px] overflow-hidden rounded-[18px] border border-hairline bg-surface mask-b-from-60% @5xl:h-[320px] @7xl:h-[380px]">
         {hero ? (
           <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
         ) : (
