@@ -11,11 +11,12 @@ import { motion, type Transition } from "framer-motion";
 import { createContext, type ReactNode, useContext } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { DUR, EASE_OUT } from "@/lib/motion";
 
 export const Dialog = DialogPrimitive.Root;
 
 /** As fast as a switch: the size follows its knob. */
-const RESIZE: Transition = { duration: 0.22, ease: [0.22, 1, 0.36, 1] };
+const RESIZE: Transition = { duration: DUR.base, ease: EASE_OUT };
 /** Framer corrects the radius only from `style`: as `rounded-[16px]`. */
 const RADIUS = { borderRadius: 16 };
 /** Inside a `resizes` dialog: its parts keep their size while the box glides. */
@@ -58,7 +59,7 @@ export function DialogContent({
           {...glide}
           className={cn(
             "dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[min(720px,calc(100vh-64px))] -translate-x-1/2 -translate-y-1/2 flex-col",
-            "rounded-[16px] border border-card-border bg-popover shadow-[inset_0_1px_0_var(--card-rim),0_24px_60px_-24px_var(--shade)] outline-none",
+            "rounded-[16px] border border-card-border bg-popover shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",
             SIZES[size],
             className,
           )}

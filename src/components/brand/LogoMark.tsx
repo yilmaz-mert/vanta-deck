@@ -29,10 +29,12 @@ export function LogoMark({ size = 24, live = false, className }: { size?: number
         className={cn("relative inline-block shrink-0", className)}
       >
         <span
+          data-ink="art"
           className="absolute inset-0"
           style={{ ...maskStyle(logoRingMask), backgroundColor: "var(--ink-stroke)" }}
         />
         <span
+          data-ink="art"
           className={cn("absolute inset-0", live && "ink-live")}
           style={{
             ...maskStyle(logoDotMask),

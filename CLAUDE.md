@@ -1,6 +1,6 @@
 # Vanta Deck — Geliştirme Kuralları
 
-Windows-only Tauri v2 masaüstü uygulaması. Mimari, yol haritası ve tasarım tokenları: **`docs/ARCHITECTURE.md`** — her yeni modül/komut/izin ondan önce okunur ve onunla uyumlu olmalıdır; mimariyi değiştiren karar orada güncellenir.
+Windows-only Tauri v2 masaüstü uygulaması. Mimari, yol haritası ve tasarım tokenları: **`docs/ARCHITECTURE.md`** — her yeni modül/komut/izin ondan önce okunur ve onunla uyumlu olmalıdır; mimariyi değiştiren karar orada güncellenir. Tasarım işinden (ekran, bileşen, renk, hareket, laboratuvar) önce **`docs/DESIGN.md`** okunur.
 
 ## Stack
 - **Backend:** Rust (edition 2024), Tauri **v2** (v3 alpha kullanma), `tokio`, `serde`, `thiserror`, `tracing`.

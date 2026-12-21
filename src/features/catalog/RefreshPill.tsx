@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useCatalog } from "@/app/catalog";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { formatCount, useT } from "@/i18n";
+import { DUR, EASE_OUT } from "@/lib/motion";
 
 /**
  * How a refresh is going, floating over the grid: the cards stay where they
@@ -23,8 +24,8 @@ export function RefreshPill() {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 4 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="flex h-8 max-w-full shrink-0 items-center gap-2.5 rounded-full border border-card-border bg-surface pr-3.5 pl-2.5 text-[12px] whitespace-nowrap text-foreground shadow-[0_8px_24px_-12px_rgb(0_0_0/0.5)]"
+            transition={{ duration: DUR.base, ease: EASE_OUT }}
+            className="flex h-8 max-w-full shrink-0 items-center gap-2.5 rounded-full border border-card-border bg-surface pr-3.5 pl-2.5 text-[12px] whitespace-nowrap text-foreground shadow-float"
           >
             <VantaLoader size={20} done={!refreshing} />
             {refreshing ? (

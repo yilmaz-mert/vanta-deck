@@ -82,7 +82,7 @@ export const settings: Messages["settings"] = {
     accentFor: { dark: "Dark theme", light: "Light theme" },
     preview: { button: "Button", link: "Link" },
     paletteAccent: "Palette colour",
-    accents: { indigo: "Indigo", blue: "Blue", teal: "Teal", green: "Green", amber: "Amber", rose: "Rose" },
+    accents: { shu: "Vermilion (朱 shu)", kikyo: "Bellflower (桔梗 kikyō)", moegi: "Moegi green (萌葱)", tetsukon: "Iron navy (鉄紺 tetsukon)", rikyu: "Rikyū grey (利休鼠)", cha: "Tea brown (茶 cha)" },
     customAccent: "Custom colour (hex)",
     apply: "Apply",
     picker: {

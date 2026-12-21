@@ -56,12 +56,12 @@ export const FONT_LABELS: Record<UiFont, string> = { geist: "Geist", inter: "Int
  * tokens; names in `settings.appearance.accents`.
  */
 export const ACCENT_PRESETS = [
-  { id: "indigo", dark: "#7c6cff", light: "#4f46e5" },
-  { id: "blue", dark: "#3b82f6", light: "#2563eb" },
-  { id: "teal", dark: "#14b8a6", light: "#14b8a6" },
-  { id: "green", dark: "#22c55e", light: "#22c55e" },
-  { id: "amber", dark: "#f59e0b", light: "#f59e0b" },
-  { id: "rose", dark: "#f43f5e", light: "#e11d48" },
+  { id: "shu", dark: "#e0694f", light: "#c0432c" },
+  { id: "kikyo", dark: "#8c8ad6", light: "#5654a2" },
+  { id: "moegi", dark: "#4fa889", light: "#1f6e56" },
+  { id: "tetsukon", dark: "#6a7fb8", light: "#2b3a6b" },
+  { id: "rikyu", dark: "#9ea291", light: "#6b7062" },
+  { id: "cha", dark: "#c08a6a", light: "#965042" },
 ] as const;
 
 /** A fresh install's (`Appearance::default` in Rust). */

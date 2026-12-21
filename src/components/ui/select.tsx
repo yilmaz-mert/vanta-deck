@@ -63,7 +63,7 @@ export function Select({
           className={cn(
             "z-[70] min-w-[var(--radix-select-trigger-width)] max-w-[min(480px,calc(100vw-24px))] overflow-hidden",
             "max-h-[min(320px,var(--radix-select-content-available-height))]",
-            "rounded-xl border border-hairline-strong bg-popover text-foreground shadow-2xl shadow-shade",
+            "rounded-xl border border-hairline-strong bg-popover text-foreground shadow-float",
           )}
         >
           <SelectPrimitive.Viewport className="p-1">

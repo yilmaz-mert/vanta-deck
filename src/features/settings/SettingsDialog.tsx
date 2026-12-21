@@ -27,6 +27,7 @@ import { AppearanceSection } from "./AppearanceSection";
 import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection, StoresSection } from "./LibrarySettings";
 import { searchSettings, TABS } from "./settings-index";
 import { ControlsSection, CoreSection, DiagnosticsSection } from "./SystemAboutSection";
+import { CSS_EASE } from "@/lib/motion";
 
 /**
  * Settings: a window over the page that is open, not a page of its own. The
@@ -55,7 +56,7 @@ export function SettingsDialog() {
           }}
           className={cn(
             "dialog-content fixed inset-x-0 top-11 bottom-0 z-50 m-auto flex h-[min(720px,calc(100vh-92px))] w-[min(1040px,calc(100vw-48px))] overflow-hidden portrait:h-[min(1080px,calc(100vh-140px))]",
-            "rounded-[16px] border border-card-border bg-canvas shadow-[inset_0_1px_0_var(--card-rim),0_24px_60px_-24px_var(--shade)] outline-none",
+            "rounded-[16px] border border-card-border bg-canvas shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",
           )}
         >
           <Frame />
@@ -250,7 +251,7 @@ function Pane({ tab, target }: { tab: SettingsTab; target: Target | null }) {
     }
     box.scrollTop += found.getBoundingClientRect().top - box.getBoundingClientRect().top - 16;
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      found.animate({ opacity: [0.35, 1] }, { duration: 450, easing: "ease-out" });
+      found.animate({ opacity: [0.35, 1] }, { duration: 450, easing: CSS_EASE.out });
     }
   }, [tab, target]);
 

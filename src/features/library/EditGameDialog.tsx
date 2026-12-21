@@ -1,4 +1,4 @@
-import { FileSearch, ImageUp, Sparkles, X } from "lucide-react";
+import { FileSearch, ImageUp, ScanSearch, X } from "lucide-react";
 import { type FormEvent, lazy, type ReactNode, Suspense, useState } from "react";
 import { mutateGame, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -251,7 +251,7 @@ function Slot({
         <p className="mt-0.5 text-[12px] leading-relaxed text-faint">{e.slotHints[kind]}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button size="sm" disabled={busy || !canSearch} onClick={() => onPick(kind)}>
-            <Sparkles />
+            <ScanSearch />
             {e.fromSgdb}
           </Button>
           <Button size="sm" disabled={busy} onClick={() => void onLocal(kind)}>

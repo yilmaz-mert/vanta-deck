@@ -20,6 +20,7 @@ import { calibrate, canUndo, identifyFan, setFanLabel, setFanProtected, setFans,
 import { BOARD, copyTargets, CPU_FLOOR, CRITICAL_TEMP, FAN_PROFILES, type FanModeKind, fanName, type FanRow, floorOf, moveFan, mustTurn, profileOf, rpmScale, snapDuty, sourceOf, sourceTemp, withMode, withSource } from "./hardware-view";
 import { PlotGrid, scaleOf, useSize } from "./PlotFrame";
 import { Range, type Touch } from "./Range";
+import { DUR, EASE_OUT } from "@/lib/motion";
 
 /** `hardware::repo::MAX_NAME_CHARS` */
 const MAX_NAME = 40;
@@ -42,7 +43,7 @@ const KEY_PAUSE_MS = 400;
 export function FanInspector({ fan, rows, state }: { fan: FanRow; rows: readonly FanRow[]; state: HardwareState }) {
   const [tuning, setTuning] = useState(false);
   return (
-    <motion.div key={fan.id} initial={{ opacity: 0.2 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, ease: "easeOut" }}>
+    <motion.div key={fan.id} initial={{ opacity: 0.2 }} animate={{ opacity: 1 }} transition={{ duration: DUR.fast, ease: EASE_OUT }}>
       <Header fan={fan} rows={rows} state={state} />
       {/* Mounted anew for another fan or profile, not for another mode. */}
       <Settings key={`${state.activeProfile}/${fan.id}`} fan={fan} state={state} tuning={tuning} setTuning={setTuning} />

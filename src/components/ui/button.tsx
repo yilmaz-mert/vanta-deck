@@ -5,7 +5,9 @@ import { cn } from "@/lib/utils";
 const buttonVariants = cva(
   [
     "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium",
-    "transition-[background-color,border-color,color] duration-150 ease-out",
+    "transition-[background-color,border-color,color,scale] duration-150 ease-out",
+    // Press: a small sink, `scale` only (a transform: no layout); none when disabled or with reduced motion.
+    "enabled:motion-safe:active:scale-[0.97]",
     "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
     "disabled:cursor-not-allowed disabled:opacity-45",
     "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",

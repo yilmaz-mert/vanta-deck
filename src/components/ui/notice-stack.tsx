@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { DUR, EASE_OUT } from "@/lib/motion";
 
 type NoticeTone = "success" | "error" | "info";
 
@@ -55,9 +56,9 @@ export function NoticeStack({
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: DUR.base, ease: EASE_OUT }}
               role={notice.tone === "error" ? "alert" : "status"}
-              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-card-border bg-popover p-3.5 shadow-[inset_0_1px_0_var(--card-rim),0_16px_36px_-16px_var(--shade)]"
+              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-card-border bg-popover p-3.5 shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-float)]"
             >
               <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
               <div className="min-w-0 flex-1">

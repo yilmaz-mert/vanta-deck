@@ -10,13 +10,14 @@
  * `PATIENCE`, or cannot be seen, gets no flight: the ghost fades where it is.
  */
 import { type Box, flightFrom, inView } from "./flight-geometry";
+import { CSS_EASE } from "@/lib/motion";
 
 /**
  * Even, then settling: the peak speed is about twice the average. A sharper
  * curve (`0.2, 0, 0, 1`: four times the average early, then half the time for
  * the last eighth of the way) made the cover look snatched and then sucked in.
  */
-const EASE = "cubic-bezier(0.25, 0.1, 0.25, 1)";
+const EASE = CSS_EASE.soft;
 const TO_PAGE_MS = 320;
 const TO_GRID_MS = 240;
 /**
@@ -144,7 +145,7 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
     clearTimeout(timer);
     if (landed) show(landed);
     landed = null;
-    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-out", fill: "forwards" }).finished.then(stop, stop);
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: CSS_EASE.out, fill: "forwards" }).finished.then(stop, stop);
   };
 
   function tryLand() {
@@ -171,11 +172,11 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
     const { move, size } = flightFrom(now, end);
     const glide = ghost.animate([{ transform: move }, { transform: "none" }], { duration, easing: EASE });
     body.animate([{ transform: size }, { transform: "none" }], { duration: duration * SIZE_SHARE, easing: EASE });
-    shadow.animate([{ opacity: to === "page" ? 0 : 1 }, { opacity: to === "page" ? 1 : 0 }], { duration, easing: "ease-out", fill: "forwards" });
+    shadow.animate([{ opacity: to === "page" ? 0 : 1 }, { opacity: to === "page" ? 1 : 0 }], { duration, easing: CSS_EASE.out, fill: "forwards" });
     arriving.style.borderColor = borderOf(target);
     if (arriving.style.borderColor !== leaving.style.borderColor) {
-      leaving.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: "ease-out", fill: "forwards" });
-      arriving.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out", fill: "forwards" });
+      leaving.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: CSS_EASE.out, fill: "forwards" });
+      arriving.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: CSS_EASE.out, fill: "forwards" });
     } else {
       leaving.remove();
       arriving.style.opacity = "";
@@ -280,7 +281,7 @@ function openStage(cover: HTMLElement, flown: boolean) {
   for (const a of page.getAnimations()) a.cancel();
   const part = (name: string) => page.querySelector<HTMLElement>(`[data-part="${name}"]`);
   // Opacity only: the picture's frame does not move.
-  part("hero")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: TO_PAGE_MS, easing: "ease-out", fill: "backwards" });
+  part("hero")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: TO_PAGE_MS, easing: CSS_EASE.out, fill: "backwards" });
   // The title and its buttons wait until the cover has nearly arrived (it crosses
   // them when it comes from the right), the panels a little longer. Only the title
   // column moves, never the row that holds the cover: the real cover is shown there.

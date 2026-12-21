@@ -70,12 +70,12 @@ export function InkArt({ name, width, className }: { name: InkName; width?: numb
     maskPosition: "center",
     WebkitMaskPosition: "center",
   };
-  return <div aria-hidden className={cn("shrink-0 bg-current", className)} style={style} />;
+  return <div aria-hidden data-ink="art" className={cn("shrink-0 bg-current", className)} style={style} />;
 }
 
 /** A wash that fills its box (stretched), for an area without a picture of its own. */
 export function InkWash({ className }: { className?: string }) {
   const url = `url(${INK.washSoft.src})`;
   const style: CSSProperties = { maskImage: url, WebkitMaskImage: url, maskSize: "100% 100%", WebkitMaskSize: "100% 100%" };
-  return <div aria-hidden className={cn("bg-current", className)} style={style} />;
+  return <div aria-hidden data-ink="wash" className={cn("bg-current", className)} style={style} />;
 }

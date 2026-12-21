@@ -188,7 +188,7 @@ function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, under
           aria-hidden
           className={cn(
             "pointer-events-none absolute top-1/2 left-full z-50 ml-3 -translate-y-1/2 rounded-md border border-hairline bg-elevated px-2 py-1",
-            "text-[12px] whitespace-pre text-foreground opacity-0 shadow-lg shadow-black/40 transition-opacity duration-100",
+            "text-[12px] whitespace-pre text-foreground opacity-0 shadow-float transition-opacity duration-100",
             "group-hover:opacity-100 group-hover:delay-150 group-has-[:focus-visible]:opacity-100",
           )}
         >

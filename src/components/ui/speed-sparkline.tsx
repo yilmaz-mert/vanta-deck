@@ -137,7 +137,7 @@ export function SpeedSparkline({
           />
           <div
             className={cn(
-              "numeric absolute top-0.5 rounded-md border border-hairline-strong bg-elevated px-2 py-1 text-[11px] leading-[1.45] whitespace-nowrap shadow-lg shadow-black/30",
+              "numeric absolute top-0.5 rounded-md border border-hairline-strong bg-elevated px-2 py-1 text-[11px] leading-[1.45] whitespace-nowrap shadow-float",
               xPercent > 70 ? "-translate-x-[calc(100%+10px)]" : "translate-x-[10px]",
             )}
             style={{ left: `${xPercent}%` }}

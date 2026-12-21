@@ -2,6 +2,7 @@ import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useL
 import { inkMask } from "@/components/brand/InkArt";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
+import { CSS_EASE } from "@/lib/motion";
 
 export interface StripTab<T extends string> {
   id: T;
@@ -113,11 +114,11 @@ export function TabStrip<T extends string>({
       inn.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "linear" });
       return;
     }
-    out.animate([start, { opacity: 0, transform: place(between(p0, p1, 0.25), 0.94) }], { duration: 240, easing: "cubic-bezier(.3,.6,.4,1)" });
+    out.animate([start, { opacity: 0, transform: place(between(p0, p1, 0.25), 0.94) }], { duration: 240, easing: CSS_EASE.out });
     inn.animate([{ opacity: 0, transform: place(between(p0, p1, 0.8), 0.82) }, { opacity: 0.85, offset: 0.55 }, { opacity: 1, transform: place(p1) }], {
       duration: 320,
       delay: 40,
-      easing: "cubic-bezier(.2,.75,.25,1)",
+      easing: CSS_EASE.out,
       fill: "backwards",
     });
     // Only the selected tab moves the wash; `spot` and `settle` read refs.

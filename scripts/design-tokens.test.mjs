@@ -49,3 +49,23 @@ test("a busy button keeps its label; only the icon turns into the loader (BusyBu
   );
   assert.deepEqual(stripLabels, []);
 });
+
+test("motion curves come from lib/motion.ts or the --ease-* tokens (docs/DESIGN.md)", () => {
+  const code = readdirSync(SRC, { recursive: true })
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => /\.(ts|tsx)$/.test(path) && path !== "lib/motion.ts")
+    .map((path) => ({ path, text: readFileSync(new URL(path, SRC), "utf8") }));
+  const raw = code.flatMap(({ path, text }) =>
+    [...text.matchAll(/cubic-bezier\(|\bease(?:ing)?:\s*(?:\[|"(?!linear")[^"]*")/g)].map((m) => `${path}:${text.slice(0, m.index).split("\n").length} ${m[0]}`),
+  );
+  assert.deepEqual(raw, []);
+  // CSS: only the token definitions, and the user's brush loader (`vl-*`), may write a curve.
+  const css = readFileSync(new URL("index.css", SRC), "utf8").split("\n");
+  const heads = [];
+  const stray = [];
+  css.forEach((line, i) => {
+    if (/cubic-bezier\(/.test(line) && !/^\s*--ease-[\w-]+:/.test(line) && ![line, ...heads].some((h) => h.includes("vl-"))) stray.push(`index.css:${i + 1}`);
+    for (const ch of line) if (ch === "{") heads.push(line); else if (ch === "}") heads.pop();
+  });
+  assert.deepEqual(stray, []);
+});

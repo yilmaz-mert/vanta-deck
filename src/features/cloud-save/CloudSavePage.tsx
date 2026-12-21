@@ -39,6 +39,7 @@ import { ConnectGuide } from "./ConnectGuide";
 import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
 import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
+import { EASE_OUT } from "@/lib/motion";
 
 export function CloudSavePage() {
   const t = useT().cloud;
@@ -349,7 +350,7 @@ function GameRow({ game }: { game: CloudGame }) {
           className="pointer-events-none absolute inset-0 rounded-xl border border-brand bg-brand/10"
           initial={{ opacity: 0 }}
           animate={{ opacity: [0, 1, 1, 0] }}
-          transition={{ duration: 1.8, times: [0, 0.12, 0.6, 1], ease: "easeOut" }}
+          transition={{ duration: 1.8, times: [0, 0.12, 0.6, 1], ease: EASE_OUT }}
         />
       ) : null}
       <button

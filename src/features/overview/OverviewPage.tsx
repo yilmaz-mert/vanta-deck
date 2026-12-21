@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { whenVisible } from "@/lib/visible-interval";
 import { HardwareStrip } from "./HardwareStrip";
 import { formatCount, getT, useT } from "@/i18n";
+import { DUR, EASE_OUT } from "@/lib/motion";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -37,7 +38,7 @@ let introPlayed = false;
 const grid: Variants = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } };
 const cell: Variants = {
   hidden: { opacity: 0, y: 8 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] } },
+  show: { opacity: 1, y: 0, transition: { duration: DUR.slow, ease: EASE_OUT } },
 };
 
 /**

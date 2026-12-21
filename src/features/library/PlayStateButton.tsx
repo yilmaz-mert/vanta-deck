@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useT } from "@/i18n";
 import { type Game, ipc, type PlayState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { DUR, EASE_OUT } from "@/lib/motion";
 
 const STATES: readonly PlayState[] = ["playing", "finished", "dropped"];
 
@@ -40,7 +41,7 @@ export function PlayStateButton({ game, labelled }: { game: Game; labelled: { bu
                 initial={{ opacity: 0, scale: 1.35 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
+                transition={{ duration: DUR.base, ease: EASE_OUT }}
               >
                 {state ? <PlayStateIcon state={state} /> : <CircleDashed aria-hidden />}
               </motion.span>

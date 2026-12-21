@@ -80,25 +80,26 @@ export function ProgressBar({
           {share === null ? (
             running ? (
               <span className="absolute inset-0 overflow-hidden" style={stroke}>
-                <span className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5", fill)} />
+                <span data-fill className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5", fill)} />
               </span>
             ) : state === "error" ? (
-              <span className={cn("absolute inset-0 opacity-40", FILL.error)} style={stroke} />
+              <span data-fill className={cn("absolute inset-0 opacity-40", FILL.error)} style={stroke} />
             ) : null
           ) : (
             <Drawn ratio={share} className="inset-0">
-              <span className={cn("absolute inset-0", fill)} style={stroke} />
+              <span data-fill className={cn("absolute inset-0", fill)} style={stroke} />
             </Drawn>
           )}
         </>
       ) : share === null ? (
         running ? (
-          <span className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full", fill)} />
+          <span data-fill className={cn("progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full", fill)} />
         ) : state === "error" ? (
-          <span className={cn("absolute inset-0 rounded-full opacity-40", FILL.error)} />
+          <span data-fill className={cn("absolute inset-0 rounded-full opacity-40", FILL.error)} />
         ) : null
       ) : (
         <span
+          data-fill
           className={cn("absolute inset-0 rounded-full transition-transform duration-500 ease-out", fill)}
           style={{ transform: `translateX(${(share - 1) * 100}%)` }}
         />

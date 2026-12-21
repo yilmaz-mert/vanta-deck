@@ -558,6 +558,23 @@
   --faint: color-mix(in srgb, var(--text-faint) 86%, black);
 }
 
+/*
+ * Elevation (docs/DESIGN.md): layered, toned by the palette's `--shade`, light from above.
+ * `float` = menus, lists, tooltips, small pills; `lift` = dialogs, notices, the game page's cover.
+ * Inline so `--shade` resolves on the element (a palette preview paints its own).
+ */
+@theme inline {
+  --shadow-float: 0 1px 2px color-mix(in srgb, var(--shade) 30%, transparent), 0 6px 14px -6px color-mix(in srgb, var(--shade) 50%, transparent), 0 18px 36px -14px color-mix(in srgb, var(--shade) 70%, transparent);
+  --shadow-lift: 0 2px 4px color-mix(in srgb, var(--shade) 25%, transparent), 0 12px 24px -10px color-mix(in srgb, var(--shade) 45%, transparent), 0 32px 64px -24px var(--shade);
+}
+
+/* Motion tokens (docs/DESIGN.md, `lib/motion.ts`): also what Tailwind's `ease-out` / `ease-in-out` mean. */
+@theme {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --ease-soft: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
@@ -732,7 +749,7 @@
 }
 @utility progress-indeterminate {
   @media (prefers-reduced-motion: no-preference) {
-    animation: progress-sweep 1.3s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    animation: progress-sweep 1.3s var(--ease-in-out) infinite;
   }
 }
 
@@ -778,7 +795,7 @@
     animation: palette-overlay-in 120ms ease-out;
   }
   .palette-content[data-state="open"] {
-    animation: palette-content-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: palette-content-in 170ms var(--ease-out);
   }
   .dialog-content[data-state="open"] {
     animation: dialog-content-in 150ms ease-out;
@@ -797,7 +814,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .popover-content[data-state="open"] {
-    animation: popover-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: popover-in 150ms var(--ease-out);
   }
 }
 
@@ -807,7 +824,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .reveal-in {
-    animation: reveal-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: reveal-in 180ms var(--ease-out);
   }
 }
 
@@ -836,7 +853,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .scan-beam {
-    animation: scan-beam 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    animation: scan-beam 1.6s var(--ease-in-out) infinite;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -993,4 +1010,25 @@
 [data-window-hidden="true"] *::before,
 [data-window-hidden="true"] *::after {
   animation-play-state: paused !important;
+}
+
+/*
+ * Windows contrast themes (forced colours, docs/DESIGN.md): the system repaints backgrounds with
+ * its own colours, which would hide everything drawn as a mask over `bg-current` and every fill.
+ * Brush drawings keep the text colour; washes and the brush stains behind a choice are decoration
+ * and go, an outline marks the choice; progress fills and the switch use the system's highlight.
+ */
+@media (forced-colors: active) {
+  /* `!important`: the logo paints its ink inline. */
+  [data-ink="art"] { forced-color-adjust: none; background-color: CanvasText !important; }
+  [data-ink="wash"] { display: none; }
+  [role="tab"][aria-selected="true"],
+  [aria-current="page"],
+  label:has(> input[type="radio"]:checked) { outline: 2px solid Highlight; outline-offset: -2px; }
+  [role="progressbar"] { border: 1px solid CanvasText; }
+  [data-fill] { forced-color-adjust: none; background-color: Highlight; }
+  [role="switch"] { forced-color-adjust: none; background-color: Canvas; border-color: CanvasText; }
+  [role="switch"] > span { background-color: CanvasText; }
+  [role="switch"][aria-checked="true"] { background-color: Highlight; border-color: Highlight; }
+  [role="switch"][aria-checked="true"] > span { background-color: HighlightText; }
 }

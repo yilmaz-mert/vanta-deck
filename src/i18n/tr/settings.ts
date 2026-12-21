@@ -84,7 +84,7 @@ export const settings = {
     accentFor: { dark: "Koyu tema", light: "Açık tema" },
     preview: { button: "Düğme", link: "Bağlantı" },
     paletteAccent: "Paletin rengi",
-    accents: { indigo: "İndigo", blue: "Mavi", teal: "Turkuaz", green: "Yeşil", amber: "Kehribar", rose: "Gül" },
+    accents: { shu: "Zencefre (朱)", kikyo: "Kikyō moru (桔梗)", moegi: "Moegi yeşili (萌葱)", tetsukon: "Tetsukon laciverti (鉄紺)", rikyu: "Rikyū grisi (利休鼠)", cha: "Çay kahvesi (茶)" },
     customAccent: "Özel renk (hex)",
     apply: "Uygula",
     picker: {

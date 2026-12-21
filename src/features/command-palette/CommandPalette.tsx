@@ -40,7 +40,7 @@ export function CommandPalette() {
       filter={filterByTitle}
       loop
       overlayClassName="palette-overlay fixed inset-0 z-50 bg-scrim backdrop-blur-[2px]"
-      contentClassName="palette-content fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-48px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-hairline-strong bg-elevated shadow-2xl shadow-shade outline-none"
+      contentClassName="palette-content fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-48px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-hairline-strong bg-elevated shadow-lift outline-none"
     >
       <div className="flex items-center gap-3 border-b border-hairline px-4">
         <Search className="size-4 shrink-0 text-faint" aria-hidden />
