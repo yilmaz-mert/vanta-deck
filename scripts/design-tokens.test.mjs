@@ -50,6 +50,12 @@ test("a busy button keeps its label; only the icon turns into the loader (BusyBu
   assert.deepEqual(stripLabels, []);
 });
 
+test("the signature typeface stays in its signature places (docs/DESIGN.md)", () => {
+  const PLACES = ["components/ui/empty-state.tsx"];
+  const used = files.filter(({ text }) => /\bfont-signature\b|--display-font/.test(text)).map(({ path }) => path.replaceAll("\\", "/"));
+  assert.deepEqual(used.sort(), PLACES);
+});
+
 test("motion curves come from lib/motion.ts or the --ease-* tokens (docs/DESIGN.md)", () => {
   const code = readdirSync(SRC, { recursive: true })
     .map((path) => path.replaceAll("\\", "/"))

@@ -1,6 +1,8 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
+/* Signature places only (`font-signature`): the weight and Flair axes. */
+@import "@fontsource-variable/commissioner/flar.css";
 @import "tailwindcss";
 
 /* A window tall enough (16:9 full screen at 1080p and up) for a page to fill it instead of scrolling. */
@@ -514,6 +516,19 @@
 }
 [data-font="system"] {
   --ui-font: "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+}
+
+/*
+ * The signature typeface (docs/DESIGN.md): Commissioner with its Flair axis at full, so the stroke
+ * ends widen like a brush pressing and lifting. Only where ink would be at home: the title of an
+ * empty or error page (`EmptyState`). Body text keeps the chosen UI font; a test holds the list.
+ */
+:root {
+  --display-font: "Commissioner Variable", var(--ui-font);
+}
+@utility font-signature {
+  font-family: var(--display-font);
+  font-variation-settings: "FLAR" 100;
 }
 
 :root {

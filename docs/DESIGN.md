@@ -13,7 +13,7 @@ Oyun oynarken uygulama yük olmamalı: görünmezken hareket etmez, ekran kartı
 1. **Mürekkep az ve yerinde.** Mürekkep yalnızca imza yerlerinde: boş durumlar, yükleyici, oyun durumu işaretleri, logo, açılış ekranı ve birkaç vurgu. İş yapan ikonlar lucide'dir; mürekkep bir düğmeyi, menüyü ya da tabloyu süslemez.
 2. **Hiçbir şey zıplamaz.** Kip, profil, dil ya da veri değişince yerleşim 0 px kayar. Açılan şey yer açarken yumuşakça açar; görünmez ama tıklanamaz duran "hayalet" durum yoktur: bir seçenek ya vardır ya yoktur.
 3. **Renk rol taşır.** Vurgu = eylem ve şu an olan iş. Biten iş renksizdir. Amber yalnızca uyarı, kırmızı yalnızca hatadır; hiçbir veri kategorisi bu ikisini kullanmaz. Ekranda tek birincil eylem olur.
-4. **Sayılar mono, cümleler sakin.** Ölçülen her şey (süre, boyut, sıcaklık, hız, sürüm) JetBrains Mono ve sabit genişlikte durur, değişirken titremez. Cümledeki sayı cümlenin yazı tipinde kalır.
+4. **Sayılar mono, cümleler sakin.** Ölçülen her şey (süre, boyut, sıcaklık, hız, sürüm) JetBrains Mono ve sabit genişlikte durur, değişirken titremez. Cümledeki sayı cümlenin yazı tipinde kalır. İmza yazısı ayrıdır: boş ve hata sayfalarının başlığı Commissioner'la (fırça baskısı gibi genişleyen harf uçları, 20 px) yazılır; gövde ve öteki başlıklar seçilen arayüz yazı tipinde kalır. Açılış ekranının yazısı kullanıcının tasarımıdır, ona dokunulmaz.
 5. **Hareket anlam taşıdığında.** Hareket bir şeyin nereden gelip nereye gittiğini söyler; süs için oynamaz. Yalnızca `transform` ve `opacity`, kısa ve yumuşak eğrilerle; sık kullanılan şey (palet, menü) neredeyse hiç oynamaz. Sistemde "animasyonları azalt" açıksa saygı gösterilir.
 
 ## Böyle görünmesin

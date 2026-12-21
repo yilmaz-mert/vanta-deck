@@ -36,7 +36,7 @@ export function EmptyState({
           <Icon className="size-5 text-muted-foreground" strokeWidth={1.75} aria-hidden />
         </div>
       )}
-      <h2 className="mt-4 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
+      <h2 className="font-signature mt-4 text-[20px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
       <p className="mt-1.5 max-w-[50ch] text-[13px] leading-relaxed text-muted-foreground">{description}</p>
       {children}
     </div>
