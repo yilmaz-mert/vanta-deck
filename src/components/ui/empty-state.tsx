@@ -30,7 +30,7 @@ export function EmptyState({
       )}
     >
       {art ? (
-        <InkArt name={art} width={art === "ensoOpen" ? 104 : art === "errorBlot" ? 132 : undefined} className="text-faint" />
+        <InkArt name={art} settle width={art === "ensoOpen" ? 104 : art === "errorBlot" ? 132 : undefined} className="text-faint" />
       ) : (
         <div className="grid size-11 place-items-center rounded-xl border border-hairline bg-surface">
           <Icon className="size-5 text-muted-foreground" strokeWidth={1.75} aria-hidden />

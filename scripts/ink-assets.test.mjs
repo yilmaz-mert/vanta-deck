@@ -23,7 +23,22 @@ test("every drawing is a small RGBA mask", () => {
     assert.ok(bytes <= 64 * 1024, `${file}: ${bytes} bytes`);
     total += bytes;
   }
-  assert.ok(total <= 256 * 1024, `all drawings: ${total} bytes`);
+  // 384 KB since the wet drawings and the washi edge (plan 2, 2026-12-22): they only add to the
+  // installer, a mask loads when its screen opens.
+  assert.ok(total <= 384 * 1024, `all drawings: ${total} bytes`);
+});
+
+test("every wet drawing (InkArt's WET) has its dry one, at half its size", () => {
+  const block = source.slice(source.indexOf("const WET"), source.indexOf("const dried"));
+  const fileOf = Object.fromEntries([...source.matchAll(/import (\w+) from "@\/assets\/ink\/([a-z-]+\.png)"/g)].map((m) => [m[1], m[2]]));
+  const wet = [...block.matchAll(/src: (\w+), w:/g)].map((m) => fileOf[m[1]]);
+  assert.ok(wet.length > 0);
+  for (const file of wet) {
+    const dry = file.replace(/-wet\.png$/, ".png");
+    assert.ok(files.includes(dry), `${file} without ${dry}`);
+    const [a, b] = [header(file), header(dry)];
+    assert.deepEqual([a.w, a.h], [Math.floor(b.w / 2), Math.floor(b.h / 2)], file);
+  }
 });
 
 test("InkArt imports every drawing and knows its real size", () => {
