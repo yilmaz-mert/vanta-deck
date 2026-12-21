@@ -9,7 +9,7 @@ import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
-import { InkWash, tornEdge } from "@/components/brand/InkArt";
+import { InkWash } from "@/components/brand/InkArt";
 import { CoverPlate, GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { Badge } from "@/components/ui/badge";
@@ -162,7 +162,6 @@ function Stage() {
             loading="eager"
             decoding="async"
             draggable={false}
-            style={tornEdge}
             className="pointer-events-none absolute inset-0 size-full object-cover object-[center_35%]"
           />
           {/* The words stand on the page's own surface; the art shows on the right. */}
