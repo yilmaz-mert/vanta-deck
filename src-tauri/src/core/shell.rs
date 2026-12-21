@@ -5,7 +5,14 @@
 //!   program owns the combination, it logs a warning and carries on; the
 //!   result is reported by `core_status`.
 //! - [`show_main`] — used by the tray, by commands and by a second start of
-//!   the app (`tauri-plugin-single-instance`, wired in `lib.rs`).
+//!   the app (`tauri-plugin-single-instance`, wired in `lib.rs`). `main` is
+//!   not always there (`--tray` starts without it): then it is built out of
+//!   sight first and shown once its page has drawn (`main_ready`, see
+//!   [`main_drawn`]) or after [`READY_WAIT`]. Asked again meanwhile, it is
+//!   still built once.
+//! - [`emit_to_main`] — an event for `main`'s page. Until that page listens
+//!   (it says `main_ready`), events wait here, in order: one sent just after
+//!   [`show_main`] is not lost while the window is still being built.
 //! - [`on_window_event`] — closing `main` hides it to the tray instead of
 //!   exiting; real exit is only [`request_quit`] (tray menu, palette, widget).
 //!   Minimizing it puts its page to rest.
@@ -13,8 +20,8 @@
 //!   know too.
 //! - [`request_quit`] — quits at once, unless that would cut something short
 //!   (`core::busy`: an engine install, a game being moved, a restore): then
-//!   `main` comes forward and asks. Only its answer (`confirm_quit`, a command
-//!   no other window may call) quits anyway.
+//!   `main` comes forward (built if need be) and asks. Only its answer
+//!   (`confirm_quit`, a command no other window may call) quits anyway.
 //! - [`shown_windows`] — the windows somebody can see right now.
 //! - Commands: `show_main_window`, `hide_main_window`, `quit_app`,
 //!   `confirm_quit`.
@@ -23,10 +30,16 @@
 //! widget, which hides itself (see `tray`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
+use serde::Serialize;
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, PhysicalSize, Webview, WebviewWindow, Window, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tokio::sync::oneshot;
 
+use super::appearance;
 use super::busy::Busy;
 use super::error::{AppError, AppResult};
 use super::splash;
@@ -42,16 +55,30 @@ pub const QUIT_BLOCKED_EVENT: &str = "vanta://quit-blocked";
 /// Pages another window may ask `main` to open.
 const NAVIGABLE_PAGES: [&str; 1] = ["downloads"];
 pub const PALETTE_SHORTCUT_LABEL: &str = "Alt+Shift+V";
+/// A new `main` whose page says nothing is shown as it is after this long.
+const READY_WAIT: Duration = Duration::from_secs(3);
+/// Events kept for a page that does not listen yet; the oldest go first.
+const MAILBOX_LIMIT: usize = 32;
 
+/// Managed before `setup` runs (`lib.rs`): a second start may ask for `main` at once.
 #[derive(Default)]
 pub struct ShellState {
     palette_shortcut_registered: AtomicBool,
     main_minimized: AtomicBool,
+    /// `main` is being built; it is shown when its page has drawn.
+    building: AtomicBool,
+    /// Where the page of the `main` being built says that it has drawn.
+    drawn: Mutex<Option<oneshot::Sender<()>>>,
+    mailbox: Mutex<Mailbox>,
 }
 
 impl ShellState {
     pub fn palette_shortcut_registered(&self) -> bool {
         self.palette_shortcut_registered.load(Ordering::Relaxed)
+    }
+
+    fn mailbox(&self) -> MutexGuard<'_, Mailbox> {
+        self.mailbox.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `main` got another size: whether that minimized it (`true`) or brought
@@ -62,9 +89,43 @@ impl ShellState {
     }
 }
 
-pub fn init(app: &AppHandle) {
-    app.manage(ShellState::default());
+/// An event for `main`'s page and what it carries.
+type Letter = (&'static str, Value);
 
+/// What [`emit_to_main`] sends, and what waits for a page that does not listen yet.
+#[derive(Debug, Default)]
+struct Mailbox {
+    /// The page has said `main_ready` and `main` has not gone since.
+    listening: bool,
+    waiting: Vec<Letter>,
+}
+
+impl Mailbox {
+    /// The letter to send now, or `None`: it waits.
+    fn post(&mut self, letter: Letter) -> Option<Letter> {
+        if self.listening {
+            return Some(letter);
+        }
+        if self.waiting.len() == MAILBOX_LIMIT {
+            self.waiting.remove(0);
+        }
+        self.waiting.push(letter);
+        None
+    }
+
+    /// The page listens: what waited, in the order it came.
+    fn open(&mut self) -> Vec<Letter> {
+        self.listening = true;
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// `main` is gone: its next page has to say that it listens.
+    fn close(&mut self) {
+        self.listening = false;
+    }
+}
+
+pub fn init(app: &AppHandle) {
     let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyV);
     let registered = app.global_shortcut().on_shortcut(shortcut, |app, _shortcut, event| {
         if event.state == ShortcutState::Pressed {
@@ -86,8 +147,41 @@ fn open_command_palette(app: &AppHandle) {
     if let Err(err) = show_main(app) {
         tracing::warn!(error = %err, "could not show main window for palette");
     }
-    if let Err(err) = app.emit_to(MAIN_WINDOW, OPEN_PALETTE_EVENT, ()) {
-        tracing::warn!(error = %err, "could not emit open-command-palette");
+    emit_to_main(app, OPEN_PALETTE_EVENT, ());
+}
+
+/// Sends `event` to `main`'s page, or keeps it until that page listens (see
+/// the module docs). Failures are logged: the caller has nobody to tell.
+pub fn emit_to_main(app: &AppHandle, event: &'static str, payload: impl Serialize) {
+    let payload = match serde_json::to_value(payload) {
+        Ok(payload) => payload,
+        Err(err) => return tracing::warn!(error = %err, event, "could not write an event for the main window"),
+    };
+    let Some(shell) = app.try_state::<ShellState>() else { return };
+    // Taken out before it is sent: a listener in Rust must not find the box locked.
+    let now = shell.mailbox().post((event, payload));
+    if let Some(letter) = now {
+        send(app, letter);
+    }
+}
+
+fn send(app: &AppHandle, (event, payload): Letter) {
+    if let Err(err) = app.emit_to(MAIN_WINDOW, event, payload) {
+        tracing::warn!(error = %err, event, "could not send an event to the main window");
+    }
+}
+
+/// `main`'s page has drawn and listens (`main_ready`): a `main` being built
+/// may be shown, and the events that waited for it go now.
+pub fn main_drawn(app: &AppHandle) {
+    let Some(shell) = app.try_state::<ShellState>() else { return };
+    if let Some(drawn) = shell.drawn.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        // Nobody waits any more: the window was shown without the answer.
+        let _ = drawn.send(());
+    }
+    let waited = shell.mailbox().open();
+    for letter in waited {
+        send(app, letter);
     }
 }
 
@@ -136,16 +230,69 @@ pub fn main_in_view(app: &AppHandle) -> bool {
     app.get_webview_window(MAIN_WINDOW).is_some_and(|main| main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false))
 }
 
-/// Restores, shows and focuses `main`; the opening animation makes way.
+/// Restores, shows and focuses `main`; the opening animation makes way. A
+/// `main` that is not there is built first and shown when its page has drawn.
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
     splash::dismiss(app);
-    let Some(main) = app.get_webview_window(MAIN_WINDOW) else {
-        tracing::warn!("main window missing");
-        return Ok(());
-    };
+    let building = app.try_state::<ShellState>().is_some_and(|s| s.building.load(Ordering::SeqCst));
+    match app.get_webview_window(MAIN_WINDOW) {
+        Some(main) if !building => bring_forward(&main),
+        _ => {
+            build_main(app);
+            Ok(())
+        }
+    }
+}
+
+fn bring_forward(main: &WebviewWindow) -> tauri::Result<()> {
     main.unminimize()?;
-    set_shown(&main, true)?;
+    set_shown(main, true)?;
     main.set_focus()
+}
+
+/// Builds `main` in the background and shows it. One at a time: whoever asks
+/// meanwhile gets the same window.
+fn build_main(app: &AppHandle) {
+    let Some(shell) = app.try_state::<ShellState>() else { return };
+    if shell.building.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = build_unseen(&app).await;
+        if let Err(err) = &built {
+            tracing::warn!(error = %err, "could not build the main window");
+        }
+        let handle = app.clone();
+        // On the thread that also handles the clicks: none comes in between.
+        let finished = app.run_on_main_thread(move || {
+            handle.state::<ShellState>().building.store(false, Ordering::SeqCst);
+            if let Ok(main) = built
+                && let Err(err) = bring_forward(&main)
+            {
+                tracing::warn!(error = %err, "could not show the main window it built");
+            }
+        });
+        if let Err(err) = finished {
+            tracing::warn!(error = %err, "could not finish the main window");
+        }
+    });
+}
+
+/// `main`, built out of sight, once its page has drawn (or [`READY_WAIT`] is over).
+async fn build_unseen(app: &AppHandle) -> AppResult<WebviewWindow> {
+    let started = Instant::now();
+    let (drawn, seen) = oneshot::channel();
+    *app.state::<ShellState>().drawn.lock().unwrap_or_else(PoisonError::into_inner) = Some(drawn);
+    let handle = app.clone();
+    // Never on the main thread: that thread creates the webview, so it must not be the one waiting.
+    let main = tauri::async_runtime::spawn_blocking(move || appearance::create_main(&handle)).await??;
+    let built = started.elapsed();
+    if tokio::time::timeout(READY_WAIT, seen).await.is_err() {
+        tracing::warn!("the main window's page did not answer in time; taking it as it is");
+    }
+    tracing::info!(window_ms = built.as_millis(), drawn_ms = started.elapsed().as_millis(), "main window built");
+    Ok(main)
 }
 
 /// Shows `main` on the Downloads page: a notification about a download was clicked.
@@ -153,9 +300,7 @@ pub fn open_downloads(app: &AppHandle) {
     if let Err(err) = show_main(app) {
         tracing::warn!(error = %err, "could not show the window for a notification");
     }
-    if let Err(err) = app.emit_to(MAIN_WINDOW, NAVIGATE_EVENT, "downloads") {
-        tracing::warn!(error = %err, "could not ask main to change page");
-    }
+    emit_to_main(app, NAVIGATE_EVENT, "downloads");
 }
 
 fn hide_main(app: &AppHandle) -> tauri::Result<()> {
@@ -168,14 +313,15 @@ fn hide_main(app: &AppHandle) -> tauri::Result<()> {
 /// Quits, or asks first when something would be cut short (see the module docs).
 pub fn request_quit(app: &AppHandle) {
     let cut_short = app.state::<Busy>().ends_with_app();
-    // Without `main` there is nobody to ask.
-    if cut_short.is_empty() || app.get_webview_window(MAIN_WINDOW).is_none() {
+    if cut_short.is_empty() {
         return quit(app);
     }
     tracing::info!(count = cut_short.len(), "quitting needs the user's confirmation");
-    if let Err(err) = show_main(app).and_then(|()| app.emit_to(MAIN_WINDOW, QUIT_BLOCKED_EVENT, cut_short)) {
-        tracing::warn!(error = %err, "could not ask before quitting");
+    // A `main` that is not there is built for the question.
+    if let Err(err) = show_main(app) {
+        tracing::warn!(error = %err, "could not show the window to ask before quitting");
     }
+    emit_to_main(app, QUIT_BLOCKED_EVENT, cut_short);
 }
 
 fn quit(app: &AppHandle) {
@@ -213,6 +359,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 tracing::warn!(error = %err, minimized, "could not tell the page about its window");
             }
         }
+        WindowEvent::Destroyed => {
+            if let Some(shell) = window.try_state::<ShellState>() {
+                shell.mailbox().close();
+                // The next `main` starts as any window does: not minimized.
+                shell.main_minimized.store(false, Ordering::Relaxed);
+            }
+        }
         _ => {}
     }
 }
@@ -242,10 +395,8 @@ fn navigable(page: &str) -> AppResult<&'static str> {
 pub fn show_main_window(app: AppHandle, page: Option<String>) -> AppResult<()> {
     let page = page.as_deref().map(navigable).transpose()?;
     show_main(&app)?;
-    if let Some(page) = page
-        && let Err(err) = app.emit_to(MAIN_WINDOW, NAVIGATE_EVENT, page)
-    {
-        tracing::warn!(error = %err, "could not ask main to change page");
+    if let Some(page) = page {
+        emit_to_main(&app, NAVIGATE_EVENT, page);
     }
     Ok(())
 }
@@ -282,6 +433,35 @@ mod tests {
         assert_eq!(state.minimize_changed(none), None, "told once");
         assert_eq!(state.minimize_changed(some), Some(false));
         assert_eq!(state.minimize_changed(PhysicalSize::new(1281, 800)), None);
+    }
+
+    fn letter(n: usize) -> Letter {
+        (NAVIGATE_EVENT, Value::from(n))
+    }
+
+    #[test]
+    fn events_wait_for_a_page_that_listens_and_keep_their_order() {
+        let mut mailbox = Mailbox::default();
+        assert_eq!(mailbox.post(letter(1)), None, "no page listens yet");
+        assert_eq!(mailbox.post(letter(2)), None);
+        assert_eq!(mailbox.open(), vec![letter(1), letter(2)]);
+        assert_eq!(mailbox.post(letter(3)), Some(letter(3)), "sent at once while it listens");
+        assert!(mailbox.open().is_empty(), "nothing is sent twice");
+        mailbox.close();
+        assert_eq!(mailbox.post(letter(4)), None, "main went: the next page has to listen first");
+        assert_eq!(mailbox.open(), vec![letter(4)]);
+    }
+
+    #[test]
+    fn a_page_that_never_listens_keeps_only_the_newest_events() {
+        let mut mailbox = Mailbox::default();
+        for n in 0..=MAILBOX_LIMIT {
+            assert_eq!(mailbox.post(letter(n)), None);
+        }
+        let kept = mailbox.open();
+        assert_eq!(kept.len(), MAILBOX_LIMIT);
+        assert_eq!(kept.first(), Some(&letter(1)), "the oldest went");
+        assert_eq!(kept.last(), Some(&letter(MAILBOX_LIMIT)));
     }
 
     #[test]

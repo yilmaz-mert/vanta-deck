@@ -137,9 +137,11 @@ pub fn splash_done(app: AppHandle) -> AppResult<()> {
 }
 
 /// `main` has rendered. `true`: the splash is still up, so `main` keeps its
-/// content back until [`SPLASH_OVER_EVENT`].
+/// content back until [`SPLASH_OVER_EVENT`]. A `main` built later (not at
+/// start) is shown by `shell` now.
 #[tauri::command]
 pub fn main_ready(app: AppHandle) -> AppResult<bool> {
+    shell::main_drawn(&app);
     report(&app, |p| p.main_ready = true);
     Ok(waiting(&app))
 }

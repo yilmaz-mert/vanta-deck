@@ -89,6 +89,7 @@ pub fn run() {
         .manage(bus)
         .manage(busy)
         .manage(taskbar::Taskbar::default())
+        .manage(shell::ShellState::default())
         .on_window_event(|window, event| {
             shell::on_window_event(window, event);
             splash::on_window_event(window, event);
@@ -294,11 +295,15 @@ pub fn run() {
         Ok(app) => {
             // The event loop ends the process itself: the log's queue is written out at `Exit`.
             let mut logging = Some(logging);
-            app.run(move |app, event| {
-                if let RunEvent::Exit = event {
+            app.run(move |app, event| match event {
+                // The last window went (`main` may close while the app goes on in
+                // the tray); only a real exit (`app.exit`, with a code) ends it.
+                RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+                RunEvent::Exit => {
                     wind_down(app);
                     drop(logging.take());
                 }
+                _ => {}
             })
         }
         Err(err) => {

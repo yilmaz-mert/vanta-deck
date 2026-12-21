@@ -340,9 +340,7 @@ fn ask(app: &AppHandle) {
     if let Err(err) = shell::show_main(app) {
         tracing::warn!(error = %err, "could not show the window for the update");
     }
-    if let Err(err) = app.emit_to(shell::MAIN_WINDOW, ASK_EVENT, ()) {
-        tracing::warn!(error = %err, "could not ask about the update");
-    }
+    shell::emit_to_main(app, ASK_EVENT, ());
 }
 
 /// The notification's words; the version is `x.y.z` from our own manifest.
