@@ -12,6 +12,9 @@
 //!
 //! Logging never keeps the app from starting: without a folder, only the
 //! console is written to.
+//!
+//! A release build has no console: [`log_panics`] is what makes a panic in a
+//! library's task or thread leave a line.
 
 use std::fs;
 use std::io::{self, Write};
@@ -89,6 +92,23 @@ pub fn init(identifier: &str) -> Logging {
         tracing::warn!(error = %err, "{what}");
     }
     logging
+}
+
+/// From now on a panic anywhere in the process is logged, then handled as
+/// before. Process-wide, so only `run()` calls it, never [`init`] (tests do).
+pub fn log_panics() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let at = info.location().map(|l| format!("{}:{}", short_source(l.file()), l.line())).unwrap_or_default();
+        tracing::error!(%at, panic = info.payload_as_str().unwrap_or("?"), "a thread panicked");
+        before(info);
+    }));
+}
+
+/// A library's source file from its own folder on (`tokio-1.52.0\src\…`):
+/// what stands before it is a folder of the PC that built the app.
+fn short_source(file: &str) -> &str {
+    file.rsplit_once("index.crates.io-").and_then(|(_, rest)| rest.split_once(['\\', '/'])).map_or(file, |(_, rest)| rest)
 }
 
 /// Says once at start-up when the folder written to is not the one Tauri
@@ -381,6 +401,13 @@ mod tests {
         let next = budget.count(6, 10);
         assert!(next.turned && !next.crossed);
         assert!(passes(&Level::INFO, &budget, 6));
+    }
+
+    #[test]
+    fn a_panic_names_the_library_not_the_folders_of_the_build_pc() {
+        let theirs = r"C:\Users\ci\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\librqbit-9.1.0\src\session.rs";
+        assert_eq!(short_source(theirs), r"librqbit-9.1.0\src\session.rs");
+        assert_eq!(short_source(r"src\core\db.rs"), r"src\core\db.rs");
     }
 
     #[test]

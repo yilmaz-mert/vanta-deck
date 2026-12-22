@@ -49,8 +49,8 @@ impl Known {
 }
 
 /// The keys whose values are the user's own names: game titles, rule names,
-/// folders, hosts of a catalog they added.
-const NAME_KEYS: &str = "title|name|game|rule|folder|file|path|account|host|domain|source|label";
+/// folders, hosts of a catalog they added. And a panic's text, which may hold any of them.
+const NAME_KEYS: &str = "title|name|game|rule|folder|file|path|account|host|domain|source|label|panic";
 
 struct Masks {
     stamp: Regex,
@@ -378,6 +378,7 @@ mod tests {
             ("verifying host=my-catalog.example.org", "verifying host=<name>"),
             ("label=Kasa fanı 2 rpm=900", "label=<name> rpm=900"),
             (r#"event=GameLaunched { title: "Hollow Knight", game_id: "a1" }"#, r#"event=GameLaunched { title: <name>, game_id: "a1" }"#),
+            (r#"a thread panicked at=librqbit-9.1.0\src\session.rs:12 panic="no file D:\\Oyunlar\\Hades II""#, r"a thread panicked at=librqbit-9.1.0\src\session.rs:12 panic=<name>"),
             // IP addresses.
             ("peer 85.105.12.200:51413 left", "peer <ip>:51413 left"),
             ("dns servers 1.1.1.1 and 2606:4700:4700::1111", "dns servers <ip> and <ip>"),

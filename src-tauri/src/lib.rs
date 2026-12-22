@@ -7,16 +7,19 @@
 mod core;
 mod modules;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::{Manager, RunEvent};
 
 use crate::core::away_log::{self, AwayLog};
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
+use crate::core::error::AppResult;
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
-use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, retired, secrets, shell, splash, taskbar, tray};
+use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, retired, secrets, shell, splash, start_error, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -33,7 +36,10 @@ pub fn run() {
     let context = tauri::generate_context!();
     // Kept until the app exits: dropping it writes out the log file's queue.
     let logging = logging::init(&context.config().identifier);
-    let log_dir = logging.dir().map(std::path::Path::to_path_buf);
+    logging::log_panics();
+    let log_dir = logging.dir().map(Path::to_path_buf);
+    // Shared with `setup`, which ends the process itself when the start fails.
+    let logging = Arc::new(Mutex::new(Some(logging)));
 
     let bus = EventBus::new(event_bus::DEFAULT_CAPACITY);
     let busy = Busy::default();
@@ -59,33 +65,15 @@ pub fn run() {
         // Used from Rust only: the webview has no `updater:*` permission.
         .plugin(update::plugin())
         .setup({
-            let (bus, busy, holders) = (bus.clone(), busy.clone(), HeldFolders::default());
+            let (bus, busy, logging) = (bus.clone(), busy.clone(), Arc::clone(&logging));
             move |app| {
-                secrets::init(&app.config().identifier);
-                logging::check_dir(log_dir.as_deref(), &app.path().app_log_dir()?);
-                event_bus::spawn_event_logger(&bus);
-                let data_dir = app.path().app_data_dir()?;
-                std::fs::create_dir_all(&data_dir)?;
-                let db = Db::open(&data_dir.join(db::DB_FILE))?;
-                app.manage(db.clone());
-                retired::spawn_cleanup(&data_dir);
-                library::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
-                catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
-                torrent::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
-                storage::init(app.handle(), db.clone(), &data_dir);
-                maintenance::init(app.handle(), db.clone(), &data_dir);
-                network::init(app.handle(), db.clone(), &bus)?;
-                hardware::init(app.handle(), db.clone(), &bus)?;
-                automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
-                cloud_save::init(app.handle(), db.clone(), bus.clone(), &busy, &holders, &data_dir)?;
-                update::init(app.handle(), db, &busy, &data_dir, wind_down)?;
-                main_sleep::init(app.handle(), &bus);
-                // After every state a page may ask for, before anything that looks up a window.
-                appearance::create_windows(app, &data_dir)?;
-                tray::init(app.handle())?;
-                shell::init(app.handle());
-                shell::windows_built(app.handle());
-                tracing::info!("Vanta Deck ready");
+                if let Err(err) = start(app, &bus, &busy, log_dir.as_deref()) {
+                    tracing::error!(error = %err, "the app could not start");
+                    start_error::tell(app.handle(), &err, log_dir.as_deref());
+                    close_log(&logging);
+                    // Handed on, it would only become a panic inside Tauri.
+                    std::process::exit(1);
+                }
                 Ok(())
             }
         })
@@ -301,24 +289,59 @@ pub fn run() {
     match result {
         Ok(app) => {
             // The event loop ends the process itself: the log's queue is written out at `Exit`.
-            let mut logging = Some(logging);
             app.run(move |app, event| match event {
                 // The last window went (`main` may close while the app goes on in
                 // the tray); only a real exit (`app.exit`, with a code) ends it.
                 RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
                 RunEvent::Exit => {
                     wind_down(app);
-                    drop(logging.take());
+                    close_log(&logging);
                 }
                 _ => {}
             })
         }
         Err(err) => {
             tracing::error!(error = %err, "Tauri runtime exited with an error");
-            drop(logging);
+            close_log(&logging);
             std::process::exit(1);
         }
     }
+}
+
+/// Opens the database, starts the modules and builds the windows.
+fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Path>) -> AppResult<()> {
+    let holders = HeldFolders::default();
+    secrets::init(&app.config().identifier);
+    logging::check_dir(log_dir, &app.path().app_log_dir()?);
+    event_bus::spawn_event_logger(bus);
+    let data_dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&data_dir)?;
+    let db = Db::open(&data_dir.join(db::DB_FILE))?;
+    app.manage(db.clone());
+    retired::spawn_cleanup(&data_dir);
+    library::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+    torrent::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    storage::init(app.handle(), db.clone(), &data_dir);
+    maintenance::init(app.handle(), db.clone(), &data_dir);
+    network::init(app.handle(), db.clone(), bus)?;
+    hardware::init(app.handle(), db.clone(), bus)?;
+    automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
+    cloud_save::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    update::init(app.handle(), db, busy, &data_dir, wind_down)?;
+    main_sleep::init(app.handle(), bus);
+    // After every state a page may ask for, before anything that looks up a window.
+    appearance::create_windows(app, &data_dir)?;
+    tray::init(app.handle())?;
+    shell::init(app.handle());
+    shell::windows_built(app.handle());
+    tracing::info!("Vanta Deck ready");
+    Ok(())
+}
+
+/// Writes out the log file's queue; nothing is written to the file after it.
+fn close_log(logging: &Mutex<Option<logging::Logging>>) {
+    drop(logging.lock().unwrap_or_else(PoisonError::into_inner).take());
 }
 
 /// Puts away what the app changed, before it ends. Runs once: at a normal exit,
