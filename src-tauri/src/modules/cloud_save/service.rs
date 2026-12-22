@@ -4,8 +4,9 @@
 //! and Credential Manager off the async workers.
 //!
 //! How saves are kept from being lost here (Step 7.2):
-//! - a closed game is *owed* a backup from the moment it exits until one
-//!   succeeded; what is still owed is caught up on at the next start;
+//! - a game is *owed* a backup from the moment it starts until one succeeded
+//!   after its exit; what is still owed is caught up on at the next start,
+//!   also when the game ended while the app was closed;
 //! - a backup never covers a part of the saves only (`archive`), never
 //!   uploads what the newest snapshot already holds (`sync`), and writes only
 //!   its own results, not the settings it started with (`repo`);
@@ -259,7 +260,8 @@ impl CloudSave {
             loop {
                 match rx.recv().await {
                     Ok(DomainEvent::GameLaunched { game_id, .. }) => {
-                        lock(&service.running).insert(game_id);
+                        lock(&service.running).insert(game_id.clone());
+                        service.note_owed_from_start(game_id);
                     }
                     Ok(DomainEvent::NeverStarted { game_id }) => {
                         lock(&service.running).remove(&game_id);
@@ -295,34 +297,28 @@ impl CloudSave {
         });
     }
 
-    /// Whether `game_id` is backed up on its own: both switches are on (a
-    /// rule's request skips them) and the game is not ignored.
-    async fn backs_up_itself(&self, game_id: &str, requested: bool) -> AppResult<bool> {
-        let id = game_id.to_owned();
-        self.db
-            .run(move |c| {
-                auto_ignore_known(c, unix_now())?;
-                let cfg = repo::config(c, &id)?.unwrap_or_else(|| SaveConfig::new(&id));
-                Ok(!cfg.ignored && (requested || (cfg.auto_backup && repo::settings(c)?.auto_backup)))
-            })
-            .await
+    /// The game's exit owes a backup, but nobody may be there to see it (the
+    /// app quits or crashes, the PC is shut down right after the game): it is
+    /// written down as the game starts, and the backup after the exit settles it.
+    fn note_owed_from_start(&self, game_id: String) {
+        let service = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let id = game_id.clone();
+            if let Err(err) = service.db.run(move |c| owe_if_automatic(c, &id, false, unix_now())).await {
+                tracing::warn!(error = %err, %game_id, "could not note that the game is owed a backup");
+            }
+        });
     }
 
     async fn auto_backup(&self, game_id: &str, requested: bool) -> AppResult<()> {
-        if !self.is_connected().await? || !self.backs_up_itself(game_id, requested).await? {
+        let id = game_id.to_owned();
+        // Written down before the wait: closing the app now, or during the
+        // upload, no longer loses this backup (`catch_up`).
+        if !self.db.run(move |c| owe_if_automatic(c, &id, requested, unix_now())).await? {
             return Ok(());
         }
         let game = self.game(game_id).await?;
-        // Written down before the wait: closing the app now, or during the
-        // upload, no longer loses this backup (`catch_up`).
-        let id = game.id.clone();
-        let delay = self
-            .db
-            .run(move |c| {
-                repo::owe_backup(c, &id, requested, unix_now())?;
-                Ok(repo::settings(c)?.backup_delay_secs)
-            })
-            .await?;
+        let delay = self.db.run(|c| repo::settings(c)).await?.backup_delay_secs;
         let waiting = self.jobs.wait(&game);
         self.progress(&game, SyncPhase::Queued, None, None);
         // Let the game finish writing (and cloud launchers settle).
@@ -340,8 +336,12 @@ impl CloudSave {
     }
 
     /// Nothing is owed to the game any more: it was backed up, had nothing to
-    /// back up, or the user stopped it. An exit after `began` stays owed.
+    /// back up, or the user stopped it. An exit after `began` stays owed, and
+    /// so does a game at play: it goes on writing its saves.
     async fn settle(&self, game: &GameRef, began: i64) {
+        if lock(&self.running).contains(&game.id) {
+            return;
+        }
         let id = game.id.clone();
         if let Err(err) = self.db.run(move |c| repo::settle_backup(c, &id, began)).await {
             tracing::warn!(error = %err, "could not settle an owed backup");
@@ -383,11 +383,18 @@ impl CloudSave {
             return Ok(());
         }
         for (game_id, requested) in self.db.run(|c| repo::owed_backups(c)).await? {
-            if !self.backs_up_itself(&game_id, requested).await? {
+            let id = game_id.clone();
+            if !self.db.run(move |c| backs_up_itself(c, &id, requested)).await? {
                 self.db.run(move |c| repo::forget_owed_backup(c, &game_id)).await?;
                 continue;
             }
             let game = self.game(&game_id).await?;
+            // At play again, or still from before the app closed (seen in the
+            // processes: not every open game is tracked): it stays owed.
+            let (running, subject) = (self.running.clone(), game.clone());
+            if !blocking(move || Ok(is_closed(&running, &subject))).await? {
+                continue;
+            }
             tracing::info!(%game_id, "catching up on a backup an earlier run still owed");
             match self.back_up_owed(&game, &CancelToken::default()).await {
                 // The connection is gone: the rest would fail the same way.
@@ -1829,6 +1836,24 @@ fn is_inside(exe: &Path, dir: &str) -> bool {
     dir.parent().is_some() && lower(exe.strip_prefix(r"\\?\").unwrap_or(&exe)).starts_with(&dir)
 }
 
+/// Whether `game_id` is backed up on its own: both switches are on (a rule's
+/// request skips them) and the game is not ignored.
+fn backs_up_itself(c: &rusqlite::Connection, game_id: &str, requested: bool) -> AppResult<bool> {
+    auto_ignore_known(c, unix_now())?;
+    let cfg = repo::config(c, game_id)?.unwrap_or_else(|| SaveConfig::new(game_id));
+    Ok(!cfg.ignored && (requested || (cfg.auto_backup && repo::settings(c)?.auto_backup)))
+}
+
+/// Owes the game a backup when it is backed up on its own and an account is
+/// connected. `true`: it is owed one now.
+fn owe_if_automatic(c: &rusqlite::Connection, game_id: &str, requested: bool, now: i64) -> AppResult<bool> {
+    if repo::setting(c, repo::KEY_ACCOUNT_EMAIL)?.is_none() || !backs_up_itself(c, game_id, requested)? {
+        return Ok(false);
+    }
+    repo::owe_backup(c, game_id, requested, now)?;
+    Ok(true)
+}
+
 /// Applies the built-in list of online games to the library.
 fn auto_ignore_known(c: &rusqlite::Connection, now: i64) -> AppResult<()> {
     for game in repo::games(c)? {
@@ -2143,6 +2168,28 @@ mod tests {
         assert!(exclude_if_online(&db, &online, "g").await?);
         assert!(ignored(&db, "g")?);
         Ok(())
+    }
+
+    /// The app closes while the game runs: no exit is ever seen, and only
+    /// what was written down as the game started is left.
+    #[test]
+    fn a_game_is_owed_its_backup_from_the_moment_it_starts() -> AppResult<()> {
+        let db = database_with_game("g", "Hades")?;
+        db.run_blocking(|c| {
+            assert!(!owe_if_automatic(c, "g", false, 10)?, "no account, nowhere to back up to");
+            repo::set_setting(c, repo::KEY_ACCOUNT_EMAIL, "a@b.c")?;
+            assert!(owe_if_automatic(c, "g", false, 10)?);
+            assert_eq!(repo::owed_backups(c)?, [("g".to_owned(), false)]);
+
+            // Settled by the backup of an exit that was seen; then switched off.
+            repo::settle_backup(c, "g", 20)?;
+            repo::update_config(c, "g", 20, |cfg| cfg.auto_backup = false)?;
+            assert!(!owe_if_automatic(c, "g", false, 30)?);
+            assert_eq!(repo::owed_backups(c)?, []);
+            assert!(owe_if_automatic(c, "g", true, 30)?, "a rule asks past the switches");
+            assert_eq!(repo::owed_backups(c)?, [("g".to_owned(), true)]);
+            Ok(())
+        })
     }
 
     #[test]
