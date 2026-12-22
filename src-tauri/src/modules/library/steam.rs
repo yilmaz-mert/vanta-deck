@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::tracker::normalize_path;
 pub use crate::core::store_roots::{Place, place_of};
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -86,14 +87,22 @@ pub fn apps_in(steamapps: &Path) -> Option<Vec<App>> {
     Some(apps)
 }
 
-/// The `steamapps` folder of every library Steam knows, its own first.
+/// The `steamapps` folder of every library Steam knows, its own first. Steam
+/// lists its own as well: read once, spelled as Steam does.
 pub fn libraries(root: &Path) -> Vec<PathBuf> {
     static PATH: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r#"(?i)"path"\s+"((?:[^"\\]|\\.)*)""#).ok());
     let own = root.join("steamapps");
     let listed = std::fs::read_to_string(own.join("libraryfolders.vdf")).unwrap_or_default();
     let mut all = vec![own];
     if let Some(path) = PATH.as_ref() {
-        all.extend(path.captures_iter(&listed).map(|found| PathBuf::from(found[1].replace("\\\\", "\\")).join("steamapps")));
+        for found in path.captures_iter(&listed) {
+            let library = PathBuf::from(found[1].replace("\\\\", "\\")).join("steamapps");
+            let key = normalize_path(&library.to_string_lossy());
+            match all.iter_mut().find(|known| normalize_path(&known.to_string_lossy()) == key) {
+                Some(known) => *known = library,
+                None => all.push(library),
+            }
+        }
     }
     all
 }
@@ -159,7 +168,13 @@ mod tests {
 
         assert_eq!(libraries(&root), std::slice::from_ref(&steamapps));
         std::fs::write(steamapps.join("libraryfolders.vdf"), "\"1\"\n{\n\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t\"apps\"\n\t{\n\t\t\"620\"\t\t\"1\"\n\t}\n}")?;
-        assert_eq!(libraries(&root), [steamapps, PathBuf::from(r"D:\SteamLibrary\steamapps")]);
+        assert_eq!(libraries(&root), [steamapps.clone(), PathBuf::from(r"D:\SteamLibrary\steamapps")]);
+
+        // Steam lists its own folder as well; the registry names it in lower case.
+        let escaped = root.to_string_lossy().replace('\\', "\\\\");
+        std::fs::write(steamapps.join("libraryfolders.vdf"), format!("\"0\"\n{{\n\"path\" \"{escaped}\"\n}}\n\"1\"\n{{\n\"path\" \"D:\\\\SteamLibrary\"\n}}"))?;
+        let named = PathBuf::from(root.to_string_lossy().to_lowercase().replace('\\', "/"));
+        assert_eq!(libraries(&named), [steamapps, PathBuf::from(r"D:\SteamLibrary\steamapps")], "read once, spelled as Steam does");
         std::fs::remove_dir_all(&root)
     }
 
