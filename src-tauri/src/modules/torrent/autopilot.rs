@@ -497,6 +497,12 @@ impl Autopilot {
         self.entries.iter().filter(|e| runs(e.stage)).map(|e| e.ticket.target.clone()).collect()
     }
 
+    /// Whether a plan or a chain on a card asks for sleep: only then does it
+    /// matter which downloads hold it up.
+    pub fn wants_sleep(&self) -> bool {
+        self.sleep_owed || self.plans.values().any(|plan| plan.sleep_after) || self.entries.iter().any(|e| e.ticket.sleep_after)
+    }
+
     /// Whether the PC may be put to sleep now: nothing waits or runs, no
     /// planned download is still coming (`downloads_planned`) and a chain
     /// that asked for it ended `done` since the last time. Once.
@@ -750,7 +756,9 @@ mod tests {
     fn sleep_comes_once_when_all_is_over_and_one_asked_for_it() {
         let mut pilot = Autopilot::default();
         assert!(!pilot.take_sleep(false), "nothing asked");
+        assert!(!pilot.wants_sleep());
         queued(&mut pilot, 1, false, true);
+        assert!(pilot.wants_sleep());
         queued(&mut pilot, 2, false, false);
         through_library(&mut pilot, 1);
         assert!(!pilot.take_sleep(false), "the second still waits");
@@ -760,6 +768,7 @@ mod tests {
         assert!(!pilot.take_sleep(true), "a planned download is still coming");
         assert!(pilot.take_sleep(false));
         assert!(!pilot.take_sleep(false), "once");
+        assert!(pilot.wants_sleep(), "the sleep asked for may still wait for a download");
 
         let mut stopped = Autopilot::default();
         queued(&mut stopped, 1, false, true);

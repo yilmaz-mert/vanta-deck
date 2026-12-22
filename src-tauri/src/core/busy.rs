@@ -36,7 +36,7 @@ pub enum BusyKind {
     SaveRestore,
     /// A game's saves are being backed up, or are about to be.
     SaveBackup,
-    /// A download is running.
+    /// A download is running (one stuck for long is not reported).
     Download,
 }
 

@@ -817,6 +817,15 @@ export interface TorrentProgress {
   sessionBytes: number;
 }
 
+/** `model::Waiting` — why a running download gets nothing, as far as the engine sees. */
+export type Waiting =
+  /** Connected to nobody. */
+  | "nobody"
+  /** Nobody among those connected has all of it. */
+  | "incomplete"
+  /** Connected to someone who has all of it, and still nothing comes. */
+  | "noData";
+
 /** `model::TorrentRow` */
 export interface TorrentRow {
   id: number;
@@ -831,6 +840,8 @@ export interface TorrentRow {
   uploadSpeed: number;
   uploadedBytes: number;
   etaSecs: number | null;
+  /** Running, but nothing has come for about five minutes; `null` = it gets data, or does not run. */
+  waiting: Waiting | null;
   error: DownloadFailure | null;
   /** Piece map in 96 bins, each 0–100 (% of its pieces present); empty once finished. */
   pieces: number[];
@@ -2843,6 +2854,8 @@ function isUpdateStatus(p: unknown): p is UpdateStatus {
 
 const isDownloadFailure = oneOf<DownloadFailure>({ diskFull: true, driveMissing: true, notLoaded: true, other: true });
 
+const isWaiting = oneOf<Waiting>({ nobody: true, incomplete: true, noData: true });
+
 const isTorrentStatus = oneOf<TorrentStatus>({
   checking: true,
   downloading: true,
@@ -2865,6 +2878,7 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     typeof p.uploadSpeed === "number" &&
     typeof p.uploadedBytes === "number" &&
     (p.etaSecs === null || typeof p.etaSecs === "number") &&
+    (p.waiting === null || isWaiting(p.waiting)) &&
     (p.error === null || isDownloadFailure(p.error)) &&
     Array.isArray(p.pieces) &&
     p.pieces.every((b: unknown) => typeof b === "number") &&

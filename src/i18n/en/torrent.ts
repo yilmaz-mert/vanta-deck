@@ -6,6 +6,13 @@ export const torrent: Messages["torrent"] = {
   title: "Downloads",
   description: "Magnet links and .torrent files. Nothing downloads until you confirm the file list and the destination folder.",
   status: { checking: "Checking", downloading: "Downloading", seeding: "Seeding", paused: "Paused", completed: "Completed", error: "Error" },
+  waiting: "Waiting",
+  waitingFor: { nobody: "Connected to nobody", incomplete: "Nobody connected has it all", noData: "No data coming in" },
+  waitingHint: {
+    nobody: "Nothing has come in for a while. Connected to nobody right now.",
+    incomplete: "Nothing has come in for a while. Nobody connected right now has all the files.",
+    noData: "Nothing has come in for a while. Somebody connected right now has all the files.",
+  },
   footerIdle: { checking: "Checking files…", downloading: "", seeding: "", paused: "Paused · no transfer", completed: "Completed", error: "Stopped" },
   failure: {
     diskFull: "The drive is full. Free up some space and press «Try again»: the files are checked and the download carries on from there.",

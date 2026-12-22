@@ -15,7 +15,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { getT, useT } from "@/i18n";
-import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
+import { dialogs, errorMessage, events, ipc, type TorrentRow } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { neverLoaded, rowBarState, rowRatio } from "@/lib/torrent-summary";
@@ -318,14 +318,35 @@ function Failure({ row, className }: { row: TorrentRow; className?: string }) {
   return row.error ? <p className={cn("text-[12px] leading-relaxed text-destructive select-text", className)}>{t.failure[row.error]}</p> : null;
 }
 
-function StatusChip({ status }: { status: TorrentStatus }) {
+function StatusChip({ row: { status, waiting } }: { row: TorrentRow }) {
   const t = useT().torrent;
   return (
-    <Badge tone={status === "error" ? "error" : status === "paused" ? "neutral" : "strong"}>
+    <Badge tone={status === "error" ? "error" : status === "paused" || waiting ? "neutral" : "strong"}>
       {status === "checking" ? <VantaLoader size={14} /> : status === "completed" ? <Check aria-hidden /> : null}
-      {t.status[status]}
+      {status === "downloading" ? (
+        // Both words lie on one another, so going from one to the other moves nothing.
+        <span className="grid justify-items-center *:[grid-area:1/1]">
+          <span className={cn(waiting && "invisible")}>{t.status.downloading}</span>
+          <span className={cn(!waiting && "invisible")}>{t.waiting}</span>
+        </span>
+      ) : (
+        t.status[status]
+      )}
     </Badge>
   );
+}
+
+/** Where the time left stands: that, or why nothing comes. */
+function TimeLeft({ row, className }: { row: TorrentRow; className?: string }) {
+  const t = useT().torrent;
+  if (row.waiting) {
+    return (
+      <span className={cn("font-sans", className)} title={t.waitingHint[row.waiting]}>
+        {t.waitingFor[row.waiting]}
+      </span>
+    );
+  }
+  return row.etaSecs !== null ? <span className={cn("numeric", className)}>{t.eta.left(formatEta(row.etaSecs))}</span> : null;
 }
 
 function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
@@ -439,14 +460,15 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
       <header className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5">
-            <StatusChip status={row.status} />
+            <StatusChip row={row} />
             <h2 className="min-w-0 truncate text-[15px] font-semibold text-foreground select-text" title={row.name}>
               {row.name}
             </h2>
           </div>
-          <p className="mt-1.5 text-[12px] text-muted-foreground">
+          <p className="mt-1.5 truncate text-[12px] text-muted-foreground">
             <Sizes row={row} />
-            {row.etaSecs !== null ? <span className="numeric"> · {t.torrent.eta.left(formatEta(row.etaSecs))}</span> : null}
+            {row.waiting || row.etaSecs !== null ? <span className="numeric"> · </span> : null}
+            <TimeLeft row={row} />
           </p>
         </div>
         <RowActions row={row} onRemove={onRemove} />
@@ -570,7 +592,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
           </h2>
           {/* Beside a failed row's labelled Retry the sizes go under the chip rather than being cut. */}
           <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-            <StatusChip status={row.status} />
+            <StatusChip row={row} />
             <span className="truncate whitespace-nowrap">
               <Sizes row={row} />
             </span>
@@ -588,11 +610,11 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
       <p className={cn("numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground", row.error && "hidden")}>
         {live ? (
           <>
-            <span className="inline-flex items-center gap-1" title={p.downloadSpeed}>
+            <span className="inline-flex shrink-0 items-center gap-1" title={p.downloadSpeed}>
               <ArrowDown className="size-3.5 text-work-download" aria-label={p.download} />
               <span className={SPEED}>{formatSpeed(row.downloadSpeed)}</span>
             </span>
-            <span className="inline-flex items-center gap-1" title={p.uploadSpeed}>
+            <span className="inline-flex shrink-0 items-center gap-1" title={p.uploadSpeed}>
               <ArrowUp className="size-3.5 text-muted-foreground" aria-label={p.upload} />
               <span className={SPEED}>{formatSpeed(row.uploadSpeed)}</span>
             </span>
@@ -600,7 +622,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         ) : (
           <span className="text-faint">{t.torrent.footerIdle[row.status]}</span>
         )}
-        {row.etaSecs !== null && live ? <span className="ml-auto">{t.torrent.eta.left(formatEta(row.etaSecs))}</span> : null}
+        {live ? <TimeLeft row={row} className="ml-auto min-w-0 truncate" /> : null}
       </p>
     </li>
   );

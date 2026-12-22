@@ -99,6 +99,7 @@ mod tests {
             upload_speed: 0,
             uploaded_bytes: 0,
             eta_secs: None,
+            waiting: None,
             error: None,
             pieces: Vec::new(),
             piece_count: 0,

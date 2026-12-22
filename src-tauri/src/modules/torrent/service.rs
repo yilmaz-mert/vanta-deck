@@ -54,6 +54,7 @@ use super::pieces;
 use super::progress::Meter;
 use super::sidecar::{self, RunDir, RunMeta};
 use super::space;
+use super::stall::{self, Change, Flow};
 use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
@@ -71,7 +72,7 @@ use crate::core::held_folders::{Held, Hold};
 use crate::core::inno::same_folder;
 use crate::core::links::is_link;
 use crate::core::sidecar::LockedBinary;
-use crate::core::{magnet, shell, toast};
+use crate::core::{internet, magnet, shell, toast};
 
 /// A preview step (`InspectUpdate`), to every window.
 pub const CONFIRM_EVENT: &str = "vanta://torrent-confirm";
@@ -211,6 +212,8 @@ struct Inner {
     downloading_seen: Mutex<HashSet<usize>>,
     /// The last figures of every download, the last minute and this session.
     meter: Mutex<Meter>,
+    /// Running downloads that get nothing.
+    stall: Mutex<stall::Clock>,
     /// What the windows have.
     sent: Mutex<Sent>,
     /// Which windows can be seen (progress goes only to those).
@@ -376,6 +379,7 @@ impl Torrents {
                 completion: Mutex::new(Watch::default()),
                 downloading_seen: Mutex::new(HashSet::new()),
                 meter: Mutex::new(Meter::default()),
+                stall: Mutex::new(stall::Clock::default()),
                 sent: Mutex::new(Sent::default()),
                 viewers,
                 verifying: Mutex::new(HashSet::new()),
@@ -750,7 +754,13 @@ impl Torrents {
         if let Some(session) = session {
             let api = Api::new(session.clone(), None);
             let all = handles(session);
-            rows.extend(all.iter().map(|h| row_of(&api, h)));
+            let mut flows = Vec::new();
+            for handle in &all {
+                let (row, flow) = row_of(&api, handle);
+                rows.push(row);
+                flows.extend(flow);
+            }
+            self.watch_stalls(&flows, &mut rows);
             let pilot = self.pilot();
             for (row, handle) in rows.iter_mut().zip(&all) {
                 row.install_plan = pilot.planned(&handle.info_hash().as_string(), &row.name);
@@ -763,7 +773,41 @@ impl Torrents {
         rows
     }
 
-    /// What this module is in the middle of (`core::busy`).
+    /// Marks the rows of running downloads that get nothing (`stall`). The log
+    /// says when one starts to wait and when data comes again, without its name.
+    fn watch_stalls(&self, flows: &[Flow], rows: &mut [TorrentRow]) {
+        let mut stall = lock(&self.inner.stall);
+        for change in stall.look(flows, Instant::now()) {
+            match change {
+                Change::Stalled { id, reason } => tracing::info!(torrent_id = id, ?reason, "a download gets no data"),
+                Change::Moving { id, after } => tracing::info!(torrent_id = id, after_secs = after.as_secs(), "a stalled download gets data again"),
+            }
+        }
+        for row in rows {
+            row.waiting = stall.waiting(row.id);
+        }
+    }
+
+    /// Finds out whether the internet is there when that decides if a stuck
+    /// download still holds up a sleep someone asked for. Not awaited: the
+    /// progress goes on meanwhile.
+    fn ask_internet(&self) {
+        if !self.pilot().wants_sleep() || !lock(&self.inner.stall).must_ask() {
+            return;
+        }
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            // No answer counts as no internet: the sleep waits.
+            let online = blocking(|| Ok(internet::connected())).await.ok().flatten().unwrap_or(false);
+            let let_go = lock(&torrents.inner.stall).answer(online);
+            if let_go > 0 {
+                tracing::info!(count = let_go, "stuck downloads no longer hold up the sleep");
+            }
+        });
+    }
+
+    /// What this module is in the middle of (`core::busy`). A download that has
+    /// been stuck for long is not going on (`stall`).
     pub fn busy(&self) -> Vec<BusyItem> {
         let install = self.inner.installs.status().filter(|run| run.phase == InstallPhase::Running).map(|run| BusyItem {
             kind: match run.engine {
@@ -775,7 +819,7 @@ impl Torrents {
         let all = self.running().as_ref().map(handles).unwrap_or_default();
         let downloads = all.iter().filter(|h| {
             let stats = h.stats();
-            matches!(stats.state, TorrentStatsState::Live) && !stats.finished
+            matches!(stats.state, TorrentStatsState::Live) && !stats.finished && lock(&self.inner.stall).holds_sleep(h.id())
         });
         let placing = lock(&self.inner.placing).as_ref().map(|p| BusyItem { kind: BusyKind::GameMove, title: p.name.clone() });
         // "Kur ve unut": waiting in line or in a step (the engine run is `install`).
@@ -1033,6 +1077,7 @@ impl Torrents {
                 }
                 let archived = torrents.settle_finished(session).await;
                 let rows = torrents.rows(Some(session));
+                torrents.ask_internet();
                 // A preview being read needs the session as much as a download.
                 let holds = !handles(session).is_empty() || !lock(&torrents.inner.resolving).is_empty();
                 torrents.inner.taskbar.downloads(&rows);
@@ -1946,11 +1991,20 @@ impl Torrents {
         }
     }
 
-    /// A download with a plan is still in the engine.
+    /// A download with a plan is still coming ([`still_coming`]). One the
+    /// engine did not take (`not_loaded`) is not.
     fn downloads_planned(&self) -> bool {
         let Some(session) = self.running() else { return false };
         let planned = self.pilot().plan_hashes();
-        !planned.is_empty() && handles(&session).iter().any(|h| planned.contains(&h.info_hash().as_string()))
+        if planned.is_empty() {
+            return false;
+        }
+        let held = lock(&self.inner.auto).held();
+        handles(&session).iter().filter(|h| planned.contains(&h.info_hash().as_string())).any(|h| {
+            let stats = h.stats();
+            let id = h.id();
+            still_coming(status_of(&stats.state, stats.finished), held.contains(&id), lock(&self.inner.stall).holds_sleep(id))
+        })
     }
 
     /// Starts record `id`'s chain; `shown` = the cards as they were before the
@@ -2921,7 +2975,8 @@ fn verify_emitter(app: AppHandle, id: i64) -> impl FnMut(&VerifyProgress) + Send
     }
 }
 
-fn row_of(api: &Api, handle: &ManagedTorrent) -> TorrentRow {
+/// Its row (`waiting` is the caller's to fill in) and, while it downloads, what comes in.
+fn row_of(api: &Api, handle: &ManagedTorrent) -> (TorrentRow, Option<Flow>) {
     let stats = handle.stats();
     let speed = |mib: f64| (mib * BYTES_PER_MIB).max(0.0).round() as u64;
     let (download_speed, upload_speed) =
@@ -2929,7 +2984,13 @@ fn row_of(api: &Api, handle: &ManagedTorrent) -> TorrentRow {
     let status = status_of(&stats.state, stats.finished);
     let (fetched, checked) = stats.live.as_ref().map_or((0, 0), |l| (l.snapshot.fetched_bytes, l.snapshot.downloaded_and_checked_bytes));
     let (pieces, piece_count) = if stats.finished { (Vec::new(), 0) } else { piece_map(api, handle) };
-    TorrentRow {
+    let flow = stats.live.as_ref().filter(|_| status == TorrentStatus::Downloading).map(|live| Flow {
+        id: handle.id(),
+        fetched,
+        connected: live.snapshot.peer_stats.live,
+        complete: live.snapshot.peer_stats.live_seeders,
+    });
+    let row = TorrentRow {
         id: handle.id(),
         name: name_of(handle),
         status,
@@ -2940,11 +3001,13 @@ fn row_of(api: &Api, handle: &ManagedTorrent) -> TorrentRow {
         upload_speed,
         uploaded_bytes: stats.uploaded_bytes,
         eta_secs: eta(status, stats.total_bytes.saturating_sub(stats.progress_bytes), download_speed),
+        waiting: None,
         pieces,
         piece_count,
         error: stats.error.as_deref().map(failure_of),
         install_plan: None,
-    }
+    };
+    (row, flow)
 }
 
 /// Reads only whether the drive was full from the engine's error text: the
@@ -2977,6 +3040,20 @@ fn status_of(state: &TorrentStatsState, finished: bool) -> TorrentStatus {
         (TorrentStatsState::Paused, false) => TorrentStatus::Paused,
         (TorrentStatsState::Paused, true) => TorrentStatus::Completed,
         (TorrentStatsState::Error, _) => TorrentStatus::Error,
+    }
+}
+
+/// Whether the sleep asked for "when all are done" waits for this download.
+/// One the user paused, one that failed (or never entered the engine) and one
+/// stuck for long (`stall`, not `running`) comes no further by itself; one
+/// automation paused goes on after the game.
+fn still_coming(status: TorrentStatus, paused_by_automation: bool, running: bool) -> bool {
+    match status {
+        TorrentStatus::Downloading => running,
+        TorrentStatus::Paused => paused_by_automation,
+        TorrentStatus::Error => false,
+        // Checking its files, or complete and about to leave the engine for its install.
+        TorrentStatus::Checking | TorrentStatus::Seeding | TorrentStatus::Completed => true,
     }
 }
 
@@ -3156,6 +3233,22 @@ mod tests {
     }
 
     #[test]
+    fn the_sleep_waits_only_for_downloads_that_still_come() {
+        use TorrentStatus::{Checking, Completed, Downloading, Error, Paused, Seeding};
+        assert!(still_coming(Downloading, false, true));
+        assert!(!still_coming(Downloading, false, false), "stuck for long");
+        assert!(!still_coming(Paused, false, true), "the user paused it");
+        assert!(still_coming(Paused, true, true), "automation did, for a game: it goes on after it");
+        assert!(!still_coming(Error, false, true));
+        for status in [Checking, Seeding, Completed] {
+            assert!(still_coming(status, false, true), "{status:?}");
+        }
+        let saved = Saved { id: 7, info_hash: "ab".into(), folder: PathBuf::from(r"Q:\Torrents\Celeste"), only_files: None };
+        let never_loaded = NotLoaded { saved, why: DownloadFailure::DriveMissing }.row();
+        assert!(!still_coming(never_loaded.status, false, true), "its drive may never come back");
+    }
+
+    #[test]
     fn resume_all_takes_the_failed_ones_along() {
         let live = TorrentStatsState::Live;
         assert!(resumes_with_all(&TorrentStatsState::Paused, true, false));
@@ -3171,6 +3264,72 @@ mod tests {
         assert_eq!(failure_of(full), DownloadFailure::DiskFull);
         assert_eq!(failure_of("https://tracker.test/announce?passkey=abc (os error 5)"), DownloadFailure::Other);
         assert_eq!(failure_of("1120 bytes (os error 1126)"), DownloadFailure::Other);
+    }
+
+    /// What `stall` is told, with the real engine: sessions on this computer
+    /// (127.0.0.1, no DHT, no tracker), one with half of the file and one with
+    /// all of it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_nobody_connected_has_all_of_gets_stuck_and_is_told_from_one_that_runs() -> AppResult<()> {
+        use librqbit::{CreateTorrentOptions, ListenerMode, ListenerOptions, create_torrent, spawn_utils::BlockingSpawner};
+
+        const PIECE: u32 = 64 * 1024;
+        const HALF: usize = PIECE as usize * 8;
+        let base = crate::core::test_support::scratch("torrent-stall")?;
+        let mut bytes: Vec<u8> = (0..PIECE * 16).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let failed = fixed_error::<anyhow::Error>("test");
+        let folder = |name: &str, content: Option<&[u8]>| -> AppResult<PathBuf> {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir)?;
+            if let Some(content) = content {
+                std::fs::write(dir.join("game.bin"), content)?;
+            }
+            Ok(dir)
+        };
+        let whole = folder("whole", Some(&bytes))?;
+        bytes[HALF..].fill(0);
+        let part = folder("part", Some(&bytes))?;
+        let options = CreateTorrentOptions { piece_length: Some(PIECE), ..CreateTorrentOptions::default() };
+        let torrent = create_torrent(&whole, options, &BlockingSpawner::new(2)).await.and_then(|t| t.as_bytes()).map_err(&failed)?;
+        let add = |dir: &Path| AddTorrentOptions { output_folder: Some(dir.to_string_lossy().into_owned()), overwrite: true, ..AddTorrentOptions::default() };
+
+        for (from, complete) in [(part, 0), (whole, 1)] {
+            let listen = ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ..ListenerOptions::default() };
+            let sharer = Session::new_with_opts(from.clone(), SessionOptions { listen: Some(listen), ..offline() }).await.map_err(&failed)?;
+            sharer.add_torrent(AddTorrent::from_bytes(torrent.clone()), Some(add(&from))).await.map_err(&failed)?;
+            let port = sharer.listen_addr().map(|a| a.port()).ok_or_else(|| AppError::NotFound("port".into()))?;
+            let to = folder(if complete == 0 { "stuck" } else { "runs" }, None)?;
+            let getter = Session::new_with_opts(to.clone(), offline()).await.map_err(&failed)?;
+            if complete > 0 {
+                // Slow enough to be seen running.
+                getter.ratelimits.set_download_bps(NonZeroU32::new(PIECE));
+            }
+            let options = AddTorrentOptions { initial_peers: Some(vec![([127, 0, 0, 1], port).into()]), ..add(&to) };
+            let added = getter.add_torrent(AddTorrent::from_bytes(torrent.clone()), Some(options)).await.map_err(&failed)?;
+            let AddTorrentResponse::Added(id, handle) = added else { return Err(AppError::Conflict("added".into())) };
+
+            let api = Api::new(getter.clone(), None);
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            let enough = if complete == 0 { HALF as u64 } else { 1 };
+            let flow = loop {
+                let (row, flow) = row_of(&api, &handle);
+                if let Some(flow) = flow.filter(|flow| flow.fetched >= enough && flow.connected > 0) {
+                    break flow;
+                }
+                assert!(std::time::Instant::now() < deadline, "never got that far: {row:?}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!((flow.id, flow.connected, flow.complete), (id, 1, complete));
+            if complete == 0 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let (row, later) = row_of(&api, &handle);
+                assert_eq!((row.status, later), (TorrentStatus::Downloading, Some(flow)), "it stands still and is still \"downloading\"");
+            }
+            getter.stop().await;
+            sharer.stop().await;
+        }
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
     }
 
     /// The whole way back from a failed download, with the real engine: a
@@ -3215,7 +3374,7 @@ mod tests {
         let api = Api::new(getter.clone(), None);
         let mut meter = Meter::default();
         let mut look = || {
-            let mut rows = [row_of(&api, &handle)];
+            let mut rows = [row_of(&api, &handle).0];
             meter.fill(&mut rows);
             let [row] = rows;
             row

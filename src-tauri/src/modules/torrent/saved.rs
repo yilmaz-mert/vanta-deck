@@ -104,6 +104,7 @@ impl NotLoaded {
             upload_speed: 0,
             uploaded_bytes: 0,
             eta_secs: None,
+            waiting: None,
             error: Some(self.why),
             pieces: Vec::new(),
             piece_count: 0,

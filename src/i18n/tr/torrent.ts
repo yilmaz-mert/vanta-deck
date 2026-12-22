@@ -3,6 +3,14 @@ export const torrent = {
   title: "İndirmeler",
   description: "Magnet bağlantıları ve .torrent dosyaları. Dosya listesini ve hedef klasörü onaylamadan hiçbir indirme başlamaz.",
   status: { checking: "Denetleniyor", downloading: "İniyor", seeding: "Paylaşılıyor", paused: "Duraklatıldı", completed: "Tamamlandı", error: "Hata" },
+  /** In place of "İniyor" once nothing has come for about five minutes, and why (`Waiting`): only what is seen. */
+  waiting: "Bekliyor",
+  waitingFor: { nobody: "Bağlanılan kimse yok", incomplete: "Bağlananlarda tamamı yok", noData: "Veri gelmiyor" },
+  waitingHint: {
+    nobody: "Bir süredir veri gelmiyor. Şu an bağlanılan kimse yok.",
+    incomplete: "Bir süredir veri gelmiyor. Şu an bağlananların hiçbirinde dosyaların tamamı yok.",
+    noData: "Bir süredir veri gelmiyor. Şu an bağlananlardan birinde dosyaların tamamı var.",
+  },
   footerIdle: { checking: "Dosyalar denetleniyor…", downloading: "", seeding: "", paused: "Duraklatıldı · aktarım yok", completed: "Tamamlandı", error: "Durdu" },
   /** Why a download stopped, and the way on. */
   failure: {

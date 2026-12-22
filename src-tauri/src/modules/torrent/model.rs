@@ -104,6 +104,18 @@ impl DownloadFailure {
     }
 }
 
+/// Why a running download gets nothing (`stall`): only what the engine sees now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Waiting {
+    /// Connected to nobody.
+    Nobody,
+    /// Nobody among those connected has all of it.
+    Incomplete,
+    /// Connected to someone who has all of it, and still nothing comes.
+    NoData,
+}
+
 /// Payload of `vanta://torrent-progress`: all a window shows of the downloads.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +154,8 @@ pub struct TorrentRow {
     pub uploaded_bytes: u64,
     /// Seconds left at the current speed; `None` when stalled or done.
     pub eta_secs: Option<u64>,
+    /// Running, but nothing has come for some minutes (`stall`).
+    pub waiting: Option<Waiting>,
     pub error: Option<DownloadFailure>,
     /// Piece map in `pieces::BINS` bins (`0..=100` each) while unfinished;
     /// empty once complete or while the engine has no map yet.

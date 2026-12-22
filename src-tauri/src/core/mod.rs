@@ -16,6 +16,7 @@ pub mod folder_move;
 pub mod folder_remove;
 pub mod held_folders;
 pub mod inno;
+pub mod internet;
 pub mod links;
 pub mod logging;
 pub mod magnet;

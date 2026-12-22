@@ -133,7 +133,7 @@ $w.DefWndProc([ref]$m); \
 $w.DestroyHandle()";
 
 /// Runs a fixed script in System32's PowerShell, without a window, to its end.
-fn run_hidden(script: &str) -> std::io::Result<ExitStatus> {
+pub(super) fn run_hidden(script: &str) -> std::io::Result<ExitStatus> {
     use std::os::windows::process::CommandExt;
     Command::new(powershell())
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
