@@ -51,8 +51,9 @@ const WIDGET_SIZE: (f64, f64) = (360.0, 470.0);
 /// Logical gap between the widget and the work-area edges.
 const EDGE_MARGIN: f64 = 12.0;
 const REOPEN_GUARD: Duration = Duration::from_millis(200);
-/// Hidden this long with nothing going on, the widget leaves memory.
-const UNUSED_AFTER: Duration = Duration::from_secs(30 * 60);
+/// Hidden this long with nothing going on, the widget leaves memory. Short, because
+/// while `main` sleeps the widget alone keeps the whole WebView2 group alive.
+const UNUSED_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Work has to last this long before the widget is built for it; it also keeps
 /// downloads resumed at the start out of the way of the main window.
 const READY_AFTER: Duration = Duration::from_secs(10);

@@ -50,7 +50,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 - Oyun listesi okuyan her SQL `gone_at IS NULL` sorar: Steam'in kaldırdığı oyunun kaydı silinmez, kenara ayrılır (`library/presence.rs`, §3.5.1c).
 - Şema değişikliği = `core/db.rs` `MIGRATIONS` dizisine yeni giriş; yayımlanmış migration düzenlenmez.
 - `src-tauri/capabilities/<pencere>.json` — pencere başına bir capability dosyası (`main`, `tray-widget`, `splash`).
-- Tepsi paneli (`tray-widget`) açılışta yoktur: ilk tıklamada ya da indirme/kurulum sürerken gizli kurulur, 30 dk gizli ve işsiz kalınca yok edilir (`core/tray.rs`). Panelin gösterdiği her durum açılırken **sorulur** (yalnızca olaya güvenilmez) ve `TrayWidget` hazır olmadan `tray_widget_ready` demez.
+- Tepsi paneli (`tray-widget`) açılışta yoktur: ilk tıklamada ya da indirme/kurulum sürerken gizli kurulur, 5 dk gizli ve işsiz kalınca yok edilir (`core/tray.rs`). Panelin gösterdiği her durum açılırken **sorulur** (yalnızca olaya güvenilmez) ve `TrayWidget` hazır olmadan `tray_widget_ready` demez.
 - `src/lib/tauri.ts` — tipli IPC seam'i. `src/app/` — uygulama geneli store'lar ve navigasyon metadatası. `src/components/ui/` — domain'siz primitive'ler. `src/features/<feature>/` — feature başına bileşen/hook/store.
 - Ayarlar bir sayfa değil, modaldır: yalnızca `useUiStore.openSettings(sekme?)` ile açılır (`features/settings/SettingsDialog.tsx`). Yeni ayar = bölümünde `data-setting` + `settings-index.ts`'te arama satırı. Ayrıntı: `docs/ARCHITECTURE.md` §3.7.
 - Palete komut eklemek: `registerCommandProvider` (`features/command-palette/commandRegistry.ts`); palet UI'ına dokunma.
