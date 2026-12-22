@@ -180,6 +180,8 @@ struct Inner {
     /// Saved downloads the engine did not take at its last start. They keep
     /// their ids: librqbit gives those to no other download.
     not_loaded: Mutex<Vec<NotLoaded>>,
+    /// The user was told that the list cannot be written, and it still cannot.
+    list_stuck: AtomicBool,
     inspections: Mutex<Inspections>,
     /// Running previews, so a cancel stops the work too.
     resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
@@ -351,6 +353,7 @@ impl Torrents {
                 session_start: tokio::sync::Mutex::new(()),
                 copied: Mutex::new(None),
                 not_loaded: Mutex::new(Vec::new()),
+                list_stuck: AtomicBool::new(false),
                 inspections: Mutex::new(Inspections::default()),
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
@@ -442,7 +445,11 @@ impl Torrents {
             return Ok(session);
         }
         let saved = self.open_saved().await?;
-        let started = self.start_session().await;
+        let started = if self.inner.list_stuck.load(Ordering::SeqCst) {
+            Err(AppError::Remote("İndirme listesi yazılamadı; Windows sürücüsünde yer açıp yeniden dene".into()))
+        } else {
+            self.start_session().await
+        };
         let loaded: HashSet<usize> = started.iter().flat_map(handles).map(|handle| handle.id()).collect();
         let not_loaded = blocking(move || Ok(saved::not_loaded(saved, &loaded))).await?;
         if !not_loaded.is_empty() {
@@ -469,16 +476,20 @@ impl Torrents {
 
     /// The downloads the last run left, in a list the engine can read
     /// (`saved`). Told to the user when that took a repair, window or not: the
-    /// downloads they remember are paused, or not there. Only while no
-    /// session runs.
+    /// downloads they remember are paused, or not there. When it cannot be
+    /// repaired now (`list_stuck`), that is told once and the engine is not
+    /// started. Only while no session runs.
     async fn open_saved(&self) -> AppResult<Vec<Saved>> {
         let dir = self.inner.session_dir.clone();
         let (saved, mended) = blocking(move || saved::open(&dir)).await?;
-        if let Some(mended) = mended {
-            tracing::warn!(?mended, "the list of downloads could not be read and was set aside");
+        let stuck = mended == Some(Mended::Stuck);
+        let told = self.inner.list_stuck.swap(stuck, Ordering::SeqCst) && stuck;
+        if let Some(mended) = mended.filter(|_| !told) {
+            tracing::warn!(?mended, "the list of downloads had to be repaired");
             let news = match mended {
                 Mended::Restored(count) => News::ListRestored { count },
                 Mended::Lost => News::ListLost,
+                Mended::Stuck => News::ListStuck,
             };
             let torrents = self.clone();
             tauri::async_runtime::spawn_blocking(move || torrents.toast(&[news]));

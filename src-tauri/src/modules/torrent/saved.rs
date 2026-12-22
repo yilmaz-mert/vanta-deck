@@ -113,6 +113,9 @@ pub enum Mended {
     Restored(usize),
     /// There was no copy to go back to; the downloaded files are untouched.
     Lost,
+    /// The list could not be put in place (a full drive): the engine cannot
+    /// start with the one on the disk, and the next [`open`] tries again.
+    Stuck,
 }
 
 /// The downloads of the list, ready for librqbit to read, and what had to be
@@ -129,23 +132,34 @@ pub fn open(dir: &Path) -> AppResult<(Vec<Saved>, Option<Mended>)> {
     let before = list.torrents.len();
     list.torrents.retain(|id, entry| !forgotten.iter().any(|gone| gone.id == *id && gone.info_hash == entry.info_hash));
     let count = list.torrents.len();
-    if damaged {
-        // The damaged file is copied away first: nothing is lost if the rest fails.
-        fs::copy(dir.join(LIST), dir.join(format!("session.damaged-{}.json", unix_now())))?;
-    }
-    if damaged || count != before {
-        write(dir, LIST, &to_json(&list)?)?;
-    }
-    if !forgotten.is_empty() {
+    let written = if damaged || count != before { replace(dir, &list, damaged) } else { Ok(()) };
+    if written.is_ok() && !forgotten.is_empty() {
         drop_files(dir, &forgotten, &list);
     }
-    let mended = match (damaged, count) {
-        (false, _) => None,
-        (true, 0) => any_torrent_file(dir).then_some(Mended::Lost),
-        (true, count) => Some(Mended::Restored(count)),
+    let mended = match (written, damaged, count) {
+        (Err(err), ..) => {
+            tracing::warn!(error = %err, "could not write the list of downloads");
+            Some(Mended::Stuck)
+        }
+        (Ok(()), false, _) => None,
+        (Ok(()), true, 0) => any_torrent_file(dir).then_some(Mended::Lost),
+        (Ok(()), true, count) => Some(Mended::Restored(count)),
     };
     let saved = |(id, entry): (usize, Entry)| Saved { id, info_hash: entry.info_hash, folder: entry.output_folder, only_files: entry.only_files };
     Ok((list.torrents.into_iter().map(saved).collect(), mended))
+}
+
+/// Puts `list` in place of the one on the disk; a `damaged` one stays beside it.
+fn replace(dir: &Path, list: &List, damaged: bool) -> AppResult<()> {
+    let aside = dir.join(format!("session.damaged-{}.json", unix_now()));
+    // A second name for the file, not a copy: a full drive has no room for one.
+    let kept = damaged && fs::hard_link(dir.join(LIST), &aside).inspect_err(|err| tracing::warn!(error = %err, "could not keep the damaged list of downloads")).is_ok();
+    let written = to_json(list).and_then(|json| write(dir, LIST, &json));
+    if written.is_err() && kept {
+        // Still in its place, and set aside again by the next try.
+        drop(fs::remove_file(aside));
+    }
+    written
 }
 
 /// The saved downloads that are not among the `loaded` ones. Blocking.
@@ -323,6 +337,30 @@ mod tests {
         fs::write(torrent_file(&dir, HASH), b"d4:infoe")?;
         assert_eq!(count(&dir)?, (0, Some(Mended::Lost)));
         assert_eq!(count(&dir)?, (0, None));
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_repair_that_finds_no_room_still_names_the_downloads() -> AppResult<()> {
+        let dir = scratch("saved-stuck")?;
+        fs::write(dir.join(LIST), list_of(&[entry(0, HASH), entry(3, OTHER)]))?;
+        for hash in [HASH, OTHER] {
+            fs::write(torrent_file(&dir, hash), b"d4:infoe")?;
+        }
+        assert!(keep_copy(&dir, None).is_some());
+        fs::write(dir.join(LIST), b"")?;
+        // Nothing can be written over a folder of that name.
+        let in_the_way = dir.join(format!("{LIST}.new"));
+        fs::create_dir(&in_the_way)?;
+        for _ in 0..2 {
+            assert_eq!(count(&dir)?, (2, Some(Mended::Stuck)));
+        }
+        assert_eq!(fs::read(dir.join(LIST))?, b"", "as it was");
+        assert!(set_aside(&dir)?.is_empty(), "a try leaves nothing behind");
+        fs::remove_dir(in_the_way)?;
+        assert_eq!(count(&dir)?, (2, Some(Mended::Restored(2))));
+        assert_eq!(set_aside(&dir)?, [b""]);
         fs::remove_dir_all(dir)?;
         Ok(())
     }

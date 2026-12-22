@@ -45,6 +45,8 @@ pub enum News {
     ListRestored { count: usize },
     /// The list of downloads was damaged and there was no copy of it.
     ListLost,
+    /// The list of downloads could not be put in order: no room on its drive.
+    ListStuck,
 }
 
 /// What is kept for after a game, at most; the oldest go first.
@@ -169,6 +171,14 @@ fn words(locale: Locale, news: &News) -> (String, String) {
         (Locale::En, News::ListRestored { count }) => (
             "The download list was repaired".to_owned(),
             format!("Its file was damaged. Downloads brought back from the copy, paused: {count}. Click to resume them."),
+        ),
+        (Locale::Tr, News::ListStuck) => (
+            "İndirme listesi açılamadı".to_owned(),
+            "Listenin dosyası yazılamadı; sürücü dolu olabilir. Windows sürücüsünde yer aç, sonra Vanta Deck'i yeniden başlat.".to_owned(),
+        ),
+        (Locale::En, News::ListStuck) => (
+            "The download list couldn't be opened".to_owned(),
+            "Its file couldn't be written; the drive may be full. Free up space on the Windows drive, then restart Vanta Deck.".to_owned(),
         ),
         (Locale::Tr, News::ListLost) => (
             "İndirme listesi kayboldu".to_owned(),
