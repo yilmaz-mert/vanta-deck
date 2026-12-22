@@ -13,11 +13,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::drives::{breakdown, drive_of, idle_rank};
 use super::model::{Drive, FolderEntry, FolderScan, GameStorage, MAX_ENTRIES, ScanProgress};
 use super::repo::{self, GameRow};
-use super::walk::{self, Tally, is_empty_folder};
+use super::walk::{self, Tally, is_empty_folder, is_link};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::links::is_link;
 
 /// Folder analysis progress (`ScanProgress`), to every window.
 pub const SCAN_PROGRESS_EVENT: &str = "vanta://storage-scan-progress";
@@ -241,7 +240,7 @@ fn analyse(dir: &Path, cancel: &Arc<AtomicBool>, progress: &(dyn Fn(ScanProgress
                     folders.push((name, path));
                 } else {
                     loose.files += 1;
-                    loose.bytes += meta.len();
+                    loose.bytes += walk::local_len(&meta);
                 }
             }
         }
@@ -392,6 +391,20 @@ mod tests {
         assert_eq!(hidden, ["$RECYCLE.BIN", "Empty Games", "System Volume Information"]);
         let shown: Vec<&str> = scan.entries.iter().filter(|e| !e.hidden).map(|e| e.name.as_str()).collect();
         assert_eq!(shown, ["Recovery", "Steam"], "only folders with content stay visible");
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn loose_files_that_live_only_in_the_cloud_take_no_space() -> AppResult<()> {
+        let root = scratch("analyse-cloud")?;
+        std::fs::write(root.join("here.bin"), vec![0u8; 300])?;
+        std::fs::write(root.join("cloud.bin"), vec![0u8; 5_000])?;
+        // The "offline" attribute, as a file whose data is elsewhere carries it.
+        let marked = std::process::Command::new("attrib").arg("+O").arg(root.join("cloud.bin")).status()?;
+        assert!(marked.success());
+        let scan = analyse(&root, &Arc::new(AtomicBool::new(false)), &|_| {});
+        assert_eq!((scan.total_bytes, scan.total_files), (300, 2));
         std::fs::remove_dir_all(&root)?;
         Ok(())
     }

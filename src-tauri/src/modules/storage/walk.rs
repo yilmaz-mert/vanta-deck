@@ -41,6 +41,11 @@ fn is_cloud_only(attributes: u32) -> bool {
     attributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
 }
 
+/// What a file counts for: nothing when its data is only in the cloud.
+pub fn local_len(meta: &Metadata) -> u64 {
+    if is_cloud_only(meta.file_attributes()) { 0 } else { meta.len() }
+}
+
 /// What the walk must not enter: a symbolic link, junction or mount point (a
 /// "name surrogate" reparse point; `FileType::is_symlink` reads the tag).
 ///
@@ -49,7 +54,7 @@ fn is_cloud_only(attributes: u32) -> bool {
 /// cloud reparse point holding real files) and, in a listing, its tag is
 /// visible where a handle's metadata hides it. Other reparse files (Unix
 /// socket files in `%TEMP%`, app execution aliases) are counted, at 0 bytes.
-fn is_link(meta: &Metadata) -> bool {
+pub fn is_link(meta: &Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
@@ -145,8 +150,7 @@ fn list(dir: &Path, counters: &Counters, cancel: &AtomicBool) -> Vec<PathBuf> {
             continue;
         }
         counters.files.fetch_add(1, Ordering::Relaxed);
-        let bytes = if is_cloud_only(meta.file_attributes()) { 0 } else { meta.len() };
-        counters.bytes.fetch_add(bytes, Ordering::Relaxed);
+        counters.bytes.fetch_add(local_len(&meta), Ordering::Relaxed);
     }
     subs
 }
