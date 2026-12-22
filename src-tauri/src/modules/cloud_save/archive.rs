@@ -28,7 +28,8 @@
 //!   must match. Any violation rejects the whole archive before a single
 //!   byte reaches a save folder — files land in a staging dir only.
 //! - [`restore_targets`] maps an unpacked manifest onto this PC and refuses
-//!   roots the game does not own; [`existing_targets`] lists what a restore
+//!   roots the game does not own and every file that would land in Windows'
+//!   own folders ([`Protected`]); [`existing_targets`] lists what a restore
 //!   would overwrite, for the safety copy. The files change in `swap`.
 
 use std::collections::{HashMap, HashSet};
@@ -762,6 +763,7 @@ pub struct RestoreTarget {
 /// Maps `manifest` onto this PC. A root must be a known-folder template
 /// (`%APPDATA%/…`, `<install_dir>/…`) or one of `allowed` (the game's own
 /// configured folders): an archive cannot name `C:/Windows` and get written.
+/// Where each file really lands is checked too ([`Protected`]).
 pub fn restore_targets(
     manifest: &ArchiveManifest,
     folders: &KnownFolders,
@@ -783,6 +785,7 @@ pub fn restore_targets(
         }
         roots.push(folders.resolve(template)?);
     }
+    let mut protected = Protected::new(folders, allowed)?;
     manifest
         .files
         .iter()
@@ -792,6 +795,7 @@ pub fn restore_targets(
             if !target.starts_with(root) {
                 return Err(integrity("klasör dışına yazma girişimi"));
             }
+            protected.check(&target)?;
             Ok(RestoreTarget {
                 staged: join_safe(&staging.join(f.root.to_string()), &f.path)?,
                 target,
@@ -805,7 +809,8 @@ pub fn restore_targets(
 /// A root the game has not configured is only trusted when it looks like a
 /// game's own save folder: a known-folder variable plus at least one folder
 /// (`%APPDATA%/Game`, not bare `%APPDATA%`), outside Windows' own trees
-/// (`%APPDATA%/Microsoft/Windows/Start Menu/…/Startup` runs at log-on).
+/// (`%APPDATA%/Microsoft/Windows/Start Menu/…/Startup` runs at log-on;
+/// [`Protected`] finds them behind every other spelling).
 /// `<install_dir>` alone is fine: it is the game's own folder.
 fn plausible_save_root(template: &str) -> bool {
     let (head, rest) = template.split_once('/').unwrap_or((template, ""));
@@ -814,6 +819,119 @@ fn plausible_save_root(template: &str) -> bool {
     }
     let first = rest.split('/').find(|p| !p.is_empty());
     first.is_some_and(|f| !f.eq_ignore_ascii_case("Microsoft") && !f.eq_ignore_ascii_case("Windows"))
+}
+
+/// Windows' own folders, where a file may run by itself: the `Microsoft` and
+/// `Windows` trees of the data folders (start-up), installed programs, the
+/// PowerShell profile and Windows itself. No restore writes there, whatever
+/// the template, a link or a short name makes the path look like; a path that
+/// cannot be told is refused. The one exception is a folder inside them that
+/// is the game's own: its install folder or a location configured for it.
+struct Protected {
+    /// As [`plain`] and as [`real_path`], like everything compared with it.
+    trees: Vec<PathBuf>,
+    own: Vec<PathBuf>,
+    /// Real paths of the folders asked about so far.
+    seen: HashMap<PathBuf, PathBuf>,
+}
+
+impl Protected {
+    fn new(folders: &KnownFolders, allowed: &[String]) -> AppResult<Self> {
+        let profile = |rest: &str| folders.user_profile.as_ref().map(|p| p.join(rest));
+        let (roaming, local) = (profile(r"AppData\Roaming"), profile(r"AppData\Local"));
+        let mut trees: Vec<PathBuf> = std::env::var_os("SystemRoot").map(PathBuf::from).into_iter().collect();
+        let data = [&folders.app_data, &folders.local_app_data, &folders.local_app_data_low, &folders.program_data];
+        for data in data.into_iter().chain([&roaming, &local, &profile(r"AppData\LocalLow")]).flatten() {
+            trees.extend([data.join("Microsoft"), data.join("Windows")]);
+        }
+        trees.extend([&folders.local_app_data, &local].into_iter().flatten().map(|p| p.join("Programs")));
+        for documents in [&folders.documents, &profile("Documents")].into_iter().flatten() {
+            trees.extend([documents.join("WindowsPowerShell"), documents.join("PowerShell")]);
+        }
+        let configured = allowed.iter().filter_map(|a| folders.resolve(&split_glob(a).0).ok());
+        // One that cannot be told only makes no exception.
+        let own = configured.chain(folders.install_dir.clone()).filter_map(|p| both_ways(&[p]).ok()).flatten().collect();
+        Ok(Self { trees: both_ways(&trees)?, own, seen: HashMap::new() })
+    }
+
+    fn check(&mut self, target: &Path) -> AppResult<()> {
+        let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else { return Err(cannot_tell(target)) };
+        let real = match self.seen.get(folder) {
+            Some(real) => real.clone(),
+            None => {
+                let real = real_path(folder)?;
+                self.seen.insert(folder.to_path_buf(), real.clone());
+                real
+            }
+        };
+        for path in [plain(target), plain(&real.join(name))] {
+            let forbidden = self
+                .trees
+                .iter()
+                .any(|tree| path.starts_with(tree) && !self.own.iter().any(|own| own.starts_with(tree) && path.starts_with(own)));
+            if forbidden {
+                return Err(AppError::InvalidInput(format!("Yedek, Windows'un kendi klasörlerinden birine yazmak istiyor: {}", target.display())));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn both_ways(paths: &[PathBuf]) -> AppResult<Vec<PathBuf>> {
+    let mut out: Vec<PathBuf> = paths.iter().map(|p| plain(p)).collect();
+    for path in paths {
+        out.push(real_path(path)?);
+    }
+    Ok(out)
+}
+
+fn cannot_tell(path: &Path) -> AppError {
+    AppError::InvalidInput(format!("Yedeğin yazılacağı konum denetlenemedi: {}", path.display()))
+}
+
+/// Where `path` really is, as [`plain`] text: links followed, short (8.3)
+/// names spelled out. What does not exist yet is taken as it is written.
+fn real_path(path: &Path) -> AppResult<PathBuf> {
+    let mut missing = Vec::new();
+    let mut at = path;
+    loop {
+        match fs::canonicalize(at) {
+            Ok(mut found) => {
+                found.extend(missing.iter().rev());
+                return Ok(plain(&found));
+            }
+            // A link that leads nowhere is there all the same.
+            Err(err) if is_gone(&err) && fs::symlink_metadata(at).is_err() => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "a restore target could not be checked");
+                return Err(cannot_tell(path));
+            }
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                at = parent;
+            }
+            _ => return Ok(plain(path)),
+        }
+    }
+}
+
+/// `path` as Windows compares it: lower case, without the `\\?\` prefix and
+/// without the dots and spaces it drops from the end of a name.
+fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let text = match text.strip_prefix(r"\\?\unc\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
+    };
+    Path::new(&text)
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => PathBuf::from(name.to_string_lossy().trim_end_matches(['.', ' '])),
+            other => PathBuf::from(other.as_os_str()),
+        })
+        .collect()
 }
 
 /// The files `targets` would overwrite, as a [`Collected`] over the
@@ -1359,5 +1477,55 @@ mod tests {
         }
         // A folder that is missing on a drive that is there stays a guess that was wrong.
         require_complete(&collect(&folders(&t.0), &[own, "%LOCALAPPDATA%/Missing".into()])?)
+    }
+
+    /// The check used to look at the template's first folder only.
+    #[test]
+    fn restore_refuses_windows_own_folders_however_they_are_written() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let profile = t.0.join("Mert");
+        let f = KnownFolders {
+            user_profile: Some(profile.clone()),
+            app_data: Some(profile.join(r"AppData\Roaming")),
+            local_app_data: Some(profile.join(r"AppData\Local")),
+            documents: Some(profile.join("Documents")),
+            install_dir: Some(profile.join(r"AppData\Local\Programs\Hades")),
+            ..KnownFolders::default()
+        };
+        let startup = r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup";
+        fs::create_dir_all(profile.join(startup))?;
+        crate::core::test_support::junction(&profile.join(r"AppData\Roaming\Linked"), &profile.join(startup))?;
+        let restore = |root: &str, file: &str, allowed: &[String]| {
+            let mut manifest = one_file_manifest(file, b"x");
+            manifest.roots = vec![root.into()];
+            restore_targets(&manifest, &f, allowed, &t.0)
+        };
+        let own = ["%APPDATA%/Hades".to_owned()];
+        for (root, file) in [
+            ("%USERPROFILE%/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup", "x.bat"),
+            ("%USERPROFILE%/AppData", "Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat"),
+            // The parent of a location of the game is a root too (a single save file).
+            ("%APPDATA%", "Microsoft/Windows/Start Menu/Programs/Startup/x.bat"),
+            ("%APPDATA%/Linked", "x.bat"),
+            ("%USERPROFILE%/AppData/Local", "microsoft/WindowsApps/x.exe"),
+            ("%USERPROFILE%/AppData/Local/PROGRAMS/Other", "x.exe"),
+            ("%USERPROFILE%/Documents/WindowsPowerShell", "profile.ps1"),
+            ("%DOCUMENTS%/PowerShell.", "profile.ps1"),
+        ] {
+            let refused = restore(root, file, &own);
+            assert!(matches!(refused, Err(AppError::InvalidInput(_))), "{root} + {file} must be refused: {refused:?}");
+        }
+        for (root, file, allowed) in [
+            ("%USERPROFILE%/AppData/Roaming/Hades", "save.dat", None),
+            ("%LOCALAPPDATA%/Packages/Studio.Game_1a2b/SystemAppData/wgs", "container", None),
+            ("%APPDATA%/Hades", "save.dat", Some("%APPDATA%/Hades/save.dat")),
+            // The game's own folder, and a location the game has here.
+            ("<install_dir>/save", "slot1.dat", None),
+            ("%APPDATA%/Microsoft/Game", "save.dat", Some("%APPDATA%/Microsoft/Game")),
+        ] {
+            let allowed: Vec<String> = allowed.into_iter().map(str::to_owned).collect();
+            assert!(restore(root, file, &allowed).is_ok(), "{root} + {file} must be restored");
+        }
+        Ok(())
     }
 }
