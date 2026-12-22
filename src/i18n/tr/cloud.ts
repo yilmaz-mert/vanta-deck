@@ -112,7 +112,7 @@ export const cloud = {
     ignoredGames: "Yoksayılan oyunlar ({count})",
     undo: "Geri al",
     unmatchedTitle: "Eşleşmeyen bulut yedekleri",
-    unmatchedBody: "Kütüphanendeki hiçbir oyuna bağlı olmayan Drive yedekleri. Bağla, yedekleri seçtiğin oyunun geçmişine ekler; Geri yükle ayrıca en yenisini bilgisayara yazar.",
+    unmatchedBody: "Kütüphanendeki hiçbir oyuna bağlı olmayan Drive yedekleri. Bağla, yedekleri seçtiğin oyunun geçmişine ekler; Geri yükle ayrıca en yenisini bilgisayara yazar. Aynı Google hesabını başka bir bilgisayarda da kullanıyorsan onun yedekleri de burada görünür; onları bağlama ve silme.",
     unmatchedMeta: (_n: number) => "{count} sürüm, {size} · {date}",
     unmatchedPlayed: "{time} oynanmış",
     restoreTarget: (title: string) => `${title} yedeğini geri yüklenecek oyun`,

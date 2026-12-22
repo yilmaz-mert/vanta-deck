@@ -6,6 +6,8 @@
 //! - [`group_unmatched`] lists the orphans one per game, each with the library
 //!   game its title belongs to; [`sole_match`] is the orphan a game takes by
 //!   itself.
+//! - [`own_folder`] is the folder a game's backups go to: one Drive labels for
+//!   it. Two PCs on one account give the game two ids, hence two folders.
 //! - [`plan_links`] picks the orphans that link themselves after a Drive scan
 //!   or when the library gains a game: the title is one game's alone, that
 //!   game has no Drive folder yet, and nothing else claims it. Two games with
@@ -99,6 +101,19 @@ pub fn plan_links(
         .filter(|g| !configs.get(&g.id).is_some_and(|cfg| cfg.ignored || cfg.drive_folder_id.is_some()) && !counts.contains_key(&g.id))
         .filter_map(|g| sole_match(unmatched, &g.id).map(|orphan| (g.clone(), orphan)))
         .collect()
+}
+
+/// The game's own folder on Drive: the one this PC knows, as long as Drive
+/// labels it for the game, else the one Drive does. Another PC on the same
+/// account may have taken the known one over: its versions are not rotated
+/// from here.
+pub async fn own_folder<R: BackupFolders>(remote: &R, root: &str, known: Option<&str>, game_id: &str) -> AppResult<Option<String>> {
+    if let Some(folder) = known
+        && remote.folder_owner(folder).await?.as_deref() == Some(game_id)
+    {
+        return Ok(Some(folder.to_owned()));
+    }
+    remote.labelled_folder(root, game_id).await
 }
 
 /// Re-labels the orphan's Drive folder for `game` and moves its cached
@@ -479,5 +494,21 @@ mod tests {
             assert!(repo::in_library(c, "hades")? && !repo::in_library(c, "gone")? && !repo::in_library(c, "orphan")?);
             Ok(())
         })
+    }
+
+    /// Two PCs on one account: once the other one labelled the folder for its
+    /// own game, a backup from here would rotate that PC's versions away.
+    #[tokio::test]
+    async fn a_folder_labelled_for_another_game_is_not_the_games_own() -> AppResult<()> {
+        let mine = FakeDrive::with(&[("f-one", "hades")]);
+        assert_eq!(own_folder(&mine, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-one"), "one PC keeps its folder");
+        assert_eq!(own_folder(&mine, "root", None, "hades").await?.as_deref(), Some("f-one"), "found by its label");
+
+        let taken = FakeDrive::with(&[("f-one", "laptop-hades")]);
+        assert_eq!(own_folder(&taken, "root", Some("f-one"), "hades").await?, None, "it needs a folder of its own");
+        let apart = FakeDrive::with(&[("f-one", "laptop-hades"), ("f-two", "hades")]);
+        assert_eq!(own_folder(&apart, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-two"));
+        assert_eq!(own_folder(&FakeDrive::default(), "root", Some("f-gone"), "hades").await?, None, "deleted on Drive");
+        Ok(())
     }
 }

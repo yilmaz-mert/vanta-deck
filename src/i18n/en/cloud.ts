@@ -115,7 +115,7 @@ export const cloud: Messages["cloud"] = {
     ignoredGames: "Ignored games ({count})",
     undo: "Undo",
     unmatchedTitle: "Unmatched cloud backups",
-    unmatchedBody: "Drive backups that belong to no game in your library. Link adds them to the chosen game's history; Restore also writes the newest one to this PC.",
+    unmatchedBody: "Drive backups that belong to no game in your library. Link adds them to the chosen game's history; Restore also writes the newest one to this PC. If you use the same Google account on another PC, its backups show up here too; don't link or delete those.",
     unmatchedMeta: (n) => `{count} ${n === 1 ? "version" : "versions"}, {size} · {date}`,
     unmatchedPlayed: "played {time}",
     restoreTarget: (title) => `Game to restore the ${title} backup to`,

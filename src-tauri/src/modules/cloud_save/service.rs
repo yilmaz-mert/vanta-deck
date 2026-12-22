@@ -1003,7 +1003,8 @@ impl CloudSave {
     /// made Drive is scanned once, and a folder an earlier install left for
     /// this game is taken over: a clean install gives every game a new id,
     /// and a second folder would upload everything again and never rotate
-    /// the old one.
+    /// the old one. A game whose folder another PC took over does not take
+    /// one over again: the two would pass it back and forth.
     async fn game_folder(&self, game: &GameRef, known: Option<&str>) -> AppResult<String> {
         let mut known = known.map(str::to_owned);
         if known.is_none() {
@@ -1011,14 +1012,16 @@ impl CloudSave {
             known = self.config(&game.id).await?.drive_folder_id;
         }
         let root = self.ensure_root().await?;
+        if let Some(own) = orphans::own_folder(&self.drive, &root, known.as_deref(), &game.id).await? {
+            return Ok(own);
+        }
         if known.is_none()
-            && self.drive.find_game_folder(&root, &game.id).await?.is_none()
             && let Some(folder) = self.adopt_match(game).await?
         {
             return Ok(folder);
         }
         let name = sync::folder_name(&game.title, &game.id);
-        self.drive.ensure_game_folder(&root, known.as_deref(), &game.id, &name, &game.title).await
+        self.drive.create_game_folder(&root, &game.id, &name, &game.title).await
     }
 
     /// Takes over the one orphaned backup whose title is this game's alone.
@@ -1479,10 +1482,7 @@ impl CloudSave {
             self.db.run(move |c| repo::snapshot_folder(c, &id)).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?;
         let known = self.config(&game.id).await?.drive_folder_id;
         let root = self.ensure_root().await?;
-        let own = match known {
-            Some(id) if self.drive.folder_alive(&id).await? => Some(id),
-            _ => self.drive.find_game_folder(&root, &game.id).await?,
-        };
+        let own = orphans::own_folder(&self.drive, &root, known.as_deref(), &game.id).await?;
         let folder = match own {
             Some(own) if own != orphan_folder => {
                 let mut moved = 0usize;

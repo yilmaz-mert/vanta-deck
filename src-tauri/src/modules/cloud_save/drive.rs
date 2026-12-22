@@ -398,15 +398,8 @@ impl Drive {
         Ok(self.list(&q).await?.into_iter().filter(|f| f.prop("vanta_game_id").is_some()).collect())
     }
 
-    pub async fn ensure_game_folder(&self, root: &str, cached: Option<&str>, game_id: &str, name: &str, title: &str) -> AppResult<String> {
-        if let Some(id) = cached.filter(|id| valid_id(id))
-            && self.folder_alive(id).await?
-        {
-            return Ok(id.to_owned());
-        }
-        if let Some(found) = self.find_game_folder(root, game_id).await? {
-            return Ok(found);
-        }
+    /// Makes a folder labelled for `game_id` (`orphans::own_folder` found none).
+    pub async fn create_game_folder(&self, root: &str, game_id: &str, name: &str, title: &str) -> AppResult<String> {
         self.create_folder(name, Some(root), &[("vanta_game_id", game_id), ("vanta_title", &prop_title(title))]).await
     }
 
@@ -822,6 +815,9 @@ impl BackupFolders for Drive {
     }
 
     async fn folder_owner(&self, folder: &str) -> AppResult<Option<String>> {
+        if !valid_id(folder) {
+            return Ok(None);
+        }
         match self.get(folder).await {
             Ok(file) if !file.trashed => Ok(file.prop("vanta_game_id").map(str::to_owned)),
             Ok(_) | Err(AppError::NotFound(_)) => Ok(None),

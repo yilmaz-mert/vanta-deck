@@ -555,10 +555,12 @@ pub fn playtime_by_game(c: &Connection) -> AppResult<HashMap<String, u64>> {
 }
 
 /// Records a verified upload in one transaction: the new hashes and folder,
-/// the snapshot row, and the rows of pruned snapshots.
+/// the snapshot row, and the rows of pruned snapshots. Versions cached from
+/// another folder go: that one is not the game's any more.
 pub fn record_backup(c: &mut Connection, mark: &BackupMark<'_>, uploaded: &Snapshot, pruned: &[String], now: i64) -> AppResult<()> {
     let tx = c.transaction()?;
     mark_backed_up(&tx, mark, now)?;
+    tx.execute("DELETE FROM cloud_snapshots WHERE game_id = ?1 AND folder_id <> ?2", [mark.game_id, mark.folder_id])?;
     insert_snapshot(&tx, &SnapshotRow { snapshot: uploaded, folder_id: mark.folder_id })?;
     for id in pruned {
         tx.execute("DELETE FROM cloud_snapshots WHERE id = ?1", [id])?;
@@ -824,6 +826,24 @@ mod tests {
             set_setting(c, KEY_SCANNED_AT, "5")?;
             clear_remote_state(c)?;
             assert_eq!(setting(c, KEY_SCANNED_AT)?, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_backup_into_a_new_folder_forgets_the_versions_of_the_old_one() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            update_config(c, "g1", 1, |_| {})?;
+            let mark = BackupMark { game_id: "g1", folder_id: "f-old", local_hash: "h", fingerprint: "p", at: 1 };
+            record_backup(c, &mark, &snap("a", "g1", 1), &[], 1)?;
+            record_backup(c, &BackupMark { at: 2, ..mark }, &snap("b", "g1", 2), &[], 2)?;
+            assert_eq!(snapshots(c, "g1")?.len(), 2, "the same folder keeps its history");
+            insert_snapshot(c, &SnapshotRow { snapshot: &snap("x", "other", 1), folder_id: "f-old" })?;
+            record_backup(c, &BackupMark { folder_id: "f-new", at: 3, ..mark }, &snap("c", "g1", 3), &[], 3)?;
+            let ids: Vec<String> = snapshots(c, "g1")?.into_iter().map(|s| s.id).collect();
+            assert_eq!(ids, ["c"], "the old folder is another PC's now");
+            assert_eq!(snapshots(c, "other")?.len(), 1);
             Ok(())
         })
     }
