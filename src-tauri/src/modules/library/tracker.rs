@@ -52,16 +52,31 @@ const EXIT_GRACE_SECS: i64 = 8;
 const STEAM_WAIT_SECS: i64 = 45;
 
 /// Processes that outlive or merely surround a game. One of them counting as
-/// the game keeps its session open forever.
+/// the game keeps its session open forever. Not a launcher that hands the game
+/// over (Paradox): its session would end while the user is still in it.
 const NEVER_THE_GAME: &[&str] = &[
     "steam.exe",
     "steamwebhelper.exe",
     "steamservice.exe",
     "gameoverlayui.exe",
     "epicgameslauncher.exe",
+    "epicwebhelper.exe",
     "riotclientservices.exe",
     "riotclientux.exe",
     "riotclientcrashhandler.exe",
+    "upc.exe",
+    "ubisoftconnect.exe",
+    "ubisoftgamelauncher.exe",
+    "uplaywebcore.exe",
+    "eadesktop.exe",
+    "ealauncher.exe",
+    "eabackgroundservice.exe",
+    "origin.exe",
+    "galaxyclient.exe",
+    "battle.net.exe",
+    "rockstarservice.exe",
+    "socialclubhelper.exe",
+    "discord.exe",
     "werfault.exe",
     "conhost.exe",
     "cmd.exe",
@@ -81,6 +96,10 @@ const NEVER_THE_GAME: &[&str] = &[
     "firefox.exe",
     "brave.exe",
     "opera.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    "zen.exe",
+    "librewolf.exe",
 ];
 
 /// Name prefixes of installers and prerequisites that ship in game folders.
@@ -623,6 +642,50 @@ mod tests {
             let child = proc(11, Some(10), Some(&format!(r"D:\G\Game\{name}")));
             assert!(!family.is_alive(&[child]), "{name}");
         }
+    }
+
+    #[test]
+    fn a_store_client_or_browser_the_game_opened_does_not_keep_it_running() {
+        let left_running = [
+            "upc.exe",
+            "ubisoftconnect.exe",
+            "ubisoftgamelauncher.exe",
+            "uplaywebcore.exe",
+            "eadesktop.exe",
+            "ealauncher.exe",
+            "eabackgroundservice.exe",
+            "origin.exe",
+            "galaxyclient.exe",
+            "battle.net.exe",
+            "rockstarservice.exe",
+            "socialclubhelper.exe",
+            "epicwebhelper.exe",
+            "discord.exe",
+            "vivaldi.exe",
+            "arc.exe",
+            "zen.exe",
+            "librewolf.exe",
+        ];
+        let held_open: Vec<&str> = left_running
+            .into_iter()
+            .filter(|name| {
+                let mut family = ProcessFamily::new(Some(10), r"D:\Games\AC\ac.exe", r"D:\Games\AC");
+                let game = proc(10, Some(1), Some(r"D:\Games\AC\ac.exe"));
+                let client = proc(20, Some(10), Some(&format!(r"C:\Stores\{name}")));
+                assert!(family.is_alive(&[game, client.clone()]));
+                family.is_alive(&[client])
+            })
+            .collect();
+        assert!(held_open.is_empty(), "{held_open:?}");
+    }
+
+    /// The game's stub starts it and exits; the user sits in it for a while.
+    #[test]
+    fn a_launcher_that_hands_the_game_over_still_counts() {
+        let mut family = ProcessFamily::new(Some(10), r"D:\Games\CK3\ck3.exe", r"D:\Games\CK3");
+        let launcher = proc(20, Some(10), Some(r"C:\Users\M\AppData\Local\Paradox\Paradox Launcher.exe"));
+        assert!(family.is_alive(&[proc(10, Some(1), Some(r"D:\Games\CK3\ck3.exe")), launcher.clone()]));
+        assert!(family.is_alive(&[launcher]));
     }
 
     #[test]
