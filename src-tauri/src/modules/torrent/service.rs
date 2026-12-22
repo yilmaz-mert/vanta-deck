@@ -41,7 +41,7 @@ use super::autopilot::{self, Autopilot, Halt, Situation};
 use super::completion::{Phase, Watch};
 use super::inspect::{Inspections, Ready};
 use super::engine::{self, EngineArgs};
-use super::install_run::{self, EngineRun, Installs, Started};
+use super::install_run::{self, EngineRun, Installs, KeptEntries, Started};
 use super::installer::{self, VerifyProgress, VerifyReport};
 use super::payload;
 use super::model::{
@@ -1583,6 +1583,7 @@ impl Torrents {
         let runs_root = self.inner.runs_root.clone();
         let name = record.name.clone();
         let engine_kind = options.engine;
+        let games = self.library_places().await;
         let (target, started) = blocking(move || {
             let setup = match options.engine {
                 InstallEngine::Arc => repack_setup(&folder)?,
@@ -1601,7 +1602,7 @@ impl Torrents {
                     Started::Wizard(install_run::start_setup(&setup.setup, &repack, &args, options.priority_mode.start_priority())?)
                 }
                 InstallEngine::Arc => {
-                    let start = EngineStart { id, name, repack: &repack, target: &target, started_at, runs_root: &runs_root };
+                    let start = EngineStart { id, name, repack: &repack, target: &target, started_at, runs_root: &runs_root, games };
                     Started::Engine(start_engine(&start, &options, probe)?)
                 }
             };
@@ -1623,6 +1624,14 @@ impl Torrents {
             started_at,
         );
         Ok(self.inner.installs.begin(slot, progress, started, started_at))
+    }
+
+    /// For a run that starts: without them its clean-up only refuses more.
+    async fn library_places(&self) -> Vec<String> {
+        self.inner.db.run(|c| repo::game_places(c)).await.unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "could not read the library's folders before an install");
+            Vec::new()
+        })
     }
 
     /// Asks the running engine install of record `id` to stop (its cancel
@@ -1654,6 +1663,7 @@ impl Torrents {
         let removal = blocking(move || {
             let target = installer::check_target(&target.to_string_lossy(), &forbidden)?;
             let games = torrents.inner.db.run_blocking(|c| repo::game_places(c))?;
+            let games = newer_places(&target, games, &torrents.inner.installs.kept_entries(run));
             if occupied(&target, torrents.held_folders()?, games) {
                 return Err(AppError::InvalidCoded {
                     message: "Bu klasörde artık bir indirme ya da kütüphanedeki bir oyun var; hiçbir şey silinmedi".into(),
@@ -1983,8 +1993,9 @@ impl Torrents {
         };
         let (runs_root, started_at) = (self.inner.runs_root.clone(), unix_now());
         let run_name = name.clone();
+        let games = self.library_places().await;
         let started = blocking(move || {
-            let start = EngineStart { id, name: run_name, repack: &repack, target: &target, started_at, runs_root: &runs_root };
+            let start = EngineStart { id, name: run_name, repack: &repack, target: &target, started_at, runs_root: &runs_root, games };
             Ok(start_engine(&start, &options, Some(probe)).map(|run| (run, target)))
         })
         .await
@@ -2263,6 +2274,8 @@ struct EngineStart<'a> {
     target: &'a Path,
     started_at: i64,
     runs_root: &'a Path,
+    /// Folders and programs of the library's games; empty when not known.
+    games: Vec<String>,
 }
 
 /// Checks and starts the install engine through UAC (blocking until the
@@ -2290,6 +2303,10 @@ fn start_engine(start: &EngineStart<'_>, options: &InstallOptionsInput, probe: O
         None => None,
     };
     let fresh_target = installer::is_fresh_target(start.target);
+    let mut kept = KeptEntries::default();
+    if fresh_target {
+        kept.places = start.games.iter().filter(|place| library_place(place).blocks(start.target)).cloned().collect();
+    }
     let created = !start.target.exists();
     std::fs::create_dir_all(start.target)?;
     let dir = RunDir::create(start.runs_root, start.started_at)?;
@@ -2315,7 +2332,7 @@ fn start_engine(start: &EngineStart<'_>, options: &InstallOptionsInput, probe: O
         Ok(process) => {
             // Started: the binary may change from now on, the run is the one checked.
             drop(binary);
-            Ok(EngineRun { process, dir, fresh_target })
+            Ok(EngineRun { process, dir, fresh_target, kept })
         }
         Err(err) => {
             // Nothing ran: no folder of ours is left behind.
@@ -2475,12 +2492,28 @@ fn delete_download(record: &CompletedRecord) -> AppResult<u64> {
 /// Whether anything but the unfinished install lives in `target` now: a
 /// download (`held`), or a game of the library (`games`: folders and programs).
 fn occupied(target: &Path, held: Vec<Held>, games: Vec<String>) -> bool {
-    let games = games.into_iter().map(|place| Held { folder: PathBuf::from(place), hold: Hold::Shared });
+    let games = games.iter().map(|place| library_place(place));
     held.into_iter()
         // A finished download may not go with it either, not even one that is the folder itself.
         .map(|held| if held.hold == Hold::Own { Held { hold: Hold::Shared, ..held } } else { held })
         .chain(games)
         .any(|held| held.blocks(target))
+}
+
+/// `games` without the entries that pointed into `target` while it was still
+/// empty: only what the unfinished install wrote is there for them. Once
+/// anything else came in, the entry may have its game again and stays.
+fn newer_places(target: &Path, mut games: Vec<String>, kept: &KeptEntries) -> Vec<String> {
+    let known = games.iter().any(|place| kept.places.contains(place));
+    if known && kept.ended_at.is_some_and(|ended| !installer::changed_since(target, ended)) {
+        games.retain(|place| !kept.places.contains(place));
+    }
+    games
+}
+
+/// A folder or program of a library game, as [`occupied`] sees it.
+fn library_place(place: &str) -> Held {
+    Held { folder: PathBuf::from(place), hold: Hold::Shared }
 }
 
 /// Takes a finished download out of the engine; its files stay. The engine
@@ -3014,6 +3047,32 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_kept_of_a_removed_game_does_not_stop_the_clean_up_of_its_reinstall() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("clean-kept-entry")?;
+        let target = dir.join("Hades");
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let places = |of: &Path| vec![text(of), text(&of.join("x64").join("hades.exe"))];
+        std::fs::create_dir_all(target.join("x64"))?;
+        std::fs::write(target.join("x64").join("hades.exe"), b"half")?;
+        std::thread::sleep(Duration::from_millis(50));
+        let kept = KeptEntries { places: places(&target), ended_at: Some(SystemTime::now()) };
+        let in_the_way = |games: Vec<String>, kept: &KeptEntries| occupied(&target, Vec::new(), newer_places(&target, games, kept));
+
+        assert!(!in_the_way(places(&target), &kept), "only what the run wrote is there");
+        assert!(in_the_way(places(&target), &KeptEntries::default()), "nobody saw how the run started");
+        assert!(in_the_way(places(&target), &KeptEntries { ended_at: None, ..kept.clone() }), "or how it ended");
+        let mut more = places(&target);
+        more.push(text(&target.join("mods").join("tool.exe")));
+        assert!(in_the_way(more, &kept), "an entry added since");
+        // The game was put there another way: now the entry has its game.
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::write(target.join("x64").join("game.pak"), b"whole")?;
+        assert!(in_the_way(places(&target), &kept));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn a_planned_install_asks_for_the_room_the_engine_will_ask_for() {
         const GB: u64 = 1024 * 1024 * 1024;
         assert_eq!(room_for(Some(80 * GB), Some(50 * GB)), Err(Halt::Stop(AutoInstallStop::NoSpace)));
@@ -3485,7 +3544,7 @@ mod tests {
         let slot = installs.claim()?;
         let started_at = unix_now();
         let options = InstallOptionsInput { engine: InstallEngine::Arc, components: None, memory_limit_gb: None, priority_mode: PriorityMode::default(), setup: None };
-        let start = EngineStart { id: 1, name: "Game".into(), repack: &repack, target: &target, started_at, runs_root: &runs };
+        let start = EngineStart { id: 1, name: "Game".into(), repack: &repack, target: &target, started_at, runs_root: &runs, games: Vec::new() };
         let run = start_engine(&start, &options, None)?;
         let pid = run.process.pid();
         let first = install_run::new_progress(1, "Game".into(), target.to_string_lossy().into_owned(), InstallEngine::Arc, pid, true, started_at);

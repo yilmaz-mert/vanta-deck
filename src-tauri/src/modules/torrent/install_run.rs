@@ -29,7 +29,8 @@
 //!   following a run. Nothing is ended or hidden; the run becomes
 //!   `uncertain` and the slot is free again.
 //! - [`Installs::partial_target`] + [`Installs::partial_removed`]: the folder
-//!   of an unfinished engine run that may be cleaned, and the snapshot after.
+//!   of an unfinished engine run that may be cleaned, and the snapshot after;
+//!   [`Installs::kept_entries`]: the library entries that were there first.
 //! - [`Installs::restore`]: a run that ended while the app was closed
 //!   (`sidecar::RunDir::unfinished`) shown again, as `interrupted`.
 //! - [`Installs::status`], [`Installs::is_running_for`],
@@ -46,7 +47,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::engine::{self, EngineState, LineBuffer};
 use super::installer::{self, Helper};
@@ -106,6 +107,7 @@ struct EngineRunInfo {
     run: u64,
     dir: RunDir,
     fresh_target: bool,
+    kept: KeptEntries,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -198,7 +200,7 @@ impl Installs {
             Started::Engine(run) => {
                 progress.engine = InstallEngine::Arc;
                 *lock(&self.inner.engine_run) =
-                    Some(EngineRunInfo { run: slot.run, dir: run.dir.clone(), fresh_target: run.fresh_target });
+                    Some(EngineRunInfo { run: slot.run, dir: run.dir.clone(), fresh_target: run.fresh_target, kept: run.kept.clone() });
                 let first = self.publish_start(&slot, progress);
                 self.spawn_engine_monitor(slot, run);
                 first
@@ -243,6 +245,12 @@ impl Installs {
         Ok((progress.run_id, PathBuf::from(&progress.target), fresh))
     }
 
+    /// What was known of run `run`'s folder at its start and when it ended;
+    /// nothing for one that was read back ([`Installs::restore`]).
+    pub fn kept_entries(&self, run: u64) -> KeptEntries {
+        lock(&self.inner.engine_run).as_ref().filter(|info| info.run == run).map(|info| info.kept.clone()).unwrap_or_default()
+    }
+
     /// After the unfinished files of run `run` were removed.
     pub fn partial_removed(&self, run: u64) -> Option<InstallProgress> {
         let mut current = lock(&self.inner.current);
@@ -263,7 +271,7 @@ impl Installs {
         let run = self.inner.next_run.fetch_add(1, Ordering::SeqCst) + 1;
         progress.run_id = run;
         progress.interrupted = true;
-        *lock(&self.inner.engine_run) = Some(EngineRunInfo { run, dir, fresh_target });
+        *lock(&self.inner.engine_run) = Some(EngineRunInfo { run, dir, fresh_target, kept: KeptEntries::default() });
         self.send(&mut progress);
         *current = Some(progress);
     }
@@ -431,7 +439,7 @@ impl Installs {
         let installs = self.clone();
         tauri::async_runtime::spawn(async move {
             let id = slot.run;
-            let EngineRun { process, dir, fresh_target } = run;
+            let EngineRun { process, dir, fresh_target, .. } = run;
             let pid = process.pid();
             let closed = tokio::task::spawn_blocking(move || process.wait());
             tokio::pin!(closed);
@@ -484,6 +492,9 @@ impl Installs {
             // process is gone (its own watchdog ends it 30 s after a cancel).
             let quiet = exit.is_some() || gone || watch.state.done.is_some();
             let cleanable = fresh_target && quiet && phase != InstallPhase::Completed;
+            if let Some(info) = lock(&installs.inner.engine_run).as_mut().filter(|info| info.run == id && quiet) {
+                info.kept.ended_at = Some(SystemTime::now());
+            }
             installs.update(id, |p| {
                 show(&watch.state, p);
                 p.phase = phase;
@@ -685,12 +696,22 @@ pub enum Started {
     Engine(EngineRun),
 }
 
+/// Library entries that already pointed into the run's folder while it was
+/// still empty (a game that was removed with its entry kept), and when the
+/// run ended. Known only for a run this app followed from start to end.
+#[derive(Debug, Clone, Default)]
+pub struct KeptEntries {
+    pub places: Vec<String>,
+    pub ended_at: Option<SystemTime>,
+}
+
 /// The install engine started through UAC, and the folder it reports into.
 pub struct EngineRun {
     pub process: elevate::ElevatedProcess,
     pub dir: RunDir,
     /// The target did not exist or was empty before the run.
     pub fresh_target: bool,
+    pub kept: KeptEntries,
 }
 
 /// A started installer whose end can be awaited.
@@ -975,6 +996,8 @@ mod tests {
         assert!(matches!(installs.partial_target(4), Err(AppError::NotFound(_))), "another record");
         let (run, target, fresh) = installs.partial_target(3)?;
         assert_eq!((run, target, fresh), (1, PathBuf::from(r"D:\Games\Game"), true));
+        let kept = installs.kept_entries(run);
+        assert!(kept.places.is_empty() && kept.ended_at.is_none(), "how it started is not known any more");
         assert!(installs.partial_removed(run).is_some_and(|p| !p.partial_cleanable));
         assert!(installs.partial_target(3).is_err(), "cleaned once");
 

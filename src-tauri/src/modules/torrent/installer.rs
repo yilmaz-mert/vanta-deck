@@ -32,6 +32,7 @@
 //! - [`is_fresh_target`] + [`remove_partial`]: an engine run that did not
 //!   finish may have its files removed, only when its folder was new or
 //!   empty before it (nothing of the user's can be in it).
+//!   [`changed_since`]: whether something else came into it later.
 //!
 //! Links and junctions are never followed by any walk here.
 
@@ -39,7 +40,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use md5::{Digest, Md5};
 use serde::Serialize;
@@ -676,6 +677,32 @@ pub fn is_fresh_target(target: &Path) -> bool {
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
         Ok(meta) => meta.is_dir() && !is_link(&meta) && fs::read_dir(target).is_ok_and(|mut d| d.next().is_none()),
     }
+}
+
+/// Whether anything was put into `target` after `when`, or it cannot be told.
+/// Blocking.
+pub fn changed_since(target: &Path, when: SystemTime) -> bool {
+    let mut stack = vec![target.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return true,
+        };
+        // A copied file is new here whatever its own date says; one that was
+        // moved here is not, but the folder it came into has changed.
+        if ![meta.created(), meta.modified()].into_iter().all(|time| time.is_ok_and(|time| time <= when)) {
+            return true;
+        }
+        if meta.is_dir() && !is_link(&meta) {
+            let Ok(read) = fs::read_dir(&path) else { return true };
+            for entry in read {
+                let Ok(entry) = entry else { return true };
+                stack.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 /// Removes what an unfinished install wrote into `target`: its files, then
