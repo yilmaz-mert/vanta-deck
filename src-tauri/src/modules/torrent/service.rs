@@ -1628,7 +1628,7 @@ impl Torrents {
 
     /// For a run that starts: without them its clean-up only refuses more.
     async fn library_places(&self) -> Vec<String> {
-        self.inner.db.run(|c| repo::game_places(c)).await.unwrap_or_else(|err| {
+        self.inner.db.run(|c| repo::all_game_places(c)).await.unwrap_or_else(|err| {
             tracing::warn!(error = %err, "could not read the library's folders before an install");
             Vec::new()
         })

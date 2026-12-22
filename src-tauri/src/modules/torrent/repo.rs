@@ -148,7 +148,17 @@ pub fn set_setup_wiped(c: &Connection, id: i64, at: i64) -> AppResult<()> {
 
 /// Folders and programs of the library's games.
 pub fn game_places(c: &Connection) -> AppResult<Vec<String>> {
-    let mut stmt = c.prepare("SELECT install_dir, exe_path FROM games WHERE gone_at IS NULL")?;
+    places(c, "SELECT install_dir, exe_path FROM games WHERE gone_at IS NULL")
+}
+
+/// Those and the ones of games set aside: while an install writes into its old
+/// folder, such a game finds its program again and is back in the library.
+pub fn all_game_places(c: &Connection) -> AppResult<Vec<String>> {
+    places(c, "SELECT install_dir, exe_path FROM games")
+}
+
+fn places(c: &Connection, sql: &str) -> AppResult<Vec<String>> {
+    let mut stmt = c.prepare(sql)?;
     let rows = stmt.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get(1)?]))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows.into_iter().flatten().collect())
 }
@@ -327,6 +337,7 @@ mod tests {
                 [],
             )?;
             assert_eq!(game_places(c)?, [r"D:\Hades", r"D:\Hades\x64\h.exe"]);
+            assert_eq!(all_game_places(c)?.len(), 4, "a game set aside may come back");
             Ok(())
         })
     }
