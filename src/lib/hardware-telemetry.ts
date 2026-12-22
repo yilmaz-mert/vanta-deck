@@ -66,6 +66,18 @@ export function keepSockets(before: FanSocket[], next: FanSocket[]): FanSocket[]
   return JSON.stringify(before) === JSON.stringify(next) ? before : next;
 }
 
+/**
+ * The sockets after one more second. A lost answer keeps them, and so does an
+ * empty list from a service of an earlier version that could not read the
+ * chip because another program held the bus.
+ */
+export function nextSockets(before: FanSocket[], telemetry: HardwareTelemetry, answer: ServiceAnswer): FanSocket[] {
+  if (telemetry.service === null && answer === "yes") return before;
+  const next = socketsOf(telemetry);
+  if (next.length === 0 && telemetry.service?.driver.problems.some((p) => p.code === "hardware.busBusy")) return before;
+  return keepSockets(before, next);
+}
+
 /** Whether the service that should be running answers: `waiting` = not yet (it has just started), `no` = it should have by now. */
 export type ServiceAnswer = "yes" | "waiting" | "no";
 

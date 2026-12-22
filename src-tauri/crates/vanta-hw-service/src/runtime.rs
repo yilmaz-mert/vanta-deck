@@ -111,7 +111,8 @@ impl<B: HardwareBackend> Runtime<B> {
         self.readings = self.backend.read();
         self.tach.settle(&mut self.readings, dt, |fan| self.engine.rpm_limit(fan));
         let commands = self.engine.tick(&self.readings, dt);
-        // A fan that vanished from the readings is given back too.
+        // A fan that is really gone is given back too; one that only could not be
+        // read is still in the readings.
         let gone: Vec<FanId> = self.taken.keys().filter(|id| !commands.contains_key(*id)).cloned().collect();
         let mut result = self.failsafe.recover(&mut self.backend);
         for id in gone {
@@ -260,6 +261,9 @@ mod tests {
     use crate::failsafe::BiosBackup;
     use crate::files::tests::TempDir;
     use crate::files::{BIOS_BACKUP_FILE, CONFIG_FILE};
+    use crate::model::{CpuReading, DriverStatus};
+    use crate::superio::SuperIo;
+    use crate::superio::tests::FakeChip;
 
     const BOOT: Boot = Boot { time: 1_700_000_000, id: Some(176) };
     const FANS: [&str; 2] = ["a/0", "a/1"];
@@ -291,6 +295,46 @@ mod tests {
 
         fn active(&self) -> Option<bool> {
             self.dir.files().read_data::<BiosBackup>(BIOS_BACKUP_FILE).map(|backup| backup.active)
+        }
+    }
+
+    /// The registers' own code on a chip made of numbers.
+    struct Board {
+        chip: FakeChip,
+        io: SuperIo<FakeChip>,
+        /// Another program holds the bus in the moment of the next reading.
+        held_once: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl Board {
+        fn new(chip: &FakeChip) -> Self {
+            Self { chip: chip.clone(), io: SuperIo::detect(vec![chip.clone()], "").0, held_once: Default::default() }
+        }
+    }
+
+    impl HardwareBackend for Board {
+        fn read(&mut self) -> Readings {
+            let held = self.held_once.take();
+            self.chip.bus.borrow_mut().busy |= held;
+            let fans = self.io.read().1;
+            self.chip.bus.borrow_mut().busy &= !held;
+            Readings { cpu: CpuReading { temp_c: Some(50.0), ..CpuReading::default() }, fans, ..Readings::default() }
+        }
+
+        fn driver(&self) -> DriverStatus {
+            DriverStatus::default()
+        }
+
+        fn backup(&mut self) -> HwResult<Vec<crate::failsafe::FanBackup>> {
+            self.io.backup()
+        }
+
+        fn set_duty(&mut self, fan: &str, duty: u8) -> HwResult<()> {
+            self.io.set_duty(fan, duty)
+        }
+
+        fn restore(&mut self, fan: &crate::failsafe::FanBackup) -> HwResult<()> {
+            self.io.restore(fan)
         }
     }
 
@@ -480,6 +524,26 @@ mod tests {
         world.backend.fail(false);
         ticks(&mut runtime, 1);
         assert_eq!((world.backend.duty("a/0"), runtime.snapshot().control_error), (Some(100), None));
+        Ok(())
+    }
+
+    /// Nuvoton's second fan: the high nibble of 0x202 is 0 while it is ours.
+    #[test]
+    fn a_bus_that_is_busy_for_a_moment_does_not_give_the_fans_back() -> HwResult<()> {
+        let world = World::new("busy-moment", MAX_PROFILE)?;
+        let chip = FakeChip::nct6798d();
+        let board = Board::new(&chip);
+        let held_once = std::rc::Rc::clone(&board.held_once);
+        let mut runtime = Runtime::open(board, world.dir.files(), BOOT)?;
+        ticks(&mut runtime, 3);
+        assert_eq!((chip.register(0x202), chip.register(0x209), world.active()), (0x03, 255, Some(true)));
+        held_once.set(true);
+        ticks(&mut runtime, 1);
+        assert_eq!((chip.register(0x202), chip.register(0x209), world.active()), (0x03, 255, Some(true)), "as it was left");
+        assert_eq!(runtime.snapshot().readings.fans.len(), 7);
+        assert!(runtime.handle(Request::IdentifyFan { fan: "nct6798d/1".into() }).into_result().is_ok(), "it still knows its fans");
+        drop(runtime);
+        assert_eq!((chip.register(0x202), chip.register(0x209)), (0x43, 0x55));
         Ok(())
     }
 

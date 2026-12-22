@@ -64,6 +64,8 @@ struct Chip<P> {
     /// First part of its sensors' and fans' ids.
     key: String,
     family: Option<Family>,
+    /// As it last answered.
+    fans: Vec<FanReading>,
 }
 
 #[derive(Clone, Copy)]
@@ -219,7 +221,7 @@ impl<P: LpcPort> SuperIo<P> {
                         base_address: found.base,
                         read_only: found.read_only,
                     };
-                    chips.push(Chip { port, info, key, family: found.family });
+                    chips.push(Chip { port, info, key, family: found.family, fans: Vec::new() });
                 }
                 Ok(None) => {}
                 Err(err) => problems.push(err),
@@ -235,7 +237,9 @@ impl<P: LpcPort> SuperIo<P> {
         self.chips.iter().map(|chip| chip.info.clone()).collect()
     }
 
-    /// Temperatures, fans, and the first chip that did not answer.
+    /// Temperatures, fans, and the first chip that did not answer. Its fans
+    /// stay in the list as it last gave them, without a speed: they are still
+    /// there, only nobody could ask.
     pub fn read(&mut self) -> (Vec<TempReading>, Vec<FanReading>, Option<HwError>) {
         let (mut temps, mut fans, mut problem) = (Vec::new(), Vec::new(), None);
         for chip in &mut self.chips {
@@ -247,18 +251,26 @@ impl<P: LpcPort> SuperIo<P> {
                         temp_c: temp.temp_c,
                     }));
                     let family = chip.family;
-                    fans.extend(chip_fans.into_iter().enumerate().map(|(index, fan)| FanReading {
-                        id: format!("{}/{index}", chip.key),
-                        cpu: CPU_SOCKETS.contains(&fan.label.as_str()),
-                        label: fan.label,
-                        rpm: fan.rpm.filter(|rpm| *rpm <= MAX_RPM),
-                        duty_percent: fan.duty.map(to_percent),
-                        controllable: !chip.info.read_only && family.is_some_and(|f| f.control_registers(index).is_some()),
-                    }));
+                    chip.fans = chip_fans
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, fan)| FanReading {
+                            id: format!("{}/{index}", chip.key),
+                            cpu: CPU_SOCKETS.contains(&fan.label.as_str()),
+                            label: fan.label,
+                            rpm: fan.rpm.filter(|rpm| *rpm <= MAX_RPM),
+                            duty_percent: fan.duty.map(to_percent),
+                            controllable: !chip.info.read_only && family.is_some_and(|f| f.control_registers(index).is_some()),
+                        })
+                        .collect();
+                    fans.extend(chip.fans.iter().cloned());
                 }
                 // An unknown chip is only listed.
                 Err(HwError::NoController) => {}
-                Err(err) => problem = problem.or(Some(err)),
+                Err(err) => {
+                    fans.extend(chip.fans.iter().map(|fan| FanReading { rpm: None, ..fan.clone() }));
+                    problem = problem.or(Some(err));
+                }
             }
         }
         (temps, fans, problem)
@@ -390,4 +402,4 @@ fn to_raw(percent: u8) -> u8 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -7,7 +7,7 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
-import { answerAfter, type FanSocket, type HardwareSample, keepSockets, outOfStep, remember, sampleOf, type ServiceAnswer, socketsOf } from "@/lib/hardware-telemetry";
+import { answerAfter, type FanSocket, type HardwareSample, nextSockets, outOfStep, remember, sampleOf, type ServiceAnswer } from "@/lib/hardware-telemetry";
 import { errorMessage, type HardwareState, type HardwareTelemetry, ipc } from "@/lib/tauri";
 
 interface HardwareStore {
@@ -78,7 +78,7 @@ function accept(telemetry: HardwareTelemetry): void {
   useHardware.setState((s) => ({
     telemetry,
     history: remember(s.history, sampleOf(telemetry, now)),
-    sockets: telemetry.service === null && answer === "yes" ? s.sockets : keepSockets(s.sockets, socketsOf(telemetry)),
+    sockets: nextSockets(s.sockets, telemetry, answer),
     answer,
     stale: false,
   }));

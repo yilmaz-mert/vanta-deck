@@ -6,7 +6,8 @@ use crate::failsafe::FanBackup;
 use crate::model::{DriverStatus, Readings};
 
 pub trait HardwareBackend {
-    /// Never fails: what cannot be read is `None` or missing. Read only.
+    /// Never fails: what cannot be read is `None` or missing. Read only. A fan
+    /// that was there stays in the list also while its chip does not answer.
     fn read(&mut self) -> Readings;
 
     fn driver(&self) -> DriverStatus;

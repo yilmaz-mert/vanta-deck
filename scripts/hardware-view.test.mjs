@@ -38,7 +38,7 @@ import {
 } from "../src/features/hardware/hardware-view.ts";
 import { en } from "../src/i18n/en/index.ts";
 import { tr } from "../src/i18n/tr/index.ts";
-import { answerAfter, keepSockets, linePieces, outOfStep, remember, sampleOf, socketsOf } from "../src/lib/hardware-telemetry.ts";
+import { answerAfter, keepSockets, linePieces, nextSockets, outOfStep, remember, sampleOf, socketsOf } from "../src/lib/hardware-telemetry.ts";
 
 const curve = (...points) => points.map(([temp, duty]) => ({ temp, duty }));
 const BALANCED = curve([35, 30], [55, 45], [70, 65], [80, 85], [88, 100]);
@@ -135,6 +135,16 @@ test("the sockets stay the same array while only the numbers move", () => {
   const calibrated = service({ calibrations: { "nct6793d/4": { connected: false, maxRpm: 0, minSpinDuty: 0, startDuty: 0 } } });
   assert.equal(socketsOf(telemetry({ service: calibrated }))[3].empty, true, "calibration found nothing there");
   assert.deepEqual(socketsOf(telemetry({}, { fans: [fan(1, { cpu: true }), fan(2)] })).map((s) => s.cpu), [true, false]);
+});
+
+test("a second in which the chip could not be read keeps the sockets", () => {
+  const before = socketsOf(telemetry());
+  const busy = service({ driver: { connected: true, problems: [{ code: "hardware.busBusy", message: "" }] } });
+  assert.equal(nextSockets(before, telemetry({ service: busy }, { fans: [] }), "yes"), before);
+  assert.equal(nextSockets(before, telemetry({ service: null }, { fans: [] }), "yes"), before, "one lost answer");
+  assert.deepEqual(nextSockets(before, telemetry({}, { fans: [] }), "yes"), [], "a board without fans says so");
+  assert.deepEqual(nextSockets(before, telemetry({ service: null }, { fans: [] }), "waiting"), [], "stopped");
+  assert.equal(nextSockets(before, telemetry({ service: busy }, { fans: [fan(1)] }), "yes").length, 1, "what was read counts");
 });
 
 test("one lost answer changes nothing, a long silence is said", () => {

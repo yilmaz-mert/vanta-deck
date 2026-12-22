@@ -29,9 +29,9 @@ enum Kind {
 }
 
 #[derive(Default)]
-struct Bus {
+pub(crate) struct Bus {
     locked: bool,
-    busy: bool,
+    pub(crate) busy: bool,
     config_open: bool,
     keys: Vec<u8>,
     config_index: u8,
@@ -46,10 +46,10 @@ struct Bus {
 }
 
 #[derive(Clone)]
-struct FakeChip {
+pub(crate) struct FakeChip {
     slot: u8,
     kind: Kind,
-    bus: Rc<RefCell<Bus>>,
+    pub(crate) bus: Rc<RefCell<Bus>>,
 }
 
 impl FakeChip {
@@ -61,7 +61,7 @@ impl FakeChip {
         Self { slot, kind, bus: Rc::new(RefCell::new(bus)) }
     }
 
-    fn nct6798d() -> Self {
+    pub(crate) fn nct6798d() -> Self {
         Self::new(
             0,
             Kind::Nuvoton { paged: false },
@@ -91,7 +91,7 @@ impl FakeChip {
         )
     }
 
-    fn register(&self, register: u16) -> u8 {
+    pub(crate) fn register(&self, register: u16) -> u8 {
         self.bus.borrow().registers.get(&register).copied().unwrap_or(0)
     }
 
@@ -365,8 +365,22 @@ fn a_held_bus_is_an_error_and_not_a_wrong_reading() {
     let chip = FakeChip::nct6798d();
     let (mut superio, _) = detect(&[&chip], "");
     chip.bus.borrow_mut().busy = true;
-    assert!(matches!(superio.read(), (temps, fans, Some(HwError::BusBusy)) if temps.is_empty() && fans.is_empty()));
+    assert!(matches!(superio.read(), (temps, fans, Some(HwError::BusBusy)) if temps.is_empty() && fans.is_empty()), "never read yet");
     assert!(matches!(superio.set_duty("nct6798d/0", 50), Err(HwError::BusBusy)));
+}
+
+#[test]
+fn a_held_bus_does_not_take_the_fans_off_the_list() {
+    let chip = FakeChip::nct6798d();
+    let (mut superio, _) = detect(&[&chip], "");
+    let before = superio.read().1;
+    chip.bus.borrow_mut().busy = true;
+    let (temps, fans, problem) = superio.read();
+    assert!(temps.is_empty() && matches!(problem, Some(HwError::BusBusy)));
+    assert_eq!(fans.iter().map(|fan| (&fan.id, fan.duty_percent, fan.controllable)).collect::<Vec<_>>(), before.iter().map(|fan| (&fan.id, fan.duty_percent, fan.controllable)).collect::<Vec<_>>());
+    assert!(fans.iter().all(|fan| fan.rpm.is_none()), "an old speed is no speed");
+    chip.bus.borrow_mut().busy = false;
+    assert_eq!(superio.read().1, before);
 }
 
 /// Not even its index port: that alone would move another program's
