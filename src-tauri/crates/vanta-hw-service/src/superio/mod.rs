@@ -19,9 +19,10 @@ mod ite;
 mod nct668x;
 mod nct677x;
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::error::{HwError, HwResult};
+use crate::error::{HwError, HwResult, ReportedError};
 use crate::failsafe::{FanBackup, SavedRegister};
 use crate::model::{ChipReading, FanId, FanReading, TempReading};
 
@@ -56,6 +57,13 @@ const BASE_ADDRESS: u8 = 0x60;
 
 pub struct SuperIo<P: LpcPort> {
     chips: Vec<Chip<P>>,
+    /// Slots nobody could look at yet: another program held the bus. In order,
+    /// and none overtakes another, because the ids depend on it.
+    unseen: VecDeque<P>,
+    /// Manufacturer and model.
+    board: String,
+    /// Of the slots that failed for good.
+    failed: Vec<ReportedError>,
 }
 
 struct Chip<P> {
@@ -204,14 +212,21 @@ struct Fan {
 
 impl<P: LpcPort> SuperIo<P> {
     /// `ports`: one per slot. `board`: manufacturer and model, which decides
-    /// about one chip's variant. A slot that fails is reported and left out.
-    pub fn detect(ports: Vec<P>, board: &str) -> (Self, Vec<HwError>) {
-        let (mut chips, mut problems): (Vec<Chip<P>>, _) = (Vec::new(), Vec::new());
-        for mut port in ports {
-            match locked(&mut port, |port| look(port, board)) {
+    /// about one chip's variant. A slot that fails is reported and left out;
+    /// one that is hidden by a busy bus is looked at again with every
+    /// [`Self::read`].
+    pub fn detect(ports: Vec<P>, board: &str) -> Self {
+        let mut superio = Self { chips: Vec::new(), unseen: ports.into(), board: board.to_owned(), failed: Vec::new() };
+        superio.look_on();
+        superio
+    }
+
+    fn look_on(&mut self) {
+        while let Some(mut port) = self.unseen.pop_front() {
+            match locked(&mut port, |port| look(port, &self.board)) {
                 Ok(Some(found)) => {
                     let mut key = found.name.to_ascii_lowercase().replace(' ', "-");
-                    if chips.iter().any(|chip| chip.key == key) {
+                    if self.chips.iter().any(|chip| chip.key == key) {
                         key.push_str("-2");
                     }
                     let info = ChipReading {
@@ -221,16 +236,25 @@ impl<P: LpcPort> SuperIo<P> {
                         base_address: found.base,
                         read_only: found.read_only,
                     };
-                    chips.push(Chip { port, info, key, family: found.family, fans: Vec::new() });
+                    self.chips.push(Chip { port, info, key, family: found.family, fans: Vec::new() });
                 }
                 Ok(None) => {}
-                Err(err) => problems.push(err),
+                Err(HwError::BusBusy) => return self.unseen.push_front(port),
+                Err(err) => self.failed.push(err.report()),
             }
         }
-        if chips.iter().all(|chip| chip.family.is_none()) && problems.is_empty() {
-            problems.push(HwError::NoController);
+    }
+
+    /// Why a chip, or every one, is missing at this moment.
+    pub fn problems(&self) -> Vec<ReportedError> {
+        let mut problems = self.failed.clone();
+        if !self.unseen.is_empty() {
+            problems.push(HwError::BusBusy.report());
         }
-        (Self { chips }, problems)
+        if problems.is_empty() && self.chips.iter().all(|chip| chip.family.is_none()) {
+            problems.push(HwError::NoController.report());
+        }
+        problems
     }
 
     pub fn chips(&self) -> Vec<ChipReading> {
@@ -241,6 +265,7 @@ impl<P: LpcPort> SuperIo<P> {
     /// stay in the list as it last gave them, without a speed: they are still
     /// there, only nobody could ask.
     pub fn read(&mut self) -> (Vec<TempReading>, Vec<FanReading>, Option<HwError>) {
+        self.look_on();
         let (mut temps, mut fans, mut problem) = (Vec::new(), Vec::new(), None);
         for chip in &mut self.chips {
             match chip.with_registers(|family, registers| family.read(registers)) {
@@ -277,8 +302,12 @@ impl<P: LpcPort> SuperIo<P> {
         (temps, fans, problem)
     }
 
-    /// Of every controllable fan. Read only.
+    /// Of every controllable fan. Read only. Fails while a slot is still
+    /// unseen: the fans of its chip would be missing in the backup.
     pub fn backup(&mut self) -> HwResult<Vec<FanBackup>> {
+        if !self.unseen.is_empty() {
+            return Err(HwError::BusBusy);
+        }
         let mut saved = Vec::new();
         for chip in &mut self.chips {
             if chip.info.read_only || chip.family.is_none() {
@@ -319,7 +348,9 @@ impl<P: LpcPort> SuperIo<P> {
     }
 
     fn find(&mut self, fan: &str) -> HwResult<(&mut Chip<P>, usize)> {
-        let unknown = || HwError::UnknownFan(FanId::from(fan));
+        let hidden = !self.unseen.is_empty();
+        // Its chip may only not have been looked at yet.
+        let unknown = || if hidden { HwError::BusBusy } else { HwError::UnknownFan(FanId::from(fan)) };
         let (key, index) = fan.rsplit_once('/').ok_or_else(unknown)?;
         let index: usize = index.parse().map_err(|_| unknown())?;
         let chip = self.chips.iter_mut().find(|chip| chip.key == key).ok_or_else(unknown)?;

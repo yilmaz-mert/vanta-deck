@@ -74,9 +74,7 @@ impl Machine {
         match ports {
             Ok(ports) => {
                 self.driver.connected = true;
-                let (superio, problems) = SuperIo::detect(ports, first.board.name.as_deref().unwrap_or_default());
-                self.superio = Some(superio);
-                self.driver.problems.extend(problems.iter().map(HwError::report));
+                self.superio = Some(SuperIo::detect(ports, first.board.name.as_deref().unwrap_or_default()));
             }
             Err(err @ (HwError::DriverMissing | HwError::NotElevated | HwError::DriverOpen(_))) => return Err(err),
             Err(err) => self.driver.problems.push(err.report()),
@@ -119,6 +117,7 @@ impl HardwareBackend for Machine {
 
     fn driver(&self) -> DriverStatus {
         let mut driver = self.driver.clone();
+        driver.problems.extend(self.superio.iter().flat_map(SuperIo::problems));
         driver.problems.extend(self.board_problem.clone());
         driver
     }

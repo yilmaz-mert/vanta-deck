@@ -137,7 +137,7 @@ fn open(options: &Options) -> HwResult<Runtime<Machine>> {
 }
 
 /// Windows starts drivers and services side by side: one that starts with it
-/// may be here before PawnIO is, and looks for the fans only once. Later on a
+/// may be here before PawnIO is, and looks for the driver only once. Later on a
 /// driver that is not there is not coming.
 fn patience(booted: u64, now: u64) -> Duration {
     const STARTING_SECS: u64 = 180;

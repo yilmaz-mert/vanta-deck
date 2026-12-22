@@ -308,7 +308,7 @@ mod tests {
 
     impl Board {
         fn new(chip: &FakeChip) -> Self {
-            Self { chip: chip.clone(), io: SuperIo::detect(vec![chip.clone()], "").0, held_once: Default::default() }
+            Self { chip: chip.clone(), io: SuperIo::detect(vec![chip.clone()], ""), held_once: Default::default() }
         }
     }
 
@@ -322,7 +322,7 @@ mod tests {
         }
 
         fn driver(&self) -> DriverStatus {
-            DriverStatus::default()
+            DriverStatus { connected: true, problems: self.io.problems() }
         }
 
         fn backup(&mut self) -> HwResult<Vec<crate::failsafe::FanBackup>> {
@@ -544,6 +544,27 @@ mod tests {
         assert!(runtime.handle(Request::IdentifyFan { fan: "nct6798d/1".into() }).into_result().is_ok(), "it still knows its fans");
         drop(runtime);
         assert_eq!((chip.register(0x202), chip.register(0x209)), (0x43, 0x55));
+        Ok(())
+    }
+
+    #[test]
+    fn a_killed_runs_fans_go_back_also_when_the_bus_was_busy_at_the_start() -> HwResult<()> {
+        let world = World::new("busy-start", MAX_PROFILE)?;
+        let chip = FakeChip::nct6798d();
+        let mut killed = Runtime::open(Board::new(&chip), world.dir.files(), BOOT)?;
+        ticks(&mut killed, 2);
+        chip.bus.borrow_mut().busy = true;
+        drop(killed);
+        assert_eq!((chip.register(0x202), world.active()), (0x03, Some(true)));
+
+        world.write_config("{}")?;
+        let mut runtime = Runtime::open(Board::new(&chip), world.dir.files(), BOOT)?;
+        ticks(&mut runtime, 1);
+        assert_eq!(runtime.snapshot().control_error.map(|e| e.code), Some("hardware.busBusy".into()));
+        chip.bus.borrow_mut().busy = false;
+        ticks(&mut runtime, 1);
+        assert_eq!((chip.register(0x202), chip.register(0x209), world.active()), (0x43, 0x55, Some(false)));
+        assert_eq!((runtime.snapshot().readings.fans.len(), runtime.snapshot().control_error), (7, None));
         Ok(())
     }
 

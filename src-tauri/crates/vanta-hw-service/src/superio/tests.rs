@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn a_count_no_fan_can_reach_is_not_a_speed() {
     let chip = FakeChip::nct6798d();
-    let (mut io, _) = SuperIo::detect(vec![chip.clone()], "");
+    let mut io = SuperIo::detect(vec![chip.clone()], "");
     let read = |io: &mut SuperIo<FakeChip>| io.read().1.into_iter().find(|fan| fan.label == "CPUFAN").map(|fan| (fan.cpu, fan.rpm));
     assert_eq!(read(&mut io), Some((true, Some(1000))));
     for (high, low, rpm) in [(90u8 >> 5, 90 & 0x1F, None), (0xFF, 0x1F, Some(0)), (0x04, 0x07, Some(10_000))] {
@@ -221,8 +221,15 @@ impl LpcPort for FakeChip {
     fn pause(&mut self, _time: Duration) {}
 }
 
-fn detect(chips: &[&FakeChip], board: &str) -> (SuperIo<FakeChip>, Vec<HwError>) {
-    SuperIo::detect(chips.iter().map(|chip| (*chip).clone()).collect(), board)
+/// With the codes of its problems.
+fn detect(chips: &[&FakeChip], board: &str) -> (SuperIo<FakeChip>, Vec<String>) {
+    let superio = SuperIo::detect(chips.iter().map(|chip| (*chip).clone()).collect(), board);
+    let problems = codes(&superio);
+    (superio, problems)
+}
+
+fn codes(superio: &SuperIo<FakeChip>) -> Vec<String> {
+    superio.problems().into_iter().map(|problem| problem.code).collect()
 }
 
 fn near(a: Option<f32>, b: f32) -> bool {
@@ -353,7 +360,7 @@ fn gigabytes_second_chip_is_only_measured() {
 fn an_unknown_chip_is_named_and_left_alone() {
     let chip = FakeChip::new(0, Kind::Nuvoton { paged: false }, 0xD806, &[(0x102, 0x41)]);
     let (mut superio, problems) = detect(&[&chip], "");
-    assert!(matches!(problems.as_slice(), [HwError::NoController]));
+    assert!(problems == ["hardware.noController"]);
     assert!(superio.chips().first().is_some_and(|c| c.name == "Super IO D806" && c.id == 0xD806 && c.read_only));
     let (temps, fans, problem) = superio.read();
     assert!(temps.is_empty() && fans.is_empty() && problem.is_none());
@@ -381,6 +388,41 @@ fn a_held_bus_does_not_take_the_fans_off_the_list() {
     assert!(fans.iter().all(|fan| fan.rpm.is_none()), "an old speed is no speed");
     chip.bus.borrow_mut().busy = false;
     assert_eq!(superio.read().1, before);
+}
+
+/// Another program held the bus in the moment the service started.
+#[test]
+fn a_chip_the_busy_bus_hid_is_found_later() -> HwResult<()> {
+    let chip = FakeChip::nct6798d();
+    let saved = detect(&[&chip], "").0.backup()?;
+    chip.bus.borrow_mut().busy = true;
+    let (mut superio, problems) = detect(&[&chip], "");
+    assert_eq!(problems, ["hardware.busBusy"]);
+    assert!(superio.read().1.is_empty() && codes(&superio) == ["hardware.busBusy"]);
+    assert!(saved.iter().all(|fan| matches!(superio.restore(fan), Err(HwError::BusBusy))), "not \"no such fan\"");
+    chip.bus.borrow_mut().busy = false;
+    let (_, fans, problem) = superio.read();
+    assert!(fans.len() == 7 && problem.is_none() && codes(&superio).is_empty(), "and nothing is said any more");
+    saved.iter().try_for_each(|fan| superio.restore(fan))
+}
+
+/// Which of two equal chips has which id must not depend on who answers first,
+/// and none is taken over while the backup would not hold them all.
+#[test]
+fn chips_get_their_ids_in_the_order_of_their_slots() {
+    let first = FakeChip::nct6798d();
+    let second = FakeChip { slot: 1, ..FakeChip::nct6798d() };
+    second.bus.borrow_mut().registers.insert(0x490, 77);
+    let of = |superio: &mut SuperIo<FakeChip>, chip: &str| {
+        let id = format!("{chip}/systin");
+        superio.read().0.into_iter().find(|temp| temp.id == id).map(|temp| temp.temp_c)
+    };
+    first.bus.borrow_mut().busy = true;
+    let (mut superio, _) = detect(&[&first, &second], "");
+    assert!(matches!(superio.backup(), Err(HwError::BusBusy)));
+    first.bus.borrow_mut().busy = false;
+    assert_eq!((of(&mut superio, "nct6798d"), of(&mut superio, "nct6798d-2")), (Some(36.0), Some(77.0)));
+    assert!(superio.backup().is_ok_and(|saved| saved.len() == 14));
 }
 
 /// Not even its index port: that alone would move another program's
