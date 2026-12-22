@@ -1,5 +1,5 @@
 import { HardDriveUpload } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
 import { useGameMove } from "@/app/game-move";
 import { useLibrary } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -8,8 +8,7 @@ import { useT } from "@/i18n";
 import { formatPercent } from "@/lib/format";
 import type { Game } from "@/lib/tauri";
 import { moveBlock, moveRatio } from "./move-rules";
-
-const MoveGameDialog = lazy(() => import("./MoveGameDialog").then((m) => ({ default: m.MoveGameDialog })));
+import { MoveGameDialog } from "./views";
 
 /** Whether (and why not) a game can be moved, and how far its own move is. */
 function useMove(game: Pick<Game, "id" | "installDir" | "steamAppId" | "store">, folderMissing: boolean) {

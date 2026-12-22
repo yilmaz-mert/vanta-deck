@@ -13,8 +13,8 @@ import { effectiveFilter, filterByStore, STORE_NAME, type StoreFilter, storeSour
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
 import { StoreFindDialog } from "./StoreFindDialog";
+import { GameDetailView } from "./views";
 
-const GameDetailView = lazy(() => import("./GameDetailView").then((m) => ({ default: m.GameDetailView })));
 const ScanPreviewDialog = lazy(() => import("./ScanPreviewDialog").then((m) => ({ default: m.ScanPreviewDialog })));
 const AddGameDialog = lazy(() => import("./AddGameDialog").then((m) => ({ default: m.AddGameDialog })));
 

@@ -1,5 +1,5 @@
 import { ArrowLeft, FolderOpen, HardDrive, Pencil, Play, Star } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
+import { type ReactNode, Suspense, useRef, useState } from "react";
 import {
   attemptDone,
   formatDate,
@@ -35,8 +35,7 @@ import { ScreenshotsSection } from "./ScreenshotsSection";
 import { TechStrip } from "./TechStrip";
 import { UninstallIconButton, UninstallRow } from "./UninstallButton";
 import { useGameTone } from "./use-game-tone";
-
-const EditGameDialog = lazy(() => import("./EditGameDialog").then((m) => ({ default: m.EditGameDialog })));
+import { EditGameDialog } from "./views";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 

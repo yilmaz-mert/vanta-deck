@@ -12,7 +12,7 @@
  * unread, and one "while you were away" summary. Only the notices: the
  * stores load their own fresh state, an old event never overwrites it.
  *
- * Main window only: `wakeUp()`, `ensureDeepSleep()` and `replayMissed()` from `MainShell`.
+ * Main window only: `wakeUp()` from `open-shell`, `ensureDeepSleep()` and `replayMissed()` from `MainShell`.
  */
 import { getT } from "@/i18n";
 import { type CompletedDownload, events, ipc, type MissedEvent } from "@/lib/tauri";

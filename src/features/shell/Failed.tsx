@@ -11,10 +11,13 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { useT } from "@/i18n";
+import { forgetFailedLoads } from "@/lib/kept-load";
 import { pageFailure } from "@/lib/page-failure";
 import { currentWindowLabel, ipc } from "@/lib/tauri";
 
 function report(page: PageId | null, error: unknown) {
+  // Code that could not be loaded is asked for again by the next try.
+  forgetFailedLoads();
   ipc.pageFailed(pageFailure(page, error)).catch((err: unknown) => console.error("page failure not logged", err));
 }
 

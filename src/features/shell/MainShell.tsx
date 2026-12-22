@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { announceMain } from "@/app/arrival";
 import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { ensureCoreStatus } from "@/app/core-status";
-import { ensureDeepSleep, replayMissed, wakeUp } from "@/app/deep-sleep";
+import { ensureDeepSleep, replayMissed } from "@/app/deep-sleep";
 import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary } from "@/app/library";
@@ -35,38 +35,20 @@ import { QuitHost } from "./QuitHost";
 import { Sidebar } from "./Sidebar";
 import { SleepHost } from "./SleepHost";
 import { TitleBar } from "./TitleBar";
-
-const loadPalette = () => import("@/features/command-palette/CommandPalette");
-const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
-const loadSettings = () => import("@/features/settings/SettingsDialog");
-const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })));
-const loadCatalog = () => import("@/features/catalog/CatalogPage");
-const CatalogPage = lazy(() => loadCatalog().then((m) => ({ default: m.CatalogPage })));
-const loadDownloads = () => import("@/features/torrent/DownloadsPage");
-const DownloadsPage = lazy(() => loadDownloads().then((m) => ({ default: m.DownloadsPage })));
-const ConfirmDialog = lazy(() => import("@/features/torrent/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
-const UninstallDialog = lazy(() => import("@/features/library/UninstallDialog").then((m) => ({ default: m.UninstallDialog })));
-const loadMaintenance = () => import("@/features/maintenance-hub/MaintenancePage");
-const MaintenancePage = lazy(() => loadMaintenance().then((m) => ({ default: m.MaintenancePage })));
-const loadNetwork = () => import("@/features/network/NetworkPage");
-const NetworkPage = lazy(() => loadNetwork().then((m) => ({ default: m.NetworkPage })));
-const loadHardware = () => import("@/features/hardware/HardwarePage");
-const HardwarePage = lazy(() => loadHardware().then((m) => ({ default: m.HardwarePage })));
-const loadLibrary = () => import("@/features/library/LibraryPage");
-const LibraryPage = lazy(() => loadLibrary().then((m) => ({ default: m.LibraryPage })));
-const loadCloudSave = () => import("@/features/cloud-save/CloudSavePage");
-const CloudSavePage = lazy(() => loadCloudSave().then((m) => ({ default: m.CloudSavePage })));
-
-/**
- * Loaded one at a time while the shell is idle: a page opened for the first
- * time would otherwise leave the main area empty for a frame or two (the
- * `Suspense` fallback), and the page state lives in zustand, whose updates a
- * transition cannot hold back. The palette and Settings first, the library next.
- */
-// A window built after deep sleep opens where the one before was, before its first render.
-wakeUp();
-
-const WARM_UP = [loadPalette, loadSettings, loadLibrary, loadDownloads, loadCloudSave, loadCatalog, loadMaintenance, loadHardware, loadNetwork];
+import {
+  CatalogPage,
+  CloudSavePage,
+  CommandPalette,
+  ConfirmDialog,
+  DownloadsPage,
+  HardwarePage,
+  LibraryPage,
+  MaintenancePage,
+  NetworkPage,
+  SettingsDialog,
+  UninstallDialog,
+  WARM_UP,
+} from "./views";
 
 /** One width for every page; the cover grid widens further, a game's page keeps the reading width. */
 function pageWidth(page: PageId, inDetail: boolean): string {
@@ -109,7 +91,7 @@ export function MainShell() {
     let id = 0;
     const warm = (next: number) => {
       id = requestIdleCallback(() => {
-        void WARM_UP[next]?.().finally(() => {
+        void WARM_UP[next]?.preload().finally(() => {
           if (!gone && next + 1 < WARM_UP.length) warm(next + 1);
         });
       });
