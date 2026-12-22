@@ -4,10 +4,11 @@
 //! webview. Shared by `automation` (switches the plan, sleeps) and
 //! `maintenance` (shows the active plan, read-only).
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
+use crate::core::elevate::{CREATE_NO_WINDOW, powershell};
 use crate::core::error::{AppError, AppResult};
 
 /// The active plan, for display. Windows words `name` in its own language, so
@@ -63,7 +64,6 @@ fn system_tool(exe: &str) -> std::path::PathBuf {
 
 fn powercfg(args: &[&str]) -> AppResult<String> {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = Command::new(system_tool("powercfg.exe")).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
     if !output.status.success() {
         return Err(AppError::Remote("Güç planı değiştirilemedi (powercfg hata verdi)".into()));
@@ -83,19 +83,76 @@ pub fn active_plan() -> AppResult<ActivePlan> {
     Ok(ActivePlan { guid, name: parse_active_name(&output) })
 }
 
-/// The fixed command that puts the PC to sleep without any `unsafe` Win32
-/// call: `rundll32 powrprof.dll,SetSuspendState Sleep` (`0,1,0` = sleep not hibernate,
-/// forced so no app can veto it after the user's own 60 s countdown, wake events allowed). Exposed so a test can pin it.
-pub const SUSPEND_ARGS: [&str; 2] = ["powrprof.dll,SetSuspendState", "0,1,0"];
+/// How this PC sleeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sleep {
+    /// S1–S3: the memory stays powered, everything else is off.
+    Standby,
+    /// S0 low power idle ("Modern Standby"): the PC sleeps when its screen goes off.
+    Modern,
+}
 
-/// Puts the PC to sleep now (it hibernates instead if Windows has sleep
-/// disabled and hibernation on). No window flashes. Blocking; returns once
+/// The sleep Windows offers in `powercfg /a` output; `None` when it has none
+/// (a PC that could only hibernate). The text is localized, so only the names
+/// of the states count (`Standby (S3)`, `Bekleme (S3)`) and the shape: what is
+/// available comes first, up to an empty line; what is not has its reason
+/// under it, behind a tab.
+fn parse_sleep(output: &str) -> Option<Sleep> {
+    let mut lines = output.lines().skip_while(|l| l.trim().is_empty());
+    let available: Vec<&str> = lines.by_ref().take_while(|l| !l.trim().is_empty()).collect();
+    if available.iter().any(|l| l.starts_with('\t')) {
+        return None;
+    }
+    let has = |state: &str| available.iter().any(|l| l.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == state));
+    if ["S1", "S2", "S3"].into_iter().any(has) {
+        Some(Sleep::Standby)
+    } else {
+        has("S0").then_some(Sleep::Modern)
+    }
+}
+
+/// Sleep, not hibernate; no app is overruled, wake events stay on. Windows'
+/// own answer becomes the exit code. (`rundll32 powrprof.dll,SetSuspendState`
+/// cannot do it: it hands the function no arguments, and the PC hibernates.)
+const STANDBY_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+Add-Type -AssemblyName System.Windows.Forms; \
+if (-not [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { exit 1 }";
+
+/// Turns the screen off the way Windows does it (`WM_SYSCOMMAND`,
+/// `SC_MONITORPOWER`, 2 = off), through a window of its own. On Modern Standby
+/// `SetSuspendState` may hibernate; the screen going off is what starts sleep there.
+const MODERN_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+Add-Type -AssemblyName System.Windows.Forms; \
+$w = New-Object System.Windows.Forms.NativeWindow; \
+$w.CreateHandle((New-Object System.Windows.Forms.CreateParams)); \
+$m = [System.Windows.Forms.Message]::Create($w.Handle, 0x112, [IntPtr]0xF170, [IntPtr]2); \
+$w.DefWndProc([ref]$m); \
+$w.DestroyHandle()";
+
+/// Puts the PC to sleep now, never into hibernation: a PC without sleep, or
+/// Windows refusing, is an error. No window flashes. Blocking; returns once
 /// the call was made, which on a PC that really sleeps is after it wakes.
+/// Without `unsafe`: fixed text for System32's PowerShell.
 pub fn suspend() -> AppResult<()> {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let status = Command::new(system_tool("rundll32.exe")).args(SUSPEND_ARGS).creation_flags(CREATE_NO_WINDOW).status()?;
-    if status.success() { Ok(()) } else { Err(AppError::Remote("Sistem uyutulamadı".into())) }
+    let failed = |err: AppError| {
+        tracing::warn!(error = %err, "could not ask Windows for sleep");
+        AppError::Remote("Sistem uyutulamadı".into())
+    };
+    let script = match parse_sleep(&powercfg(&["/a"]).map_err(failed)?) {
+        Some(Sleep::Standby) => STANDBY_SCRIPT,
+        Some(Sleep::Modern) => MODERN_SCRIPT,
+        None => return Err(AppError::Remote("Sistem uyutulamadı: bu bilgisayarda uyku kapalı".into())),
+    };
+    let status = Command::new(powershell())
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| failed(err.into()))?;
+    if status.success() { Ok(()) } else { Err(AppError::Remote("Windows uyku isteğini reddetti; sistem uyutulamadı".into())) }
 }
 
 /// Whether the plan exists on this PC (Modern Standby PCs often lack High Performance). Blocking.
@@ -137,8 +194,29 @@ mod tests {
     }
 
     #[test]
-    fn sleeping_uses_one_fixed_command_without_user_text() {
-        assert_eq!(SUSPEND_ARGS, ["powrprof.dll,SetSuspendState", "0,1,0"]);
+    fn sleep_is_what_windows_lists_as_available() {
+        let desktop = "The following sleep states are available on this system:\r\n    Standby (S3)\r\n    Hibernate\r\n    Fast Startup\r\n\r\n\
+            The following sleep states are not available on this system:\r\n    Standby (S1)\r\n\tThe system firmware does not support this standby state.\r\n\r\n\
+            \x20   Standby (S0 Low Power Idle)\r\n\tThe system firmware does not support this standby state.\r\n";
+        assert_eq!(parse_sleep(desktop), Some(Sleep::Standby));
+        let laptop = "\r\nBu sistemde şu uyku durumları kullanılabilir:\r\n    Bekleme (S0 Düşük Güç Boşta) Ağ Bağlı\r\n    Hazırda Beklet\r\n\r\n\
+            Bu sistemde şu uyku durumları kullanılamaz:\r\n    Bekleme (S3)\r\n\tSistem üretici yazılımı bu bekleme durumunu desteklemiyor.\r\n";
+        assert_eq!(parse_sleep(laptop), Some(Sleep::Modern));
+        let hibernate_only = "The following sleep states are available on this system:\r\n    Hibernate\r\n\r\n\
+            The following sleep states are not available on this system:\r\n    Standby (S3)\r\n\tThis standby state is disabled by policy.\r\n";
+        assert_eq!(parse_sleep(hibernate_only), None, "it would hibernate instead");
+        let nothing = "The following sleep states are not available on this system:\r\n    Standby (S3)\r\n\tThe hypervisor does not support this standby state.\r\n";
+        assert_eq!(parse_sleep(nothing), None);
+        assert_eq!(parse_sleep(""), None);
+    }
+
+    /// The commands themselves are never run here: they would put the PC to sleep.
+    #[test]
+    fn sleeping_asks_for_sleep_and_reports_a_refusal() {
+        assert!(STANDBY_SCRIPT.contains("SetSuspendState('Suspend', $false, $false)) { exit 1 }"));
+        for script in [STANDBY_SCRIPT, MODERN_SCRIPT] {
+            assert!(script.starts_with("$ErrorActionPreference = 'Stop'; ") && !script.contains("Hibernate") && !script.contains(['"', '\n']), "{script}");
+        }
     }
 
     #[test]
