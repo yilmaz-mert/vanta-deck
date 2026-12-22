@@ -84,6 +84,7 @@ pub fn run() {
                 appearance::create_windows(app, &data_dir)?;
                 tray::init(app.handle())?;
                 shell::init(app.handle());
+                shell::windows_built(app.handle());
                 tracing::info!("Vanta Deck ready");
                 Ok(())
             }

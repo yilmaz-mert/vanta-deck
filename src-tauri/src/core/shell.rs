@@ -9,7 +9,8 @@
 //!   not always there (`--tray` starts without it): then it is built out of
 //!   sight first and shown once its page has drawn (`main_ready`, see
 //!   [`main_drawn`]) or after [`READY_WAIT`]. Asked again meanwhile, it is
-//!   still built once.
+//!   still built once. While the app itself still builds its windows, a request
+//!   is only remembered; [`windows_built`] answers it.
 //! - [`emit_to_main`] — an event for `main`'s page. Until that page listens
 //!   (it says `main_ready`), events wait here, in order: one sent just after
 //!   [`show_main`] is not lost while the window is still being built.
@@ -61,9 +62,33 @@ const READY_WAIT: Duration = Duration::from_secs(3);
 /// Events kept for a page that does not listen yet; the oldest go first.
 const MAILBOX_LIMIT: usize = 32;
 
+/// The start of the app, until its first windows are there. WebView2 handles
+/// other messages while it is being created, so a second start can ask for
+/// `main` in the middle of it: building one then would leave two.
+#[derive(Debug, Default)]
+struct Start {
+    over: bool,
+    main_wanted: bool,
+}
+
+impl Start {
+    /// Whether `main` may be shown (or built) now; otherwise that is remembered.
+    fn may_show(&mut self) -> bool {
+        self.main_wanted |= !self.over;
+        self.over
+    }
+
+    /// The windows are there. `true`: somebody wanted `main` meanwhile.
+    fn end(&mut self) -> bool {
+        self.over = true;
+        std::mem::take(&mut self.main_wanted)
+    }
+}
+
 /// Managed before `setup` runs (`lib.rs`): a second start may ask for `main` at once.
 #[derive(Default)]
 pub struct ShellState {
+    start: Mutex<Start>,
     palette_shortcut_registered: AtomicBool,
     main_minimized: AtomicBool,
     /// `main` is being built; it is shown when its page has drawn.
@@ -76,6 +101,10 @@ pub struct ShellState {
 impl ShellState {
     pub fn palette_shortcut_registered(&self) -> bool {
         self.palette_shortcut_registered.load(Ordering::Relaxed)
+    }
+
+    fn start(&self) -> MutexGuard<'_, Start> {
+        self.start.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn mailbox(&self) -> MutexGuard<'_, Mailbox> {
@@ -240,7 +269,12 @@ pub fn main_in_view(app: &AppHandle) -> bool {
 
 /// Restores, shows and focuses `main`; the opening animation makes way. A
 /// `main` that is not there is built first and shown when its page has drawn.
+/// Before [`windows_built`] it is only remembered.
 pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    if app.try_state::<ShellState>().is_some_and(|s| !s.start().may_show()) {
+        tracing::info!("the main window was asked for while the app starts; it comes when the windows are built");
+        return Ok(());
+    }
     splash::dismiss(app);
     let building = app.try_state::<ShellState>().is_some_and(|s| s.building.load(Ordering::SeqCst));
     match app.get_webview_window(MAIN_WINDOW) {
@@ -249,6 +283,14 @@ pub fn show_main(app: &AppHandle) -> tauri::Result<()> {
             build_main(app);
             Ok(())
         }
+    }
+}
+
+/// `setup` has built the windows of the start: whoever asked for `main` meanwhile gets it now.
+pub fn windows_built(app: &AppHandle) {
+    let wanted = app.state::<ShellState>().start().end();
+    if wanted && let Err(err) = show_main(app) {
+        tracing::warn!(error = %err, "could not show the main window that was asked for during the start");
     }
 }
 
@@ -450,6 +492,20 @@ mod tests {
         assert_eq!(state.minimize_changed(none), None, "told once");
         assert_eq!(state.minimize_changed(some), Some(false));
         assert_eq!(state.minimize_changed(PhysicalSize::new(1281, 800)), None);
+    }
+
+    #[test]
+    fn a_request_for_main_during_the_start_waits_for_the_windows() {
+        let mut start = Start::default();
+        assert!(!start.may_show(), "nothing is built beside the windows of the start");
+        assert!(!start.may_show());
+        assert!(start.end(), "and it is answered once they are there");
+        assert!(start.may_show());
+        assert!(!start.end(), "answered once");
+
+        let mut quiet = Start::default();
+        assert!(!quiet.end(), "nobody asked");
+        assert!(quiet.may_show());
     }
 
     fn letter(n: usize) -> Letter {
