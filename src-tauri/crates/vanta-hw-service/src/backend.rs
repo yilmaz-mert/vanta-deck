@@ -7,7 +7,8 @@ use crate::model::{DriverStatus, Readings};
 
 pub trait HardwareBackend {
     /// Never fails: what cannot be read is `None` or missing. Read only. A fan
-    /// that was there stays in the list also while its chip does not answer.
+    /// that was there stays in the list also while its chip does not answer
+    /// ([`missed`](crate::model::FanReading::missed)).
     fn read(&mut self) -> Readings;
 
     fn driver(&self) -> DriverStatus;
@@ -48,6 +49,7 @@ pub mod mock {
         writes: Vec<(String, u8)>,
         restores: usize,
         failing: bool,
+        unread: bool,
         panic_at_read: bool,
     }
 
@@ -82,6 +84,11 @@ pub mod mock {
         /// Every write fails from now on, or no longer.
         pub fn fail(&self, failing: bool) {
             self.state().failing = failing;
+        }
+
+        /// The fans' chip does not answer from now on, or again.
+        pub fn hold_bus(&self, held: bool) {
+            self.state().unread = held;
         }
 
         pub fn panic_at_next_read(&self) {
@@ -136,10 +143,11 @@ pub mod mock {
                     FanReading {
                         id: id.clone(),
                         label: id.clone(),
-                        rpm: state.rpms.get(id).copied().unwrap_or(Some(if duty < 20 { 0 } else { u32::from(duty) * 15 })),
+                        rpm: state.rpms.get(id).copied().unwrap_or(Some(if duty < 20 { 0 } else { u32::from(duty) * 15 })).filter(|_| !state.unread),
+                        missed: state.unread,
                         duty_percent: Some(f32::from(duty)),
                         controllable: true,
-                        cpu: false,
+                        ..FanReading::default()
                     }
                 })
                 .collect();

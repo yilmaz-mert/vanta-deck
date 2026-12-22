@@ -603,6 +603,22 @@ mod tests {
         Ok(())
     }
 
+    /// Also after the tachometer has given up its last speed.
+    #[test]
+    fn a_calibration_is_not_spoilt_by_a_busy_bus() -> HwResult<()> {
+        let world = World::new("calibration-busy", "{}")?;
+        let mut runtime = world.open()?;
+        runtime.tick(1.0);
+        assert!(runtime.handle(Request::Calibrate { fans: vec!["a/0".into()] }).into_result().is_ok());
+        for second in 1..=200 {
+            world.backend.hold_bus(second % 12 >= 7);
+            runtime.tick(1.0);
+        }
+        let found = runtime.snapshot().calibrations;
+        assert!(found.get("a/0").is_some_and(|c| c.connected && c.max_rpm == 1500 && c.min_spin_duty == 20 && c.start_duty == 20), "{found:?}");
+        Ok(())
+    }
+
     #[test]
     fn the_loop_answers_and_ends_with_the_fans_given_back() -> HwResult<()> {
         let world = World::new("loop", MAX_PROFILE)?;

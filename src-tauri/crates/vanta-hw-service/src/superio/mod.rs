@@ -261,6 +261,7 @@ impl<P: LpcPort> SuperIo<P> {
                             rpm: fan.rpm.filter(|rpm| *rpm <= MAX_RPM),
                             duty_percent: fan.duty.map(to_percent),
                             controllable: !chip.info.read_only && family.is_some_and(|f| f.control_registers(index).is_some()),
+                            missed: false,
                         })
                         .collect();
                     fans.extend(chip.fans.iter().cloned());
@@ -268,7 +269,7 @@ impl<P: LpcPort> SuperIo<P> {
                 // An unknown chip is only listed.
                 Err(HwError::NoController) => {}
                 Err(err) => {
-                    fans.extend(chip.fans.iter().map(|fan| FanReading { rpm: None, ..fan.clone() }));
+                    fans.extend(chip.fans.iter().map(|fan| FanReading { rpm: None, missed: true, ..fan.clone() }));
                     problem = problem.or(Some(err));
                 }
             }

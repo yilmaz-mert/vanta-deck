@@ -107,6 +107,10 @@ pub struct FanReading {
     /// Cools the processor (its cooler's or pump's own socket): it is never
     /// stopped, whatever the settings say.
     pub cpu: bool,
+    /// Its chip did not answer this time: the rest is what it said before. Not
+    /// sent to the app.
+    #[serde(skip)]
+    pub missed: bool,
 }
 
 /// What the motherboard part of the telemetry rests on.

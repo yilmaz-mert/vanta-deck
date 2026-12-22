@@ -363,9 +363,11 @@ impl Engine {
             self.end_calibration();
             return;
         }
-        let rpm = run.duty().and_then(|(id, _)| readings.fan(id)).and_then(|fan| fan.rpm);
-        run.step(rpm, dt);
-        if run.is_done() {
+        match run.duty().and_then(|(id, _)| readings.fan(id)).filter(|fan| !fan.missed) {
+            Some(fan) => run.step(fan.rpm, dt),
+            None => run.skip(dt),
+        }
+        if run.is_done() || run.is_blind() {
             self.end_calibration();
         }
     }
@@ -621,7 +623,7 @@ mod tests {
     }
 
     fn fan(id: &str) -> FanReading {
-        FanReading { id: id.into(), label: id.into(), rpm: Some(900), duty_percent: Some(40.0), controllable: true, cpu: false }
+        FanReading { id: id.into(), label: id.into(), rpm: Some(900), duty_percent: Some(40.0), controllable: true, ..FanReading::default() }
     }
 
     fn readings(cpu: Option<f32>, gpu: Option<f32>) -> Readings {
@@ -952,6 +954,53 @@ mod tests {
             world.engine.calibrations().get(FAN),
             Some(&Calibration { connected: true, max_rpm: 1000, min_spin_duty: 20, start_duty: 20 })
         );
+        Ok(())
+    }
+
+    /// Calibrates [`FAN`], which stops below 20 %; `look` may spoil what is
+    /// read in the tick of that number.
+    fn calibrated(ticks: usize, look: impl Fn(usize, &mut Readings)) -> HwResult<(World, Option<Calibration>)> {
+        let mut world = World::builtin(MAX)?;
+        world.run(3);
+        world.engine.calibrate(vec![FAN.into()])?;
+        for tick in 1..=ticks {
+            let mut readings = world.readings.clone();
+            look(tick, &mut readings);
+            let commands = world.engine.tick(&readings, 1.0);
+            if let Some(Command::Duty(duty)) = commands.get(FAN) {
+                world.readings.fans.iter_mut().filter(|f| f.id == FAN).for_each(|f| f.rpm = Some(if *duty < 20 { 0 } else { u32::from(*duty) * 10 }));
+            }
+            if world.engine.status().calibration.is_none() {
+                break;
+            }
+        }
+        let found = world.engine.calibrations().get(FAN).copied();
+        Ok((world, found))
+    }
+
+    /// The fan's chip did not answer; its last speed is old.
+    fn miss(readings: &mut Readings) {
+        readings.fans.iter_mut().for_each(|fan| fan.missed = true);
+    }
+
+    #[test]
+    fn a_missed_reading_is_not_a_fan_that_stopped() -> HwResult<()> {
+        let (_, whole) = calibrated(200, |_, _| {})?;
+        assert_eq!(whole.map(|found| found.min_spin_duty), Some(20));
+        for gap in 1..=60 {
+            let (_, found) = calibrated(200, |tick, readings| if tick == gap { readings.fans.clear() })?;
+            assert_eq!(found, whole, "no fans at all in second {gap}");
+            let (_, found) = calibrated(200, |tick, readings| if (gap..gap + 5).contains(&tick) { miss(readings) })?;
+            assert_eq!(found, whole, "five seconds without an answer from {gap} on");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fan_that_cannot_be_read_any_more_ends_the_calibration() -> HwResult<()> {
+        let (world, found) = calibrated(30, |tick, readings| if tick > 8 { miss(readings) })?;
+        assert!(world.engine.status().calibration.is_none() && found.is_none(), "without a result");
+        assert!(!world.warns("hardware.calibrationTooHot"));
         Ok(())
     }
 
