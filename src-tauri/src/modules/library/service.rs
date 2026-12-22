@@ -425,11 +425,8 @@ impl Library {
 
     pub async fn add_manual(&self, title: String, exe_path: String) -> AppResult<Game> {
         let exe = blocking(move || existing_exe(&exe_path)).await?;
-        let game = NewGame {
-            title: clean_title(&title, &exe),
-            exe_path: exe.to_string_lossy().into_owned(),
-            install_dir: parent_dir(&exe),
-        };
+        let install_dir = self.folder_of_game(&exe, None).await?;
+        let game = NewGame { title: clean_title(&title, &exe), exe_path: exe.to_string_lossy().into_owned(), install_dir };
         let (_, ids) = self.db.run(move |c| repo::insert_games(c, &[game], unix_now())).await?;
         let Some(id) = ids.into_iter().next() else {
             return Err(AppError::Conflict("Bu oyun zaten kütüphanede".into()));
@@ -440,6 +437,20 @@ impl Library {
         self.game(&id).await
     }
 
+    /// The whole game's folder for an `.exe` the user picked (`scanner::
+    /// game_root`). `id`: the game's own record, when it has one.
+    async fn folder_of_game(&self, exe: &Path, id: Option<&str>) -> AppResult<String> {
+        let others = self.paths_of_others(id.unwrap_or_default()).await?;
+        let scan_roots: Vec<String> = self.scan_roots().await?.into_iter().map(|root| root.path).collect();
+        let exe = exe.to_path_buf();
+        blocking(move || {
+            let fence = Fence::of_this_pc();
+            let root = scanner::game_root(&exe, &|dir| mover::may_be_own(dir, &exe, &fence, &scan_roots, &others));
+            Ok(root.to_string_lossy().into_owned())
+        })
+        .await
+    }
+
     pub async fn update(&self, id: String, patch: GamePatch) -> AppResult<Game> {
         self.untouched(&id)?;
         let current = self.game(&id).await?;
@@ -447,8 +458,12 @@ impl Library {
         let exe = blocking(move || existing_exe(&requested_exe)).await?;
         let title = clean_title(&patch.title, &exe);
         let launch_args = checked_launch_args(&patch.launch_args)?;
-        // Keep the install folder while the exe stays inside it.
-        let install_dir = if exe.starts_with(&current.install_dir) { current.install_dir.clone() } else { parent_dir(&exe) };
+        // Keep the install folder while the exe stays inside it. A record that
+        // names only the exe's own `x64` or `bin` is looked at anew.
+        let kept = Path::new(&current.install_dir);
+        let narrow = current.store.is_none() && exe.parent() == Some(kept) && scanner::is_engine_dir(&scanner::name_of(kept));
+        let install_dir =
+            if exe.starts_with(kept) && !narrow { current.install_dir.clone() } else { self.folder_of_game(&exe, Some(&current.id)).await? };
         let other_game = title != current.title || install_dir != current.install_dir;
         let details = GameDetails {
             title,

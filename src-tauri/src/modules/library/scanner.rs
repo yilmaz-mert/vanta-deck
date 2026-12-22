@@ -14,6 +14,9 @@
 //!   container even if a stray exe sits in it, unless its own exe is named
 //!   after it. Drive roots and Steam libraries (`…/steamapps/common`) are
 //!   always containers; folders with no playable exe never become candidates.
+//! - [`holds_several_games`] and [`may_hold_others`] ask the same of a folder that
+//!   is about to be deleted or moved: the evidence, and the mere doubt.
+//! - [`game_root`] goes the other way, from an exe the user picked up to its game.
 //! - Symlinks and junctions are never followed (no cycles); installer,
 //!   runtime, anti-cheat, updater, mod manager, soundtrack, mod and system
 //!   folders are skipped ([`is_skipped_dir`]), and so are the folders the user
@@ -375,7 +378,7 @@ fn is_launcher_dir(dir: &Path) -> bool {
     LAUNCHER_DIRS.contains(&name.as_str()) || NESTED_LAUNCHER_DIRS.iter().any(|(p, n)| *p == parent && *n == name)
 }
 
-fn is_engine_dir(name: &str) -> bool {
+pub(super) fn is_engine_dir(name: &str) -> bool {
     let name = name.to_lowercase();
     ENGINE_DIRS.contains(&name.as_str()) || (name.len() > "_data".len() && name.ends_with("_data"))
 }
@@ -500,7 +503,7 @@ fn stem_of(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn name_of(path: &Path) -> String {
+pub(super) fn name_of(path: &Path) -> String {
     path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
@@ -845,15 +848,37 @@ pub fn holds_several_games(dir: &Path, exe: Option<&Path>) -> bool {
     list(dir).is_some_and(|listing| walk.holds_several_games(dir, &listing))
 }
 
+/// The folder of the game an `.exe` picked by hand belongs to, where a scan
+/// would see it: above the engine folders the exe lies in, and above an Unreal
+/// project whose neighbour is `Engine`. As high as `is_own` allows (a folder
+/// above may not be this game's), at least the exe's own folder. Blocking.
+pub fn game_root(exe: &Path, is_own: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let own = exe.parent().unwrap_or(exe);
+    let mut climbed = Vec::new();
+    let (mut dir, mut in_binaries) = (own, false);
+    while let Some(above) = dir.parent() {
+        let name = name_of(dir);
+        let unreal = in_binaries && above.join("Engine").is_dir();
+        if !unreal && !is_engine_dir(&name) {
+            break;
+        }
+        climbed.push(above);
+        in_binaries = name.eq_ignore_ascii_case("binaries");
+        dir = above;
+    }
+    climbed.into_iter().rev().find(|dir| is_own(dir)).unwrap_or(own).to_path_buf()
+}
+
 /// Whether other things than the game may lie in `dir`, though no second game
-/// was found: `exe` is (or was) directly in it, is not named after it, and
-/// folders no game engine makes are beside it, or the user scans `dir` for
+/// was found: `exe` is not named after it, and folders no game engine makes
+/// are in it, or `exe` is (or was) directly in it and the user scans `dir` for
 /// games (`scanned`). A game with an odd exe name looks the same. Blocking.
 pub fn may_hold_others(dir: &Path, exe: &Path, scanned: bool) -> bool {
     let same = |a: &Path, b: &Path| path_key(&a.to_string_lossy()) == path_key(&b.to_string_lossy());
-    if !exe.parent().is_some_and(|parent| same(parent, dir)) || name_score(&stem_of(exe), &name_of(dir)) >= SELF_NAMED {
+    if name_score(&stem_of(exe), &name_of(dir)) >= SELF_NAMED {
         return false;
     }
+    let scanned = scanned && exe.parent().is_some_and(|parent| same(parent, dir));
     let Ok(entries) = fs::read_dir(dir) else { return false };
     let dirs: Vec<String> =
         entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -1559,7 +1584,33 @@ mod tests {
         assert!(doubt("Hades", "h.exe", true), "a scanned folder may be a collection");
         assert!(!doubt("Celeste", "Celeste.exe", true));
         assert!(!doubt("Satisfactory", "FactoryGame.exe", true), "an Unreal root is one game");
-        assert!(!doubt("Witcher", "bin\\x64\\w3.exe", true), "found from its exe below: the folder is the game's");
+        assert!(!doubt("Witcher", "bin\\x64\\witcher.exe", true));
+        assert!(doubt("Witcher", "bin\\x64\\w3.exe", false), "an odd name from below is no better");
+        assert!(!doubt("Hades", "data\\x.exe", true), "its data folder makes it a game's");
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_picked_by_its_exe_gets_its_whole_folder() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Games/Cyberpunk 2077/bin/x64/Cyberpunk2077.exe", 1),
+            ("Games/Stray/Engine/x.dll", 1),
+            ("Games/Stray/Hk_project/Binaries/Win64/Hk.exe", 1),
+            ("Games/Foo/Foo/Binaries/Win64/Foo-Win64-Shipping.exe", 1),
+            ("Games/Hades/Hades.exe", 1),
+            ("Mixed/game/foo.exe", 1),
+        ])?;
+        let root = |exe: &str, shared: &str| {
+            let refused = tree.0.join(shared);
+            let dir = game_root(&tree.0.join(exe.replace('/', "\\")), &|dir| dir.starts_with(&tree.0) && dir != tree.0 && dir != refused);
+            dir.strip_prefix(&tree.0).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default()
+        };
+        assert_eq!(root("Games/Cyberpunk 2077/bin/x64/Cyberpunk2077.exe", "Games"), "Games/Cyberpunk 2077");
+        assert_eq!(root("Games/Stray/Hk_project/Binaries/Win64/Hk.exe", "Games"), "Games/Stray", "an Unreal root holds an Engine folder");
+        assert_eq!(root("Games/Foo/Foo/Binaries/Win64/Foo-Win64-Shipping.exe", "Games"), "Games/Foo/Foo");
+        assert_eq!(root("Games/Hades/Hades.exe", "Games"), "Games/Hades");
+        assert_eq!(root("Mixed/game/foo.exe", "Mixed"), "Mixed/game", "the folder above is not this game's");
+        assert_eq!(root("Games/Stray/Hk_project/Binaries/Win64/Hk.exe", "Games/Stray"), "Games/Stray/Hk_project", "as high as it may go");
         Ok(())
     }
 

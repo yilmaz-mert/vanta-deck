@@ -12,6 +12,7 @@ import { isActivePhase } from "@/lib/cloud-sync";
 import { errorMessage, ipc, type UninstallMethod, type UninstallPlan } from "@/lib/tauri";
 import { type RemovalChoice, removalChoice, saveAdvice, type UninstallEnd } from "@/lib/uninstall-rules";
 import { cn } from "@/lib/utils";
+import { innerFolder } from "./move-rules";
 
 /**
  * The one place a game is removed: from the disk, or only from the library.
@@ -81,6 +82,7 @@ function Removal({ game }: { game: UninstallTarget }) {
   // While the folder is read, the likely answer holds the place of the real one.
   const likely = plan?.method ?? (game.steamAppId === null ? "own" : "steam");
   const folder = plan?.folder ?? game.installDir;
+  const inner = leftover ? null : innerFolder(folder);
 
   const start = () => {
     if (plan === null) return;
@@ -102,6 +104,7 @@ function Removal({ game }: { game: UninstallTarget }) {
           <div className="grid">
             <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", picked !== "disk" && "invisible")}>
               {plan !== null && plan.links > 0 && plan.method === "folder" ? <Line tone="info">{u.links(plan.links)}</Line> : null}
+              {inner !== null && plan?.method === "folder" ? <Line tone="warning">{t.library.innerFolder(inner)}</Line> : null}
               {error === null ? <SavesNote game={game} folder={folder} method={likely} /> : null}
               {failure ? <Line tone={failure.declined ? "info" : "error"}>{failure.message}</Line> : null}
               {leftover ? null : likely === "steam" || likely === "windows" ? (

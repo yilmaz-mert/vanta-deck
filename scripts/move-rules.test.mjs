@@ -5,6 +5,7 @@ import {
   canCancelMove,
   destinationOf,
   driveFor,
+  innerFolder,
   isSteamManaged,
   missingSpace,
   moveBlock,
@@ -38,6 +39,13 @@ test("what keeps a game from being moved", () => {
 test("Epic, GOG and Ubisoft keep a record of the folder that a move leaves behind", () => {
   assert.deepEqual(["epic", "gog", "ubisoft"].map(storeRecordLeftBehind), [true, true, true]);
   assert.deepEqual([null, "steam", "xbox"].map(storeRecordLeftBehind), [false, false, false], "refused before, or no store");
+});
+
+test("a record that names only the folder of the exe is told", () => {
+  assert.equal(innerFolder("D:\\Games\\Cyberpunk 2077\\bin\\x64"), "x64");
+  assert.equal(innerFolder("D:/Games/Stray/Hk_project/Binaries/Win64/"), "Win64");
+  assert.equal(innerFolder("D:\\Games\\Hades"), null);
+  assert.equal(innerFolder("D:\\Games\\Game"), null, "a word a game may be called");
 });
 
 test("the new place is the picked folder plus the game's own folder name", () => {

@@ -10,6 +10,7 @@
 //!   refuses: links, drive roots and shared or personal folders as the source; system
 //!   folders, the same place, a folder inside the game (or holding it) and a
 //!   taken name as the destination.
+//! - [`may_be_own`]: whether a folder above a hand-picked exe may be its game's.
 //! - [`transfer`]: the work itself (`core::folder_move`): copy, verify, point
 //!   the library at the copy, and only then delete the source.
 //! - [`relocated`]: a path inside the old folder → its place in the new one.
@@ -226,6 +227,21 @@ pub fn own_folder(install_dir: &str, fence: &Fence, others: &[String]) -> Result
         return Err(MoveError::InsideOtherGame);
     }
     if source.file_name().is_none() { Err(MoveError::SourceShared) } else { Ok(source) }
+}
+
+/// Whether `dir`, above a hand-picked `exe`, may be recorded as its game's
+/// folder (`scanner::game_root`): not a shared or personal one, not one the
+/// user scans for games, and no other game in it. Blocking.
+pub fn may_be_own(dir: &Path, exe: &Path, fence: &Fence, scan_roots: &[String], others: &[String]) -> bool {
+    let own = key(dir);
+    let holds = |path: &Path| {
+        let path = key(path);
+        path == own || is_under(&path, &own)
+    };
+    claimable_dir(&own).is_some()
+        && !fence.personal.iter().any(|p| holds(p))
+        && !scan_roots.iter().chain(others).any(|p| holds(Path::new(p)))
+        && !scanner::holds_several_games(dir, Some(exe))
 }
 
 /// Whether other games, in the library or not, lie in the folder the game's
@@ -550,6 +566,31 @@ mod tests {
         let named = bench.base.join("Oyunlar");
         fs::create_dir_all(named.join("Hades"))?;
         assert!(own(&named.join("Hades"), &[text(&named), text(&named.join("a.exe"))]).is_ok());
+        bench.clean()
+    }
+
+    #[test]
+    fn a_picked_exe_s_game_never_reaches_into_a_shared_folder() -> AppResult<()> {
+        let bench = Bench::new("move-climb")?;
+        let exe = bench.game.join("x64").join("Hades.exe");
+        let none = Fence::default();
+        let root = |fence: &Fence, roots: &[String], others: &[String]| scanner::game_root(&exe, &|dir| may_be_own(dir, &exe, fence, roots, others));
+        let (whole, part) = (bench.game.clone(), bench.game.join("x64"));
+        assert_eq!(root(&none, &[], &[]), whole);
+        assert_eq!(root(&none, &[text(&bench.base.join("from"))], &[text(&bench.to)]), whole, "scanned folders around it, other games beside it");
+        let personal = Fence { personal: vec![bench.game.join("empty")], ..Fence::default() };
+        assert_eq!(root(&personal, &[], &[]), part, "holds a personal folder");
+        assert_eq!(root(&none, &[text(&bench.game)], &[]), part, "a folder the user scans for games");
+        assert_eq!(root(&none, &[], &[text(&bench.game)]), part, "another record's folder");
+
+        let games = bench.base.join("Oyunlar").join("game").join("foo.exe");
+        assert!(!may_be_own(&bench.base.join("Oyunlar"), &games, &none, &[], &[]), "a collection by its name");
+        let mixed = bench.base.join("Karisik");
+        for dir in ["game", "Other", "Third"] {
+            fs::create_dir_all(mixed.join(dir))?;
+            fs::write(mixed.join(dir).join(format!("{dir}.exe")), b"x")?;
+        }
+        assert!(!may_be_own(&mixed, &mixed.join("game").join("game.exe"), &none, &[], &[]), "a collection by what is in it");
         bench.clean()
     }
 

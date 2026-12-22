@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, FolderOpen, FolderSearch, HardDriveUpload, Info } from "lucide-react";
+import { CircleAlert, CircleCheck, FolderOpen, FolderSearch, HardDriveUpload, Info, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cancelGameMove, clearGameMove, startGameMove, useGameMove } from "@/app/game-move";
 import { attemptDone, formatBytes } from "@/app/library";
@@ -9,7 +9,7 @@ import { formatCount, getT, useT } from "@/i18n";
 import { STORE_NAME } from "@/lib/stores";
 import { dialogs, type Drive, type Game, type GameMoveReport, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { destinationOf, driveFor, missingSpace, storeRecordLeftBehind } from "./move-rules";
+import { destinationOf, driveFor, innerFolder, missingSpace, storeRecordLeftBehind } from "./move-rules";
 
 type MovableGame = Pick<Game, "id" | "title" | "installDir" | "store">;
 
@@ -101,6 +101,7 @@ function PickView({
 
   const drive = target === null ? null : driveFor(target, drives);
   const needed = missingSpace(size ?? null, drive?.freeBytes ?? null);
+  const inner = innerFolder(game.installDir);
 
   return (
     <>
@@ -141,6 +142,12 @@ function PickView({
           ) : null}
         </div>
 
+        {inner !== null ? (
+          <p className="flex items-start gap-2 text-[12px] leading-relaxed text-foreground">
+            <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden />
+            {t.library.innerFolder(inner)}
+          </p>
+        ) : null}
         {storeRecordLeftBehind(game.store) ? (
           <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
             <Info className="mt-px size-3.5 shrink-0" aria-hidden />
