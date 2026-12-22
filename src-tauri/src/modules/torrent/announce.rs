@@ -172,11 +172,11 @@ fn words(locale: Locale, news: &News) -> (String, String) {
         ),
         (Locale::Tr, News::ListLost) => (
             "İndirme listesi kayboldu".to_owned(),
-            "Listenin dosyası bozulmuştu. İnen dosyaların diskte duruyor; yarım kalanları yeniden eklemen gerekir.".to_owned(),
+            "Listenin dosyası bozulmuştu. İnen dosyaların diskte duruyor; yarım kalanları yeniden eklemen gerekir, onlar baştan iner.".to_owned(),
         ),
         (Locale::En, News::ListLost) => (
             "The download list was lost".to_owned(),
-            "Its file was damaged. The files you downloaded are still on the disk; add the unfinished ones again.".to_owned(),
+            "Its file was damaged. The files you downloaded are still on the disk; add the unfinished ones again, they download from the start.".to_owned(),
         ),
     }
 }
@@ -228,7 +228,9 @@ mod tests {
         let text = |locale, news| toast_text(locale, &[news]).map(|(_, text)| text).unwrap_or_default();
         assert!(text(Locale::Tr, News::ListRestored { count: 3 }).contains("3 indirme yedekten geri geldi ve duraklatıldı"));
         assert!(text(Locale::En, News::ListRestored { count: 3 }).contains("paused: 3"));
-        assert!(text(Locale::Tr, News::ListLost).contains("diskte duruyor"));
-        assert!(text(Locale::En, News::ListLost).contains("still on the disk"));
+        for (locale, words) in [(Locale::Tr, ["diskte duruyor", "baştan iner"]), (Locale::En, ["still on the disk", "from the start"])] {
+            let lost = text(locale, News::ListLost);
+            assert!(words.iter().all(|word| lost.contains(word)), "{lost}");
+        }
     }
 }

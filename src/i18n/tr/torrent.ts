@@ -8,7 +8,7 @@ export const torrent = {
   failure: {
     diskFull: "Sürücüde yer kalmadı. Yer açıp «Yeniden dene»ye bas: dosyalar denetlenir, indirme kaldığı yerden sürer.",
     driveMissing: "İndirildiği disk takılı değil. Diski takıp «Yeniden dene»ye bas: dosyalar denetlenir, indirme kaldığı yerden sürer.",
-    notLoaded: "Bu indirme yüklenemedi. «Yeniden dene»ye bas; olmazsa listeden kaldırıp yeniden ekle.",
+    notLoaded: "Bu indirme yüklenemedi. «Yeniden dene»ye bas; olmazsa Vanta Deck'i yeniden başlat. Listeden kaldırıp yeniden eklersen her şey baştan iner.",
     other: "Bir hata yüzünden durdu. Sürücü bağlı, klasör yazılabilir olmalı; «Yeniden dene»ye basınca dosyalar denetlenir ve indirme kaldığı yerden sürer.",
   },
   unlimited: "Sınırsız",
@@ -106,7 +106,7 @@ export const torrent = {
     completedCount: "Tamamlanan",
     previewClipboard: "Magnet'i panodan önizle",
     removeTitle: "İndirme kaldırılsın mı?",
-    removeNotLoaded: "Yalnızca listeden çıkar. Yüklenemediği için dosyalarına dokunulmaz.",
+    removeNotLoaded: "Yalnızca listeden çıkar, dosyaları diskte kalır. İstemiyorsan klasörünü kendin silmelisin.",
     deleteBody: "Bu indirmenin şimdiye kadar indirilen dosyaları silinecek. Oyunu yeniden istersen baştan indirmen gerekir. Geri alınamaz.",
   },
   disk: {
