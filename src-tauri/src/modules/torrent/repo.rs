@@ -146,6 +146,13 @@ pub fn set_setup_wiped(c: &Connection, id: i64, at: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// Folders and programs of the library's games.
+pub fn game_places(c: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = c.prepare("SELECT install_dir, exe_path FROM games WHERE gone_at IS NULL")?;
+    let rows = stmt.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get(1)?]))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().flatten().collect())
+}
+
 // ── Install plans ("Kur ve unut", Step 16.17) ─────────────────────────────
 
 /// A row of `install_plans`.
@@ -306,6 +313,20 @@ mod tests {
             assert!(wiped.setup_wiped && wiped.installed.is_some(), "the record and its install stay");
             insert_completed(c, &record("aa", 7))?;
             assert!(!get_completed(c, a)?.setup_wiped, "downloaded again: the files are there");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn the_places_of_the_librarys_games_leave_out_the_ones_that_are_gone() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, gone_at) VALUES
+                 ('a', 'Hades', 'D:\\Hades\\x64\\h.exe', 'D:\\Hades', 0, 0, NULL), ('b', 'Gone', 'D:\\B\\b.exe', 'D:\\B', 0, 0, 5)",
+                [],
+            )?;
+            assert_eq!(game_places(c)?, [r"D:\Hades", r"D:\Hades\x64\h.exe"]);
             Ok(())
         })
     }

@@ -12,6 +12,7 @@ export const errors: Messages["errors"] = {
   verifyTimeout: (secs: number) => `Source verification did not finish within ${secs} seconds`,
   metadataTimeout: (secs: number) => `Couldn't get the metadata within ${secs} seconds; nobody may be sharing it right now`,
   setupOpen: "The setup program is still open; nothing was deleted. Try again once the install is done and its window is closed.",
+  partialOccupied: "This folder now holds a download or a game of your library; nothing was deleted.",
   launchArgsControl: "Launch arguments can't contain line breaks or control characters",
   launchArgsQuote: "A quote in the launch arguments is never closed",
   launchArgsTooLong: (max) => `Launch arguments can be at most ${max} characters`,

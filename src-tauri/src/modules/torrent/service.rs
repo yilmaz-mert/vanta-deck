@@ -63,7 +63,7 @@ use crate::core::appearance::{AppearanceStore, system_locale};
 use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, InstallLibraryOutcome, TorrentAutomationCommand};
 use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
 use crate::core::folder_remove::{TreeSize, tree_size};
@@ -1630,14 +1630,23 @@ impl Torrents {
     }
 
     /// Removes the files an unfinished engine install of record `id` wrote,
-    /// only when its folder was new or empty before it. Returns bytes freed.
+    /// only when its folder was new or empty before it and nothing else lives
+    /// there now ([`occupied`]). Returns bytes freed.
     pub async fn install_clean_partial(&self, id: i64) -> AppResult<u64> {
         // No install may start meanwhile (it could be into the same folder).
         let slot = self.inner.installs.claim()?;
         let (run, target, fresh) = self.inner.installs.partial_target(id)?;
         let forbidden = self.inner.forbidden.clone();
+        let torrents = self.clone();
         let removal = blocking(move || {
             let target = installer::check_target(&target.to_string_lossy(), &forbidden)?;
+            let games = torrents.inner.db.run_blocking(|c| repo::game_places(c))?;
+            if occupied(&target, torrents.held_folders()?, games) {
+                return Err(AppError::InvalidCoded {
+                    message: "Bu klasörde artık bir indirme ya da kütüphanedeki bir oyun var; hiçbir şey silinmedi".into(),
+                    code: ErrorCode::new("torrent.partialOccupied"),
+                });
+            }
             installer::remove_partial(&target, fresh)
         })
         .await?;
@@ -2439,6 +2448,17 @@ fn delete_download(record: &CompletedRecord) -> AppResult<u64> {
     installer::delete_listed(folder, &record.files)
 }
 
+/// Whether anything but the unfinished install lives in `target` now: a
+/// download (`held`), or a game of the library (`games`: folders and programs).
+fn occupied(target: &Path, held: Vec<Held>, games: Vec<String>) -> bool {
+    let games = games.into_iter().map(|place| Held { folder: PathBuf::from(place), hold: Hold::Shared });
+    held.into_iter()
+        // A finished download may not go with it either, not even one that is the folder itself.
+        .map(|held| if held.hold == Hold::Own { Held { hold: Hold::Shared, ..held } } else { held })
+        .chain(games)
+        .any(|held| held.blocks(target))
+}
+
 /// Takes a finished download out of the engine; its files stay. The engine
 /// made a file for everything in the torrent, also for what the user left
 /// out: those go.
@@ -2954,6 +2974,19 @@ mod tests {
         assert!(delete_download(&record)? > 0, "closed: they go");
         assert!(!dir.exists());
         Ok(())
+    }
+
+    #[test]
+    fn an_unfinished_install_is_not_cleaned_where_something_else_lives_now() {
+        let target = Path::new(r"Q:\Games\Hades");
+        let held = |folder: &str, hold: Hold| vec![Held { folder: PathBuf::from(folder), hold }];
+        assert!(occupied(target, held(r"q:\games\hades", Hold::Own), Vec::new()), "a finished download took the folder");
+        assert!(occupied(target, held(r"Q:\Games\Hades\repack", Hold::Own), Vec::new()));
+        assert!(occupied(target, held(r"Q:\Games\Hades\new", Hold::InUse), Vec::new()), "a download runs in it");
+        assert!(occupied(target, held(r"Q:\Games\Hades", Hold::Shared), Vec::new()), "downloads go there now");
+        assert!(occupied(target, Vec::new(), vec![r"Q:\Games\HADES\bin\hades.exe".into()]), "a game of the library");
+        assert!(!occupied(target, held(r"Q:\Games", Hold::Shared), vec![r"Q:\Games\Hades II".into(), String::new()]));
+        assert!(!occupied(target, held(r"Q:\Downloads\Hades", Hold::Own), Vec::new()), "the download it came from");
     }
 
     #[test]
