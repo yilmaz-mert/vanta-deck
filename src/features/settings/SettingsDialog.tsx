@@ -6,6 +6,7 @@ import { type SettingsTab, useUiStore } from "@/app/ui-store";
 import { notify } from "@/app/notices";
 import { getT, lower, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
+import { staysForNotices } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { PathActions } from "@/components/ui/path-actions";
 import { KeyCombo } from "@/components/ui/kbd";
@@ -49,11 +50,7 @@ export function SettingsDialog() {
             e.preventDefault();
             document.getElementById(`settings-tab-${useUiStore.getState().settingsTab}`)?.focus({ preventScroll: true });
           }}
-          onInteractOutside={(e) => {
-            // The title bar and the notices lie over the page, not outside the window.
-            const target = e.detail.originalEvent.target;
-            if (target instanceof Element && target.closest("[data-beside-dialog]")) e.preventDefault();
-          }}
+          onInteractOutside={staysForNotices}
           className={cn(
             "dialog-content fixed inset-x-0 top-11 bottom-0 z-50 m-auto flex h-[min(720px,calc(100vh-92px))] w-[min(1040px,calc(100vw-48px))] overflow-hidden portrait:h-[min(1080px,calc(100vh-140px))]",
             "rounded-[16px] border border-card-border bg-canvas shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",

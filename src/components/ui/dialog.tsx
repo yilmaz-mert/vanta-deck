@@ -8,7 +8,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { motion, type Transition } from "framer-motion";
-import { createContext, type ReactNode, useContext } from "react";
+import { type ComponentProps, createContext, type ReactNode, useContext } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { DUR, EASE_OUT } from "@/lib/motion";
@@ -28,6 +28,12 @@ const SIZES = {
   lg: "w-[min(860px,calc(100vw-48px))]",
   xl: "w-[min(1100px,calc(100vw-48px))]",
 } as const;
+
+/** For `onInteractOutside`: the title bar and the notices lie over the page, not outside the window. */
+export const staysForNotices: NonNullable<ComponentProps<typeof DialogPrimitive.Content>["onInteractOutside"]> = (e) => {
+  const target = e.detail.originalEvent.target;
+  if (target instanceof Element && target.closest("[data-beside-dialog]")) e.preventDefault();
+};
 
 export function DialogContent({
   title,
@@ -53,6 +59,7 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-50 bg-scrim" />
       <DialogPrimitive.Content
         asChild
+        onInteractOutside={staysForNotices}
         {...(description ? {} : { "aria-describedby": undefined })}
       >
         <Box
