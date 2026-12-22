@@ -869,7 +869,12 @@ impl Protected {
         let configured = allowed.iter().filter_map(|a| folders.resolve(&split_glob(a).0).ok());
         // One that cannot be told only makes no exception.
         let own = configured.chain(folders.install_dir.clone()).filter_map(|p| both_ways(&[p]).ok()).flatten().collect();
-        Ok(Self { trees: both_ways(&trees)?, own, seen: HashMap::new() })
+        // One that leads nowhere right now (moved to a drive that is away) is
+        // known as it is written; what would go through it cannot be told
+        // either and is refused (`check`).
+        let real = trees.iter().filter_map(|p| real_path(p).ok());
+        let trees = trees.iter().map(|p| plain(p)).chain(real).collect();
+        Ok(Self { trees, own, seen: HashMap::new() })
     }
 
     fn check(&mut self, target: &Path) -> AppResult<()> {
@@ -1569,6 +1574,33 @@ mod tests {
         ] {
             let allowed: Vec<String> = allowed.into_iter().map(str::to_owned).collect();
             assert!(restore(root, file, &allowed).is_ok(), "{root} + {file} must be restored");
+        }
+        Ok(())
+    }
+
+    /// `Programs` was moved to a drive that is not connected: no game's
+    /// saves could be restored any more, wherever they go.
+    #[test]
+    fn a_windows_folder_that_leads_nowhere_stops_only_what_goes_through_it() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let f = folders(&t.0);
+        let away = t.0.join("away");
+        for dir in ["Local", "Roaming", "Documents", "away"] {
+            fs::create_dir_all(t.0.join(dir))?;
+        }
+        for link in [r"Local\Programs", r"Documents\WindowsPowerShell", r"Roaming\Linked"] {
+            crate::core::test_support::junction(&t.0.join(link), &away)?;
+        }
+        fs::remove_dir(&away)?;
+        let restore = |root: &str| {
+            let mut manifest = one_file_manifest("save.dat", b"x");
+            manifest.roots = vec![root.into()];
+            restore_targets(&manifest, &f, &[], &t.0)
+        };
+        let ordinary = restore("%APPDATA%/Hades");
+        assert!(ordinary.is_ok(), "{ordinary:?}");
+        for root in ["%LOCALAPPDATA%/Programs/Other", "%DOCUMENTS%/WindowsPowerShell", "%APPDATA%/Linked"] {
+            assert!(restore(root).is_err(), "{root} must be refused");
         }
         Ok(())
     }
