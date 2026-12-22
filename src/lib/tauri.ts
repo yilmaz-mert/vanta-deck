@@ -629,7 +629,9 @@ export type SyncPhase =
   | "cancelled"
   | "downloading"
   | "restoring"
-  | "restored";
+  | "restored"
+  /** An earlier run of the app ended in the middle of a restore; `message` is where the overwritten files were saved. */
+  | "restoreCut";
 
 /** `model::SyncProgress` — payload of `vanta://cloud-sync`. */
 export interface SyncProgress {

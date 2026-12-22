@@ -13,7 +13,8 @@
 //!   its own results, not the settings it started with (`repo`);
 //! - a restore asks whether the game is closed again right before the first
 //!   file changes, replaces all files or none (`swap`), and names its safety
-//!   backup whenever it stops after making one.
+//!   backup whenever it stops after making one; one a power cut ended half
+//!   way is told at the next start (`cut_off`).
 
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
@@ -22,13 +23,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::archive::{self, ArchiveManifest, Collected, ContentDigest};
 use super::cancel::CancelToken;
+use super::cut_off::{self, CutOff, Mark};
 use super::discovery::{self, is_standalone};
 use super::drive::{self, Drive, DriveRemote};
 use super::jobs::{BulkRun, Jobs};
@@ -53,6 +55,7 @@ use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::held_folders::{Held, Hold};
 use crate::core::event_bus::{DomainEvent, EventBus, PlaySpan};
+use crate::core::shell::MAIN_WINDOW;
 
 /// Progress of one game's backup/restore. Payload: [`SyncProgress`].
 pub const CLOUD_SYNC_EVENT: &str = "vanta://cloud-sync";
@@ -114,6 +117,9 @@ pub struct CloudSave {
     store: SteamStore,
     tmp_dir: PathBuf,
     backups_dir: PathBuf,
+    marks_dir: PathBuf,
+    /// Restores an earlier run did not finish, with their notes; until told.
+    cut_off: Arc<Mutex<Vec<(PathBuf, CutOff)>>>,
     /// Backups and restores at work or waiting (per-game lock).
     jobs: Jobs,
     /// Restores at work, and whether none may start replacing files any more.
@@ -136,6 +142,7 @@ pub struct Dirs {
     pub cache: PathBuf,
     pub tmp: PathBuf,
     pub backups: PathBuf,
+    pub marks: PathBuf,
 }
 
 impl CloudSave {
@@ -156,6 +163,8 @@ impl CloudSave {
             auth,
             tmp_dir: dirs.tmp,
             backups_dir: dirs.backups,
+            marks_dir: dirs.marks,
+            cut_off: Arc::new(Mutex::new(Vec::new())),
             jobs: Jobs::default(),
             writing: Arc::new(AtomicUsize::new(0)),
             stopping: Arc::new(AtomicBool::new(false)),
@@ -255,9 +264,13 @@ impl CloudSave {
             if let Err(err) = cleared {
                 tracing::warn!(error = %err, "cloud save startup failed");
             }
+            if let Err(err) = service.find_cut_off().await {
+                tracing::warn!(error = %err, "could not look for restores that were cut off");
+            }
             let later = service.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(CATCH_UP_AFTER).await;
+                later.tell_cut_off().await;
                 later.scan_once().await;
                 later.catch_up().await;
                 later.retry_owed().await;
@@ -269,6 +282,41 @@ impl CloudSave {
                 tracing::warn!(error = %err, "background manifest refresh failed");
             }
         });
+    }
+
+    /// Restores an earlier run did not finish: the game's row says so from
+    /// here on, until a restore or a backup of it went through.
+    async fn find_cut_off(&self) -> AppResult<()> {
+        let folder = self.marks_dir.clone();
+        let found = blocking(move || cut_off::left_behind(&folder)).await?;
+        for (_, restore) in &found {
+            tracing::warn!(game_id = %restore.game_id, "a restore was cut off by the end of an earlier run");
+            let text = cut_off_text(restore.safety.as_deref());
+            if let Err(err) = self.update_config(&restore.game_id, move |cfg| cfg.last_error = Some(text)).await {
+                tracing::warn!(error = %err, "could not note a restore that was cut off");
+            }
+        }
+        if !found.is_empty() {
+            self.changed();
+        }
+        *lock(&self.cut_off) = found;
+        Ok(())
+    }
+
+    /// Tells `main` about them, once: without a `main` (a quiet start in the
+    /// tray) they wait for the next look (`retry_owed`). A game restored
+    /// again meanwhile has no note any more.
+    async fn tell_cut_off(&self) {
+        if self.app.get_webview_window(MAIN_WINDOW).is_none() {
+            return;
+        }
+        let found = std::mem::take(&mut *lock(&self.cut_off));
+        for (note, restore) in found {
+            if blocking(move || Ok(std::fs::remove_file(note)?)).await.is_ok() {
+                let game = GameRef { id: restore.game_id, title: restore.title, install_dir: String::new() };
+                self.show(&game, SyncPhase::RestoreCut, None, restore.safety.map(|path| path.display().to_string()));
+            }
+        }
     }
 
     /// Follows game launches/exits; schedules a backup after each exit.
@@ -405,6 +453,7 @@ impl CloudSave {
         let quiet = Self { quiet: true, ..self.clone() };
         loop {
             tokio::time::sleep(RETRY_LOOK_EVERY).await;
+            quiet.tell_cut_off().await;
             quiet.catch_up().await;
         }
     }
@@ -1473,13 +1522,15 @@ impl CloudSave {
         let game = self.game(game_id).await?;
         self.progress(&game, SyncPhase::Restoring, None, None);
         let safety_name = format!("{}.tar.zst", sync::utc_stamp(unix_now()));
+        let folder_name = sync::folder_name(&game.title, &game.id);
         let job = PutBack {
             folders: folders_for(&game),
             allowed: self.config(game_id).await?.templates(),
             archive,
             expected_sha: expected_sha.to_ascii_lowercase(),
             staging: work.join("staging"),
-            safety: self.backups_dir.join(sync::folder_name(&game.title, &game.id)).join(safety_name),
+            safety: self.backups_dir.join(&folder_name).join(safety_name),
+            mark: self.marks_dir.join(format!("{folder_name}.json")),
             game: game.clone(),
         };
         let writing = Writing::begin(&self.writing);
@@ -1520,6 +1571,8 @@ impl CloudSave {
         let same = local.ok().filter(|(hash, _)| own && *hash == manifest.content_hash);
         let roots = manifest.roots.clone();
         self.update_config(&game.id, move |cfg| {
+            // Also of an earlier restore that was cut off.
+            cfg.last_error = None;
             if adopted.is_some() {
                 cfg.drive_folder_id = adopted;
             }
@@ -1692,6 +1745,8 @@ struct PutBack {
     staging: PathBuf,
     /// Where the files about to be overwritten are saved first.
     safety: PathBuf,
+    /// The note that says a restore is changing files (`cut_off`).
+    mark: PathBuf,
 }
 
 #[derive(Debug)]
@@ -1718,6 +1773,9 @@ fn put_back(job: &PutBack, may_write: &dyn Fn() -> bool) -> AppResult<Restored> 
     let safe = safety.as_deref();
     let files = targets.iter().map(|t| (t.staged.as_path(), t.target.as_path()));
     let swap = Swap::prepare(files).map_err(|err| stopped(&err.into(), &[], safe))?;
+    // Gone again when this ends, well or not; a power cut leaves it.
+    let restore = CutOff { game_id: job.game.id.clone(), title: job.game.title.clone(), safety: safety.clone() };
+    let _mark = Mark::leave(&job.mark, &restore).map_err(|err| stopped(&err, &[], safe))?;
     if !may_write() {
         return Err(stopped(&AppError::Conflict(STARTED_MEANWHILE.into()), &[], safe));
     }
@@ -1762,6 +1820,12 @@ fn stopped(cause: &AppError, stuck: &[PathBuf], safety: Option<&Path>) -> AppErr
     };
     let backup = safety.map(|path| format!(" Üzerine yazılacak dosyaların yedeği: {}", path.display())).unwrap_or_default();
     AppError::RestoreFailed(format!("{}. {saves}.{backup}", cause.trim_end_matches('.')))
+}
+
+/// What the row of a game says whose restore an earlier run did not finish.
+fn cut_off_text(safety: Option<&Path>) -> String {
+    let backup = safety.map(|path| format!(" Üzerine yazılan dosyaların yedeği: {}", path.display())).unwrap_or_default();
+    format!("Geri yükleme yarım kaldı; eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.{backup}")
 }
 
 /// A snapshot on Drive as the local cache keeps it.
@@ -2040,6 +2104,7 @@ mod tests {
                 expected_sha: packed.sha256,
                 staging: base.join("staging"),
                 safety: base.join("restore-backups").join("Hades [g]").join("1.tar.zst"),
+                mark: base.join("restore-marks").join("Hades [g].json"),
             };
             Ok(Self { base, job })
         }
@@ -2078,6 +2143,21 @@ mod tests {
         let kept = archive::unpack(&safety, &scene.base.join("check"))?;
         assert_eq!(kept.files.len(), 3);
         assert_eq!(std::fs::read_to_string(scene.base.join("check").join("0").join("a.sav"))?, "new a");
+        scene.clean()
+    }
+
+    /// The power may fail from the first file that changes until the last.
+    #[test]
+    fn a_restore_is_noted_as_long_as_its_files_change_places() -> AppResult<()> {
+        let scene = Scene::new("restore-noted")?;
+        let noted = || cut_off::left_behind(&scene.base.join("restore-marks"));
+        let last_moment = || {
+            noted().is_ok_and(|found| found.first().is_some_and(|(_, r)| r.game_id == "g" && r.safety.as_ref() == Some(&scene.job.safety)))
+        };
+        assert!(put_back(&scene.job, &|| !last_moment()).is_err(), "refused, so the note was there");
+        assert_eq!(noted()?, [], "nothing changed, nothing to tell");
+        put_back(&scene.job, &last_moment)?;
+        assert_eq!(noted()?, [], "it ended well");
         scene.clean()
     }
 

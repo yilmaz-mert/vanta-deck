@@ -276,6 +276,9 @@ pub enum SyncPhase {
     Downloading,
     Restoring,
     Restored,
+    /// Found at start-up: an earlier run ended in the middle of a restore.
+    /// `message` is where the files it overwrote were saved.
+    RestoreCut,
 }
 
 /// Payload of `vanta://cloud-sync`.

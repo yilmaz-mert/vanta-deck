@@ -148,7 +148,7 @@ export function SaveStateLabel({ state, job, className }: { state: SaveState; jo
   const t = useT();
   if (job) {
     const active = isActivePhase(job.phase);
-    const tone = job.phase === "failed" ? "warn" : active || job.phase === "cancelled" ? "idle" : "ok";
+    const tone = job.phase === "failed" || job.phase === "restoreCut" ? "warn" : active || job.phase === "cancelled" ? "idle" : "ok";
     return (
       <span className={cn("inline-flex items-center gap-1.5 text-[12px]", active ? "text-brand" : "text-muted-foreground", className)}>
         {active ? <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" /> : <StatusDot tone={tone} />}

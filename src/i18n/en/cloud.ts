@@ -27,6 +27,7 @@ export const cloud: Messages["cloud"] = {
     downloading: "Downloading",
     restoring: "Restoring",
     restored: "Restored",
+    restoreCut: "Restore cut off",
   },
   notices: {
     savesBackedUp: (title) => `${title} saves backed up`,
@@ -69,6 +70,8 @@ export const cloud: Messages["cloud"] = {
     filesWritten: (n) => `${plural(n, "file", "files")} written.`,
     safetyBackup: (path) => ` Backup of the overwritten files: ${path}`,
     restoreFailed: (title) => `Couldn't restore ${title}`,
+    restoreCut: (title) => `Restoring ${title} was cut off`,
+    restoreCutHint: "Old and new saves may be mixed. Restore the backup again before you open the game.",
     localUnchanged: " Local saves were not changed.",
     settingFailed: "Couldn't save the setting",
   },

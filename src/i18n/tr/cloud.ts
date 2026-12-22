@@ -24,6 +24,7 @@ export const cloud = {
     downloading: "İndiriliyor",
     restoring: "Geri yükleniyor",
     restored: "Geri yüklendi",
+    restoreCut: "Geri yükleme yarım kaldı",
   },
   notices: {
     savesBackedUp: (title: string) => `${title} kayıtları yedeklendi`,
@@ -66,6 +67,8 @@ export const cloud = {
     filesWritten: (n: number) => `${n} dosya yazıldı.`,
     safetyBackup: (path: string) => ` Üzerine yazılan dosyaların yedeği: ${path}`,
     restoreFailed: (title: string) => `${title} geri yüklenemedi`,
+    restoreCut: (title: string) => `${title} geri yüklemesi yarım kaldı`,
+    restoreCutHint: "Eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.",
     localUnchanged: " Yerel kayıtlar değiştirilmedi.",
     settingFailed: "Ayar kaydedilemedi",
   },

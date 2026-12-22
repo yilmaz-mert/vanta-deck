@@ -201,15 +201,23 @@ function onSync(progress: SyncProgress, withNotices: boolean) {
   const t = getT().cloud.notices;
   const inBulk = ownRuns > 0 || Boolean(useCloud.getState().status?.backupAll);
   const ended = backupNotice(progress);
-  if (ended && (progress.phase === "failed" || !inBulk)) notify(ended);
+  if (ended && (progress.phase !== "done" || !inBulk)) notify(ended);
   if (progress.phase === "cancelled" && !stoppingAll) notify({ tone: "info", title: t.backupCancelled, message: progress.title, kind: "other" });
 }
 
-/** What a backup that ended says (also one that ended while the window slept, `deep-sleep.ts`). */
+/** What a backup that ended, or a restore an earlier run left half done, says (also while the window slept, `deep-sleep.ts`). */
 export function backupNotice(progress: SyncProgress): Omit<Notice, "id"> | null {
   const t = getT().cloud.notices;
   if (progress.phase === "done") return { tone: "success", title: t.savesBackedUp(progress.title), kind: "backup", subject: progress.title };
   if (progress.phase === "failed") return { tone: "error", title: t.backupFailed(progress.title), message: progress.message ?? undefined };
+  if (progress.phase === "restoreCut") {
+    return {
+      tone: "error",
+      title: t.restoreCut(progress.title),
+      message: t.restoreCutHint + (progress.message ? t.safetyBackup(progress.message) : ""),
+      action: { label: t.show, run: () => showCloudGame(progress.gameId) },
+    };
+  }
   return null;
 }
 

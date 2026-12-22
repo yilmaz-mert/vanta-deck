@@ -30,6 +30,7 @@
 //! that are not in the library) · `online` (games with nothing to back up)
 //! · `orphans` (earlier installs' backups: linking, deleting) · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
 //! · `pace` (when a failed backup is tried again) · `sync` (rotation seam) · `playtime` (sessions on Drive, merged by start) · `swap` (replaces files, all or none)
+//! · `cut_off` (notes a restore a power cut ended half way)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
 //!
@@ -39,6 +40,7 @@
 mod archive;
 mod cancel;
 pub mod commands;
+mod cut_off;
 mod discovery;
 mod drive;
 mod jobs;
@@ -73,12 +75,15 @@ const CACHE_DIR: &str = "cache";
 const TMP_DIR: &str = "cloud-tmp";
 /// `$APPDATA/restore-backups/` — local copies of files a restore overwrote.
 const RESTORE_BACKUPS_DIR: &str = "restore-backups";
+/// `$APPDATA/restore-marks/` — a note while a restore's files change places; empty otherwise.
+const RESTORE_MARKS_DIR: &str = "restore-marks";
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
     let dirs = Dirs {
         cache: data_dir.join(CACHE_DIR),
         tmp: data_dir.join(TMP_DIR),
         backups: data_dir.join(RESTORE_BACKUPS_DIR),
+        marks: data_dir.join(RESTORE_MARKS_DIR),
     };
     std::fs::create_dir_all(&dirs.cache)?;
     let cloud = CloudSave::new(app.clone(), db, bus, dirs)?;

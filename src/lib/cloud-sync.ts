@@ -22,6 +22,7 @@ const PHASES: Record<SyncPhase, "stoppable" | "running" | "over"> = {
   failed: "over",
   cancelled: "over",
   restored: "over",
+  restoreCut: "over",
 };
 
 export function isSyncPhase(phase: unknown): phase is SyncPhase {
