@@ -70,6 +70,9 @@ const MAX_DOWNLOAD_BYTES: u64 = archive::MAX_TOTAL_BYTES + 256 * 1024 * 1024;
 /// After the app started: time for the library to notice games that run
 /// already, before backups still owed are caught up on.
 const CATCH_UP_AFTER: Duration = Duration::from_secs(15);
+/// After the app started: the weekly download of the save-location manifest
+/// stays out of the window's way.
+const MANIFEST_AFTER: Duration = Duration::from_secs(60);
 /// How often the app looks for owed backups whose next try is due (`pace`).
 const RETRY_LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long a closing app waits for saves that are changing places.
@@ -244,10 +247,11 @@ impl CloudSave {
 
     // ── Startup ──────────────────────────────────────────────────────────
 
-    /// Clears temp leftovers, looks at the manifest cache, and refreshes it in
-    /// the background when connected and stale. A little later, backups an
-    /// earlier run still owes are caught up on; what stays owed is tried again
-    /// as long as the app runs.
+    /// Clears temp leftovers and looks at the manifest cache. A little later,
+    /// backups an earlier run still owes are caught up on; what stays owed is
+    /// tried again as long as the app runs. After [`MANIFEST_AFTER`] the
+    /// manifest is refreshed when connected and stale; whoever needs it sooner
+    /// uses the index that is there (`ManifestStore::ensure`).
     pub fn start_background(&self) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -276,6 +280,7 @@ impl CloudSave {
                 later.catch_up().await;
                 later.retry_owed().await;
             });
+            tokio::time::sleep(MANIFEST_AFTER).await;
             let connected = service.is_connected().await.unwrap_or(false);
             let checked = service.manifest.checked_at().await.ok().flatten();
             let stale = checked.is_none_or(|at| unix_now() - at > manifest::STALE_AFTER_SECS);

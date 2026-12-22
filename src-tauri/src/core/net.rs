@@ -10,6 +10,12 @@
 //! - [`fetch`] — one conditional GET with a hard body-size limit
 //!   ([`fetch_within`]: the same with a longer total time for big documents;
 //!   [`fetch_typed`]: a short GET that asks for one media type).
+//! - [`fetch_packed`] — [`fetch_within`] that lets the server send the
+//!   document gzip-compressed. It stays packed in memory ([`PackedBody`]) and
+//!   is unpacked only while it is read, with the size limit on what comes out.
+//!   Asked per request on purpose: `reqwest`'s own `gzip` feature would turn
+//!   it on for every client of the program, also the torrent engine's, which
+//!   reads some answers without a size limit.
 //! - [`parse_https_url`] — the address check, usable before any request
 //!   (rejects IP literals that are not public).
 //! - [`NetError`] — failures with a stable code the frontend words itself
@@ -21,10 +27,12 @@
 //! The system proxy is ignored: a proxy resolves names itself, which would
 //! bypass the address check.
 
+use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use flate2::read::GzDecoder;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
 use reqwest::{StatusCode, Url, header};
@@ -268,11 +276,74 @@ fn builder(user_agent: &str) -> reqwest::ClientBuilder {
 
 /// What a request returned.
 #[derive(Debug)]
-pub struct Fetched {
+pub struct Fetched<B = Vec<u8>> {
     /// `None`: the server said "not modified" (a validator was sent).
-    pub body: Option<Vec<u8>>,
+    pub body: Option<B>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+}
+
+impl Fetched<PackedBody> {
+    /// The body as it was sent; for a request that did not ask for gzip.
+    fn into_sent(self) -> Fetched {
+        Fetched { body: self.body.map(|body| body.bytes), etag: self.etag, last_modified: self.last_modified }
+    }
+}
+
+/// A body that came over the line gzip-compressed, or plain when the server
+/// does not compress. [`PackedBody::read`] hands out the document itself.
+#[derive(Debug)]
+pub struct PackedBody {
+    bytes: Vec<u8>,
+    gzip: bool,
+    max_bytes: usize,
+}
+
+impl PackedBody {
+    /// `max_bytes` limits the unpacked document.
+    pub fn new(bytes: Vec<u8>, gzip: bool, max_bytes: usize) -> Self {
+        Self { bytes, gzip, max_bytes }
+    }
+
+    /// How many bytes were received.
+    pub fn received(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Gives `take` the document piece by piece (blocking). A document larger
+    /// than the limit, and a packed one that is cut off or damaged, is an
+    /// error whatever `take` made of it.
+    pub fn read<T>(&self, take: impl FnOnce(&mut dyn Read) -> AppResult<T>) -> AppResult<T> {
+        let document: Box<dyn Read + '_> = if self.gzip { Box::new(GzDecoder::new(&self.bytes[..])) } else { Box::new(&self.bytes[..]) };
+        let mut document = Limited { document, left: self.max_bytes, exceeded: false };
+        let taken = take(&mut document);
+        // To the end, also past what `take` needed: gzip's checksum comes last.
+        let ended = taken.and_then(|value| io::copy(&mut document, &mut io::sink()).map(|_| value).map_err(AppError::from));
+        if document.exceeded { Err(too_big(self.max_bytes)) } else { ended }
+    }
+}
+
+/// Fails once more than `left` bytes come out of `document`.
+struct Limited<R> {
+    document: R,
+    left: usize,
+    exceeded: bool,
+}
+
+impl<R: Read> Read for Limited<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.document.read(buf)?;
+        match self.left.checked_sub(read) {
+            Some(left) => {
+                self.left = left;
+                Ok(read)
+            }
+            None => {
+                self.exceeded = true;
+                Err(io::Error::other("the document is too large"))
+            }
+        }
+    }
 }
 
 /// Cache validators of an earlier answer.
@@ -284,7 +355,7 @@ pub struct Validators {
 
 /// GET `url`; the body is read in chunks and refused past `max_bytes`.
 pub async fn fetch(client: &reqwest::Client, url: &str, max_bytes: usize, validators: &Validators) -> AppResult<Fetched> {
-    get(client, url, max_bytes, validators, None, None).await
+    Ok(get(client, url, max_bytes, validators, None, None).await?.into_sent())
 }
 
 /// [`fetch`] for a large document (a game catalog of many MB): the whole
@@ -296,27 +367,35 @@ pub async fn fetch_within(
     validators: &Validators,
     timeout: Duration,
 ) -> AppResult<Fetched> {
-    get(client, url, max_bytes, validators, Some(timeout), None).await
+    Ok(get(client, url, max_bytes, validators, Some(timeout), None).await?.into_sent())
 }
 
-/// GET `url` asking for the media type `accept`; the body only.
-pub async fn fetch_typed(client: &reqwest::Client, url: &str, accept: &'static str, max_bytes: usize, timeout: Duration) -> AppResult<Vec<u8>> {
-    let fetched = get(client, url, max_bytes, &Validators::default(), Some(timeout), Some(accept)).await?;
-    Ok(fetched.body.unwrap_or_default())
-}
-
-async fn get(
+/// [`fetch_within`] that takes the document gzip-compressed when the server
+/// can. `max_bytes` limits the unpacked document. An `ETag` belongs to the
+/// form that was sent: one from a plain answer gets no `304` here.
+pub async fn fetch_packed(
     client: &reqwest::Client,
     url: &str,
     max_bytes: usize,
     validators: &Validators,
-    timeout: Option<Duration>,
-    accept: Option<&'static str>,
-) -> AppResult<Fetched> {
-    let url = parse_https_url(url)?;
+    timeout: Duration,
+) -> AppResult<Fetched<PackedBody>> {
+    get(client, url, max_bytes, validators, Some(timeout), Some((header::ACCEPT_ENCODING, "gzip"))).await
+}
+
+/// GET `url` asking for the media type `accept`; the body only.
+pub async fn fetch_typed(client: &reqwest::Client, url: &str, accept: &'static str, max_bytes: usize, timeout: Duration) -> AppResult<Vec<u8>> {
+    let fetched = get(client, url, max_bytes, &Validators::default(), Some(timeout), Some((header::ACCEPT, accept))).await?;
+    Ok(fetched.into_sent().body.unwrap_or_default())
+}
+
+/// What a request asks for besides the document itself.
+type Asking = Option<(header::HeaderName, &'static str)>;
+
+fn request(client: &reqwest::Client, url: Url, validators: &Validators, timeout: Option<Duration>, asking: Asking) -> reqwest::RequestBuilder {
     let mut request = client.get(url);
-    if let Some(accept) = accept {
-        request = request.header(header::ACCEPT, accept);
+    if let Some((name, value)) = asking {
+        request = request.header(name, value);
     }
     if let Some(timeout) = timeout {
         request = request.timeout(timeout);
@@ -327,10 +406,23 @@ async fn get(
     if let Some(modified) = &validators.last_modified {
         request = request.header(header::IF_MODIFIED_SINCE, modified);
     }
-    let mut response = request.send().await.map_err(network_error)?;
+    request
+}
+
+async fn get(
+    client: &reqwest::Client,
+    url: &str,
+    max_bytes: usize,
+    validators: &Validators,
+    timeout: Option<Duration>,
+    asking: Asking,
+) -> AppResult<Fetched<PackedBody>> {
+    let url = parse_https_url(url)?;
+    let mut response = request(client, url, validators, timeout, asking).send().await.map_err(network_error)?;
     let header_of = |name| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let etag = header_of(header::ETAG);
     let last_modified = header_of(header::LAST_MODIFIED);
+    let gzip = header_of(header::CONTENT_ENCODING).is_some_and(|v| v.trim().eq_ignore_ascii_case("gzip"));
     let cf_mitigated = header_of(header::HeaderName::from_static("cf-mitigated"));
     let status = response.status();
     if status == StatusCode::NOT_MODIFIED {
@@ -349,7 +441,7 @@ async fn get(
         return Err(NetError::Status(status).into());
     }
     let body = read_body(&mut response, max_bytes).await?;
-    Ok(Fetched { body: Some(body), etag, last_modified })
+    Ok(Fetched { body: Some(PackedBody::new(body, gzip, max_bytes)), etag, last_modified })
 }
 
 /// The body in chunks, refused past `max_bytes`.
@@ -448,6 +540,77 @@ mod tests {
     #[test]
     fn a_redirect_does_not_tell_the_next_host_where_it_came_from() -> AppResult<()> {
         assert!(!format!("{:?}", client("t")?).contains("referer: true"));
+        Ok(())
+    }
+
+    fn gzip(document: &[u8]) -> AppResult<Vec<u8>> {
+        let mut packer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        std::io::Write::write_all(&mut packer, document)?;
+        Ok(packer.finish()?)
+    }
+
+    fn whole(body: &PackedBody) -> AppResult<Vec<u8>> {
+        body.read(|document| {
+            let mut all = Vec::new();
+            document.read_to_end(&mut all)?;
+            Ok(all)
+        })
+    }
+
+    #[test]
+    fn a_packed_document_reads_like_the_plain_one() -> AppResult<()> {
+        let document = b"Hades: {}\n".repeat(1_000);
+        let packed = PackedBody::new(gzip(&document)?, true, document.len());
+        assert!(packed.received() < document.len() / 10);
+        assert_eq!(whole(&packed)?, document, "exactly at the limit");
+        assert_eq!(whole(&PackedBody::new(document.clone(), false, document.len()))?, document);
+        Ok(())
+    }
+
+    /// 64 MB of nothing take 64 KB on the line.
+    #[test]
+    fn the_size_limit_is_on_what_comes_out() -> AppResult<()> {
+        const MB: usize = 1_048_576;
+        let bomb = PackedBody::new(gzip(&vec![0; 64 * MB])?, true, 2 * MB);
+        assert!(bomb.received() < MB / 10);
+        let mut seen = 0;
+        let refused = bomb.read(|document| {
+            let mut piece = [0; 8 * 1024];
+            while let Ok(read @ 1..) = document.read(&mut piece) {
+                seen += read;
+            }
+            Ok(())
+        });
+        assert!(matches!(refused, Err(AppError::Net(NetError::TooLarge(2)))), "also when the reader took it for the end");
+        assert!(seen <= 2 * MB, "{seen}");
+        assert!(matches!(bomb.read(|_| Ok(())), Err(AppError::Net(NetError::TooLarge(2)))), "also when nobody read it");
+        assert!(matches!(whole(&PackedBody::new(vec![0; 3 * MB], false, 2 * MB)), Err(AppError::Net(NetError::TooLarge(2)))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_packed_document_that_is_cut_off_or_damaged_is_refused() -> AppResult<()> {
+        let mut packed = gzip(&b"Hades: {}\n".repeat(1_000))?;
+        let half = packed[..packed.len() / 2].to_vec();
+        assert!(whole(&PackedBody::new(half, true, 1_048_576)).is_err());
+        // The checksum at the end, which a reader that has all it needs never sees.
+        if let Some(byte) = packed.iter_mut().rev().nth(5) {
+            *byte ^= 1;
+        }
+        assert!(PackedBody::new(packed, true, 1_048_576).read(|_| Ok(())).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_request_that_wants_it_asks_for_gzip() -> AppResult<()> {
+        let client = client("t")?;
+        let headers = |asking: Asking| -> AppResult<header::HeaderMap> {
+            let url = parse_https_url("https://example.com/list")?;
+            Ok(request(&client, url, &Validators::default(), None, asking).build()?.headers().clone())
+        };
+        assert!(headers(None)?.get(header::ACCEPT_ENCODING).is_none());
+        let asked = headers(Some((header::ACCEPT_ENCODING, "gzip")))?;
+        assert_eq!(asked.get(header::ACCEPT_ENCODING).map(header::HeaderValue::as_bytes), Some(&b"gzip"[..]));
         Ok(())
     }
 

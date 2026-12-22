@@ -3,7 +3,8 @@
 //! # Interface
 //! - [`ManifestStore`] owns `$APPDATA/cache/ludusavi-index.json`: a compact
 //!   index (Windows save paths only) built from the ~18 MB upstream YAML
-//!   (the project's `data` branch), which is never kept.
+//!   (the project's `data` branch), which is never kept: it comes compressed
+//!   (~2.4 MB) and is unpacked and read game by game.
 //!   [`ManifestStore::refresh`] downloads through `core::net` with
 //!   `If-None-Match`; on a 304 the index is neither written nor parsed again,
 //!   only the time of the check is stored.
@@ -23,23 +24,26 @@
 //!   tested without the network.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::repo;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::net::{self, Fetched, Validators};
+use crate::core::net::{self, Fetched, PackedBody, Validators};
 pub use crate::core::title::normalize_title;
 
 const MANIFEST_URL: &str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml";
 const INDEX_FILE: &str = "ludusavi-index.json";
+/// Unpacked; the file is ~18 MB.
 const MAX_MANIFEST_BYTES: usize = 96 * 1024 * 1024;
-/// The whole download; the file is ~18 MB.
+/// The whole download, which is plain (~18 MB) should the server not compress.
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(180);
 /// Older than this, the next `ensure_fresh` refreshes in the background.
 pub const STALE_AFTER_SECS: i64 = 7 * 24 * 3600;
@@ -211,17 +215,44 @@ fn yaml_options() -> serde_saphyr::Options {
     options
 }
 
-/// Parses the upstream YAML into the compact index.
-pub fn build_index(yaml: &[u8], fetched_at: i64) -> AppResult<ManifestIndex> {
-    let raw: HashMap<String, RawGame> = serde_saphyr::from_slice_with_options(yaml, yaml_options())
-        .map_err(|e| AppError::Remote(format!("Ludusavi manifesti okunamadı: {}", e.to_string().chars().take(200).collect::<String>())))?;
-    let mut games = Vec::new();
-    let mut aliases = Vec::new();
-    let mut install_dirs = Vec::new();
-    for (name, game) in raw {
+/// What the index keeps of the manifest. Deserialized game by game: a raw
+/// entry is gone before the next one is read.
+#[derive(Default)]
+struct Entries {
+    games: Vec<IndexedGame>,
+    aliases: Vec<(String, String)>,
+    install_dirs: Vec<(String, String)>,
+}
+
+impl<'de> Deserialize<'de> for Entries {
+    fn deserialize<D: Deserializer<'de>>(manifest: D) -> Result<Self, D::Error> {
+        struct GameByGame;
+
+        impl<'de> Visitor<'de> for GameByGame {
+            type Value = Entries;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a map of games")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut manifest: A) -> Result<Entries, A::Error> {
+                let mut entries = Entries::default();
+                while let Some((name, game)) = manifest.next_entry::<String, RawGame>()? {
+                    entries.add(name, game);
+                }
+                Ok(entries)
+            }
+        }
+
+        manifest.deserialize_map(GameByGame)
+    }
+}
+
+impl Entries {
+    fn add(&mut self, name: String, game: RawGame) {
         if let Some(target) = game.alias {
-            aliases.push((name, target));
-            continue;
+            self.aliases.push((name, target));
+            return;
         }
         let mut paths: Vec<String> = game
             .files
@@ -231,15 +262,22 @@ pub fn build_index(yaml: &[u8], fetched_at: i64) -> AppResult<ManifestIndex> {
             .flat_map(|(p, f)| stores_of(f.as_ref()).into_iter().filter_map(move |store| convert_path(p, store.as_deref())))
             .collect();
         if paths.is_empty() {
-            continue;
+            return;
         }
         paths.sort();
         paths.dedup();
         for dir in game.install_dir.unwrap_or_default().into_keys() {
-            install_dirs.push((normalize_title(&dir), name.clone()));
+            self.install_dirs.push((normalize_title(&dir), name.clone()));
         }
-        games.push(IndexedGame { name, paths, steam_id: game.steam.and_then(|s| s.id) });
+        self.games.push(IndexedGame { name, paths, steam_id: game.steam.and_then(|s| s.id) });
     }
+}
+
+/// Reads the upstream YAML into the compact index, without ever holding the
+/// whole text or all its games.
+pub fn build_index(yaml: impl Read, fetched_at: i64) -> AppResult<ManifestIndex> {
+    let Entries { mut games, mut aliases, mut install_dirs } = serde_saphyr::from_reader_with_options(yaml, yaml_options())
+        .map_err(|e| AppError::Remote(format!("Ludusavi manifesti okunamadı: {}", e.to_string().chars().take(200).collect::<String>())))?;
     games.sort_by(|a, b| a.name.cmp(&b.name));
     aliases.sort();
     install_dirs.sort();
@@ -462,13 +500,13 @@ impl ManifestStore {
     pub async fn refresh(&self, now: i64) -> AppResult<Option<Arc<ManifestIndex>>> {
         let _one_at_a_time = self.refreshing.lock().await;
         let validators = self.validators().await?;
-        let fetched = net::fetch_within(&self.http, MANIFEST_URL, MAX_MANIFEST_BYTES, &validators, MANIFEST_TIMEOUT).await?;
+        let fetched = net::fetch_packed(&self.http, MANIFEST_URL, MAX_MANIFEST_BYTES, &validators, MANIFEST_TIMEOUT).await?;
         self.store(fetched, now).await
     }
 
     /// Takes in the server's answer: a new manifest replaces the index and
     /// then its `ETag`; "not modified" touches neither.
-    async fn store(&self, fetched: Fetched, now: i64) -> AppResult<Option<Arc<ManifestIndex>>> {
+    async fn store(&self, fetched: Fetched<PackedBody>, now: i64) -> AppResult<Option<Arc<ManifestIndex>>> {
         let Fetched { body, etag, .. } = fetched;
         let Some(body) = body else {
             if self.summary().is_none() {
@@ -478,8 +516,9 @@ impl ManifestStore {
             tracing::info!("save-location manifest is already current");
             return Ok(None);
         };
-        let index = tauri::async_runtime::spawn_blocking(move || build_index(&body, now)).await??;
-        tracing::info!(games = index.len(), "save-location manifest updated");
+        let received = body.received();
+        let index = tauri::async_runtime::spawn_blocking(move || body.read(|yaml| build_index(yaml, now))).await??;
+        tracing::info!(games = index.len(), received_bytes = received, "save-location manifest updated");
         let index = self.persist(index).await?;
         // After the index is on disk: a tag never vouches for an older file.
         self.db
@@ -571,8 +610,8 @@ Witcher 3 Wild Hunt:
         net::parse_https_url(MANIFEST_URL).map(|_| ())
     }
 
-    fn fetched(body: Option<&str>, etag: Option<&str>) -> Fetched {
-        Fetched { body: body.map(|b| b.as_bytes().to_vec()), etag: etag.map(str::to_owned), last_modified: None }
+    fn fetched(body: Option<&str>, etag: Option<&str>) -> Fetched<PackedBody> {
+        Fetched { body: body.map(|b| PackedBody::new(b.into(), false, MAX_MANIFEST_BYTES)), etag: etag.map(str::to_owned), last_modified: None }
     }
 
     #[tokio::test]
@@ -786,13 +825,20 @@ Assassin's Creed Valhalla:
         Ok(())
     }
 
+    #[test]
+    fn a_game_named_twice_is_still_an_error() {
+        let twice = "Hades:\n  alias: X\nCeleste:\n  alias: Y\nHades:\n  alias: Z\n";
+        assert!(build_index(twice.as_bytes(), 1).is_err());
+        assert!(build_index(&b"[1, 2]"[..], 1).is_err());
+    }
+
     /// Run by hand against the real upstream file:
     /// `VANTA_LUDUSAVI_YAML=<path> cargo test real_manifest -- --ignored`
     #[test]
     #[ignore = "needs the downloaded upstream manifest"]
     fn real_manifest_parses_within_budget() -> AppResult<()> {
         let path = std::env::var("VANTA_LUDUSAVI_YAML").map_err(|_| AppError::NotFound("VANTA_LUDUSAVI_YAML".into()))?;
-        let index = build_index(&std::fs::read(path)?, 1)?;
+        let index = build_index(std::fs::File::open(path)?, 1)?;
         assert!(index.len() > 10_000, "only {} games indexed", index.len());
         assert!(index.find("Hollow Knight", None).is_some());
         assert!(index.find("Hades", None).is_some());
