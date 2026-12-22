@@ -26,7 +26,8 @@
 //!   declares, every path is checked by [`safe_components`] (no `..`, no
 //!   absolute or drive paths, no `\`, `:` or device names), sizes and hashes
 //!   must match. Any violation rejects the whole archive before a single
-//!   byte reaches a save folder — files land in a staging dir only.
+//!   byte reaches a save folder — files land in a staging dir only, each with
+//!   the date it had when it was backed up ([`date_to_keep`]).
 //! - [`restore_targets`] maps an unpacked manifest onto this PC and refuses
 //!   roots the game does not own and every file that would land in Windows'
 //!   own folders ([`Protected`]); [`existing_targets`] lists what a restore
@@ -36,13 +37,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::cancel::CancelToken;
-use super::paths::KnownFolders;
+use super::paths::{KnownFolders, STEAM_ROOT, UBISOFT_ROOT};
 use super::swap;
 use crate::core::error::{AppError, AppResult};
 
@@ -743,12 +744,29 @@ pub fn unpack(archive: &Path, staging: &Path) -> AppResult<ArchiveManifest> {
         if out.written != expected.size || hex(&out.hasher.finalize()) != expected.sha256 {
             return Err(integrity("dosya özeti tutmuyor"));
         }
+        if let Some(date) = date_to_keep(&manifest.roots[root], expected.modified)
+            && let Err(err) = out.inner.get_ref().set_modified(date)
+        {
+            tracing::debug!(error = %err, "a restored file keeps today's date");
+        }
         done[i] = true;
     }
     if done.iter().any(|d| !d) {
         return Err(integrity("eksik dosya"));
     }
     Ok(manifest)
+}
+
+/// The date a restored file gets back: games sort their saves by it, or
+/// continue with the newest. `None` leaves the time of the restore: the date is
+/// not known or not one a file can have, or the file goes into a store's own
+/// folder, where an old date would let the store's cloud copy win over it.
+fn date_to_keep(root: &str, modified: i64) -> Option<SystemTime> {
+    if [STEAM_ROOT, UBISOFT_ROOT].iter().any(|store| root.starts_with(store)) {
+        return None;
+    }
+    let secs = u64::try_from(modified).ok().filter(|secs| *secs > 0)?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
 /// Where each file of an unpacked snapshot goes on this PC.
@@ -1157,6 +1175,32 @@ mod tests {
         assert_eq!(manifest.content_hash, d.content_hash);
         assert_eq!(fs::read(staging.join(r"0\sub\Profile2.sav"))?, b"profile two");
         assert_eq!(fs::read(staging.join(r"1\slot1.dat"))?, b"slot");
+        Ok(())
+    }
+
+    /// A game that offers the newest save by file date must find the same one.
+    #[test]
+    fn a_restored_file_keeps_its_date_except_in_a_stores_own_folder() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        let mut folders = folders(&t.0);
+        folders.steam = Some(t.0.join("Steam"));
+        write(&t.0.join(r"Steam\userdata\1\620\remote\cloud.sav"), b"cloud")?;
+        let then = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for save in [r"Roaming\Hades\Profile1.sav", r"Steam\userdata\1\620\remote\cloud.sav"] {
+            File::options().write(true).open(t.0.join(save))?.set_modified(then)?;
+        }
+        let c = collect(&folders, &[templates, vec!["<root:steam>/userdata/1/620/remote".into()]].concat())?;
+        let d = digest(&c, &CancelToken::default())?;
+        let (archive, staging) = (t.0.join("snap.tar.zst"), t.0.join("staging"));
+        let mut manifest = manifest_for(&c, &d);
+        // No date a file system can hold: the file is worth more than its date.
+        manifest.files.iter_mut().filter(|f| f.path == "sub/Profile2.sav").for_each(|f| f.modified = i64::MAX);
+        pack(&c, &d, &manifest, &archive, &CancelToken::default())?;
+        unpack(&archive, &staging)?;
+        assert_eq!(fs::metadata(staging.join(r"0\Profile1.sav"))?.modified()?, then);
+        assert_eq!(fs::read(staging.join(r"0\sub\Profile2.sav"))?, b"profile two");
+        assert!(fs::metadata(staging.join(r"2\cloud.sav"))?.modified()? > then, "an old date would let the store's own cloud copy win");
         Ok(())
     }
 
