@@ -221,6 +221,15 @@ fn existing_exe(path: &str) -> AppResult<PathBuf> {
     Ok(exe)
 }
 
+/// Whether an edited game keeps its folder: the exe still lies in it. A record
+/// that names only the exe's own `x64` or `bin` is looked at anew, also when it
+/// was linked to a store later.
+fn keeps_folder(game: &Game, exe: &Path) -> bool {
+    let kept = Path::new(&game.install_dir);
+    let narrow = exe.parent() == Some(kept) && scanner::is_engine_dir(&scanner::name_of(kept));
+    exe.starts_with(kept) && !narrow
+}
+
 fn parent_dir(exe: &Path) -> String {
     exe.parent().unwrap_or(exe).to_string_lossy().into_owned()
 }
@@ -458,12 +467,7 @@ impl Library {
         let exe = blocking(move || existing_exe(&requested_exe)).await?;
         let title = clean_title(&patch.title, &exe);
         let launch_args = checked_launch_args(&patch.launch_args)?;
-        // Keep the install folder while the exe stays inside it. A record that
-        // names only the exe's own `x64` or `bin` is looked at anew.
-        let kept = Path::new(&current.install_dir);
-        let narrow = current.store.is_none() && exe.parent() == Some(kept) && scanner::is_engine_dir(&scanner::name_of(kept));
-        let install_dir =
-            if exe.starts_with(kept) && !narrow { current.install_dir.clone() } else { self.folder_of_game(&exe, Some(&current.id)).await? };
+        let install_dir = if keeps_folder(&current, &exe) { current.install_dir.clone() } else { self.folder_of_game(&exe, Some(&current.id)).await? };
         let other_game = title != current.title || install_dir != current.install_dir;
         let details = GameDetails {
             title,
@@ -1892,6 +1896,20 @@ mod tests {
 
     fn code(result: AppResult<String>) -> Option<String> {
         result.err().and_then(|e| e.code()).map(|c| c.code)
+    }
+
+    #[test]
+    fn a_record_of_an_inner_folder_is_looked_at_anew_also_with_a_store() -> AppResult<()> {
+        let mut games = library(&[r"D:\Games\Control\bin\x64", r"D:\Games\Hades"])?;
+        games.sort_by(|a, b| a.install_dir.cmp(&b.install_dir));
+        let [control, hades] = games.as_mut_slice() else { return Err(AppError::NotFound("games".into())) };
+        let inner = Path::new(r"D:\Games\Control\bin\x64\Control.exe");
+        assert!(!keeps_folder(control, inner));
+        control.store = Some(Store::Epic);
+        assert!(!keeps_folder(control, inner), "linked to its store later");
+        assert!(keeps_folder(hades, Path::new(r"D:\Games\Hades\x64\Hades.exe")));
+        assert!(!keeps_folder(hades, Path::new(r"D:\Other\Hades.exe")));
+        Ok(())
     }
 
     #[test]
