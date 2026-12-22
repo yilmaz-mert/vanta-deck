@@ -168,11 +168,15 @@ fn mask_paths(m: &Masks, line: &str) -> String {
         if let Some(key) = m.next_key.find(&tail[..len]) {
             len = key.start();
         }
-        // `, ` and std's ` (os error 5)` end the path too (both are rare inside one).
-        for end in [", ", " (os error "] {
-            if let Some(at) = tail[..len].find(end) {
-                len = at;
-            }
+        // std's ` (os error 5)` ends the path too, and so does `, ` unless the path
+        // goes on after it (`D:\Papers, Please\save.dat`). A path that ends in such
+        // a folder cannot be told from a sentence: there the comma ends it.
+        if let Some(at) = tail[..len].find(" (os error ") {
+            len = at;
+        }
+        let last_part = tail[..len].rfind(['\\', '/']).map_or(0, |at| at + 1);
+        if let Some(at) = tail[last_part..len].find(", ") {
+            len = last_part + at;
         }
         let (body, _) = trailing(tail[..len].trim_end());
         out.push_str(&rest[..start]);
@@ -358,6 +362,10 @@ mod tests {
             (r"moved to E:/Games/Baldur's Gate 3, done", "moved to <path>, done"),
             (r"could not open D:\Oyunlar\Ağ (os error 5)", "could not open <path> (os error 5)"),
             (r"open D:\x\y: Access is denied", "open <path>: Access is denied"),
+            // A comma inside a folder's name.
+            (r"error=Hedef bir klasör: D:\Oyunlar\Papers, Please\save.dat", "error=Hedef bir klasör: <path>"),
+            (r"kept D:\A, B\C, D\save 1.dat, D:\Oyunlar\x and one more", "kept <path>, <path>"),
+            (r"in D:\Papers, Please\save.dat (os error 5), skipped", "in <path> (os error 5), skipped"),
             // UNC and verbatim paths.
             (r"share \\NAS-01\Oyunlar\Çay unreachable", "share <path>"),
             (r"engine=\\?\C:\Temp\Vanta Run\events.jsonl", "engine=<path>"),
