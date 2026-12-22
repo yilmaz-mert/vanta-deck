@@ -39,6 +39,7 @@ export const library: Messages["library"] = {
   play: "Play",
   playing: "Playing",
   playingLong: "Playing…",
+  awaiting: (store) => `Waiting for ${store ?? "the game"}`,
   neverPlayed: "Never played",
   details: (title) => `${title} details`,
   playTitle: (title) => `Play ${title}`,

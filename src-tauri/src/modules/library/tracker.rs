@@ -439,7 +439,7 @@ struct Session {
 impl Session {
     /// What the windows show while it runs.
     fn status(&self, game_id: &str) -> GameStatus {
-        GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(self.clock.counts_from()) }
+        GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(self.clock.counts_from()), awaiting: !self.clock.seen() }
     }
 
     fn finished(&self, game_id: &str, ended_at: i64, duration_secs: u64) -> FinishedSession {
@@ -755,11 +755,13 @@ mod tests {
         let tracker = Tracker::default();
         tracker.begin(&Launch { start: Start::Awaited, ..launch_of("g") });
         assert!(tracker.heartbeats().is_empty() && tracker.take_appeared().is_empty());
+        tracker.poll(&[], 1_002);
+        assert!(tracker.running()[0].awaiting, "not playing yet");
         let game = [proc(20, Some(5), Some(r"D:\Games\Hades\Hades.exe"))];
         tracker.poll(&game, 1_040);
         tracker.poll(&game, 1_042);
         assert_eq!(tracker.take_appeared(), [Appeared { game_id: "g".into(), session_id: 7, at: 1_040 }]);
-        assert_eq!(tracker.running()[0].started_at, Some(1_040));
+        assert_eq!(tracker.running(), [GameStatus { game_id: "g".into(), running: true, started_at: Some(1_040), awaiting: false }]);
         assert_eq!(tracker.heartbeats(), [Heartbeat { session_id: 7, last_seen_at: 1_042, played_secs: 2 }]);
     }
 
@@ -778,6 +780,7 @@ mod tests {
     fn a_direct_launch_that_dies_at_once_still_ends() {
         let tracker = Tracker::default();
         tracker.begin(&launch_of("g"));
+        assert!(!tracker.running()[0].awaiting, "started by us: nobody to wait for");
         assert!(tracker.poll(&[], 1_010).is_empty());
         let done = tracker.poll(&[], 1_045);
         assert_eq!((done[0].discard, done[0].duration_secs), (false, 0));

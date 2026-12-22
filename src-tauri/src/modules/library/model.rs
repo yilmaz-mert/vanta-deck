@@ -240,6 +240,9 @@ pub struct GameStatus {
     /// Where the timer of the time played starts: the session's start, later
     /// by what the PC slept meanwhile.
     pub started_at: Option<i64>,
+    /// Someone else (Steam, Windows) was asked to start it and it has not been
+    /// seen yet: nothing is played, so no window calls it playing or shows a timer.
+    pub awaiting: bool,
 }
 
 /// The artwork slots of `game` that have no image.

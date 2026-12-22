@@ -20,6 +20,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { useCatalogCovers } from "@/features/catalog";
 import { flyToGame, openStageOf } from "@/features/library";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
+import { awaitedFrom } from "@/lib/stores";
 import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { whenVisible } from "@/lib/visible-interval";
@@ -117,6 +118,7 @@ function Stage() {
   const games = useLibrary((s) => s.games);
   const loading = useLibrary((s) => s.load === "loading");
   const running = useLibrary((s) => s.running);
+  const awaiting = useLibrary((s) => s.awaiting);
   const openGame = useUiStore((s) => s.openGame);
   const navigate = useUiStore((s) => s.navigate);
   const cloudGames = useCloud((s) => s.games);
@@ -175,8 +177,8 @@ function Stage() {
 
       <div className="relative flex max-w-[560px] min-w-0 flex-1 flex-col justify-end gap-4 px-7 py-7">
         <div className="flex flex-wrap items-center gap-2">
-          {isRunning ? <PlayingBadge /> : <Badge tone="strong">{played ? h.lastPlayed : h.featured}</Badge>}
-          <span className="numeric text-[12px] text-muted-foreground">{isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
+          {isRunning ? <PlayingBadge game={game} /> : <Badge tone="strong">{played ? h.lastPlayed : h.featured}</Badge>}
+          <span className="numeric text-[12px] text-muted-foreground">{game.id in awaiting ? null : isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
         </div>
         {/* Text, not the logo: most logos are white and vanish on a light theme. */}
         <h2 className="line-clamp-2 text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
@@ -237,6 +239,7 @@ function CoverShelf() {
   const games = useLibrary((s) => s.games);
   const loading = useLibrary((s) => s.load === "loading");
   const running = useLibrary((s) => s.running);
+  const awaiting = useLibrary((s) => s.awaiting);
   const sizes = useSystem((s) => s.games);
   const navigate = useUiStore((s) => s.navigate);
   const openGame = useUiStore((s) => s.openGame);
@@ -286,13 +289,17 @@ function CoverShelf() {
                     className="relative block w-full rounded-lg outline-none transition-transform duration-200 ease-out group-hover:-translate-y-1 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <GameCover game={game} className="w-full rounded-lg border border-card-border" />
-                    {game.id in running ? <PlayingBadge onImage className="absolute top-2 left-2" /> : null}
+                    {game.id in running ? <PlayingBadge game={game} onImage className="absolute top-2 left-2 max-w-[calc(100%-1rem)]" /> : null}
                   </button>
                   <p className="mt-2 truncate text-[13px] font-medium text-foreground" title={game.title}>
                     {game.title}
                   </p>
                   <p className="numeric mt-0.5 truncate text-[12px] text-muted-foreground">
-                    {game.id in running ? t.library.playing : formatLastPlayed(game.lastPlayedAt)}
+                    {game.id in awaiting
+                      ? t.library.awaiting(awaitedFrom(game))
+                      : game.id in running
+                        ? t.library.playing
+                        : formatLastPlayed(game.lastPlayedAt)}
                   </p>
                 </li>
               ))}

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  awaitedFrom,
   effectiveFilter,
   filterByStore,
   findGroups,
@@ -44,6 +45,14 @@ test("who starts a game", () => {
   assert.equal(startsThroughStore(game("gog", { launchViaStore: true })), false, "GOG has no switch");
   assert.equal(startsThroughStore(game("xbox")), true, "Xbox: always Windows");
   assert.equal(startsThroughStore(game(null, { launchViaStore: true })), false);
+});
+
+test("whom an awaited game is waited from", () => {
+  assert.equal(awaitedFrom(game("steam", { launchViaSteam: true, steamAppId: 620 })), "Steam");
+  assert.equal(awaitedFrom(game("ubisoft", { launchViaStore: true })), "Ubisoft");
+  assert.equal(awaitedFrom(game("xbox")), "Xbox");
+  assert.equal(awaitedFrom(game("steam", { steamAppId: 620 })), null, "its exe, as administrator: not Steam");
+  assert.equal(awaitedFrom(game(null)), null);
 });
 
 test("only numeric store ids are shown", () => {

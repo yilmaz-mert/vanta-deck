@@ -1167,13 +1167,14 @@ impl Library {
         self.wake.notify_one();
         let store = game.store.map(Store::as_str);
         tracing::info!(game_id = %game.id, ?start, store, elevated = matches!(started, Some(Started::Elevated { .. })), "game launched");
-        Ok(self.announce_launch(&game.id, &game.title, started_at))
+        Ok(self.announce_launch(&game.id, &game.title, started_at, start == Start::Awaited))
     }
 
-    /// Tells the other modules and every window that a game is running.
-    fn announce_launch(&self, game_id: &str, title: &str, started_at: i64) -> GameStatus {
+    /// Tells the other modules and every window that a game is running, or
+    /// (`awaiting`) that someone else was asked to start it.
+    fn announce_launch(&self, game_id: &str, title: &str, started_at: i64, awaiting: bool) -> GameStatus {
         self.bus.publish(DomainEvent::GameLaunched { game_id: game_id.to_owned(), title: title.to_owned(), started_at });
-        let status = GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(started_at) };
+        let status = GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(started_at), awaiting };
         self.emit(GAME_STATUS_EVENT, status.clone());
         status
     }
@@ -1311,7 +1312,7 @@ impl Library {
             started_at,
         });
         tracing::info!(%game_id, started_at, "game started outside Vanta Deck; tracking it");
-        self.announce_launch(&game_id, &title, started_at);
+        self.announce_launch(&game_id, &title, started_at, false);
         Ok(())
     }
 
@@ -1430,7 +1431,7 @@ impl Library {
         if let Err(err) = self.db.run(move |c| repo::session_appeared(c, session_id, at)).await {
             tracing::warn!(error = %err, %game_id, "could not move the session start");
         }
-        self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: true, started_at: Some(at) });
+        self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: true, started_at: Some(at), awaiting: false });
     }
 
     async fn finish(&self, session: FinishedSession) {
@@ -1459,7 +1460,7 @@ impl Library {
             DomainEvent::GameExited { game_id: game_id.clone(), title, duration_secs }
         };
         self.bus.publish(event);
-        self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: false, started_at: None });
+        self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: false, started_at: None, awaiting: false });
         self.changed();
         if !discard {
             self.look_at_steams_date(ended);

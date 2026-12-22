@@ -38,6 +38,8 @@ export const library = {
   play: "Oyna",
   playing: "Oynanıyor",
   playingLong: "Oynanıyor…",
+  /** Asked to start, not seen yet. `store`: "Steam", "Epic"…; `null`: nobody to name. */
+  awaiting: (store: string | null) => `${store ?? "Oyun"} bekleniyor`,
   neverPlayed: "Hiç oynanmadı",
   details: (title: string) => `${title} ayrıntıları`,
   playTitle: (title: string) => `${title} oyna`,

@@ -373,6 +373,8 @@ export interface GameStatus {
   gameId: string;
   running: boolean;
   startedAt: number | null;
+  /** Steam (another store, Windows) was asked to start it; not seen yet. */
+  awaiting: boolean;
 }
 
 /** `scanner::ExeOption` */
@@ -2986,7 +2988,9 @@ function isGameStatus(p: unknown): p is GameStatus {
     "gameId" in p &&
     typeof p.gameId === "string" &&
     "running" in p &&
-    typeof p.running === "boolean"
+    typeof p.running === "boolean" &&
+    "awaiting" in p &&
+    typeof p.awaiting === "boolean"
   );
 }
 

@@ -51,6 +51,8 @@ export function GameDetailView({ id }: { id: string }) {
   const game = useLibrary((s) => s.games.find((g) => g.id === id));
   const load = useLibrary((s) => s.load);
   const startedAt = useLibrary((s) => s.running[id]);
+  // Steam was asked for it, it is not there yet: nothing is played, no clock runs.
+  const awaited = useLibrary((s) => id in s.awaiting);
   const closeGame = useUiStore((s) => s.closeGame);
   const [editing, setEditing] = useState(false);
   // The page takes the game's own tone as its accent while it is shown.
@@ -68,6 +70,7 @@ export function GameDetailView({ id }: { id: string }) {
     );
   }
 
+  const playingSince = awaited ? undefined : startedAt;
   const labelled = LABELLED[startedAt === undefined ? "idle" : "running"];
 
   return (
@@ -133,7 +136,7 @@ export function GameDetailView({ id }: { id: string }) {
               {formatPlaytime(game.totalPlaytimeSecs) ?? <span className="font-sans text-muted-foreground">{d.notYet}</span>}
             </Stat>
             <Stat term={d.lastPlayed} large>
-              {startedAt !== undefined ? (
+              {playingSince !== undefined ? (
                 <span className="font-sans text-brand">{d.now}</span>
               ) : (
                 <span className={game.lastPlayedAt === null ? "font-sans text-muted-foreground" : undefined}>
@@ -143,7 +146,7 @@ export function GameDetailView({ id }: { id: string }) {
             </Stat>
             <Stat term={d.added}>{formatDate(game.addedAt)}</Stat>
             <Stat term={d.thisSession}>
-              {startedAt !== undefined ? <SessionClock startedAt={startedAt} /> : <span className="text-faint">—</span>}
+              {playingSince !== undefined ? <SessionClock startedAt={playingSince} /> : <span className="text-faint">—</span>}
             </Stat>
           </dl>
         </Panel>
@@ -226,7 +229,7 @@ function PlayControl({ game, startedAt }: { game: Game; startedAt: number | unde
   const [starting, setStarting] = useState(false);
   if (startedAt !== undefined) {
     return (
-      <PlayingBadge size="lg">
+      <PlayingBadge game={game} size="lg">
         <span className="numeric text-muted-foreground">
           <SessionClock startedAt={startedAt} />
         </span>

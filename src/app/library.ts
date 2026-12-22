@@ -21,17 +21,16 @@ import {
   type PlayState,
 } from "@/lib/tauri";
 import { collator, dateFormat, getT, lower, relativeFormat } from "@/i18n";
+import { type LiveGames, withStatus } from "@/lib/live-games";
 import { succeeded, valueOr } from "@/lib/outcome";
 import { notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
 type LoadState = "loading" | "ready" | "offline";
 
-interface LibraryState {
+interface LibraryState extends LiveGames {
   load: LoadState;
   games: Game[];
-  /** gameId → session start (unix seconds) for games running right now. */
-  running: Record<string, number>;
   /** `null` until known. */
   sgdbConfigured: boolean | null;
   /** The "fetch missing artwork" run in flight, if any. */
@@ -52,6 +51,7 @@ export const useLibrary = create<LibraryState>()((set) => ({
   load: "loading",
   games: [],
   running: {},
+  awaiting: {},
   sgdbConfigured: null,
   artwork: null,
   scanPath: null,
@@ -72,13 +72,7 @@ export const useLibrary = create<LibraryState>()((set) => ({
       set({ sgdbConfigured: false });
     }
   },
-  applyStatus: (status) =>
-    set((s) => {
-      const running = { ...s.running };
-      if (status.running) running[status.gameId] = status.startedAt ?? Math.floor(Date.now() / 1000);
-      else delete running[status.gameId];
-      return { running };
-    }),
+  applyStatus: (status) => set((s) => withStatus(s, status, Math.floor(Date.now() / 1000))),
   upsert: (game) =>
     set((s) => ({
       games: s.games.some((g) => g.id === game.id) ? s.games.map((g) => (g.id === game.id ? game : g)) : [...s.games, game],

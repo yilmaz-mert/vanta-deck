@@ -71,6 +71,10 @@ export function startsThroughStore(game: Pick<Game, "store" | "launchViaSteam" |
   return hasStoreSwitch(game.store) && game.launchViaStore;
 }
 
+/** Whom an awaited game is waited from, by its first word ("Epic"); `null`: Windows starts its `.exe`. */
+export const awaitedFrom = (game: Parameters<typeof startsThroughStore>[0]): string | null =>
+  game.store !== null && startsThroughStore(game) ? (STORE_NAME[game.store].split(" ")[0] ?? null) : null;
+
 /** The store id worth showing: only a number (Steam, GOG, Ubisoft); never Epic's or Xbox's. */
 export const shownStoreId = (game: Pick<Game, "storeId">): string | null =>
   game.storeId !== null && /^\d+$/.test(game.storeId) ? game.storeId : null;

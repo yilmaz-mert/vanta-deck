@@ -91,7 +91,8 @@ function GameCard({ game }: { game: Game }) {
           />
         </button>
 
-        {running ? <PlayingBadge onImage className="absolute top-2 left-2" /> : null}
+        {/* Never as far as the star. */}
+        {running ? <PlayingBadge game={game} onImage className="absolute top-2 left-2 max-w-[calc(100%-2.75rem)]" /> : null}
         <CoverStateBadge state={game.playState} className="absolute right-2 bottom-2" />
 
         <button

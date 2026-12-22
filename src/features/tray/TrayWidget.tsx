@@ -233,16 +233,18 @@ const TITLE_LINK = "rounded outline-none hover:underline focus-visible:ring-2 fo
 const BIG = "numeric text-[28px] leading-none tracking-[-0.02em]";
 
 function PlayingNow({ game, startedAt }: { game: Game; startedAt: number }) {
+  const awaited = useLibrary((s) => game.id in s.awaiting);
   return (
     <div className="flex items-start gap-3.5">
       <GameCover game={game} eager className="w-[52px] shrink-0 rounded-lg border border-hairline" />
       <div className="min-w-0 flex-1">
-        <PlayingBadge />
+        <PlayingBadge game={game} />
         <p className={cn(TITLE, "mt-1.5")} title={game.title}>
           {game.title}
         </p>
         <p className={cn(BIG, "mt-2 text-brand")}>
-          <SessionClock startedAt={startedAt} />
+          {/* No clock before the game is there; its place is kept. */}
+          {awaited ? <span className="text-faint">—</span> : <SessionClock startedAt={startedAt} />}
         </p>
       </div>
     </div>
@@ -515,9 +517,10 @@ function EmptyNow() {
   );
 }
 
-/** A game under the card: quiet, one ghost Play (a running one shows its clock instead). */
+/** A game under the card: quiet, one ghost Play (a running one shows its clock instead, one still waited for says so). */
 function GameRow({ game, startedAt }: { game: Game; startedAt: number | undefined }) {
   const t = useT();
+  const awaited = useLibrary((s) => game.id in s.awaiting);
   return (
     <li className="flex h-12 items-center gap-3 rounded-[11px] px-2 hover:bg-elevated">
       <GameCover game={game} className="w-7 shrink-0 rounded-[6px] border border-hairline" />
@@ -526,7 +529,7 @@ function GameRow({ game, startedAt }: { game: Game; startedAt: number | undefine
           {game.title}
         </p>
         <p className="truncate text-[12px] text-muted-foreground">
-          {startedAt !== undefined ? (
+          {startedAt !== undefined && !awaited ? (
             <span className="numeric text-brand">
               <SessionClock startedAt={startedAt} />
             </span>
@@ -536,7 +539,7 @@ function GameRow({ game, startedAt }: { game: Game; startedAt: number | undefine
         </p>
       </div>
       {startedAt !== undefined ? (
-        <PlayingBadge />
+        <PlayingBadge game={game} />
       ) : (
         <Button size="icon" variant="ghost" aria-label={t.library.playTitle(game.title)} title={t.library.play} onClick={() => void launchGame(game)}>
           <Play />
