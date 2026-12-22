@@ -226,12 +226,16 @@ pub fn is_same_game(record: &StoreRecord, game: &Game) -> bool {
     if game.store == Some(record.store) && game.store_id.as_deref() == Some(record.store_id.as_str()) {
         return true;
     }
-    let dir = normalize_path(&record.install_dir.to_string_lossy());
+    let dir = record.install_dir.to_string_lossy();
     // A store that names a drive's root would claim every game on it.
-    if claimable_dir(&dir).is_none() {
-        return false;
-    }
-    normalize_path(&game.install_dir) == dir || is_under(&normalize_path(&game.exe_path), &dir)
+    claimable_dir(&dir).is_some() && lies_in(&game.install_dir, &game.exe_path, &dir)
+}
+
+/// Whether a game recorded with these paths is the one in `dir`, a store's
+/// folder for it.
+pub fn lies_in(install_dir: &str, exe_path: &str, dir: &str) -> bool {
+    let dir = normalize_path(dir);
+    normalize_path(install_dir) == dir || is_under(&normalize_path(exe_path), &dir)
 }
 
 /// The `.exe` a picked store game is added with: the store's own (Xbox's

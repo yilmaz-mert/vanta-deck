@@ -1013,7 +1013,7 @@ impl Library {
             // A store is read only when one of its games could have gone (or come back).
             let read_store = |store: Store| -> Listing {
                 match stores::read(store, &ThisPc) {
-                    Shelf::Read(games) => Some(games.into_iter().map(|g| g.store_id).collect()),
+                    Shelf::Read(games) => Some(games),
                     Shelf::NotInstalled | Shelf::Unreadable => None,
                 }
             };

@@ -11,6 +11,7 @@ use super::mover::MoveError;
 use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
+use super::stores;
 use super::tracker::Heartbeat;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::PlaySpan;
@@ -135,8 +136,9 @@ pub struct NewStoreGame {
 }
 
 /// Inserts the picked store games in one transaction. A store game the
-/// library has already is skipped (one set aside comes back); a game a folder
-/// scan added with the same `.exe` takes its store instead of a second record.
+/// library has already is skipped (one set aside comes back, in the folder the
+/// store names now); a game a folder scan added with the same `.exe` takes its
+/// store instead of a second record.
 /// Steam games keep their own columns. Returns the ids of the added and the
 /// linked games alongside the counts.
 pub fn insert_store_games(conn: &mut Connection, games: &[NewStoreGame], now: i64) -> AppResult<(ImportReport, Vec<String>)> {
@@ -144,10 +146,12 @@ pub fn insert_store_games(conn: &mut Connection, games: &[NewStoreGame], now: i6
     let mut ids = Vec::with_capacity(games.len());
     {
         let mut existing = tx.prepare_cached(
-            "SELECT id, gone_at IS NOT NULL FROM games
+            "SELECT id, gone_at IS NOT NULL, install_dir, exe_path FROM games
              WHERE (store = ?1 AND store_id = ?2) OR (?1 IS NULL AND steam_app_id = ?3)",
         )?;
         let mut back = tx.prepare_cached("UPDATE games SET gone_at = NULL WHERE id = ?1")?;
+        // Nothing happens when another record has that `.exe`: it is the game now.
+        let mut back_elsewhere = tx.prepare_cached("UPDATE OR IGNORE games SET gone_at = NULL, install_dir = ?2, exe_path = ?3 WHERE id = ?1")?;
         let mut insert = tx.prepare_cached(
             "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, launch_via_steam, steam_app_id, store, store_id, launch_via_store)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -160,11 +164,18 @@ pub fn insert_store_games(conn: &mut Connection, games: &[NewStoreGame], now: i6
         for new in games {
             let steam_id = (new.store == Store::Steam).then(|| new.store_id.parse::<u32>().ok()).flatten();
             let store = (new.store != Store::Steam).then(|| new.store.as_str());
-            let found: Option<(String, bool)> = existing.query_row(params![store, new.store_id, steam_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-            if let Some((id, gone)) = found {
+            let found: Option<(String, bool, String, String)> =
+                existing.query_row(params![store, new.store_id, steam_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+            if let Some((id, gone, install_dir, exe_path)) = found {
                 if gone {
-                    back.execute([&id])?;
-                    ids.push(id);
+                    let changed = if stores::lies_in(&install_dir, &exe_path, &new.game.install_dir) {
+                        back.execute([&id])?
+                    } else {
+                        back_elsewhere.execute(params![id, new.game.install_dir, new.game.exe_path])?
+                    };
+                    if changed > 0 {
+                        ids.push(id);
+                    }
                 }
                 continue;
             }
@@ -1056,6 +1067,38 @@ mod tests {
             assert!(!off.launch_via_store);
             let steam_off = set_launch_via_store(c, &ids[2], true, false, 5)?;
             assert!(!steam_off.launch_via_steam && !steam_off.launch_via_store);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_store_game_installed_in_another_folder_comes_back_there() -> AppResult<()> {
+        let at = |id: &str, dir: &str, exe: &str| {
+            let mut new = store_game(Store::Gog, id, &format!("{dir}\\{exe}"));
+            new.game.install_dir = dir.into();
+            new
+        };
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_store_games(c, &[at("1", "D:\\A", "g.exe")], 1)?;
+            set_extras(c, &ids[0], "", "Yama: 1.2", 2)?;
+            set_gone(c, &ids[0], Some(3))?;
+            let (report, _) = insert_store_games(c, &[at("1", "E:\\B", "g.exe")], 4)?;
+            let game = get_game(c, &ids[0])?;
+            assert_eq!((game.install_dir.as_str(), game.exe_path.as_str(), game.notes.as_str()), ("E:\\B", "E:\\B\\g.exe", "Yama: 1.2"));
+            assert_eq!((report.added, list_games(c)?.len()), (1, 1));
+
+            // The same folder: the `.exe` the user chose stays.
+            c.execute("UPDATE games SET exe_path = 'E:\\B\\dx12.exe', gone_at = 5", [])?;
+            insert_store_games(c, &[at("1", "e:\\b\\", "g.exe")], 6)?;
+            assert_eq!(get_game(c, &ids[0])?.exe_path, "E:\\B\\dx12.exe");
+
+            // Added there by a scan meanwhile: that record is the game now.
+            set_gone(c, &ids[0], Some(7))?;
+            insert_games(c, &[at("1", "F:\\C", "g.exe").game], 8)?;
+            let (taken, _) = insert_store_games(c, &[at("1", "F:\\C", "g.exe")], 9)?;
+            assert_eq!((taken.added, taken.skipped), (0, 1));
+            assert_eq!(list_games(c)?.len(), 1, "the old one stays aside");
             Ok(())
         })
     }

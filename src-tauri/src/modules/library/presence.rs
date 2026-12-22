@@ -2,7 +2,7 @@
 //!
 //! # Interface
 //! - [`look`] — what differs from the records. Reads only; a store's records
-//!   only when one of its games needs them (an `.exe` missing, or back).
+//!   only when one of its games needs them (an `.exe` missing, or set aside).
 //!
 //! A game that went is not forgotten: its record is set aside (`gone_at`) with
 //! its playtime and notes, and taken out again when the game is back. So a
@@ -14,7 +14,8 @@
 //!   nothing. A game Steam moved to another of its libraries is followed there.
 //! - Epic, GOG, Ubisoft Connect, Xbox (Step 16 F1): the `.exe` is missing,
 //!   its drive is there **and** the store's records were read and do not
-//!   list it any more. A store whose records cannot be read says nothing.
+//!   list it any more. A store whose records cannot be read says nothing. A
+//!   game its store lists in another folder is followed there.
 //! - Anybody else: only after the user was sent to Windows' own uninstaller
 //!   page for it (`handed_over`), and only while its drive is there. A missing
 //!   folder alone may have been moved or renamed by hand.
@@ -28,14 +29,15 @@ use std::rc::Rc;
 use super::model::{Game, Store};
 use super::mover::relocated;
 use super::steam::{self, Place};
-use super::tracker::normalize_path;
+use super::stores::{self, StoreRecord};
+use super::tracker::{claimable_dir, normalize_path};
 use crate::core::folder_move::drive_is_there;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
     Gone,
     Back,
-    /// Steam keeps it in another of its libraries now.
+    /// Its store keeps it in another folder now.
     Moved { install_dir: PathBuf, exe_path: PathBuf },
 }
 
@@ -79,18 +81,18 @@ fn is_missing(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|err| err.kind() == ErrorKind::NotFound)
 }
 
-/// The ids a store (other than Steam) lists; `None` when its records cannot
-/// be read.
-pub type Listing = Option<HashSet<String>>;
+/// What a store (other than Steam) lists; `None` when its records cannot be
+/// read.
+pub type Listing = Option<Vec<StoreRecord>>;
 
 /// What the other stores list; each is read once, and only when asked about.
 struct Listings<'a> {
     read: &'a dyn Fn(Store) -> Listing,
-    cache: RefCell<HashMap<Store, Option<Rc<HashSet<String>>>>>,
+    cache: RefCell<HashMap<Store, Option<Rc<Vec<StoreRecord>>>>>,
 }
 
 impl Listings<'_> {
-    fn ids(&self, store: Store) -> Option<Rc<HashSet<String>>> {
+    fn records(&self, store: Store) -> Option<Rc<Vec<StoreRecord>>> {
         self.cache.borrow_mut().entry(store).or_insert_with(|| (self.read)(store).map(Rc::new)).clone()
     }
 }
@@ -118,8 +120,16 @@ fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &S
         return None;
     }
     if let Some((store, id)) = store_game(game) {
-        let unlisted = || stores.ids(store).is_some_and(|ids| !ids.contains(id));
-        return (drive_is_there(exe) && (handed_over.contains(&game.id) || unlisted())).then_some(Finding::Gone);
+        let gone = || drive_is_there(exe).then_some(Finding::Gone);
+        if handed_over.contains(&game.id) {
+            return gone();
+        }
+        let records = stores.records(store)?;
+        let Some(record) = records.iter().find(|r| r.store_id == id) else { return gone() };
+        if !is_elsewhere(record, game) {
+            return None;
+        }
+        return if is_there_already(record, game, listed) { gone() } else { moved_by_store(game, record) };
     }
     let Some(place) = steam::place_of(Path::new(&game.install_dir)) else {
         return (handed_over.contains(&game.id) && drive_is_there(exe)).then_some(Finding::Gone);
@@ -137,8 +147,14 @@ fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &S
 fn came_back(game: &Game, listed: &[Game], shelves: &Shelves<'_>, stores: &Listings<'_>) -> Option<Finding> {
     let there = Path::new(&game.exe_path).is_file();
     if let Some((store, id)) = store_game(game) {
-        // Its files are back; a store that does not list it yet is still installing it.
-        return (there && stores.ids(store).is_none_or(|ids| ids.contains(id))).then_some(Finding::Back);
+        let records = stores.records(store);
+        let record = records.as_ref().and_then(|all| all.iter().find(|r| r.store_id == id));
+        if there {
+            // Its files are back; a store that does not list it yet is still installing it.
+            return (records.is_none() || record.is_some()).then_some(Finding::Back);
+        }
+        let record = record.filter(|r| is_elsewhere(r, game) && !is_there_already(r, game, listed))?;
+        return moved_by_store(game, record);
     }
     let Some(place) = steam::place_of(Path::new(&game.install_dir)) else {
         return there.then_some(Finding::Back);
@@ -160,6 +176,25 @@ fn moved(game: &Game, place: &Place, folder: &Path) -> Option<Finding> {
     let exe_path = relocated(&game.exe_path, place.dir, folder)?;
     let install_dir = relocated(&game.install_dir, place.dir, folder).unwrap_or_else(|| folder.to_path_buf());
     exe_path.is_file().then_some(Finding::Moved { install_dir, exe_path })
+}
+
+/// The store names another folder than the record's. A drive's root is no game's folder.
+fn is_elsewhere(record: &StoreRecord, game: &Game) -> bool {
+    let dir = record.install_dir.to_string_lossy();
+    claimable_dir(&dir).is_some() && !stores::lies_in(&game.install_dir, &game.exe_path, &dir)
+}
+
+/// The library has another record for the folder the store names.
+fn is_there_already(record: &StoreRecord, game: &Game, listed: &[Game]) -> bool {
+    listed.iter().any(|other| other.id != game.id && stores::is_same_game(record, other))
+}
+
+/// The `.exe` it had when the new folder has it too, else the store's. `None`
+/// while neither is there: still being copied.
+fn moved_by_store(game: &Game, record: &StoreRecord) -> Option<Finding> {
+    let kept = relocated(&game.exe_path, Path::new(&game.install_dir), &record.install_dir).filter(|exe| exe.is_file());
+    let exe_path = kept.or_else(|| stores::exe_for(record)).filter(|exe| !is_missing(exe))?;
+    Some(Finding::Moved { install_dir: record.install_dir.clone(), exe_path })
 }
 
 #[cfg(test)]
@@ -229,8 +264,8 @@ mod tests {
         game.store = Some(Store::Epic);
         game.store_id = Some("n:i:Control".into());
         let reads = Cell::new(0);
-        let look_with = |ids: Option<&[&str]>| findings(look(std::slice::from_ref(&game), &[], &HashSet::new(), None, &epic(&reads, ids)));
-        let back = |ids: Option<&[&str]>| findings(look(&[], std::slice::from_ref(&game), &HashSet::new(), None, &epic(&reads, ids)));
+        let look_with = |ids: Option<&[&str]>| findings(look(std::slice::from_ref(&game), &[], &HashSet::new(), None, &epic(&reads, ids, &dir)));
+        let back = |ids: Option<&[&str]>| findings(look(&[], std::slice::from_ref(&game), &HashSet::new(), None, &epic(&reads, ids, &dir)));
 
         assert!(look_with(Some(&[])).is_empty(), "its files are there");
         assert_eq!(reads.get(), 0, "Epic is not read while the game's files are there");
@@ -239,9 +274,7 @@ mod tests {
         assert!(look_with(None).is_empty(), "Epic could not be read: nothing is said");
         assert!(look_with(Some(&["n:i:Control"])).is_empty(), "still listed: an update replaces files");
         assert_eq!(look_with(Some(&[])), [Finding::Gone]);
-        reads.set(0);
-        assert!(back(Some(&["n:i:Control"])).is_empty());
-        assert_eq!(reads.get(), 0, "Epic is not read for a set-aside game whose files are still away");
+        assert!(back(Some(&["n:i:Control"])).is_empty(), "files still away");
 
         fs::write(&game.exe_path, b"MZ")?;
         assert!(back(Some(&[])).is_empty(), "files back, Epic not done yet");
@@ -250,15 +283,55 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_game_its_store_moved_or_installed_elsewhere_is_followed() -> AppResult<()> {
+        let base = scratch("presence-store-moved")?;
+        let (old, new) = (base.join("A").join("Control"), base.join("B").join("Control"));
+        fs::create_dir_all(old.join("x64"))?;
+        fs::write(old.join("x64").join("Hades.exe"), b"MZ")?;
+        let mut game = record(&old, None)?;
+        game.store = Some(Store::Epic);
+        game.store_id = Some("n:i:Control".into());
+        let reads = Cell::new(0);
+        let look_with = |listed: &[Game], aside: &[Game]| findings(look(listed, aside, &HashSet::new(), None, &epic(&reads, Some(&["n:i:Control"]), &new)));
+
+        fs::create_dir_all(new.join("x64"))?;
+        fs::write(new.join("Control_DX12.exe"), b"MZ")?;
+        assert_eq!(look_with(std::slice::from_ref(&game), &[]), [], "not moved yet: its files are still there");
+        fs::remove_dir_all(&old)?;
+        let at = |exe_path: PathBuf| Finding::Moved { install_dir: new.clone(), exe_path };
+        assert_eq!(look_with(std::slice::from_ref(&game), &[]), [at(new.join("Control_DX12.exe"))], "its .exe has another name there");
+        fs::write(new.join("x64").join("Hades.exe"), b"MZ")?;
+        assert_eq!(look_with(std::slice::from_ref(&game), &[]), [at(new.join("x64").join("Hades.exe"))], "the .exe it had is kept");
+        assert_eq!(look_with(&[], std::slice::from_ref(&game)), [at(new.join("x64").join("Hades.exe"))], "one set aside comes back there");
+
+        let there = record(&new, None)?;
+        assert_eq!(look_with(&[game.clone(), there.clone()], &[]), [Finding::Gone], "a scan had added it at its new place");
+        assert_eq!(look_with(&[there], std::slice::from_ref(&game)), []);
+
+        fs::remove_dir_all(&new)?;
+        assert_eq!(look_with(std::slice::from_ref(&game), &[]), [], "still being copied");
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
     fn no_store(_: Store) -> Listing {
         None
     }
 
-    /// Epic lists `ids`, or cannot be read (`None`); every read is counted.
-    fn epic<'a>(reads: &'a Cell<u32>, ids: Option<&'a [&'a str]>) -> impl Fn(Store) -> Listing + 'a {
+    /// Epic lists `ids` in `dir`, or cannot be read (`None`); every read is counted.
+    fn epic<'a>(reads: &'a Cell<u32>, ids: Option<&'a [&'a str]>, dir: &'a Path) -> impl Fn(Store) -> Listing + 'a {
         move |store| {
             reads.set(reads.get() + 1);
-            (store == Store::Epic).then_some(ids).flatten().map(|ids| ids.iter().map(|id| (*id).to_owned()).collect())
+            let listed = |id: &&str| StoreRecord {
+                store,
+                store_id: (*id).to_owned(),
+                title: "Control".into(),
+                install_dir: dir.to_path_buf(),
+                exe: None,
+                size: None,
+            };
+            (store == Store::Epic).then_some(ids).flatten().map(|ids| ids.iter().map(listed).collect())
         }
     }
 
