@@ -5,7 +5,8 @@
  * something, otherwise it leaves its page, open game and notice history.
  * Rust hands that, unread, to the next `main` as `window.__VANTA_WOKE__`,
  * which `wakeUp` puts back before the first render. What happened meanwhile
- * Rust kept (`core::away_log`); `replayMissed` turns it into the notices the
+ * (or since a start in the tray, before there was a window) Rust kept
+ * (`core::away_log`); `replayMissed` turns it into the notices the
  * page would have shown: errors as they are, the rest into the history,
  * unread, and one "while you were away" summary. Only the notices: the
  * stores load their own fresh state, an old event never overwrites it.
@@ -38,14 +39,11 @@ declare global {
 const PAGES: readonly string[] = ALL_NAV_ITEMS.map((item) => item.id);
 
 let woken = false;
-/** This window was built after deep sleep: Rust kept what happened meanwhile. */
-let asleepBefore = false;
 
 /** Once, before `MainShell` first renders: the page the sleeping window was on. */
 export function wakeUp(): void {
   if (woken) return;
   woken = true;
-  asleepBefore = window.__VANTA_WOKE__ !== undefined;
   const woke = readWoke(window.__VANTA_WOKE__, PAGES);
   delete window.__VANTA_WOKE__;
   if (!woke) return;
@@ -95,10 +93,12 @@ function noticesOf(missed: readonly MissedEvent[]): Omit<Notice, "id">[] {
   });
 }
 
-/** Once, after the listeners are up: what happened while this window slept. */
+let replayed = false;
+
+/** Once, after the listeners are up: what happened while there was no window (nothing after an ordinary start). */
 export async function replayMissed(): Promise<void> {
-  if (!asleepBefore) return;
-  asleepBefore = false;
+  if (replayed) return;
+  replayed = true;
   let missed: MissedEvent[];
   try {
     missed = await ipc.takeMissedEvents();

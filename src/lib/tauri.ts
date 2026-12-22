@@ -2157,8 +2157,8 @@ export const ipc = {
    */
   mainSleepAnswer: (leaves: unknown) => call("main_sleep_answer", { leaves }),
   /**
-   * Main window only, once after deep sleep: what Rust kept while there was no
-   * page (`core::away_log`), oldest first, narrowed like the live events; an
+   * Main window only, once per page: what Rust kept while there was no
+   * page (deep sleep, a start in the tray; `core::away_log`), oldest first, narrowed like the live events; an
    * entry that does not read is left out.
    */
   takeMissedEvents: async (): Promise<MissedEvent[]> =>
@@ -2621,7 +2621,7 @@ function isSyncProgress(p: unknown): p is SyncProgress {
   );
 }
 
-/** An event `core::away_log` kept while `main` slept: the live events' payloads. */
+/** An event `core::away_log` kept while there was no `main`: the live events' payloads. */
 export type MissedEvent =
   | { kind: "cloudSync"; payload: SyncProgress }
   | { kind: "cloudLinked"; payload: LinkedBackup[] }

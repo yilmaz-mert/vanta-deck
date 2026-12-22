@@ -32,7 +32,7 @@ use tauri::window::Color;
 use tauri::{App, AppHandle, Emitter, Manager, Theme, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 
 use super::error::{AppError, AppResult};
-use super::autostart;
+use super::{autostart, away_log};
 use super::shell::MAIN_WINDOW;
 use super::splash::{self, SPLASH_WINDOW};
 use super::tray;
@@ -421,6 +421,8 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
     let quiet = autostart::launched_quietly(data_dir);
     if quiet {
         tracing::info!("started with Windows: staying in the tray without the main window");
+        // What its page would say until then is kept for it, as while it sleeps.
+        away_log::open(app.handle());
     }
     let splash = appearance.splash && !quiet;
     if splash {

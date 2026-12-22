@@ -1,12 +1,14 @@
 //! "While you were away" (0.2.4): the events `main`'s page turns into notices,
-//! kept while `main` sleeps (`main_sleep`) so that the next page can say what
-//! happened. Rust keeps them as they came and never reads them.
+//! kept while there is no `main` (asleep, `main_sleep`, or not built yet after
+//! a start in the tray) so that the next page can say what happened. Rust keeps
+//! them as they came and never reads them.
 //!
 //! # Interface
 //! - [`keep`] — a module names, at `init`, an event its notices come from and
 //!   how much of it counts ([`Keep`]). `core` knows no module's events.
-//! - [`open`] — `main_sleep` calls it as `main` goes: from then on those
-//!   events are kept, at most [`LIMIT`], the oldest going first.
+//! - [`open`] — `main_sleep` calls it as `main` goes, `appearance` when the app
+//!   starts in the tray (every module has had its `init` by then): from then on
+//!   those events are kept, at most [`LIMIT`], the oldest going first.
 //! - [`close`] — keeping stops and what was kept goes.
 //! - Command `take_missed_events` (`main` only): what was kept, oldest first;
 //!   keeping stops.
@@ -83,7 +85,7 @@ pub fn keep(app: &AppHandle, event: &'static str, how: Keep) {
     }
 }
 
-/// `main` goes: the events named with [`keep`] are kept until somebody takes them.
+/// `main` goes, or was not built at the start: the events named with [`keep`] are kept until somebody takes them.
 pub fn open(app: &AppHandle) {
     let Some(log) = app.try_state::<AwayLog>() else { return };
     let mut listening = log.listening();
@@ -119,11 +121,12 @@ pub fn close(app: &AppHandle) {
     }
 }
 
-/// What happened while `main` slept, oldest first; keeping stops.
+/// What happened while there was no `main`, oldest first; keeping stops.
+/// Nothing after an ordinary start.
 #[tauri::command]
 pub fn take_missed_events(app: AppHandle, log: State<'_, AwayLog>) -> AppResult<Vec<Missed>> {
     let missed = stop(&app, &log);
-    tracing::info!(count = missed.len(), "events missed while main slept handed over");
+    tracing::info!(count = missed.len(), "events missed without a main window handed over");
     Ok(missed)
 }
 
