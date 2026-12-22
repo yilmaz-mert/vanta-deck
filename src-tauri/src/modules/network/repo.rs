@@ -14,7 +14,7 @@ pub struct Backup {
     pub guid: String,
     /// Its own static servers; empty = automatic.
     pub previous: Servers,
-    /// What Vanta Deck set.
+    /// What Vanta Deck set, or may have set when the result is not known.
     pub applied: Servers,
     /// Windows' DoH list about the servers Vanta Deck changed there.
     pub doh_before: Vec<DohBefore>,

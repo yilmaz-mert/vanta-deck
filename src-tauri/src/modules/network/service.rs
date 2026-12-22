@@ -10,7 +10,7 @@ use super::model::{Adapter, DnsChange, DnsError, DnsProfile, DnsState, Servers};
 use super::repo::{self, Backup};
 use super::doh_presets;
 use crate::core::db::Db;
-use crate::core::error::AppResult;
+use crate::core::error::{AppError, AppResult};
 
 /// Windows may take a moment to report a change it has made.
 const READ_BACK_TRIES: usize = 4;
@@ -45,12 +45,18 @@ fn adapter(read: &ReadDns, index: u32) -> Result<Adapter, DnsError> {
 /// What to remember about `adapter` before `profile` goes on it. Servers
 /// Vanta Deck itself set are never taken for the user's own; what the DoH
 /// list said is kept from the first change on, also when another adapter
-/// made it.
+/// made it. Until Windows says that `profile` is on, the adapter may still
+/// have Vanta Deck's earlier servers, or some of either: `applied` names both.
 fn backup_for(read: &ReadDns, adapter: &Adapter, profile: &DnsProfile, saved: &[Backup], now: i64) -> Backup {
     let own = read.own_servers(&adapter.interface_guid);
     let earlier = find(saved, &adapter.interface_guid);
+    let mut applied = profile.servers.clone();
     let previous = match earlier {
-        Some(b) if b.applied.ipv4 == own.ipv4 => b.previous.clone(),
+        Some(b) if !own.ipv4.is_empty() && own.ipv4.iter().all(|ip| b.applied.ipv4.contains(ip)) => {
+            applied.ipv4.extend(b.applied.ipv4.iter().filter(|ip| !profile.servers.ipv4.contains(ip)));
+            applied.ipv6.extend(b.applied.ipv6.iter().filter(|ip| !profile.servers.ipv6.contains(ip)));
+            b.previous.clone()
+        }
         _ => own,
     };
     let mut doh_before = earlier.map(|b| b.doh_before.clone()).unwrap_or_default();
@@ -63,7 +69,7 @@ fn backup_for(read: &ReadDns, adapter: &Adapter, profile: &DnsProfile, saved: &[
             doh_before.push(first.unwrap_or_else(|| DohBefore { server, known: read.known(server).cloned() }));
         }
     }
-    Backup { guid: adapter.interface_guid.clone(), previous, applied: profile.servers.clone(), doh_before, saved_at: now }
+    Backup { guid: adapter.interface_guid.clone(), previous, applied, doh_before, saved_at: now }
 }
 
 fn addresses(servers: &Servers) -> Vec<IpAddr> {
@@ -117,9 +123,11 @@ pub fn apply(db: &Db, windows: &impl Windows, index: u32, profile: &DnsProfile, 
             tracing::warn!(step, "the DNS script did not finish");
             return Err(DnsError::Failed(step).into());
         }
-        // Declined, or PowerShell did not start: nothing was changed.
         Err(err) => {
-            unchanged()?;
+            // Any other error may come after the script ran, or while it still does.
+            if matches!(err, AppError::ElevationCancelled) {
+                unchanged()?;
+            }
             return Err(err);
         }
     }
@@ -130,7 +138,11 @@ pub fn apply(db: &Db, windows: &impl Windows, index: u32, profile: &DnsProfile, 
         tracing::warn!("Windows does not use the DNS servers it was given");
         return Err(DnsError::NotApplied.into());
     }
-    db.run_blocking(|c| repo::save_profile(c, profile))?;
+    let backup = Backup { applied: usable.servers.clone(), ..backup };
+    db.run_blocking(|c| {
+        repo::put_backup(c, &backup)?;
+        repo::save_profile(c, profile)
+    })?;
     tracing::info!(profile = ?profile.id, "DNS servers changed");
     let ipv6_applied = ipv6_done(&read);
     if !ipv6_applied {
@@ -181,9 +193,8 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::*;
-    use crate::core::error::AppError;
     use crate::modules::network::dns::tests::{WIFI, read, read_json};
-    use crate::modules::network::model::{DohMode, ProfileId};
+    use crate::modules::network::model::{CustomInput, DohMode, ProfileId};
 
     const ETHERNET: &str = "{CA19C4D8-450E-4AAE-8E94-5638CBFF3BCC}";
 
@@ -306,6 +317,27 @@ mod tests {
         assert!(apply(&db, &windows, 20, &preset(ProfileId::Google)?, 2).is_err());
         assert!(matches!(reset(&db, &windows, 20), Err(AppError::ElevationCancelled)));
         assert_eq!(backups(&db)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_whose_result_is_not_known_keeps_what_was_before() -> AppResult<()> {
+        let (db, mut windows) = (Db::open_in_memory()?, Fake::new(|| Err(AppError::Remote("x".into()))));
+        assert!(apply(&db, &windows, 20, &preset(ProfileId::Google)?, 1).is_err());
+        assert_eq!(backups(&db)?.first().map(|b| b.guid.as_str()), Some(WIFI), "the script may have run");
+        // The Ethernet adapter has a fixed IP and a static server of its own.
+        windows.json.borrow_mut()["adapters"][2]["static4"] = "10.0.0.2".into();
+        let plain = CustomInput { ipv4: vec!["45.90.28.10".into()], ipv6: vec![], doh_template: None }.checked()?;
+        for (first, answer) in [(preset(ProfileId::Quad9)?, (|| Err(AppError::Remote("x".into()))) as fn() -> AppResult<i32>), (plain, || Ok(11))] {
+            windows.answer = || Ok(0);
+            apply(&db, &windows, 18, &first, 2)?;
+            assert_eq!(find(&backups(&db)?, ETHERNET).map(|b| &b.applied.ipv4), Some(&first.servers.ipv4));
+            windows.answer = answer;
+            assert!(apply(&db, &windows, 18, &preset(ProfileId::Google)?, 3).is_err());
+            windows.answer = || Ok(0);
+            apply(&db, &windows, 18, &preset(ProfileId::Cloudflare)?, 4)?;
+            assert_eq!(find(&backups(&db)?, ETHERNET).map(|b| b.previous.ipv4.clone()), Some(vec![Ipv4Addr::new(10, 0, 0, 2)]), "not the servers Vanta Deck had set");
+        }
         Ok(())
     }
 
