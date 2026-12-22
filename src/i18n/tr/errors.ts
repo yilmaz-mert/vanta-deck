@@ -48,7 +48,7 @@ export const errors = {
     xbox: "Xbox oyunlarını Xbox uygulaması üzerinden taşıyın.",
     sourceMissing: "Oyun klasörü bulunamadı.",
     sourceLink: "Oyun klasörü bir bağlantı (symlink/junction); taşınamaz.",
-    sourceShared: "Klasör yalnızca bu oyunun değil: başka oyunların da durduğu bir klasör ya da sürücünün kendisi. Taşınsaydı başka dosyalar da giderdi.",
+    sourceShared: "Klasör yalnızca bu oyunun değil: içinde başka oyunlar, indirme klasörü ya da kişisel klasörler var ya da sürücünün kendisi. Taşınsaydı başka dosyalar da giderdi.",
     sharedWithGame: "Bu klasörde kütüphanedeki başka bir oyun da var; taşınamaz.",
     insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; taşınsaydı o oyun eksik kalırdı.",
     inUse: "Oyunun ya da hedefin klasörü şu an kullanılıyor (indirme, paylaşım, kurulum ya da kayıt yedekleme). Bitmesini bekle ya da İndirmeler'den durdur, sonra yeniden dene.",

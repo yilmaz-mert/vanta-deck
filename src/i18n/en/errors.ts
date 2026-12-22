@@ -43,7 +43,7 @@ export const errors: Messages["errors"] = {
     xbox: "Move Xbox games in the Xbox app.",
     sourceMissing: "The game folder was not found.",
     sourceLink: "The game folder is a link (symlink/junction) and can't be moved.",
-    sourceShared: "The folder isn't this game's alone: other games are in it, or it is a whole drive. Moving it would take other files along.",
+    sourceShared: "The folder isn't this game's alone: other games, the downloads folder or personal folders are in it, or it is a whole drive. Moving it would take other files along.",
     sharedWithGame: "Another game of the library is in this folder too, so it can't be moved.",
     insideOtherGame: "This folder is inside another library game's folder; moving it would leave that game incomplete.",
     inUse: "The game's folder or the destination is in use right now (a download, sharing, an install or a save backup). Wait for it to finish or stop it in Downloads, then try again.",
