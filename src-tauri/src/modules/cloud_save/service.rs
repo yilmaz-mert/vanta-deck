@@ -1730,7 +1730,8 @@ fn open_consent_page(url: &str) -> AppResult<()> {
 }
 
 /// A snapshot restores into its own game, or a library game adopts an orphan
-/// (its game no longer exists, e.g. after a reinstall). It never goes into
+/// (its game is not in the library, e.g. after a reinstall or because the
+/// store removed it). It never goes into
 /// another game, and uninstalled-save entries only take their own.
 fn check_restore_owner(c: &rusqlite::Connection, owner: &str, target: &str) -> AppResult<()> {
     if owner == target {
@@ -1739,11 +1740,11 @@ fn check_restore_owner(c: &rusqlite::Connection, owner: &str, target: &str) -> A
     if is_standalone(target) {
         return Err(AppError::Conflict("Bu yedek başka bir oyunun kayıtlarına ait".into()));
     }
-    match repo::library_game(c, owner) {
-        Ok(other) => Err(AppError::Conflict(format!("Bu yedek kütüphanedeki başka bir oyuna ait: {}", other.title))),
-        Err(AppError::NotFound(_)) => Ok(()),
-        Err(err) => Err(err),
+    if !repo::in_library(c, owner)? {
+        return Ok(());
     }
+    let other = repo::library_game(c, owner)?;
+    Err(AppError::Conflict(format!("Bu yedek kütüphanedeki başka bir oyuna ait: {}", other.title)))
 }
 
 fn manifest_paths(templates: &[String]) -> Vec<SavePath> {
@@ -2254,5 +2255,21 @@ mod tests {
         assert_eq!(view(&g, Some(&cfg), &folders, 1, false).state, SaveState::Changed);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
+    }
+
+    /// A store game that is not installed any more is in no list, but used to
+    /// keep its backups from the copy the user has now.
+    #[test]
+    fn a_game_set_aside_does_not_hold_on_to_its_backups() -> AppResult<()> {
+        let db = database_with_game("old", "Hades")?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES ('g', 'Hades GOTY', 'C:\\H\\h.exe', 'C:\\H', 0, 0)",
+                [],
+            )?;
+            assert!(matches!(check_restore_owner(c, "old", "g"), Err(AppError::Conflict(_))), "both are in the library");
+            c.execute("UPDATE games SET gone_at = 5 WHERE id = 'old'", [])?;
+            check_restore_owner(c, "old", "g")
+        })
     }
 }

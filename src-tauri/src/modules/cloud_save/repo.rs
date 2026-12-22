@@ -498,7 +498,8 @@ pub fn forget_backups(c: &mut Connection, game_id: &str, folders: &[String], now
 }
 
 /// The cached snapshots of `from` are `to`'s now (its folder was adopted, or
-/// they were moved into `folder`); an uninstalled-save entry `from` goes.
+/// they were moved into `folder`); an uninstalled-save entry `from` goes, and
+/// a game set aside backs up anew should it come back.
 pub fn move_snapshots(c: &mut Connection, from: &str, to: &str, title: &str, folder: Option<&str>) -> AppResult<()> {
     let tx = c.transaction()?;
     tx.execute(
@@ -506,6 +507,10 @@ pub fn move_snapshots(c: &mut Connection, from: &str, to: &str, title: &str, fol
         params![from, to, title, folder],
     )?;
     delete_standalone(&tx, from)?;
+    tx.execute(
+        "UPDATE game_save_configs SET drive_folder_id = NULL, last_local_hash = NULL, last_backup_at = NULL WHERE game_id = ?1",
+        [from],
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -909,6 +914,24 @@ mod tests {
             assert!(!has_version(c, "g1", "c")?, "the same saves in another game's folder");
             insert_snapshot(c, &SnapshotRow { snapshot: &snap("b", "g1", 1), folder_id: "f" })?;
             assert!(has_version(c, "g1", "c")? && !has_version(c, "g1", "other")?);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_game_whose_backups_another_one_took_starts_over() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            c.execute(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, gone_at) VALUES ('old', 'Hades', 'C:\\O\\h.exe', 'C:\\O', 0, 0, 5)",
+                [],
+            )?;
+            update_config(c, "old", 1, |_| {})?;
+            let mark = BackupMark { game_id: "old", folder_id: "f", local_hash: "h", fingerprint: "p", at: 1 };
+            record_backup(c, &mark, &snap("a", "old", 1), &[], 1)?;
+            move_snapshots(c, "old", "g1", "Hades", None)?;
+            let cfg = config(c, "old")?.ok_or_else(|| AppError::NotFound("cfg".into()))?;
+            assert_eq!((cfg.drive_folder_id, cfg.last_local_hash, cfg.last_backup_at), (None, None, None), "back from Steam, it backs up anew");
             Ok(())
         })
     }
