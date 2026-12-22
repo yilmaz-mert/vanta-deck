@@ -100,6 +100,14 @@ export function canRepair(code: string | undefined): boolean {
   return code !== undefined && REPAIRABLE.has(code);
 }
 
+// ── Profiles ──────────────────────────────────────────────────────────────
+
+/** Whether picking the profile that already shows as picked does something: a rule holds another one, or an older version paused the service. */
+export const canPickAgain = (state: Pick<HardwareState, "activeProfile" | "heldProfile">, shown: string): boolean => state.heldProfile !== null || shown !== state.activeProfile;
+
+/** The profiles the command palette offers. */
+export const pickable = (state: HardwareState): FanProfile[] => state.profiles.filter((p) => p.id !== state.activeProfile || canPickAgain(state, p.id));
+
 // ── Fans ──────────────────────────────────────────────────────────────────
 
 /** Everything about a fan but what it does this second ({@link fanLine}). */

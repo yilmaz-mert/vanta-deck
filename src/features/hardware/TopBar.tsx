@@ -12,7 +12,7 @@ import type { HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { profileName } from "./fan-text";
 import { boost, calibrate, canUndo, resetProfile, setProfile, startHardware, stopHardware, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, FAN_PROFILES, profileOf, situationOf } from "./hardware-view";
+import { BOARD, canPickAgain, FAN_PROFILES, profileOf, situationOf } from "./hardware-view";
 
 /** The border (1) and padding (3) of the profile group lie around the pill. */
 const PILL_RADIUS = nested(RADIUS.lg, 4);
@@ -91,7 +91,17 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
           chosen === id ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
         )}
       >
-        <input type="radio" name={name} className="sr-only" checked={chosen === id} onChange={() => setProfile(id)} />
+        <input
+          type="radio"
+          name={name}
+          className="sr-only"
+          checked={chosen === id}
+          onChange={() => setProfile(id)}
+          // A radio that is checked does not change: this is how the fans are taken back from a rule.
+          onClick={() => {
+            if (chosen === id && canPickAgain(state, id)) setProfile(id);
+          }}
+        />
         {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className="bg-brand-strong" /> : null}
         <span className="relative z-10">{profileName(m, profile, id)}</span>
         {changed ? <span className="sr-only">, {m.hardware.changed}</span> : null}

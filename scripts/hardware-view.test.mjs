@@ -5,6 +5,7 @@ import { hardwareDiagnosis } from "../src/features/hardware/diagnosis.ts";
 import {
   addPoint,
   calibratable,
+  canPickAgain,
   canRepair,
   copyCurve,
   copyTargets,
@@ -22,6 +23,7 @@ import {
   movePoint,
   mustTurn,
   orderToSave,
+  pickable,
   problems,
   removePoint,
   sceneOf,
@@ -177,6 +179,14 @@ test("the big picture and the one sentence about it", () => {
   assert.equal(says({}, { boostSecsLeft: 5 }), "boost");
   assert.equal(says({}, { boostSecsLeft: 5, critical: true }), "critical", "safety comes first");
   assert.deepEqual([says({}, null, "no"), says({ status: { state: "stopped" } }, null)], ["silent", "stopped"]);
+});
+
+test("while a rule holds the fans, the user's own profile can be picked again", () => {
+  const held = state({ heldProfile: "gaming" });
+  assert.deepEqual([state(), held].map((s) => canPickAgain(s, "balanced")), [false, true]);
+  assert.equal(canPickAgain(state(), "bios"), true, "a paused service shows the motherboard");
+  assert.deepEqual(pickable(state()).map((p) => p.id), ["bios", "gaming"]);
+  assert.deepEqual(pickable(held).map((p) => p.id), ["bios", "balanced", "gaming"]);
 });
 
 test("each problem is said once, and one fan's trouble at that fan", () => {
