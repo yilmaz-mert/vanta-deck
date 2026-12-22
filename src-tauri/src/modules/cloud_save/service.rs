@@ -38,7 +38,7 @@ use super::model::{
 };
 use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
 use super::online::{self, SteamStore, StoreCategories};
-use super::orphans::{self, group_unmatched, sole_match};
+use super::orphans::{self, BackupFolders, group_unmatched, sole_match};
 use super::paths::KnownFolders;
 use super::playtime;
 use super::repo::{self, BackupMark, SnapshotRow};
@@ -362,7 +362,7 @@ impl CloudSave {
             self.progress(game, SyncPhase::Unchanged, None, Some("Bu oyun için başka bir işlem sürüyordu".into()));
             return Ok(());
         }
-        match self.run_backup(game, false, cancel).await {
+        match self.run_backup(game, Unchanged::Skip, cancel).await {
             // Already shown; the user's own doing is nothing to log as a failure.
             Err(AppError::Cancelled) => Ok(()),
             done => done.map(|_| ()),
@@ -803,11 +803,13 @@ impl CloudSave {
 
     // ── Backup ───────────────────────────────────────────────────────────
 
-    /// Manual "back up now". `force` uploads even if nothing changed.
+    /// Manual "back up now": Drive itself is asked whether it still has
+    /// unchanged saves. `force` uploads even if nothing changed.
     pub async fn backup(&self, game_id: String, force: bool) -> AppResult<BackupResult> {
         let game = self.game(&game_id).await?;
         self.require_connected().await?;
-        self.run_backup(&game, force, &CancelToken::default()).await?.ok_or_else(|| {
+        let unchanged = if force { Unchanged::Upload } else { Unchanged::SkipIfStored };
+        self.run_backup(&game, unchanged, &CancelToken::default()).await?.ok_or_else(|| {
             AppError::NotFound("Yedeklenecek kayıt dosyası (kayıt konumu ekle ya da manifestten bul)".into())
         })
     }
@@ -833,7 +835,7 @@ impl CloudSave {
                 report.stopped = true;
                 break;
             }
-            match self.run_backup(game, false, &run.cancel.child()).await {
+            match self.run_backup(game, Unchanged::Skip, &run.cancel.child()).await {
                 Ok(Some(r)) if r.uploaded => report.uploaded += 1,
                 Ok(Some(_)) => report.unchanged += 1,
                 Ok(None) | Err(AppError::Conflict(_)) => report.skipped += 1,
@@ -866,12 +868,12 @@ impl CloudSave {
     /// One game's backup under its lock, with progress/bus events and the
     /// error recorded. `None` = nothing to back up (no location / no files).
     /// `Err(Cancelled)` = `cancel` went on before the new copy was verified.
-    async fn run_backup(&self, game: &GameRef, force: bool, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
+    async fn run_backup(&self, game: &GameRef, unchanged: Unchanged, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
         let _job = self.jobs.begin_backup(game, cancel)?;
         let began = unix_now();
         // No `changed()` here: the row learns of the start from its progress
         // event, and every view that lists games would read them all again.
-        let result = self.backup_locked(game, force, cancel).await;
+        let result = self.backup_locked(game, unchanged, cancel).await;
         if matches!(result, Ok(_) | Err(AppError::Cancelled)) {
             self.settle(game, began).await;
         }
@@ -906,7 +908,7 @@ impl CloudSave {
         result
     }
 
-    async fn backup_locked(&self, game: &GameRef, force: bool, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
+    async fn backup_locked(&self, game: &GameRef, unchanged: Unchanged, cancel: &CancelToken) -> AppResult<Option<BackupResult>> {
         cancel.check()?;
         self.require_connected().await?;
         self.progress(game, SyncPhase::Scanning, None, None);
@@ -934,7 +936,7 @@ impl CloudSave {
         let content_hash = digest.content_hash.clone();
         let game_id = game.id.clone();
         let up_to_date = BackupResult { uploaded: false, snapshot: None, pruned: 0 };
-        if !force && cfg.last_local_hash.as_deref() == Some(content_hash.as_str()) {
+        if cancel.run(self.is_backed_up(&cfg, &content_hash, unchanged)).await? {
             self.db.run(move |c| repo::record_unchanged(c, &game_id, &fingerprint, unix_now())).await?;
             return Ok(Some(up_to_date));
         }
@@ -949,6 +951,7 @@ impl CloudSave {
         };
         let remote = DriveRemote { drive: &self.drive, progress: &report };
         let keep = usize::try_from(keep).unwrap_or(5);
+        let force = unchanged == Unchanged::Upload;
         let stored = sync::store(&remote, &folder_id, &content_hash, keep, force, cancel, || {
             self.pack(game, &folder_id, Contents { collected, digest, created_at }, tmp.clone(), cancel)
         })
@@ -997,6 +1000,25 @@ impl CloudSave {
         };
         self.sync_playtime_quietly(game, &playtime_folder).await;
         result
+    }
+
+    /// Whether these saves are what was backed up last and a version of the
+    /// game still holds them, as far as `unchanged` wants to know. Without
+    /// one they go up again: the user may have deleted it on Drive.
+    async fn is_backed_up(&self, cfg: &SaveConfig, content_hash: &str, unchanged: Unchanged) -> AppResult<bool> {
+        if unchanged == Unchanged::Upload || cfg.last_local_hash.as_deref() != Some(content_hash) {
+            return Ok(false);
+        }
+        let (id, hash) = (cfg.game_id.clone(), content_hash.to_owned());
+        if !self.db.run(move |c| repo::has_version(c, &id, &hash)).await? {
+            return Ok(false);
+        }
+        if unchanged == Unchanged::Skip {
+            return Ok(true);
+        }
+        let Some(folder) = cfg.drive_folder_id.as_deref() else { return Ok(false) };
+        Ok(self.drive.folder_owner(folder).await?.as_deref() == Some(cfg.game_id.as_str())
+            && self.drive.snapshots(folder).await?.iter().any(|s| s.content_hash == content_hash))
     }
 
     /// The game's folder on Drive; made when there is none. Before one is
@@ -1191,7 +1213,14 @@ impl CloudSave {
 
     async fn scan_remote_inner(&self) -> AppResult<RemoteScanReport> {
         let Some(root) = self.drive.find_root().await? else {
-            self.db.run(|c| repo::set_setting(c, repo::KEY_SCANNED_AT, &unix_now().to_string())).await?;
+            // Also when the user deleted it: nothing is backed up any more.
+            self.db
+                .run(|c| {
+                    repo::replace_snapshots(c, &[], &[], unix_now())?;
+                    repo::replace_playtime(c, &[])?;
+                    repo::set_setting(c, repo::KEY_SCANNED_AT, &unix_now().to_string())
+                })
+                .await?;
             return Ok(RemoteScanReport { folders: 0, snapshots: 0, unmatched: Vec::new() });
         };
         let root_id = root.clone();
@@ -1418,7 +1447,9 @@ impl CloudSave {
         } else {
             None
         };
-        // If local saves now equal the snapshot, the next backup has nothing to upload.
+        // If local saves now equal the snapshot, the next backup has nothing to
+        // upload; a snapshot that stayed in another folder is no backup of this game.
+        let own = owner == game.id || adopted.is_some();
         let templates = if cfg.paths.is_empty() { manifest.roots.clone() } else { cfg.templates() };
         let folders = folders_for(game);
         let local = blocking(move || {
@@ -1427,7 +1458,7 @@ impl CloudSave {
             Ok((archive::digest(&collected, &CancelToken::default())?.content_hash, archive::fingerprint(&collected)))
         })
         .await;
-        let same = local.ok().filter(|(hash, _)| *hash == manifest.content_hash);
+        let same = local.ok().filter(|(hash, _)| own && *hash == manifest.content_hash);
         let roots = manifest.roots.clone();
         self.update_config(&game.id, move |cfg| {
             if adopted.is_some() {
@@ -1572,6 +1603,17 @@ impl CloudSave {
         self.db.run(move |c| repo::set_folder_playtime(c, &folder_id, total, count)).await?;
         Ok(())
     }
+}
+
+/// What a backup does with saves that are what was backed up last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unchanged {
+    /// Nothing, while this PC knows a version that holds them.
+    Skip,
+    /// Nothing, while Drive still has that version (the user asked).
+    SkipIfStored,
+    /// Uploads them again.
+    Upload,
 }
 
 /// The saves as one backup found them.
@@ -1846,7 +1888,7 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
         _ if cfg.paths.is_empty() => SaveState::NoPaths,
         None => SaveState::NoFiles,
         Some(c) if c.files.is_empty() => SaveState::NoFiles,
-        Some(_) if cfg.last_local_hash.is_none() => SaveState::NeverBackedUp,
+        Some(_) if snapshot_count == 0 || cfg.last_local_hash.is_none() => SaveState::NeverBackedUp,
         Some(c) if cfg.last_fingerprint.as_deref() == Some(archive::fingerprint(c).as_str()) => SaveState::UpToDate,
         Some(_) => SaveState::Changed,
     };
@@ -2209,6 +2251,7 @@ mod tests {
         cfg.last_local_hash = Some("h".into());
         cfg.last_fingerprint = Some(archive::fingerprint(&collected));
         assert_eq!(view(&g, Some(&cfg), &folders, 1, false).state, SaveState::UpToDate);
+        assert_eq!(view(&g, Some(&cfg), &folders, 0, false).state, SaveState::NeverBackedUp, "no version of it is left on Drive");
         std::fs::write(dir.join("Roaming").join("G").join("b.sav"), b"y")?;
         assert_eq!(view(&g, Some(&cfg), &folders, 1, false).state, SaveState::Changed);
         std::fs::remove_dir_all(&dir)?;

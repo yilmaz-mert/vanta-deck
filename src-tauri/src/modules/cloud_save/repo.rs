@@ -441,6 +441,12 @@ pub fn orphan_snapshots(c: &Connection) -> AppResult<Vec<Snapshot>> {
     Ok(rows)
 }
 
+/// Whether a cached version of `game_id` itself holds these saves.
+pub fn has_version(c: &Connection, game_id: &str, content_hash: &str) -> AppResult<bool> {
+    let sql = "SELECT 1 FROM cloud_snapshots WHERE game_id = ?1 AND content_hash = ?2 LIMIT 1";
+    Ok(c.query_row(sql, [game_id, content_hash], |_| Ok(())).optional()?.is_some())
+}
+
 /// The Drive folder the cached snapshots of `game_id` lie in.
 pub fn snapshot_folder(c: &Connection, game_id: &str) -> AppResult<Option<String>> {
     Ok(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE game_id = ?1 LIMIT 1", [game_id], |r| r.get(0)).optional()?)
@@ -584,7 +590,9 @@ pub fn record_current(c: &mut Connection, mark: &BackupMark<'_>, stored: &[Snaps
     Ok(())
 }
 
-/// Replaces the whole snapshot cache with what a Drive scan found.
+/// Replaces the whole snapshot cache with what a Drive scan found. A game
+/// whose last backup is not among it (deleted on Drive) is not backed up any
+/// more: its next backup uploads again.
 pub fn replace_snapshots(c: &mut Connection, rows: &[SnapshotRow<'_>], folders: &[(String, String)], now: i64) -> AppResult<()> {
     let tx = c.transaction()?;
     tx.execute("DELETE FROM cloud_snapshots", [])?;
@@ -599,6 +607,14 @@ pub fn replace_snapshots(c: &mut Connection, rows: &[SnapshotRow<'_>], folders: 
             "UPDATE game_save_configs SET drive_folder_id = ?2, updated_at = ?3 WHERE game_id = ?1"
         };
         tx.execute(sql, params![game_id, folder_id, now])?;
+    }
+    for (table, key) in [("game_save_configs", "game_id"), ("standalone_saves", "id")] {
+        let versions = format!("SELECT 1 FROM cloud_snapshots s WHERE s.game_id = {table}.{key}");
+        tx.execute(
+            &format!("UPDATE {table} SET last_local_hash = NULL WHERE NOT EXISTS ({versions} AND s.content_hash = {table}.last_local_hash)"),
+            [],
+        )?;
+        tx.execute(&format!("UPDATE {table} SET last_backup_at = NULL WHERE NOT EXISTS ({versions})"), [])?;
     }
     tx.commit()?;
     Ok(())
@@ -844,6 +860,54 @@ mod tests {
             let ids: Vec<String> = snapshots(c, "g1")?.into_iter().map(|s| s.id).collect();
             assert_eq!(ids, ["c"], "the old folder is another PC's now");
             assert_eq!(snapshots(c, "other")?.len(), 1);
+            Ok(())
+        })
+    }
+
+    /// A game stayed "up to date" for good after its folder was deleted on
+    /// drive.google.com, and "back up" uploaded nothing.
+    #[test]
+    fn a_scan_that_misses_the_backed_up_saves_makes_the_next_backup_upload() -> AppResult<()> {
+        let db = db_with_game()?;
+        let archive = discovery::standalone_id("Celeste");
+        db.run_blocking(|c| {
+            update_config(c, "g1", 1, |_| {})?;
+            upsert_standalone(c, &archive, "Celeste", &[], 1)?;
+            for id in ["g1", archive.as_str()] {
+                let mark = BackupMark { game_id: id, folder_id: "f", local_hash: "c", fingerprint: "p", at: 1 };
+                record_backup(c, &mark, &snap(&format!("s-{id}"), id, 1), &[], 1)?;
+            }
+            let known = |c: &Connection, id: &str| -> AppResult<(Option<String>, Option<i64>)> {
+                let cfg = config(c, id)?.ok_or_else(|| AppError::NotFound("cfg".into()))?;
+                Ok((cfg.last_local_hash, cfg.last_backup_at))
+            };
+
+            let (mine, theirs) = (snap("s-g1", "g1", 1), snap("s-sa", &archive, 1));
+            let rows = [SnapshotRow { snapshot: &mine, folder_id: "f" }, SnapshotRow { snapshot: &theirs, folder_id: "f" }];
+            replace_snapshots(c, &rows, &[], 2)?;
+            assert_eq!(known(c, "g1")?, (Some("c".into()), Some(1)), "still on Drive: nothing changes");
+            assert_eq!(known(c, &archive)?, (Some("c".into()), Some(1)));
+
+            // Only an older version is left.
+            let older = Snapshot { content_hash: "older".into(), ..snap("s0", "g1", 0) };
+            replace_snapshots(c, &[SnapshotRow { snapshot: &older, folder_id: "f" }], &[], 3)?;
+            assert_eq!(known(c, "g1")?, (None, Some(1)));
+            assert_eq!(known(c, &archive)?, (None, None));
+
+            replace_snapshots(c, &[], &[], 4)?;
+            assert_eq!(known(c, "g1")?, (None, None), "never backed up, as far as Drive knows");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn only_a_games_own_version_counts_as_its_backup() -> AppResult<()> {
+        let db = db_with_game()?;
+        db.run_blocking(|c| {
+            insert_snapshot(c, &SnapshotRow { snapshot: &snap("a", "old", 1), folder_id: "f-old" })?;
+            assert!(!has_version(c, "g1", "c")?, "the same saves in another game's folder");
+            insert_snapshot(c, &SnapshotRow { snapshot: &snap("b", "g1", 1), folder_id: "f" })?;
+            assert!(has_version(c, "g1", "c")? && !has_version(c, "g1", "other")?);
             Ok(())
         })
     }
