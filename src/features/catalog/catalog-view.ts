@@ -3,7 +3,7 @@
  * runs them under Node).
  * - `cyclePick` / `visibleSources`: the three-state source filter.
  * - `buildQuery`: what the page asks Rust for (trimmed words, a 1-based page, fixed size).
- * - `pageCount` / `pageWindow`: the pager.
+ * - `pageCount` / `pageWindow`: the pager; `pageWithin`: the page to show once the list got shorter.
  * - `cardAction`: a magnet goes to the torrent dialog; without one, the card offers its links.
  * - `coversToAsk` / `withCover`: lazy covers for the cards on screen only.
  */
@@ -67,6 +67,11 @@ export function changeFilter(filter: CatalogFilter, change: Partial<Omit<Catalog
 export function pageCount(total: number, limit: number = PAGE_SIZE): number {
   if (!Number.isFinite(total) || total <= 0 || limit <= 0) return 1;
   return Math.ceil(total / limit);
+}
+
+/** `page`, or the last one when `total` games no longer reach that far (a source was turned off meanwhile). */
+export function pageWithin(page: number, total: number): number {
+  return Math.min(page, pageCount(total));
 }
 
 /** Up to `width` page numbers centred on `page`, kept inside `1..=pages`. */

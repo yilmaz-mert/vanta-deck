@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
-import { useCatalogCovers } from "@/features/catalog";
+import { startAtNewest, useCatalogCovers } from "@/features/catalog";
 import { flyToGame, openStageOf } from "@/features/library";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
 import { awaitedFrom } from "@/lib/stores";
@@ -455,6 +455,12 @@ function RepackLatestCard() {
 
   useCatalogCovers(items, setItems, revision);
 
+  // Not to where the page was left: a search there could hide what is listed here.
+  const openNewest = () => {
+    startAtNewest();
+    navigate("catalog");
+  };
+
   // What to do in Settings before anything can be listed.
   const setup =
     sources === null
@@ -470,7 +476,7 @@ function RepackLatestCard() {
       <PanelHeader
         title={p.title}
         aside={
-          <Button variant="ghost" size="sm" onClick={() => navigate("catalog")}>
+          <Button variant="ghost" size="sm" onClick={openNewest}>
             {p.seeAll}
             <ArrowRight />
           </Button>
@@ -491,7 +497,7 @@ function RepackLatestCard() {
         <div className="flex flex-1 flex-col px-3 pb-3">
           <ul className="flex flex-col">
             {items.map((item) => (
-              <RepackRow key={item.id} item={item} onOpen={() => navigate("catalog")} />
+              <RepackRow key={item.id} item={item} onOpen={openNewest} />
             ))}
           </ul>
           <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(total))}</p>

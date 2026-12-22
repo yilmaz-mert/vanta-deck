@@ -16,14 +16,14 @@ import { Rich } from "@/i18n/rich";
 import { formatBytes } from "@/lib/format";
 import { assetUrl, type CatalogItem, type CatalogSort, type CatalogSource, errorMessage, ipc, type LibraryMatch } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { useCatalogPage } from "./catalog-page";
 import {
   buildQuery,
   cardAction,
-  changeFilter,
   cyclePick,
-  DEFAULT_FILTER,
   pageCount,
   pageWindow,
+  pageWithin,
   SEARCH_DELAY_MS,
   SORTS,
   type SourcePick,
@@ -46,8 +46,9 @@ export function CatalogView() {
   const refreshing = useCatalog((s) => s.refreshing);
   const openSettings = useUiStore((s) => s.openSettings);
 
-  const [text, setText] = useState("");
-  const [filter, setFilter] = useState(DEFAULT_FILTER);
+  const text = useCatalogPage((s) => s.text);
+  const filter = useCatalogPage((s) => s.filter);
+  const { setText, change, search, goTo } = useCatalogPage.getState();
   const [items, setItems] = useState<CatalogItem[]>([]);
   /** `null` until the first page has answered: the field does not say "0 games" meanwhile. */
   const [total, setTotal] = useState<number | null>(null);
@@ -63,11 +64,9 @@ export function CatalogView() {
 
   // Typing pauses briefly, then the local search runs (no Enter needed).
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setFilter((f) => (f.text === text.trim() ? f : changeFilter(f, { text: text.trim() })));
-    }, SEARCH_DELAY_MS);
+    const timer = window.setTimeout(search, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [text]);
+  }, [text, search]);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,6 +74,9 @@ export function CatalogView() {
       .query(buildQuery(filter, enabledIds === "" ? [] : enabledIds.split(",").map(Number)))
       .then((page) => {
         if (cancelled) return;
+        const within = pageWithin(filter.page, page.total);
+        // Fewer games than before: their last page, not an empty one.
+        if (within !== filter.page) return goTo(within);
         setItems(page.items);
         setTotal(page.total);
         setLoaded(true);
@@ -86,12 +88,12 @@ export function CatalogView() {
     return () => {
       cancelled = true;
     };
-  }, [filter, enabledIds, revision, attempt]);
+  }, [filter, enabledIds, revision, attempt, goTo]);
 
   useCatalogCovers(items, setItems, revision);
 
   const goToPage = (page: number) => {
-    setFilter((f) => ({ ...f, page }));
+    goTo(page);
     listTop.current?.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       block: "start",
@@ -137,7 +139,7 @@ export function CatalogView() {
   }
 
   const pages = pageCount(total ?? 0);
-  const setPicks = (picks: SourcePicks) => setFilter((f) => changeFilter(f, { picks }));
+  const setPicks = (picks: SourcePicks) => change({ picks });
   const allHidden = visibleSources(enabled.map((s) => s.id), filter.picks)?.length === 0;
 
   return (
@@ -165,7 +167,7 @@ export function CatalogView() {
           aria-label={p.sort}
           className="w-auto min-w-[128px] shrink-0"
           value={filter.sort}
-          onValueChange={(v) => setFilter((f) => changeFilter(f, { sort: v as CatalogSort }))}
+          onValueChange={(v) => change({ sort: v as CatalogSort })}
           options={SORTS.map((s) => ({ value: s, label: p.sorts[s] }))}
         />
         {/* The loader takes the arrow's place in the same 16 px; nothing moves. */}

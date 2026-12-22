@@ -12,9 +12,11 @@ import {
   PAGE_SIZE,
   pageCount,
   pageWindow,
+  pageWithin,
   visibleSources,
   withCover,
 } from "../src/features/catalog/catalog-view.ts";
+import { startAtNewest, useCatalogPage } from "../src/features/catalog/catalog-page.ts";
 
 const item = (id, over = {}) => ({
   id,
@@ -145,4 +147,32 @@ test("with only the first on, the first address that is added is told so, even a
   const result = await addAll(["a", "b", "c"], add, (e) => e.message);
   assert.deepEqual(seen, [["a", true], ["b", true], ["c", false]]);
   assert.equal(result.added, 2);
+});
+
+test("a list that got shorter shows its last page, not an empty one", () => {
+  assert.equal(pageWithin(9, 100), 5, "100 games are 5 pages");
+  assert.equal(pageWithin(3, 100), 3);
+  assert.equal(pageWithin(5, 100), 5);
+  assert.equal(pageWithin(9, 0), 1, "nothing at all: page 1 says so");
+});
+
+test("the page keeps its search, sources, order and page until a list of the newest is followed", () => {
+  const { setText, change, search, goTo } = useCatalogPage.getState();
+  const filter = () => useCatalogPage.getState().filter;
+  change({ picks: { 2: "hide" }, sort: "title" });
+  setText(" hollow ");
+  assert.equal(filter().text, "", "still typing");
+  search();
+  goTo(3);
+  // The page opened again: the field has what was searched for, nothing goes back to page 1.
+  const left = filter();
+  search();
+  assert.equal(filter(), left, "the same words are no new search");
+  assert.deepEqual(filter(), { text: "hollow", picks: { 2: "hide" }, sort: "title", page: 3 });
+  assert.equal(useCatalogPage.getState().text, " hollow ");
+  setText("knight");
+  search();
+  assert.equal(filter().page, 1);
+  startAtNewest();
+  assert.deepEqual([useCatalogPage.getState().text, filter()], ["", DEFAULT_FILTER]);
 });
