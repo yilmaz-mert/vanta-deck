@@ -4,10 +4,10 @@
 //! # Interface
 //! - [`Mover::begin`] takes the single move slot (one move at a time, however
 //!   it ends); [`Mover::cancel`] asks the running one to stop.
-//! - [`is_steam_managed`], [`runs_inside`], [`own_folder`], [`plan`]: the
-//!   gates; the first three also guard deleting (`uninstall`). `plan` turns
-//!   the stored folder and the picked parent into a [`Route`], or refuses:
-//!   links, drive roots and shared or personal folders as the source; system
+//! - [`is_steam_managed`], [`runs_inside`], [`own_folder`], [`holds_others`],
+//!   [`plan`]: the gates; the first four also guard deleting (`uninstall`).
+//!   `plan` turns the stored folder and the picked parent into a [`Route`], or
+//!   refuses: links, drive roots and shared or personal folders as the source; system
 //!   folders, the same place, a folder inside the game (or holding it) and a
 //!   taken name as the destination.
 //! - [`transfer`]: the work itself (`core::folder_move`): copy, verify, point
@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::model::Game;
+use super::scanner;
 use super::steam;
 use super::stores::Store;
 use super::tracker::{GameFingerprint, ProcessInfo, claimable_dir, is_under, normalize_path};
@@ -174,7 +175,8 @@ impl Fence {
             dirs::data_local_dir(),
             own_folder,
         ];
-        let personal = personal.into_iter().flatten().chain(trees.iter().cloned()).chain(exactly.iter().cloned()).collect();
+        let clouds = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].into_iter().filter_map(var);
+        let personal = personal.into_iter().flatten().chain(clouds).chain(trees.iter().cloned()).chain(exactly.iter().cloned()).collect();
         Self { trees, exactly, personal }
     }
 }
@@ -213,6 +215,14 @@ pub fn own_folder(install_dir: &str, fence: &Fence, others: &[String]) -> Result
         return Err(MoveError::SharedWithGame);
     }
     if source.file_name().is_none() { Err(MoveError::SourceShared) } else { Ok(source) }
+}
+
+/// Whether other games, in the library or not, lie in the folder the game's
+/// record leads to. Asked before Vanta moves or deletes it; the game's own
+/// uninstaller takes only its own files. A store's word on the folder is not
+/// doubted. Blocking.
+pub fn holds_others(game: &Game, folder: &Path) -> bool {
+    game.store.is_none() && scanner::holds_several_games(folder, Some(Path::new(&game.exe_path)))
 }
 
 /// Checks both ends of a move without changing anything. `others`: as for
@@ -491,6 +501,23 @@ mod tests {
         junction(&link, &bench.game)?;
         assert_eq!(plan(&text(&link), &text(&bench.to), &Fence::default(), &[]), Err(MoveError::SourceLink));
         fs::remove_dir(&link)?;
+        bench.clean()
+    }
+
+    #[test]
+    fn a_folder_with_other_games_is_not_the_game_s_own_unless_a_store_says_so() -> AppResult<()> {
+        let bench = Bench::new("move-several")?;
+        let mixed = bench.base.join("Karisik");
+        for (dir, exe) in [("Other", "Other.exe"), ("Third", "Third.exe")] {
+            fs::create_dir_all(mixed.join(dir))?;
+            fs::write(mixed.join(dir).join(exe), b"x")?;
+        }
+        fs::write(mixed.join("h.exe"), b"x")?;
+        let mut game = stored_game(&text(&mixed), None)?;
+        assert!(holds_others(&game, &mixed));
+        game.store = Some(Store::Gog);
+        assert!(!holds_others(&game, &mixed), "the store named the folder");
+        assert!(!holds_others(&stored_game(&text(&bench.game), None)?, &bench.game));
         bench.clean()
     }
 

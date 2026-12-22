@@ -10,7 +10,7 @@ import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui
 import { formatCount, getT, useT } from "@/i18n";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { errorMessage, ipc, type UninstallMethod, type UninstallPlan } from "@/lib/tauri";
-import { saveAdvice, type UninstallEnd } from "@/lib/uninstall-rules";
+import { type RemovalChoice, removalChoice, saveAdvice, type UninstallEnd } from "@/lib/uninstall-rules";
 import { cn } from "@/lib/utils";
 
 /**
@@ -57,7 +57,7 @@ function Removal({ game }: { game: UninstallTarget }) {
   const ended = useUninstall((s) => (s.ended?.gameId === game.id ? s.ended : null));
   const failure = useUninstall((s) => (s.failure?.gameId === game.id ? s.failure : null));
   const { plan, error } = usePlan(game.id, method !== null);
-  const [choice, setChoice] = useState<Choice>("disk");
+  const [choice, setChoice] = useState<RemovalChoice | null>(null);
   const [notGame, setNotGame] = useState(false);
   const [keepRecord, setKeepRecord] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -77,8 +77,7 @@ function Removal({ game }: { game: UninstallTarget }) {
     );
   }
 
-  // Not on the disk, or refused by Rust: only the library can let go of it.
-  const picked = error !== null || plan?.method === "record" ? "library" : choice;
+  const picked = removalChoice(choice, plan, { refused: error !== null, leftover });
   // While the folder is read, the likely answer holds the place of the real one.
   const likely = plan?.method ?? (game.steamAppId === null ? "own" : "steam");
   const folder = plan?.folder ?? game.installDir;
@@ -97,6 +96,7 @@ function Removal({ game }: { game: UninstallTarget }) {
         <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", confirming && "invisible")}>
           {ended ? <Line tone={ended.end === "kept" ? "info" : "warning"}>{endText(u, ended.end, ended.report.left)}</Line> : null}
           {leftover ? null : <Choices picked={picked} plan={plan} error={error} onPick={setChoice} />}
+          {plan?.unsure ? <Line tone="warning">{u.unsure}</Line> : null}
           <PlanFacts folder={folder} plan={plan} measured={likely !== "steam" && likely !== "record" && error === null} />
           {/* Both answers' notes share one place: choosing moves nothing. */}
           <div className="grid">
@@ -163,16 +163,14 @@ function Removal({ game }: { game: UninstallTarget }) {
   );
 }
 
-type Choice = "disk" | "library";
-
 /** One width for the last button, whatever it says. */
 const ACTION = "min-w-48";
 
 /** What "remove" means this time. Each answer says its consequence in one line. */
-function Choices({ picked, plan, error, onPick }: { picked: Choice; plan: UninstallPlan | null; error: string | null; onPick: (choice: Choice) => void }) {
+function Choices({ picked, plan, error, onPick }: { picked: RemovalChoice; plan: UninstallPlan | null; error: string | null; onPick: (choice: RemovalChoice) => void }) {
   const u = useT().library.uninstall;
   const unavailable = error !== null || plan?.method === "record";
-  const options: { id: Choice; label: string; text: string; disabled: boolean }[] = [
+  const options: { id: RemovalChoice; label: string; text: string; disabled: boolean }[] = [
     { id: "disk", label: u.disk, text: error ?? (plan ? howText(u, plan) : u.diskReading), disabled: unavailable },
     { id: "library", label: u.library, text: u.libraryHint, disabled: false },
   ];
@@ -301,7 +299,7 @@ function PlanFacts({ folder, plan, measured }: { folder: string; plan: Uninstall
             {plan ? formatBytes(plan.bytes) : <span className="font-sans text-muted-foreground">{u.measuring}</span>}
           </Fact>
           <Fact term={plan ? u.contents(formatCount(plan.files)) : u.contentsTerm} className="col-span-full">
-            <span className="block min-h-[2lh] text-[12px] break-words text-muted-foreground">
+            <span className="block max-h-[8lh] min-h-[2lh] overflow-y-auto text-[12px] break-words text-muted-foreground">
               {plan?.contents.join(" · ")}
               {plan && plan.moreContents > 0 ? <span className="font-sans"> {u.more(plan.moreContents)}</span> : null}
             </span>

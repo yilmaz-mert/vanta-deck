@@ -3,7 +3,7 @@
  * `pnpm test` runs them under Node). Rust checks everything again
  * (`library::uninstall`); these only word and disable what it would refuse.
  */
-import type { CloudGame, UninstallMethod, UninstallReport } from "./tauri.ts";
+import type { CloudGame, UninstallMethod, UninstallPlan, UninstallReport } from "./tauri.ts";
 
 /** Why a game cannot be removed right now. */
 export type UninstallBlock = "running" | "moving" | "busy";
@@ -20,6 +20,24 @@ export function uninstallBlock(
   if (state.running) return "running";
   if (state.movingId === gameId) return "moving";
   return state.removingId !== null ? "busy" : null;
+}
+
+/** What "remove" means: from the disk, or only from the library. */
+export type RemovalChoice = "disk" | "library";
+
+/**
+ * The answer that is picked. `chosen`: the user's own click, if any.
+ * Not on the disk, or refused by Rust: only the library can let go of the
+ * game. A folder that may hold other things starts with the library too;
+ * what an uninstaller left (`leftover`) has buttons of its own.
+ */
+export function removalChoice(
+  chosen: RemovalChoice | null,
+  plan: Pick<UninstallPlan, "method" | "unsure"> | null,
+  state: { refused: boolean; leftover: boolean },
+): RemovalChoice {
+  if (state.refused || plan?.method === "record") return "library";
+  return chosen ?? (plan?.unsure && !state.leftover ? "library" : "disk");
 }
 
 const key = (path: string) => `${path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()}\\`;

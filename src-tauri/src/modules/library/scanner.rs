@@ -737,9 +737,10 @@ impl Walk<'_> {
         if listing.dirs.iter().any(|d| name_of(d).eq_ignore_ascii_case("engine")) {
             return false;
         }
-        let engine_evidence = listing.dirs.iter().any(|d| is_engine_dir(&name_of(d)));
+        let stray = listing.exes.iter().any(|(p, _)| !is_noise(&stem_of(p))) && !listing.dirs.iter().any(|d| is_engine_dir(&name_of(d)));
         let (mut games, mut self_named) = (0, 0);
-        for child in listing.dirs.iter().filter(|d| !is_engine_dir(&name_of(d))) {
+        let part_of_a_game = |name: String| is_engine_dir(&name) || NOT_A_GAME_DIRS.contains(&folder_key(&name).as_str());
+        for child in listing.dirs.iter().filter(|d| !part_of_a_game(name_of(d))) {
             let Some(child_listing) = self.list(child) else { continue };
             if !self.has_game_exe(&child_listing) {
                 continue;
@@ -748,7 +749,7 @@ impl Walk<'_> {
             if self.is_self_named_game(child) {
                 self_named += 1;
             }
-            if games >= 2 || (!engine_evidence && self_named >= 1) {
+            if games >= 2 || (stray && self_named >= 1) {
                 return true;
             }
         }
@@ -830,6 +831,33 @@ pub fn best_exe(game_dir: &Path) -> Option<PathBuf> {
     let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
     let exes = walk.exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
     rank_exes(exes, &name_of(game_dir)).into_iter().next().map(|(file, _)| file.path)
+}
+
+/// Whether `dir` holds other games besides the one `exe` starts, by the rule
+/// that makes a scan enter a folder instead of calling it a game. `exe`: the
+/// game's own when known; it may be gone already. Blocking.
+pub fn holds_several_games(dir: &Path, exe: Option<&Path>) -> bool {
+    if exe.is_some_and(|exe| name_score(&stem_of(exe), &name_of(dir)) >= SELF_NAMED) {
+        return false;
+    }
+    let (known, hidden) = (HashSet::new(), HashSet::new());
+    let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+    list(dir).is_some_and(|listing| walk.holds_several_games(dir, &listing))
+}
+
+/// Whether other things than the game may lie in `dir`, though no second game
+/// was found: `exe` is (or was) directly in it, is not named after it, and
+/// folders no game engine makes are beside it, or the user scans `dir` for
+/// games (`scanned`). A game with an odd exe name looks the same. Blocking.
+pub fn may_hold_others(dir: &Path, exe: &Path, scanned: bool) -> bool {
+    let same = |a: &Path, b: &Path| path_key(&a.to_string_lossy()) == path_key(&b.to_string_lossy());
+    if !exe.parent().is_some_and(|parent| same(parent, dir)) || name_score(&stem_of(exe), &name_of(dir)) >= SELF_NAMED {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return false };
+    let dirs: Vec<String> =
+        entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    !dirs.iter().any(|d| d.eq_ignore_ascii_case("engine")) && (scanned || dirs.iter().any(|d| !is_engine_dir(d)))
 }
 
 /// How far the best `.exe` must lead the next for [`clear_game`].
@@ -1466,6 +1494,72 @@ mod tests {
         ])?;
         let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
         assert_eq!(titles, ["Cyberpunk 2077", "Satisfactory", "The Witcher 3"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_launcher_folder_beside_a_game_is_not_a_second_game() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("Disco Elysium/start.exe", 64), ("Disco Elysium/Launcher/Launcher.exe", 8)])?;
+        assert_eq!(summary(&tree, &tree.scan(&HashSet::new())), [row("Disco Elysium", "Disco Elysium", "start.exe")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_of_several_games_is_told_from_one_game_s_own() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Mixed/a.exe", 1),
+            ("Mixed/Other/Other.exe", 1),
+            ("Mixed/Third/Third.exe", 1),
+            ("One Beside/a.exe", 1),
+            ("One Beside/Other/Other.exe", 1),
+            ("Hades/Hades.exe", 1),
+            ("Hades/Editor/Editor.exe", 1),
+            ("Hades/Viewer/Viewer.exe", 1),
+            ("Disco Elysium/start.exe", 1),
+            ("Disco Elysium/Launcher/Launcher.exe", 1),
+            ("Stray/Engine/Binaries/x.dll", 1),
+            ("Stray/Hk_project/Binaries/Win64/Hk_project-Win64-Shipping.exe", 1),
+            ("Stray/Extra/Extra.exe", 1),
+            ("Leftover/ModTool/ModTool.exe", 1),
+            ("Notes Beside/a.exe", 1),
+            ("Notes Beside/Notes/x.txt", 1),
+        ])?;
+        let several = |dir: &str, exe: &str| holds_several_games(&tree.0.join(dir), Some(&tree.0.join(dir).join(exe)));
+        assert!(several("Mixed", "a.exe"));
+        assert!(several("Mixed", "gone.exe"), "also when the game's own exe is gone");
+        assert!(several("One Beside", "a.exe"));
+        assert!(!several("Hades", "Hades.exe"), "its own exe carries the folder's name");
+        assert!(!several("Mixed", "bin\\Mixed.exe"), "and so does one that is gone, or deeper");
+        assert!(!several("Disco Elysium", "start.exe"), "a launcher is no second game");
+        assert!(!several("Stray", "Stray.exe"), "an Unreal root");
+        assert!(!several("Leftover", "start.exe"), "what an uninstaller left of one game");
+        assert!(!several("Notes Beside", "a.exe") && !several("Missing", "a.exe"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_loose_exe_beside_other_folders_leaves_a_doubt() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Mixed/a.exe", 1),
+            ("Mixed/Notes/x.txt", 1),
+            ("Hades/h.exe", 1),
+            ("Hades/data/level0", 1),
+            ("Celeste/Celeste.exe", 1),
+            ("Celeste/Content/x", 1),
+            ("Satisfactory/FactoryGame.exe", 1),
+            ("Satisfactory/Engine/x.dll", 1),
+            ("Satisfactory/FactoryGame/x.pak", 1),
+            ("Witcher/bin/x64/w3.exe", 1),
+            ("Witcher/content/x", 1),
+        ])?;
+        let doubt = |dir: &str, exe: &str, scanned: bool| may_hold_others(&tree.0.join(dir), &tree.0.join(dir).join(exe), scanned);
+        assert!(doubt("Mixed", "a.exe", false));
+        assert!(doubt("Mixed", "gone.exe", false), "also when the exe is gone");
+        assert!(!doubt("Hades", "h.exe", false), "only folders games have");
+        assert!(doubt("Hades", "h.exe", true), "a scanned folder may be a collection");
+        assert!(!doubt("Celeste", "Celeste.exe", true));
+        assert!(!doubt("Satisfactory", "FactoryGame.exe", true), "an Unreal root is one game");
+        assert!(!doubt("Witcher", "bin\\x64\\w3.exe", true), "found from its exe below: the folder is the game's");
         Ok(())
     }
 

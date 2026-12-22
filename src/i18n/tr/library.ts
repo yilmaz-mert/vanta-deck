@@ -232,6 +232,8 @@ export const library = {
       folder: "Kaldırıcısı yok; oyunun klasörü kalıcı olarak silinir.",
       record: "Oyunun klasörü zaten yok.",
     },
+    /** The folder may hold more than the game (`UninstallPlan.unsure`). */
+    unsure: "Bu klasörde oyundan başka şeyler de olabilir. Diskten kaldırırsan aşağıdakilerin hepsi silinir.",
     folder: "Oyun klasörü",
     size: "Boyut",
     contentsTerm: "İçindekiler",

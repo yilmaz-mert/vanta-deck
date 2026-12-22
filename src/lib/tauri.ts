@@ -322,9 +322,11 @@ export interface UninstallPlan {
   bytes: number;
   /** Links and junctions in the folder; they are never deleted. */
   links: number;
-  /** The first names in the folder, folders first. */
+  /** The first names in the folder (all of them when `unsure`), folders first. */
   contents: string[];
   moreContents: number;
+  /** The folder may hold more than this game: the dialog says so before anything is deleted. */
+  unsure: boolean;
   /** File name of the game's own uninstaller. */
   uninstaller: string | null;
 }

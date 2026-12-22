@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leftoverSetups } from "../src/features/maintenance-hub/care.ts";
-import { endOf, saveAdvice, uninstallBlock } from "../src/lib/uninstall-rules.ts";
+import { endOf, removalChoice, saveAdvice, uninstallBlock } from "../src/lib/uninstall-rules.ts";
 
 test("what keeps a game from being removed", () => {
   const idle = { running: false, movingId: null, removingId: null };
@@ -12,6 +12,18 @@ test("what keeps a game from being removed", () => {
   assert.equal(uninstallBlock("g", { ...idle, movingId: "other" }), null, "another game's move is no obstacle");
   assert.equal(uninstallBlock("g", { ...idle, removingId: "other" }), "busy", "one removal at a time");
   assert.equal(uninstallBlock("g", { ...idle, removingId: "g", running: true }), null, "its own button reopens the dialog");
+});
+
+test("a folder that may hold other things starts with the library, not the disk", () => {
+  const plan = (method, unsure = false) => ({ method, unsure });
+  const open = { refused: false, leftover: false };
+  assert.equal(removalChoice(null, null, open), "disk", "while the folder is read");
+  assert.equal(removalChoice(null, plan("folder"), open), "disk");
+  assert.equal(removalChoice(null, plan("folder", true), open), "library");
+  assert.equal(removalChoice("disk", plan("folder", true), open), "disk", "the user's own click counts");
+  assert.equal(removalChoice(null, plan("folder", true), { ...open, leftover: true }), "disk", "what is left can still be deleted");
+  assert.equal(removalChoice("disk", plan("record"), open), "library");
+  assert.equal(removalChoice("disk", null, { ...open, refused: true }), "library");
 });
 
 test("the saves: in the folder, elsewhere or not found", () => {

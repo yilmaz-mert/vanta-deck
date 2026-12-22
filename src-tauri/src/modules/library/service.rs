@@ -777,6 +777,9 @@ impl Library {
             // Both are given back when the work ends, whichever way.
             let (slot, _reservation) = (slot, reservation);
             let route = mover::plan(&game.install_dir, &target_parent, &Fence::of_this_pc(), &others)?;
+            if mover::holds_others(&game, &route.source) {
+                return Err(MoveError::SourceShared.into());
+            }
             match sysinfo::System::new() {
                 Ok(mut system) => {
                     if mover::runs_inside(&tracker::snapshot(&mut system), &game, &route.source) {

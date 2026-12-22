@@ -18,9 +18,11 @@
 //!
 //! The folder always comes from the library record. Before anything is
 //! deleted it must pass the gates of a move (`mover::own_folder`: no link, no
-//! drive root, no shared, personal or system folder, no other game in it),
-//! must not hold a folder the user scans for games, and must not stand in the
-//! way of a download, an install or a save backup (`core::held_folders`).
+//! drive root, no shared, personal or system folder, no other game in it;
+//! `mover::holds_others`: nor one the library does not know), must not hold a
+//! folder the user scans for games, and must not stand in the way of a
+//! download, an install or a save backup (`core::held_folders`). A doubt that
+//! is no evidence only warns ([`UninstallPlan::unsure`]).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use super::model::{Game, Store};
 use super::mover::{self, Fence, MoveError};
+use super::scanner;
 use super::steam;
 use super::tracker::{is_under, normalize_path};
 use crate::core::busy::{BusyItem, BusyKind};
@@ -41,7 +44,7 @@ use crate::core::folder_remove::{Removal, TreeSize, remove_tree, tree_size};
 use crate::core::held_folders::{Held, Hold};
 use crate::core::inno;
 
-/// Names shown of what is in the folder.
+/// Names shown of what is in the folder, unless it is not clearly the game's.
 const SHOWN_CONTENTS: usize = 6;
 /// Inno's uninstaller works from a copy of itself and deletes the original
 /// last, a moment after the process we started is gone.
@@ -182,9 +185,12 @@ pub struct UninstallPlan {
     pub bytes: u64,
     /// Links and junctions in the folder: they (and it) stay.
     pub links: u64,
-    /// The first names in the folder, folders first.
+    /// The first names in the folder (all of them when `unsure`), folders first.
     pub contents: Vec<String>,
     pub more_contents: u64,
+    /// The folder may hold more than this game (`scanner::may_hold_others`):
+    /// the dialog says so, `contents` names everything.
+    pub unsure: bool,
     /// File name of the game's own uninstaller.
     pub uninstaller: Option<String>,
 }
@@ -256,6 +262,7 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
         links: 0,
         contents: Vec::new(),
         more_contents: 0,
+        unsure: false,
         uninstaller: None,
     };
     // Not `exists`: a folder that cannot be looked at is not a missing one.
@@ -279,7 +286,7 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
         None => Method::Folder,
     };
     if method == Method::Folder {
-        deletable(&folder, around)?;
+        deletable(game, &folder, around)?;
     } else if around.held.iter().any(|held| held.hold == Hold::InUse && held.blocks(&folder)) {
         return Err(UninstallError::InUse.into());
     }
@@ -289,16 +296,31 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
     };
     if measure {
         let TreeSize { files, bytes, links } = tree_size(&folder);
-        let (contents, more_contents) = contents_of(&folder);
-        plan = UninstallPlan { files, bytes, links, contents, more_contents, ..plan };
+        let unsure = method == Method::Folder && unsure(game, &stored, around);
+        let (contents, more_contents) = contents_of(&folder, if unsure { usize::MAX } else { SHOWN_CONTENTS });
+        plan = UninstallPlan { files, bytes, links, contents, more_contents, unsure, ..plan };
     }
     Ok(Route { plan, folder, uninstaller, steam_app_id: None })
 }
 
-/// The gates only deleting has, on top of `mover::own_folder`.
-fn deletable(folder: &Path, around: &Surroundings) -> Result<(), UninstallError> {
-    let key = |path: &Path| normalize_path(&resolved(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy());
+/// A comparable spelling: resolved when it exists, lower case.
+fn key(path: &Path) -> String {
+    normalize_path(&resolved(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy())
+}
+
+/// Nothing speaks against deleting the folder, but it may not be the game's alone.
+fn unsure(game: &Game, folder: &Path, around: &Surroundings) -> bool {
     let own = key(folder);
+    let scanned = around.scan_roots.iter().any(|root| key(Path::new(root)) == own);
+    game.store.is_none() && scanner::may_hold_others(folder, Path::new(&game.exe_path), scanned)
+}
+
+/// The gates only deleting has, on top of `mover::own_folder`.
+fn deletable(game: &Game, folder: &Path, around: &Surroundings) -> Result<(), UninstallError> {
+    let own = key(folder);
+    if mover::holds_others(game, folder) {
+        return Err(UninstallError::Shared);
+    }
     if around.fence.trees.iter().any(|tree| is_under(&own, &key(tree))) {
         return Err(UninstallError::Shared);
     }
@@ -313,15 +335,15 @@ fn deletable(folder: &Path, around: &Surroundings) -> Result<(), UninstallError>
     }
 }
 
-fn contents_of(folder: &Path) -> (Vec<String>, u64) {
+fn contents_of(folder: &Path, shown: usize) -> (Vec<String>, u64) {
     let Ok(read) = std::fs::read_dir(folder) else { return (Vec::new(), 0) };
     let mut names: Vec<(bool, String)> = read
         .filter_map(Result::ok)
         .map(|entry| (!entry.file_type().is_ok_and(|kind| kind.is_dir()), entry.file_name().to_string_lossy().into_owned()))
         .collect();
     names.sort_by_key(|(is_file, name)| (*is_file, name.to_lowercase()));
-    let more = names.len().saturating_sub(SHOWN_CONTENTS) as u64;
-    (names.into_iter().take(SHOWN_CONTENTS).map(|(_, name)| name).collect(), more)
+    let more = names.len().saturating_sub(shown) as u64;
+    (names.into_iter().take(shown).map(|(_, name)| name).collect(), more)
 }
 
 // ── The work ──────────────────────────────────────────────────────────────
@@ -575,6 +597,53 @@ mod tests {
             assert_eq!(code_of(plan(&record(&shared, None)?, &pc, UNLISTED)), "uninstall.shared", "{}", shared.display());
         }
         assert!(bench.dir.join("h.exe").exists());
+        bench.clean()
+    }
+
+    /// A folder with a loose exe that was added by hand, among other things.
+    fn collection(base: &Path, name: &str, files: &[&str]) -> AppResult<Game> {
+        let dir = base.join(name);
+        for file in ["h.exe"].iter().chain(files) {
+            let path = dir.join(file);
+            fs::create_dir_all(path.parent().unwrap_or(&dir))?;
+            fs::write(path, b"x")?;
+        }
+        record(&dir, None)
+    }
+
+    #[test]
+    fn a_folder_around_other_games_is_refused_whatever_it_is_called() -> AppResult<()> {
+        let base = resolved(&scratch("gone-collection")?)?;
+        let games = ["Other\\Other.exe", "Third\\Third.exe", "notes.txt"];
+        for name in ["Oyunlar", "Karisik"] {
+            let game = collection(&base, name, &games)?;
+            assert_eq!(code_of(plan(&game, &alone(), UNLISTED)), "uninstall.shared", "{name}");
+            let around = Surroundings { scan_roots: vec![game.install_dir.clone()], ..alone() };
+            assert_eq!(code_of(check(&game, &around, UNLISTED)), "uninstall.shared", "{name}: the folder the user scans");
+        }
+        // Its own uninstaller takes only its own files.
+        fs::write(base.join("Karisik").join("unins000.exe"), b"x")?;
+        fs::write(base.join("Karisik").join("unins000.dat"), b"x")?;
+        assert_eq!(plan(&record(&base.join("Karisik"), None)?, &alone(), UNLISTED)?.plan.method, Method::Own);
+        assert!(base.join("Karisik").join("Other").join("Other.exe").exists());
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_doubt_about_the_folder_is_said_and_everything_in_it_is_named() -> AppResult<()> {
+        let base = resolved(&scratch("gone-unsure")?)?;
+        let files = ["Notes\\x.txt", "a.zip", "b.zip", "c.zip", "d.zip", "e.zip", "f.zip"];
+        let route = plan(&collection(&base, "Karisik", &files)?, &alone(), UNLISTED)?;
+        assert_eq!((route.plan.method, route.plan.unsure), (Method::Folder, true));
+        assert_eq!((route.plan.contents.len(), route.plan.more_contents), (8, 0));
+
+        let bench = Bench::new("gone-sure")?;
+        assert!(!bench.plan(&alone())?.plan.unsure, "a game's own folder");
+        fs::remove_file(bench.dir.join("h.exe"))?;
+        let left = bench.plan(&alone())?;
+        assert_eq!((left.plan.method, left.plan.unsure), (Method::Folder, false), "what an uninstaller left");
+        fs::remove_dir_all(base)?;
         bench.clean()
     }
 

@@ -227,6 +227,7 @@ export const library: Messages["library"] = {
       folder: "It has no uninstaller; the game's folder is deleted permanently.",
       record: "The game's folder is already gone.",
     },
+    unsure: "There may be more than the game in this folder. Removing it from the disk deletes everything listed below.",
     folder: "Game folder",
     size: "Size",
     contentsTerm: "Contents",

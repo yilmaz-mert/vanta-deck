@@ -129,6 +129,11 @@ const SHARED_FOLDERS: &[&str] = &[
     "steamapps",
     "common",
     "games",
+    "my games",
+    "oyunlar",
+    "oyunlarım",
+    "oyunlarim",
+    "emulators",
 ];
 
 /// Lower-case, backslash-separated, no `\\?\` prefix, no trailing slash.
@@ -683,6 +688,10 @@ mod tests {
         assert_eq!(claimable_dir(r"C:\"), None);
         assert_eq!(claimable_dir(r"C:\Program Files"), None);
         assert_eq!(claimable_dir(r"D:\SteamLibrary\steamapps\common"), None);
+        for collection in ["Oyunlar", "OYUNLARIM", "Oyunlarım", "My Games", "Emulators"] {
+            assert_eq!(claimable_dir(&format!(r"D:\{collection}")), None, "{collection}");
+        }
+        assert!(claimable_dir(r"D:\Oyunlar\Hades").is_some());
         assert_eq!(claimable_dir(r"D:\Hades").as_deref(), Some(r"d:\hades"));
     }
 
