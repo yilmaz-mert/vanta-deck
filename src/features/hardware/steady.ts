@@ -13,7 +13,8 @@
 
 export const SHOW_AFTER_MS = 3000;
 export const HIDE_AFTER_MS = 6000;
-const AT_ONCE: ReadonlySet<string> = new Set(["hardware.critical"]);
+/** One warns of danger; the other does not come and go, so it is not to push the page down later. */
+const AT_ONCE: ReadonlySet<string> = new Set(["hardware.critical", "hardware.alreadyFixed"]);
 
 export interface Seen<P extends { code: string }> {
   problem: P;
