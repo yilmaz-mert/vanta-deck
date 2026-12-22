@@ -28,6 +28,8 @@ pub struct Ready {
     pub file_indices: Vec<usize>,
     /// Indices of padding files: always downloaded with any selection.
     pub padding_indices: Vec<usize>,
+    /// Where it came from, for the log: `catalog`, `magnet` (pasted) or `file`.
+    pub kind: &'static str,
 }
 
 impl Ready {
@@ -133,6 +135,7 @@ mod tests {
             info_hash: "00".into(),
             file_indices: vec![0],
             padding_indices: vec![],
+            kind: "magnet",
         }
     }
 

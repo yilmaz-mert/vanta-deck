@@ -4,6 +4,7 @@
  * when the splash makes way the content fades in, in the same moment.
  * `main_ready` waits for the first page's data (at most 1.5 s).
  */
+import { mark, pageMarks } from "@/lib/page-marks";
 import { events, ipc } from "@/lib/tauri";
 import { useCloud } from "./cloud";
 import { useLibrary } from "./library";
@@ -28,10 +29,14 @@ function fontsSettled(): Promise<void> {
  * The overview's first look needs the library and the cloud status: before
  * them it would say "no games", "0" and "not connected", and a moment later
  * the truth. The page counts as ready once both have answered (or failed).
+ * The log's `data` mark is set only then, not when the wait ran out.
  */
 function dataSettled(): Promise<void> {
   const settled = () => useLibrary.getState().load !== "loading" && useCloud.getState().load !== "loading";
-  if (settled()) return Promise.resolve();
+  if (settled()) {
+    mark("data");
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     const offs: Array<() => void> = [];
     const done = () => {
@@ -41,7 +46,9 @@ function dataSettled(): Promise<void> {
     };
     const timer = window.setTimeout(done, DATA_MS);
     const check = () => {
-      if (settled()) done();
+      if (!settled()) return;
+      mark("data");
+      done();
     };
     offs.push(useLibrary.subscribe(check), useCloud.subscribe(check));
   });
@@ -64,7 +71,7 @@ export function announceMain(): void {
     .onSplashOver(arrive)
     .then(dataSettled)
     .then(fontsSettled)
-    .then(() => ipc.mainReady())
+    .then(() => ipc.mainReady(pageMarks()))
     .then((waiting) => {
       // No splash, or a page loaded again long after it.
       if (!waiting) arrive();

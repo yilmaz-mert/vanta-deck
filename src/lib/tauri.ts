@@ -35,6 +35,17 @@ export interface AppInfo {
   dataDir: string;
 }
 
+/**
+ * `core::timing::PageMarks`: milliseconds since the page began. A missing one
+ * did not come; Rust takes any value and never refuses the call for it.
+ */
+export interface PageMarks {
+  script?: number;
+  commit?: number;
+  data?: number;
+  sent: number;
+}
+
 /** `core::autostart::StartWithWindows`: `elsewhere` = Windows starts another copy of Vanta Deck. */
 export type StartWithWindows = "off" | "on" | "elsewhere";
 
@@ -1883,10 +1894,10 @@ interface Commands {
   confirm_quit: { args: NoArgs; result: void };
   splash_show: { args: NoArgs; result: void };
   splash_done: { args: NoArgs; result: void };
-  main_ready: { args: NoArgs; result: boolean };
+  main_ready: { args: { marks: PageMarks }; result: boolean };
   main_sleep_answer: { args: { leaves: unknown }; result: void };
   take_missed_events: { args: NoArgs; result: unknown[] };
-  tray_widget_ready: { args: NoArgs; result: void };
+  tray_widget_ready: { args: { marks: PageMarks }; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
   scan_folder: { args: { path: string }; result: ScanReport };
@@ -2155,7 +2166,7 @@ export const ipc = {
   /** Main window only: the release page of the version on offer (an address Rust builds). */
   updateOpenNotes: () => call("update_open_notes", {}),
   /** Main window only: the page has rendered. `true` = the opening animation is still up. */
-  mainReady: () => call("main_ready", {}),
+  mainReady: (marks: PageMarks) => call("main_ready", { marks }),
   /**
    * Main window only: the answer to `events.onMaySleep`. `null` = stay; otherwise
    * what the next page gets back as `window.__VANTA_WOKE__` (plain JSON, at most 256 KiB).
@@ -2172,7 +2183,7 @@ export const ipc = {
       return missed ? [missed] : [];
     }),
   /** Tray widget only: its page has drawn, the window may be shown. */
-  trayWidgetReady: () => call("tray_widget_ready", {}),
+  trayWidgetReady: (marks: PageMarks) => call("tray_widget_ready", { marks }),
   /** The splash window only. */
   splash: {
     /** The first frame is drawn: the window may be seen. */

@@ -154,8 +154,22 @@ impl<S> SessionSlot<S> {
 
 /// A source checked on the Rust side, ready to be read.
 enum Source {
+    /// A magnet the catalog sent.
+    Catalog(String),
+    /// A magnet the user pasted.
     Magnet(String),
     File(PathBuf),
+}
+
+impl Source {
+    /// The word for the log: never the link or the path.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Catalog(_) => "catalog",
+            Self::Magnet(_) => "magnet",
+            Self::File(_) => "file",
+        }
+    }
 }
 
 /// Cheap `Clone` handle; all clones share state.
@@ -615,8 +629,9 @@ impl Torrents {
 
     /// Reads the metadata only: no file is created and no piece downloaded.
     async fn resolve(&self, source: Source) -> AppResult<Ready> {
+        let kind = source.kind();
         let add = match source {
-            Source::Magnet(link) => AddTorrent::from_url(link),
+            Source::Catalog(link) | Source::Magnet(link) => AddTorrent::from_url(link),
             Source::File(path) => AddTorrent::from_bytes(read_torrent_file(path).await?),
         };
         let session = self.session().await?;
@@ -633,7 +648,7 @@ impl Torrents {
             return Err(AppError::Conflict(ALREADY_ADDED.into()));
         }
         let destination = self.preview_destination().await?;
-        ready_from(&listed, destination)
+        ready_from(&listed, destination, kind)
     }
 
     // ── Downloads ────────────────────────────────────────────────────────
@@ -645,6 +660,7 @@ impl Torrents {
         // preview is used up even if the folder or the plan is refused below.
         let ready = lock(&self.inner.inspections).take_ready(id, unix_now())?;
         let only_files = ready.only_files(selected_files)?;
+        let all_files = only_files.is_none();
         let plan = match plan {
             Some(plan) => Some(self.checked_plan(plan, ready.preview.name.clone(), None).await?),
             None => None,
@@ -691,6 +707,8 @@ impl Torrents {
             tracing::warn!(error = %err, "could not remove an unused download folder");
         }
         result?;
+        // The size of the whole torrent; no name, no folder.
+        tracing::info!(kind = ready.kind, bytes = ready.preview.total_bytes, all_files, "download added");
         if let Some(plan) = plan {
             self.save_plan(ready.info_hash, plan).await?;
         }
@@ -2259,7 +2277,7 @@ impl Torrents {
 
     fn requested(&self, source: DownloadSource, title: String) {
         let DownloadSource::Magnet(link) = source;
-        if let Err(err) = magnet::parse_listed(&link).and_then(|link| self.begin(Source::Magnet(link), title.clone())) {
+        if let Err(err) = magnet::parse_listed(&link).and_then(|link| self.begin(Source::Catalog(link), title.clone())) {
             // No preview id exists yet; `0` is never issued and only shows the error.
             self.confirm(InspectUpdate { id: 0, title, state: InspectState::failed(&err) });
         }
@@ -2599,7 +2617,7 @@ fn limit_bps(kbps: Option<u32>) -> Option<NonZeroU32> {
     kbps.and_then(|k| NonZeroU32::new(k.saturating_mul(1024)))
 }
 
-fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Ready> {
+fn ready_from(listed: &ListOnlyResponse, destination: PathBuf, kind: &'static str) -> AppResult<Ready> {
     let mut files = Vec::new();
     let mut file_indices = Vec::new();
     let mut padding_indices = Vec::new();
@@ -2630,7 +2648,7 @@ fn ready_from(listed: &ListOnlyResponse, destination: PathBuf) -> AppResult<Read
             .collect(),
         destination: destination.to_string_lossy().into_owned(),
     };
-    Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash, file_indices, padding_indices })
+    Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash, file_indices, padding_indices, kind })
 }
 
 /// The piece map of an unfinished torrent, folded into `pieces::BINS` bins,

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { announceMain } from "@/app/arrival";
 import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
@@ -27,6 +27,7 @@ import "@/features/settings/settingsCommands";
 import { UpdateQuestion } from "@/features/update";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
+import { mark } from "@/lib/page-marks";
 import { events } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { QuitHost } from "./QuitHost";
@@ -77,6 +78,8 @@ export function MainShell() {
   const page = useUiStore((s) => s.page);
   const detailGameId = useUiStore((s) => s.detailGameId);
   const scrollRoot = usePageScroll();
+
+  useLayoutEffect(() => mark("commit"), []);
 
   useEffect(() => {
     announceMain();

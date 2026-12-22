@@ -20,6 +20,7 @@ use crate::core::db::{self, Db};
 use crate::core::error::AppResult;
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
+use crate::core::timing::{self, Steps};
 use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, retired, secrets, shell, splash, start_error, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
@@ -34,6 +35,7 @@ use crate::modules::update::{self, commands as update_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
+    let mut steps = Steps::begin();
     let context = tauri::generate_context!();
     // Kept until the app exits: dropping it writes out the log file's queue.
     let logging = logging::init(&context.config().identifier);
@@ -69,7 +71,7 @@ pub fn run() {
         .setup({
             let (bus, busy, logging) = (bus.clone(), busy.clone(), Arc::clone(&logging));
             move |app| {
-                if let Err(err) = start(app, &bus, &busy, log_dir.as_deref()) {
+                if let Err(err) = start(app, &bus, &busy, log_dir.as_deref(), &mut steps) {
                     tracing::error!(error = %err, "the app could not start");
                     // The box may stay open for hours. What already runs must
                     // not go on behind it: installs, rules, sleep.
@@ -314,8 +316,10 @@ pub fn run() {
     }
 }
 
-/// Opens the database, starts the modules and builds the windows.
-fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Path>) -> AppResult<()> {
+/// Opens the database, starts the modules and builds the windows. `steps`
+/// has run since the process began; the log gets what each part took.
+fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Path>, steps: &mut Steps) -> AppResult<()> {
+    steps.done("tauri");
     let holders = HeldFolders::default();
     secrets::init(&app.config().identifier);
     logging::check_dir(log_dir, &app.path().app_log_dir()?);
@@ -325,23 +329,37 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     let db = Db::open(&data_dir.join(db::DB_FILE))?;
     app.manage(db.clone());
     retired::spawn_cleanup(&data_dir);
+    steps.done("db");
     library::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    steps.done("library");
     catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+    steps.done("catalog");
     torrent::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    steps.done("torrent");
     storage::init(app.handle(), db.clone(), &data_dir);
+    steps.done("storage");
     maintenance::init(app.handle(), db.clone(), &data_dir);
+    steps.done("maintenance");
     network::init(app.handle(), db.clone(), bus)?;
+    steps.done("network");
     hardware::init(app.handle(), db.clone(), bus)?;
+    steps.done("hardware");
     automation::init(app.handle(), db.clone(), bus.clone(), busy.clone());
+    steps.done("automation");
     cloud_save::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    steps.done("cloud_save");
     update::init(app.handle(), db, busy, &data_dir, wind_down)?;
+    steps.done("update");
     main_sleep::init(app.handle(), bus);
     // After every state a page may ask for, before anything that looks up a window.
-    appearance::create_windows(app, &data_dir)?;
+    appearance::create_windows(app, &data_dir, steps)?;
     tray::init(app.handle())?;
     shell::init(app.handle());
     shell::windows_built(app.handle());
-    tracing::info!("Vanta Deck ready");
+    steps.done("tray");
+    // A development build writes into the same log as the installed app.
+    let build = if cfg!(debug_assertions) { "dev" } else { "release" };
+    tracing::info!(version = %app.package_info().version, build, total_ms = timing::ms(steps.total()), %steps, "Vanta Deck ready");
     Ok(())
 }
 

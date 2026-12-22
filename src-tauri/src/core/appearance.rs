@@ -35,6 +35,7 @@ use super::error::{AppError, AppResult};
 use super::{autostart, away_log};
 use super::shell::MAIN_WINDOW;
 use super::splash::{self, SPLASH_WINDOW};
+use super::timing::Steps;
 use super::tray;
 
 /// Payload: [`Appearance`]. Mirrored in `src/lib/tauri.ts`.
@@ -412,7 +413,7 @@ fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
+pub fn create_windows(app: &App, data_dir: &Path, steps: &mut Steps) -> AppResult<()> {
     let store = AppearanceStore::open(data_dir);
     let appearance = store.get();
     app.manage(store);
@@ -440,6 +441,7 @@ pub fn create_windows(app: &App, data_dir: &Path) -> AppResult<()> {
         if wanted {
             let main = config.label == MAIN_WINDOW;
             build(app.handle(), config, &appearance, splash && main, false, None)?;
+            steps.done(if main { "main_window" } else { "splash_window" });
         }
     }
     Ok(())

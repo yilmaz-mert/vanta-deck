@@ -45,6 +45,7 @@ use super::busy::Busy;
 use super::error::{AppError, AppResult};
 use super::main_sleep;
 use super::splash;
+use super::timing::{self, PageMarks};
 
 pub const MAIN_WINDOW: &str = "main";
 /// Emitted to `main` when the global shortcut fires. Mirrored in `src/lib/tauri.ts`.
@@ -94,7 +95,7 @@ pub struct ShellState {
     /// `main` is being built; it is shown when its page has drawn.
     building: AtomicBool,
     /// Where the page of the `main` being built says that it has drawn.
-    drawn: Mutex<Option<oneshot::Sender<()>>>,
+    drawn: Mutex<Option<oneshot::Sender<PageMarks>>>,
     mailbox: Mutex<Mailbox>,
 }
 
@@ -207,12 +208,18 @@ pub fn main_listens(app: &AppHandle) -> bool {
 }
 
 /// `main`'s page has drawn and listens (`main_ready`): a `main` being built
-/// may be shown, and the events that waited for it go now.
-pub fn main_drawn(app: &AppHandle) {
+/// may be shown, and the events that waited for it go now. `marks` go into
+/// the line of that build; the `main` of the start, and a page that answered
+/// too late, get a line of their own.
+pub fn main_drawn(app: &AppHandle, marks: PageMarks) {
     let Some(shell) = app.try_state::<ShellState>() else { return };
-    if let Some(drawn) = shell.drawn.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        // Nobody waits any more: the window was shown without the answer.
-        let _ = drawn.send(());
+    let waiting = shell.drawn.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let unread = match waiting {
+        Some(drawn) => drawn.send(marks).err(),
+        None => Some(marks),
+    };
+    if let Some(PageMarks { script, commit, data, sent }) = unread {
+        tracing::info!(script_ms = script, commit_ms = commit, data_ms = data, sent_ms = sent, "main window's page drawn");
     }
     let waited = shell.mailbox().open();
     for letter in waited {
@@ -347,10 +354,20 @@ async fn build_unseen(app: &AppHandle) -> AppResult<WebviewWindow> {
     })
     .await??;
     let built = started.elapsed();
-    if tokio::time::timeout(READY_WAIT, seen).await.is_err() {
+    let marks = tokio::time::timeout(READY_WAIT, seen).await;
+    if marks.is_err() {
         tracing::warn!("the main window's page did not answer in time; taking it as it is");
     }
-    tracing::info!(window_ms = built.as_millis(), drawn_ms = started.elapsed().as_millis(), "main window built");
+    let PageMarks { script, commit, data, sent } = marks.ok().and_then(Result::ok).unwrap_or_default();
+    tracing::info!(
+        window_ms = timing::ms(built),
+        drawn_ms = timing::ms(started.elapsed()),
+        script_ms = script,
+        commit_ms = commit,
+        data_ms = data,
+        sent_ms = sent,
+        "main window built"
+    );
     Ok(main)
 }
 

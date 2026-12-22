@@ -315,6 +315,18 @@ fn replace_word_slow(line: &str, word: &str, mask: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_times_of_the_start_and_the_windows_leave_as_they_are() {
+        for line in [
+            "Vanta Deck ready version=0.2.4 build=\"dev\" total_ms=812 steps=tauri_ms:90,db_ms:12,main_window_ms:180",
+            "opening animation over shown_ms=310 played_ms=2700 over_ms=5000 ended_by=\"limit\"",
+            "tray widget built window_ms=120 drawn_ms=395 script_ms=60 commit_ms=81 data_ms=90 sent_ms=97",
+            "download added kind=\"catalog\" bytes=1048576 all_files=true",
+        ] {
+            assert_eq!(redact_line(line, &Known::default()), line);
+        }
+    }
+
     fn known() -> Known {
         Known { user: Some("Mert Y".into()), computer: Some("MERT-PC".into()), home: Some(r"C:\Users\Mert Y".into()) }
     }

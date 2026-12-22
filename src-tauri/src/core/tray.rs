@@ -38,6 +38,7 @@ use tokio::sync::oneshot;
 use super::appearance::{self, AppearanceStore, Locale, system_locale};
 use super::error::AppResult;
 use super::shell;
+use super::timing::{self, PageMarks};
 
 pub const WIDGET_WINDOW: &str = "tray-widget";
 
@@ -79,7 +80,7 @@ struct WidgetState {
     /// A download or an install runs.
     working: AtomicBool,
     /// Where the page of the window being built says that it has drawn.
-    drawn: Mutex<Option<oneshot::Sender<()>>>,
+    drawn: Mutex<Option<oneshot::Sender<PageMarks>>>,
     /// Grows each time the widget is asked for and when work ends: whoever
     /// waited to close it finds another number and leaves it to the next one.
     uses: AtomicU64,
@@ -193,11 +194,16 @@ pub fn toggle_tray_widget(app: AppHandle) -> AppResult<()> {
 }
 
 /// The widget's page has drawn what it shows: no empty window is seen.
+/// `marks`: when it got where, for the log.
 #[tauri::command]
-pub fn tray_widget_ready(app: AppHandle) {
-    if let Some(drawn) = app.state::<WidgetState>().drawn.lock().unwrap_or_else(PoisonError::into_inner).take() {
+pub fn tray_widget_ready(app: AppHandle, marks: Option<PageMarks>) {
+    let marks = marks.unwrap_or_default();
+    let waiting = app.state::<WidgetState>().drawn.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(drawn) = waiting
+        && let Err(PageMarks { script, commit, data, sent }) = drawn.send(marks)
+    {
         // Nobody waits any more: the window was shown without the answer.
-        let _ = drawn.send(());
+        tracing::info!(script_ms = script, commit_ms = commit, data_ms = data, sent_ms = sent, "tray widget's page drawn late");
     }
 }
 
@@ -335,10 +341,20 @@ async fn build_hidden(app: &AppHandle) -> AppResult<WebviewWindow> {
     let handle = app.clone();
     let widget = tauri::async_runtime::spawn_blocking(move || appearance::create_widget(&handle)).await??;
     let built = started.elapsed();
-    if tokio::time::timeout(READY_WAIT, seen).await.is_err() {
+    let marks = tokio::time::timeout(READY_WAIT, seen).await;
+    if marks.is_err() {
         tracing::warn!("the tray widget's page did not answer in time; taking it as it is");
     }
-    tracing::info!(window_ms = built.as_millis(), drawn_ms = started.elapsed().as_millis(), "tray widget built");
+    let PageMarks { script, commit, data, sent } = marks.ok().and_then(Result::ok).unwrap_or_default();
+    tracing::info!(
+        window_ms = timing::ms(built),
+        drawn_ms = timing::ms(started.elapsed()),
+        script_ms = script,
+        commit_ms = commit,
+        data_ms = data,
+        sent_ms = sent,
+        "tray widget built"
+    );
     Ok(widget)
 }
 

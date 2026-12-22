@@ -22,6 +22,7 @@ import { OnFor } from "@/features/game-mode/OnFor";
 import { useT } from "@/i18n";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { formatEta, formatPercent, formatSpeed } from "@/lib/format";
+import { mark, pageMarks } from "@/lib/page-marks";
 import { errorMessage, type Game, type GameModeView, type InstallProgress, ipc } from "@/lib/tauri";
 import { installBarState, installRatio, rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
@@ -67,11 +68,14 @@ export function TrayWidget() {
   const [listRef, rowCount] = useFitRows();
   const rows = listGames(games, running, playing?.game.id ?? idle?.id ?? null, rowCount);
 
+  useLayoutEffect(() => mark("commit"), []);
+
   // Rust builds the window hidden and shows it once everything stands: no empty card, nothing that moves.
   useEffect(() => {
     if (!complete) return;
+    mark("data");
     const frame = requestAnimationFrame(() => {
-      ipc.trayWidgetReady().catch((err: unknown) => console.error("widget ready failed", err));
+      ipc.trayWidgetReady(pageMarks()).catch((err: unknown) => console.error("widget ready failed", err));
     });
     return () => cancelAnimationFrame(frame);
   }, [complete]);
