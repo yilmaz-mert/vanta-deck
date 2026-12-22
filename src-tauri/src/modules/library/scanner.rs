@@ -199,6 +199,13 @@ const ENGINE_DIRS: &[&str] = &[
     "release",
 ];
 
+/// The [`ENGINE_DIRS`] only programs have. The others are words any folder may
+/// be called ([`game_root`]).
+const PROGRAM_DIRS: &[&str] = &["binaries", "bin", "bin32", "bin64", "x64", "x86", "win32", "win64"];
+
+/// Files that make the folder they lie in one where a program is written.
+const PROJECT_FILES: &[&str] = &["sln", "slnx", "vcxproj", "csproj", "uproject"];
+
 /// File-stem prefixes of executables that are never the game.
 const NOISE_PREFIXES: &[&str] = &[
     "unins",
@@ -728,6 +735,16 @@ impl Walk<'_> {
             .any(|f| name_score(&stem_of(&f.path), &folder) >= SELF_NAMED)
     }
 
+    /// `true` when `child` looks like a game of its own, not like a part of the
+    /// one around it.
+    fn is_game_beside(&mut self, child: &Path) -> bool {
+        let name = name_of(child);
+        if is_engine_dir(&name) || NOT_A_GAME_DIRS.contains(&folder_key(&name).as_str()) {
+            return false;
+        }
+        self.list(child).is_some_and(|listing| self.has_game_exe(&listing))
+    }
+
     /// A folder that looks like a game but really holds games: two or more
     /// game-like sub-folders, or — when only a stray direct exe made it look
     /// like a game — one self-named game below it. Never when its own exe is
@@ -742,10 +759,8 @@ impl Walk<'_> {
         }
         let stray = listing.exes.iter().any(|(p, _)| !is_noise(&stem_of(p))) && !listing.dirs.iter().any(|d| is_engine_dir(&name_of(d)));
         let (mut games, mut self_named) = (0, 0);
-        let part_of_a_game = |name: String| is_engine_dir(&name) || NOT_A_GAME_DIRS.contains(&folder_key(&name).as_str());
-        for child in listing.dirs.iter().filter(|d| !part_of_a_game(name_of(d))) {
-            let Some(child_listing) = self.list(child) else { continue };
-            if !self.has_game_exe(&child_listing) {
+        for child in &listing.dirs {
+            if !self.is_game_beside(child) {
                 continue;
             }
             games += 1;
@@ -848,41 +863,78 @@ pub fn holds_several_games(dir: &Path, exe: Option<&Path>) -> bool {
     list(dir).is_some_and(|listing| walk.holds_several_games(dir, &listing))
 }
 
-/// The folder of the game an `.exe` picked by hand belongs to, where a scan
-/// would see it: above the engine folders the exe lies in, and above an Unreal
-/// project whose neighbour is `Engine`. As high as `is_own` allows (a folder
-/// above may not be this game's), at least the exe's own folder. Blocking.
+/// Whether a game lies in `dir`, a folder above the `bin` or `x64` of another
+/// one: one is enough, and no name speaks against it. Never in an Unreal root.
+/// Blocking.
+pub fn holds_game_beside(dir: &Path) -> bool {
+    let (known, hidden) = (HashSet::new(), HashSet::new());
+    let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+    list(dir).is_some_and(|listing| {
+        !listing.dirs.iter().any(|d| name_of(d).eq_ignore_ascii_case("engine")) && listing.dirs.iter().any(|d| walk.is_game_beside(d))
+    })
+}
+
+/// Whether a program is written in `dir`: its project file or `.git` is there.
+fn holds_source_code(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else { return false };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        name_of(&path).eq_ignore_ascii_case(".git")
+            || path.extension().is_some_and(|ext| PROJECT_FILES.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+    })
+}
+
+/// The folder of the game an `.exe` picked by hand belongs to: above the
+/// engine folders the exe lies in, and above an Unreal project whose neighbour
+/// is `Engine`. Out of [`PROGRAM_DIRS`] always; out of a folder with an
+/// ordinary name (`Game`, `Data`) only into one named like the exe; out of
+/// `Release`, where compilers put what they build, never, nor into a folder of
+/// source code. As high as `is_own` allows (a folder above may not be this
+/// game's), at least the exe's own folder. Blocking.
 pub fn game_root(exe: &Path, is_own: &dyn Fn(&Path) -> bool) -> PathBuf {
     let own = exe.parent().unwrap_or(exe);
+    let stem = stem_of(exe);
+    // An exe called `game` is named like any folder of games.
+    let named = |dir: &Path| !is_engine_dir(&stem) && name_score(&stem, &name_of(dir)) >= SELF_NAMED;
     let mut climbed = Vec::new();
-    let (mut dir, mut in_binaries) = (own, false);
+    let (mut dir, mut in_binaries, mut needs_name) = (own, false, false);
     while let Some(above) = dir.parent() {
         let name = name_of(dir);
         let unreal = in_binaries && above.join("Engine").is_dir();
-        if !unreal && !is_engine_dir(&name) {
+        if !unreal && (!is_engine_dir(&name) || name.eq_ignore_ascii_case("release")) {
             break;
         }
-        climbed.push(above);
+        needs_name |= !unreal && !PROGRAM_DIRS.contains(&name.to_lowercase().as_str());
+        climbed.push((above, needs_name));
         in_binaries = name.eq_ignore_ascii_case("binaries");
         dir = above;
     }
-    climbed.into_iter().rev().find(|dir| is_own(dir)).unwrap_or(own).to_path_buf()
+    let fits = |(dir, needs_name): &(&Path, bool)| (!needs_name || named(dir)) && !holds_source_code(dir) && is_own(dir);
+    climbed.into_iter().rev().find(fits).map_or(own, |(dir, _)| dir).to_path_buf()
 }
 
 /// Whether other things than the game may lie in `dir`, though no second game
 /// was found: `exe` is not named after it, and folders no game engine makes
-/// are in it, or `exe` is (or was) directly in it and the user scans `dir` for
-/// games (`scanned`). A game with an odd exe name looks the same. Blocking.
+/// are in it, or files lie beside the folder `exe` is in, or `exe` is (or was)
+/// directly in it and the user scans `dir` for games (`scanned`). A game with
+/// an odd exe name looks the same. Blocking.
 pub fn may_hold_others(dir: &Path, exe: &Path, scanned: bool) -> bool {
     let same = |a: &Path, b: &Path| path_key(&a.to_string_lossy()) == path_key(&b.to_string_lossy());
     if name_score(&stem_of(exe), &name_of(dir)) >= SELF_NAMED {
         return false;
     }
-    let scanned = scanned && exe.parent().is_some_and(|parent| same(parent, dir));
+    let direct = exe.parent().is_some_and(|parent| same(parent, dir));
     let Ok(entries) = fs::read_dir(dir) else { return false };
-    let dirs: Vec<String> =
-        entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    !dirs.iter().any(|d| d.eq_ignore_ascii_case("engine")) && (scanned || dirs.iter().any(|d| !is_engine_dir(d)))
+    let (mut dirs, mut files) = (Vec::new(), false);
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            dirs.push(entry.file_name().to_string_lossy().into_owned());
+        } else {
+            files = true;
+        }
+    }
+    let loose = if direct { scanned } else { files };
+    !dirs.iter().any(|d| d.eq_ignore_ascii_case("engine")) && (loose || dirs.iter().any(|d| !is_engine_dir(d)))
 }
 
 /// How far the best `.exe` must lead the next for [`clear_game`].
@@ -1576,6 +1628,7 @@ mod tests {
             ("Satisfactory/FactoryGame/x.pak", 1),
             ("Witcher/bin/x64/w3.exe", 1),
             ("Witcher/content/x", 1),
+            ("Tools Only/bin/x.exe", 1),
         ])?;
         let doubt = |dir: &str, exe: &str, scanned: bool| may_hold_others(&tree.0.join(dir), &tree.0.join(dir).join(exe), scanned);
         assert!(doubt("Mixed", "a.exe", false));
@@ -1586,7 +1639,55 @@ mod tests {
         assert!(!doubt("Satisfactory", "FactoryGame.exe", true), "an Unreal root is one game");
         assert!(!doubt("Witcher", "bin\\x64\\witcher.exe", true));
         assert!(doubt("Witcher", "bin\\x64\\w3.exe", false), "an odd name from below is no better");
-        assert!(!doubt("Hades", "data\\x.exe", true), "its data folder makes it a game's");
+        assert!(doubt("Hades", "data\\x.exe", false), "loose files beside the folder the game is in");
+        assert!(!doubt("Tools Only", "bin\\x.exe", true), "nothing else is there");
+        Ok(())
+    }
+
+    #[test]
+    fn an_ordinary_folder_is_left_only_for_one_named_like_the_exe() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("ELDEN RING/Game/eldenring.exe", 1),
+            ("Foo/data/bin/foo.exe", 1),
+            ("Stuff/Game/foo.exe", 1),
+            ("Stuff/photo.jpg", 1),
+            ("Game Stuff/Game/game.exe", 1),
+            ("Stuff/Live/bin/foo.exe", 1),
+            ("Stray/Engine/x.dll", 1),
+            ("Stray/Game/Binaries/Win64/Hk.exe", 1),
+        ])?;
+        let root = |exe: &str| {
+            let dir = game_root(&tree.0.join(exe.replace('/', "\\")), &|dir| dir.starts_with(&tree.0) && dir != tree.0);
+            dir.strip_prefix(&tree.0).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default()
+        };
+        assert_eq!(root("ELDEN RING/Game/eldenring.exe"), "ELDEN RING");
+        assert_eq!(root("Foo/data/bin/foo.exe"), "Foo");
+        assert_eq!(root("Stuff/Game/foo.exe"), "Stuff/Game", "nothing ties the game to the folder above");
+        assert_eq!(root("Game Stuff/Game/game.exe"), "Game Stuff/Game", "an exe called game names no game");
+        assert_eq!(root("Stuff/Live/bin/foo.exe"), "Stuff/Live");
+        assert_eq!(root("Stray/Game/Binaries/Win64/Hk.exe"), "Stray", "Engine beside it says enough");
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_built_here_never_takes_its_source_code_along() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("MySolution/x64/Release/MySolution.exe", 1),
+            ("MySolution/main.cpp", 1),
+            ("Plain/Release/Plain.exe", 1),
+            ("Solved/bin/x64/Solved.exe", 1),
+            ("Solved/Solved.sln", 1),
+            ("Cloned/bin/Cloned.exe", 1),
+            ("Cloned/.git/HEAD", 1),
+        ])?;
+        let root = |exe: &str| {
+            let dir = game_root(&tree.0.join(exe.replace('/', "\\")), &|dir| dir.starts_with(&tree.0) && dir != tree.0);
+            dir.strip_prefix(&tree.0).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default()
+        };
+        assert_eq!(root("MySolution/x64/Release/MySolution.exe"), "MySolution/x64/Release");
+        assert_eq!(root("Plain/Release/Plain.exe"), "Plain/Release");
+        assert_eq!(root("Solved/bin/x64/Solved.exe"), "Solved/bin");
+        assert_eq!(root("Cloned/bin/Cloned.exe"), "Cloned/bin");
         Ok(())
     }
 

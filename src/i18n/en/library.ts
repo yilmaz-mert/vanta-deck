@@ -190,7 +190,7 @@ export const library: Messages["library"] = {
     storeLaunchOff: (store) =>
       `Launching through ${store} was turned off, so the game now starts from its .exe in the new folder. Once ${store} sees the new folder, turn it back on in the Installation section of the game page.`,
   },
-  innerFolder: (name) => `"${name}" may be only a part of the game; the rest stays untouched. To let Vanta find the whole folder, open the game in Edit and save it.`,
+  innerFolder: (name) => `"${name}" may be only a part of the game; the rest stays untouched. If you open the game in Edit and save it, Vanta looks for the whole folder again; when it isn't sure, it keeps this one.`,
   presence: {
     gone: (title) => `${title} left the library`,
     goneMany: (n) => `${games(n)} left the library`,

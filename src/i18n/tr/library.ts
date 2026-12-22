@@ -192,7 +192,7 @@ export const library = {
       `${store} üzerinden başlatma kapatıldı; oyun artık yeni klasördeki .exe'den açılır. ${store} yeni klasörü gördükten sonra oyun sayfasının Kurulum bölümünden yeniden açabilirsin.`,
   },
   /** The record names only a part of the game (`innerFolder`). */
-  innerFolder: (name: string) => `"${name}" oyunun yalnızca bir parçası olabilir; geri kalanına dokunulmaz. Vanta'nın asıl klasörü bulması için oyunu Düzenle'de açıp kaydet.`,
+  innerFolder: (name: string) => `"${name}" oyunun yalnızca bir parçası olabilir; geri kalanına dokunulmaz. Oyunu Düzenle'de açıp kaydedersen Vanta asıl klasörü yeniden arar; emin olamazsa bu klasörde kalır.`,
   /** Games that left the library (or came back) because Steam removed or installed them. */
   presence: {
     gone: (title: string) => `${title} kütüphaneden çıkarıldı`,

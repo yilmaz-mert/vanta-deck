@@ -445,7 +445,7 @@ impl Library {
         let exe = exe.to_path_buf();
         blocking(move || {
             let fence = Fence::of_this_pc();
-            let root = scanner::game_root(&exe, &|dir| mover::may_be_own(dir, &exe, &fence, &scan_roots, &others));
+            let root = scanner::game_root(&exe, &|dir| mover::may_be_own(dir, &fence, &scan_roots, &others));
             Ok(root.to_string_lossy().into_owned())
         })
         .await
