@@ -54,10 +54,13 @@ function Leave([int]$code) {
   if ($code -ne 0 -and -not $old) {
     & $sc delete $name | Out-Null
     foreach ($f in $files) { try { [IO.File]::Delete($bin + '\' + $f.Name) } catch { } }
-    foreach ($d in $settings, $data) {
+    # Behind a link lies someone else's folder: nothing in it is ours to delete.
+    $ours = $settings, $data, $shared
+    foreach ($d in $shared, $data) { try { if ([IO.Directory]::Exists($d) -and (Test-Link $d)) { $ours = @() } } catch { $ours = @() } }
+    foreach ($d in $ours | Where-Object { $_ -ne $shared }) {
       try { if ([IO.Directory]::Exists($d) -and -not (Test-Link $d)) { foreach ($f in [IO.Directory]::GetFiles($d)) { [IO.File]::Delete($f) } } } catch { }
     }
-    foreach ($d in $bin, $app, $settings, $data, $shared) { try { [IO.Directory]::Delete($d, $false) } catch { } }
+    foreach ($d in @($bin, $app) + $ours) { try { [IO.Directory]::Delete($d, $false) } catch { } }
   }
   exit $code
 }

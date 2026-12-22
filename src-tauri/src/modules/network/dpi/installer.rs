@@ -83,7 +83,7 @@ mod tests {
     use crate::core::elevate;
     use crate::core::error::AppResult;
     use crate::core::setup_files::tests::checked;
-    use crate::core::test_support::scratch;
+    use crate::core::test_support::{junction, scratch};
 
     const USER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 
@@ -133,6 +133,40 @@ mod tests {
         assert_eq!(installed(14), Err(DpiSetupError::Antivirus));
         assert_eq!(installed(16), Err(DpiSetupError::InstallFailed(16)));
         assert_eq!((uninstalled(0), uninstalled(40), uninstalled(18)), (Ok(false), Ok(true), Err(DpiSetupError::UninstallFailed(18))));
+    }
+
+    /// Someone else's folder behind a link in the place of our parent folder.
+    /// Runs only the undoing, on folders of this test: no real service or right.
+    #[test]
+    fn undoing_an_installation_deletes_nothing_behind_a_link() -> AppResult<()> {
+        let script = sample(&Config::default(), StartMode::Demand)?;
+        let leave = script.split_once("function Leave").and_then(|(_, rest)| rest.split_once("# An antivirus")).map(|(part, _)| part).unwrap_or_default();
+        assert!(!leave.is_empty() && !leave.contains("sc.exe"), "{leave}");
+        let command = format!(
+            "$ErrorActionPreference = 'Stop'; $root = $env:VANTA_TEST; $name = 'vanta-test'; $files = @(); $sc = {{ }}; $old = $null
+$shared = $root + '\\shared'; $data = $shared + '\\dpi'; $app = $root + '\\app'; $bin = $app + '\\dpi'
+function Leave{leave}
+Leave 15"
+        );
+        for linked in [true, false] {
+            let root = scratch("dpi-undo")?;
+            let shared = root.join("shared");
+            let real = if linked { root.join("elsewhere") } else { shared.clone() };
+            fs::create_dir_all(real.join("dpi"))?;
+            fs::write(real.join("dpi\\a.txt"), "x")?;
+            if linked {
+                junction(&shared, &real)?;
+            }
+            Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", &command]).env("VANTA_TEST", &root).output()?;
+            assert_eq!(real.join("dpi\\a.txt").exists(), linked);
+            if linked {
+                fs::remove_dir(&shared)?;
+            } else {
+                assert!(!shared.exists(), "ours is undone");
+            }
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
     }
 
     /// Parses only: nothing in the scripts runs.

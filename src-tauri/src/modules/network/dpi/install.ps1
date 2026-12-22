@@ -40,12 +40,15 @@ function Leave([int]$code) {
   if ($code -ne 0 -and -not $old) {
     & $sc delete $name | Out-Null
     foreach ($f in $files) { try { [IO.File]::Delete($bin + '\' + $f.Name) } catch { } }
+    # Behind a link lies someone else's folder: nothing in it is ours to delete.
+    $ours = $data, $shared
+    try { if ([IO.Directory]::Exists($shared) -and ([IO.File]::GetAttributes($shared) -band [IO.FileAttributes]::ReparsePoint)) { $ours = @() } } catch { $ours = @() }
     try {
-      if ([IO.Directory]::Exists($data) -and -not ([IO.File]::GetAttributes($data) -band [IO.FileAttributes]::ReparsePoint)) {
+      if ($ours -and [IO.Directory]::Exists($data) -and -not ([IO.File]::GetAttributes($data) -band [IO.FileAttributes]::ReparsePoint)) {
         foreach ($f in [IO.Directory]::GetFiles($data)) { [IO.File]::Delete($f) }
       }
     } catch { }
-    foreach ($d in $bin, $app, $data, $shared) { try { [IO.Directory]::Delete($d, $false) } catch { } }
+    foreach ($d in @($bin, $app) + $ours) { try { [IO.Directory]::Delete($d, $false) } catch { } }
   }
   exit $code
 }

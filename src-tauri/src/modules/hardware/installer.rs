@@ -64,6 +64,7 @@ pub fn uninstalled(code: i32) -> Result<bool, HardwareError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::process::Command;
 
     use vanta_hw_service::config::Profile;
@@ -73,7 +74,7 @@ mod tests {
     use crate::core::elevate;
     use crate::core::error::AppResult;
     use crate::core::setup_files::tests::checked;
-    use crate::core::test_support::scratch;
+    use crate::core::test_support::{junction, scratch};
 
     const USER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 
@@ -146,6 +147,48 @@ mod tests {
         assert_eq!((installed(0), installed(14), installed(19)), (Ok(()), Err(HardwareError::Antivirus), Err(HardwareError::PawnIoFailed)));
         assert_eq!(installed(16), Err(HardwareError::InstallFailed(16)));
         assert_eq!((uninstalled(0), uninstalled(3010), uninstalled(18)), (Ok(false), Ok(true), Err(HardwareError::UninstallFailed(18))));
+    }
+
+    /// Runs one part of the install script on folders of this test. `before`
+    /// defines everything the part uses: no real service, folder or right.
+    fn run_part(before: &str, from: &str, to: &str, root: &Path) -> AppResult<()> {
+        let script = sample(&Config::default(), StartMode::Demand)?;
+        let part = script.split_once(from).and_then(|(_, rest)| rest.split_once(to)).map(|(part, _)| part).unwrap_or_default();
+        assert!(!part.is_empty() && !part.contains("sc.exe"), "{part}");
+        let paths = "$ErrorActionPreference = 'Stop'; $root = $env:VANTA_TEST; $name = 'vanta-test'; $files = @(); $sc = { }
+$shared = $root + '\\shared'; $data = $shared + '\\hardware'; $settings = $data + '\\config'
+$app = $root + '\\app'; $bin = $app + '\\hardware'; $pawnio = $bin + '\\PawnIO_setup.exe'; $config = $settings + '\\config.json'";
+        let command = format!("{paths}\n{before}\n{from}{part}\n{}", if from.contains("function") { "Leave 15" } else { "" });
+        Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", &command]).env("VANTA_TEST", root).output()?;
+        Ok(())
+    }
+
+    /// Someone else's folder behind a link in the place of ours or its parent.
+    #[test]
+    fn undoing_an_installation_deletes_nothing_behind_a_link() -> AppResult<()> {
+        for link in ["shared", "shared\\hardware", ""] {
+            let root = scratch("hw-undo")?;
+            let elsewhere = root.join("elsewhere");
+            let ours = if link.is_empty() { root.join("shared\\hardware") } else { elsewhere.join(if link == "shared" { "hardware" } else { "" }) };
+            fs::create_dir_all(ours.join("config"))?;
+            for file in ["a.txt", "config\\b.txt"] {
+                fs::write(ours.join(file), "x")?;
+            }
+            if !link.is_empty() {
+                let link = root.join(link);
+                fs::create_dir_all(link.parent().unwrap_or(&root))?;
+                junction(&link, &elsewhere)?;
+            }
+            run_part("$old = $null", "function Test-Link", "function Test-PawnIo", &root)?;
+            assert_eq!(ours.join("config\\b.txt").exists() && ours.join("a.txt").exists(), !link.is_empty(), "{link}");
+            if link.is_empty() {
+                assert!(!root.join("shared").exists(), "ours is undone");
+            } else {
+                fs::remove_dir(root.join(link))?;
+            }
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
     }
 
     /// Parses only: nothing in the scripts runs.
