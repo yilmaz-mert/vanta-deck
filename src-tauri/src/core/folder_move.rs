@@ -88,6 +88,8 @@ pub enum MoveError {
     TargetInvalid,
     #[error("Sistem klasörlerine (Windows, Program Files, sistem sürücüsünün kökü) taşınamaz")]
     TargetSystem,
+    #[error("Steam'in oyun klasörü seçilemez: Steam kendi kurmadığı oyunu ne taşır ne kaldırır")]
+    TargetSteam,
     #[error("Oyun zaten bu klasörde")]
     SameFolder,
     #[error("Oyun kendi klasörünün içine ya da onu kapsayan klasörün üzerine taşınamaz")]
@@ -127,6 +129,7 @@ impl MoveError {
             Self::InsideOtherGame => ErrorCode::new("move.insideOtherGame"),
             Self::TargetInvalid => ErrorCode::new("move.targetInvalid"),
             Self::TargetSystem => ErrorCode::new("move.targetSystem"),
+            Self::TargetSteam => ErrorCode::new("move.targetSteam"),
             Self::SameFolder => ErrorCode::new("move.sameFolder"),
             Self::Overlap => ErrorCode::new("move.overlap"),
             Self::TargetExists => ErrorCode::new("move.targetExists"),

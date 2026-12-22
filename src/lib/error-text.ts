@@ -104,6 +104,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.move.targetInvalid;
     case "move.targetSystem":
       return e.move.targetSystem;
+    case "move.targetSteam":
+      return e.move.targetSteam;
     case "move.sameFolder":
       return e.move.sameFolder;
     case "move.overlap":

@@ -23,7 +23,8 @@
 //! - [`installed_manifests`]: the MD5 lists an installed repack keeps
 //!   (`_Redist\*.md5`, `MD5\*.md5`), for [`verify`] against the game folder.
 //! - [`check_target`]: where a game may be installed (absolute, no `..`, not
-//!   a drive root, not a system folder).
+//!   a drive root, not a system folder); [`check_new_target`]: before one is
+//!   put there.
 //! - [`suggested_name`]: a game folder name from a repack title.
 //! - [`delete_listed`]: removes exactly the files the torrent downloaded
 //!   (the installed game is never touched).
@@ -44,9 +45,11 @@ use serde::Serialize;
 use super::model::{CompletedFile, InstallPhase};
 use super::paths::{self, Forbidden};
 use crate::core::error::{AppError, AppResult};
+use crate::core::folder_move::MoveError;
 use crate::core::folder_remove::{Removal, remove_tree};
 use crate::core::inno::UNINSTALL_DIR;
 use crate::core::links::is_link;
+use crate::core::store_roots::place_of;
 
 /// File name of an Inno Setup repack's installer (compared ignoring case).
 const SETUP_NAME: &str = "setup.exe";
@@ -525,6 +528,15 @@ pub fn check_target(raw: &str, forbidden: &Forbidden) -> AppResult<PathBuf> {
     Ok(target)
 }
 
+/// [`check_target`] for a game that is about to go there: not Steam's own
+/// games folder either. Steam does not know the game, and the library would
+/// leave moving and removing it to Steam.
+pub fn check_new_target(raw: &str, forbidden: &Forbidden) -> AppResult<PathBuf> {
+    let target = check_target(raw, forbidden)?;
+    // Asked for something in the target, so `steamapps\common` itself counts too.
+    if place_of(&target.join("game")).is_some() { Err(MoveError::TargetSteam.into()) } else { Ok(target) }
+}
+
 /// Whether one folder is the other or lies inside it (Windows: case is
 /// ignored). An install folder may not overlap the download it comes from,
 /// or cleaning the setup files could touch the game.
@@ -877,6 +889,21 @@ mod tests {
         assert!(check_target(&format!("{drive}\\"), &forbidden).is_err(), "never a drive root");
         write(&base.join("file.txt"), b"x")?;
         assert!(check_target(&base.join("file.txt").to_string_lossy(), &forbidden).is_err());
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn steams_own_games_folder_takes_no_new_game_but_an_old_one_can_be_cleaned() -> AppResult<()> {
+        let base = scratch("target-steam")?;
+        let forbidden = Forbidden { trees: vec![], exactly: vec![] };
+        fs::create_dir_all(base.join("steamapps").join("common"))?;
+        let game = base.join("steamapps").join("common").join("Hades II");
+        let code = check_new_target(&game.to_string_lossy(), &forbidden).err().and_then(|err| err.code()).map(|code| code.code);
+        assert_eq!(code.as_deref(), Some("move.targetSteam"));
+        assert!(check_new_target(&base.join("steamapps").join("common").to_string_lossy(), &forbidden).is_err(), "nor loose in it");
+        assert!(check_target(&game.to_string_lossy(), &forbidden).is_ok(), "an unfinished install there can still be removed");
+        assert!(check_new_target(&base.join("Games").join("Hades II").to_string_lossy(), &forbidden).is_ok());
         fs::remove_dir_all(base)?;
         Ok(())
     }

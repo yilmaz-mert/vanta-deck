@@ -5,13 +5,15 @@
 //!   folder (its first library, `userdata`).
 //! - [`ubisoft_root`] — `HKLM\SOFTWARE\Ubisoft\Launcher\InstallDir` (the
 //!   32-bit view first): Ubisoft Connect's folder (`games`, `savegames`).
+//! - [`place_of`] — where in a Steam library a folder is (its path alone):
+//!   what Steam did not install must not go there (`library`, `torrent`).
 //!
 //! Read-only, no admin rights. `library` (store games) and `cloud_save`
 //! (`<root:steam>`, `<root:ubisoft>` save templates) both read them here, so
 //! neither imports the other. A value that is missing or not absolute is
 //! `None`: a template that needs it is then not resolved, never guessed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
@@ -30,6 +32,23 @@ pub fn ubisoft_root() -> Option<PathBuf> {
         let key = machine.open_subkey_with_flags(path, KEY_READ).ok()?;
         let dir: String = key.get_value("InstallDir").ok()?;
         absolute(&dir)
+    })
+}
+
+/// A game's folder in a Steam library.
+pub struct Place<'a> {
+    pub steamapps: &'a Path,
+    /// `steamapps\common\<folder>`; the game's record may point deeper.
+    pub dir: &'a Path,
+    pub folder: String,
+}
+
+pub fn place_of(install_dir: &Path) -> Option<Place<'_>> {
+    let named = |p: &Path, name: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(name));
+    install_dir.ancestors().find_map(|dir| {
+        let common = dir.parent().filter(|p| named(p, "common"))?;
+        let steamapps = common.parent().filter(|p| named(p, "steamapps"))?;
+        Some(Place { steamapps, dir, folder: dir.file_name()?.to_string_lossy().into_owned() })
     })
 }
 

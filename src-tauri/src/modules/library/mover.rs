@@ -7,9 +7,10 @@
 //! - [`is_steam_managed`], [`runs_inside`], [`own_folder`], [`holds_others`],
 //!   [`plan`]: the gates; the first four also guard deleting (`uninstall`).
 //!   `plan` turns the stored folder and the picked parent into a [`Route`], or
-//!   refuses: links, drive roots and shared or personal folders as the source; system
-//!   folders, the same place, a folder inside the game (or holding it) and a
-//!   taken name as the destination.
+//!   refuses: links, drive roots and shared or personal folders as the
+//!   source; system folders, Steam's own games folder, the same place, a
+//!   folder inside the game (or holding it) and a taken name as the
+//!   destination.
 //! - [`may_be_own`]: whether a folder above a hand-picked exe may be its game's.
 //! - [`transfer`]: the work itself (`core::folder_move`): copy, verify, point
 //!   the library at the copy, and only then delete the source.
@@ -279,6 +280,10 @@ pub fn plan(install_dir: &str, target_parent: &str, fence: &Fence, others: &[Str
     if parent_key == source_key || is_under(&parent_key, &source_key) || dest_key == source_key || is_under(&source_key, &dest_key) {
         return Err(MoveError::Overlap);
     }
+    // It would count as Steam's from then on, and Steam does not know it.
+    if steam::in_steam_library(&dest_key) {
+        return Err(MoveError::TargetSteam);
+    }
     if !is_free(&dest).map_err(|err| io_failed(&err))? {
         return Err(MoveError::TargetExists);
     }
@@ -402,6 +407,13 @@ mod tests {
 
         // Also when the stored path only leads into a Steam library.
         let bench = Bench::new("move-steam")?;
+        let common = bench.base.join("steamapps").join("common");
+        fs::create_dir_all(&common)?;
+        assert_eq!(bench.plan(&common), Err(MoveError::TargetSteam), "it would count as a Steam game Steam does not know");
+        let hidden = bench.base.join("hidden");
+        junction(&hidden, &common)?;
+        assert_eq!(bench.plan(&hidden), Err(MoveError::TargetSteam), "a junction does not hide it");
+        fs::remove_dir(&hidden)?;
         let real = bench.base.join("steamapps").join("common").join("Hades");
         fs::create_dir_all(&real)?;
         let alias = bench.base.join("alias");

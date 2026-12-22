@@ -46,6 +46,7 @@ export const errors: Messages["errors"] = {
     insideOtherGame: "This folder is inside another library game's folder; moving it would leave that game incomplete.",
     targetInvalid: "The destination must be an existing folder.",
     targetSystem: "Games can't be moved into system folders (Windows, Program Files, the system drive's root); choose another folder.",
+    targetSteam: "Steam's own games folder can't be used: Steam neither moves nor removes a game it didn't install. Choose another folder.",
     sameFolder: "The game is already in this folder.",
     overlap: "A game can't be moved into its own folder or over a folder that contains it.",
     targetExists: "The destination already has a folder with this name that isn't empty; nothing was overwritten.",

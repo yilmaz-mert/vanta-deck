@@ -2,7 +2,7 @@
 //!
 //! # Interface
 //! - [`in_steam_library`] — is this folder a game under `steamapps\common`?
-//! - [`place_of`] — where in which library it is.
+//! - [`place_of`] — where in which library it is (`core::store_roots`).
 //! - [`app_id_for`] — the app id from the `appmanifest_*.acf` whose
 //!   `installdir` is that folder (reads the disk: call off the runtime).
 //! - [`libraries`], [`apps_in`] — Steam's libraries and the games installed
@@ -15,25 +15,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+pub use crate::core::store_roots::{Place, place_of};
+
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
-/// A game's folder in a Steam library.
-pub struct Place<'a> {
-    pub steamapps: &'a Path,
-    /// `steamapps\common\<folder>`; the game's record may point deeper.
-    pub dir: &'a Path,
-    pub folder: String,
-}
-
-pub fn place_of(install_dir: &Path) -> Option<Place<'_>> {
-    let named = |p: &Path, name: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(name));
-    install_dir.ancestors().find_map(|dir| {
-        let common = dir.parent().filter(|p| named(p, "common"))?;
-        let steamapps = common.parent().filter(|p| named(p, "steamapps"))?;
-        Some(Place { steamapps, dir, folder: dir.file_name()?.to_string_lossy().into_owned() })
-    })
-}
-
+/// Is this folder a game under `steamapps\common`?
 pub fn in_steam_library(install_dir: &str) -> bool {
     place_of(Path::new(install_dir)).is_some()
 }

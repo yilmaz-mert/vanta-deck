@@ -102,19 +102,22 @@ export function parentFolder(path: string): string {
   return /^[a-z]:$/i.test(parent) ? `${parent}\\` : parent;
 }
 
+const STEAM_GAMES = /[\\/]steamapps[\\/]common([\\/]|$)/i;
+
 /**
  * The folder to propose the next game in: the one the last install went into,
  * else the library folder scanned last. Adding an installed game to the
  * library scans that game's own folder, so a root that is one game's folder
- * (`gameFolders`) stands for the folder around it.
+ * (`gameFolders`) stands for the folder around it. Steam's own games folder
+ * is passed over: Rust refuses it (`installer::check_new_target`).
  */
 export function defaultInstallRoot(
   remembered: string | null,
   roots: readonly { path: string; addedAt: number }[],
   gameFolders: readonly string[],
 ): string | null {
-  if (remembered !== null) return remembered;
-  const latest = [...roots].sort((a, b) => b.addedAt - a.addedAt)[0];
+  if (remembered !== null && !STEAM_GAMES.test(remembered)) return remembered;
+  const latest = [...roots].sort((a, b) => b.addedAt - a.addedAt).find((root) => !STEAM_GAMES.test(root.path));
   if (!latest) return null;
   const key = (path: string) => trimEnd(path).replaceAll("/", "\\").toLowerCase();
   return gameFolders.some((folder) => key(folder) === key(latest.path)) ? parentFolder(latest.path) : latest.path;

@@ -131,6 +131,15 @@ test("the next game is proposed beside the last one, never inside its folder", (
   assert.equal(defaultInstallRoot(null, [], [silksong]), null);
 });
 
+test("Steam's own games folder is never proposed", () => {
+  const steam = "D:\\SteamLibrary\\steamapps\\common";
+  const roots = [{ path: steam, addedAt: 9 }, { path: "D:\\Games", addedAt: 1 }];
+  assert.equal(defaultInstallRoot(null, roots, []), "D:\\Games", "the next folder instead");
+  assert.equal(defaultInstallRoot(steam, roots, []), "D:\\Games", "an install went there before");
+  assert.equal(defaultInstallRoot(null, [{ path: "d:/steam/SteamApps/Common/Hades/", addedAt: 1 }], []), null);
+  assert.equal(defaultInstallRoot(null, [{ path: "D:\\SteamLibrary", addedAt: 1 }], []), "D:\\SteamLibrary");
+});
+
 test("the folder around a game on a drive's root is the drive", () => {
   assert.equal(parentFolder("D:\\Hades"), "D:\\");
   assert.equal(parentFolder("D:\\Hades\\"), "D:\\");

@@ -1225,7 +1225,7 @@ impl Torrents {
     pub async fn install_target(&self, raw: String) -> AppResult<InstallTarget> {
         let forbidden = self.inner.forbidden.clone();
         blocking(move || {
-            let path = installer::check_target(&raw, &forbidden)?;
+            let path = installer::check_new_target(&raw, &forbidden)?;
             Ok(InstallTarget {
                 exists: path.is_dir(),
                 free_bytes: space::free_space(&path),
@@ -1350,7 +1350,7 @@ impl Torrents {
             commit(&source)?;
             return Ok(PlacedGame { folder: source.to_string_lossy().into_owned(), leftover: None });
         };
-        let dest = installer::check_target(target, &self.inner.forbidden)?;
+        let dest = installer::check_new_target(target, &self.inner.forbidden)?;
         if installer::overlaps(&dest, &source) {
             return Err(MoveError::Overlap.into());
         }
@@ -1410,7 +1410,7 @@ impl Torrents {
         let report = blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
             let setup = repack_setup(&folder)?;
-            let target = installer::check_target(&target, &forbidden)?;
+            let target = installer::check_new_target(&target, &forbidden)?;
             let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or(folder);
             let binary = LockedBinary::open(&sidecar::locate()?)?;
             let mut report = sidecar::probe(&binary, &repack, &target)?;
@@ -1452,7 +1452,7 @@ impl Torrents {
                 InstallEngine::Arc => repack_setup(&folder)?,
                 InstallEngine::Wizard => payload::detect(&folder).setup(&folder, options.setup.as_deref())?,
             };
-            let target = installer::check_target(&target, &forbidden)?;
+            let target = installer::check_new_target(&target, &forbidden)?;
             if installer::overlaps(&target, &folder) {
                 return Err(AppError::Conflict(OVERLAPS_DOWNLOAD.into()));
             }
@@ -1633,7 +1633,7 @@ impl Torrents {
             if root.is_empty() {
                 return Err(AppError::InvalidInput("Kurulum klasörü seçilmedi".into()));
             }
-            let target = installer::check_target(&autopilot::target_of(root, &name), &forbidden)?;
+            let target = installer::check_new_target(&autopilot::target_of(root, &name), &forbidden)?;
             if download_folder.is_some_and(|folder| installer::overlaps(&target, &folder)) {
                 return Err(AppError::InvalidInput(OVERLAPS_DOWNLOAD.into()));
             }
@@ -2218,7 +2218,7 @@ fn prepare_auto(record: &CompletedRecord, target: &str, forbidden: &Forbidden) -
         return Err(Halt::Stop(AutoInstallStop::InstallFailed));
     }
     let Ok(setup) = repack_setup(&folder) else { return Err(Halt::Wizard) };
-    let target = installer::check_target(target, forbidden).map_err(|_| Halt::Stop(AutoInstallStop::NoTarget))?;
+    let target = installer::check_new_target(target, forbidden).map_err(|_| Halt::Stop(AutoInstallStop::NoTarget))?;
     if installer::overlaps(&target, &folder) || !installer::is_fresh_target(&target) {
         return Err(Halt::Stop(AutoInstallStop::NoTarget));
     }

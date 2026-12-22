@@ -51,6 +51,7 @@ export const errors = {
     insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; taşınsaydı o oyun eksik kalırdı.",
     targetInvalid: "Hedef, var olan bir klasör olmalı.",
     targetSystem: "Sistem klasörlerine (Windows, Program Files, sistem sürücüsünün kökü) taşınamaz; başka bir klasör seç.",
+    targetSteam: "Steam'in oyun klasörü seçilemez: Steam kendi kurmadığı oyunu ne taşır ne kaldırır. Başka bir klasör seç.",
     sameFolder: "Oyun zaten bu klasörde.",
     overlap: "Oyun kendi klasörünün içine ya da onu kapsayan klasörün üzerine taşınamaz.",
     targetExists: "Hedefte aynı adda dolu bir klasör var; üzerine yazılmadı.",
