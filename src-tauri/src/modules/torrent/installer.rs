@@ -27,7 +27,8 @@
 //!   put there.
 //! - [`suggested_name`]: a game folder name from a repack title.
 //! - [`delete_listed`]: removes exactly the files the torrent downloaded
-//!   (the installed game is never touched).
+//!   (the installed game is never touched); [`ensure_closed`] first refuses
+//!   while an installer among them is still open.
 //! - [`is_fresh_target`] + [`remove_partial`]: an engine run that did not
 //!   finish may have its files removed, only when its folder was new or
 //!   empty before it (nothing of the user's can be in it).
@@ -45,7 +46,7 @@ use serde::Serialize;
 
 use super::model::{CompletedFile, InstallPhase};
 use super::paths::{self, Forbidden};
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::folder_move::MoveError;
 use crate::core::folder_remove::{Removal, remove_tree};
 use crate::core::inno::UNINSTALL_DIR;
@@ -68,6 +69,8 @@ const INNO_MARKS: [&[u8]; 2] = [b"JR.Inno.Setup", b"Inno Setup Setup Data"];
 const PROGRESS_EVERY: u64 = 32 * 1024 * 1024;
 /// Names in a verify report are capped so a broken repack cannot flood IPC.
 const MAX_LISTED: usize = 50;
+/// What Windows answers whoever wants to write to a program that runs.
+const SHARING_VIOLATION: i32 = 32;
 /// Folders of an installed repack holding its MD5 lists (ignoring case).
 const INSTALLED_MD5_DIRS: [&str; 2] = ["_redist", "md5"];
 /// Inno Setup exit codes: cancelled before / during the installation.
@@ -613,6 +616,24 @@ pub fn dir_tally(dir: &Path) -> (u64, u64) {
         }
     }
     (total, files)
+}
+
+/// Refuses while one of a download's installers is open: Windows then lets
+/// nobody write to it. Whoever started it, it still reads the files around
+/// it. Changes nothing. Blocking.
+pub fn ensure_closed(setups: &[SetupLocation]) -> AppResult<()> {
+    for setup in setups {
+        match fs::OpenOptions::new().write(true).open(&setup.setup) {
+            Err(err) if err.raw_os_error() == Some(SHARING_VIOLATION) => {
+                return Err(AppError::InvalidCoded {
+                    message: "Kurulum programı hâlâ açık; kurulum dosyaları silinmedi".into(),
+                    code: ErrorCode::new("torrent.setupOpen"),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Deletes the downloaded files listed in `files` from `root`, then the

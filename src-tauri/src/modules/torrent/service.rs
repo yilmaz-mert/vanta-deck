@@ -1266,7 +1266,7 @@ impl Torrents {
             if in_place(&record) {
                 return Err(AppError::Conflict("Bu klasör oyunun kendisi; dosyaları buradan silinmez".into()));
             }
-            blocking(move || installer::delete_listed(Path::new(&record.output_folder), &record.files)).await?
+            blocking(move || delete_download(&record)).await?
         } else {
             0
         };
@@ -2078,7 +2078,7 @@ impl Torrents {
         }
         // Still seeding: the engine lets go first (its files stay for us to delete).
         self.release_engine_lock(&record).await;
-        let freed = blocking(move || installer::delete_listed(Path::new(&record.output_folder), &record.files)).await?;
+        let freed = blocking(move || delete_download(&record)).await?;
         self.inner.db.run(move |c| repo::set_setup_wiped(c, id, unix_now())).await?;
         tracing::info!(completed_id = id, freed, "the setup files of a verified install were deleted");
         Ok(true)
@@ -2429,6 +2429,14 @@ async fn start(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> AppResul
         return Err(AppError::Remote("İndirmenin bilgileri henüz okunmadı".into()));
     }
     session.unpause(handle).await.map_err(fixed_error("İndirme sürdürülemedi"))
+}
+
+/// Deletes what `record` downloaded, but never from under an installer of it
+/// that is still open. Blocking.
+fn delete_download(record: &CompletedRecord) -> AppResult<u64> {
+    let folder = Path::new(&record.output_folder);
+    installer::ensure_closed(&payload::detect(folder).setups)?;
+    installer::delete_listed(folder, &record.files)
 }
 
 /// Takes a finished download out of the engine; its files stay. The engine
@@ -2906,6 +2914,46 @@ mod tests {
             disable_local_service_discovery: true,
             ..SessionOptions::default()
         }
+    }
+
+    /// A finished download in `folder` with `files` on the disk.
+    fn downloaded(folder: &Path, files: &[&str]) -> AppResult<CompletedRecord> {
+        for file in files {
+            std::fs::write(folder.join(file), b"data")?;
+        }
+        Ok(CompletedRecord {
+            info_hash: "aa".into(),
+            name: "Game".into(),
+            total_bytes: 0,
+            output_folder: folder.to_string_lossy().into_owned(),
+            files: files.iter().map(|file| CompletedFile { path: (*file).into(), bytes: 4 }).collect(),
+            completed_at: 1,
+            installed: None,
+            engine_failed: None,
+            setup_wiped: false,
+        })
+    }
+
+    #[test]
+    fn nothing_is_deleted_under_an_installer_that_is_still_open() -> AppResult<()> {
+        use std::process::{Command, Stdio};
+        let dir = crate::core::test_support::scratch("delete-open-setup")?;
+        let record = downloaded(&dir, &["fg-01.bin", "setup.exe", "fg-02.bin"])?;
+        // A program that waits for its input stands in for the installer.
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).ok_or_else(|| AppError::NotFound("SystemRoot".into()))?;
+        std::fs::copy(system.join("System32").join("cmd.exe"), dir.join("setup.exe"))?;
+        let mut open = Command::new(dir.join("setup.exe")).arg("/D").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        let answer = delete_download(&record);
+        let left = ["fg-01.bin", "setup.exe", "fg-02.bin"].map(|name| dir.join(name).exists());
+        // It ends with its input.
+        drop(open.stdin.take());
+        open.wait()?;
+        assert_eq!(answer.err().and_then(|err| err.code()).map(|code| code.code).as_deref(), Some("torrent.setupOpen"));
+        assert_eq!(left, [true; 3]);
+
+        assert!(delete_download(&record)? > 0, "closed: they go");
+        assert!(!dir.exists());
+        Ok(())
     }
 
     #[test]

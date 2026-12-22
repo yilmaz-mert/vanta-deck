@@ -68,6 +68,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("secs", e.verifyTimeout);
     case "torrent.metadataTimeout":
       return withValue("secs", e.metadataTimeout);
+    case "torrent.setupOpen":
+      return e.setupOpen;
     case "launchArgs.control":
       return e.launchArgsControl;
     case "launchArgs.unclosedQuote":
