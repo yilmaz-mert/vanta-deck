@@ -11,6 +11,7 @@ import {
   fallbackReason,
   initialSelection,
   isMissing,
+  isTight,
   joinPath,
   parentFolder,
   runButtons,
@@ -54,6 +55,16 @@ test("probe supported starts with the engine; unsupported or failed falls back t
 
 test("initial selection: base + defaults, never a missing archive", () => {
   assert.deepEqual([...initialSelection(report())].sort(), ["base", "english"]);
+});
+
+test("the drive is judged by the unpacked game once its size is known", () => {
+  const gb = 1024 ** 3;
+  assert.equal(isTight(50 * gb, 30 * gb, 80 * gb), true, "the download would fit, the game does not");
+  assert.equal(isTight(50 * gb, 30 * gb, 49.5 * gb), true, "the engine wants 1 GB left over");
+  assert.equal(isTight(90 * gb, 30 * gb, 80 * gb), false);
+  assert.equal(isTight(50 * gb, 30 * gb, null), false, "the size is not known (yet)");
+  assert.equal(isTight(20 * gb, 30 * gb, null), true);
+  assert.equal(isTight(null, 30 * gb, 80 * gb), false, "Windows does not say");
 });
 
 test("exclusive groups behave like radios, locked and missing never change", () => {

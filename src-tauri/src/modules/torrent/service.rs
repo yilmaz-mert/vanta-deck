@@ -99,6 +99,8 @@ const TICK: Duration = Duration::from_secs(1);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const ALREADY_ADDED: &str = "Bu torrent zaten indirmeler listesinde";
 const OVERLAPS_DOWNLOAD: &str = "Oyun indirme klasörünün içine ya da onu kapsayan bir klasöre kurulamaz";
+/// What the install engine leaves free on the game's drive (`install.rs`).
+const ENGINE_MARGIN: u64 = 1024 * 1024 * 1024;
 /// "Kur ve unut": how often the line is looked at without a reason to.
 const PUMP_TICK: Duration = Duration::from_secs(3);
 /// After the start, before a chain left from the last run may start (the
@@ -2347,7 +2349,7 @@ struct Prepared {
 /// Checks a planned install before the prompt: a repack the engine can
 /// install with its default components (else the wizard is the user's), a
 /// folder that may be used and is new or empty (an install never goes over
-/// files that are there). The probe runs as the user. Blocking.
+/// files that are there), room for the unpacked game. The probe runs as the user. Blocking.
 fn prepare_auto(record: &CompletedRecord, target: &str, forbidden: &Forbidden) -> Result<Prepared, Halt> {
     let folder = PathBuf::from(&record.output_folder);
     if !folder.is_dir() {
@@ -2364,8 +2366,18 @@ fn prepare_auto(record: &CompletedRecord, target: &str, forbidden: &Forbidden) -
     if !probe.supported || !probe.missing_archives.is_empty() {
         return Err(Halt::Wizard);
     }
+    room_for(probe.output_bytes, space::free_space(&target))?;
     probe.memory = engine::memory_advice(total_ram());
     Ok(Prepared { repack, target, probe })
+}
+
+/// Whether a game of `needed` bytes fits into `free` ones, by the engine's own
+/// rule: it keeps [`ENGINE_MARGIN`] free and refuses after the prompt.
+fn room_for(needed: Option<u64>, free: Option<u64>) -> Result<(), Halt> {
+    match (needed, free) {
+        (Some(needed), Some(free)) if free <= needed.saturating_add(ENGINE_MARGIN) => Err(Halt::Stop(AutoInstallStop::NoSpace)),
+        _ => Ok(()),
+    }
 }
 
 fn probe_failed(err: AppError) -> Halt {
@@ -2987,6 +2999,16 @@ mod tests {
         assert!(occupied(target, Vec::new(), vec![r"Q:\Games\HADES\bin\hades.exe".into()]), "a game of the library");
         assert!(!occupied(target, held(r"Q:\Games", Hold::Shared), vec![r"Q:\Games\Hades II".into(), String::new()]));
         assert!(!occupied(target, held(r"Q:\Downloads\Hades", Hold::Own), Vec::new()), "the download it came from");
+    }
+
+    #[test]
+    fn a_planned_install_asks_for_the_room_the_engine_will_ask_for() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(room_for(Some(80 * GB), Some(50 * GB)), Err(Halt::Stop(AutoInstallStop::NoSpace)));
+        assert_eq!(room_for(Some(80 * GB), Some(81 * GB)), Err(Halt::Stop(AutoInstallStop::NoSpace)), "the engine keeps 1 GB free");
+        assert_eq!(room_for(Some(80 * GB), Some(82 * GB)), Ok(()));
+        assert_eq!(room_for(None, Some(1)), Ok(()), "the size is not known");
+        assert_eq!(room_for(Some(80 * GB), None), Ok(()), "Windows does not say");
     }
 
     #[test]

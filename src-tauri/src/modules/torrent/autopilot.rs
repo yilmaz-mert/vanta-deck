@@ -88,11 +88,12 @@ pub fn stop_str(stop: Stop) -> &'static str {
         Stop::InstallFailed => "installFailed",
         Stop::VerifyFailed => "verifyFailed",
         Stop::NoTarget => "noTarget",
+        Stop::NoSpace => "noSpace",
     }
 }
 
 pub fn parse_stop(text: &str) -> Option<Stop> {
-    [Stop::PermissionDenied, Stop::InstallFailed, Stop::VerifyFailed, Stop::NoTarget].into_iter().find(|s| stop_str(*s) == text)
+    [Stop::PermissionDenied, Stop::InstallFailed, Stop::VerifyFailed, Stop::NoTarget, Stop::NoSpace].into_iter().find(|s| stop_str(*s) == text)
 }
 
 /// A finished download entering the chain.
@@ -836,7 +837,7 @@ mod tests {
         for state in [PlanState::Pending, PlanState::Queued, PlanState::Running, PlanState::NeedsWizard, PlanState::Stopped] {
             assert_eq!(PlanState::parse(state.as_str()), Some(state));
         }
-        for stop in [Stop::PermissionDenied, Stop::InstallFailed, Stop::VerifyFailed, Stop::NoTarget] {
+        for stop in [Stop::PermissionDenied, Stop::InstallFailed, Stop::VerifyFailed, Stop::NoTarget, Stop::NoSpace] {
             assert_eq!(parse_stop(stop_str(stop)), Some(stop));
             assert_eq!(serde_json::to_value(stop).ok(), Some(serde_json::Value::String(stop_str(stop).into())), "the same words as the webview");
         }

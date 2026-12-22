@@ -252,6 +252,7 @@ export const torrent = {
       verifyFailed: (problems: number | null) =>
         problems ? `Doğrulama ${problems} bozuk ya da eksik dosya buldu; kurulum dosyaları silinmedi` : "Doğrulama sorun buldu; kurulum dosyaları silinmedi",
       noTarget: "Kurulacağı klasör kullanılamıyor; kurulum başlamadı",
+      noSpace: "Oyun sürücüye sığmıyor; kurulum başlamadı. Yer açınca Kur'a bas",
     },
     done: {
       added: "Kütüphaneye eklendi",
@@ -319,6 +320,7 @@ export const torrent = {
     folderExists: "Klasör var; içine kurulur",
     folderNew: "Yeni klasör açılır",
     tight: (need: string) => `Yer az: kurulum genelde indirmeden (${need}) büyüktür`,
+    tooTight: (need: string) => `Sığmaz: oyun yaklaşık ${need} yer kaplar`,
     verifying: "Doğrulanıyor",
     reverify: "Yeniden doğrula",
     verify: "Doğrula",

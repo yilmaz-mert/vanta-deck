@@ -11,6 +11,7 @@
  * - `buildOptions`: everything handed to Rust; the priority mode goes along
  *   for both ways of installing.
  * - `defaultInstallRoot`: the folder games go into, never one game's own.
+ * - `isTight`: whether the drive is too full for the unpacked game.
  * - `runButtons`: a running engine only offers "cancel"; a running wizard
  *   only offers "stop following".
  */
@@ -85,6 +86,19 @@ export function toggleComponent(report: ProbeReport, selected: ReadonlySet<strin
 export function isDefaultSelection(report: ProbeReport, selected: ReadonlySet<string>): boolean {
   const base = initialSelection(report);
   return base.size === selected.size && [...base].every((n) => selected.has(n));
+}
+
+/** What the engine leaves free on the drive (`service::ENGINE_MARGIN`). */
+const ENGINE_MARGIN = 1024 ** 3;
+
+/**
+ * Too little room: for the unpacked game (`outputBytes`) when the probe knows
+ * its size, else for as much as was downloaded, which an install rarely stays
+ * under. An unknown free space warns of nothing.
+ */
+export function isTight(freeBytes: number | null, totalBytes: number, outputBytes: number | null): boolean {
+  if (freeBytes === null) return false;
+  return outputBytes === null ? freeBytes < totalBytes : freeBytes <= outputBytes + ENGINE_MARGIN;
 }
 
 // ── Where the next game goes ──────────────────────────────────────────────

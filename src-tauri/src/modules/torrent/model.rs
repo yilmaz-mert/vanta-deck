@@ -214,6 +214,8 @@ pub enum AutoInstallStop {
     /// The folder may not be installed into (refused, overlaps the
     /// download, or not empty).
     NoTarget,
+    /// The game would not fit on the drive.
+    NoSpace,
 }
 
 /// A finished download's chain, on its card (`CompletedDownload.autoInstall`).

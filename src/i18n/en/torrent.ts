@@ -252,6 +252,7 @@ export const torrent: Messages["torrent"] = {
       verifyFailed: (problems) =>
         problems ? `Verification found ${problems} corrupt or missing ${problems === 1 ? "file" : "files"}; the setup files were kept` : "Verification found a problem; the setup files were kept",
       noTarget: "The install folder can't be used; the install didn't start",
+      noSpace: "The game doesn't fit on the drive; the install didn't start. Make room, then press Install",
     },
     done: {
       added: "Added to the library",
@@ -318,6 +319,7 @@ export const torrent: Messages["torrent"] = {
     folderExists: "Folder exists; installs into it",
     folderNew: "A new folder is created",
     tight: (need) => `Low space: an install is usually larger than the download (${need})`,
+    tooTight: (need) => `Won't fit: the game takes about ${need}`,
     verifying: "Verifying",
     reverify: "Verify again",
     verify: "Verify",

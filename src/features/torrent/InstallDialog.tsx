@@ -65,6 +65,7 @@ import {
   endKind,
   fallbackReason,
   initialSelection,
+  isTight,
   type MemoryMode,
   parentFolder,
   type ProbeState,
@@ -221,14 +222,15 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
           label={i.target}
           pickTitle={i.pickFolder}
           note={({ freeBytes, exists }) => {
-            const tight = freeBytes !== null && freeBytes < item.totalBytes;
+            const outputBytes = probeReport?.outputBytes ?? null;
+            const tight = isTight(freeBytes, item.totalBytes, outputBytes);
             return {
               warn: tight,
               content: (
                 <>
                   <span className="tabular-nums">{i.freeSpace(freeBytes === null ? i.unknown : formatSize(freeBytes))}</span>
                   <span className="text-faint">{exists ? i.folderExists : i.folderNew}</span>
-                  {tight ? <span className="tabular-nums">{i.tight(formatSize(item.totalBytes))}</span> : null}
+                  {tight ? <span className="tabular-nums">{outputBytes === null ? i.tight(formatSize(item.totalBytes)) : i.tooTight(formatSize(outputBytes))}</span> : null}
                 </>
               ),
             };

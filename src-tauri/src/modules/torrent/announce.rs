@@ -146,6 +146,7 @@ fn words(locale: Locale, news: &News) -> (String, String) {
                 Some(Stop::PermissionDenied) => "Windows izni verilmedi; kurulum başlamadı, hiçbir şey silinmedi",
                 Some(Stop::VerifyFailed) => "Doğrulama sorun buldu; kurulum dosyaları silinmedi",
                 Some(Stop::NoTarget) => "Kurulacağı klasör kullanılamıyor; kurulum başlamadı",
+                Some(Stop::NoSpace) => "Oyun sürücüye sığmıyor; kurulum başlamadı. Yer açınca Kur'a bas",
                 Some(Stop::InstallFailed) | None => "Kurulum tamamlanamadı; kurulum dosyaları silinmedi",
             }
             .to_owned(),
@@ -156,6 +157,7 @@ fn words(locale: Locale, news: &News) -> (String, String) {
                 Some(Stop::PermissionDenied) => "Windows permission was not given; the install didn't start and nothing was deleted",
                 Some(Stop::VerifyFailed) => "Verification found a problem; the setup files were kept",
                 Some(Stop::NoTarget) => "The install folder can't be used; the install didn't start",
+                Some(Stop::NoSpace) => "The game doesn't fit on the drive; the install didn't start. Make room, then press Install",
                 Some(Stop::InstallFailed) | None => "The install didn't finish; the setup files were kept",
             }
             .to_owned(),

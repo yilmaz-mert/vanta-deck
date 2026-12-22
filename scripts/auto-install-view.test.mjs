@@ -92,6 +92,7 @@ test("sentences follow the stage, a stop names its reason", () => {
   assert.equal(chainSentence(view({ stage: "waitingGame" })), "waitingGame");
   assert.equal(chainSentence(view({ stage: "stopped", stop: "verifyFailed" })), "verifyFailed");
   assert.equal(chainSentence(view({ stage: "stopped", stop: null })), "installFailed");
+  assert.equal(chainSentence(view({ stage: "stopped", stop: "noSpace" })), "noSpace");
   assert.deepEqual(doneParts(view({ library: "added", wiped: true })), ["added", "wiped"]);
   assert.deepEqual(doneParts(view({ library: "pick", wiped: false })), ["pick"]);
   assert.deepEqual(doneParts(view()), []);

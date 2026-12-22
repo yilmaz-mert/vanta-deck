@@ -12,7 +12,7 @@
  * Which change of stage is announced lives in `lib/auto-install-notice.ts`
  * (the torrents store uses it).
  */
-import type { AutoInstallStage, AutoInstallView } from "../../lib/tauri.ts";
+import type { AutoInstallStage, AutoInstallStop, AutoInstallView } from "../../lib/tauri.ts";
 
 export type StepKey = "install" | "verify" | "library" | "clean" | "sleep";
 export type StepState = "done" | "now" | "wait" | "stop";
@@ -84,7 +84,7 @@ export function chainActions(chain: Pick<AutoInstallView, "stage" | "stop" | "li
 /** Amber is for a chain that stopped on a problem; waiting for the wizard is a plain state. */
 export const chainTone = (chain: Pick<AutoInstallView, "stage">): "neutral" | "warning" => (chain.stage === "stopped" ? "warning" : "neutral");
 
-export type ChainSentence = Exclude<AutoInstallStage, "stopped"> | "permissionDenied" | "installFailed" | "verifyFailed" | "noTarget";
+export type ChainSentence = Exclude<AutoInstallStage, "stopped"> | AutoInstallStop;
 
 /** Which status line the card shows. */
 export function chainSentence(chain: Pick<AutoInstallView, "stage" | "stop">): ChainSentence {

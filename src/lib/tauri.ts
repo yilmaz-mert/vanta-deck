@@ -861,7 +861,7 @@ export type AutoInstallStage =
   | "stopped";
 
 /** `model::AutoInstallStop` */
-export type AutoInstallStop = "permissionDenied" | "installFailed" | "verifyFailed" | "noTarget";
+export type AutoInstallStop = "permissionDenied" | "installFailed" | "verifyFailed" | "noTarget" | "noSpace";
 
 /** `model::AutoInstallView` */
 export interface AutoInstallView {
@@ -2892,7 +2892,7 @@ const AUTO_INSTALL_STAGES: readonly AutoInstallStage[] = [
   "needsWizard",
   "stopped",
 ];
-const AUTO_INSTALL_STOPS: readonly AutoInstallStop[] = ["permissionDenied", "installFailed", "verifyFailed", "noTarget"];
+const AUTO_INSTALL_STOPS: readonly AutoInstallStop[] = ["permissionDenied", "installFailed", "verifyFailed", "noTarget", "noSpace"];
 
 function isAutoInstallView(p: unknown): p is AutoInstallView {
   return (
