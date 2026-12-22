@@ -325,7 +325,7 @@ export const torrent: Messages["torrent"] = {
     missing: "Missing",
     rejected: "Rejected path",
     allMatch: "Every file matches its MD5 value in the list.",
-    badFiles: "Setup may fail with corrupt or missing files. Add the torrent again to recheck the download.",
+    badFiles: "Setup may fail with corrupt or missing files. Adding the torrent again downloads everything from the start; delete this download with its files first.",
     elapsedMinutes: (m, s) => `${m} min ${s} s`,
     elapsedSeconds: (s) => `${s} s`,
     running: "Installing",

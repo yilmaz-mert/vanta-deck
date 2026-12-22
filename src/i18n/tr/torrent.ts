@@ -326,7 +326,7 @@ export const torrent = {
     missing: "Eksik",
     rejected: "Reddedilen yol",
     allMatch: "Bütün dosyalar listedeki MD5 değerleriyle eşleşiyor.",
-    badFiles: "Bozuk ya da eksik dosyalarla kurulum hata verebilir. İndirmeyi yeniden denetlemek için torrent'i tekrar ekleyebilirsin.",
+    badFiles: "Bozuk ya da eksik dosyalarla kurulum hata verebilir. Torrent'i tekrar eklersen her şey baştan iner; önce bu indirmeyi dosyalarıyla birlikte sil.",
     elapsedMinutes: (m: number, s: number) => `${m} dk ${s} sn`,
     elapsedSeconds: (s: number) => `${s} sn`,
     running: "Kurulum sürüyor",
