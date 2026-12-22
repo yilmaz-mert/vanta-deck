@@ -251,6 +251,7 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "hardware.controllerFailed":
     case "hardware.foreignBackup":
     case "hardware.noBackup":
+    case "hardware.alreadyFixed":
     case "hardware.serviceFailed":
     case "hardware.pipeFailed":
     case "hardware.critical":

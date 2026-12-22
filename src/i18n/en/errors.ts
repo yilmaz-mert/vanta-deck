@@ -145,6 +145,7 @@ export const errors: Messages["errors"] = {
     controllerFailed: "The motherboard's fan controller doesn't answer; the fans stayed with the BIOS.",
     foreignBackup: "The saved BIOS fan setting is not this motherboard's; the fans were left alone. Repair renews it.",
     noBackup: "A newly recognized fan socket has no saved BIOS setting yet; that fan stayed with the BIOS. It can be controlled after the computer restarts.",
+    alreadyFixed: "The fans were already at a fixed speed when they were taken over; another program may have set it (e.g. FanControl). If so, close that program and restart the computer, or the Motherboard profile leaves the fans at that speed.",
     serviceFailed: "The hardware service stopped unexpectedly. Start it again; if it keeps happening, repair it.",
     pipeFailed: "The service couldn't open the channel it talks to Vanta Deck on. Start it again; if it keeps happening, repair it.",
     critical: "The processor or the graphics card is at a critical temperature. Every controlled fan is at full speed.",

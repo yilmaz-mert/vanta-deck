@@ -2,6 +2,7 @@
 
 use super::{Family, Fan, Found, LpcPort, Registers, Temp, base_address, index_port, nct668x};
 use crate::error::{HwError, HwResult};
+use crate::failsafe::SavedRegister;
 
 pub struct Model {
     /// The chip's id and, under `revision_mask`, its revision.
@@ -144,6 +145,10 @@ fn rpm(high: u8, low: u8) -> Option<u32> {
 pub(super) fn control_registers(model: &Model, index: usize) -> Option<Vec<(u16, u8)>> {
     let registers = MODE.get(index).zip(PWM_COMMAND.get(index)).filter(|_| index < model.fans);
     registers.map(|(mode, command)| vec![(*mode, MODE_BITS), (*command, 0xFF)])
+}
+
+pub(super) fn is_fixed(saved: &[SavedRegister]) -> bool {
+    matches!(saved, [mode, command] if mode.value == 0 && command.value < 0xFF)
 }
 
 pub(super) fn set_duty<P: LpcPort>(registers: &mut Registers<P>, index: usize, raw: u8) -> HwResult<()> {

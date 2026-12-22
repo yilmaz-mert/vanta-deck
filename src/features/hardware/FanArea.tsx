@@ -63,7 +63,7 @@ function OffPanel({ state, silent }: { state: HardwareState; silent: boolean }) 
             </p>
           )}
           <p className="mt-1.5 max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">
-            {silent ? t.silentBody : `${t.body} ${activeProfile === BOARD ? t.nextBoard : t.next(profileName(m, profileOf(state, activeProfile)))}`}
+            {silent ? t.silentBody : `${t.body} ${activeProfile === BOARD ? t.nextBoard : t.next(profileName(m, profileOf(state, activeProfile)))} ${t.otherProgram}`}
           </p>
         </div>
         {silent ? (

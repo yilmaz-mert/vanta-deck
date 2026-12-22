@@ -60,6 +60,9 @@ pub enum HwError {
     /// The backup is older than this version, which knows more sockets.
     #[error("{0}: bu soketin BIOS yedeği yok; bilgisayar yeniden başlayınca yönetilebilir")]
     NoBackup(String),
+    /// A warning: what was saved as the BIOS's may be another program's.
+    #[error("Fanlar devralınırken zaten sabit hızdaydı; başka bir fan programı ayarlamış olabilir")]
+    AlreadyFixed,
 
     #[error("Windows servisi: {0}")]
     Service(String),
@@ -91,6 +94,7 @@ impl HwError {
             Self::Controller(_) => "hardware.controllerFailed",
             Self::ForeignBackup => "hardware.foreignBackup",
             Self::NoBackup(_) => "hardware.noBackup",
+            Self::AlreadyFixed => "hardware.alreadyFixed",
             Self::Service(_) => "hardware.serviceFailed",
             Self::Pipe(_) => "hardware.pipeFailed",
         }

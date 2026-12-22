@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::{Fan, LpcPort, Registers, Temp};
 use crate::error::{HwError, HwResult};
+use crate::failsafe::SavedRegister;
 
 pub struct Model {
     id: u16,
@@ -75,6 +76,10 @@ pub(super) fn read<P: LpcPort>(_model: &Model, registers: &mut Registers<P>) -> 
 pub(super) fn control_registers(_model: &Model, index: usize) -> Option<Vec<(u16, u8)>> {
     let index = u16::try_from(index).ok().filter(|index| *index < SETTABLE)?;
     Some(vec![(MODE, 1 << index), (PWM_COMMAND + index, 0xFF)])
+}
+
+pub(super) fn is_fixed(saved: &[SavedRegister]) -> bool {
+    matches!(saved, [mode, command] if mode.value != 0 && command.value < 0xFF)
 }
 
 pub(super) fn set_duty<P: LpcPort>(registers: &mut Registers<P>, index: usize, raw: u8) -> HwResult<()> {

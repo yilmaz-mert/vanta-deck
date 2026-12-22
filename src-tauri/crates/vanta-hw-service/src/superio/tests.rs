@@ -272,6 +272,33 @@ fn a_nuvoton_fan_is_taken_over_and_given_back_exactly() -> HwResult<()> {
     Ok(())
 }
 
+/// FanControl or the like still held the fans: what is saved is its speed, not
+/// the BIOS's. It is saved all the same, but said.
+#[test]
+fn fans_that_already_stand_at_a_fixed_speed_are_said() -> HwResult<()> {
+    let fixed = |chip: &FakeChip, registers: &[(u16, u8)]| {
+        chip.bus.borrow_mut().registers.extend(registers.iter().copied());
+        let (mut superio, before) = detect(&[chip], "");
+        superio.read();
+        superio.backup().map(|saved| (before.is_empty() && codes(&superio) == ["hardware.alreadyFixed"], saved.len()))
+    };
+    let turning = [(0x4B0, 0x2A), (0x4B1, 0x06)];
+    let nuvoton = FakeChip::nct6798d();
+    assert_eq!(fixed(&nuvoton, &turning)?, (false, 7), "the BIOS has them; the empty sockets beside them do not count");
+    assert_eq!(fixed(&nuvoton, &[(0x202, 0x03), (0x209, 77)])?, (false, 7), "a BIOS may do that with one");
+    assert_eq!(fixed(&nuvoton, &[(0x102, 0x01), (0x109, 77)])?, (true, 7));
+    assert_eq!(fixed(&nuvoton, &[(0x109, 0xFF)])?, (false, 7), "full speed harms nobody");
+
+    let paged = FakeChip::new(1, Kind::Nuvoton { paged: true }, 0xD592, &[(0x140, 0x04), (0x142, 0x04), (0xA00, 0b10), (0xA28, 77), (0xA29, 77)]);
+    assert_eq!(fixed(&paged, &[])?, (false, 8));
+    assert_eq!(fixed(&paged, &[(0xA00, 0b11)])?, (true, 8));
+
+    let ite = FakeChip::it8689e();
+    assert_eq!(fixed(&ite, &[(0x13, 0x77), (0x0E, 0xA3), (0x19, 0x02)])?, (false, 6), "one by itself, one fixed");
+    assert_eq!(fixed(&ite, &[(0x15, 0x1C)])?, (true, 6));
+    Ok(())
+}
+
 #[test]
 fn a_monitor_the_bios_locked_again_is_opened_again() {
     let chip = FakeChip::nct6798d();

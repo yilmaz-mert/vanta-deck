@@ -51,6 +51,10 @@ pub const MAX_RPM: u32 = 10_000;
 /// (ITE only counts: its first one).
 const CPU_SOCKETS: [&str; 4] = ["CPUFAN", "CPU_FAN", "PUMP_FAN", "FAN1"];
 
+/// A BIOS may keep one fan at a fixed speed; several look like the work of a
+/// fan program such as FanControl.
+const FIXED_BY_SOMEONE: usize = 2;
+
 const LOGICAL_DEVICE: u8 = 0x07;
 const CHIP_ID: u8 = 0x20;
 const BASE_ADDRESS: u8 = 0x60;
@@ -64,6 +68,8 @@ pub struct SuperIo<P: LpcPort> {
     board: String,
     /// Of the slots that failed for good.
     failed: Vec<ReportedError>,
+    /// The fans stood at speeds of someone's when the backup was taken.
+    already_fixed: bool,
 }
 
 struct Chip<P> {
@@ -180,6 +186,16 @@ impl Family {
         }
     }
 
+    /// Whether the saved registers say "this speed", and not full speed or
+    /// "as the chip decides".
+    fn is_fixed(self, index: usize, saved: &[SavedRegister]) -> bool {
+        match self {
+            Self::Nct677x(_) => nct677x::is_fixed(saved),
+            Self::Nct668x(_) => nct668x::is_fixed(saved),
+            Self::Ite(model) => ite::is_fixed(model, index, saved),
+        }
+    }
+
     fn set_duty<P: LpcPort>(self, registers: &mut Registers<P>, index: usize, raw: u8) -> HwResult<()> {
         match self {
             Self::Nct677x(_) => nct677x::set_duty(registers, index, raw),
@@ -216,7 +232,7 @@ impl<P: LpcPort> SuperIo<P> {
     /// one that is hidden by a busy bus is looked at again with every
     /// [`Self::read`].
     pub fn detect(ports: Vec<P>, board: &str) -> Self {
-        let mut superio = Self { chips: Vec::new(), unseen: ports.into(), board: board.to_owned(), failed: Vec::new() };
+        let mut superio = Self { chips: Vec::new(), unseen: ports.into(), board: board.to_owned(), failed: Vec::new(), already_fixed: false };
         superio.look_on();
         superio
     }
@@ -245,7 +261,8 @@ impl<P: LpcPort> SuperIo<P> {
         }
     }
 
-    /// Why a chip, or every one, is missing at this moment.
+    /// Why a chip, or every one, is missing at this moment, and what is odd
+    /// about the backup.
     pub fn problems(&self) -> Vec<ReportedError> {
         let mut problems = self.failed.clone();
         if !self.unseen.is_empty() {
@@ -253,6 +270,9 @@ impl<P: LpcPort> SuperIo<P> {
         }
         if problems.is_empty() && self.chips.iter().all(|chip| chip.family.is_none()) {
             problems.push(HwError::NoController.report());
+        }
+        if self.already_fixed {
+            problems.push(HwError::AlreadyFixed.report());
         }
         problems
     }
@@ -308,13 +328,13 @@ impl<P: LpcPort> SuperIo<P> {
         if !self.unseen.is_empty() {
             return Err(HwError::BusBusy);
         }
-        let mut saved = Vec::new();
+        let (mut saved, mut fixed) = (Vec::new(), 0);
         for chip in &mut self.chips {
             if chip.info.read_only || chip.family.is_none() {
                 continue;
             }
             let (key, id) = (chip.key.clone(), chip.info.id);
-            saved.extend(chip.with_registers(|family, registers| {
+            let backups = chip.with_registers(|family, registers| {
                 (0..)
                     .map_while(|index| family.control_registers(index).map(|list| (index, list)))
                     .map(|(index, list)| {
@@ -325,8 +345,14 @@ impl<P: LpcPort> SuperIo<P> {
                         Ok(FanBackup { fan: format!("{key}/{index}"), chip: id, registers })
                     })
                     .collect::<HwResult<Vec<_>>>()
-            })?);
+            })?;
+            // Sockets the board does not use are often in that mode from the
+            // start: only a fan that turns counts.
+            let turns = |index: usize| chip.fans.get(index).is_some_and(|fan| fan.rpm.is_some_and(|rpm| rpm > 0));
+            fixed += backups.iter().enumerate().filter(|(index, fan)| turns(*index) && chip.family.is_some_and(|f| f.is_fixed(*index, &fan.registers))).count();
+            saved.extend(backups);
         }
+        self.already_fixed = fixed >= FIXED_BY_SOMEONE;
         Ok(saved)
     }
 

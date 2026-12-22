@@ -2,6 +2,7 @@
 
 use super::{Family, Fan, Found, LpcPort, Registers, Temp, base_address, config_word, index_port};
 use crate::error::{HwError, HwResult};
+use crate::failsafe::SavedRegister;
 
 pub struct Model {
     id: u16,
@@ -189,6 +190,14 @@ pub(super) fn control_registers(model: &Model, index: usize) -> Option<Vec<(u16,
     let control = control(model, index)?;
     let rest = [main_control(index), extended_duty(model, index).map(|register| (register, 0xFF))];
     Some([(control, 0xFF)].into_iter().chain(rest.into_iter().flatten()).collect())
+}
+
+pub(super) fn is_fixed(model: &Model, index: usize, saved: &[SavedRegister]) -> bool {
+    let value = |register: u16| saved.iter().find(|s| s.register == register).map(|s| s.value);
+    let Some(control) = control(model, index).and_then(value) else { return false };
+    let regulated = main_control(index).is_none_or(|(register, bit)| value(register) == Some(bit));
+    let full = extended_duty(model, index).map_or(control & 0x7F == 0x7F, |register| value(register) == Some(0xFF));
+    regulated && control & AUTOMATIC == 0 && !full
 }
 
 pub(super) fn set_duty<P: LpcPort>(model: &Model, registers: &mut Registers<P>, index: usize, raw: u8) -> HwResult<()> {
