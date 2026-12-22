@@ -501,7 +501,7 @@ impl CloudSave {
             tracing::info!(%game_id, "catching up on an owed backup");
             match self.back_up_owed(&game, &CancelToken::default()).await {
                 // The connection is gone: the rest would fail the same way.
-                Err(err @ AppError::AuthRequired) => return Err(err),
+                Err(err @ (AppError::AuthRequired | AppError::GoogleClientMissing)) => return Err(err),
                 Err(err) => {
                     tracing::warn!(error = %err, %game_id, "an owed backup failed; it stays owed");
                     lock(&self.pace).failed(&game_id, unix_now(), matches!(err, AppError::Http(_)));
@@ -1318,7 +1318,7 @@ impl CloudSave {
                 }
                 Ok(None) => {}
                 // The connection is gone: the rest would fail the same way.
-                Err(err @ AppError::AuthRequired) => return Err(err),
+                Err(err @ (AppError::AuthRequired | AppError::GoogleClientMissing)) => return Err(err),
                 Err(err) => tracing::warn!(error = %err, game_id = %game.id, "could not link an earlier backup"),
             }
             drop(job);
