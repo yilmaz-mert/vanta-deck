@@ -204,6 +204,7 @@ export function PlanMark({ plan, className }: { plan: NonNullable<TorrentRow["in
       <PackageCheck className="size-3.5 shrink-0 text-brand" aria-hidden />
       <span className="shrink-0">{a.planned}</span>
       <span className="min-w-0 truncate text-faint">
+        {"· "}
         {effects.map((effect) => `${a.effect[effect]} · `)}
         <span className="numeric">{plan.target}</span>
       </span>
