@@ -53,7 +53,7 @@ export function CurveEditor({
   const t = useT().hardware.curve;
   const [box, { width, height }] = useSize();
   const svg = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ index: number; origin: readonly CurvePoint[] } | null>(null);
+  const drag = useRef<{ index: number; origin: readonly CurvePoint[] | null } | null>(null);
   const [picked, setPicked] = useState(0);
   const id = useId();
 
@@ -113,6 +113,8 @@ export function CurveEditor({
               const held = drag.current;
               if (held === null) return;
               const at = valueAt(event.clientX, event.clientY);
+              // Only now: a number typed below was taken when the point was pressed.
+              held.origin ??= points;
               onChange(movePoint(held.origin, held.index, at.temp, at.duty), "hold");
             }}
             onPointerUp={drop}
@@ -152,7 +154,9 @@ export function CurveEditor({
                 onPointerDown={(event) => {
                   if (event.button !== 0) return;
                   svg.current?.setPointerCapture(event.pointerId);
-                  drag.current = { index: i, origin: points };
+                  // A number typed for the point picked before is that point's: it is taken before another one is picked.
+                  if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+                  drag.current = { index: i, origin: null };
                   setPicked(i);
                 }}
                 onDoubleClick={(event) => event.stopPropagation()}
