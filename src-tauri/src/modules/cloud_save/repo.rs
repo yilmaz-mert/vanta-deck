@@ -315,7 +315,8 @@ pub fn settle_backup(c: &Connection, game_id: &str, since: i64) -> AppResult<()>
     Ok(())
 }
 
-/// The game is not to be backed up any more (switched off, ignored).
+/// The game is not to be backed up any more (switched off, ignored), or not
+/// before its next exit (its restore was cut off).
 pub fn forget_owed_backup(c: &Connection, game_id: &str) -> AppResult<()> {
     c.execute("DELETE FROM cloud_owed_backups WHERE game_id = ?1", [game_id])?;
     Ok(())

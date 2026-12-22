@@ -285,14 +285,15 @@ impl CloudSave {
     }
 
     /// Restores an earlier run did not finish: the game's row says so from
-    /// here on, until a restore or a backup of it went through.
+    /// here on, until a restore or a backup of it went through
+    /// ([`note_cut_off`]). Runs before the catch-up on owed backups.
     async fn find_cut_off(&self) -> AppResult<()> {
         let folder = self.marks_dir.clone();
         let found = blocking(move || cut_off::left_behind(&folder)).await?;
         for (_, restore) in &found {
             tracing::warn!(game_id = %restore.game_id, "a restore was cut off by the end of an earlier run");
-            let text = cut_off_text(restore.safety.as_deref());
-            if let Err(err) = self.update_config(&restore.game_id, move |cfg| cfg.last_error = Some(text)).await {
+            let restore = restore.clone();
+            if let Err(err) = self.db.run(move |c| note_cut_off(c, &restore, unix_now())).await {
                 tracing::warn!(error = %err, "could not note a restore that was cut off");
             }
         }
@@ -1828,6 +1829,16 @@ fn cut_off_text(safety: Option<&Path>) -> String {
     format!("Geri yükleme yarım kaldı; eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.{backup}")
 }
 
+/// The game's row says that its restore was cut off. A backup it is still owed
+/// is dropped: the mixed saves would go up as the newest version, the very one
+/// the user is about to restore. The next exit owes one again.
+fn note_cut_off(c: &rusqlite::Connection, restore: &CutOff, now: i64) -> AppResult<()> {
+    let text = cut_off_text(restore.safety.as_deref());
+    repo::forget_owed_backup(c, &restore.game_id)?;
+    repo::update_config(c, &restore.game_id, now, |cfg| cfg.last_error = Some(text))?;
+    Ok(())
+}
+
 /// A snapshot on Drive as the local cache keeps it.
 fn cached(remote: RemoteSnapshot, game_id: &str, title: &str) -> Snapshot {
     Snapshot {
@@ -2315,6 +2326,21 @@ mod tests {
             assert_eq!(repo::owed_backups(c)?, []);
             assert!(owe_if_automatic(c, "g", true, 30)?, "a rule asks past the switches");
             assert_eq!(repo::owed_backups(c)?, [("g".to_owned(), true)]);
+            Ok(())
+        })
+    }
+
+    /// The mix of old and new saves would go up as the newest version, the one
+    /// the notice asks the user to restore.
+    #[test]
+    fn a_game_whose_restore_was_cut_off_is_not_caught_up_on() -> AppResult<()> {
+        let db = database_with_game("g", "Hades")?;
+        db.run_blocking(|c| {
+            repo::owe_backup(c, "g", false, 10)?;
+            let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: Some(PathBuf::from(r"C:\safe.tar.zst")) };
+            note_cut_off(c, &restore, 20)?;
+            assert_eq!(repo::owed_backups(c)?, []);
+            assert!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error).is_some_and(|text| text.contains(r"C:\safe.tar.zst")));
             Ok(())
         })
     }
