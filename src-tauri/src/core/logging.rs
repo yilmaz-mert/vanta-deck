@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tracing::{Level, Metadata};
-use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
+use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
@@ -35,6 +35,11 @@ use tracing_subscriber::{Layer, fmt};
 
 /// At most this many daily files (`tracing-appender` deletes the oldest when the day turns).
 pub const KEEP_DAYS: u32 = 7;
+/// Lines that may wait for the file; more than that at once and the newest are
+/// dropped (a log never holds up the app). The room for all of them is taken at
+/// the start: `tracing-appender`'s own 128,000 cost about 4 MB for as long as the app
+/// runs, and a busy day has a hundred or so.
+const QUEUE_LINES: usize = 4096;
 /// The whole folder; the oldest files go first, the newest is never deleted.
 pub const FOLDER_CAP: u64 = 20 * 1024 * 1024;
 /// After this much in one day's file, only warnings and errors are written.
@@ -140,7 +145,7 @@ fn open_file(dir: &Path) -> io::Result<File> {
     let spent = fs::metadata(dir.join(file_name(today))).map(|m| m.len()).unwrap_or(0);
     let budget = Arc::new(Budget::new(today, spent, DAY_BUDGET));
     let counted = Counted { inner: appender, budget: Arc::clone(&budget), dir: dir.to_path_buf() };
-    let (writer, guard) = tracing_appender::non_blocking(counted);
+    let (writer, guard) = NonBlockingBuilder::default().buffered_lines_limit(QUEUE_LINES).finish(counted);
     Ok(File { writer: LogBudget { inner: writer, budget }, guard, pruned })
 }
 
