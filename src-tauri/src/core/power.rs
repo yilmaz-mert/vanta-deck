@@ -4,7 +4,7 @@
 //! webview. Shared by `automation` (switches the plan, sleeps) and
 //! `maintenance` (shows the active plan, read-only).
 
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use serde::Serialize;
 
@@ -112,11 +112,14 @@ fn parse_sleep(output: &str) -> Option<Sleep> {
 }
 
 /// Sleep, not hibernate; no app is overruled, wake events stay on. Windows'
-/// own answer becomes the exit code. (`rundll32 powrprof.dll,SetSuspendState`
-/// cannot do it: it hands the function no arguments, and the PC hibernates.)
+/// own answer becomes the exit code. It is one byte (`BOOLEAN`), and so are
+/// the arguments: .NET's own `Application.SetSuspendState` reads four, three of
+/// them left over from something else, and takes a refusal for a yes.
+/// (`rundll32 powrprof.dll,SetSuspendState` cannot do it: it hands the
+/// function no arguments, and the PC hibernates.)
 const STANDBY_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
-Add-Type -AssemblyName System.Windows.Forms; \
-if (-not [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { exit 1 }";
+Add-Type -Namespace Vanta -Name Power -MemberDefinition '[DllImport(\"powrprof.dll\")] public static extern byte SetSuspendState(byte hibernate, byte force, byte noWakeEvents);'; \
+if ([Vanta.Power]::SetSuspendState(0, 0, 0) -eq 0) { exit 1 }";
 
 /// Turns the screen off the way Windows does it (`WM_SYSCOMMAND`,
 /// `SC_MONITORPOWER`, 2 = off), through a window of its own. On Modern Standby
@@ -129,12 +132,23 @@ $m = [System.Windows.Forms.Message]::Create($w.Handle, 0x112, [IntPtr]0xF170, [I
 $w.DefWndProc([ref]$m); \
 $w.DestroyHandle()";
 
+/// Runs a fixed script in System32's PowerShell, without a window, to its end.
+fn run_hidden(script: &str) -> std::io::Result<ExitStatus> {
+    use std::os::windows::process::CommandExt;
+    Command::new(powershell())
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+}
+
 /// Puts the PC to sleep now, never into hibernation: a PC without sleep, or
 /// Windows refusing, is an error. No window flashes. Blocking; returns once
 /// the call was made, which on a PC that really sleeps is after it wakes.
 /// Without `unsafe`: fixed text for System32's PowerShell.
 pub fn suspend() -> AppResult<()> {
-    use std::os::windows::process::CommandExt;
     let failed = |err: AppError| {
         tracing::warn!(error = %err, "could not ask Windows for sleep");
         AppError::Remote("Sistem uyutulamadı".into())
@@ -144,14 +158,7 @@ pub fn suspend() -> AppResult<()> {
         Some(Sleep::Modern) => MODERN_SCRIPT,
         None => return Err(AppError::Remote("Sistem uyutulamadı: bu bilgisayarda uyku kapalı".into())),
     };
-    let status = Command::new(powershell())
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|err| failed(err.into()))?;
+    let status = run_hidden(script).map_err(|err| failed(err.into()))?;
     if status.success() { Ok(()) } else { Err(AppError::Remote("Windows uyku isteğini reddetti; sistem uyutulamadı".into())) }
 }
 
@@ -213,10 +220,24 @@ mod tests {
     /// The commands themselves are never run here: they would put the PC to sleep.
     #[test]
     fn sleeping_asks_for_sleep_and_reports_a_refusal() {
-        assert!(STANDBY_SCRIPT.contains("SetSuspendState('Suspend', $false, $false)) { exit 1 }"));
+        assert!(STANDBY_SCRIPT.contains("::SetSuspendState(0, 0, 0) -eq 0) { exit 1 }"), "sleep, not hibernate");
         for script in [STANDBY_SCRIPT, MODERN_SCRIPT] {
-            assert!(script.starts_with("$ErrorActionPreference = 'Stop'; ") && !script.contains("Hibernate") && !script.contains(['"', '\n']), "{script}");
+            assert!(script.starts_with("$ErrorActionPreference = 'Stop'; ") && !script.contains('\n'), "{script}");
         }
+    }
+
+    /// The same script around a harmless function of the same shape:
+    /// `MulDiv(a, b, c)` is `a * b / c`, and -1 for a division by zero. 256 has
+    /// an empty lowest byte below a full one, as Windows' refusal does.
+    #[test]
+    fn the_answer_to_the_sleep_request_is_read_as_one_byte() -> AppResult<()> {
+        let harmless = STANDBY_SCRIPT.replace("powrprof.dll", "kernel32.dll").replace("SetSuspendState", "MulDiv");
+        assert!(!harmless.contains("powrprof") && !harmless.contains("Suspend"), "never run: it would put the PC to sleep");
+        assert_eq!(run_hidden(&harmless)?.code(), Some(0), "agreed");
+        let refused = harmless.replace("(0, 0, 0)", "(16, 16, 1)");
+        assert_ne!(refused, harmless);
+        assert_eq!(run_hidden(&refused)?.code(), Some(1), "refused");
+        Ok(())
     }
 
     #[test]
