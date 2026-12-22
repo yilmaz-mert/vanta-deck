@@ -14,6 +14,8 @@
 //! - only files are deleted, one by one; a file in use, read-only or
 //!   refusing access is skipped and counted, never fatal; empty folders left
 //!   behind go, the target folder itself stays;
+//! - where an age counts, it is the time on this disk, not the date a file
+//!   was unpacked with, and a folder needs it too; unsure = left alone;
 //! - game saves and system folders are not among the targets at all.
 
 use std::path::{Component, Path, PathBuf};
@@ -204,16 +206,16 @@ fn starts_with_ignoring_case(path: &Path, base: &Path) -> bool {
     path.len() > base.len() && path[..base.len()] == base[..]
 }
 
-fn old_enough(modified: Option<SystemTime>, min_age: Duration, now: SystemTime) -> bool {
-    min_age.is_zero() || modified.is_some_and(|m| now.duration_since(m).is_ok_and(|age| age >= min_age))
+fn old_enough(since: Option<SystemTime>, min_age: Duration, now: SystemTime) -> bool {
+    min_age.is_zero() || since.is_some_and(|s| now.duration_since(s).is_ok_and(|age| age >= min_age))
 }
 
 /// What cleaning `root` would remove (files old enough). Read-only.
 pub fn measure(root: &Path, min_age: Duration, now: SystemTime) -> Cleaned {
     let mut found = Cleaned::default();
     walk_files::visit(root, &mut |visit| {
-        if let Visit::File { modified, len, .. } = visit
-            && old_enough(modified, min_age, now)
+        if let Visit::File { since, len, .. } = visit
+            && old_enough(since, min_age, now)
         {
             found.freed_bytes += len;
             found.removed_files += 1;
@@ -223,13 +225,13 @@ pub fn measure(root: &Path, min_age: Duration, now: SystemTime) -> Cleaned {
 }
 
 /// Removes the files of `root` that are old enough, then the folders left
-/// empty (not `root`). Never follows or removes links.
+/// empty that are old enough too (not `root`). Never follows or removes links.
 pub fn clean_folder(root: &Path, min_age: Duration, now: SystemTime) -> Cleaned {
     let mut cleaned = Cleaned::default();
     let mut folders = Vec::new();
     walk_files::visit(root, &mut |visit| match visit {
-        Visit::File { path, modified, len } => {
-            if !old_enough(modified, min_age, now) || !starts_with_ignoring_case(path, root) {
+        Visit::File { path, since, len } => {
+            if !old_enough(since, min_age, now) || !starts_with_ignoring_case(path, root) {
                 return;
             }
             match std::fs::remove_file(path) {
@@ -240,7 +242,11 @@ pub fn clean_folder(root: &Path, min_age: Duration, now: SystemTime) -> Cleaned 
                 Err(_) => cleaned.skipped_files += 1,
             }
         }
-        Visit::Folder { path } => folders.push(path.to_path_buf()),
+        Visit::Folder { path, since } => {
+            if old_enough(since, min_age, now) {
+                folders.push(path.to_path_buf());
+            }
+        }
         Visit::Unreadable => cleaned.skipped_files += 1,
     });
     // Deepest first; `remove_dir` refuses a folder that still holds anything.
@@ -295,8 +301,14 @@ mod tests {
     use crate::core::error::AppResult;
     use crate::core::test_support::{junction, scratch};
 
-    fn age(path: &Path, days: u64) -> AppResult<()> {
-        std::fs::File::options().write(true).open(path)?.set_modified(SystemTime::now() - DAY * u32::try_from(days).unwrap_or(0))?;
+    /// A file or folder that has been on the disk, unchanged, for `days`.
+    fn age(path: &Path, days: u32) -> AppResult<()> {
+        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let then = SystemTime::now() - DAY * days;
+        // The flag opens folders too.
+        let open = std::fs::File::options().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?;
+        open.set_times(std::fs::FileTimes::new().set_created(then).set_modified(then))?;
         Ok(())
     }
 
@@ -421,6 +433,8 @@ mod tests {
             age(&root.join(name), 3)?;
         }
         age(&root.join("a").join("b").join("old2.tmp"), 3)?;
+        age(&root.join("a").join("b"), 3)?;
+        age(&root.join("a"), 3)?;
         junction(&root.join("link"), &outside)?;
 
         let now = SystemTime::now();
@@ -441,6 +455,27 @@ mod tests {
         std::fs::remove_dir(root.join("link"))?;
         std::fs::remove_dir_all(&root)?;
         std::fs::remove_dir_all(&outside)?;
+        Ok(())
+    }
+
+    #[test]
+    fn what_an_installer_just_unpacked_stays_whatever_date_it_carries() -> AppResult<()> {
+        let root = scratch("clean-fresh")?;
+        let helpers = root.join("is-AB12C.tmp");
+        std::fs::create_dir_all(helpers.join("empty"))?;
+        std::fs::write(helpers.join("unarc.dll"), vec![0u8; 40])?;
+        // Unpacked a moment ago with the date it has in the archive.
+        std::fs::File::options().write(true).open(helpers.join("unarc.dll"))?.set_modified(SystemTime::now() - DAY * 400)?;
+
+        let now = SystemTime::now();
+        assert_eq!(measure(&root, DAY, now), Cleaned::default(), "nothing is offered");
+        assert_eq!(clean_folder(&root, DAY, now), Cleaned::default());
+        assert!(helpers.join("unarc.dll").is_file(), "fresh on this disk");
+        assert!(helpers.join("empty").is_dir(), "a folder just made and not filled yet");
+
+        assert_eq!(clean_folder(&root, Duration::ZERO, now).removed_files, 1, "a cache without an age goes whole");
+        assert!(!helpers.exists());
+        std::fs::remove_dir_all(&root)?;
         Ok(())
     }
 
