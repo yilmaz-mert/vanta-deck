@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::model::{DownloadFailure, TorrentRow, TorrentStatus};
 use crate::core::clock::unix_now;
 use crate::core::error::AppResult;
+use crate::core::held_folders::{Held, Hold};
 
 /// librqbit writes this once it has something to remember.
 const LIST: &str = "session.json";
@@ -83,6 +84,12 @@ impl Saved {
 }
 
 impl NotLoaded {
+    /// Its folder goes nowhere while the list names it: loaded again after a
+    /// move, everything would be downloaded a second time into the old place.
+    pub fn held(&self) -> Held {
+        Held { folder: self.saved.folder.clone(), hold: Hold::InUse }
+    }
+
     /// Its row on the page. The list knows no name, only the folder made for it.
     pub fn row(&self) -> TorrentRow {
         let name = self.saved.folder.file_name().map_or_else(|| self.saved.info_hash.clone(), |name| name.to_string_lossy().into_owned());
@@ -363,6 +370,16 @@ mod tests {
         assert_eq!(set_aside(&dir)?, [b""]);
         fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn the_folder_of_a_skipped_download_stays_where_the_list_says() {
+        let saved = Saved { id: 1, info_hash: HASH.into(), folder: PathBuf::from(r"Q:\Down\Hades"), only_files: None };
+        let held = NotLoaded { saved, why: DownloadFailure::NotLoaded }.held();
+        for folder in [r"Q:\Down\Hades", r"Q:\Down\Hades\x64", r"Q:\Down"] {
+            assert!(held.blocks(Path::new(folder)), "{folder}");
+        }
+        assert!(!held.blocks(Path::new(r"Q:\Down\Hades II")));
     }
 
     #[test]

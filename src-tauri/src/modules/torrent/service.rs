@@ -772,8 +772,8 @@ impl Torrents {
 
     /// Folders that must not go with a game that is deleted
     /// (`core::held_folders`): where downloads are put, every finished one,
-    /// and what is downloading, seeding, being checked, moved or installed
-    /// right now. Blocking.
+    /// and what is downloading, seeding, waiting to be loaded, being checked,
+    /// moved or installed right now. Blocking.
     pub fn held_folders(&self) -> AppResult<Vec<Held>> {
         let (stored, records) = self.inner.db.run_blocking(|c| Ok((repo::settings(c)?.0, repo::list_completed(c)?)))?;
         let shared = stored.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)))?;
@@ -790,7 +790,7 @@ impl Torrents {
         }));
         let running = self.running().as_ref().map(handles).unwrap_or_default();
         held.extend(running.iter().map(|h| Held { folder: h.output_folder().to_path_buf(), hold: Hold::InUse }));
-        held.extend(lock(&self.inner.not_loaded).iter().map(|waiting| Held { folder: waiting.saved.folder.clone(), hold: Hold::Own }));
+        held.extend(lock(&self.inner.not_loaded).iter().map(NotLoaded::held));
         held.extend(self.pilot().working_targets().into_iter().map(|target| Held { folder: PathBuf::from(target), hold: Hold::InUse }));
         Ok(held)
     }
