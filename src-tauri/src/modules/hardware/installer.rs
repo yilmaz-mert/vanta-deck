@@ -191,6 +191,27 @@ $app = $root + '\\app'; $bin = $app + '\\hardware'; $pawnio = $bin + '\\PawnIO_s
         Ok(())
     }
 
+    /// The service would take a planted backup for the BIOS's own values.
+    #[test]
+    fn a_first_installation_keeps_no_file_that_was_there_before() -> AppResult<()> {
+        for (old, kept) in [("$null", false), ("@{ }", true)] {
+            let root = scratch("hw-planted")?;
+            let data = root.join("shared\\hardware");
+            fs::create_dir_all(&data)?;
+            fs::write(data.join("bios-backup.json"), "{}")?;
+            let before = format!(
+                "$old = {old}; $sharedAcl = $dataAcl = $closedAcl = $settingsAcl = ''; $anchorAcl = 'D:P(A;;FA;;;WD)'; $configBytes = [byte[]]@(1)
+function Set-Folder($path, $sddl) {{ [void][IO.Directory]::CreateDirectory($path) }}
+function Leave($code) {{ exit $code }}"
+            );
+            run_part(&before, "# 4. ProgramData", "# 5. The service", &root)?;
+            assert!(data.join("config\\config.json").exists(), "the part ran");
+            assert_eq!(data.join("bios-backup.json").exists(), kept, "a repair keeps the backup, a first installation none");
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+
     /// Parses only: nothing in the scripts runs.
     #[test]
     fn powershell_parses_both_scripts_and_windows_every_descriptor() -> AppResult<()> {

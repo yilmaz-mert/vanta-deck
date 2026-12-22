@@ -133,6 +133,9 @@ try { [IO.File]::Delete($pawnio) } catch { }
 try {
   Set-Folder $shared $sharedAcl
   Set-Folder $data $dataAcl
+  # A first installation has nothing to keep: a file that was here before may be
+  # anyone's, and the service would take a planted backup for the BIOS's values.
+  if (-not $old) { foreach ($f in [IO.Directory]::GetFiles($data)) { [IO.File]::Delete($f) } }
   Set-Folder $settings $closedAcl
   [IO.File]::Delete($config)
   [IO.File]::WriteAllBytes($config, $configBytes)
