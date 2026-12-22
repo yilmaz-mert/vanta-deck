@@ -6,6 +6,8 @@
 //! - [`Db::run`] executes a closure against the connection on Tokio's blocking
 //!   pool — command handlers never touch SQLite on an async worker.
 //! - [`Db::run_blocking`] is the same for code already off the async runtime.
+//! - [`Db::finish`] is asked last, before the app ends: it writes the log beside
+//!   the file (`-wal`) into the file, so that alone it is the whole database.
 //! - [`durably`] forces a change to the disk itself, for the rare one that
 //!   something is deleted on the strength of.
 //! - `Db` is a cheap `Clone` handle; all clones share one connection, so
@@ -20,7 +22,8 @@
 //! Never edit a shipped migration — add a new one.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
@@ -28,6 +31,10 @@ use crate::core::error::AppResult;
 
 /// File name inside the app data dir.
 pub const DB_FILE: &str = "vanta-deck.db";
+
+/// How large the log beside the file (`-wal`) may stay once its content is in
+/// the file; without a limit it keeps the size of the largest write ever.
+const LOG_LIMIT: i64 = 4 * 1024 * 1024;
 
 /// Ordered schema migrations; index + 1 is the resulting `user_version`.
 const MIGRATIONS: &[&str] = &[
@@ -533,10 +540,11 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "journal_size_limit", LOG_LIMIT)?;
         keep_copy(&conn, path);
         let db = Self::configure(conn)?;
         // SQLite's advice for a connection that lives as long as the app: look
-        // at every table once at open, then again before it closes (`optimize`).
+        // at every table once at open, then again before it closes (`finish`).
         db.optimize("PRAGMA optimize=0x10002;");
         Ok(db)
     }
@@ -544,7 +552,7 @@ impl Db {
     /// SQLite's own upkeep of the query planner's statistics. It limits its
     /// own work (since 3.46) and does nothing when nothing changed; a failure
     /// only costs speed, so it is logged and forgotten.
-    pub fn optimize(&self, sql: &'static str) {
+    fn optimize(&self, sql: &'static str) {
         let done = self.run_blocking(|conn| {
             conn.execute_batch(sql)?;
             Ok(())
@@ -552,6 +560,42 @@ impl Db {
         if let Err(err) = done {
             tracing::warn!(error = %err, "database upkeep failed");
         }
+    }
+
+    /// The last work on the database, once everything else has written: upkeep,
+    /// then the log beside the file is written into the file and emptied. The
+    /// process ends without closing the connection, so SQLite would leave it.
+    /// Waits at most `limit` and says whether it is done; cut off half-way,
+    /// nothing is lost: the next start goes on from the log.
+    pub fn finish(&self, limit: Duration) -> bool {
+        let started = Instant::now();
+        let (done, finished) = mpsc::channel();
+        let db = self.clone();
+        let spawned = std::thread::Builder::new().name("db-finish".into()).spawn(move || {
+            db.optimize("PRAGMA optimize;");
+            let emptied = db.run_blocking(|conn| {
+                let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+                Ok(busy == 0)
+            });
+            drop(db);
+            // Nobody listens any more after `limit`.
+            let _late = done.send(emptied);
+        });
+        if let Err(err) = spawned {
+            tracing::warn!(error = %err, "no thread to write out the database");
+            return false;
+        }
+        let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match finished.recv_timeout(limit) {
+            Ok(Ok(true)) => {
+                tracing::info!(ms = ms(), "the database is written out");
+                return true;
+            }
+            Ok(Ok(false)) => tracing::warn!("the database is in use elsewhere; its log stays"),
+            Ok(Err(err)) => tracing::warn!(error = %err, "could not write out the database; its log stays"),
+            Err(_) => tracing::warn!(ms = ms(), "writing out the database took too long; its log stays"),
+        }
+        false
     }
 
     /// A private in-memory database with the full schema, for tests.
@@ -562,7 +606,7 @@ impl Db {
 
     fn configure(mut conn: Connection) -> AppResult<Self> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
         migrate(&mut conn)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
@@ -1241,6 +1285,8 @@ mod tests {
             let db = Db::open(&path)?;
             let mode: String = db.run_blocking(|c| Ok(c.pragma_query_value(None, "journal_mode", |r| r.get(0))?))?;
             assert_eq!(mode.to_lowercase(), "wal");
+            let limit: i64 = db.run_blocking(|c| Ok(c.pragma_query_value(None, "journal_size_limit", |r| r.get(0))?))?;
+            assert_eq!(limit, LOG_LIMIT);
             db.run_blocking(|c| Ok(insert_game(c, "a", "C:\\G\\a.exe")?))?;
         }
         let db = Db::open(&path)?;
@@ -1249,6 +1295,40 @@ mod tests {
         assert_eq!(count, 1);
         drop(db);
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// The process ends with the connection still open, so the file is looked at while it is.
+    #[test]
+    fn after_the_last_work_the_file_alone_is_the_whole_database() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("db-finish")?;
+        let path = dir.join(DB_FILE);
+        let log = dir.join("vanta-deck.db-wal");
+        let db = Db::open(&path)?;
+        db.run_blocking(|c| Ok(insert_game(c, "a", "C:\\G\\a.exe")?))?;
+        assert!(std::fs::metadata(&log)?.len() > 0, "what was written last is only in the log");
+        assert!(db.finish(Duration::from_secs(60)));
+        assert_eq!(std::fs::metadata(&log)?.len(), 0);
+
+        let alone = dir.join("alone.db");
+        std::fs::copy(&path, &alone)?;
+        let copy = Connection::open(&alone)?;
+        let games: i64 = copy.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?;
+        assert_eq!(games, 1);
+        drop(copy);
+        // Something may still write after it: the log simply starts again.
+        db.run_blocking(|c| Ok(insert_game(c, "b", "C:\\G\\b.exe")?))?;
+        drop(db);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_work_does_not_wait_for_a_query_that_goes_on() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        let other = db.clone();
+        let done = db.run_blocking(|_| Ok(other.finish(Duration::from_millis(20))))?;
+        assert!(!done);
         Ok(())
     }
 

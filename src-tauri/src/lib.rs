@@ -10,6 +10,7 @@ mod modules;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tauri::{Manager, RunEvent};
 use tokio::runtime::Runtime;
@@ -392,6 +393,9 @@ fn close_log(logging: &Mutex<Option<logging::Logging>>) {
     drop(logging.lock().unwrap_or_else(PoisonError::into_inner).take());
 }
 
+/// The most the exit waits for the database's last work (tens of milliseconds as a rule).
+const DB_FINISH_WITHIN: Duration = Duration::from_secs(2);
+
 /// Puts away what the app changed, before it ends. Runs once: at a normal exit,
 /// when the start failed (then maybe only some modules are there), or just
 /// before an update's installer starts (the updater then ends the process
@@ -416,7 +420,8 @@ fn wind_down(app: &tauri::AppHandle) {
         tokio::join!(cloud_save::shutdown(app), library::shutdown(app), torrent::shutdown(app));
     });
     // Last: what the modules wrote while shutting down counts too.
+    // It says itself in the log how it went; the exit does not depend on it.
     if let Some(db) = app.try_state::<Db>() {
-        db.optimize("PRAGMA optimize;");
+        db.finish(DB_FINISH_WITHIN);
     }
 }
