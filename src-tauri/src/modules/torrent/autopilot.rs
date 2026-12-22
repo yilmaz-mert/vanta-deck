@@ -12,7 +12,7 @@
 //!   they wait for. One at a time (the install slot is single).
 //! - The chain: `permission` → `installing` → `verifying` → `library` →
 //!   `cleaning` (only with "delete the setup files", only after a clean
-//!   check) → `done`. A declined UAC prompt, a failed install or check, a
+//!   check of every file) → `done`. A declined UAC prompt, a failed install or check, a
 //!   folder that may not be used stops it (`stopped`); a download the engine
 //!   cannot install never starts (`needsWizard`): the wizard is the user's.
 //!   Every step answers only in the stage it belongs to: a late or repeated
@@ -136,6 +136,7 @@ struct Entry {
     library: Option<InstallLibraryOutcome>,
     game_id: Option<String>,
     wiped: bool,
+    unchecked: bool,
 }
 
 /// What the service knows when the line moves.
@@ -176,6 +177,9 @@ pub enum Halt {
 pub enum InstallEnd {
     /// Completed, and its own check found every file whole.
     Clean,
+    /// Completed without a problem, but it could not check every file and the
+    /// repack has no MD5 list.
+    Unchecked,
     /// Completed, but files failed its check.
     Problems(u32),
     /// It could not unpack an archive: only the wizard can.
@@ -191,7 +195,11 @@ pub fn install_end(phase: super::model::InstallPhase, report: Option<&super::mod
         (InstallPhase::Completed, Some(report)) => {
             let unchecked = report.files_md5.saturating_sub(report.files_ok);
             let problems = report.problem_count.max(unchecked);
-            if problems == 0 { InstallEnd::Clean } else { InstallEnd::Problems(u32::try_from(problems).unwrap_or(u32::MAX)) }
+            match problems {
+                0 if report.files_unverified > 0 && report.files_md5 == 0 => InstallEnd::Unchecked,
+                0 => InstallEnd::Clean,
+                _ => InstallEnd::Problems(u32::try_from(problems).unwrap_or(u32::MAX)),
+            }
         }
         (InstallPhase::Failed, Some(report)) if report.unpack_failure.is_some() => InstallEnd::Unsupported,
         _ => InstallEnd::Failed,
@@ -271,6 +279,7 @@ impl Autopilot {
             library: None,
             game_id: None,
             wiped: false,
+            unchecked: false,
         });
     }
 
@@ -352,6 +361,10 @@ impl Autopilot {
         let Some(entry) = self.at(completed_id, Stage::Installing) else { return false };
         match end {
             InstallEnd::Clean => entry.stage = Stage::Verifying,
+            InstallEnd::Unchecked => {
+                entry.stage = Stage::Verifying;
+                entry.unchecked = true;
+            }
             InstallEnd::Problems(count) => {
                 entry.stage = Stage::Stopped;
                 entry.stop = Some(Stop::VerifyFailed);
@@ -368,8 +381,11 @@ impl Autopilot {
 
     /// The installed files against their MD5 lists: `Some(0)` = whole (or
     /// no list to check), `Some(n)` = problems, `None` = could not be read.
-    pub fn verified(&mut self, completed_id: i64, problems: Option<u32>) -> bool {
+    /// `listed`: there was a list.
+    pub fn verified(&mut self, completed_id: i64, problems: Option<u32>, listed: bool) -> bool {
         let Some(entry) = self.at(completed_id, Stage::Verifying) else { return false };
+        // A list next to the game covers what the engine could not check.
+        entry.unchecked &= !listed;
         if problems == Some(0) {
             entry.stage = Stage::Library;
         } else {
@@ -386,7 +402,7 @@ impl Autopilot {
         let Some(entry) = self.at(completed_id, Stage::Library) else { return false };
         entry.library = outcome;
         entry.game_id = game_id.filter(|_| matches!(outcome, Some(InstallLibraryOutcome::Added | InstallLibraryOutcome::Already)));
-        if entry.ticket.wipe_setup {
+        if entry.ticket.wipe_setup && !entry.unchecked {
             entry.stage = Stage::Cleaning;
         } else {
             entry.stage = Stage::Done;
@@ -463,6 +479,7 @@ impl Autopilot {
                     library: e.library,
                     game_id: e.game_id.clone(),
                     wiped: e.wiped,
+                    unchecked: e.unchecked,
                 };
                 (e.ticket.completed_id, view)
             })
@@ -567,7 +584,7 @@ mod tests {
         assert_eq!(pilot.pump(&free()).start, Some(id));
         assert!(pilot.started(id));
         assert!(pilot.install_ended(id, InstallEnd::Clean));
-        assert!(pilot.verified(id, Some(0)));
+        assert!(pilot.verified(id, Some(0), true));
         assert!(pilot.library_done(id, Some(InstallLibraryOutcome::Added), Some("g".into())));
     }
 
@@ -599,7 +616,7 @@ mod tests {
         assert!(pilot.started(7));
         assert!(pilot.install_ended(7, InstallEnd::Clean));
         assert_eq!(pilot.pump(&free()).start, None, "still verifying");
-        assert!(pilot.verified(7, Some(0)));
+        assert!(pilot.verified(7, Some(0), true));
         assert!(pilot.library_done(7, Some(InstallLibraryOutcome::Pick), None));
         assert_eq!(view(&pilot, 7).map(|v| (v.stage, v.library, v.game_id)), Some((Stage::Done, Some(InstallLibraryOutcome::Pick), None)));
         assert_eq!(pilot.pump(&free()).start, Some(3));
@@ -694,14 +711,14 @@ mod tests {
         queued(&mut pilot, 1, true, false);
         assert_eq!(pilot.pump(&free()).start, Some(1));
         assert!(pilot.started(1) && pilot.install_ended(1, InstallEnd::Clean));
-        assert!(pilot.verified(1, Some(2)));
+        assert!(pilot.verified(1, Some(2), true));
         assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.stop, v.problems)), Some((Stage::Stopped, Some(Stop::VerifyFailed), Some(2))));
         assert!(!pilot.library_done(1, None, None), "a stopped chain never reaches cleaning");
 
         let mut unread = Autopilot::default();
         queued(&mut unread, 1, true, false);
         unread.pump(&free());
-        assert!(unread.started(1) && unread.install_ended(1, InstallEnd::Clean) && unread.verified(1, None));
+        assert!(unread.started(1) && unread.install_ended(1, InstallEnd::Clean) && unread.verified(1, None, true));
         assert_eq!(view(&unread, 1).map(|v| (v.stage, v.problems)), Some((Stage::Stopped, None)), "an unreadable list is no clean check");
 
         let mut clean = Autopilot::default();
@@ -724,7 +741,7 @@ mod tests {
         queued(&mut pilot, 1, false, false);
         assert!(!pilot.library_done(1, Some(InstallLibraryOutcome::Added), Some("g".into())), "queued");
         pilot.pump(&free());
-        assert!(pilot.started(1) && pilot.install_ended(1, InstallEnd::Clean) && pilot.verified(1, Some(0)));
+        assert!(pilot.started(1) && pilot.install_ended(1, InstallEnd::Clean) && pilot.verified(1, Some(0), true));
         assert!(pilot.library_done(1, None, Some("g".into())), "no answer in time: on it goes");
         assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.library, v.game_id)), Some((Stage::Done, None, None)));
     }
@@ -808,6 +825,7 @@ mod tests {
         EngineReport {
             files_ok,
             files_md5,
+            files_unverified: 0,
             bytes: 0,
             retries: 0,
             problems: Vec::new(),
@@ -830,6 +848,30 @@ mod tests {
         assert_eq!(install_end(InstallPhase::Failed, Some(&report(0, 10, 9, false))), InstallEnd::Failed);
         assert_eq!(install_end(InstallPhase::Uncertain, None), InstallEnd::Failed);
         assert_eq!(install_end(InstallPhase::Cancelled, Some(&report(1, 10, 0, false))), InstallEnd::Failed);
+    }
+
+    #[test]
+    fn files_nothing_could_check_keep_the_setup_files() {
+        let unchecked = |files_md5: u64| EngineReport { files_unverified: 12, ..report(files_md5, files_md5, 0, false) };
+        assert_eq!(install_end(InstallPhase::Completed, Some(&unchecked(0))), InstallEnd::Unchecked);
+        assert_eq!(install_end(InstallPhase::Completed, Some(&unchecked(10))), InstallEnd::Clean, "the engine had the MD5 list");
+        let problems = EngineReport { files_unverified: 12, ..report(0, 0, 3, false) };
+        assert_eq!(install_end(InstallPhase::Completed, Some(&problems)), InstallEnd::Problems(3));
+
+        let run = |listed: bool| {
+            let mut pilot = Autopilot::default();
+            queued(&mut pilot, 1, true, true);
+            pilot.pump(&free());
+            assert!(pilot.started(1) && pilot.install_ended(1, InstallEnd::Unchecked));
+            assert_eq!(pilot.stage(1), Some(Stage::Verifying), "a list next to the game is still looked for");
+            assert!(pilot.verified(1, Some(0), listed));
+            assert!(pilot.library_done(1, Some(InstallLibraryOutcome::Added), Some("g".into())));
+            pilot
+        };
+        let mut kept = run(false);
+        assert_eq!(view(&kept, 1).map(|v| (v.stage, v.stop, v.wiped, v.unchecked)), Some((Stage::Done, None, false, true)));
+        assert!(kept.take_sleep(false), "the chain is over all the same");
+        assert_eq!(run(true).stage(1), Some(Stage::Cleaning), "the list beside the game covered them");
     }
 
     #[test]

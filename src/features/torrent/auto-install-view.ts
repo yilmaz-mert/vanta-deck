@@ -92,12 +92,14 @@ export function chainSentence(chain: Pick<AutoInstallView, "stage" | "stop">): C
   return chain.stop ?? "installFailed";
 }
 
-export type DonePart = "added" | "already" | "pick" | "wiped";
+export type DonePart = "added" | "already" | "pick" | "wiped" | "unchecked";
 
 /** What a finished chain did after the install, in order. */
-export function doneParts(chain: Pick<AutoInstallView, "library" | "wiped">): DonePart[] {
+export function doneParts(chain: Pick<AutoInstallView, "library" | "wiped" | "wipeSetup" | "unchecked">): DonePart[] {
   const parts: DonePart[] = [];
   if (chain.library !== null) parts.push(chain.library);
   if (chain.wiped) parts.push("wiped");
+  // They were to go, but nothing proved the game whole.
+  else if (chain.wipeSetup && chain.unchecked) parts.push("unchecked");
   return parts;
 }

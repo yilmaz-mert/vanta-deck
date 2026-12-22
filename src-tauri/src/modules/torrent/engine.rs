@@ -143,6 +143,7 @@ pub struct DoneLine {
     pub exit_code: i32,
     pub files_ok: u64,
     pub files_md5: u64,
+    pub files_unverified: u64,
     pub bytes: u64,
     pub retries: u64,
     pub problems: Vec<String>,
@@ -342,6 +343,7 @@ impl EngineState {
         Some(EngineReport {
             files_ok: done.files_ok,
             files_md5: done.files_md5,
+            files_unverified: done.files_unverified,
             bytes: done.bytes,
             retries: self.retries,
             problems: done.problems.iter().take(MAX_PROBLEMS).map(|p| clip(p, MAX_MESSAGE_CHARS)).collect(),
@@ -582,7 +584,7 @@ mod tests {
             line(1, 0, r#""kind":"hello","pid":7,"engine":"1.0.16+vanta.1""#),
             line(2, 10, r#""kind":"progress","phase":"Installing game files","phaseId":"installing","stepIndex":3,"stepTotal":11,"stepKind":"extract","stepFile":"fg-02.bin","inDone":500,"inTotal":1000,"outDone":1000,"outTotal":4000,"jobs":1,"retries":1"#),
             line(3, 20, r#""kind":"message","level":"warn","text":"early extraction of C:\\r\\fg-02.bin failed (broken compressed data); extracting again""#),
-            line(4, 30, r#""kind":"done","ok":true,"cancelled":false,"forced":false,"exitCode":0,"filesOk":2435,"filesUnverified":0,"filesMd5":2435,"bytes":9870000000,"retries":1,"problems":[],"problemCount":0,"secs":369.5"#),
+            line(4, 30, r#""kind":"done","ok":true,"cancelled":false,"forced":false,"exitCode":0,"filesOk":2435,"filesUnverified":12,"filesMd5":2435,"bytes":9870000000,"retries":1,"problems":[],"problemCount":0,"secs":369.5"#),
         ];
         let mut state = EngineState::default();
         for text in &lines {
@@ -597,6 +599,7 @@ mod tests {
         assert_eq!(state.step, Some(EngineStep { index: 3, total: 11, kind: StepKind::Extract, file: Some("fg-02.bin".into()) }));
         let report = state.report();
         assert_eq!(report.as_ref().map(|r| (r.files_ok, r.files_md5, r.retries)), Some((2435, 2435, 1)));
+        assert_eq!(report.as_ref().map(|r| r.files_unverified), Some(12));
         assert_eq!(report.map(|r| r.messages.len()), Some(1));
         assert_eq!(state.percent, Some(100.0));
         assert_eq!(classify_engine(state.done.as_ref(), Some(0)), InstallPhase::Completed);

@@ -259,6 +259,7 @@ export const torrent = {
       already: "Zaten kütüphanedeydi",
       pick: "Kütüphaneye eklemek için seç",
       wiped: (size: string) => `${size} kurulum dosyası silindi`,
+      unchecked: "Bazı dosyalar denetlenemedi, kurulum dosyaları silinmedi",
     },
     actions: { cancel: "Vazgeç", install: "Kur", details: "Ayrıntı", watch: "İzle", openGame: "Oyuna git", addToLibrary: "Kütüphaneye ekle" },
     setupWiped: "Kurulum dosyaları silindi",

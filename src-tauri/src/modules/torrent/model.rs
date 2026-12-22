@@ -240,6 +240,9 @@ pub struct AutoInstallView {
     pub game_id: Option<String>,
     /// `done`: the downloaded files were deleted.
     pub wiped: bool,
+    /// Some installed files could not be checked by anything: the downloaded
+    /// files stay, also with `wipe_setup`.
+    pub unchecked: bool,
 }
 
 /// The room for a new download on the drive it would go to.
@@ -489,6 +492,8 @@ pub struct EngineReport {
     pub files_ok: u64,
     /// Files the repack's MD5 list covers.
     pub files_md5: u64,
+    /// Files written from archives whose checksums the engine cannot read.
+    pub files_unverified: u64,
     pub bytes: u64,
     /// Archives extracted again after an early extraction failed.
     pub retries: u64,

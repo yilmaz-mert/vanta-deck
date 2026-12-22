@@ -259,6 +259,7 @@ export const torrent: Messages["torrent"] = {
       already: "Already in the library",
       pick: "Pick it to add it to the library",
       wiped: (size) => `${size} of setup files deleted`,
+      unchecked: "Some files couldn't be checked, so the setup files were kept",
     },
     actions: { cancel: "Call off", install: "Install", details: "Details", watch: "Watch", openGame: "Go to game", addToLibrary: "Add to library" },
     setupWiped: "Setup files deleted",

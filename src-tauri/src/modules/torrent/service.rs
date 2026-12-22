@@ -2022,15 +2022,16 @@ impl Torrents {
         let checked = blocking(move || {
             let manifests = installer::installed_manifests(&target);
             if manifests.is_empty() {
-                return Ok(0);
+                return Ok((0, false));
             }
             let report = installer::verify(&target, &manifests, &[], progress)?;
-            Ok(report.corrupt.saturating_add(report.missing).saturating_add(report.rejected))
+            Ok((report.corrupt.saturating_add(report.missing).saturating_add(report.rejected), true))
         })
         .await;
         lock(&self.inner.verifying).remove(&id);
-        let problems = checked.inspect_err(|err| tracing::warn!(error = %err, "could not check a planned install")).ok();
-        if !self.pilot().verified(id, problems) {
+        let checked = checked.inspect_err(|err| tracing::warn!(error = %err, "could not check a planned install")).ok();
+        let (problems, listed) = (checked.map(|(problems, _)| problems), checked.is_some_and(|(_, listed)| listed));
+        if !self.pilot().verified(id, problems, listed) {
             return;
         }
         tracing::info!(completed_id = id, ?problems, "a planned install was checked");

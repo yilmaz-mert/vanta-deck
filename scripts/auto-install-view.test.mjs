@@ -23,6 +23,7 @@ const view = (patch = {}) => ({
   library: null,
   gameId: null,
   wiped: false,
+  unchecked: false,
   ...patch,
 });
 
@@ -96,6 +97,8 @@ test("sentences follow the stage, a stop names its reason", () => {
   assert.deepEqual(doneParts(view({ library: "added", wiped: true })), ["added", "wiped"]);
   assert.deepEqual(doneParts(view({ library: "pick", wiped: false })), ["pick"]);
   assert.deepEqual(doneParts(view()), []);
+  assert.deepEqual(doneParts(view({ library: "added", unchecked: true })), ["added", "unchecked"], "says why the setup files stayed");
+  assert.deepEqual(doneParts(view({ library: "added", unchecked: true, wipeSetup: false })), ["added"], "they were to stay");
 });
 
 test("busy stages show a loader", () => {

@@ -883,6 +883,8 @@ export interface AutoInstallView {
   gameId: string | null;
   /** `done`: the downloaded files were deleted. */
   wiped: boolean;
+  /** Some installed files could not be checked by anything: the downloaded files stay, also with `wipeSetup`. */
+  unchecked: boolean;
 }
 
 // ── Finished downloads & repack installer (Step 4.5) ──────────────────────
@@ -1015,6 +1017,8 @@ export interface EngineMessage {
 export interface EngineReport {
   filesOk: number;
   filesMd5: number;
+  /** Files written from archives whose checksums the engine cannot read. */
+  filesUnverified: number;
   bytes: number;
   /** Archives extracted again after an early failure (the result is still MD5-checked). */
   retries: number;
@@ -2907,7 +2911,8 @@ function isAutoInstallView(p: unknown): p is AutoInstallView {
     (p.problems === null || typeof p.problems === "number") &&
     (p.library === null || p.library === "added" || p.library === "already" || p.library === "pick") &&
     (p.gameId === null || typeof p.gameId === "string") &&
-    typeof p.wiped === "boolean"
+    typeof p.wiped === "boolean" &&
+    typeof p.unchecked === "boolean"
   );
 }
 

@@ -482,6 +482,7 @@ test("engine snapshots (Step 4.6c) pass the guard; malformed engine fields do no
   const report = {
     filesOk: 2435,
     filesMd5: 2435,
+    filesUnverified: 0,
     bytes: 9_870_000_000,
     retries: 1,
     problems: [],

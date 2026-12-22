@@ -39,6 +39,7 @@ function isEngineReport(v: unknown): v is EngineReport {
     isRecord(v) &&
     isCount(v.filesOk) &&
     isCount(v.filesMd5) &&
+    isCount(v.filesUnverified) &&
     isCount(v.bytes) &&
     isCount(v.retries) &&
     Array.isArray(v.problems) &&
