@@ -13,6 +13,8 @@
 //!   transaction); never hold it across network I/O.
 //!
 //! Migrations are append-only SQL batches tracked in `PRAGMA user_version`.
+//! All that are missing run in one transaction, so none may hold a statement
+//! SQLite refuses or ignores inside one (`VACUUM`, `PRAGMA foreign_keys`).
 //! Before an existing file is migrated, one copy of it is kept beside it
 //! ([`keep_copy`]). A file from a newer version is opened as it is.
 //! Never edit a shipped migration — add a new one.
@@ -639,21 +641,27 @@ fn applied(conn: &Connection) -> AppResult<usize> {
     Ok(usize::try_from(current).unwrap_or(0))
 }
 
-/// Applies every migration newer than the stored `user_version`, each in its
-/// own transaction together with the version bump.
+/// Applies every migration newer than the stored `user_version` in one
+/// transaction together with the new version: when one of them fails, the
+/// database stays as it was, and so does the copy the next start makes of it
+/// ([`keep_copy`]).
 fn migrate(conn: &mut Connection) -> AppResult<()> {
     let applied = applied(conn)?;
     if applied > MIGRATIONS.len() {
         tracing::warn!(version = applied, known = MIGRATIONS.len(), "the database was changed by a newer version; using it as it is");
     }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(applied) {
-        let version = i64::try_from(index + 1).unwrap_or(i64::MAX);
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", version)?;
-        tx.commit()?;
-        tracing::info!(version, "database migrated");
+    let pending = MIGRATIONS.get(applied..).unwrap_or_default();
+    if pending.is_empty() {
+        return Ok(());
     }
+    let version = i64::try_from(MIGRATIONS.len()).unwrap_or(i64::MAX);
+    let tx = conn.transaction()?;
+    for sql in pending {
+        tx.execute_batch(sql)?;
+    }
+    tx.pragma_update(None, "user_version", version)?;
+    tx.commit()?;
+    tracing::info!(from = applied, version, "database migrated");
     Ok(())
 }
 
@@ -1272,6 +1280,32 @@ mod tests {
         drop(kept);
         let names = std::fs::read_dir(&dir)?.map(|e| Ok(e?.file_name().to_string_lossy().into_owned())).collect::<AppResult<Vec<_>>>()?;
         assert_eq!(names.len(), 2, "one copy, no leftovers: {names:?}");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// An update of several migrations whose last one fails on this file: the
+    /// next start must not put a half-changed copy over the good one.
+    #[test]
+    fn a_failed_update_leaves_the_database_and_its_copy_as_they_were() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("db-failed-update")?;
+        let path = dir.join(DB_FILE);
+        drop(Db::open(&path)?);
+        // As version 35 left it, but with the columns 37 is about to add.
+        {
+            let old = Connection::open(&path)?;
+            old.execute_batch("DROP TABLE install_plans; ALTER TABLE completed_torrents DROP COLUMN setup_wiped_at;")?;
+            old.pragma_update(None, "user_version", 35)?;
+        }
+        for start in ["first", "second"] {
+            assert!(Db::open(&path).is_err(), "{start} start");
+            for file in [path.as_path(), &dir.join("vanta-deck.before-update.db")] {
+                let conn = Connection::open(file)?;
+                let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                let plans: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'install_plans'", [], |r| r.get(0))?;
+                assert_eq!((version, plans), (35, 0), "{start} start, {}", file.display());
+            }
+        }
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
