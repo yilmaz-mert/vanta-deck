@@ -290,10 +290,12 @@ impl CloudSave {
     async fn find_cut_off(&self) -> AppResult<()> {
         let folder = self.marks_dir.clone();
         let found = blocking(move || cut_off::left_behind(&folder)).await?;
-        for (_, restore) in &found {
+        for (note, restore) in &found {
             tracing::warn!(game_id = %restore.game_id, "a restore was cut off by the end of an earlier run");
-            let restore = restore.clone();
-            if let Err(err) = self.db.run(move |c| note_cut_off(c, &restore, unix_now())).await {
+            let (note, restore) = (note.clone(), restore.clone());
+            // Its time unknown: nothing the game is owed is safe to upload.
+            let at = blocking(move || cut_off::left_at(&note)).await.unwrap_or_else(|_| unix_now());
+            if let Err(err) = self.db.run(move |c| note_cut_off(c, &restore, at, unix_now())).await {
                 tracing::warn!(error = %err, "could not note a restore that was cut off");
             }
         }
@@ -1831,12 +1833,13 @@ fn cut_off_text(safety: Option<&Path>) -> String {
     format!("Geri yükleme yarım kaldı; eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.{backup}")
 }
 
-/// The game's row says that its restore was cut off. A backup it is still owed
-/// is dropped: the mixed saves would go up as the newest version, the very one
-/// the user is about to restore. The next exit owes one again.
-fn note_cut_off(c: &rusqlite::Connection, restore: &CutOff, now: i64) -> AppResult<()> {
+/// The game's row says that its restore was cut off, at `at`. A backup owed
+/// from before is dropped: the mixed saves would go up as the newest version,
+/// the very one the user is about to restore. An exit since then owes one, also
+/// while the note waits for a main window over several starts.
+fn note_cut_off(c: &rusqlite::Connection, restore: &CutOff, at: i64, now: i64) -> AppResult<()> {
     let text = cut_off_text(restore.safety.as_deref());
-    repo::forget_owed_backup(c, &restore.game_id)?;
+    repo::settle_backup(c, &restore.game_id, at)?;
     repo::update_config(c, &restore.game_id, now, |cfg| cfg.last_error = Some(text))?;
     Ok(())
 }
@@ -2340,8 +2343,12 @@ mod tests {
         db.run_blocking(|c| {
             repo::owe_backup(c, "g", false, 10)?;
             let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: Some(PathBuf::from(r"C:\safe.tar.zst")) };
-            note_cut_off(c, &restore, 20)?;
+            note_cut_off(c, &restore, 15, 20)?;
             assert_eq!(repo::owed_backups(c)?, []);
+            // Played since, and the note still waits at the next start.
+            repo::owe_backup(c, "g", false, 30)?;
+            note_cut_off(c, &restore, 15, 40)?;
+            assert_eq!(repo::owed_backups(c)?.len(), 1);
             assert!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error).is_some_and(|text| text.contains(r"C:\safe.tar.zst")));
             Ok(())
         })

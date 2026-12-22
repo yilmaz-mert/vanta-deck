@@ -6,11 +6,13 @@
 //! - [`Mark::leave`] writes a small note right before the first file changes
 //!   (one per game, on the disk when it returns). Dropping the mark removes
 //!   it: only a process that died in between leaves one behind.
-//! - [`left_behind`] reads the notes an earlier run left.
+//! - [`left_behind`] reads the notes an earlier run left; [`left_at`]: when
+//!   that restore ran.
 
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +71,12 @@ pub fn left_behind(folder: &Path) -> AppResult<Vec<(PathBuf, CutOff)>> {
     Ok(found)
 }
 
+/// Unix seconds at which the note was written.
+pub fn left_at(note: &Path) -> AppResult<i64> {
+    let since = fs::metadata(note)?.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default();
+    Ok(i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,7 +95,8 @@ mod tests {
         // A killed process drops nothing.
         std::mem::forget(Mark::leave(&file, &restore)?);
         fs::write(folder.join("torn.json"), r#"{"gameId":"#)?;
-        assert_eq!(left_behind(&folder)?, [(file, restore)]);
+        assert_eq!(left_behind(&folder)?, [(file.clone(), restore)]);
+        assert!(left_at(&file)? > 0);
         assert!(!folder.join("torn.json").exists());
         Ok(fs::remove_dir_all(base)?)
     }
