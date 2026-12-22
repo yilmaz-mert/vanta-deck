@@ -5,12 +5,14 @@
  * first frame is there and that the animation has played.
  */
 import { prepareCard, wantsNoMotion } from "@/features/splash/splash-card";
+import { closeBrowserMenu } from "@/lib/browser-menu";
 import { paintAccent, readAccent } from "@/lib/palette";
 import { events, ipc } from "@/lib/tauri";
 import "./index.css";
 import "./splash.css";
 
 const root = document.documentElement;
+if (import.meta.env.PROD) closeBrowserMenu();
 
 async function play(): Promise<void> {
   if (wantsNoMotion()) {
