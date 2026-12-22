@@ -18,6 +18,7 @@
 //! - [`plan_prune`] is the pure retention rule.
 //! - [`snapshot_name`] / [`folder_name`] / [`utc_stamp`] build Drive names.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -70,13 +71,24 @@ pub struct UploadOutcome {
 }
 
 /// Ids to delete so that the newest `keep` (at least 1) remain. `protect`
-/// (the snapshot just uploaded) is never chosen.
+/// (the snapshot just uploaded) is never chosen, and neither is the newest one
+/// of any other game id: the folder may have been another PC's, whose game
+/// still counts on that version.
 pub fn plan_prune(existing: &[RemoteSnapshot], keep: usize, protect: &str) -> Vec<String> {
     let keep = keep.max(1);
+    let current = existing.iter().find(|s| s.id == protect).map(|s| s.game_id.as_str());
     let mut ordered: Vec<&RemoteSnapshot> = existing.iter().collect();
     // Newest first; the protected one counts as newest whatever its timestamp says.
     ordered.sort_by(|a, b| (b.id == protect).cmp(&(a.id == protect)).then(b.created_at.cmp(&a.created_at)).then(b.name.cmp(&a.name)));
-    ordered.into_iter().skip(keep).filter(|s| s.id != protect).map(|s| s.id.clone()).collect()
+    let mut seen = HashSet::new();
+    let mut doomed = Vec::new();
+    for (i, s) in ordered.into_iter().enumerate() {
+        let newest_of_another = seen.insert(s.game_id.as_str()) && current != Some(s.game_id.as_str());
+        if i >= keep && s.id != protect && !newest_of_another {
+            doomed.push(s.id.clone());
+        }
+    }
+    doomed
 }
 
 /// What became of a game's saves.
@@ -331,6 +343,24 @@ pub(crate) mod tests {
         assert_eq!(plan_prune(&existing, 2, "new"), vec!["b".to_owned(), "a".to_owned()]);
         assert_eq!(plan_prune(&existing, 0, "new"), vec!["c".to_owned(), "b".to_owned(), "a".to_owned()], "keep is at least 1");
         assert!(plan_prune(&existing, 10, "new").is_empty());
+    }
+
+    /// The PC that took another one's folder over used to rotate all of that
+    /// PC's versions away, although their game went on elsewhere.
+    #[test]
+    fn plan_keeps_the_newest_version_of_every_other_game_id() {
+        let of = |game: &str, id: &str, at: i64| RemoteSnapshot { game_id: game.into(), ..snap(id, at) };
+        let existing = vec![
+            of("desktop", "d1", 1),
+            of("desktop", "d3", 3),
+            of("desktop", "d2", 2),
+            of("older", "o1", 0),
+            of("laptop", "l1", 4),
+            of("laptop", "l2", 5),
+            of("laptop", "new", 6),
+        ];
+        assert_eq!(plan_prune(&existing, 2, "new"), ["l1", "d2", "d1"], "its own old versions go like the others'");
+        assert_eq!(plan_prune(&existing, 5, "new"), ["d1"], "one that is among the newest is not kept on top");
     }
 
     #[tokio::test]
