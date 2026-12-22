@@ -1,9 +1,10 @@
 //! The elevated scripts: what goes into them and what their exit codes mean.
 //!
-//! `install.ps1` and `uninstall.ps1` are fixed text. What is filled in is
-//! base64 (file paths, the config), hex (SHA-256), the user's SID after a
-//! strict check, and one of two words. They travel as a file whose hash is on
-//! the elevated command line (`core::elevate::run_elevated_script_file`).
+//! `install.ps1` and `uninstall.ps1`, each behind `core/service_setup.ps1`, are
+//! fixed text. What is filled in is base64 (file paths, the config), hex
+//! (SHA-256), the user's SID after a strict check, and one of two words. They
+//! travel as a file whose hash is on the elevated command line
+//! (`core::elevate::run_elevated_script_file`).
 
 use std::path::Path;
 
@@ -16,8 +17,8 @@ use super::model::DpiSetupError;
 use crate::core::setup_files::Checked;
 use crate::core::win_service::{StartMode, UserSid};
 
-const INSTALL: &str = include_str!("install.ps1");
-const UNINSTALL: &str = include_str!("uninstall.ps1");
+const INSTALL: &str = concat!(include_str!("../../../core/service_setup.ps1"), include_str!("install.ps1"));
+const UNINSTALL: &str = concat!(include_str!("../../../core/service_setup.ps1"), include_str!("uninstall.ps1"));
 
 /// Exit codes of `install.ps1` that mean an antivirus took a file.
 const EXIT_BLOCKED: i32 = 14;
@@ -140,10 +141,12 @@ mod tests {
     #[test]
     fn undoing_an_installation_deletes_nothing_behind_a_link() -> AppResult<()> {
         let script = sample(&Config::default(), StartMode::Demand)?;
-        let leave = script.split_once("function Leave").and_then(|(_, rest)| rest.split_once("# An antivirus")).map(|(part, _)| part).unwrap_or_default();
+        let leave = script.split_once("function Leave").and_then(|(_, rest)| rest.split_once("# 1. A running")).map(|(part, _)| part).unwrap_or_default();
         assert!(!leave.is_empty() && !leave.contains("sc.exe"), "{leave}");
+        let test_link = script.lines().find(|l| l.starts_with("function Test-Link")).unwrap_or_default();
         let command = format!(
-            "$ErrorActionPreference = 'Stop'; $root = $env:VANTA_TEST; $name = 'vanta-test'; $files = @(); $sc = {{ }}; $old = $null
+            "{test_link}
+$ErrorActionPreference = 'Stop'; $root = $env:VANTA_TEST; $name = 'vanta-test'; $files = @(); $sc = {{ }}; $old = $null
 $shared = $root + '\\shared'; $data = $shared + '\\dpi'; $app = $root + '\\app'; $bin = $app + '\\dpi'
 function Leave{leave}
 Leave 15"
@@ -166,6 +169,37 @@ Leave 15"
             }
             fs::remove_dir_all(root)?;
         }
+        Ok(())
+    }
+
+    /// The shared copying, on folders of this test: `Set-Folder` gives no rights.
+    #[test]
+    fn programs_are_copied_and_a_changed_one_is_taken_back() -> AppResult<()> {
+        let root = scratch("dpi ğ 'copy'")?;
+        let file = checked(root.join("vanta-dpi-service.exe"))?;
+        let script = install_script(&[&file], &sid()?, &Config::default(), StartMode::Demand)?;
+        let (shared, own) = script.split_once("# Installs (or").unwrap_or_default();
+        let files = own.split_once("$files = @(").and_then(|(_, rest)| rest.split_once("\n)")).map(|(part, _)| part).unwrap_or_default();
+        let to = root.join("app\\dpi").join(&file.name);
+        for (sha256, code) in [(file.sha256.as_str(), 0), (&"0".repeat(64), 13)] {
+            let files = files.replace(&file.sha256, sha256);
+            let command = format!(
+                "{shared}
+$app = $env:VANTA_TEST + '\\app'; $bin = $app + '\\dpi'; $files = @({files}
+)
+function Set-Folder($path, $sddl) {{ [void][IO.Directory]::CreateDirectory($path) }}
+function Leave($code) {{ exit $code }}
+Copy-Programs
+exit 0"
+            );
+            let script = root.join("test.ps1");
+            fs::write(&script, command)?;
+            let run = "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:VANTA_TEST + '\\test.ps1')))";
+            let status = Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", run]).env("VANTA_TEST", &root).status()?;
+            assert_eq!((status.code(), fs::read(&to).ok()), (Some(code), (code == 0).then(|| fs::read(file.path())).transpose()?));
+        }
+        drop(file);
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 

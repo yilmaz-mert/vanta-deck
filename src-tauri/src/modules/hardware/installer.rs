@@ -1,9 +1,10 @@
 //! The elevated scripts: what goes into them and what their exit codes mean.
 //!
-//! `install.ps1` and `uninstall.ps1` are fixed text. What is filled in is
-//! base64 (file paths, the config), hex (SHA-256), the user's SID after a
-//! strict check, and one of two words. They travel as a file whose hash is on the elevated command
-//! line (`core::elevate::run_elevated_script_file`).
+//! `install.ps1` and `uninstall.ps1`, each behind `core/service_setup.ps1`, are
+//! fixed text. What is filled in is base64 (file paths, the config), hex
+//! (SHA-256), the user's SID after a strict check, and one of two words. They
+//! travel as a file whose hash is on the elevated command line
+//! (`core::elevate::run_elevated_script_file`).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -14,8 +15,8 @@ use super::model::HardwareError;
 use crate::core::setup_files::Checked;
 use crate::core::win_service::{StartMode, UserSid};
 
-const INSTALL: &str = include_str!("install.ps1");
-pub const UNINSTALL: &str = include_str!("uninstall.ps1");
+const INSTALL: &str = concat!(include_str!("../../core/service_setup.ps1"), include_str!("install.ps1"));
+pub const UNINSTALL: &str = concat!(include_str!("../../core/service_setup.ps1"), include_str!("uninstall.ps1"));
 
 /// An antivirus took a file.
 const EXIT_BLOCKED: i32 = 14;
@@ -123,7 +124,7 @@ mod tests {
             assert!(script.contains(line), "{line}");
         }
         let at = |text: &str| script.find(text).unwrap_or(0);
-        assert!(at("$got -ne $f.Sha256") < at("Start-Process -FilePath $pawnio"), "checked before it is run");
+        assert!(script.contains("if ($got -ne $f.Sha256)") && at("\nCopy-Programs") < at("Start-Process -FilePath $pawnio"), "checked before it is run");
         assert!(at("Set-Folder $settings $closedAcl") < at("WriteAllBytes($config") && at("WriteAllBytes($config") < at("Set-Folder $settings $settingsAcl"));
         assert!(script.contains(&format!("$name = '{SERVICE_NAME}'")) && UNINSTALL.contains(&format!("$name = '{SERVICE_NAME}'")));
         // Shared with other programs: neither script stops, removes or unloads it.
@@ -158,7 +159,8 @@ mod tests {
         let paths = "$ErrorActionPreference = 'Stop'; $root = $env:VANTA_TEST; $name = 'vanta-test'; $files = @(); $sc = { }
 $shared = $root + '\\shared'; $data = $shared + '\\hardware'; $settings = $data + '\\config'
 $app = $root + '\\app'; $bin = $app + '\\hardware'; $pawnio = $bin + '\\PawnIO_setup.exe'; $config = $settings + '\\config.json'";
-        let command = format!("{paths}\n{before}\n{from}{part}\n{}", if from.contains("function") { "Leave 15" } else { "" });
+        let test_link = script.lines().find(|l| l.starts_with("function Test-Link")).unwrap_or_default();
+        let command = format!("{test_link}\n{paths}\n{before}\n{from}{part}\n{}", if from.contains("function") { "Leave 15" } else { "" });
         Command::new(elevate::powershell()).args(["-NoProfile", "-NonInteractive", "-Command", &command]).env("VANTA_TEST", root).output()?;
         Ok(())
     }
@@ -179,7 +181,7 @@ $app = $root + '\\app'; $bin = $app + '\\hardware'; $pawnio = $bin + '\\PawnIO_s
                 fs::create_dir_all(link.parent().unwrap_or(&root))?;
                 junction(&link, &elsewhere)?;
             }
-            run_part("$old = $null", "function Test-Link", "function Test-PawnIo", &root)?;
+            run_part("$old = $null", "function Leave", "function Test-PawnIo", &root)?;
             assert_eq!(ours.join("config\\b.txt").exists() && ours.join("a.txt").exists(), !link.is_empty(), "{link}");
             if link.is_empty() {
                 assert!(!root.join("shared").exists(), "ours is undone");

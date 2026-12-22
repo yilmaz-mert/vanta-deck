@@ -6,15 +6,9 @@
 # The kernel driver WinDivert is shared: whoever opened it first registered it,
 # and every other tool uses that same driver. It is stopped only when it is the
 # copy in our own folder AND no other program uses it.
-$ErrorActionPreference = 'Stop'
-$env:PSModulePath = $PSHOME + '\Modules'
-$env:Path = [Environment]::SystemDirectory
 
 $name = 'VantaDeckDpi'
-$sc = [Environment]::SystemDirectory + '\sc.exe'
-$app = [Environment]::GetFolderPath('ProgramFiles') + '\Vanta Deck'
 $bin = $app + '\dpi'
-$shared = [Environment]::GetFolderPath('CommonApplicationData') + '\Vanta Deck'
 $data = $shared + '\dpi'
 $driver = $bin + '\WinDivert64.sys'
 $services = 'HKLM:\SYSTEM\CurrentControlSet\Services\'
@@ -23,13 +17,7 @@ $tools = @(@TOOLS@)
 # 1. Our own service.
 $old = Get-Service -Name $name -ErrorAction SilentlyContinue
 if ($old) {
-  try {
-    if ($old.Status -ne 'Stopped') {
-      if ($old.Status -ne 'StopPending') { $old.Stop() }
-      $old.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
-    }
-  } catch { exit 18 }
-  for ($i = 0; $i -lt 50 -and (Get-Process -Name 'vanta-dpi-service' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+  try { Stop-Old $old 'vanta-dpi-service' } catch { exit 18 }
   & $sc delete $name | Out-Null
   # 1072: already marked, goes with the last open handle.
   if ((0, 1060, 1072) -notcontains $LASTEXITCODE) { exit 16 }
@@ -66,7 +54,7 @@ if ([IO.Directory]::Exists($bin)) {
 # 4. ProgramData: file by file, never through a link.
 try {
   if ([IO.Directory]::Exists($data)) {
-    if (-not ([IO.File]::GetAttributes($data) -band [IO.FileAttributes]::ReparsePoint)) {
+    if (-not (Test-Link $data)) {
       foreach ($file in [IO.Directory]::GetFiles($data)) { [IO.File]::Delete($file) }
     }
     [IO.Directory]::Delete($data, $false)

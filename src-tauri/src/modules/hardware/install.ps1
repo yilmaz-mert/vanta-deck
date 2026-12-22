@@ -5,18 +5,10 @@
 # installation that fails is undone; the exit code says where.
 #
 # PawnIO is shared with other programs: an installed one is left exactly as it
-# is, and it is never removed.
-$ErrorActionPreference = 'Stop'
-# A user's own modules and programs must not be found here.
-$env:PSModulePath = $PSHOME + '\Modules'
-$env:Path = [Environment]::SystemDirectory
+# is, and it is never removed. core/service_setup.ps1 stands before this.
 
 $name = 'VantaDeckHw'
-$utf8 = [Text.Encoding]::UTF8
-$sc = [Environment]::SystemDirectory + '\sc.exe'
-$app = [Environment]::GetFolderPath('ProgramFiles') + '\Vanta Deck'
 $bin = $app + '\hardware'
-$shared = [Environment]::GetFolderPath('CommonApplicationData') + '\Vanta Deck'
 $data = $shared + '\hardware'
 $settings = $data + '\config'
 $exe = $bin + '\vanta-hw-service.exe'
@@ -35,19 +27,12 @@ $user = '@USER@'
 # That user may start, stop and query the service - not change or delete it.
 $rights = '@SERVICE_SDDL@'
 
-# SYSTEM and administrators only; everyone may read and run what is in Program Files.
-$binAcl = 'O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
-$sharedAcl = 'O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)'
 # What the service writes, the BIOS backup above all: everyone may read it, nobody else change it.
 $dataAcl = $binAcl
-$closedAcl = 'O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 # The installing user may add files and read, change and delete them, but not run them.
 $settingsAcl = '@DATA_SDDL@'
-$anchorAcl = 'O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)'
 
 $old = Get-Service -Name $name -ErrorAction SilentlyContinue
-
-function Test-Link([string]$path) { return [bool]([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) }
 
 function Leave([int]$code) {
   try { [IO.File]::Delete($pawnio) } catch { }
@@ -67,55 +52,11 @@ function Leave([int]$code) {
 
 function Test-PawnIo { return @($pawnioKeys | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0 }
 
-# An antivirus refused a file: "virus infected", "virus deleted", or no access
-# for an administrator to a file just made in a folder of administrators.
-function Test-Blocked($err) {
-  while ($err) {
-    if ((-2147024671, -2147024670) -contains $err.HResult -or $err -is [UnauthorizedAccessException]) { return $true }
-    $err = $err.InnerException
-  }
-  return $false
-}
-
-function Get-Sha256([string]$path) {
-  if (-not [IO.File]::Exists($path)) { return '' }
-  $stream = [IO.File]::OpenRead($path)
-  try { return [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
-  finally { $stream.Dispose() }
-}
-
-# A link in the place of a folder would lead everything below it elsewhere.
-function Set-Folder([string]$path, [string]$sddl) {
-  if ([IO.Directory]::Exists($path) -and (Test-Link $path)) { throw 'a link' }
-  if (-not $sddl) { [void][IO.Directory]::CreateDirectory($path); return }
-  $acl = New-Object Security.AccessControl.DirectorySecurity
-  $acl.SetSecurityDescriptorSddlForm($sddl)
-  if ([IO.Directory]::Exists($path)) { [IO.Directory]::SetAccessControl($path, $acl) } else { [void][IO.Directory]::CreateDirectory($path, $acl) }
-}
-
 # 1. A running service gives the fans back to the BIOS and lets go of its files first.
-if ($old) {
-  try {
-    if ($old.Status -ne 'Stopped') {
-      if ($old.Status -ne 'StopPending') { $old.Stop() }
-      $old.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
-    }
-  } catch { Leave 18 }
-  for ($i = 0; $i -lt 50 -and (Get-Process -Name 'vanta-hw-service' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
-}
+if ($old) { try { Stop-Old $old 'vanta-hw-service' } catch { Leave 18 } }
 
-# 2. Program Files: copied, then checked where no one else can change them.
-try { Set-Folder $app ''; Set-Folder $bin $binAcl } catch { Leave 11 }
-foreach ($f in $files) {
-  $to = $bin + '\' + $f.Name
-  try {
-    if ((Get-Sha256 $to) -eq $f.Sha256) { continue }
-    [IO.File]::Copy($utf8.GetString([Convert]::FromBase64String($f.From)), $to, $true)
-    $got = Get-Sha256 $to
-  } catch { if (Test-Blocked $_.Exception) { Leave 14 } else { Leave 12 } }
-  if (-not $got) { Leave 14 }
-  if ($got -ne $f.Sha256) { try { [IO.File]::Delete($to) } catch { }; Leave 13 }
-}
+# 2. Program Files.
+Copy-Programs
 
 # 3. The PawnIO driver, only when there is none. Its installer was just checked
 # above, in a folder only administrators may write to.
