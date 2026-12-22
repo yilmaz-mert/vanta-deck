@@ -116,9 +116,6 @@ const SHOWN_FOR: Duration = Duration::from_secs(1);
 /// (its DHT and its file writes with it); the next preview or download
 /// starts a new one.
 const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
-/// A session started right after one stopped may find the DHT port not free
-/// yet: it is tried once more after this.
-const RESTART_WAIT: Duration = Duration::from_secs(2);
 
 /// The running session and when it was last needed.
 struct SessionSlot<S = Session> {
@@ -177,8 +174,6 @@ struct Inner {
     session: Mutex<SessionSlot>,
     /// Sessions start one at a time.
     session_start: tokio::sync::Mutex<()>,
-    /// A session was stopped for being idle in this run.
-    idle_stopped: AtomicBool,
     inspections: Mutex<Inspections>,
     /// Running previews, so a cancel stops the work too.
     resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
@@ -348,7 +343,6 @@ impl Torrents {
                 forbidden: Forbidden::of_this_system(),
                 session: Mutex::new(SessionSlot { running: None, needed_at: Instant::now() }),
                 session_start: tokio::sync::Mutex::new(()),
-                idle_stopped: AtomicBool::new(false),
                 inspections: Mutex::new(Inspections::default()),
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
@@ -430,14 +424,7 @@ impl Torrents {
         if let Some(session) = running {
             return Ok(session);
         }
-        let session = match self.start_session().await {
-            // The stopped session's DHT socket may not be closed yet.
-            Err(_) if self.inner.idle_stopped.load(Ordering::SeqCst) => {
-                tokio::time::sleep(RESTART_WAIT).await;
-                self.start_session().await?
-            }
-            started => started?,
-        };
+        let session = self.start_session().await?;
         self.resume_after_crash(&session).await;
         {
             let mut slot = lock(&self.inner.session);
@@ -461,36 +448,23 @@ impl Torrents {
         // A game started before the first download: its temporary limit
         // applies, never looser than the user's own.
         let down = lock(&self.inner.auto).effective_limit(down);
-        let options = SessionOptions {
-            dht: Some(DhtSessionConfig {
-                bootstrap_addrs: None,
-                port: None,
-                persistence: Some(DhtPersistenceConfig {
-                    dump_interval: None,
-                    config_filename: Some(dir.join("dht.json")),
-                }),
-            }),
-            persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.clone()) }),
-            fastresume: true,
-            // Outgoing connections only: no listening port, no UPnP, no LAN broadcast.
-            listen: None,
-            disable_local_service_discovery: true,
-            ratelimits: LimitsConfig { download_bps: limit_bps(down), upload_bps: limit_bps(up) },
-            client_name_and_version: Some(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")).into()),
-            ..SessionOptions::default()
-        };
+        let mut options = session_options(&dir, down, up);
+        // A start that fails (or is given up half-way) takes the DHT it had
+        // already opened with it; librqbit alone would leave that running.
+        let unfinished = options.cancellation_token.get_or_insert_default().clone().drop_guard();
         // Every torrent gets its own folder, so the default is never used.
-        Session::new_with_opts(dir, options).await.map_err(|_| {
+        let session = Session::new_with_opts(dir, options).await.map_err(|_| {
             tracing::warn!("torrent session did not start");
             AppError::Remote("Torrent istemcisi başlatılamadı".into())
-        })
+        })?;
+        unfinished.disarm();
+        Ok(session)
     }
 
     /// Stops a session the progress loop found idle ([`IDLE_STOP`]): it held
     /// no download, so nothing is paused and no resume data is lost. What is
     /// kept by engine id goes with it (a new session numbers anew).
     async fn stop_idle(&self, session: Arc<Session>) {
-        self.inner.idle_stopped.store(true, Ordering::SeqCst);
         lock(&self.inner.settled).clear();
         lock(&self.inner.downloading_seen).clear();
         if lock(&self.inner.auto).let_go_all() {
@@ -2260,6 +2234,31 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
     tauri::async_runtime::spawn_blocking(f).await?
 }
 
+/// How the session runs, with its state in `dir`.
+fn session_options(dir: &Path, down: Option<u32>, up: Option<u32>) -> SessionOptions {
+    SessionOptions {
+        dht: Some(DhtSessionConfig {
+            bootstrap_addrs: None,
+            // A free port from Windows every time. Without this librqbit
+            // insists on the last one (kept in `dht.json`) and does not start
+            // at all while something else holds it.
+            port: Some(0),
+            persistence: Some(DhtPersistenceConfig {
+                dump_interval: None,
+                config_filename: Some(dir.join("dht.json")),
+            }),
+        }),
+        persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.to_path_buf()) }),
+        fastresume: true,
+        // Outgoing connections only: no listening port, no UPnP, no LAN broadcast.
+        listen: None,
+        disable_local_service_discovery: true,
+        ratelimits: LimitsConfig { download_bps: limit_bps(down), upload_bps: limit_bps(up) },
+        client_name_and_version: Some(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")).into()),
+        ..SessionOptions::default()
+    }
+}
+
 fn handles(session: &Arc<Session>) -> Vec<Arc<ManagedTorrent>> {
     session.with_torrents(|all| all.map(|(_, handle)| handle.clone()).collect())
 }
@@ -2740,6 +2739,14 @@ mod tests {
             disable_local_service_discovery: true,
             ..SessionOptions::default()
         }
+    }
+
+    #[test]
+    fn the_session_never_insists_on_the_port_of_the_last_run() {
+        let options = session_options(Path::new(r"C:\state"), Some(2048), None);
+        assert_eq!(options.dht.and_then(|dht| dht.port), Some(0), "0: Windows picks a free one");
+        assert!(options.listen.is_none() && options.disable_local_service_discovery);
+        assert_eq!(options.ratelimits.download_bps.map(NonZeroU32::get), Some(2_097_152));
     }
 
     #[test]
