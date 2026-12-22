@@ -154,20 +154,28 @@ export function CloudSettingsSection() {
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-medium text-foreground">{s.account}</p>
             <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
-              {status.connected ? (status.accountEmail ?? s.accountConnected) : status.clientConfigured ? s.clientStored : s.notConnected}
+              {status.connected
+                ? (status.accountEmail ?? s.accountConnected)
+                : status.connectionLost
+                  ? s.connectionLost
+                  : status.clientConfigured
+                    ? s.clientStored
+                    : s.notConnected}
             </p>
           </div>
-          {status.connected || status.clientConfigured ? (
+          {/* A lost connection offers both: until one is picked, closed games are noted for a backup. */}
+          {status.connected || status.clientConfigured || status.connectionLost ? (
             <Button size="sm" onClick={() => setDisconnecting(true)}>
               <LogOut />
               {s.disconnect}
             </Button>
-          ) : (
+          ) : null}
+          {!status.connected && (status.connectionLost || !status.clientConfigured) ? (
             <Button size="sm" onClick={() => navigate("cloud-save")}>
               <CloudUpload />
               {s.connect}
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
       <DisconnectDialog open={disconnecting} onClose={() => setDisconnecting(false)} />

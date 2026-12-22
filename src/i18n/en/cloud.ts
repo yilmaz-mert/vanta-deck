@@ -162,6 +162,7 @@ export const cloud: Messages["cloud"] = {
     manifestFailed: "Couldn't download the manifest",
     connected: "Google Drive connected",
     notConnected: "Not connected",
+    connectionLost: "The Google connection was lost. Until you reconnect, games you close are noted for a backup.",
     auto: "Back up automatically when a game closes",
     autoHint: "A new version is uploaded if the saves changed. Can be turned off per game on its page.",
     delay: "Backup timing",

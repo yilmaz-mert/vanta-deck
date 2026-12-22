@@ -159,6 +159,7 @@ export const cloud = {
     manifestFailed: "Manifest indirilemedi",
     connected: "Google Drive bağlı",
     notConnected: "Bağlı değil",
+    connectionLost: "Google bağlantısı koptu. Yeniden bağlanana kadar kapanan oyunlar yedek için not edilir.",
     auto: "Oyun kapanınca otomatik yedekle",
     autoHint: "Kayıtlar değiştiyse yeni bir sürüm yüklenir. Oyun bazında oyunun detay sayfasından kapatılabilir.",
     delay: "Yedekleme zamanı",
