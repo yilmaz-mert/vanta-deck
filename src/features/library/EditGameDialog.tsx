@@ -17,12 +17,15 @@ import { cn } from "@/lib/utils";
 const ArtworkPicker = lazy(() => import("./ArtworkPicker").then((m) => ({ default: m.ArtworkPicker })));
 
 type Tab = "details" | "artwork";
+type Details = Pick<Game, "title" | "exePath" | "launchArgs">;
 
 export function EditGameDialog({ game, onClose }: { game: Game; onClose: () => void }) {
   const e = useT().library.edit;
   const [tab, setTab] = useState<Tab>("details");
   const [picker, setPicker] = useState<ArtworkKind | null>(null);
   const [busy, setBusy] = useState(false);
+  // Held here: the form goes away with its tab and behind the picture picker.
+  const [details, setDetails] = useState<Details>({ title: game.title, exePath: game.exePath, launchArgs: game.launchArgs });
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
@@ -57,7 +60,14 @@ export function EditGameDialog({ game, onClose }: { game: Game; onClose: () => v
               ))}
             </div>
             {tab === "details" ? (
-              <DetailsForm game={game} busy={busy} setBusy={setBusy} onClose={onClose} />
+              <DetailsForm
+                game={game}
+                busy={busy}
+                setBusy={setBusy}
+                details={details}
+                onEdit={(change) => setDetails((d) => ({ ...d, ...change }))}
+                onClose={onClose}
+              />
             ) : (
               <ArtworkSlots game={game} busy={busy} setBusy={setBusy} onPick={setPicker} />
             )}
@@ -74,16 +84,20 @@ interface PanelProps {
   setBusy: (busy: boolean) => void;
 }
 
-function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: () => void }) {
+interface DetailsProps extends PanelProps {
+  details: Details;
+  onEdit: (change: Partial<Details>) => void;
+  onClose: () => void;
+}
+
+function DetailsForm({ game, busy, setBusy, details, onEdit, onClose }: DetailsProps) {
   const t = useT();
   const e = t.library.edit;
-  const [title, setTitle] = useState(game.title);
-  const [exePath, setExePath] = useState(game.exePath);
-  const [launchArgs, setLaunchArgs] = useState(game.launchArgs);
+  const { title, exePath, launchArgs } = details;
 
   const pickExe = async () => {
     const picked = await dialogs.pickExe(e.pickExe);
-    if (picked) setExePath(picked);
+    if (picked) onEdit({ exePath: picked });
   };
 
   const submit = async (event: FormEvent) => {
@@ -102,7 +116,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
     <form id="edit-panel-details" role="tabpanel" aria-labelledby="edit-tab-details" onSubmit={(event) => void submit(event)} className="contents">
       <DialogBody className="flex flex-col gap-4 pt-5">
         <Field id="edit-title" label={e.name}>
-          <Input id="edit-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} required />
+          <Input id="edit-title" value={title} onChange={(event) => onEdit({ title: event.target.value })} maxLength={200} required />
         </Field>
         <Field id="edit-exe" label={e.exe} hint={e.exeHint}>
           <div className="flex gap-2">
@@ -129,7 +143,7 @@ function DetailsForm({ game, busy, setBusy, onClose }: PanelProps & { onClose: (
             <Input
               id="edit-args"
               value={launchArgs}
-              onChange={(event) => setLaunchArgs(event.target.value)}
+              onChange={(event) => onEdit({ launchArgs: event.target.value })}
               placeholder={e.none}
               className="numeric text-[12px]"
               maxLength={2000}
