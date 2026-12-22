@@ -222,12 +222,18 @@ fn existing_exe(path: &str) -> AppResult<PathBuf> {
 }
 
 /// Whether an edited game keeps its folder: the exe still lies in it. A record
-/// that names only the exe's own `x64` or `bin` is looked at anew, also when it
-/// was linked to a store later.
+/// that names only an `x64` or `bin` is looked at anew, also when it was linked
+/// to a store later.
 fn keeps_folder(game: &Game, exe: &Path) -> bool {
     let kept = Path::new(&game.install_dir);
-    let narrow = exe.parent() == Some(kept) && scanner::is_engine_dir(&scanner::name_of(kept));
-    exe.starts_with(kept) && !narrow
+    exe.starts_with(kept) && !scanner::is_engine_dir(&scanner::name_of(kept))
+}
+
+/// The folder of an edited game after a new look `found` one: never a smaller
+/// one than it has, as long as the exe lies in that.
+fn folder_after(game: &Game, exe: &Path, found: String) -> String {
+    let kept = Path::new(&game.install_dir);
+    if exe.starts_with(kept) && !kept.starts_with(&found) { game.install_dir.clone() } else { found }
 }
 
 fn parent_dir(exe: &Path) -> String {
@@ -467,7 +473,12 @@ impl Library {
         let exe = blocking(move || existing_exe(&requested_exe)).await?;
         let title = clean_title(&patch.title, &exe);
         let launch_args = checked_launch_args(&patch.launch_args)?;
-        let install_dir = if keeps_folder(&current, &exe) { current.install_dir.clone() } else { self.folder_of_game(&exe, Some(&current.id)).await? };
+        let install_dir = if keeps_folder(&current, &exe) {
+            current.install_dir.clone()
+        } else {
+            let found = self.folder_of_game(&exe, Some(&current.id)).await?;
+            folder_after(&current, &exe, found)
+        };
         let other_game = title != current.title || install_dir != current.install_dir;
         let details = GameDetails {
             title,
@@ -1909,6 +1920,12 @@ mod tests {
         assert!(!keeps_folder(control, inner));
         control.store = Some(Store::Epic);
         assert!(!keeps_folder(control, inner), "linked to its store later");
+        control.install_dir = r"D:\Games\Control\bin".into();
+        assert!(!keeps_folder(control, inner), "the exe lies deeper in it");
+        let after = |found: &str| folder_after(control, inner, found.into());
+        assert_eq!(after(r"D:\Games\Control"), r"D:\Games\Control");
+        assert_eq!(after(r"D:\Games\Control\bin\x64"), r"D:\Games\Control\bin", "never smaller than it was");
+        assert_eq!(folder_after(control, Path::new(r"E:\Control\Control.exe"), r"E:\Control".into()), r"E:\Control");
         assert!(keeps_folder(hades, Path::new(r"D:\Games\Hades\x64\Hades.exe")));
         assert!(!keeps_folder(hades, Path::new(r"D:\Other\Hades.exe")));
         Ok(())

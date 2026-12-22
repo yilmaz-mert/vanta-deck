@@ -53,7 +53,7 @@ test("a record that names only the folder of the exe is told", () => {
   assert.equal(innerFolder("D:\\Games\\Cyberpunk 2077\\bin\\x64"), "x64");
   assert.equal(innerFolder("D:/Games/Stray/Hk_project/Binaries/Win64/"), "Win64");
   assert.equal(innerFolder("D:\\Games\\Hades"), null);
-  assert.equal(innerFolder("D:\\Dev\\MySolution\\x64\\Release"), "Release");
+  assert.equal(innerFolder("D:\\Dev\\MySolution\\x64\\Release"), null, "saving again would change nothing");
   assert.equal(innerFolder("D:\\Stuff\\Game"), "Game", "Vanta leaves such a folder only when it is sure");
 });
 

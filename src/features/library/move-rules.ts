@@ -52,11 +52,12 @@ export const storeStillLists = (store: Store | null, method: UninstallMethod): "
  * The name of a folder that may be only a part of a game (`x64`, `Game`…), for
  * a record made from an `.exe` alone; `null` for any other. Saving the game in
  * "Düzenle" looks for the whole folder again (`Library::update`), which stays
- * this one when Vanta is not sure (`scanner::game_root`).
+ * this one when Vanta is not sure (`scanner::game_root`). It never leaves a
+ * `Release`, so that one gets no such advice.
  */
 export function innerFolder(installDir: string): string | null {
   const name = trimEnd(installDir).split(/[\\/]/).pop() ?? "";
-  return /^(binaries|bin|bin32|bin64|x64|x86|win32|win64|game|data|live|retail|release)$/i.test(name) ? name : null;
+  return /^(binaries|bin|bin32|bin64|x64|x86|win32|win64|game|data|live|retail)$/i.test(name) ? name : null;
 }
 
 const trimEnd = (path: string) => path.replace(/[\\/]+$/, "");
