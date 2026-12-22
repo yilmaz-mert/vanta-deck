@@ -113,7 +113,7 @@ pub fn init(app: &AppHandle, db: Db, bus: &EventBus) -> AppResult<()> {
 /// must not keep a rule's profile.
 pub fn shutdown(app: &AppHandle) {
     if let Some(hardware) = app.try_state::<Hardware>()
-        && let Err(err) = hardware.engine.restore()
+        && let Err(err) = hardware.engine.restore(false)
     {
         tracing::warn!(error = %err, "could not undo a rule's fan profile at exit");
     }

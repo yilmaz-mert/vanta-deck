@@ -36,6 +36,9 @@ const POLL: Duration = Duration::from_millis(150);
 pub const SERVICE_WAIT: Duration = Duration::from_secs(20);
 /// Reading and hashing the installed files on every look would be waste.
 const FILES_FRESH: Duration = Duration::from_secs(20);
+/// How often a rule's profile is undone again when the service does not answer.
+const RESTORE_TRIES: u32 = 3;
+const RESTORE_PAUSE: Duration = Duration::from_secs(2);
 /// Below the service's own folder; the only place the user may write to.
 const CONFIG_DIR: &str = "config";
 
@@ -362,12 +365,15 @@ impl<M: Machine> Engine<M> {
     /// could ask of it: only a profile the user picks ends that.
     pub fn automation(&self, command: &FanCommand) -> AppResult<Option<Snapshot>> {
         match command {
-            FanCommand::Restore => self.restore(),
+            FanCommand::Restore => self.restore(true),
             FanCommand::UseProfile(profile) => match self.snapshot() {
                 Some(now) if !now.engine.paused => {
-                    let after = self.machine.ask(&Request::SetProfile { profile: profile.clone() })?;
-                    *lock(&self.held) = Some(profile.clone());
-                    Ok(Some(after))
+                    let after = self.machine.ask(&Request::SetProfile { profile: profile.clone() });
+                    // Without an answer the service may have done it all the same.
+                    if matches!(after, Ok(_) | Err(HardwareError::Timeout | HardwareError::Unreachable)) {
+                        *lock(&self.held) = Some(profile.clone());
+                    }
+                    Ok(Some(after?))
                 }
                 _ => {
                     tracing::debug!("the hardware service does not run or is paused; the rule has nothing to do");
@@ -377,13 +383,28 @@ impl<M: Machine> Engine<M> {
         }
     }
 
-    /// Undoes what a rule did.
-    pub fn restore(&self) -> AppResult<Option<Snapshot>> {
-        let held = lock(&self.held).take();
-        if held.is_none() || self.machine.find() != Found::Running {
+    /// Undoes what a rule did. With `wait: false` (the app is closing) a service
+    /// that lets us wait is not asked twice. When it never answers,
+    /// [`Self::settle`] does it at the next start of the app.
+    pub fn restore(&self, wait: bool) -> AppResult<Option<Snapshot>> {
+        if lock(&self.held).is_none() {
             return Ok(None);
         }
-        Ok(Some(self.machine.ask(&Request::ReloadConfig)?))
+        let mut tries = 1;
+        let after = loop {
+            if self.machine.find() != Found::Running {
+                break Ok(None); // it starts with the user's own profile
+            }
+            match self.machine.ask(&Request::ReloadConfig) {
+                Ok(after) => break Ok(Some(after)),
+                Err(err) if tries == RESTORE_TRIES || (!wait && err == HardwareError::Timeout) => break Err(err.into()),
+                Err(err) => tracing::debug!(error = %err, "a rule's fan profile is not undone yet"),
+            }
+            tries += 1;
+            std::thread::sleep(if wait { RESTORE_PAUSE } else { POLL }.min(self.wait));
+        };
+        *lock(&self.held) = None;
+        after
     }
 
     /// At start-up: puts right what a crash, another program or another
@@ -429,6 +450,8 @@ mod tests {
         config: PathBuf,
         live: Mutex<Snapshot>,
         asked: Mutex<Vec<Request>>,
+        /// What the next changes end in; `true`: they are made all the same.
+        trouble: Mutex<Vec<(HardwareError, bool)>>,
     }
 
     impl Fake {
@@ -494,6 +517,10 @@ mod tests {
 
         fn ask(&self, request: &Request) -> Result<Snapshot, HardwareError> {
             lock(&self.asked).push(request.clone());
+            let trouble = if *request == Request::Status { None } else { lock(&self.trouble).pop() };
+            if let Some((err, false)) = trouble {
+                return Err(err);
+            }
             let mut live = lock(&self.live);
             match request {
                 Request::SetProfile { profile } => {
@@ -505,7 +532,7 @@ mod tests {
                 Request::IdentifyFan { fan } => return Err(HwError::UnknownFan(fan.clone()).into()),
                 _ => {}
             }
-            Ok(live.clone())
+            trouble.map_or_else(|| Ok(live.clone()), |(err, _)| Err(err))
         }
     }
 
@@ -530,6 +557,7 @@ mod tests {
                 config: root.join("data").join(CONFIG_DIR).join(CONFIG_FILE),
                 live: Mutex::new(Snapshot { profile: BIOS.into(), ..Snapshot::default() }),
                 asked: Mutex::default(),
+                trouble: Mutex::default(),
             });
             let engine = Engine::new(Db::open_in_memory()?, pc.clone(), root.join("data"), root.join("staging"), Duration::from_millis(40));
             Ok(Self { root, pc, engine })
@@ -756,6 +784,45 @@ mod tests {
         w.engine.set_profile(MAX)?;
         w.engine.automation(&FanCommand::Restore)?;
         assert_eq!((w.used().as_str(), w.chosen()?), (MAX, (MAX.into(), None)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_does_not_answer_once_still_gives_the_fans_back() -> AppResult<()> {
+        for (wait, trouble) in [(true, HardwareError::Timeout), (true, HardwareError::Unreachable), (false, HardwareError::Unreachable)] {
+            let w = World::new(Found::Running)?;
+            w.engine.set_profile(SILENT)?;
+            w.engine.automation(&rule(GAMING))?;
+            lock(&w.pc.trouble).push((trouble, false));
+            w.engine.restore(wait)?;
+            assert_eq!((w.used().as_str(), w.chosen()?.1), (SILENT, None));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_never_answers_is_not_asked_forever() -> AppResult<()> {
+        for (wait, asked) in [(true, 3), (false, 1)] {
+            let w = World::new(Found::Running)?;
+            w.engine.set_profile(SILENT)?;
+            w.engine.automation(&rule(GAMING))?;
+            *lock(&w.pc.trouble) = vec![(HardwareError::Timeout, false); 9];
+            assert_eq!(code(w.engine.restore(wait)).as_deref(), Some("hardware.timeout"));
+            assert_eq!((9 - lock(&w.pc.trouble).len(), w.chosen()?.1), (asked, None), "an app that closes does not wait twice");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rules_profile_whose_answer_was_lost_is_undone_too() -> AppResult<()> {
+        let w = World::new(Found::Running)?;
+        w.engine.set_profile(SILENT)?;
+        lock(&w.pc.trouble).push((HardwareError::Timeout, true));
+        assert_eq!(code(w.engine.automation(&rule(GAMING))).as_deref(), Some("hardware.timeout"));
+        w.engine.automation(&FanCommand::Restore)?;
+        assert_eq!((w.used().as_str(), w.chosen()?.1), (SILENT, None));
+        assert_eq!(code(w.engine.automation(&rule("turbo"))).as_deref(), Some("hardware.unknownProfile"));
+        assert_eq!(w.chosen()?.1, None, "refused, so not held");
         Ok(())
     }
 

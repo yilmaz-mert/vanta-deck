@@ -39,20 +39,26 @@ pub struct Waits {
     pub service: Duration,
     /// To take a new config (it looks once a second).
     pub config: Duration,
+    /// Before a rule's change that could not be undone is tried again.
+    pub again: Duration,
 }
 
 impl Default for Waits {
     fn default() -> Self {
-        Self { service: Duration::from_secs(15), config: Duration::from_secs(3) }
+        Self { service: Duration::from_secs(15), config: Duration::from_secs(3), again: Duration::from_secs(2) }
     }
 }
+
+/// How often a rule's change is undone again when it does not work at once.
+const RESTORE_TRIES: u32 = 3;
 
 /// What an automation rule changed and nobody has undone yet.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Hold {
     #[default]
     None,
-    /// Also in the database: a crash must not leave the service off.
+    /// Also in the database, until the service runs again: neither a crash nor
+    /// a failed start must leave it off.
     Stopped,
     Profile(Profile),
 }
@@ -347,19 +353,19 @@ impl<M: Machine> Engine<M> {
             return Err(DpiSetupError::NotInstalled.into());
         }
         self.let_go()?;
-        self.stop_and_wait()
+        Ok(self.stop_and_wait()?)
     }
 
-    fn stop_and_wait(&self) -> AppResult<()> {
+    fn stop_and_wait(&self) -> Result<(), DpiSetupError> {
         match self.machine.stop() {
             Ok(()) | Err(ERROR_SERVICE_NOT_ACTIVE) => {}
-            Err(ERROR_ACCESS_DENIED) => return Err(DpiSetupError::Denied.into()),
-            Err(code) => return Err(DpiSetupError::StopFailed(code).into()),
+            Err(ERROR_ACCESS_DENIED) => return Err(DpiSetupError::Denied),
+            Err(code) => return Err(DpiSetupError::StopFailed(code)),
         }
         let deadline = Instant::now() + self.waits.service;
         while matches!(self.machine.find(), Found::Running | Found::Starting | Found::Stopping) {
             if Instant::now() >= deadline {
-                return Err(DpiSetupError::Timeout.into());
+                return Err(DpiSetupError::Timeout);
             }
             std::thread::sleep(POLL);
         }
@@ -442,11 +448,8 @@ impl<M: Machine> Engine<M> {
 
     /// The user took over: a rule has nothing left to undo.
     fn let_go(&self) -> AppResult<()> {
-        let held = std::mem::take(&mut *lock(&self.hold));
-        if held == Hold::Stopped {
-            self.db.run_blocking(|c| repo::set_stopped_by_rule(c, false))?;
-        }
-        Ok(())
+        *lock(&self.hold) = Hold::None;
+        self.db.run_blocking(|c| repo::set_stopped_by_rule(c, false))
     }
 
     /// An automation rule's request. A service that is not installed or does
@@ -461,7 +464,12 @@ impl<M: Machine> Engine<M> {
             NetworkDpiCommand::Stop => {
                 self.db.run_blocking(|c| repo::set_stopped_by_rule(c, true))?;
                 *lock(&self.hold) = Hold::Stopped;
-                self.stop_and_wait().or_else(|err| self.let_go().and(Err(err)))
+                match self.stop_and_wait() {
+                    // It may still stop in a moment, and must come back then too.
+                    Err(DpiSetupError::Timeout) => Err(DpiSetupError::Timeout.into()),
+                    Err(err) => self.let_go().and(Err(err.into())),
+                    Ok(()) => Ok(()),
+                }
             }
             NetworkDpiCommand::UseProfile(profile) => {
                 *lock(&self.hold) = Hold::Profile(profile);
@@ -470,16 +478,47 @@ impl<M: Machine> Engine<M> {
         }
     }
 
-    /// Undoes what a rule did. With `wait: false` (the app is closing) the
-    /// service is only asked to start.
+    /// Undoes what a rule did, and what an earlier undoing left. With `wait:
+    /// false` (the app is closing) the service is only asked to start, once. A
+    /// service that does not start stays marked in the database: the next
+    /// undoing or the next start of the app tries again.
     pub fn restore(&self, wait: bool) -> AppResult<()> {
-        let held = *lock(&self.hold);
-        self.let_go()?;
+        let held = match *lock(&self.hold) {
+            Hold::None if self.db.run_blocking(|c| repo::stopped_by_rule(c))? => Hold::Stopped,
+            held => held,
+        };
         match held {
             Hold::None => Ok(()),
-            Hold::Profile(_) => self.write_config(),
-            Hold::Stopped if wait => self.start_and_wait(),
-            Hold::Stopped => self.machine.start().map_err(|code| DpiSetupError::StartFailed(code).into()),
+            Hold::Profile(_) => {
+                self.let_go()?; // first: the config holds the rule's profile until then
+                self.retried(wait, || self.write_config())
+            }
+            Hold::Stopped => match self.retried(wait, || if wait { self.start_and_wait() } else { self.ask_to_start() }) {
+                Ok(()) => self.let_go(),
+                Err(err) => {
+                    *lock(&self.hold) = Hold::None; // the game is over all the same
+                    Err(err)
+                }
+            },
+        }
+    }
+
+    fn retried(&self, wait: bool, work: impl Fn() -> AppResult<()>) -> AppResult<()> {
+        for _ in 1..if wait { RESTORE_TRIES } else { 1 } {
+            match work() {
+                Ok(()) => return Ok(()),
+                Err(err) => tracing::debug!(error = %err, "a rule's DPI change is not undone yet"),
+            }
+            std::thread::sleep(self.waits.again);
+        }
+        work()
+    }
+
+    fn ask_to_start(&self) -> AppResult<()> {
+        match self.machine.start() {
+            // Windows says the same of a service that is still stopping.
+            Err(ERROR_SERVICE_ALREADY_RUNNING) if self.is_running() => Ok(()),
+            result => result.map_err(|code| DpiSetupError::StartFailed(code).into()),
         }
     }
 
@@ -502,7 +541,6 @@ impl<M: Machine> Engine<M> {
         self.write_config()?;
         if stopped {
             tracing::info!("starting the DPI service a rule had stopped in the last run");
-            *lock(&self.hold) = Hold::Stopped;
             self.restore(true)?;
         }
         Ok(())
@@ -529,6 +567,10 @@ mod tests {
         found: Mutex<Found>,
         /// What a start leads to.
         starts_as: Mutex<Result<Found, i32>>,
+        /// The same for the next start only.
+        next_start: Mutex<Option<Result<Found, i32>>>,
+        /// What a stop leads to.
+        stops_as: Mutex<Found>,
         others: Vec<String>,
         files: Mutex<InstalledFiles>,
         answer: Mutex<fn() -> AppResult<i32>>,
@@ -544,13 +586,13 @@ mod tests {
 
         fn start(&self) -> Result<(), i32> {
             *lock(&self.starts) += 1;
-            let found = (*lock(&self.starts_as))?;
+            let found = lock(&self.next_start).take().unwrap_or(*lock(&self.starts_as))?;
             *lock(&self.found) = found;
             Ok(())
         }
 
         fn stop(&self) -> Result<(), i32> {
-            match std::mem::replace(&mut *lock(&self.found), Found::Stopped) {
+            match std::mem::replace(&mut *lock(&self.found), *lock(&self.stops_as)) {
                 Found::Running => Ok(()),
                 _ => Err(ERROR_SERVICE_NOT_ACTIVE),
             }
@@ -602,6 +644,8 @@ mod tests {
             let pc = Arc::new(Fake {
                 found: Mutex::new(found),
                 starts_as: Mutex::new(Ok(Found::Running)),
+                next_start: Mutex::default(),
+                stops_as: Mutex::new(Found::Stopped),
                 others: others.iter().map(|s| (*s).to_owned()).collect(),
                 files: Mutex::default(),
                 answer: Mutex::new(|| Ok(0)),
@@ -609,13 +653,18 @@ mod tests {
                 with_windows: Mutex::new(false),
                 starts: Mutex::new(0),
             });
-            let waits = Waits { service: Duration::from_millis(40), config: Duration::from_millis(20) };
+            let waits = Waits { service: Duration::from_millis(40), config: Duration::from_millis(20), again: Duration::from_millis(20) };
             let engine = Engine::new(Db::open_in_memory()?, pc.clone(), DataDir::new(root.join("data")), root.join("staging"), waits);
             Ok(Self { root, pc, engine })
         }
 
         fn new(found: Found) -> AppResult<Self> {
             Self::with(found, &[])
+        }
+
+        /// The app's next run: it knows only what is on the disk.
+        fn next_run(&self) -> Engine<Arc<Fake>> {
+            Engine::new(self.engine.db.clone(), self.pc.clone(), DataDir::new(self.root.join("data")), self.root.join("staging"), self.engine.waits)
         }
 
         /// The profile in `config.json`.
@@ -908,13 +957,89 @@ mod tests {
         let w = World::new(Found::Running)?;
         *lock(&w.pc.with_windows) = true;
         w.engine.automation(NetworkDpiCommand::Stop)?;
-        // The next run knows only what is on the disk.
-        let next = Engine::new(w.engine.db.clone(), w.pc.clone(), DataDir::new(w.root.join("data")), w.root.join("staging"), w.engine.waits);
+        let next = w.next_run();
         next.settle()?;
         assert_eq!((next.status(), w.settings()?.start_on_boot), (ServiceStatus::Running, true), "and the real boot setting is taken over");
         next.stop()?;
         next.settle()?;
         assert_eq!(next.status(), ServiceStatus::Stopped, "only once");
+        Ok(())
+    }
+
+    #[test]
+    fn a_start_that_fails_once_after_the_game_is_tried_again() -> AppResult<()> {
+        for failed in [Err(1053), Ok(Found::Failed), Ok(Found::Starting)] {
+            let w = World::new(Found::Running)?;
+            w.engine.automation(NetworkDpiCommand::Stop)?;
+            *lock(&w.pc.next_start) = Some(failed);
+            w.engine.automation(NetworkDpiCommand::Restore)?;
+            assert_eq!((w.engine.status(), w.engine.state(None)?.held_by_rule), (ServiceStatus::Running, false), "{failed:?}");
+            w.engine.stop()?;
+            w.next_run().settle()?;
+            assert_eq!(w.engine.status(), ServiceStatus::Stopped, "given back: the rest is the user's");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_did_not_come_back_after_the_game_is_started_later() -> AppResult<()> {
+        for wait in [true, false] {
+            let w = World::new(Found::Running)?;
+            w.engine.automation(NetworkDpiCommand::Stop)?;
+            *lock(&w.pc.starts_as) = Err(1053);
+            assert_eq!(code(w.engine.restore(wait)).as_deref(), Some("dpi.startFailed"));
+            assert!(!w.engine.state(None)?.held_by_rule, "the game is over");
+            assert!(w.next_run().settle().is_err(), "and still not");
+            *lock(&w.pc.starts_as) = Ok(Found::Running);
+            if wait { w.next_run().settle()? } else { w.engine.automation(NetworkDpiCommand::Restore)? }
+            assert_eq!(w.engine.status(), ServiceStatus::Running);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_did_not_come_back_is_the_users_again_after_a_stop_by_hand() -> AppResult<()> {
+        let w = World::new(Found::Running)?;
+        w.engine.automation(NetworkDpiCommand::Stop)?;
+        *lock(&w.pc.starts_as) = Err(1053);
+        assert!(w.engine.automation(NetworkDpiCommand::Restore).is_err());
+        // Windows or another program started it, and another rule came by.
+        *lock(&w.pc.found) = Found::Running;
+        w.engine.automation(NetworkDpiCommand::UseProfile(Profile::TurkeyMinimal))?;
+        w.engine.stop()?;
+        *lock(&w.pc.starts_as) = Ok(Found::Running);
+        w.next_run().settle()?;
+        assert_eq!(w.engine.status(), ServiceStatus::Stopped);
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_stops_too_slowly_for_a_rule_comes_back_too() -> AppResult<()> {
+        let w = World::new(Found::Running)?;
+        *lock(&w.pc.stops_as) = Found::Stopping;
+        assert_eq!(code(w.engine.automation(NetworkDpiCommand::Stop)).as_deref(), Some("dpi.timeout"));
+        *lock(&w.pc.found) = Found::Stopped;
+        w.engine.automation(NetworkDpiCommand::Restore)?;
+        assert_eq!(w.engine.status(), ServiceStatus::Running);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rules_profile_goes_also_when_the_config_cannot_be_written_for_a_moment() -> AppResult<()> {
+        let mut w = World::new(Found::Running)?;
+        w.engine.waits.again = Duration::from_millis(400);
+        w.engine.automation(NetworkDpiCommand::UseProfile(Profile::TurkeyMinimal))?;
+        // A folder under the temporary name is in the way for a moment.
+        let in_the_way = w.root.join("data").join(format!("config.{}.tmp", std::process::id()));
+        fs::create_dir(&in_the_way)?;
+        let away = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            fs::remove_dir(in_the_way)
+        });
+        let restored = w.engine.automation(NetworkDpiCommand::Restore);
+        assert!(away.join().is_ok_and(|r| r.is_ok()));
+        restored?;
+        assert_eq!((w.profile(), w.engine.state(None)?.held_by_rule), (Some(Profile::TurkeyBalanced), false));
         Ok(())
     }
 
