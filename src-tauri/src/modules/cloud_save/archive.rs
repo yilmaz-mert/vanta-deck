@@ -7,7 +7,8 @@
 //!   the folder they are relative to). A location that is itself a link is
 //!   read where it leads; a symlink/junction inside one is not followed. What
 //!   could not be read is listed too ([`Collected::unreadable`],
-//!   [`Collected::links`]): [`require_complete`] refuses to back such a
+//!   [`Collected::links`]), and so are drives that are not connected
+//!   ([`Collected::away`]): [`require_complete`] refuses to back such a
 //!   collection up, because the snapshot would look whole and push a whole
 //!   one out of the rotation.
 //! - [`fingerprint`] is a cheap digest (names, sizes, mtimes — no reads) used
@@ -33,7 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -80,6 +81,8 @@ pub struct Collected {
     /// Links inside a location, and locations whose link leads nowhere:
     /// whatever is behind them is not in `files`.
     pub links: Vec<PathBuf>,
+    /// Drives (`E:\`) and shares a location is on that are not connected.
+    pub away: Vec<PathBuf>,
 }
 
 impl Collected {
@@ -203,6 +206,7 @@ struct Collector {
     files: Vec<SaveFile>,
     unreadable: Vec<PathBuf>,
     links: Vec<PathBuf>,
+    away: Vec<PathBuf>,
     total: u64,
 }
 
@@ -252,6 +256,21 @@ impl Collector {
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         self.files.push(SaveFile { root, rel, abs: abs.to_path_buf(), size: meta.len(), modified });
         Ok(())
+    }
+
+    /// Whether the drive `path` is on is not there. Not the same as a
+    /// location that does not exist: there may be saves on it.
+    fn is_away(&mut self, path: &Path) -> bool {
+        let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+        let drive = Path::new(prefix.as_os_str()).join(std::path::MAIN_SEPARATOR_STR);
+        if self.away.contains(&drive) {
+            return true;
+        }
+        let away = fs::metadata(&drive).is_err_and(|err| err.kind() != io::ErrorKind::PermissionDenied);
+        if away {
+            self.away.push(drive);
+        }
+        away
     }
 
     /// What a save location is. One that is a link (the folder was moved, a
@@ -322,7 +341,8 @@ impl Collector {
 /// variable has no value here (e.g. `<install_dir>` for a game without one)
 /// and paths that do not exist are skipped, not errors; what exists but
 /// cannot be read ends up in [`Collected::unreadable`] or
-/// [`Collected::links`].
+/// [`Collected::links`], a drive that is not connected in
+/// [`Collected::away`].
 pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collected> {
     let mut c = Collector {
         roots: Vec::new(),
@@ -331,11 +351,15 @@ pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collec
         files: Vec::new(),
         unreadable: Vec::new(),
         links: Vec::new(),
+        away: Vec::new(),
         total: 0,
     };
     for template in templates {
         let (base, pattern) = split_glob(template);
         let Ok(base_abs) = folders.resolve(&base) else { continue };
+        if c.is_away(&base_abs) {
+            continue;
+        }
         if pattern.is_empty() {
             let Some(meta) = c.location(&base_abs) else { continue };
             if meta.is_dir() {
@@ -389,13 +413,28 @@ pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collec
             c.add_entry(root, &rel, &path, &meta)?;
         }
     }
-    let mut collected = Collected { roots: c.roots, files: c.files, unreadable: c.unreadable, links: c.links };
+    let mut collected = Collected { roots: c.roots, files: c.files, unreadable: c.unreadable, links: c.links, away: c.away };
     sort(&mut collected);
     Ok(collected)
 }
 
-/// Refuses to back up saves of which a part could not be read.
+/// Refuses to back up saves of which a part is missing: it could not be read
+/// ([`require_readable`]) or its drive is not connected ([`require_drives`]).
 pub fn require_complete(c: &Collected) -> AppResult<()> {
+    require_readable(c)?;
+    require_drives(c)
+}
+
+pub fn require_drives(c: &Collected) -> AppResult<()> {
+    match named(&c.away) {
+        Some(what) => Err(AppError::Conflict(format!(
+            "Kayıt konumunun diski takılı değil ({what}). Eksik yedek alınmadı; diski takıp yeniden dene."
+        ))),
+        None => Ok(()),
+    }
+}
+
+pub fn require_readable(c: &Collected) -> AppResult<()> {
     if let Some(what) = named(&c.unreadable) {
         return Err(incomplete(&what));
     }
@@ -1302,5 +1341,23 @@ mod tests {
         let refused = require_complete(&c);
         assert!(matches!(&refused, Err(AppError::Integrity(m)) if m.contains("Linked") && m.contains("bağlantı")), "{refused:?}");
         Ok(())
+    }
+
+    /// A drive that is not there looked like a location that never existed: a
+    /// version with half of the saves went up as the newest whole one.
+    #[test]
+    fn a_location_on_a_drive_that_is_not_connected_stops_the_backup() -> AppResult<()> {
+        let t = TempDir::new()?;
+        write(&t.0.join(r"Roaming\Hades\Profile1.sav"), b"x")?;
+        let Some(letter) = ('D'..='Z').rev().find(|l| !Path::new(&format!(r"{l}:\")).exists()) else { return Ok(()) };
+        let own = "%APPDATA%/Hades".to_owned();
+        for away in [format!("{letter}:/Saves/Hades"), format!("{letter}:/Saves/*.sav")] {
+            let c = collect(&folders(&t.0), &[own.clone(), away.clone(), away])?;
+            assert_eq!(c.files.len(), 1, "the rest is still found (for the game's page)");
+            let refused = require_complete(&c);
+            assert!(matches!(&refused, Err(AppError::Conflict(m)) if m.contains(&format!(r"({letter}:\)"))), "names the drive once: {refused:?}");
+        }
+        // A folder that is missing on a drive that is there stays a guess that was wrong.
+        require_complete(&collect(&folders(&t.0), &[own, "%LOCALAPPDATA%/Missing".into()])?)
     }
 }

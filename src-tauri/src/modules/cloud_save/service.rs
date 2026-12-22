@@ -922,8 +922,9 @@ impl CloudSave {
         // Only reads: what is left of it after a cancel harms nothing.
         let read = blocking(move || {
             let collected = archive::collect(&folders, &templates)?;
-            archive::require_complete(&collected)?;
+            archive::require_readable(&collected)?;
             if collected.files.is_empty() {
+                archive::require_drives(&collected)?;
                 return Ok(None);
             }
             let digest = archive::digest(&collected, &reading)?;
@@ -940,6 +941,9 @@ impl CloudSave {
             self.db.run(move |c| repo::record_unchanged(c, &game_id, &fingerprint, unix_now())).await?;
             return Ok(Some(up_to_date));
         }
+        // Asked only now: a game's guessed locations may be on a drive that is
+        // away without any save of its there, and then nothing has changed.
+        archive::require_drives(&collected)?;
 
         let keep = self.db.run(|c| repo::settings(c)).await?.keep_count;
         let folder_id = cancel.run(self.game_folder(game, cfg.drive_folder_id.as_deref())).await?;
@@ -1887,8 +1891,9 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
     let state = match &collected {
         _ if cfg.paths.is_empty() => SaveState::NoPaths,
         None => SaveState::NoFiles,
-        // With a link nobody read there may be saves, and none of them is backed up.
-        Some(c) if c.files.is_empty() && c.links.is_empty() => SaveState::NoFiles,
+        // With a link nobody read there may be saves, and none of them is
+        // backed up. A backed-up game whose drive is away has not lost them.
+        Some(c) if c.files.is_empty() && c.links.is_empty() && (c.away.is_empty() || cfg.last_local_hash.is_none()) => SaveState::NoFiles,
         Some(_) if snapshot_count == 0 || cfg.last_local_hash.is_none() => SaveState::NeverBackedUp,
         Some(c) if c.links.is_empty() && cfg.last_fingerprint.as_deref() == Some(archive::fingerprint(c).as_str()) => SaveState::UpToDate,
         Some(_) => SaveState::Changed,
