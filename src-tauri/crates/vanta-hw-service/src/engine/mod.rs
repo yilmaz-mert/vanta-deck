@@ -519,7 +519,7 @@ impl Fan {
         self.known.has_turned |= turns;
         let calibrating = matches!(wanted, Wanted::Now(_, Control::Calibrating));
         let powered = matches!(command, Command::Duty(duty) if duty > 0);
-        if turns || !powered || calibrating || !self.known.has_turned || reading.rpm.is_none() {
+        if turns || !powered || calibrating || !self.known.has_turned || (reading.rpm.is_none() && !reading.missed) {
             self.still_for = 0.0;
             self.status.stalled = false;
             return;
@@ -529,7 +529,10 @@ impl Fan {
             self.still_for = 0.0;
             self.status.stalled = true;
         }
-        self.still_for += dt;
+        // A second in which nobody could ask the fan says nothing about it.
+        if !reading.missed {
+            self.still_for += dt;
+        }
     }
 }
 
@@ -737,6 +740,27 @@ mod tests {
         world.readings.fans.iter_mut().for_each(|fan| fan.rpm = Some(700));
         world.tick();
         assert!(!world.warns("hardware.fanStalled"));
+        Ok(())
+    }
+
+    /// The tachometer goes on showing the last speed for a moment.
+    #[test]
+    fn seconds_in_which_the_fan_could_not_be_read_are_not_a_standstill() -> HwResult<()> {
+        for still in 0..=5 {
+            let mut world = World::new(FanSettings { mode: FanMode::Fixed { duty: 30 }, ..direct() })?;
+            world.run(3);
+            let floor = |world: &World| world.engine.status().fans.get(FAN).and_then(|fan| fan.floor_duty);
+            let before = floor(&world);
+            world.readings.fans.iter_mut().for_each(|fan| fan.rpm = Some(0));
+            world.run(still);
+            world.readings.fans.iter_mut().for_each(|fan| fan.missed = true);
+            world.run(20);
+            assert_eq!(world.warns("hardware.fanStalled"), still > 4, "{still} seconds of standstill were seen");
+            assert_eq!(floor(&world), before, "nobody saw it stop twice");
+            world.readings.fans.iter_mut().for_each(|fan| (fan.missed, fan.rpm) = (false, Some(700)));
+            world.tick();
+            assert!(!world.warns("hardware.fanStalled"));
+        }
         Ok(())
     }
 
