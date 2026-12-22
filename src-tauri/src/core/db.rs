@@ -13,6 +13,8 @@
 //!   transaction); never hold it across network I/O.
 //!
 //! Migrations are append-only SQL batches tracked in `PRAGMA user_version`.
+//! Before an existing file is migrated, one copy of it is kept beside it
+//! ([`keep_copy`]). A file from a newer version is opened as it is.
 //! Never edit a shipped migration — add a new one.
 
 use std::path::Path;
@@ -529,6 +531,7 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        keep_copy(&conn, path);
         let db = Self::configure(conn)?;
         // SQLite's advice for a connection that lives as long as the app: look
         // at every table once at open, then again before it closes (`optimize`).
@@ -597,11 +600,52 @@ pub fn durably<T>(conn: &mut Connection, f: impl FnOnce(&mut Connection) -> AppR
     result
 }
 
+/// Keeps the database as it is before migrations change it, in one file beside
+/// it (`vanta-deck.before-update.db`) that replaces the copy of the update
+/// before. Only when there is something to migrate and to lose. A copy that
+/// cannot be made (a full drive) is logged and does not keep the app from starting.
+fn keep_copy(conn: &Connection, path: &Path) {
+    let copy = path.with_extension("before-update.db");
+    let making = path.with_extension("before-update.tmp");
+    let kept = (|| -> AppResult<Option<usize>> {
+        let applied = applied(conn)?;
+        if applied == 0 || applied >= MIGRATIONS.len() {
+            return Ok(None);
+        }
+        // `VACUUM INTO` refuses a file that is there: one left by a start that was cut off.
+        if making.exists() {
+            std::fs::remove_file(&making)?;
+        }
+        conn.execute("VACUUM INTO ?1", [making.to_string_lossy()])?;
+        // SQLite does not wait for the disk here; the older copy goes only for a whole one.
+        std::fs::File::options().write(true).open(&making)?.sync_all()?;
+        std::fs::rename(&making, &copy)?;
+        Ok(Some(applied))
+    })();
+    match kept {
+        Ok(None) => {}
+        Ok(Some(version)) => tracing::info!(version, "database copied before it is migrated"),
+        Err(err) => {
+            tracing::warn!(error = %err, "could not copy the database before migrating it");
+            // Best effort: half a copy is no use, and the next one starts by removing it.
+            let _ = std::fs::remove_file(&making);
+        }
+    }
+}
+
+/// How many migrations the database has had.
+fn applied(conn: &Connection) -> AppResult<usize> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(usize::try_from(current).unwrap_or(0))
+}
+
 /// Applies every migration newer than the stored `user_version`, each in its
 /// own transaction together with the version bump.
 fn migrate(conn: &mut Connection) -> AppResult<()> {
-    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let applied = usize::try_from(current).unwrap_or(0);
+    let applied = applied(conn)?;
+    if applied > MIGRATIONS.len() {
+        tracing::warn!(version = applied, known = MIGRATIONS.len(), "the database was changed by a newer version; using it as it is");
+    }
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(applied) {
         let version = i64::try_from(index + 1).unwrap_or(i64::MAX);
         let tx = conn.transaction()?;
@@ -1196,6 +1240,61 @@ mod tests {
         let count: i64 = db.run_blocking(|c| Ok(c.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?))?;
         assert_eq!(count, 1);
         drop(db);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_of_the_database_is_kept_before_it_is_migrated() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("db-copy")?;
+        let path = dir.join(DB_FILE);
+        let copy = dir.join("vanta-deck.before-update.db");
+        drop(Db::open(&path)?);
+        assert!(!copy.exists(), "a new database has nothing to keep");
+        drop(Db::open(&path)?);
+        assert!(!copy.exists(), "nothing to migrate, nothing to keep");
+
+        // The same file as the version before left it.
+        {
+            let old = Connection::open(&path)?;
+            insert_game(&old, "a", "C:\\G\\a.exe")?;
+            old.execute_batch("ALTER TABLE games DROP COLUMN play_state; ALTER TABLE games DROP COLUMN play_state_at;")?;
+            old.pragma_update(None, "user_version", 36)?;
+        }
+        std::fs::write(&copy, b"the copy of an update before")?;
+        let db = Db::open(&path)?;
+        assert_eq!(user_version(&db)?, latest());
+        drop(db);
+        let kept = Connection::open(&copy)?;
+        let version: i64 = kept.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let games: i64 = kept.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?;
+        assert_eq!((version, games), (36, 1), "as it was, instead of the older copy");
+        drop(kept);
+        let names = std::fs::read_dir(&dir)?.map(|e| Ok(e?.file_name().to_string_lossy().into_owned())).collect::<AppResult<Vec<_>>>()?;
+        assert_eq!(names.len(), 2, "one copy, no leftovers: {names:?}");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Development builds and a step back share the file: it opens, as it is.
+    #[test]
+    fn a_database_from_a_newer_version_still_opens() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in MIGRATIONS {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", latest() + 3)?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest() + 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_is_no_database_is_an_error() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("db-broken")?;
+        let path = dir.join(DB_FILE);
+        std::fs::write(&path, vec![0x5a; 4096])?;
+        assert!(matches!(Db::open(&path), Err(crate::core::error::AppError::Db(_))));
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

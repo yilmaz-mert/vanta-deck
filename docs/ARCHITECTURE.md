@@ -68,7 +68,7 @@ src-tauri/src/
 │   ├── magnet.rs         # magnet doğrulama/normalleştirme (catalog ve torrent ortak kullanır)
 │   ├── net.rs            # SSRF korumalı https getirici (yalnızca https, yalnızca genel IP, ≤5 doğrulanmış yönlendirme, `Referer` yok: önceki adres anahtar taşıyabilir, boyut/süre sınırı, ETag); `NetError` (kodlu hatalar, Cloudflare doğrulama sayfası ayrımı), `check_public_host` (tarayıcı penceresi öncesi DNS denetimi)
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
-│   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
+│   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları (öncesinde yanına tek kopya: `vanta-deck.before-update.db`; daha yeni sürümün veritabanı olduğu gibi açılır, uyarı loglanır), Db::run (blocking pool)
 │   ├── secrets.rs        # Windows Credential Manager (keyring) — SecretKey enum'u, değer Rust'tan çıkmaz
 │   ├── event_bus.rs      # EventBus + DomainEvent (tokio broadcast)
 │   ├── busy.rs           # ortak meşguliyet: modüller canlı durumlarını okuyan kaynak verir; çıkış onayı ve otomatik uyku sorar
