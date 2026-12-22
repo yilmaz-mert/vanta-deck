@@ -13,6 +13,7 @@ use vanta_hw_service::model::{DriverStatus, FanId, Readings};
 
 use crate::core::error::{AppError, ErrorCode};
 use crate::core::service_status::ServiceStatus;
+use crate::core::win_service::ServiceError;
 
 /// `hardware_get_state`: what changes when somebody changes it. What is
 /// measured comes as [`Telemetry`].
@@ -204,6 +205,15 @@ impl From<HwError> for HardwareError {
     fn from(err: HwError) -> Self {
         err.report().into()
     }
+}
+
+impl ServiceError for HardwareError {
+    const NOT_INSTALLED: Self = Self::NotInstalled;
+    const DENIED: Self = Self::Denied;
+    const ANTIVIRUS: Self = Self::Antivirus;
+    const TIMEOUT: Self = Self::Timeout;
+    const START_FAILED: fn(i32) -> Self = Self::StartFailed;
+    const STOP_FAILED: fn(i32) -> Self = Self::StopFailed;
 }
 
 impl From<HardwareError> for AppError {

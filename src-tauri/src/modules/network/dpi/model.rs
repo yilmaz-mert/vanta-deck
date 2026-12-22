@@ -9,6 +9,7 @@ use vanta_dpi_service::profiles::Profile;
 
 use crate::core::error::{AppError, ErrorCode};
 use crate::core::service_status::ServiceStatus;
+use crate::core::win_service::ServiceError;
 
 /// The user's choices (one database row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +315,15 @@ impl DpiSetupError {
             Self::ProfileInvalid => ErrorCode::new("dpi.profileInvalid"),
         }
     }
+}
+
+impl ServiceError for DpiSetupError {
+    const NOT_INSTALLED: Self = Self::NotInstalled;
+    const DENIED: Self = Self::Denied;
+    const ANTIVIRUS: Self = Self::Antivirus;
+    const TIMEOUT: Self = Self::Timeout;
+    const START_FAILED: fn(i32) -> Self = Self::StartFailed;
+    const STOP_FAILED: fn(i32) -> Self = Self::StopFailed;
 }
 
 impl From<DpiSetupError> for AppError {

@@ -45,8 +45,9 @@ use crate::core::error::AppResult;
 use crate::core::event_bus::{DomainEvent, EventBus, NetworkDpiCommand};
 use crate::core::net::{self, Validators};
 use crate::core::service_status::ServiceStatus;
+use crate::core::win_service::WindowsService;
 use config::DataDir;
-use machine::ThisPc;
+use machine::SERVICE;
 use model::{AccessReport, DomainEdit, DpiSettings, DpiSetupError, DpiState, LearnedAction, ProfileSearch, ProfileTrial, Tier, UninstallReport};
 use service::{Engine, Waits};
 
@@ -88,7 +89,7 @@ impl DohWatch {
 #[derive(Clone)]
 pub struct Dpi {
     db: Db,
-    engine: Arc<Engine<ThisPc>>,
+    engine: Arc<Engine<WindowsService>>,
     /// One change (and one UAC prompt) at a time.
     changing: Arc<tokio::sync::Mutex<()>>,
     doh: DohWatch,
@@ -96,7 +97,7 @@ pub struct Dpi {
 
 pub fn init(app: &AppHandle, db: Db, bus: &EventBus, doh: DohWatch) -> AppResult<()> {
     let staging = app.path().app_local_data_dir()?.join(STAGING_DIR);
-    let engine = Arc::new(Engine::new(db.clone(), ThisPc, DataDir::installed(), staging, Waits::default()));
+    let engine = Arc::new(Engine::new(db.clone(), SERVICE, DataDir::installed(), staging, Waits::default()));
     let dpi = Dpi { db, engine, changing: Arc::default(), doh };
     dpi.follow(bus);
     app.manage(dpi);
@@ -142,7 +143,7 @@ impl Dpi {
     }
 
     /// Runs `work` while holding the turn: the page may stop waiting for it.
-    async fn with<T: Send + 'static>(&self, turn: OwnedMutexGuard<()>, work: impl FnOnce(&Engine<ThisPc>) -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    async fn with<T: Send + 'static>(&self, turn: OwnedMutexGuard<()>, work: impl FnOnce(&Engine<WindowsService>) -> AppResult<T> + Send + 'static) -> AppResult<T> {
         let engine = Arc::clone(&self.engine);
         blocking(move || {
             let _turn = turn;
@@ -155,7 +156,7 @@ impl Dpi {
         Arc::clone(&self.changing).try_lock_owned().map_err(|_| DpiSetupError::Busy)
     }
 
-    async fn change(&self, work: impl FnOnce(&Engine<ThisPc>) -> AppResult<()> + Send + 'static) -> AppResult<DpiState> {
+    async fn change(&self, work: impl FnOnce(&Engine<WindowsService>) -> AppResult<()> + Send + 'static) -> AppResult<DpiState> {
         self.with(self.turn()?, work).await?;
         self.state().await
     }

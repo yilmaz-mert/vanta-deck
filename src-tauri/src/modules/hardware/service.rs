@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use vanta_hw_service::config::Config;
 use vanta_hw_service::error::{HwError, ReportedError};
@@ -21,24 +21,22 @@ use vanta_hw_service::protocol::{Request, Snapshot};
 
 use super::installer;
 use super::lock::{self, Downloads};
-use super::machine::{InstalledFiles, Machine, SERVICE};
+use super::machine::{Machine, SERVICE};
 use super::model::{FanChanges, HardwareError, HardwareState, UninstallReport};
 use super::repo;
 use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::FanCommand;
 use crate::core::service_status::ServiceStatus;
-use crate::core::setup_files::{BLOCKED_CODES, Checked};
-use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, StartMode, UserSid};
+use crate::core::setup_files::Checked;
+use crate::core::win_service::{self, Found, InstalledFiles, ServiceFiles, StartMode, UserSid};
 
-const POLL: Duration = Duration::from_millis(150);
 /// Stopping gives every fan back first, starting looks for the chip.
 pub const SERVICE_WAIT: Duration = Duration::from_secs(20);
-/// Reading and hashing the installed files on every look would be waste.
-const FILES_FRESH: Duration = Duration::from_secs(20);
 /// How often a rule's profile is undone again when the service does not answer.
 const RESTORE_TRIES: u32 = 3;
 const RESTORE_PAUSE: Duration = Duration::from_secs(2);
+const RESTORE_PAUSE_AT_EXIT: Duration = Duration::from_millis(150);
 /// Below the service's own folder; the only place the user may write to.
 const CONFIG_DIR: &str = "config";
 
@@ -52,7 +50,7 @@ pub struct Engine<M> {
     wait: Duration,
     /// The profile an automation rule uses and nobody has undone yet.
     held: Mutex<Option<String>>,
-    files: Mutex<Option<(Instant, InstalledFiles)>>,
+    files: ServiceFiles,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -62,23 +60,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl<M: Machine> Engine<M> {
     /// `staging` is a folder of its own under the app's local data.
     pub fn new(db: Db, machine: M, data: PathBuf, staging: PathBuf, wait: Duration) -> Self {
-        Self { db, machine, data, staging, wait, held: Mutex::default(), files: Mutex::default() }
+        Self { db, machine, data, staging, wait, held: Mutex::default(), files: ServiceFiles::default() }
     }
 
     fn files(&self) -> InstalledFiles {
-        let mut cached = lock(&self.files);
-        match cached.as_ref() {
-            Some((read_at, files)) if read_at.elapsed() < FILES_FRESH => files.clone(),
-            _ => {
-                let files = self.machine.files();
-                *cached = Some((Instant::now(), files.clone()));
-                files
-            }
-        }
-    }
-
-    fn forget_files(&self) {
-        *lock(&self.files) = None;
+        self.files.get(|| self.machine.files())
     }
 
     // ── Reading ──────────────────────────────────────────────────────────
@@ -110,16 +96,7 @@ impl<M: Machine> Engine<M> {
     }
 
     fn describe(&self, found: Found) -> ServiceStatus {
-        match found {
-            Found::NotInstalled => ServiceStatus::NotInstalled,
-            Found::Denied => ServiceStatus::NeedsElevation,
-            Found::Starting | Found::Running => ServiceStatus::Running,
-            Found::Stopping | Found::Stopped => ServiceStatus::Stopped,
-            Found::Failed => {
-                let reason = self.failure();
-                ServiceStatus::Error { code: reason.code().code, message: reason.to_string() }
-            }
-        }
+        win_service::describe(found, || self.failure())
     }
 
     /// Why the service stopped, in its own words when it left any.
@@ -190,7 +167,7 @@ impl<M: Machine> Engine<M> {
         let mode = StartMode::from_setting(self.starts_with_windows());
         let script = installer::install_script(files, sid, &self.db.run_blocking(|c| repo::config(c))?, mode)?;
         let code = self.machine.run_elevated(&script, Some(script_path))?;
-        self.forget_files();
+        self.files.forget();
         if code != 0 {
             tracing::warn!(code, "the hardware installation script did not finish");
         }
@@ -213,7 +190,7 @@ impl<M: Machine> Engine<M> {
         if let Err(err) = fs::remove_file(&path) {
             tracing::debug!(error = %err, "left the hardware uninstall script for the next start");
         }
-        self.forget_files();
+        self.files.forget();
         let restart_needed = installer::uninstalled(code?)?;
         *lock(&self.held) = None;
         let pawnio_left = self.has_pawnio();
@@ -249,35 +226,13 @@ impl<M: Machine> Engine<M> {
         }
         *lock(&self.held) = None;
         self.write_config()?;
-        match self.machine.start() {
-            Ok(()) | Err(ERROR_SERVICE_ALREADY_RUNNING) => {}
-            Err(code) => {
-                self.forget_files();
-                return Err(match code {
-                    ERROR_ACCESS_DENIED => HardwareError::Denied,
-                    code if BLOCKED_CODES.contains(&code) || self.files().missing => HardwareError::Antivirus,
-                    code => HardwareError::StartFailed(code),
-                }
-                .into());
-            }
-        }
-        let deadline = Instant::now() + self.wait;
-        loop {
-            match self.machine.find() {
-                Found::Running => {
-                    tracing::info!("hardware service running");
-                    return Ok(());
-                }
-                Found::Failed | Found::Stopped => {
-                    let reason = self.failure();
-                    tracing::warn!(code = %reason.code().code, "the hardware service did not start");
-                    return Err(reason.into());
-                }
-                Found::NotInstalled => return Err(HardwareError::NotInstalled.into()),
-                Found::Denied | Found::Starting | Found::Stopping if Instant::now() < deadline => std::thread::sleep(POLL.min(self.wait)),
-                Found::Denied | Found::Starting | Found::Stopping => return Err(HardwareError::Timeout.into()),
-            }
-        }
+        let missing = || {
+            self.files.forget();
+            self.files().missing
+        };
+        win_service::start_and_wait(&self.machine, self.wait, missing, || self.failure()).inspect_err(|err| tracing::warn!(code = %err.code().code, "the hardware service did not start"))?;
+        tracing::info!("hardware service running");
+        Ok(())
     }
 
     /// Every fan is the BIOS's again before the service is gone.
@@ -286,18 +241,7 @@ impl<M: Machine> Engine<M> {
             return Err(HardwareError::NotInstalled.into());
         }
         *lock(&self.held) = None;
-        match self.machine.stop() {
-            Ok(()) | Err(ERROR_SERVICE_NOT_ACTIVE) => {}
-            Err(ERROR_ACCESS_DENIED) => return Err(HardwareError::Denied.into()),
-            Err(code) => return Err(HardwareError::StopFailed(code).into()),
-        }
-        let deadline = Instant::now() + self.wait;
-        while matches!(self.machine.find(), Found::Running | Found::Starting | Found::Stopping) {
-            if Instant::now() >= deadline {
-                return Err(HardwareError::Timeout.into());
-            }
-            std::thread::sleep(POLL.min(self.wait));
-        }
+        win_service::stop_and_wait::<HardwareError>(&self.machine, self.wait)?;
         tracing::info!("hardware service stopped");
         Ok(())
     }
@@ -401,7 +345,7 @@ impl<M: Machine> Engine<M> {
                 Err(err) => tracing::debug!(error = %err, "a rule's fan profile is not undone yet"),
             }
             tries += 1;
-            std::thread::sleep(if wait { RESTORE_PAUSE } else { POLL }.min(self.wait));
+            std::thread::sleep(if wait { RESTORE_PAUSE } else { RESTORE_PAUSE_AT_EXIT }.min(self.wait));
         };
         *lock(&self.held) = None;
         after
@@ -434,6 +378,7 @@ mod tests {
     use crate::core::error::AppError;
     use crate::core::setup_files::tests::checked;
     use crate::core::test_support::scratch;
+    use crate::core::win_service::{ERROR_SERVICE_NOT_ACTIVE, ServiceControl};
 
     /// A computer whose service only remembers: it reads the same config file
     /// the real one would and answers with its profile and pause.
@@ -460,7 +405,7 @@ mod tests {
         }
     }
 
-    impl Machine for Arc<Fake> {
+    impl ServiceControl for Arc<Fake> {
         fn find(&self) -> Found {
             *lock(&self.found)
         }
@@ -484,14 +429,6 @@ mod tests {
             (self.find() != Found::NotInstalled).then(|| *lock(&self.with_windows))
         }
 
-        fn files(&self) -> InstalledFiles {
-            lock(&self.files).clone()
-        }
-
-        fn pawnio(&self) -> Option<String> {
-            lock(&self.pawnio).clone()
-        }
-
         fn user(&self) -> Option<UserSid> {
             UserSid::parse("S-1-5-21-1-2-3-1001")
         }
@@ -513,6 +450,16 @@ mod tests {
                 *lock(&self.found) = Found::NotInstalled;
             }
             Ok(code)
+        }
+    }
+
+    impl Machine for Arc<Fake> {
+        fn files(&self) -> InstalledFiles {
+            lock(&self.files).clone()
+        }
+
+        fn pawnio(&self) -> Option<String> {
+            lock(&self.pawnio).clone()
         }
 
         fn ask(&self, request: &Request) -> Result<Snapshot, HardwareError> {

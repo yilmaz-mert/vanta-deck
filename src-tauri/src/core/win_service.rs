@@ -3,10 +3,16 @@
 //! the hardware service (`VantaDeckHw`).
 //!
 //! # Interface
-//! - [`WindowsService`]: find, start and stop one service by its name. Needs no
-//!   administrator: the installation grants exactly that ([`UserSid::service_sddl`]).
+//! - [`WindowsService`]: one service, by its name. [`ServiceControl`] is what the
+//!   app does with it: a module's `Machine` adds what only its service has, and
+//!   its tests a computer that only remembers. Finding, starting and stopping
+//!   needs no administrator: the installation grants exactly that
+//!   ([`UserSid::service_sddl`]).
+//! - [`start_and_wait`], [`stop_and_wait`], [`describe`], [`ServiceFiles`]: what
+//!   both services share on top of it, in each module's own coded errors
+//!   ([`ServiceError`]).
 //! - [`StartMode`]: whether Windows starts it. Everyone may read that
-//!   ([`WindowsService::starts_with_windows`]); changing it is
+//!   ([`ServiceControl::starts_with_windows`]); changing it is
 //!   [`WindowsService::start_mode_script`], behind one UAC prompt.
 //! - [`UserSid`]: the one form of a user's identity that may go into a security
 //!   descriptor or an elevated script; [`UserSid::current`] is the user the app
@@ -16,7 +22,11 @@
 //!
 //! Installing and removing is each module's own elevated script.
 
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use windows_service::Error;
@@ -24,6 +34,11 @@ use windows_service::service::{Service, ServiceAccess, ServiceExitCode, ServiceS
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
+
+use super::elevate;
+use super::error::{AppError, AppResult};
+use super::service_status::ServiceStatus;
+use super::setup_files::{BLOCKED_CODES, sha256_hex};
 
 pub const ERROR_ACCESS_DENIED: i32 = 5;
 pub const ERROR_SERVICE_ALREADY_RUNNING: i32 = 1056;
@@ -79,13 +94,41 @@ fn windows_code(err: &Error) -> i32 {
     }
 }
 
+/// Everything but [`Self::run_elevated`] works with a normal user's rights.
+pub trait ServiceControl {
+    fn find(&self) -> Found;
+    /// `Err`: a Windows error code. Only asks; it does not wait.
+    fn start(&self) -> Result<(), i32>;
+    /// As [`Self::start`].
+    fn stop(&self) -> Result<(), i32>;
+    /// Whether Windows starts the service itself; `None` when it is not there.
+    fn starts_with_windows(&self) -> Option<bool>;
+    /// The user the app runs as.
+    fn user(&self) -> Option<UserSid>;
+    /// Runs a script behind one UAC prompt, through the new file `at` when it
+    /// is too long for a command line; its exit code.
+    fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32>;
+}
+
 impl WindowsService {
     fn open(self, access: ServiceAccess) -> Result<Service, i32> {
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).map_err(|e| windows_code(&e))?;
         manager.open_service(self.0, access).map_err(|e| windows_code(&e))
     }
 
-    pub fn find(self) -> Found {
+    /// An elevated script that changes only this. Fixed text, short enough for
+    /// the command line; exit code 0 = done.
+    pub fn start_mode_script(self, mode: StartMode) -> String {
+        let mode = match mode {
+            StartMode::Demand => "demand",
+            StartMode::WithWindows => "auto",
+        };
+        format!("$sc=[Environment]::SystemDirectory+'\\sc.exe';& $sc config {} start= {mode}|Out-Null;exit $LASTEXITCODE", self.0)
+    }
+}
+
+impl ServiceControl for WindowsService {
+    fn find(&self) -> Found {
         let status = match self.open(ServiceAccess::QUERY_STATUS) {
             Ok(service) => service.query_status().map_err(|e| windows_code(&e)),
             Err(code) => Err(code),
@@ -110,30 +153,135 @@ impl WindowsService {
         }
     }
 
-    /// `Err`: a Windows error code. Only asks; it does not wait.
-    pub fn start(self) -> Result<(), i32> {
+    fn start(&self) -> Result<(), i32> {
         self.open(ServiceAccess::START)?.start::<&str>(&[]).map_err(|e| windows_code(&e))
     }
 
-    /// As [`Self::start`].
-    pub fn stop(self) -> Result<(), i32> {
+    fn stop(&self) -> Result<(), i32> {
         self.open(ServiceAccess::STOP)?.stop().map(drop).map_err(|e| windows_code(&e))
     }
 
-    /// Whether Windows starts the service itself; `None` when it is not there.
-    pub fn starts_with_windows(self) -> Option<bool> {
+    fn starts_with_windows(&self) -> Option<bool> {
         let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{}", self.0)).ok()?;
         key.get_value::<u32, _>("Start").ok().map(|start| start == START_AUTOMATICALLY)
     }
 
-    /// An elevated script that changes only this. Fixed text, short enough for
-    /// the command line; exit code 0 = done.
-    pub fn start_mode_script(self, mode: StartMode) -> String {
-        let mode = match mode {
-            StartMode::Demand => "demand",
-            StartMode::WithWindows => "auto",
-        };
-        format!("$sc=[Environment]::SystemDirectory+'\\sc.exe';& $sc config {} start= {mode}|Out-Null;exit $LASTEXITCODE", self.0)
+    fn user(&self) -> Option<UserSid> {
+        UserSid::current()
+    }
+
+    fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32> {
+        match at {
+            Some(path) => elevate::run_elevated_script_file(script, path),
+            None => elevate::run_elevated_script(script),
+        }
+    }
+}
+
+/// A service's programs in Program Files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstalledFiles {
+    pub missing: bool,
+    /// Of the service itself, when it can be read.
+    pub service_sha256: Option<String>,
+}
+
+impl InstalledFiles {
+    /// Of `component`: its service `exe` and what that cannot run without.
+    pub fn read<'a>(component: &str, exe: &'a str, others: impl IntoIterator<Item = &'a str>) -> Self {
+        let dir = program_files(component);
+        let gone = |name: &str| fs::symlink_metadata(dir.join(name)).is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
+        Self {
+            missing: gone(exe) || others.into_iter().any(gone),
+            service_sha256: fs::read(dir.join(exe)).ok().map(|bytes| sha256_hex(&bytes)),
+        }
+    }
+}
+
+/// Reading and hashing the installed files on every look would be waste.
+const FILES_FRESH: Duration = Duration::from_secs(20);
+
+/// The installed files, read again only when old or replaced by us.
+#[derive(Default)]
+pub struct ServiceFiles(Mutex<Option<(Instant, InstalledFiles)>>);
+
+impl ServiceFiles {
+    pub fn get(&self, read: impl FnOnce() -> InstalledFiles) -> InstalledFiles {
+        let mut cached = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cached.take_if(|(read_at, _)| read_at.elapsed() >= FILES_FRESH);
+        cached.get_or_insert_with(|| (Instant::now(), read())).1.clone()
+    }
+
+    pub fn forget(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// A module's words for why its service did not start or stop. The numbers are
+/// Windows error codes.
+pub trait ServiceError: Into<AppError> {
+    const NOT_INSTALLED: Self;
+    const DENIED: Self;
+    const ANTIVIRUS: Self;
+    const TIMEOUT: Self;
+    const START_FAILED: fn(i32) -> Self;
+    const STOP_FAILED: fn(i32) -> Self;
+}
+
+const POLL: Duration = Duration::from_millis(150);
+
+/// `missing`: whether a program file is gone, looked at anew. `failure`: why a
+/// service that stopped at once did so.
+pub fn start_and_wait<E: ServiceError>(service: &impl ServiceControl, wait: Duration, missing: impl FnOnce() -> bool, failure: impl FnOnce() -> E) -> Result<(), E> {
+    match service.start() {
+        Ok(()) | Err(ERROR_SERVICE_ALREADY_RUNNING) => {}
+        Err(code) => {
+            let missing = missing();
+            return Err(match code {
+                ERROR_ACCESS_DENIED => E::DENIED,
+                code if missing || BLOCKED_CODES.contains(&code) => E::ANTIVIRUS,
+                code => E::START_FAILED(code),
+            });
+        }
+    }
+    let deadline = Instant::now() + wait;
+    loop {
+        match service.find() {
+            Found::Running => return Ok(()),
+            Found::Failed | Found::Stopped => return Err(failure()),
+            Found::NotInstalled => return Err(E::NOT_INSTALLED),
+            Found::Denied | Found::Starting | Found::Stopping if Instant::now() < deadline => std::thread::sleep(POLL.min(wait)),
+            Found::Denied | Found::Starting | Found::Stopping => return Err(E::TIMEOUT),
+        }
+    }
+}
+
+pub fn stop_and_wait<E: ServiceError>(service: &impl ServiceControl, wait: Duration) -> Result<(), E> {
+    match service.stop() {
+        Ok(()) | Err(ERROR_SERVICE_NOT_ACTIVE) => {}
+        Err(ERROR_ACCESS_DENIED) => return Err(E::DENIED),
+        Err(code) => return Err(E::STOP_FAILED(code)),
+    }
+    let deadline = Instant::now() + wait;
+    while matches!(service.find(), Found::Running | Found::Starting | Found::Stopping) {
+        if Instant::now() >= deadline {
+            return Err(E::TIMEOUT);
+        }
+        std::thread::sleep(POLL.min(wait));
+    }
+    Ok(())
+}
+
+pub fn describe<E: ServiceError>(found: Found, failure: impl FnOnce() -> E) -> ServiceStatus {
+    match found {
+        Found::NotInstalled => ServiceStatus::NotInstalled,
+        Found::Denied => ServiceStatus::NeedsElevation,
+        Found::Starting | Found::Running => ServiceStatus::Running,
+        Found::Stopping | Found::Stopped => ServiceStatus::Stopped,
+        Found::Failed => {
+            let reason: AppError = failure().into();
+            ServiceStatus::Error { code: reason.code().map(|c| c.code).unwrap_or_default(), message: reason.to_string() }
+        }
     }
 }
 

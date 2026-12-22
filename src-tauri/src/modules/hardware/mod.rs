@@ -56,10 +56,10 @@ use crate::core::db::Db;
 use crate::core::error::AppResult;
 use crate::core::event_bus::{DomainEvent, EventBus, FanCommand};
 use crate::core::net::{self, Validators};
-use crate::core::win_service::program_data;
+use crate::core::win_service::{WindowsService, program_data};
 use driverless::LocalSensors;
 use lock::Downloads;
-use machine::{Machine, ThisPc};
+use machine::{Machine, SERVICE};
 use model::{FanChanges, HardwareError, HardwareState, Telemetry, UninstallReport};
 use service::{Engine, SERVICE_WAIT};
 use telemetry::{Feed, Measured, Source, TICK};
@@ -73,7 +73,7 @@ const TURN_WAIT: Duration = Duration::from_secs(3);
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
 pub struct Hardware {
-    engine: Arc<Engine<ThisPc>>,
+    engine: Arc<Engine<WindowsService>>,
     /// One change (and one UAC prompt) at a time.
     changing: Arc<tokio::sync::Mutex<()>>,
     feed: Feed,
@@ -100,7 +100,7 @@ impl<M: Machine> Source for Sensors<M> {
 
 pub fn init(app: &AppHandle, db: Db, bus: &EventBus) -> AppResult<()> {
     let staging = app.path().app_local_data_dir()?.join(STAGING_DIR);
-    let engine = Arc::new(Engine::new(db, ThisPc, program_data("hardware"), staging, SERVICE_WAIT));
+    let engine = Arc::new(Engine::new(db, SERVICE, program_data("hardware"), staging, SERVICE_WAIT));
     let measured = Arc::clone(&engine);
     let feed = Feed::new(TICK, move || Box::new(Sensors { engine: Arc::clone(&measured), local: LocalSensors::default() }));
     let hardware = Hardware { engine, changing: Arc::default(), feed };
@@ -149,7 +149,7 @@ impl Hardware {
     }
 
     /// Runs `work` while holding the turn: the page may stop waiting for it.
-    async fn with<T: Send + 'static>(&self, turn: OwnedMutexGuard<()>, work: impl FnOnce(&Engine<ThisPc>) -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    async fn with<T: Send + 'static>(&self, turn: OwnedMutexGuard<()>, work: impl FnOnce(&Engine<WindowsService>) -> AppResult<T> + Send + 'static) -> AppResult<T> {
         let engine = Arc::clone(&self.engine);
         blocking(move || {
             let _turn = turn;
@@ -170,7 +170,7 @@ impl Hardware {
         }
     }
 
-    async fn tell(&self, work: impl FnOnce(&Engine<ThisPc>) -> AppResult<Option<Snapshot>> + Send + 'static) -> AppResult<()> {
+    async fn tell(&self, work: impl FnOnce(&Engine<WindowsService>) -> AppResult<Option<Snapshot>> + Send + 'static) -> AppResult<()> {
         let after = self.with(self.turn().await?, work).await?;
         self.show(after);
         Ok(())

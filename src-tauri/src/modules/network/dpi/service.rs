@@ -18,7 +18,7 @@ use vanta_dpi_service::profiles::Profile;
 use super::config::{self, DataDir};
 use super::installer;
 use super::lock;
-use super::machine::{InstalledFiles, Machine, SERVICE};
+use super::machine::{Machine, SERVICE};
 use super::model::{
     DomainEdit, DomainList, DomainRow, DpiCounters, DpiSettings, DpiSetupError, DpiState, LearnedAction, Tier, UninstallReport,
 };
@@ -27,8 +27,8 @@ use crate::core::db::Db;
 use crate::core::error::{AppResult, ErrorCode};
 use crate::core::event_bus::NetworkDpiCommand;
 use crate::core::service_status::ServiceStatus;
-use crate::core::setup_files::{BLOCKED_CODES, Checked};
-use crate::core::win_service::{ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE, Found, StartMode, UserSid};
+use crate::core::setup_files::Checked;
+use crate::core::win_service::{self, ERROR_SERVICE_ALREADY_RUNNING, Found, InstalledFiles, ServiceFiles, StartMode, UserSid};
 
 const POLL: Duration = Duration::from_millis(150);
 
@@ -70,15 +70,12 @@ pub struct Engine<M> {
     staging: PathBuf,
     waits: Waits,
     hold: Mutex<Hold>,
-    /// The service's hash, read again only when the file was replaced by us.
-    files: Mutex<Option<(Instant, InstalledFiles)>>,
+    files: ServiceFiles,
     /// The other DPI tools seen running, for the page's warning.
     others: Mutex<Option<(Instant, Vec<String>)>>,
 }
 
-/// Reading and hashing the installed files on every look would be waste.
-const FILES_FRESH: Duration = Duration::from_secs(20);
-/// Listing every process for the page's poll (every 2 s) would be too: a
+/// Listing every process for the page's poll (every 2 s) would be waste: a
 /// tool started or closed shows within this. Starting the service asks anew.
 const OTHERS_FRESH: Duration = Duration::from_secs(10);
 
@@ -93,23 +90,11 @@ fn is_builtin(groups: &[DefaultGroup], domain: &str) -> bool {
 impl<M: Machine> Engine<M> {
     /// `staging` is a folder of its own under the app's local data.
     pub fn new(db: Db, machine: M, data: DataDir, staging: PathBuf, waits: Waits) -> Self {
-        Self { db, machine, data, staging, waits, hold: Mutex::default(), files: Mutex::default(), others: Mutex::default() }
+        Self { db, machine, data, staging, waits, hold: Mutex::default(), files: ServiceFiles::default(), others: Mutex::default() }
     }
 
     fn files(&self) -> InstalledFiles {
-        let mut cached = lock(&self.files);
-        match cached.as_ref() {
-            Some((read_at, files)) if read_at.elapsed() < FILES_FRESH => files.clone(),
-            _ => {
-                let files = self.machine.files();
-                *cached = Some((Instant::now(), files.clone()));
-                files
-            }
-        }
-    }
-
-    fn forget_files(&self) {
-        *lock(&self.files) = None;
+        self.files.get(|| self.machine.files())
     }
 
     /// The other DPI tools running, as seen at most [`OTHERS_FRESH`] ago.
@@ -139,16 +124,7 @@ impl<M: Machine> Engine<M> {
     }
 
     fn describe(&self, found: Found) -> ServiceStatus {
-        match found {
-            Found::NotInstalled => ServiceStatus::NotInstalled,
-            Found::Denied => ServiceStatus::NeedsElevation,
-            Found::Starting | Found::Running => ServiceStatus::Running,
-            Found::Stopping | Found::Stopped => ServiceStatus::Stopped,
-            Found::Failed => {
-                let reason = self.failure();
-                ServiceStatus::Error { code: reason.code().code, message: reason.to_string() }
-            }
-        }
+        win_service::describe(found, || self.failure())
     }
 
     /// Why the service stopped, in its own words when it left any.
@@ -257,7 +233,7 @@ impl<M: Machine> Engine<M> {
         let was_running = self.is_running();
         let script = installer::install_script(files, sid, &self.wanted_config()?, StartMode::from_setting(settings.start_on_boot))?;
         let code = self.machine.run_elevated(&script, Some(script_path))?;
-        self.forget_files();
+        self.files.forget();
         if code != 0 {
             tracing::warn!(code, "the DPI installation script did not finish");
         }
@@ -282,7 +258,7 @@ impl<M: Machine> Engine<M> {
         if let Err(err) = std::fs::remove_file(&path) {
             tracing::debug!(error = %err, "left the DPI uninstall script for the next start");
         }
-        self.forget_files();
+        self.files.forget();
         let driver_left = installer::uninstalled(code?)?;
         self.let_go()?;
         self.db.run_blocking(|c| {
@@ -316,35 +292,13 @@ impl<M: Machine> Engine<M> {
     }
 
     fn start_and_wait(&self) -> AppResult<()> {
-        match self.machine.start() {
-            Ok(()) | Err(ERROR_SERVICE_ALREADY_RUNNING) => {}
-            Err(code) => {
-                self.forget_files();
-                return Err(match code {
-                    ERROR_ACCESS_DENIED => DpiSetupError::Denied,
-                    code if BLOCKED_CODES.contains(&code) || self.files().missing => DpiSetupError::Antivirus,
-                    code => DpiSetupError::StartFailed(code),
-                }
-                .into());
-            }
-        }
-        let deadline = Instant::now() + self.waits.service;
-        loop {
-            match self.machine.find() {
-                Found::Running => {
-                    tracing::info!("DPI service running");
-                    return Ok(());
-                }
-                Found::Failed | Found::Stopped => {
-                    let reason = self.failure();
-                    tracing::warn!(code = %reason.code().code, "the DPI service did not start");
-                    return Err(reason.into());
-                }
-                Found::NotInstalled => return Err(DpiSetupError::NotInstalled.into()),
-                Found::Denied | Found::Starting | Found::Stopping if Instant::now() < deadline => std::thread::sleep(POLL),
-                Found::Denied | Found::Starting | Found::Stopping => return Err(DpiSetupError::Timeout.into()),
-            }
-        }
+        let missing = || {
+            self.files.forget();
+            self.files().missing
+        };
+        win_service::start_and_wait(&self.machine, self.waits.service, missing, || self.failure()).inspect_err(|err| tracing::warn!(code = %err.code().code, "the DPI service did not start"))?;
+        tracing::info!("DPI service running");
+        Ok(())
     }
 
     /// The user stops the service.
@@ -357,18 +311,7 @@ impl<M: Machine> Engine<M> {
     }
 
     fn stop_and_wait(&self) -> Result<(), DpiSetupError> {
-        match self.machine.stop() {
-            Ok(()) | Err(ERROR_SERVICE_NOT_ACTIVE) => {}
-            Err(ERROR_ACCESS_DENIED) => return Err(DpiSetupError::Denied),
-            Err(code) => return Err(DpiSetupError::StopFailed(code)),
-        }
-        let deadline = Instant::now() + self.waits.service;
-        while matches!(self.machine.find(), Found::Running | Found::Starting | Found::Stopping) {
-            if Instant::now() >= deadline {
-                return Err(DpiSetupError::Timeout);
-            }
-            std::thread::sleep(POLL);
-        }
+        win_service::stop_and_wait(&self.machine, self.waits.service)?;
         tracing::info!("DPI service stopped");
         Ok(())
     }
@@ -560,6 +503,7 @@ mod tests {
     use crate::core::error::AppError;
     use crate::core::setup_files::tests::checked;
     use crate::core::test_support::scratch;
+    use crate::core::win_service::{ERROR_SERVICE_NOT_ACTIVE, ServiceControl};
 
     /// A computer that does what it is asked: scripts and the service are only
     /// remembered.
@@ -579,7 +523,7 @@ mod tests {
         starts: Mutex<u32>,
     }
 
-    impl Machine for Arc<Fake> {
+    impl ServiceControl for Arc<Fake> {
         fn find(&self) -> Found {
             *lock(&self.found)
         }
@@ -602,14 +546,6 @@ mod tests {
             (self.find() != Found::NotInstalled).then(|| *lock(&self.with_windows))
         }
 
-        fn other_tools(&self) -> Vec<String> {
-            self.others.clone()
-        }
-
-        fn files(&self) -> InstalledFiles {
-            lock(&self.files).clone()
-        }
-
         fn user(&self) -> Option<UserSid> {
             UserSid::parse("S-1-5-21-1-2-3-1001")
         }
@@ -628,6 +564,16 @@ mod tests {
                 }
             }
             Ok(code)
+        }
+    }
+
+    impl Machine for Arc<Fake> {
+        fn other_tools(&self) -> Vec<String> {
+            self.others.clone()
+        }
+
+        fn files(&self) -> InstalledFiles {
+            lock(&self.files).clone()
         }
     }
 

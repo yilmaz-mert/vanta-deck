@@ -1,49 +1,21 @@
 //! This computer, as far as the DPI engine is concerned: the service control
 //! manager, the running programs, the installed files and the UAC prompt.
 //! Behind [`Machine`], so `service` is tested without touching any of it.
-//! Everything but [`Machine::run_elevated`] works with a normal user's rights.
-
-use std::fs;
-use std::io;
-use std::path::Path;
+//! Everything but `run_elevated` works with a normal user's rights.
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::installer::OTHER_TOOLS;
 use super::lock::{DLL, DRIVER, SERVICE_EXE};
-use crate::core::elevate;
-use crate::core::error::AppResult;
-use crate::core::setup_files::sha256_hex;
-use crate::core::win_service::{Found, UserSid, WindowsService, program_files};
+use crate::core::win_service::{InstalledFiles, ServiceControl, WindowsService};
 
 pub const SERVICE: WindowsService = WindowsService("VantaDeckDpi");
 
-/// The three files in Program Files.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct InstalledFiles {
-    pub missing: bool,
-    /// Of the service itself, when it can be read.
-    pub service_sha256: Option<String>,
-}
-
-pub trait Machine: Send + Sync + 'static {
-    fn find(&self) -> Found;
-    /// `Err`: a Windows error code. Only asks; it does not wait.
-    fn start(&self) -> Result<(), i32>;
-    fn stop(&self) -> Result<(), i32>;
-    /// Whether Windows starts the service itself; `None` when it is not there.
-    fn starts_with_windows(&self) -> Option<bool>;
+pub trait Machine: ServiceControl + Send + Sync + 'static {
     /// Names of [`OTHER_TOOLS`] that run now.
     fn other_tools(&self) -> Vec<String>;
     fn files(&self) -> InstalledFiles;
-    /// The user the app runs as.
-    fn user(&self) -> Option<UserSid>;
-    /// Runs a script behind one UAC prompt, through the new file `at` when it
-    /// is too long for a command line; its exit code.
-    fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32>;
 }
-
-pub struct ThisPc;
 
 /// `goodbyedpi` for `GoodbyeDPI.exe`.
 fn tool_name(process: &str) -> Option<&'static str> {
@@ -52,23 +24,7 @@ fn tool_name(process: &str) -> Option<&'static str> {
     OTHER_TOOLS.iter().find(|tool| **tool == name).copied()
 }
 
-impl Machine for ThisPc {
-    fn find(&self) -> Found {
-        SERVICE.find()
-    }
-
-    fn start(&self) -> Result<(), i32> {
-        SERVICE.start()
-    }
-
-    fn stop(&self) -> Result<(), i32> {
-        SERVICE.stop()
-    }
-
-    fn starts_with_windows(&self) -> Option<bool> {
-        SERVICE.starts_with_windows()
-    }
-
+impl Machine for WindowsService {
     fn other_tools(&self) -> Vec<String> {
         let Ok(mut system) = System::new() else { return Vec::new() };
         system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
@@ -79,29 +35,14 @@ impl Machine for ThisPc {
     }
 
     fn files(&self) -> InstalledFiles {
-        let dir = program_files("dpi");
-        let gone = |name: &str| fs::symlink_metadata(dir.join(name)).is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
-        InstalledFiles {
-            missing: [SERVICE_EXE, DLL, DRIVER].into_iter().any(gone),
-            service_sha256: fs::read(dir.join(SERVICE_EXE)).ok().map(|bytes| sha256_hex(&bytes)),
-        }
-    }
-
-    fn user(&self) -> Option<UserSid> {
-        UserSid::current()
-    }
-
-    fn run_elevated(&self, script: &str, at: Option<&Path>) -> AppResult<i32> {
-        match at {
-            Some(path) => elevate::run_elevated_script_file(script, path),
-            None => elevate::run_elevated_script(script),
-        }
+        InstalledFiles::read("dpi", SERVICE_EXE, [DLL, DRIVER])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::win_service::Found;
 
     #[test]
     fn other_tools_are_known_by_their_process_names() {
@@ -116,8 +57,8 @@ mod tests {
     /// Read-only: works on whatever PC runs the tests and changes nothing.
     #[test]
     fn this_computer_can_be_asked_without_admin_rights() {
-        assert_eq!(ThisPc.find() == Found::NotInstalled, ThisPc.starts_with_windows().is_none());
-        let tools = ThisPc.other_tools();
+        assert_eq!(SERVICE.find() == Found::NotInstalled, SERVICE.starts_with_windows().is_none());
+        let tools = SERVICE.other_tools();
         assert!(tools.iter().all(|name| OTHER_TOOLS.contains(&name.as_str())));
     }
 }
