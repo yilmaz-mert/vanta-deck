@@ -98,6 +98,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.move.sourceShared;
     case "move.sharedWithGame":
       return e.move.sharedWithGame;
+    case "move.insideOtherGame":
+      return e.move.insideOtherGame;
     case "move.targetInvalid":
       return e.move.targetInvalid;
     case "move.targetSystem":
@@ -136,6 +138,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.uninstall.shared;
     case "uninstall.sharedWithGame":
       return e.uninstall.sharedWithGame;
+    case "uninstall.insideOtherGame":
+      return e.uninstall.insideOtherGame;
     case "uninstall.holdsDownload":
       return e.uninstall.holdsDownload;
     case "uninstall.inUse":

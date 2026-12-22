@@ -82,6 +82,8 @@ pub enum MoveError {
     SourceShared,
     #[error("Bu klasörde kütüphanedeki başka bir oyun da var; taşınamaz")]
     SharedWithGame,
+    #[error("Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; taşınsaydı o oyun eksik kalırdı")]
+    InsideOtherGame,
     #[error("Hedef, var olan bir klasör olmalı")]
     TargetInvalid,
     #[error("Sistem klasörlerine (Windows, Program Files, sistem sürücüsünün kökü) taşınamaz")]
@@ -122,6 +124,7 @@ impl MoveError {
             Self::SourceLink => ErrorCode::new("move.sourceLink"),
             Self::SourceShared => ErrorCode::new("move.sourceShared"),
             Self::SharedWithGame => ErrorCode::new("move.sharedWithGame"),
+            Self::InsideOtherGame => ErrorCode::new("move.insideOtherGame"),
             Self::TargetInvalid => ErrorCode::new("move.targetInvalid"),
             Self::TargetSystem => ErrorCode::new("move.targetSystem"),
             Self::SameFolder => ErrorCode::new("move.sameFolder"),

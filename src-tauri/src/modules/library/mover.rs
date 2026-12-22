@@ -186,10 +186,18 @@ fn key(path: &Path) -> String {
     normalize_path(&resolved(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy())
 }
 
+/// Whether `folder` lies in another record's game. A record of a loose exe
+/// names a folder of games, not a game's: what lies in it stands on its own.
+fn is_part_of(folder: &str, other: &Path) -> bool {
+    let other_key = key(other);
+    is_under(folder, &other_key) && claimable_dir(&other_key).is_some() && !scanner::holds_several_games(other, None)
+}
+
 /// The folder a record leads to, resolved, when it is the game's own: real (no
 /// link), not Steam's, not a drive root, not a shared or personal folder and
-/// not one that holds another game. Asked before it is moved and before it is
-/// deleted (`uninstall`). `others`: folders and exes of the rest of the library.
+/// neither one that holds another game nor a part of one. Asked before it is
+/// moved and before it is deleted (`uninstall`). `others`: folders and exes of
+/// the rest of the library.
 pub fn own_folder(install_dir: &str, fence: &Fence, others: &[String]) -> Result<PathBuf, MoveError> {
     let stored = PathBuf::from(install_dir.trim());
     if !stored.is_absolute() {
@@ -213,6 +221,9 @@ pub fn own_folder(install_dir: &str, fence: &Fence, others: &[String]) -> Result
     }
     if others.iter().any(|path| in_source(&key(Path::new(path)))) {
         return Err(MoveError::SharedWithGame);
+    }
+    if others.iter().any(|path| is_part_of(&source_key, Path::new(path))) {
+        return Err(MoveError::InsideOtherGame);
     }
     if source.file_name().is_none() { Err(MoveError::SourceShared) } else { Ok(source) }
 }
@@ -518,6 +529,27 @@ mod tests {
         game.store = Some(Store::Gog);
         assert!(!holds_others(&game, &mixed), "the store named the folder");
         assert!(!holds_others(&stored_game(&text(&bench.game), None)?, &bench.game));
+        bench.clean()
+    }
+
+    #[test]
+    fn a_part_of_another_game_is_no_game_of_its_own() -> AppResult<()> {
+        let bench = Bench::new("move-inside")?;
+        let own = |dir: &Path, others: &[String]| own_folder(&text(dir), &Fence::default(), others);
+        let outer = [text(&bench.game), text(&bench.game.join("Hades.exe"))];
+        assert_eq!(own(&bench.game.join("x64"), &outer), Err(MoveError::InsideOtherGame));
+
+        // A loose exe's record names a folder of games: that is no game around them.
+        let games = bench.base.join("Karisik");
+        for dir in ["Other", "Third"] {
+            fs::create_dir_all(games.join(dir))?;
+            fs::write(games.join(dir).join(format!("{dir}.exe")), b"x")?;
+        }
+        fs::write(games.join("a.exe"), b"x")?;
+        assert!(own(&games.join("Other"), &[text(&games), text(&games.join("a.exe"))]).is_ok());
+        let named = bench.base.join("Oyunlar");
+        fs::create_dir_all(named.join("Hades"))?;
+        assert!(own(&named.join("Hades"), &[text(&named), text(&named.join("a.exe"))]).is_ok());
         bench.clean()
     }
 

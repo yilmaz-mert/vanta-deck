@@ -69,6 +69,8 @@ pub enum UninstallError {
     Shared,
     #[error("Bu klasörde kütüphanedeki başka bir oyun da var; önce onu kütüphaneden kaldır")]
     SharedWithGame,
+    #[error("Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; silinseydi o oyun eksik kalırdı")]
+    InsideOtherGame,
     #[error("Bu klasörün içinde indirmeler de var; silinmez")]
     HoldsDownload,
     #[error("Bu klasör şu an kullanılıyor (indirme, kurulum ya da kayıt yedekleme); bitince yeniden dene")]
@@ -92,6 +94,7 @@ impl UninstallError {
             Self::Link => "uninstall.link",
             Self::Shared => "uninstall.shared",
             Self::SharedWithGame => "uninstall.sharedWithGame",
+            Self::InsideOtherGame => "uninstall.insideOtherGame",
             Self::HoldsDownload => "uninstall.holdsDownload",
             Self::InUse => "uninstall.inUse",
             Self::Changed => "uninstall.changed",
@@ -235,6 +238,7 @@ fn from_gate(err: MoveError) -> AppError {
         MoveError::SourceLink => UninstallError::Link.into(),
         MoveError::SourceShared => UninstallError::Shared.into(),
         MoveError::SharedWithGame => UninstallError::SharedWithGame.into(),
+        MoveError::InsideOtherGame => UninstallError::InsideOtherGame.into(),
         MoveError::Steam => UninstallError::Steam.into(),
         other => other.into(),
     }
@@ -573,6 +577,10 @@ mod tests {
         assert_eq!(with(&|s| s.fence.personal = vec![below.clone()]), "uninstall.shared", "holds a personal folder");
         assert_eq!(with(&|s| s.fence.trees = vec![bench.base.clone()]), "uninstall.shared", "inside Windows");
         assert_eq!(with(&|s| s.others = vec![text(&below.join("other.exe"))]), "uninstall.sharedWithGame");
+        assert_eq!(with(&|s| s.others = vec![text(&bench.base.join("Oyunlar")), text(&bench.base.join("Oyunlar").join("a.exe"))]), "", "a loose exe beside it");
+        let part = record(&below, None)?;
+        let outer = Surroundings { others: vec![text(&bench.dir), text(&bench.dir.join("h.exe"))], ..alone() };
+        assert_eq!(code_of(plan(&part, &outer, UNLISTED)), "uninstall.insideOtherGame", "a second record for a part of it");
         assert_eq!(with(&|s| s.scan_roots = vec![text(&below)]), "uninstall.shared", "a collection of games");
         assert_eq!(with(&|s| s.scan_roots = vec![text(&bench.dir), text(&bench.base)]), "", "its own folder, or one around it, was scanned");
 
