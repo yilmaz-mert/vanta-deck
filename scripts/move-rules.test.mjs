@@ -12,6 +12,7 @@ import {
   moveRatio,
   SPACE_MARGIN,
   storeRecordLeftBehind,
+  storeStillLists,
 } from "../src/features/library/move-rules.ts";
 
 const game = (over = {}) => ({ id: "g", installDir: "D:\\Games\\Hades", steamAppId: null, ...over });
@@ -39,6 +40,13 @@ test("what keeps a game from being moved", () => {
 test("Epic, GOG and Ubisoft keep a record of the folder that a move leaves behind", () => {
   assert.deepEqual(["epic", "gog", "ubisoft"].map(storeRecordLeftBehind), [true, true, true]);
   assert.deepEqual([null, "steam", "xbox"].map(storeRecordLeftBehind), [false, false, false], "refused before, or no store");
+});
+
+test("a store goes on listing a game whose folder Vanta deleted", () => {
+  assert.equal(storeStillLists("epic", "folder"), "epic");
+  assert.equal(storeStillLists("epic", "windows"), null, "removed the usual way");
+  assert.equal(storeStillLists(null, "folder"), null);
+  assert.equal(storeStillLists("steam", "steam"), null);
 });
 
 test("a record that names only the folder of the exe is told", () => {

@@ -16,7 +16,7 @@ import { type Notice, notify } from "./notices";
 import { refreshCompleted } from "./torrents";
 import { useUiStore } from "./ui-store";
 
-export type UninstallTarget = Pick<Game, "id" | "title" | "installDir" | "steamAppId">;
+export type UninstallTarget = Pick<Game, "id" | "title" | "installDir" | "steamAppId" | "store">;
 
 interface UninstallState {
   /** The game whose dialog is open. */
@@ -44,8 +44,8 @@ useUninstall.subscribe((s) => {
   }
 });
 
-export function openUninstall({ id, title, installDir, steamAppId }: UninstallTarget): void {
-  useUninstall.setState({ target: { id, title, installDir, steamAppId } });
+export function openUninstall({ id, title, installDir, steamAppId, store }: UninstallTarget): void {
+  useUninstall.setState({ target: { id, title, installDir, steamAppId, store } });
 }
 
 /** A running removal goes on; what was decided or failed is forgotten. */

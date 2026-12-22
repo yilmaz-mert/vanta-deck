@@ -7,7 +7,7 @@
 //!   - [`Method::Steam`]: Steam removes it and asks the user itself.
 //!   - [`Method::Own`]: the game's own Inno uninstaller does, in its own window.
 //!   - [`Method::Windows`]: another installer registered the folder; only
-//!     Windows' "Installed apps" page knows its command, we never parse one.
+//!     Windows' "Installed apps" page knows its command, we never run one.
 //!     Xbox games always go this way: their package is Windows' own.
 //!   - [`Method::Folder`]: nobody else feels responsible (the Vanta engine, a
 //!     ready game): the folder is deleted, for good.

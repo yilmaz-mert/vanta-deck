@@ -226,6 +226,7 @@ export const library: Messages["library"] = {
       own: (file) => `The game's own uninstaller${file ? ` (${file})` : ""} opens; the folder is read again when it closes.`,
       windows: "It is removed from Windows' Installed apps page.",
       folder: "It has no uninstaller; the game's folder is deleted permanently.",
+      folderStore: (store) => `The game's folder is deleted permanently, but ${store} goes on showing the game as installed. Try uninstalling it in ${store} first.`,
       record: "The game's folder is already gone.",
     },
     unsure: "There may be more than the game in this folder. Removing it from the disk deletes everything listed below.",

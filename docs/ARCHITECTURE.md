@@ -276,8 +276,8 @@ src-tauri/src/
   | `record` | Klasör artık yok | Yalnızca kütüphane kaydı silinir |
   | `steam` | App ID var ya da klasör `steamapps\common` altında | `steam://uninstall/<appid>`; onayı Steam sorar |
   | `own` | Kökte ya da `Uninstall\` içinde, yanında `.dat` günlüğü olan `unins*.exe` | Kendi penceresinde açılır, kapanınca klasör yeniden okunur |
-  | `windows` | Klasörü başka bir kurucu Windows'a kaydetmiş | `ms-settings:appsfeatures`; kayıttaki komut satırı ayrıştırılmaz ve çalıştırılmaz |
-  | `folder` | Kimse üstlenmiyor (Vanta motoru, hazır oyun) | Vanta klasörü kalıcı siler |
+  | `windows` | Klasörü başka bir kurucu Windows'a kaydetmiş: adıyla ya da doğrudan klasörde duran kaldırıcısı veya simgesiyle (alt klasördeki bir mod aracınınki sayılmaz) | `ms-settings:appsfeatures`; kayıttaki komut çalıştırılmaz, yalnızca başındaki dosya yolu klasörle karşılaştırılır |
+  | `folder` | Kimse üstlenmiyor (Vanta motoru, hazır oyun) | Vanta klasörü kalıcı siler. Epic, GOG ya da Ubisoft oyununda pencere mağazanın oyunu kurulu göstermeye devam edeceğini söyler ve önce oradan kaldırmayı önerir (`storeStillLists`) |
 
 - **Kalıcı silme:** Geri Dönüşüm Kutusu kullanılmaz, çünkü yer açmaz. Diyalog yolu, boyutu ve içindekileri gösterir; silme ikinci soruyla onaylanır ve orada "Vazgeç" ilk tıklamanın yerini kaplar (§3.5.3'teki kural).
 - **Kapılar (hepsi Rust'ta, hiçbir şey silinmeden önce):**

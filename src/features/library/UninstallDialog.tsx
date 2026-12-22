@@ -9,10 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { formatCount, getT, useT } from "@/i18n";
 import { isActivePhase } from "@/lib/cloud-sync";
-import { errorMessage, ipc, type UninstallMethod, type UninstallPlan } from "@/lib/tauri";
+import { STORE_NAME } from "@/lib/stores";
+import { errorMessage, ipc, type Store, type UninstallMethod, type UninstallPlan } from "@/lib/tauri";
 import { type RemovalChoice, removalChoice, saveAdvice, type UninstallEnd } from "@/lib/uninstall-rules";
 import { cn } from "@/lib/utils";
-import { innerFolder } from "./move-rules";
+import { innerFolder, storeStillLists } from "./move-rules";
 
 /**
  * The one place a game is removed: from the disk, or only from the library.
@@ -97,7 +98,7 @@ function Removal({ game }: { game: UninstallTarget }) {
       <DialogBody className="grid">
         <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", confirming && "invisible")}>
           {ended ? <Line tone={ended.end === "kept" ? "info" : "warning"}>{endText(u, ended.end, ended.report.left)}</Line> : null}
-          {leftover ? null : <Choices picked={picked} plan={plan} error={error} onPick={setChoice} />}
+          {leftover ? null : <Choices picked={picked} store={game.store} plan={plan} error={error} onPick={setChoice} />}
           {plan?.unsure ? <Line tone="warning">{u.unsure}</Line> : null}
           <PlanFacts folder={folder} plan={plan} measured={likely !== "steam" && likely !== "record" && error === null} />
           {/* Both answers' notes share one place: choosing moves nothing. */}
@@ -170,11 +171,11 @@ function Removal({ game }: { game: UninstallTarget }) {
 const ACTION = "min-w-48";
 
 /** What "remove" means this time. Each answer says its consequence in one line. */
-function Choices({ picked, plan, error, onPick }: { picked: RemovalChoice; plan: UninstallPlan | null; error: string | null; onPick: (choice: RemovalChoice) => void }) {
+function Choices({ picked, store, plan, error, onPick }: { picked: RemovalChoice; store: Store | null; plan: UninstallPlan | null; error: string | null; onPick: (choice: RemovalChoice) => void }) {
   const u = useT().library.uninstall;
   const unavailable = error !== null || plan?.method === "record";
   const options: { id: RemovalChoice; label: string; text: string; disabled: boolean }[] = [
-    { id: "disk", label: u.disk, text: error ?? (plan ? howText(u, plan) : u.diskReading), disabled: unavailable },
+    { id: "disk", label: u.disk, text: error ?? (plan ? howText(u, plan, store) : u.diskReading), disabled: unavailable },
     { id: "library", label: u.library, text: u.libraryHint, disabled: false },
   ];
   return (
@@ -233,7 +234,9 @@ function endText(u: Texts, end: UninstallEnd, left: number): string {
   }
 }
 
-function howText(u: Texts, { method, uninstaller }: UninstallPlan): string {
+function howText(u: Texts, { method, uninstaller }: UninstallPlan, store: Store | null): string {
+  const lists = storeStillLists(store, method);
+  if (lists !== null) return u.how.folderStore(STORE_NAME[lists]);
   return method === "own" ? u.how.own(uninstaller) : u.how[method];
 }
 

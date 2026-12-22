@@ -232,6 +232,9 @@ export const library = {
       own: (file: string | null) => `Oyunun kendi kaldırıcısı${file ? ` (${file})` : ""} açılır; kapanınca klasöre yeniden bakılır.`,
       windows: "Windows'un Yüklü uygulamalar sayfasından kaldırılır.",
       folder: "Kaldırıcısı yok; oyunun klasörü kalıcı olarak silinir.",
+      /** `folder`, for a game its store still lists (`storeStillLists`). */
+      folderStore: (store: string) =>
+        `Oyunun klasörü kalıcı olarak silinir, ama ${store} oyunu kurulu göstermeye devam eder. Önce ${store} içinden kaldırmayı dene.`,
       record: "Oyunun klasörü zaten yok.",
     },
     /** The folder may hold more than the game (`UninstallPlan.unsure`). */

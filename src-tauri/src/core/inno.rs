@@ -66,13 +66,37 @@ pub fn inno_record(target: &Path) -> Option<InnoRecord> {
     })
 }
 
-/// Whether some installer told Windows it installed into exactly this folder.
+/// The file a registry value begins with (`"D:\X\uninstall.exe" /S`,
+/// `D:\X\game.exe,0`), when it lies directly in `folder`. One further down may
+/// be a mod tool's. The value is only compared; its command is never run.
+fn file_directly_in(value: &str, folder: &str) -> Option<String> {
+    let plain = |path: &str| path.replace('/', "\\");
+    let value = value.trim();
+    let path = plain(value.strip_prefix('"').map_or(value, |quoted| quoted.split('"').next().unwrap_or_default()));
+    let folder = plain(folder.trim());
+    let folder = folder.trim_end_matches('\\');
+    let head = path.get(..folder.len()).filter(|head| !head.is_empty() && head.to_lowercase() == folder.to_lowercase())?;
+    let rest = path.get(head.len()..)?.strip_prefix('\\')?;
+    // Arguments or an icon's number may follow.
+    let lower = rest.to_ascii_lowercase();
+    let end = [".exe", ".ico"].into_iter().filter_map(|kind| lower.find(kind).map(|at| at + kind.len())).min().unwrap_or(rest.len());
+    rest.get(..end).filter(|file| !file.is_empty() && !file.contains('\\')).map(str::to_owned)
+}
+
+/// Whether some installer told Windows it installed into exactly this folder:
+/// by naming it, or, where that is left empty, by an uninstaller or an icon
+/// that is directly in it.
 pub fn is_listed(folder: &Path) -> bool {
-    let folder = folder.to_string_lossy();
+    let text = folder.to_string_lossy();
     find_entry(|_, key| {
-        let names = |value: &str| key.get_value::<String, _>(value).is_ok_and(|dir| same_folder(&dir, &folder));
+        let names = |value: &str| key.get_value::<String, _>(value).is_ok_and(|dir| same_folder(&dir, &text));
+        let holds = |value: &str| {
+            let file = key.get_value::<String, _>(value).ok().and_then(|value| file_directly_in(&value, &text));
+            file.is_some_and(|file| folder.join(file).is_file())
+        };
         // Without a command there is nothing Windows could run.
-        (key.get_value::<String, _>("UninstallString").is_ok() && (names("InstallLocation") || names(APP_PATH))).then_some(())
+        let known = || names("InstallLocation") || names(APP_PATH) || holds("UninstallString") || holds("DisplayIcon");
+        (key.get_value::<String, _>("UninstallString").is_ok() && known()).then_some(())
     })
     .is_some()
 }
@@ -107,6 +131,28 @@ mod tests {
         assert!(same_folder(r"D:\Games\Phonopolis\", r"d:\games\phonopolis"));
         assert!(same_folder("\"D:\\Games\\Phonopolis\"", r"D:\Games\Phonopolis"));
         assert!(!same_folder(r"D:\Games\Phonopolis 2", r"D:\Games\Phonopolis"));
+    }
+
+    #[test]
+    fn an_uninstaller_directly_in_the_folder_belongs_to_it() {
+        let game = r"D:\Games\X";
+        let file = |command: &str| file_directly_in(command, game);
+        assert_eq!(file("\"D:\\Games\\X\\uninstall.exe\" /S").as_deref(), Some("uninstall.exe"));
+        assert_eq!(file(r"d:/games/x/Remove Game.exe /S _?=D:\Games\X").as_deref(), Some("Remove Game.exe"));
+        assert_eq!(file(r"D:\Games\X\game.exe,0").as_deref(), Some("game.exe"), "an icon");
+        assert_eq!(file(r"D:\Games\X\game.ico").as_deref(), Some("game.ico"));
+        for other in [
+            "\"D:\\Games\\X\\ModTool\\uninstall.exe\"",
+            r"D:\Games\X\ModTool\uninstall.exe /S",
+            r"D:\Games\X 2\uninstall.exe",
+            r"MsiExec.exe /X{0A1B}",
+            r"C:\Windows\remove.exe D:\Games\X\uninstall.exe",
+            r"D:\Games\X",
+            r"D:\Games\X\",
+            "",
+        ] {
+            assert_eq!(file(other), None, "{other}");
+        }
     }
 
     #[test]

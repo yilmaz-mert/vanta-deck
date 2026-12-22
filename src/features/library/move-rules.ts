@@ -3,7 +3,7 @@
  * `pnpm test` runs them under Node). Rust checks everything again
  * (`library::mover`); these only word and disable what it would refuse.
  */
-import type { Drive, Game, Store } from "../../lib/tauri.ts";
+import type { Drive, Game, Store, UninstallMethod } from "../../lib/tauri.ts";
 
 export { canCancelMove, missingSpace, moveRatio, SPACE_MARGIN } from "../../lib/folder-move.ts";
 
@@ -40,6 +40,13 @@ export function moveBlock(
  */
 export const storeRecordLeftBehind = (store: Store | null): store is "epic" | "gog" | "ubisoft" =>
   store === "epic" || store === "gog" || store === "ubisoft";
+
+/**
+ * The store that goes on listing the game as installed when Vanta deletes its
+ * folder: nobody told the store. `null` when the game goes another way.
+ */
+export const storeStillLists = (store: Store | null, method: UninstallMethod): "epic" | "gog" | "ubisoft" | null =>
+  method === "folder" && storeRecordLeftBehind(store) ? store : null;
 
 /**
  * The name of a folder that is only a part of a game (`x64`, `Win64`…), for a
