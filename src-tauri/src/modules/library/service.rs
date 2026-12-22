@@ -486,16 +486,17 @@ impl Library {
         self.game(&game.id).await
     }
 
-    /// The launch arguments and notes; a refused value changes neither.
-    pub async fn update_extras(&self, id: String, launch_args: String, notes: String) -> AppResult<Game> {
-        let launch_args = checked_launch_args(&launch_args)?;
-        if notes.chars().count() > MAX_NOTES_CHARS {
+    /// The launch arguments and notes (`None`: as they are); a refused value
+    /// changes neither.
+    pub async fn update_extras(&self, id: String, launch_args: Option<String>, notes: Option<String>) -> AppResult<Game> {
+        let launch_args = launch_args.as_deref().map(checked_launch_args).transpose()?;
+        if notes.as_ref().is_some_and(|notes| notes.chars().count() > MAX_NOTES_CHARS) {
             return Err(AppError::InvalidCoded {
                 message: format!("Not en fazla {MAX_NOTES_CHARS} karakter olabilir"),
                 code: ErrorCode::with("notes.tooLong", "max", MAX_NOTES_CHARS as u64),
             });
         }
-        let game = self.db.run(move |c| repo::set_extras(c, &id, &launch_args, &notes, unix_now())).await?;
+        let game = self.db.run(move |c| repo::set_extras(c, &id, launch_args.as_deref(), notes.as_deref(), unix_now())).await?;
         self.changed();
         Ok(game)
     }

@@ -280,10 +280,11 @@ fn exe_taken(err: rusqlite::Error) -> AppError {
     }
 }
 
-/// The launch arguments and notes (both validated by the caller).
-pub fn set_extras(conn: &Connection, id: &str, launch_args: &str, notes: &str, now: i64) -> AppResult<Game> {
+/// The launch arguments and notes (both validated by the caller); `None`
+/// leaves that one as it is.
+pub fn set_extras(conn: &Connection, id: &str, launch_args: Option<&str>, notes: Option<&str>, now: i64) -> AppResult<Game> {
     let changed = conn.execute(
-        "UPDATE games SET launch_args = ?2, notes = ?3, updated_at = ?4 WHERE id = ?1",
+        "UPDATE games SET launch_args = coalesce(?2, launch_args), notes = coalesce(?3, notes), updated_at = ?4 WHERE id = ?1",
         params![id, launch_args, notes, now],
     )?;
     if changed == 0 {
@@ -772,7 +773,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\Hades.exe"), new_game("Celeste", "C:\\Celeste.exe")], 10)?;
-            set_extras(c, &ids[0], "", "Yama: 1.2", 11)?;
+            set_extras(c, &ids[0], None, Some("Yama: 1.2"), 11)?;
             let before = get_game(c, &ids[0])?;
             assert!(set_gone(c, &ids[0], Some(20))?);
             assert!(!set_gone(c, &ids[0], Some(21))?, "once");
@@ -1081,7 +1082,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_store_games(c, &[at("1", "D:\\A", "g.exe")], 1)?;
-            set_extras(c, &ids[0], "", "Yama: 1.2", 2)?;
+            set_extras(c, &ids[0], None, Some("Yama: 1.2"), 2)?;
             set_gone(c, &ids[0], Some(3))?;
             let (report, _) = insert_store_games(c, &[at("1", "E:\\B", "g.exe")], 4)?;
             let game = get_game(c, &ids[0])?;
@@ -1143,7 +1144,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("A", "C:\\Games\\A.exe"), new_game("B", "D:\\B\\b.exe")], 0)?;
-            set_extras(c, &ids[0], "-dx11", "not", 1)?;
+            set_extras(c, &ids[0], Some("-dx11"), Some("not"), 1)?;
             let before = get_game(c, &ids[0])?;
             let moved = relocate_game(c, &before, "D:\\Games", "D:\\Games\\A.exe", false, 9)?;
             assert_eq!((moved.install_dir.as_str(), moved.exe_path.as_str(), moved.updated_at), ("D:\\Games", "D:\\Games\\A.exe", 9));
@@ -1208,10 +1209,12 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
-            let game = set_extras(c, &ids[0], "-dx11", "Yama: 1.2\nModlar kurulu", 5)?;
+            let game = set_extras(c, &ids[0], Some("-dx11"), Some("Yama: 1.2\nModlar kurulu"), 5)?;
             assert_eq!((game.launch_args.as_str(), game.notes.as_str()), ("-dx11", "Yama: 1.2\nModlar kurulu"));
             assert_eq!((game.title.as_str(), game.updated_at), ("Hades", 5));
-            assert!(matches!(set_extras(c, "missing", "", "", 5), Err(AppError::NotFound(_))));
+            let game = set_extras(c, &ids[0], None, Some(""), 6)?;
+            assert_eq!((game.launch_args.as_str(), game.notes.as_str()), ("-dx11", ""), "a note saved by itself leaves the arguments");
+            assert!(matches!(set_extras(c, "missing", None, Some(""), 5), Err(AppError::NotFound(_))));
             Ok(())
         })
     }

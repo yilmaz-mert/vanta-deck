@@ -42,13 +42,14 @@ pub async fn update_game(library: State<'_, Library>, id: String, patch: GamePat
     library.update(id, patch).await
 }
 
-/// The launch arguments and notes of the detail page, checked in Rust.
+/// The launch arguments and notes of the detail page, checked in Rust;
+/// `None` leaves that one as it is.
 #[tauri::command]
 pub async fn library_update_game_extras(
     library: State<'_, Library>,
     game_id: String,
-    launch_args: String,
-    notes: String,
+    launch_args: Option<String>,
+    notes: Option<String>,
 ) -> AppResult<Game> {
     library.update_extras(game_id, launch_args, notes).await
 }

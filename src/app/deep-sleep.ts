@@ -2,7 +2,8 @@
  * Deep sleep (0.2.4): Rust closes `main` when it has been hidden in the tray
  * long enough or a game starts (`core::main_sleep`). It asks this page first
  * (`vanta://may-sleep`): the page says no while the user is in the middle of
- * something, otherwise it leaves its page, open game and notice history.
+ * something, otherwise it leaves its page, open game, notice history and the
+ * launch arguments typed but not saved (a typed note is saved first).
  * Rust hands that, unread, to the next `main` as `window.__VANTA_WOKE__`,
  * which `wakeUp` puts back before the first render. What happened meanwhile
  * (or since a start in the tray, before there was a window) Rust kept
@@ -17,6 +18,7 @@ import { getT } from "@/i18n";
 import { type CompletedDownload, events, ipc, type MissedEvent } from "@/lib/tauri";
 import { ruleNotice } from "./automation";
 import { backupNotice, linkedNotice } from "./cloud";
+import { saveNotes, useExtrasDrafts } from "./extras-drafts";
 import { useGameMove } from "./game-move";
 import { ALL_NAV_ITEMS, type PageId } from "./navigation";
 import { keepUnseen, type Notice, notify, restoreHistory, showSummary, summarize, useNotices } from "./notices";
@@ -27,7 +29,7 @@ import { useSleep } from "./sleep";
 import { completedNotices, installEndNotice, useTorrents } from "./torrents";
 import { presenceNotices } from "./uninstall";
 import { useUiStore } from "./ui-store";
-import { leave, readWoke } from "./woke";
+import { leave, readWoke, type Woke } from "./woke";
 
 declare global {
   interface Window {
@@ -51,6 +53,7 @@ export function wakeUp(): void {
   ui.navigate(woke.page as PageId);
   if (woke.page === "library" && woke.detailGameId !== null) ui.openGame(woke.detailGameId);
   restoreHistory(woke.history);
+  useExtrasDrafts.setState({ drafts: woke.drafts });
 }
 
 /** The user is in the middle of something this page would lose. */
@@ -123,6 +126,16 @@ export async function replayMissed(): Promise<void> {
   });
 }
 
+/** What this page leaves; `null`: it stays. */
+async function whatIsLeft(): Promise<Woke | null> {
+  if (busyHere()) return null;
+  // One that cannot be saved goes along as a draft.
+  await saveNotes();
+  if (busyHere()) return null;
+  const ui = useUiStore.getState();
+  return leave(ui.page, ui.detailGameId, useNotices.getState().history, useExtrasDrafts.getState().drafts);
+}
+
 let listening = false;
 
 /** Idempotent: answers Rust's question. */
@@ -130,10 +143,10 @@ export function ensureDeepSleep(): void {
   if (listening) return;
   listening = true;
   void events.onMaySleep(() => {
-    const ui = useUiStore.getState();
-    const leaves = busyHere() ? null : leave(ui.page, ui.detailGameId, useNotices.getState().history);
-    ipc.mainSleepAnswer(leaves).catch(() => {
-      // Too late or too big: the window simply stays.
-    });
+    whatIsLeft()
+      .then(ipc.mainSleepAnswer)
+      .catch(() => {
+        // Too late or too big: the window simply stays.
+      });
   });
 }

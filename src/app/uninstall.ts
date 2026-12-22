@@ -11,6 +11,7 @@ import { formatBytes } from "@/lib/format";
 import { errorMessage, events, type Game, IpcCallError, ipc, type LibraryPresence, type UninstallMethod, type UninstallPlan, type UninstallReport } from "@/lib/tauri";
 import { endOf, type UninstallEnd } from "@/lib/uninstall-rules";
 import { useCloud, watchCloudGames } from "./cloud";
+import { forgetDraft } from "./extras-drafts";
 import { attempt, attemptDone } from "./library";
 import { type Notice, notify } from "./notices";
 import { refreshCompleted } from "./torrents";
@@ -80,7 +81,10 @@ export async function startUninstall(game: UninstallTarget, plan: UninstallPlan,
     if (end !== "kept") refreshCompleted();
     if (end === "done") {
       if (shown) closeUninstall();
-      if (report.recordRemoved) leavePage(game.id);
+      if (report.recordRemoved) {
+        forgetDraft(game.id);
+        leavePage(game.id);
+      }
       notify({
         tone: "success",
         title: method === "record" ? getT().library.detail.removed(game.title) : t.done(game.title),
@@ -105,6 +109,7 @@ export async function startUninstall(game: UninstallTarget, plan: UninstallPlan,
 export async function forgetGame(game: UninstallTarget): Promise<boolean> {
   const done = await attemptDone(getT().library.detail.removeFailed, () => ipc.library.remove(game.id));
   if (!done) return false;
+  forgetDraft(game.id);
   closeUninstall();
   leavePage(game.id);
   notify({ tone: "success", title: getT().library.detail.removed(game.title) });
@@ -115,6 +120,7 @@ export async function forgetGame(game: UninstallTarget): Promise<boolean> {
 export async function ignoreGame(game: UninstallTarget): Promise<boolean> {
   const left = await attempt(getT().library.ignore.failed, () => ipc.library.ignoreGame(game.id));
   if (!left) return false;
+  forgetDraft(game.id);
   closeUninstall();
   leavePage(game.id);
   const t = getT().library.ignore;

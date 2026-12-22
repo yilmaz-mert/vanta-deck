@@ -7,7 +7,7 @@ const PAGES = ["overview", "library", "downloads"];
 const past = (id, extra = {}) => ({ id, tone: "info", title: `n${id}`, at: 1000 + id, seen: false, ...extra });
 
 test("what is left reads back the same, through JSON", () => {
-  const left = leave("library", "g7", [past(2, { kind: "backup", subject: "Hades", lines: ["a"] }), past(1, { seen: true })]);
+  const left = leave("library", "g7", [past(2, { kind: "backup", subject: "Hades", lines: ["a"] }), past(1, { seen: true })], {});
   const back = readWoke(JSON.parse(JSON.stringify(left)), PAGES);
   assert.deepEqual(back, {
     page: "library",
@@ -16,11 +16,20 @@ test("what is left reads back the same, through JSON", () => {
       { id: 2, tone: "info", title: "n2", message: undefined, kind: "backup", subject: "Hades", aside: undefined, lines: ["a"], at: 1002, seen: false },
       { id: 1, tone: "info", title: "n1", message: undefined, kind: undefined, subject: undefined, aside: undefined, lines: undefined, at: 1001, seen: true },
     ],
+    drafts: {},
   });
 });
 
+test("text typed and not saved yet is there again after the sleep", () => {
+  const drafts = { g7: { launchArgs: "-dx12", notes: null }, g8: { launchArgs: null, notes: "Yama: 1.2" } };
+  const back = readWoke(JSON.parse(JSON.stringify(leave("library", "g7", [], drafts))), PAGES);
+  assert.deepEqual(back?.drafts, drafts);
+  const broken = { g1: { launchArgs: 3, notes: "a" }, g2: "x", g3: { launchArgs: null, notes: null }, g4: { launchArgs: null, notes: "b" } };
+  assert.deepEqual(readWoke({ page: "library", drafts: broken }, PAGES)?.drafts, { g4: { launchArgs: null, notes: "b" } });
+});
+
 test("a notice's button does not cross: the notice does, without it", () => {
-  const left = leave("overview", null, [past(1, { action: { label: "Göster", run: () => {} } })]);
+  const left = leave("overview", null, [past(1, { action: { label: "Göster", run: () => {} } })], {});
   assert.equal("action" in left.history[0], false);
   assert.equal(readWoke(JSON.parse(JSON.stringify(left)), PAGES)?.history.length, 1);
 });

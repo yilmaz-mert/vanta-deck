@@ -306,6 +306,7 @@ export const library = {
     unsaved: "Kaydedilmemiş değişiklik var",
     saved: "Kaydedildi",
     saveFailed: "Kaydedilemedi",
+    noteFailed: (title: string) => `${title}: not kaydedilemedi, yazdığın metin oyunun sayfasında duruyor`,
   },
   shots: {
     title: "Ekran görüntüleri",

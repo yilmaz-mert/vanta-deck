@@ -300,6 +300,7 @@ export const library: Messages["library"] = {
     unsaved: "Unsaved changes",
     saved: "Saved",
     saveFailed: "Couldn't save",
+    noteFailed: (title) => `${title}: couldn't save the note; your text is still on the game's page`,
   },
   shots: {
     title: "Screenshots",

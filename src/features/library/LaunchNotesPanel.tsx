@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import { useLibrary } from "@/app/library";
+import { type FormEvent, useEffect, useState } from "react";
+import { type ExtrasDraft, NO_DRAFT, readDraft } from "@/app/extras-draft";
+import { editDraft, saveDraft, saveNote, useExtrasDrafts } from "@/app/extras-drafts";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -8,19 +9,23 @@ import { Field, fieldControl, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { formatCount, getT, useT } from "@/i18n";
 import { isPackaged, startsThroughStore, STORE_NAME } from "@/lib/stores";
-import { errorMessage, type Game, IpcCallError, ipc } from "@/lib/tauri";
+import { errorMessage, type Game, IpcCallError } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { afterSave, type ExtrasDraft, MAX_LAUNCH_ARGS_CHARS, MAX_NOTES_CHARS, readDraft } from "./game-extras";
+import { MAX_LAUNCH_ARGS_CHARS, MAX_NOTES_CHARS } from "./game-extras";
 
-/** The arguments the game starts with, and the user's own notes on it. */
+/**
+ * The arguments the game starts with, and the user's own notes on it. The
+ * notes save themselves when they are left; the arguments wait for the button.
+ */
 export function LaunchNotesPanel({ game }: { game: Game }) {
   const common = useT().common;
   const t = useT().library.launch;
-  const [draft, setDraft] = useState<ExtrasDraft>({ launchArgs: null, notes: null });
+  const draft = useExtrasDrafts((s) => s.drafts[game.id]) ?? NO_DRAFT;
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [argsError, setArgsError] = useState<string | null>(null);
   const { launchArgs, notes, dirty } = readDraft(draft, game);
+  const gameId = game.id;
   // An Xbox game starts only through Windows: it takes no arguments at all.
   const packaged = isPackaged(game);
   const viaStore = game.store !== null && startsThroughStore(game) ? STORE_NAME[game.store] : null;
@@ -28,17 +33,23 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
   const edit = (change: Partial<ExtrasDraft>) => {
     setSaved(false);
     if (change.launchArgs !== undefined) setArgsError(null);
-    setDraft((d) => ({ ...d, ...change }));
+    editDraft(gameId, change);
+  };
+
+  // A page that goes away sends no blur.
+  useEffect(() => () => void saveNote(gameId), [gameId]);
+
+  // `saving` stays out of it: it would disable the button this very click is on.
+  const leaveNotes = async () => {
+    if (await saveNote(gameId)) setSaved(true);
   };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!dirty || saving) return;
     setSaving(true);
-    const sent = { launchArgs, notes };
     try {
-      useLibrary.getState().upsert(await ipc.library.updateExtras(game.id, launchArgs, notes));
-      setDraft((d) => afterSave(d, sent));
+      await saveDraft(gameId);
       setArgsError(null);
       setSaved(true);
     } catch (e) {
@@ -75,6 +86,7 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
             id="game-notes"
             value={notes}
             onChange={(event) => edit({ notes: event.target.value })}
+            onBlur={() => void leaveNotes()}
             placeholder={t.notesPlaceholder}
             rows={4}
             maxLength={MAX_NOTES_CHARS}

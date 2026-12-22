@@ -1922,7 +1922,7 @@ interface Commands {
   get_game_patch_notes: { args: { gameId: string; forceRefresh: boolean }; result: PatchNotes };
   open_patch_note: { args: { gameId: string; itemId: string }; result: null };
   open_patch_link: { args: { gameId: string; itemId: string; blockIndex: number }; result: null };
-  library_update_game_extras: { args: { gameId: string; launchArgs: string; notes: string }; result: Game };
+  library_update_game_extras: { args: { gameId: string; launchArgs: string | null; notes: string | null }; result: Game };
   library_get_pcgw_info: { args: { gameId: string; forceRefresh: boolean }; result: PcgwInfo };
   library_open_reference_link: { args: { gameId: string; target: ReferenceTarget }; result: null };
   library_list_screenshots: { args: { gameId: string }; result: Screenshot[] };
@@ -2221,8 +2221,8 @@ export const ipc = {
     /** Opens the video or link at `blockIndex` of an item. */
     openPatchLink: (gameId: string, itemId: string, blockIndex: number) =>
       call("open_patch_link", { gameId, itemId, blockIndex }),
-    /** Rejects (and changes nothing) when the arguments do not parse. */
-    updateExtras: (gameId: string, launchArgs: string, notes: string) =>
+    /** `null` leaves that one as it is. Rejects (and changes nothing) when the arguments do not parse. */
+    updateExtras: (gameId: string, launchArgs: string | null, notes: string | null) =>
       call("library_update_game_extras", { gameId, launchArgs, notes }),
     /** PCGamingWiki's technical summary, cached for a week. */
     pcgwInfo: (gameId: string, forceRefresh: boolean) => call("library_get_pcgw_info", { gameId, forceRefresh }),
