@@ -4,7 +4,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 
 **[Download the latest release](https://github.com/yilmaz-mert/vanta-deck/releases/latest)**
 
-![The game library](docs/screenshots/library.webp)
+![The game library](docs/screenshots/library-light.webp)
 
 ## Install
 
@@ -36,9 +36,9 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 
 | | |
 |---|---|
-| ![A game's page: artwork, playtime, technical info and its Cloud Save backups](docs/screenshots/game.webp) | ![Cloud Save: every game's backups on your own Google Drive](docs/screenshots/cloud-save.webp) |
+| ![A game's page: artwork, playtime, technical info and its Cloud Save backups](docs/screenshots/game-light.webp) | ![Cloud Save: every game's backups on your own Google Drive](docs/screenshots/cloud-save-light.webp) |
 | A game's page | Cloud Save |
-| ![Hardware and Fans: live temperatures and fan curves](docs/screenshots/hardware.webp) | ![Network: encrypted DNS providers](docs/screenshots/network.webp) |
+| ![Hardware and Fans: live temperatures and fan curves](docs/screenshots/hardware-light.webp) | ![Network: encrypted DNS providers](docs/screenshots/network-light.webp) |
 | Hardware and fans | Encrypted DNS |
 
 ## Privacy and security
