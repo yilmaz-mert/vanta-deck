@@ -104,6 +104,12 @@ pub enum AppError {
     #[error("Google Drive bağlantısı yenilenmeli; lütfen yeniden bağlan")]
     AuthRequired,
 
+    /// This build carries no Google client (a local one) and the user stored
+    /// none, so the stored authorisation cannot be renewed here. It is still
+    /// good: nothing of the connection is dropped. Code `cloud.clientMissing`.
+    #[error("Bu derlemede Google istemcisi yok; Google Drive'a ulaşılamıyor. Bağlantın silinmedi")]
+    GoogleClientMissing,
+
     /// Data failed a checksum or structural check (corrupt or tampered
     /// snapshot, a file that changed while it was being read…).
     #[error("{0}")]
@@ -138,6 +144,7 @@ impl AppError {
             Self::Cancelled => "cancelled",
             Self::Remote(_) | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
             Self::AuthRequired => "authRequired",
+            Self::GoogleClientMissing => "googleClientMissing",
             Self::Integrity(_) => "integrity",
             Self::RestoreFailed(_) => "restoreFailed",
         }
@@ -149,6 +156,7 @@ impl AppError {
             Self::Net(err) => Some(err.code()),
             Self::InvalidCoded { code, .. } => Some(code.clone()),
             Self::MetadataTimeout { secs } => Some(ErrorCode::with("torrent.metadataTimeout", "secs", *secs)),
+            Self::GoogleClientMissing => Some(ErrorCode::new("cloud.clientMissing")),
             _ => None,
         }
     }

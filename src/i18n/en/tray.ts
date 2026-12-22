@@ -6,6 +6,7 @@ export const tray: Messages["tray"] = {
   lastBackup: (ago: string) => `Last backup ${ago}`,
   noBackupYet: "No backup yet",
   disconnected: "Google Drive not connected",
+  connectionLost: "Google Drive connection lost",
   backupAllTitle: "Back up saves for all games",
   backupAll: "Back up all",
   backup: "Back up",

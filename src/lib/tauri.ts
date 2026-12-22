@@ -550,6 +550,8 @@ export interface ManifestStatus {
 /** `model::CloudStatus` — OAuth values never reach the frontend, only `clientConfigured` and `builtInClient`. */
 export interface CloudStatus {
   connected: boolean;
+  /** Google ended the connection, not the user: games closed now are backed up after the next connect. */
+  connectionLost: boolean;
   connecting: boolean;
   /** The user's own client is stored. */
   clientConfigured: boolean;
@@ -1863,6 +1865,7 @@ export type IpcErrorKind =
   | "cancelled"
   | "remote"
   | "authRequired"
+  | "googleClientMissing"
   | "integrity"
   | "restoreFailed";
 

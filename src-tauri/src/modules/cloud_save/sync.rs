@@ -124,7 +124,7 @@ where
             Ok(stored) if newest(&stored).is_some_and(|s| s.content_hash == content_hash) => return Ok(Stored::AlreadyThere(stored)),
             Ok(_) => {}
             // The upload would fail the same way.
-            Err(err @ (AppError::AuthRequired | AppError::Cancelled)) => return Err(err),
+            Err(err @ (AppError::AuthRequired | AppError::GoogleClientMissing | AppError::Cancelled)) => return Err(err),
             // A second copy is better than no backup.
             Err(err) => tracing::warn!(error = %err, "could not look for an identical snapshot; uploading"),
         }

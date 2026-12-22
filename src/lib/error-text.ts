@@ -72,6 +72,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.setupOpen;
     case "torrent.partialOccupied":
       return e.partialOccupied;
+    case "cloud.clientMissing":
+      return e.googleClientMissing;
     case "launchArgs.control":
       return e.launchArgsControl;
     case "launchArgs.unclosedQuote":

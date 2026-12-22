@@ -7,7 +7,8 @@
 //! - a game is *owed* a backup from the moment it starts until one succeeded
 //!   after its exit; what is still owed is caught up on at the next start,
 //!   also when the game ended while the app was closed, and quietly now and
-//!   then while the app is open and no game runs (`pace`);
+//!   then while the app is open and no game runs (`pace`); games that close
+//!   after Google ended the connection are owed one until the next connect;
 //! - a backup never covers a part of the saves only (`archive`), never
 //!   uploads what the newest snapshot already holds (`sync`), and writes only
 //!   its own results, not the settings it started with (`repo`);
@@ -387,6 +388,11 @@ impl CloudSave {
         if !self.db.run(move |c| owe_if_automatic(c, &id, requested, unix_now())).await? {
             return Ok(());
         }
+        // The connection was lost: it waits for the next connect (`catch_up`).
+        if !self.is_connected().await? {
+            tracing::info!(%game_id, "no Drive connection; the backup is noted for the next one");
+            return Ok(());
+        }
         let game = self.game(game_id).await?;
         lock(&self.pace).start_over(&game.id);
         let delay = self.db.run(|c| repo::settings(c)).await?.backup_delay_secs;
@@ -516,12 +522,13 @@ impl CloudSave {
     }
 
     pub async fn status(&self) -> AppResult<CloudStatus> {
-        let (settings, email, last_sync) = self
+        let (settings, email, lost, last_sync) = self
             .db
             .run(|c| {
                 Ok((
                     repo::settings(c)?,
                     repo::setting(c, repo::KEY_ACCOUNT_EMAIL)?,
+                    repo::setting(c, repo::KEY_CONNECTION_LOST)?,
                     repo::setting(c, repo::KEY_LAST_SYNC)?.and_then(|v| v.parse().ok()),
                 ))
             })
@@ -531,6 +538,7 @@ impl CloudSave {
         let manifest_checked = self.manifest.checked_at().await?;
         Ok(CloudStatus {
             connected: email.is_some(),
+            connection_lost: email.is_none() && lost.is_some(),
             connecting: lock(&self.consent).is_some(),
             client_configured,
             built_in_client: ClientCredentials::built_in().is_some(),
@@ -617,23 +625,14 @@ impl CloudSave {
         let own_client = client.own;
         self.auth.store(client, grant).await?;
         let account = email.clone();
-        self.db
-            .run(move |c| {
-                // Another account's folder ids and snapshots mean nothing here.
-                if repo::setting(c, repo::KEY_ACCOUNT_EMAIL)?.is_some_and(|prev| prev != account) {
-                    repo::clear_remote_state(c)?;
-                }
-                repo::set_setting(c, repo::KEY_ACCOUNT_EMAIL, &account)?;
-                repo::set_setting(c, repo::KEY_CONNECTED_AT, &unix_now().to_string())
-            })
-            .await?;
+        self.db.run(move |c| repo::connect_account(c, &account, unix_now())).await?;
         tracing::info!(own_client, "Google Drive connected");
         match self.ensure_root().await {
             Ok(_) => {}
             Err(err) => tracing::warn!(error = %err, "could not prepare the Drive folder yet"),
         }
         // Backups made before a reinstall show up by themselves; then what
-        // failed because the connection was gone.
+        // failed, or was only noted, because the connection was gone.
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
             service.scan_once().await;
@@ -650,10 +649,11 @@ impl CloudSave {
         self.status().await
     }
 
-    /// Lost authorisation (revoked / expired grant): the account is no longer connected.
+    /// Lost authorisation (revoked / expired grant): the account is no longer
+    /// connected. A build without a client is no such loss.
     async fn note_failure(&self, err: &AppError) {
         if matches!(err, AppError::AuthRequired) {
-            if let Err(clear) = self.db.run(repo::clear_remote_state).await {
+            if let Err(clear) = self.db.run(repo::lose_connection).await {
                 tracing::warn!(error = %clear, "could not reset the cloud connection state");
             }
             self.changed();
@@ -941,7 +941,7 @@ impl CloudSave {
                 Ok(Some(r)) if r.uploaded => report.uploaded += 1,
                 Ok(Some(_)) => report.unchanged += 1,
                 Ok(None) | Err(AppError::Conflict(_)) => report.skipped += 1,
-                Err(err @ AppError::AuthRequired) => return Err(err),
+                Err(err @ (AppError::AuthRequired | AppError::GoogleClientMissing)) => return Err(err),
                 Err(AppError::Cancelled) if run.cancel.is_cancelled() => {
                     report.stopped = true;
                     break;
@@ -1972,9 +1972,9 @@ fn backs_up_itself(c: &rusqlite::Connection, game_id: &str, requested: bool) -> 
 }
 
 /// Owes the game a backup when it is backed up on its own and an account is
-/// connected. `true`: it is owed one now.
+/// connected or was until Google ended it. `true`: it is owed one now.
 fn owe_if_automatic(c: &rusqlite::Connection, game_id: &str, requested: bool, now: i64) -> AppResult<bool> {
-    if repo::setting(c, repo::KEY_ACCOUNT_EMAIL)?.is_none() || !backs_up_itself(c, game_id, requested)? {
+    if !repo::wants_backups(c)? || !backs_up_itself(c, game_id, requested)? {
         return Ok(false);
     }
     repo::owe_backup(c, game_id, requested, now)?;
@@ -2331,6 +2331,55 @@ mod tests {
             assert_eq!(repo::owed_backups(c)?, []);
             assert!(owe_if_automatic(c, "g", true, 30)?, "a rule asks past the switches");
             assert_eq!(repo::owed_backups(c)?, [("g".to_owned(), true)]);
+            Ok(())
+        })
+    }
+
+    fn add_game(c: &rusqlite::Connection, id: &str) -> AppResult<()> {
+        c.execute(
+            "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at) VALUES (?1, ?1, 'C:\\X\\x.exe', 'C:\\X', 0, 0)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// They used to be neither backed up nor noted.
+    #[test]
+    fn games_closed_after_google_ended_the_connection_are_backed_up_once_it_is_back() -> AppResult<()> {
+        let db = database_with_game("a", "Hades")?;
+        db.run_blocking(|c| {
+            add_game(c, "b")?;
+            repo::connect_account(c, "a@b.c", 1)?;
+            repo::lose_connection(c)?;
+            assert_eq!(repo::setting(c, repo::KEY_ACCOUNT_EMAIL)?, None);
+            assert!(owe_if_automatic(c, "a", false, 10)? && owe_if_automatic(c, "b", false, 20)?);
+            repo::lose_connection(c)?;
+            assert!(repo::wants_backups(c)?, "told twice, lost once");
+
+            repo::connect_account(c, "a@b.c", 30)?;
+            assert_eq!(repo::owed_backups(c)?, [("a".to_owned(), false), ("b".to_owned(), false)], "what `catch_up` takes after the connect");
+            assert_eq!(repo::setting(c, repo::KEY_CONNECTION_LOST)?, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn nothing_is_noted_after_the_user_disconnected() -> AppResult<()> {
+        let db = database_with_game("a", "Hades")?;
+        db.run_blocking(|c| {
+            repo::connect_account(c, "a@b.c", 1)?;
+            repo::clear_remote_state(c)?;
+            // An upload that was still at work learns only now that its token is gone.
+            repo::lose_connection(c)?;
+            assert!(!owe_if_automatic(c, "a", false, 10)? && !owe_if_automatic(c, "a", true, 10)?);
+
+            // Lost first, then taken away by the user.
+            repo::connect_account(c, "a@b.c", 20)?;
+            repo::lose_connection(c)?;
+            repo::clear_remote_state(c)?;
+            assert!(!owe_if_automatic(c, "a", false, 30)?);
+            repo::connect_account(c, "a@b.c", 40)?;
+            assert_eq!(repo::owed_backups(c)?, []);
             Ok(())
         })
     }

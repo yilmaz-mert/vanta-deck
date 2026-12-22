@@ -159,6 +159,8 @@ pub struct ManifestStatus {
 #[serde(rename_all = "camelCase")]
 pub struct CloudStatus {
     pub connected: bool,
+    /// Google ended the connection, not the user (`repo::lose_connection`).
+    pub connection_lost: bool,
     /// A browser consent flow is waiting.
     pub connecting: bool,
     /// The user's OAuth client is stored (the values never leave Rust).

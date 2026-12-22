@@ -572,7 +572,7 @@ function StatusLine() {
   } else if (connected) {
     line = status?.lastSyncAt ? w.lastBackup(formatAgo(status.lastSyncAt)) : w.noBackupYet;
   } else {
-    line = status === null ? "…" : w.disconnected;
+    line = status === null ? "…" : status.connectionLost ? w.connectionLost : w.disconnected;
   }
 
   return (

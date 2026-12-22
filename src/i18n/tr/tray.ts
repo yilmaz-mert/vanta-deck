@@ -5,6 +5,7 @@ export const tray = {
   lastBackup: (ago: string) => `Son yedek ${ago}`,
   noBackupYet: "Henüz yedek yok",
   disconnected: "Google Drive bağlı değil",
+  connectionLost: "Google Drive bağlantısı koptu",
   backupAllTitle: "Tüm oyunların kayıtlarını yedekle",
   backupAll: "Tümünü yedekle",
   backup: "Yedekle",

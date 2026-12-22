@@ -13,7 +13,9 @@
 //!   Credential Manager and memory; nothing here logs or formats one, and no
 //!   type holding a token implements `Debug`.
 //! - A refresh rejected with `invalid_grant` deletes the stored tokens and
-//!   returns [`AppError::AuthRequired`].
+//!   returns [`AppError::AuthRequired`]. A build without a client cannot
+//!   refresh at all ([`AppError::GoogleClientMissing`]) and deletes nothing:
+//!   Credential Manager and the database are shared with the installed app.
 //! - [`ClientCredentials::active`]: the user's own client when one is stored,
 //!   else the one built into a release (Step 16.26). Only the own client is
 //!   written to Credential Manager.
@@ -395,7 +397,7 @@ impl GoogleAuth {
             }
         }
         let (client, refresh) = blocking(|| Ok((ClientCredentials::active()?, secrets::get(SecretKey::GoogleRefreshToken)?))).await?;
-        let (Some(client), Some(refresh)) = (client, refresh) else { return Err(AppError::AuthRequired) };
+        let (client, refresh) = renewable(client, refresh)?;
         let response = self
             .token_request(&[
                 ("client_id", &client.id),
@@ -477,6 +479,13 @@ impl GoogleAuth {
     }
 }
 
+/// What a refresh needs. No client says something about this build and
+/// nothing about the user's connection; no refresh token means it is gone.
+fn renewable(client: Option<ClientCredentials>, refresh: Option<String>) -> AppResult<(ClientCredentials, String)> {
+    let client = client.ok_or(AppError::GoogleClientMissing)?;
+    Ok((client, refresh.ok_or(AppError::AuthRequired)?))
+}
+
 fn forget_tokens() -> AppResult<()> {
     secrets::delete(SecretKey::GoogleRefreshToken)?;
     secrets::delete(SecretKey::GoogleAccessToken)
@@ -551,6 +560,18 @@ mod tests {
         assert!(ClientCredentials::from_build(Some("not-a-client"), Some("GOCSPX-x")).is_none());
         // What the user pastes is their own.
         assert!(ClientCredentials::parse("123.apps.googleusercontent.com", "s").is_ok_and(|c| c.own));
+    }
+
+    /// A local build without one took this for a lost sign-in and deleted the
+    /// connection it shares with the installed app.
+    #[test]
+    fn a_build_without_a_client_does_not_call_the_connection_lost() -> AppResult<()> {
+        let client = ClientCredentials::parse("123.apps.googleusercontent.com", "s")?;
+        assert!(matches!(renewable(None, Some("r".into())), Err(AppError::GoogleClientMissing)));
+        assert!(matches!(renewable(None, None), Err(AppError::GoogleClientMissing)));
+        assert!(matches!(renewable(Some(client.clone()), None), Err(AppError::AuthRequired)));
+        assert!(renewable(Some(client), Some("r".into())).is_ok_and(|(_, refresh)| refresh == "r"));
+        Ok(())
     }
 
     async fn send(port: u16, request: &str) -> AppResult<String> {

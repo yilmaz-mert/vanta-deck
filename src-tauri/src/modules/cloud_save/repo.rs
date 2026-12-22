@@ -26,6 +26,8 @@ pub const KEY_ROOT_FOLDER: &str = "root_folder_id";
 pub const KEY_ACCOUNT_EMAIL: &str = "account_email";
 pub const KEY_CONNECTED_AT: &str = "connected_at";
 pub const KEY_LAST_SYNC: &str = "last_sync_at";
+/// Google ended the connection, the user did not ([`lose_connection`]).
+pub const KEY_CONNECTION_LOST: &str = "connection_lost";
 /// Drive was scanned since this account was connected (`CloudSave::ensure_scanned`).
 pub const KEY_SCANNED_AT: &str = "remote_scanned_at";
 /// `ETag` of the Ludusavi manifest the local index was built from.
@@ -644,17 +646,57 @@ pub fn replace_snapshots(c: &mut Connection, rows: &[SnapshotRow<'_>], folders: 
     Ok(())
 }
 
-/// Forgets everything tied to the Drive account (on disconnect).
+/// `account` is connected now. Another account's folder ids and snapshots
+/// mean nothing to it.
+pub fn connect_account(c: &mut Connection, account: &str, now: i64) -> AppResult<()> {
+    let tx = c.transaction()?;
+    if setting(&tx, KEY_ACCOUNT_EMAIL)?.is_some_and(|prev| prev != account) {
+        forget_account(&tx)?;
+    }
+    set_setting(&tx, KEY_ACCOUNT_EMAIL, account)?;
+    set_setting(&tx, KEY_CONNECTED_AT, &now.to_string())?;
+    delete_setting(&tx, KEY_CONNECTION_LOST)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Google ended the connection (revoked or expired grant): the same as a
+/// disconnect, but games that close from now on are still owed a backup.
+/// Nothing when no account is connected: a job that fails after the user
+/// disconnected did not lose anything.
+pub fn lose_connection(c: &mut Connection) -> AppResult<()> {
+    let tx = c.transaction()?;
+    if setting(&tx, KEY_ACCOUNT_EMAIL)?.is_none() {
+        return Ok(());
+    }
+    forget_account(&tx)?;
+    set_setting(&tx, KEY_CONNECTION_LOST, "1")?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Whether a backup has somewhere to go, now or once the user connects
+/// again: an account is connected, or its connection was lost.
+pub fn wants_backups(c: &Connection) -> AppResult<bool> {
+    Ok(setting(c, KEY_ACCOUNT_EMAIL)?.is_some() || setting(c, KEY_CONNECTION_LOST)?.is_some())
+}
+
+/// Forgets everything tied to the Drive account (the user disconnected).
 pub fn clear_remote_state(c: &mut Connection) -> AppResult<()> {
     let tx = c.transaction()?;
+    forget_account(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn forget_account(tx: &Connection) -> AppResult<()> {
     tx.execute("DELETE FROM cloud_snapshots", [])?;
     tx.execute("DELETE FROM cloud_playtime", [])?;
     tx.execute("UPDATE game_save_configs SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
     tx.execute("UPDATE standalone_saves SET drive_folder_id = NULL, last_local_hash = NULL", [])?;
-    for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC, KEY_SCANNED_AT] {
-        delete_setting(&tx, key)?;
+    for key in [KEY_ROOT_FOLDER, KEY_ACCOUNT_EMAIL, KEY_CONNECTED_AT, KEY_LAST_SYNC, KEY_SCANNED_AT, KEY_CONNECTION_LOST] {
+        delete_setting(tx, key)?;
     }
-    tx.commit()?;
     Ok(())
 }
 
