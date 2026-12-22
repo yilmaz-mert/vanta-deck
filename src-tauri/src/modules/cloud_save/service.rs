@@ -6,7 +6,8 @@
 //! How saves are kept from being lost here (Step 7.2):
 //! - a game is *owed* a backup from the moment it starts until one succeeded
 //!   after its exit; what is still owed is caught up on at the next start,
-//!   also when the game ended while the app was closed;
+//!   also when the game ended while the app was closed, and quietly now and
+//!   then while the app is open and no game runs (`pace`);
 //! - a backup never covers a part of the saves only (`archive`), never
 //!   uploads what the newest snapshot already holds (`sync`), and writes only
 //!   its own results, not the settings it started with (`repo`);
@@ -40,6 +41,7 @@ use super::model::{
 use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
 use super::online::{self, SteamStore, StoreCategories};
 use super::orphans::{self, BackupFolders, group_unmatched, sole_match};
+use super::pace::Pace;
 use super::paths::KnownFolders;
 use super::playtime;
 use super::repo::{self, BackupMark, SnapshotRow};
@@ -64,6 +66,8 @@ const MAX_DOWNLOAD_BYTES: u64 = archive::MAX_TOTAL_BYTES + 256 * 1024 * 1024;
 /// After the app started: time for the library to notice games that run
 /// already, before backups still owed are caught up on.
 const CATCH_UP_AFTER: Duration = Duration::from_secs(15);
+/// How often the app looks for owed backups whose next try is due (`pace`).
+const RETRY_LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long a closing app waits for saves that are changing places.
 const WRITE_STOP_WAIT: Duration = Duration::from_secs(5);
 const RUNNING: &str = "Oyun çalışırken geri yükleme yapılamaz; önce oyunu kapat";
@@ -121,6 +125,11 @@ pub struct CloudSave {
     consent: Arc<Mutex<Option<Arc<Notify>>>>,
     /// One Drive scan at a time (`ensure_scanned`, `scan_remote`).
     scanning: Arc<tokio::sync::Mutex<()>>,
+    /// When a failed owed backup is tried again (`retry_owed`).
+    pace: Arc<Mutex<Pace>>,
+    /// Only in the handle [`CloudSave::retry_owed`] works with: its backups
+    /// are neither shown nor announced.
+    quiet: bool,
 }
 
 pub struct Dirs {
@@ -153,6 +162,8 @@ impl CloudSave {
             running: Arc::new(Mutex::new(HashSet::new())),
             consent: Arc::new(Mutex::new(None)),
             scanning: Arc::new(tokio::sync::Mutex::new(())),
+            pace: Arc::new(Mutex::new(Pace::default())),
+            quiet: false,
         })
     }
 
@@ -167,6 +178,12 @@ impl CloudSave {
     }
 
     fn progress(&self, game: &GameRef, phase: SyncPhase, progress: Option<f64>, message: Option<String>) {
+        if !self.quiet {
+            self.show(game, phase, progress, message);
+        }
+    }
+
+    fn show(&self, game: &GameRef, phase: SyncPhase, progress: Option<f64>, message: Option<String>) {
         self.emit(
             CLOUD_SYNC_EVENT,
             SyncProgress { game_id: game.id.clone(), title: game.title.clone(), phase, progress, message },
@@ -219,7 +236,8 @@ impl CloudSave {
 
     /// Clears temp leftovers, looks at the manifest cache, and refreshes it in
     /// the background when connected and stale. A little later, backups an
-    /// earlier run still owes are caught up on.
+    /// earlier run still owes are caught up on; what stays owed is tried again
+    /// as long as the app runs.
     pub fn start_background(&self) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -242,6 +260,7 @@ impl CloudSave {
                 tokio::time::sleep(CATCH_UP_AFTER).await;
                 later.scan_once().await;
                 later.catch_up().await;
+                later.retry_owed().await;
             });
             let connected = service.is_connected().await.unwrap_or(false);
             let checked = service.manifest.checked_at().await.ok().flatten();
@@ -318,6 +337,7 @@ impl CloudSave {
             return Ok(());
         }
         let game = self.game(game_id).await?;
+        lock(&self.pace).start_over(&game.id);
         let delay = self.db.run(|c| repo::settings(c)).await?.backup_delay_secs;
         let waiting = self.jobs.wait(&game);
         self.progress(&game, SyncPhase::Queued, None, None);
@@ -370,11 +390,22 @@ impl CloudSave {
     }
 
     /// Backs up, one after another, the games that are still owed it: the app
-    /// was closed before their backup was done, or it failed. Without a
-    /// connection they wait for the next start or the next connect.
+    /// was closed before their backup was done, or it failed. Without an
+    /// account they wait for the next connect.
     async fn catch_up(&self) {
         if let Err(err) = self.try_catch_up().await {
             tracing::warn!(error = %err, "could not catch up on owed backups");
+        }
+    }
+
+    /// Tries what is still owed again now and then, ever less often per game
+    /// (`pace`) and never while a game runs. Says nothing: the first failure
+    /// was reported, and its reason stays on the game's row until it is over.
+    async fn retry_owed(&self) {
+        let quiet = Self { quiet: true, ..self.clone() };
+        loop {
+            tokio::time::sleep(RETRY_LOOK_EVERY).await;
+            quiet.catch_up().await;
         }
     }
 
@@ -383,6 +414,15 @@ impl CloudSave {
             return Ok(());
         }
         for (game_id, requested) in self.db.run(|c| repo::owed_backups(c)).await? {
+            if self.quiet {
+                if !lock(&self.running).is_empty() {
+                    return Ok(());
+                }
+                // One that waits after its game's exit has its own moment.
+                if !lock(&self.pace).is_due(&game_id, unix_now()) || self.jobs.game_ids().contains(&game_id) {
+                    continue;
+                }
+            }
             let id = game_id.clone();
             if !self.db.run(move |c| backs_up_itself(c, &id, requested)).await? {
                 self.db.run(move |c| repo::forget_owed_backup(c, &game_id)).await?;
@@ -395,12 +435,15 @@ impl CloudSave {
             if !blocking(move || Ok(is_closed(&running, &subject))).await? {
                 continue;
             }
-            tracing::info!(%game_id, "catching up on a backup an earlier run still owed");
+            tracing::info!(%game_id, "catching up on an owed backup");
             match self.back_up_owed(&game, &CancelToken::default()).await {
                 // The connection is gone: the rest would fail the same way.
                 Err(err @ AppError::AuthRequired) => return Err(err),
-                Err(err) => tracing::warn!(error = %err, %game_id, "an owed backup failed; it stays owed"),
-                Ok(()) => {}
+                Err(err) => {
+                    tracing::warn!(error = %err, %game_id, "an owed backup failed; it stays owed");
+                    lock(&self.pace).failed(&game_id, unix_now());
+                }
+                Ok(()) => lock(&self.pace).start_over(&game_id),
             }
         }
         Ok(())
@@ -905,8 +948,12 @@ impl CloudSave {
                 if let Err(db_err) = self.db.run(move |c| repo::set_error(c, &id, Some(&stored), unix_now())).await {
                     tracing::warn!(error = %db_err, "could not record the backup error");
                 }
-                self.progress(game, SyncPhase::Failed, None, Some(message.clone()));
-                self.bus.publish(DomainEvent::SaveSyncFailed { game_id: game.id.clone(), reason: message });
+                // A quiet try only repeats a failure that was told. A lost
+                // authorisation is news: nothing is backed up from here on.
+                if !self.quiet || matches!(err, AppError::AuthRequired) {
+                    self.show(game, SyncPhase::Failed, None, Some(message.clone()));
+                    self.bus.publish(DomainEvent::SaveSyncFailed { game_id: game.id.clone(), reason: message });
+                }
                 self.note_failure(err).await;
             }
         }

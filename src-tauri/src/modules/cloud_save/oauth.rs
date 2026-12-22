@@ -305,6 +305,23 @@ impl Grant {
     }
 }
 
+/// Why the token server gave no token. One that is only busy (408, 429, 5xx)
+/// is passing trouble, the same as no answer: `Http`, which `drive` retries.
+pub(super) async fn token_error(response: reqwest::Response) -> AppError {
+    let status = response.status();
+    if (status.is_server_error() || matches!(status.as_u16(), 408 | 429))
+        && let Err(busy) = response.error_for_status_ref()
+    {
+        return AppError::Http(busy.without_url());
+    }
+    let error: TokenError = response.json().await.unwrap_or(TokenError { error: String::new() });
+    match error.error.as_str() {
+        "invalid_grant" => AppError::AuthRequired,
+        "invalid_client" | "unauthorized_client" => AppError::InvalidInput("Google bu Client ID / Secret çiftini kabul etmedi".into()),
+        other => AppError::Remote(format!("Google token hatası ({status}) {}", other.chars().take(60).collect::<String>())),
+    }
+}
+
 /// Cheap `Clone` handle; all clones share the cache.
 #[derive(Clone)]
 pub struct GoogleAuth {
@@ -319,18 +336,10 @@ impl GoogleAuth {
 
     async fn token_request(&self, form: &[(&str, &str)]) -> AppResult<TokenResponse> {
         let response = self.http.post(TOKEN_URL).form(form).timeout(Duration::from_secs(30)).send().await?;
-        let status = response.status();
-        if status.is_success() {
+        if response.status().is_success() {
             return Ok(response.json().await?);
         }
-        let error: TokenError = response.json().await.unwrap_or(TokenError { error: String::new() });
-        match error.error.as_str() {
-            "invalid_grant" => Err(AppError::AuthRequired),
-            "invalid_client" | "unauthorized_client" => {
-                Err(AppError::InvalidInput("Google bu Client ID / Secret çiftini kabul etmedi".into()))
-            }
-            other => Err(AppError::Remote(format!("Google token hatası ({status}) {}", other.chars().take(60).collect::<String>()))),
-        }
+        Err(token_error(response).await)
     }
 
     /// Exchanges the loopback code for tokens.

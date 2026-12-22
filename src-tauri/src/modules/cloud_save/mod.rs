@@ -8,7 +8,8 @@
 //!   `DomainEvent::CloudBackupRequested` (an automation rule's backup, which
 //!   skips the automatic-backup switches), loads the save-path manifest
 //!   cache in the background and catches up on backups an earlier run of the
-//!   app still owed. Reports its jobs to `core::busy`.
+//!   app still owed; what fails is tried again quietly while the app is open
+//!   (`pace`). Reports its jobs to `core::busy`.
 //! - [`shutdown`] lets a restore that is replacing files finish (at most 5 s).
 //! - A backup can be stopped at any point before it is verified on Drive
 //!   (`cancel`, `jobs`); what was there before stays, and it is no failure.
@@ -28,7 +29,7 @@
 //! `archive` (collect, hash, tar+zstd, safe unpack) · `discovery` (saves of games
 //! that are not in the library) · `online` (games with nothing to back up)
 //! · `orphans` (earlier installs' backups: linking, deleting) · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
-//! · `sync` (rotation seam) · `playtime` (sessions on Drive, merged by start) · `swap` (replaces files, all or none)
+//! · `pace` (when a failed backup is tried again) · `sync` (rotation seam) · `playtime` (sessions on Drive, merged by start) · `swap` (replaces files, all or none)
 //! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
 //!
@@ -46,6 +47,7 @@ mod model;
 mod oauth;
 mod online;
 mod orphans;
+mod pace;
 mod paths;
 mod playtime;
 mod repo;
