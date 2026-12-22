@@ -3,13 +3,20 @@
 //! # Interface
 //! - [`parse`] — one magnet (pasted by the user or listed in a catalog),
 //!   normalized, or an error saying why not.
+//! - [`parse_listed`] — the same for a link a catalog brought: trackers
+//!   inside the user's own network are left out.
 //!
 //! A normalized magnet keeps only the info hash (`xt=urn:btih:`, 40 hex or 32
 //! base32 characters), a short name (`dn`) and up to 10 `http(s)`/`udp`
 //! trackers (`tr`), so what is stored and handed to the torrent client is
 //! small and predictable. Used by `catalog` and `torrent`.
 
+use std::net::IpAddr;
+
+use reqwest::Url;
+
 use super::error::{AppError, AppResult};
+use super::net;
 
 const MAX_MAGNET_BYTES: usize = 2_048;
 const MAX_TRACKERS: usize = 10;
@@ -23,6 +30,35 @@ pub fn parse(raw: &str) -> AppResult<String> {
         return Err(AppError::InvalidInput("Bu bir magnet bağlantısı değil (magnet:? ile başlamalı)".into()));
     }
     clean(raw).ok_or_else(|| AppError::InvalidInput("Magnet bağlantısında geçerli bir bilgi özeti (btih) yok".into()))
+}
+
+/// [`parse`] for a link somebody else wrote (a catalog): the torrent client
+/// asks its trackers by itself, so none of them may name this computer or a
+/// device in the user's network. A tracker the user pasted may.
+pub fn parse_listed(raw: &str) -> AppResult<String> {
+    let magnet = parse(raw)?;
+    let kept: Vec<&str> = magnet.split('&').filter(|part| part.strip_prefix("tr=").is_none_or(names_public_host)).collect();
+    Ok(kept.join("&"))
+}
+
+/// Whether tracker `value` names a public address, or a name that is not one
+/// of this computer or the local network. What the name resolves to is not
+/// looked up here.
+fn names_public_host(value: &str) -> bool {
+    let link = Url::parse(&format!("magnet:?tr={value}")).ok();
+    let tracker = link.as_ref().and_then(|link| link.query_pairs().next()).map(|(_, tracker)| tracker.into_owned());
+    let Some((_, rest)) = tracker.as_deref().and_then(|tracker| tracker.split_once(':')) else { return false };
+    // Read as `http` whatever the scheme: only then are the other spellings
+    // of an IPv4 address (`0x7f.1`, `2130706433`) turned into the usual one.
+    let Ok(url) = Url::parse(&format!("http://{}", rest.trim_start_matches(['/', '\\']))) else { return false };
+    let Some(host) = url.host_str() else { return false };
+    match host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+        Ok(ip) => net::is_public_ip(ip),
+        Err(_) => {
+            let name = host.trim_end_matches('.');
+            name.contains('.') && ![".localhost", ".local"].iter().any(|end| name.ends_with(end))
+        }
+    }
 }
 
 fn clean(raw: &str) -> Option<String> {
@@ -95,6 +131,38 @@ mod tests {
         assert!(matches!(parse("https://example.com/a.torrent"), Err(AppError::InvalidInput(_))));
         assert!(matches!(parse("magnet:?dn=only-a-name"), Err(AppError::InvalidInput(_))));
         assert!(matches!(parse(""), Err(AppError::InvalidInput(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_listed_magnet_asks_no_tracker_inside_the_users_network() -> AppResult<()> {
+        let plain = format!("magnet:?xt=urn:btih:{HASH}&dn=X");
+        for tracker in [
+            "http%3A%2F%2F192.168.1.1%2Fsome%2Fpath%3Fa%3Db",
+            "http://127.0.0.1:8080/announce",
+            "udp%3A%2F%2F10.0.0.5%3A6969",
+            "udp://169.254.1.1:80",
+            "http://[::1]/announce",
+            "udp%3A%2F%2F%5Bfe80%3A%3A1%5D%3A80",
+            "http://user@192.168.1.1/x",
+            // Other spellings of 127.0.0.1.
+            "udp://0x7f.1:80",
+            "http%3A2130706433",
+            "http%3A%2F%5C127.0.0.1%2Fx",
+            "http://localhost./announce",
+            "udp://app.localhost:80",
+            "http://router/reboot",
+            "http://nas.local:9000/x",
+            "http%3A%2F%2F",
+        ] {
+            let raw = format!("{plain}&tr={tracker}");
+            assert_eq!(parse_listed(&raw)?, plain, "{tracker}");
+        }
+        let public = "&tr=udp%3A%2F%2Ftracker.test.org%3A1337%2Fannounce&tr=https://1.1.1.1/announce?passkey=ab&tr=udp://[2606:4700::1]:80";
+        assert_eq!(parse_listed(&format!("{plain}&tr=http://10.0.0.1/x{public}"))?, format!("{plain}{public}"), "the others stay as they are");
+        let own = format!("{plain}&tr=http://192.168.1.10:9000/announce");
+        assert_eq!(parse(&own)?, own, "a pasted link keeps the user's own tracker");
+        assert!(parse_listed("magnet:?dn=only-a-name").is_err());
         Ok(())
     }
 }

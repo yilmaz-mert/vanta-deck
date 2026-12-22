@@ -2098,7 +2098,7 @@ impl Torrents {
 
     fn requested(&self, source: DownloadSource, title: String) {
         let DownloadSource::Magnet(link) = source;
-        if let Err(err) = magnet::parse(&link).and_then(|link| self.begin(Source::Magnet(link), title.clone())) {
+        if let Err(err) = magnet::parse_listed(&link).and_then(|link| self.begin(Source::Magnet(link), title.clone())) {
             // No preview id exists yet; `0` is never issued and only shows the error.
             self.confirm(InspectUpdate { id: 0, title, state: InspectState::failed(&err) });
         }
