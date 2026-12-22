@@ -483,7 +483,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
       <Axis />
       <RowProgress row={row} className="mt-4" />
       <Failure row={row} className="mt-2.5" />
-      {row.installPlan ? <PlanMark target={row.installPlan.target} className="mt-2.5" /> : null}
+      {row.installPlan ? <PlanMark plan={row.installPlan} className="mt-2.5" /> : null}
     </Panel>
   );
 }
@@ -584,7 +584,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
         <span className="numeric w-[6ch] shrink-0 text-right text-[12px] leading-[18px] whitespace-nowrap text-muted-foreground">{percentOf(row)}</span>
       </div>
       {row.error ? <Failure row={row} className="mt-auto pt-2" /> : null}
-      {row.installPlan ? <PlanMark target={row.installPlan.target} className="mt-2" /> : null}
+      {row.installPlan ? <PlanMark plan={row.installPlan} className="mt-2" /> : null}
       <p className={cn("numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground", row.error && "hidden")}>
         {live ? (
           <>

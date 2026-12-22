@@ -219,6 +219,12 @@ export const torrent = {
     wipe: "Doğrulanınca kurulum dosyalarını sil",
     sleep: "Hepsi bitince bilgisayarı uyut",
     planned: "Bitince kurulacak",
+    /** What follows the install, short (the row) and in full (the tooltip). */
+    effect: { wipe: "kurulum dosyaları silinir", sleep: "bilgisayar uyur" },
+    effectHint: {
+      wipe: "Kurulum doğrulanınca indirilen kurulum dosyaları silinir.",
+      sleep: "Hepsi bitince bilgisayar uyur.",
+    },
     turnOn: "Bitince kur",
     turnOff: "Bitince kurmayı kapat",
     planFailed: "Bitince kur ayarlanamadı",

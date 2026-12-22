@@ -2,6 +2,8 @@
  * Pure view rules of "Kur ve unut" (Step 16.17; no Tauri/React import, so
  * `pnpm test` runs them under Node). Rust owns the chain; these only say how
  * a finished download's `AutoInstallView` looks:
+ * - `planEffects`: what a plan does after the install, for the running
+ *   download's mark and its button.
  * - `chainSteps`: the strip `Kur · Doğrula · Kütüphane · Temizle` (+ `Uyut`),
  *   each step done, running, waiting or where it stopped. `Temizle` shows only
  *   when the setup files are to be deleted, `Uyut` only when sleep was asked.
@@ -12,7 +14,17 @@
  * Which change of stage is announced lives in `lib/auto-install-notice.ts`
  * (the torrents store uses it).
  */
-import type { AutoInstallStage, AutoInstallStop, AutoInstallView } from "../../lib/tauri.ts";
+import type { AutoInstallStage, AutoInstallStop, AutoInstallView, InstallPlan } from "../../lib/tauri.ts";
+
+export type PlanEffect = "wipe" | "sleep";
+
+/** What a plan does besides installing, in order. */
+export function planEffects(plan: Pick<InstallPlan, "wipeSetup" | "sleepAfter">): PlanEffect[] {
+  const effects: PlanEffect[] = [];
+  if (plan.wipeSetup) effects.push("wipe");
+  if (plan.sleepAfter) effects.push("sleep");
+  return effects;
+}
 
 export type StepKey = "install" | "verify" | "library" | "clean" | "sleep";
 export type StepState = "done" | "now" | "wait" | "stop";

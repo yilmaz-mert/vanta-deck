@@ -9,6 +9,7 @@ import {
   chainTone,
   doneParts,
   isChainBusy,
+  planEffects,
 } from "../src/features/torrent/auto-install-view.ts";
 
 const view = (patch = {}) => ({
@@ -28,6 +29,12 @@ const view = (patch = {}) => ({
 });
 
 const strip = (patch) => chainSteps(view(patch)).map((s) => `${s.key}:${s.state}`);
+
+test("a plan says that it deletes the setup files and puts the PC to sleep", () => {
+  assert.deepEqual(planEffects({ wipeSetup: true, sleepAfter: true }), ["wipe", "sleep"]);
+  assert.deepEqual(planEffects({ wipeSetup: true, sleepAfter: false }), ["wipe"]);
+  assert.deepEqual(planEffects({ wipeSetup: false, sleepAfter: false }), []);
+});
 
 test("the strip: Temizle only when wiping, Uyut only when sleeping", () => {
   assert.deepEqual(chainSteps(view()).map((s) => s.key), ["install", "verify", "library", "clean"]);

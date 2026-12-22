@@ -219,6 +219,11 @@ export const torrent: Messages["torrent"] = {
     wipe: "Delete the setup files once verified",
     sleep: "Put the computer to sleep when all are done",
     planned: "Installs when done",
+    effect: { wipe: "setup files are deleted", sleep: "PC goes to sleep" },
+    effectHint: {
+      wipe: "Once the install is verified, the downloaded setup files are deleted.",
+      sleep: "When all are done, the computer goes to sleep.",
+    },
     turnOn: "Install when done",
     turnOff: "Turn off install when done",
     planFailed: "Couldn't set install when done",

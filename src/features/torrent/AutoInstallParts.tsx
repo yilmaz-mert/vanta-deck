@@ -20,7 +20,7 @@ import { type AutoInstallView, dialogs, errorMessage, type InstallPlan, ipc, typ
 import { installBarState, installRatio, neverLoaded } from "@/lib/torrent-summary";
 import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
-import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, doneParts, isChainBusy } from "./auto-install-view";
+import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, doneParts, isChainBusy, planEffects } from "./auto-install-view";
 import { joinPath } from "./install-options";
 import { proposedInstallRoot } from "./InstallTarget";
 
@@ -192,13 +192,21 @@ export function AutoInstallSection({ choice, setupBytes, disabled }: { choice: A
 
 // ── Running download ──────────────────────────────────────────────────────
 
-export function PlanMark({ target, className }: { target: string; className?: string }) {
+/** What happens after the install stands before the folder: a narrow card cuts the end of the line, the tooltip has it all. */
+export function PlanMark({ plan, className }: { plan: NonNullable<TorrentRow["installPlan"]>; className?: string }) {
   const a = useT().torrent.auto;
+  const effects = planEffects(plan);
   return (
-    <p className={cn("flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground", className)} title={target}>
+    <p
+      className={cn("flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground", className)}
+      title={[plan.target, ...effects.map((effect) => a.effectHint[effect])].join("\n")}
+    >
       <PackageCheck className="size-3.5 shrink-0 text-brand" aria-hidden />
       <span className="shrink-0">{a.planned}</span>
-      <span className="numeric min-w-0 truncate text-faint">{target}</span>
+      <span className="min-w-0 truncate text-faint">
+        {effects.map((effect) => `${a.effect[effect]} · `)}
+        <span className="numeric">{plan.target}</span>
+      </span>
     </p>
   );
 }
@@ -206,11 +214,14 @@ export function PlanMark({ target, className }: { target: string; className?: st
 /** Turns "Bitince kur" on (with the remembered boxes and the proposed folder) or off while a download runs. */
 export function PlanToggle({ row }: { row: TorrentRow }) {
   const a = useT().torrent.auto;
+  const prefs = useUiStore((s) => s.prefs.autoInstall);
   const [busy, setBusy] = useState(false);
   const planned = row.installPlan !== null;
   // A finished one has already passed the moment a plan acts on.
   const finished = row.status === "seeding" || row.status === "completed";
   const label = planned ? a.turnOff : a.turnOn;
+  // Turned on here, no box is shown: the tooltip says what the remembered ones do.
+  const hint = planned ? label : [label, ...planEffects(prefs).map((effect) => a.effectHint[effect])].join("\n");
 
   const toggle = async () => {
     setBusy(true);
@@ -221,7 +232,7 @@ export function PlanToggle({ row }: { row: TorrentRow }) {
       }
       const root = (await proposedInstallRoot()) ?? (await dialogs.pickFolder(a.pickTitle));
       if (!root) return;
-      const { wipeSetup, sleepAfter } = useUiStore.getState().prefs.autoInstall;
+      const { wipeSetup, sleepAfter } = prefs;
       await ipc.torrents.setInstallPlan(row.id, { installRoot: root, wipeSetup, sleepAfter });
     } catch (e) {
       fail(a.planFailed)(e);
@@ -235,7 +246,7 @@ export function PlanToggle({ row }: { row: TorrentRow }) {
       size="icon"
       variant="ghost"
       aria-label={label}
-      title={label}
+      title={hint}
       aria-pressed={planned}
       disabled={busy || finished || neverLoaded(row)}
       className={cn(planned && "text-brand hover:text-brand")}
