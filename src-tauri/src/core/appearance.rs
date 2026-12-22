@@ -464,6 +464,14 @@ pub fn create_main(app: &AppHandle, woke: Option<&serde_json::Value>) -> AppResu
     build(app, config, &app.state::<AppearanceStore>().get(), false, true, woke)
 }
 
+/// The browser under our windows keeps its own keys (F5, Ctrl+R, Ctrl+F, Ctrl+P,
+/// F12) and form suggestions only while developing. In the installed app a stray
+/// F5 would throw away open dialogs and typed text, and what is typed would also
+/// be kept in the browser's own file. Copy, paste, undo and the keys the pages
+/// listen for go on working. Its right-click menu is closed by the page
+/// (`src/lib/browser-menu.ts`): Tauri has no option for it.
+const BROWSER_EXTRAS: bool = cfg!(debug_assertions);
+
 /// `held_back`: shown by the splash once it ends. `unseen`: shown by whoever
 /// built it, once its page has drawn.
 fn build(
@@ -478,6 +486,8 @@ fn build(
         .initialization_script(appearance.init_script(system_locale(), held_back, woke)?)
         .visible(config.visible && !held_back && !unseen)
         .theme(appearance.window_theme())
+        .browser_accelerator_keys(BROWSER_EXTRAS)
+        .general_autofill_enabled(BROWSER_EXTRAS)
         // Zoom set before the first navigation is dropped by WebView2:
         // apply it again whenever a page finishes loading.
         .on_page_load(|window, payload| {

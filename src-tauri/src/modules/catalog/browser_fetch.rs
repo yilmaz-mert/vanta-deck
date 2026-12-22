@@ -14,6 +14,8 @@
 //!   `cf_clearance` cookie stays there for the next refresh (hidden window).
 //! - Navigation: only the catalog's own origin and `challenges.cloudflare.com`
 //!   over `https` ([`navigation_allowed`]); pop-ups are denied.
+//! - Location, camera and microphone are refused without asking the user
+//!   ([`permission_answer`]).
 //! - Data: an initialization script, active only on the catalog's exact
 //!   origin and path, turns a document that parses as a catalog into one
 //!   `blob:` download. Only a `blob:` of that origin is accepted
@@ -34,7 +36,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::Url;
-use tauri::webview::{DownloadEvent, NewWindowResponse};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::{Notify, oneshot};
 
@@ -144,6 +146,7 @@ impl BrowserFetcher {
                 allowed
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_permission_request(|_, kind| permission_answer(kind))
             .on_document_title_changed(move |_, title| {
                 if title == WAITS_FOR_USER {
                     waits_for_user.notify_one();
@@ -237,6 +240,15 @@ pub fn navigation_allowed(url: &Url, target: &Url) -> bool {
     };
     let host = host.to_ascii_lowercase();
     url.port().is_none() && (host == CHALLENGE_HOST || host.ends_with(&format!(".{CHALLENGE_HOST}")))
+}
+
+/// A catalog's site has no use for where the user is or what the PC sees and
+/// hears; the rest stays as WebView2 has it.
+fn permission_answer(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::Geolocation | PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    }
 }
 
 /// `true` only for a `blob:` URL the catalog's own origin created (the
@@ -411,6 +423,15 @@ mod tests {
             assert!(!download_allowed(&url(bad)?, &target), "{bad}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn location_camera_and_microphone_are_refused() {
+        for kind in [PermissionKind::Geolocation, PermissionKind::Camera, PermissionKind::Microphone] {
+            assert_eq!(permission_answer(kind), PermissionResponse::Deny, "{kind}");
+        }
+        // The catalog itself arrives as a download.
+        assert_eq!(permission_answer(PermissionKind::AutomaticDownloads), PermissionResponse::Default);
     }
 
     #[test]
