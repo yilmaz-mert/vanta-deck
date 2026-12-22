@@ -3490,6 +3490,7 @@ mod tests {
         let session = start().await.map_err(&failed)?;
         let options = AddTorrentOptions { output_folder: Some(folder.to_string_lossy().into_owned()), overwrite: true, ..AddTorrentOptions::default() };
         session.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await.map_err(&failed)?;
+        saved::written(&state).await;
         assert!(saved::keep_copy(&state, None).is_some());
         session.stop().await;
         drop(session);
@@ -3533,6 +3534,7 @@ mod tests {
             ..AddTorrentOptions::default()
         };
         session.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await.map_err(&failed)?;
+        saved::written(&state).await;
         session.stop().await;
         drop(session);
 
@@ -3557,6 +3559,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(handle.output_folder(), folder);
+        saved::written(&state).await;
         assert_eq!(saved::open(&state)?.0, [saved], "the list has it once");
         session.stop().await;
         drop((handle, session));

@@ -252,6 +252,21 @@ fn any_torrent_file(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|entry| entry.path().extension().is_some_and(|ext| ext == "torrent")))
 }
 
+/// Waits until the list and every `.torrent` it names are on the disk: the
+/// engine goes on before its writes land, so a file can be empty for a moment.
+#[cfg(test)]
+pub async fn written(dir: &Path) {
+    let whole = || {
+        let list = fs::read(dir.join(LIST)).ok().and_then(|bytes| parse(&bytes)).filter(|list| !list.torrents.is_empty());
+        list.is_some_and(|list| list.torrents.values().all(|entry| fs::metadata(torrent_file(dir, &entry.info_hash)).is_ok_and(|meta| meta.len() > 0)))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !whole() {
+        assert!(std::time::Instant::now() < deadline, "the list never reached the disk");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 pub fn torrent_file(dir: &Path, info_hash: &str) -> PathBuf {
     dir.join(format!("{info_hash}.torrent"))
 }
