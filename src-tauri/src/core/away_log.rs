@@ -122,7 +122,9 @@ pub fn close(app: &AppHandle) {
 /// What happened while `main` slept, oldest first; keeping stops.
 #[tauri::command]
 pub fn take_missed_events(app: AppHandle, log: State<'_, AwayLog>) -> AppResult<Vec<Missed>> {
-    Ok(stop(&app, &log))
+    let missed = stop(&app, &log);
+    tracing::info!(count = missed.len(), "events missed while main slept handed over");
+    Ok(missed)
 }
 
 #[cfg(test)]

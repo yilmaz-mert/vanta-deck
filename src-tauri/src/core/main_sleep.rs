@@ -23,7 +23,8 @@
 //! download or install runs (`tray`), and its page agrees within
 //! [`ANSWER_WAIT`]: it refuses while a dialog, the Settings window, the sleep
 //! countdown or a download's confirmation is open. Refused after the wait, it
-//! asks again every [`RETRY_AFTER`] while `main` stays hidden. A game start
+//! asks again every [`RETRY_AFTER`] while `main` stays hidden (not once it
+//! sleeps: a game may put it to sleep first). A game start
 //! asks once, at once; the wait goes on regardless.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -193,7 +194,9 @@ fn wait_then_try(app: &AppHandle, turn: u64, after: Duration) {
         if app.state::<MainSleep>().turns.load(Ordering::SeqCst) != turn {
             return;
         }
-        if !try_sleep(&app, turn, Why::Unused).await && app.state::<MainSleep>().turns.load(Ordering::SeqCst) == turn {
+        // Asleep already (a game came first) or gone: nothing left to wait for.
+        let still_there = app.get_webview_window(MAIN_WINDOW).is_some();
+        if !try_sleep(&app, turn, Why::Unused).await && still_there && app.state::<MainSleep>().turns.load(Ordering::SeqCst) == turn {
             wait_then_try(&app, turn, retry_after());
         }
     });
