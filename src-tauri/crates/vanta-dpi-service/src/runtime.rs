@@ -147,7 +147,7 @@ impl Runtime {
             excluded_skipped: counters.excluded_skipped,
             last_error: self.last_error().cloned(),
         };
-        if self.written_status.as_ref() != Some(&status) && write_json(&self.status_path, &status).is_ok() {
+        if self.written_status.as_ref() != Some(&status) && write_status(&self.status_path, &status).is_ok() {
             self.written_status = Some(status);
         }
     }
@@ -241,7 +241,7 @@ pub fn write_failed_start(config_path: &Path, unix_now: u64, error: &DpiError) {
             last_error: Some(error.report()),
         };
         // Nowhere left to report a failure to; the service's exit code stays.
-        let _ = write_json(&dir.join(STATUS_FILE), &status);
+        let _ = write_status(&dir.join(STATUS_FILE), &status);
     }
 }
 
@@ -263,19 +263,33 @@ fn data_dir(config_path: &Path) -> DpiResult<&Path> {
     Ok(dir)
 }
 
-/// Readers see the old file or the new one, never half of it. The temporary
-/// file is always a new one: this runs as LocalSystem in a folder the user may
-/// write to, and a link left there under its name must not be followed.
-/// Returns what was written.
+/// Readers see the old file or the new one, never half of it, and what is
+/// written is on the disk before this returns: a power cut must not leave an
+/// empty config or learned list. Returns what was written.
 pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<Vec<u8>> {
+    replace(path, value, fs::File::sync_all)
+}
+
+/// As [`write_json`], without the disk's part: every two seconds would be too
+/// often, and an old status is worth nothing after a power cut.
+fn write_status(path: &Path, status: &Status) -> io::Result<Vec<u8>> {
+    replace(path, status, |_| Ok(()))
+}
+
+/// The temporary file is always a new one: this runs as LocalSystem in a folder
+/// the user may write to, and a link left there under its name must not be
+/// followed.
+fn replace(path: &Path, value: &impl Serialize, settle: impl FnOnce(&fs::File) -> io::Result<()>) -> io::Result<Vec<u8>> {
     let bytes = serde_json::to_vec_pretty(value)?;
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     match fs::remove_file(&temporary) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}
     }
-    fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?.write_all(&bytes)?;
-    fs::rename(&temporary, path).inspect_err(|_| {
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let written = file.write_all(&bytes).and_then(|()| settle(&file));
+    drop(file);
+    written.and_then(|()| fs::rename(&temporary, path)).inspect_err(|_| {
         let _ = fs::remove_file(&temporary);
     })?;
     Ok(bytes)
@@ -536,6 +550,17 @@ mod tests {
         write_json(&path, &json!({ "a": 1 }))?;
         assert_eq!(fs::read_to_string(&victim)?, "precious");
         assert_eq!(dir.json("status.json")?["a"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn what_the_disk_did_not_take_replaces_nothing_and_leaves_nothing() -> TestResult {
+        let dir = TestDir::new()?;
+        let path = dir.file("auto-learned.json");
+        write_json(&path, &json!({ "a": 1 }))?;
+        assert!(replace(&path, &json!({ "a": 2 }), |_| Err(io::Error::other("no"))).is_err());
+        assert_eq!(dir.json("auto-learned.json")?["a"], 1);
+        assert_eq!(fs::read_dir(dir.file(""))?.count(), 1, "no temporary file stays");
         Ok(())
     }
 
