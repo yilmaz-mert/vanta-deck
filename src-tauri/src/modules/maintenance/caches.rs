@@ -1,9 +1,9 @@
-//! The safe cache cleaner. Only fixed, rebuildable cache folders — shader
-//! caches the GPU driver regenerates, the launchers' web caches (Steam
-//! `htmlcache`, Epic `webcache*`, Discord `Cache` / `Code Cache`), the user's
-//! own `%TEMP%` (files older than a day) and Vanta Deck's own restore backups
-//! older than 7 days — are ever touched. The webview sends target ids; every
-//! path is built here.
+//! The safe cache cleaner. Only fixed folders are ever touched: rebuildable
+//! ones — shader caches the GPU driver regenerates, the launchers' web caches
+//! (Steam `htmlcache`, Epic `webcache*`, Discord `Cache` / `Code Cache`) —,
+//! the user's own `%TEMP%` (files older than a day) and Vanta Deck's own
+//! restore backups older than 7 days, which nothing rebuilds. The webview
+//! sends target ids; every path is built here.
 //!
 //! Guarantees:
 //! - a target folder must lie strictly inside its known base folder

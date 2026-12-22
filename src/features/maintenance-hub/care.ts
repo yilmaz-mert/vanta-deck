@@ -57,9 +57,14 @@ export function groupCaches(caches: readonly CacheTarget[]): { safe: CacheTarget
   return { safe: caches.filter((c) => !isShaderCache(c)), shader: caches.filter(isShaderCache) };
 }
 
-/** Targets pre-ticked when the list opens: never a shader cache (it costs a rebuild), and never the PC-wide `%TEMP%`. */
+/**
+ * Targets pre-ticked when the list opens: never a shader cache (it costs a
+ * rebuild), the PC-wide `%TEMP%`, or the old copies of saves a restore
+ * overwrote (nothing can rebuild those).
+ */
 export function defaultSelection(caches: readonly CacheTarget[]): Set<CacheId> {
-  return new Set(caches.filter((c) => isCleanable(c) && !isShaderCache(c) && c.id !== "userTemp").map((c) => c.id));
+  const asked = (c: CacheTarget) => isShaderCache(c) || c.id === "userTemp" || c.id === "restoreBackups";
+  return new Set(caches.filter((c) => isCleanable(c) && !asked(c)).map((c) => c.id));
 }
 
 /** `installed` of `total` runtimes. */

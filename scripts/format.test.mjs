@@ -116,8 +116,8 @@ test("only existing, non-empty targets are cleanable", () => {
   ]);
 });
 
-test("shader caches start unticked; the safe group starts ticked, the user temp folder does not", () => {
-  assert.deepEqual([...defaultSelection(caches)].sort(), ["restoreBackups", "steamHtml"]);
+test("only what is rebuilt starts ticked: no shader cache, no user temp folder, no old copies of saves", () => {
+  assert.deepEqual([...defaultSelection(caches)], ["steamHtml"]);
 });
 
 test("caches split into the safe list and the shader list, in Rust's order", () => {

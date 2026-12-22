@@ -501,6 +501,12 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
                 </li>
               ))}
             </ul>
+            {chosen.some((x) => x.id === "restoreBackups") ? (
+              <p className="mt-3 flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
+                <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                {c.backupsSelected}
+              </p>
+            ) : null}
             {chosen.some(isShaderCache) ? (
               <p className="mt-3 flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
                 <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
