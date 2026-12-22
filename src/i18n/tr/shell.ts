@@ -34,6 +34,14 @@ export const shell = {
   openPalette: "Komut paletini aç",
   searchHint: "Komut veya oyun ara…",
   windowControls: "Pencere kontrolleri",
+  /** Something could not be drawn: one page, or the whole window. */
+  failed: {
+    page: "Bu sayfada bir sorun çıktı",
+    pageBody: "Yeniden dene; olmazsa soldaki menüden başka bir sayfa aç. Nedeni tanı günlüğüne yazıldı.",
+    window: "Pencerede bir sorun çıktı",
+    windowBody: "Yenile'ye bas, pencere baştan açılır. Süren indirme ve kurulumlar durmaz. Nedeni tanı günlüğüne yazıldı.",
+    reload: "Yenile",
+  },
   minimize: "Küçült",
   restore: "Önceki boyuta getir",
   maximize: "Ekranı kapla",

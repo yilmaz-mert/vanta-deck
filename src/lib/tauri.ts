@@ -23,6 +23,7 @@ import { getT } from "@/i18n";
 import { isSyncPhase } from "./cloud-sync";
 import { describeError, type ErrorCode, readErrorCode } from "./error-text";
 import { isInstallProgress } from "./install-progress";
+import type { PageFailure } from "./page-failure";
 
 export type { ErrorCode, UnlistenFn };
 
@@ -1898,6 +1899,7 @@ interface Commands {
   main_sleep_answer: { args: { leaves: unknown }; result: void };
   take_missed_events: { args: NoArgs; result: unknown[] };
   tray_widget_ready: { args: { marks: PageMarks }; result: void };
+  page_failed: { args: { failure: PageFailure }; result: void };
   // library
   list_games: { args: NoArgs; result: Game[] };
   scan_folder: { args: { path: string }; result: ScanReport };
@@ -2184,6 +2186,8 @@ export const ipc = {
     }),
   /** Tray widget only: its page has drawn, the window may be shown. */
   trayWidgetReady: (marks: PageMarks) => call("tray_widget_ready", { marks }),
+  /** A page or the whole window could not be drawn: one line in the log. */
+  pageFailed: (failure: PageFailure) => call("page_failed", { failure }),
   /** The splash window only. */
   splash: {
     /** The first frame is drawn: the window may be seen. */

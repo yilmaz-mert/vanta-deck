@@ -42,11 +42,17 @@ const PAGES: readonly string[] = ALL_NAV_ITEMS.map((item) => item.id);
 
 let woken = false;
 
+/**
+ * This page was loaded again (the error screen's "Yenile"): Rust's script hands over what
+ * the sleeping window left once more, but it is old by now.
+ */
+const loadedAgain = (): boolean => performance.getEntriesByType("navigation").some((n) => n instanceof PerformanceNavigationTiming && n.type === "reload");
+
 /** Once, before `MainShell` first renders: the page the sleeping window was on. */
 export function wakeUp(): void {
   if (woken) return;
   woken = true;
-  const woke = readWoke(window.__VANTA_WOKE__, PAGES);
+  const woke = loadedAgain() ? null : readWoke(window.__VANTA_WOKE__, PAGES);
   delete window.__VANTA_WOKE__;
   if (!woke) return;
   const ui = useUiStore.getState();

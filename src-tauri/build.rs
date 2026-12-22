@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "take_missed_events",
     "toggle_tray_widget",
     "tray_widget_ready",
+    "page_failed",
     // library
     "list_games",
     "scan_folder",

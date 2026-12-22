@@ -1,5 +1,6 @@
 import { MotionConfig } from "framer-motion";
 import { lazy, Suspense } from "react";
+import { WindowBoundary } from "@/features/shell/Failed";
 import { currentWindowLabel } from "@/lib/tauri";
 
 // Each window downloads only its own UI: the tray widget never loads the main shell.
@@ -11,7 +12,9 @@ const windowLabel = currentWindowLabel();
 export function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <Suspense fallback={null}>{windowLabel === "tray-widget" ? <TrayWidget /> : <MainShell />}</Suspense>
+      <WindowBoundary>
+        <Suspense fallback={null}>{windowLabel === "tray-widget" ? <TrayWidget /> : <MainShell />}</Suspense>
+      </WindowBoundary>
     </MotionConfig>
   );
 }

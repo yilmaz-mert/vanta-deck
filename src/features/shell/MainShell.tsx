@@ -30,6 +30,7 @@ import { NoticeStack } from "@/components/ui/notice-stack";
 import { mark } from "@/lib/page-marks";
 import { events } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { PageBoundary } from "./Failed";
 import { QuitHost } from "./QuitHost";
 import { Sidebar } from "./Sidebar";
 import { SleepHost } from "./SleepHost";
@@ -138,7 +139,9 @@ export function MainShell() {
                 pageWidth(page, detailGameId !== null),
               )}
             >
-              <PageView page={page} />
+              <PageBoundary page={page}>
+                <PageView page={page} />
+              </PageBoundary>
             </div>
           </Suspense>
         </main>

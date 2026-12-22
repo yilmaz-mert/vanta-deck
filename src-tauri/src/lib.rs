@@ -21,7 +21,7 @@ use crate::core::error::AppResult;
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
 use crate::core::timing::{self, Steps};
-use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, retired, secrets, shell, splash, start_error, taskbar, tray};
+use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, retired, secrets, shell, splash, start_error, taskbar, tray};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -120,6 +120,7 @@ pub fn run() {
             away_log::take_missed_events,
             tray::toggle_tray_widget,
             tray::tray_widget_ready,
+            page_failure::page_failed,
             lib_cmd::list_games,
             lib_cmd::scan_folder,
             lib_cmd::import_games,

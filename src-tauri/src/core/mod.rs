@@ -22,6 +22,7 @@ pub mod magnet;
 pub mod main_sleep;
 pub mod markup;
 pub mod net;
+pub mod page_failure;
 pub mod power;
 pub mod redact;
 pub mod retired;

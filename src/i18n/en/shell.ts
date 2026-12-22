@@ -33,6 +33,13 @@ export const shell: Messages["shell"] = {
   openPalette: "Open the command palette",
   searchHint: "Search commands or games…",
   windowControls: "Window controls",
+  failed: {
+    page: "Something went wrong on this page",
+    pageBody: "Try again; if that does not help, open another page from the menu on the left. The reason is in the diagnostic log.",
+    window: "Something went wrong in this window",
+    windowBody: "Press Reload and the window starts afresh. Running downloads and installs go on. The reason is in the diagnostic log.",
+    reload: "Reload",
+  },
   minimize: "Minimize",
   restore: "Restore down",
   maximize: "Maximize",
