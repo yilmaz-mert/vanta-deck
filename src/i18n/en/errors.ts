@@ -44,6 +44,7 @@ export const errors: Messages["errors"] = {
     sourceShared: "The folder isn't this game's alone: other games are in it, or it is a whole drive. Moving it would take other files along.",
     sharedWithGame: "Another game of the library is in this folder too, so it can't be moved.",
     insideOtherGame: "This folder is inside another library game's folder; moving it would leave that game incomplete.",
+    inUse: "The game's folder or the destination is in use right now (a download, sharing, an install or a save backup). Wait for it to finish or stop it in Downloads, then try again.",
     targetInvalid: "The destination must be an existing folder.",
     targetSystem: "Games can't be moved into system folders (Windows, Program Files, the system drive's root); choose another folder.",
     targetSteam: "Steam's own games folder can't be used: Steam neither moves nor removes a game it didn't install. Choose another folder.",

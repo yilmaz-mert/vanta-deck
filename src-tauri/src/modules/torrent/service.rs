@@ -1315,6 +1315,19 @@ impl Torrents {
         }
     }
 
+    /// The library moved a game: the finished downloads and installs that lay
+    /// in its folder are in the new place.
+    async fn game_folder_moved(&self, from: String, to: String) {
+        match self.inner.db.run(move |c| repo::relocate(c, Path::new(&from), Path::new(&to))).await {
+            Ok(true) => {
+                tracing::info!("a finished download followed its moved game");
+                self.publish_completed(Vec::new()).await;
+            }
+            Ok(false) => {}
+            Err(err) => tracing::warn!(error = %err, "could not update a finished download after its game was moved"),
+        }
+    }
+
     /// Shows a finished download's folder; the path comes from the record.
     pub async fn open_completed_folder(&self, id: i64) -> AppResult<()> {
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
@@ -2087,6 +2100,10 @@ impl Torrents {
                     Ok(DomainEvent::GameFolderRemoved { folder }) => {
                         let torrents = torrents.clone();
                         tauri::async_runtime::spawn(async move { torrents.game_folder_removed(folder).await });
+                    }
+                    Ok(DomainEvent::GameFolderMoved { from, to }) => {
+                        let torrents = torrents.clone();
+                        tauri::async_runtime::spawn(async move { torrents.game_folder_moved(from, to).await });
                     }
                     Ok(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id }) => {
                         let torrents = torrents.clone();

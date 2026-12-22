@@ -306,6 +306,7 @@ impl Automation {
             | DomainEvent::GameInstalled { .. }
             | DomainEvent::InstalledGameAdded { .. }
             | DomainEvent::GameFolderRemoved { .. }
+            | DomainEvent::GameFolderMoved { .. }
             | DomainEvent::SleepRequested => return None,
         })
     }

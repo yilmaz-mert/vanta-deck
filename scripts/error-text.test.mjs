@@ -55,7 +55,7 @@ test("every code Rust sends has a text in both languages", () => {
     ["torrent.metadataTimeout", { secs: 25 }],
     ["library.ignoreInvalid", {}],
     ["library.ignoreHoldsGames", {}],
-    ...["running", "busy", "inProgress", "steam", "xbox", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "insideOtherGame", "targetInvalid"].map((c) => [`move.${c}`, {}]),
+    ...["running", "busy", "inProgress", "steam", "xbox", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "insideOtherGame", "inUse", "targetInvalid"].map((c) => [`move.${c}`, {}]),
     ...["targetSystem", "targetSteam", "sameFolder", "overlap", "targetExists", "spaceUnknown", "cancelled", "verifyFailed", "recordChanged"].map((c) => [`move.${c}`, {}]),
     ["move.noSpace", { needed: 10, free: 5 }],
     ...["running", "busy", "inProgress", "steam", "link", "shared", "sharedWithGame", "insideOtherGame", "holdsDownload", "inUse", "changed", "unchecked"].map((c) => [`uninstall.${c}`, {}]),

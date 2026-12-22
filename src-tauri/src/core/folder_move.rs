@@ -84,6 +84,9 @@ pub enum MoveError {
     SharedWithGame,
     #[error("Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; taşınsaydı o oyun eksik kalırdı")]
     InsideOtherGame,
+    /// Something reads or writes in the game's folder or in the place it goes to.
+    #[error("Klasör şu an kullanılıyor (indirme, paylaşım, kurulum ya da kayıt yedekleme); bitince ya da durdurunca yeniden dene")]
+    InUse,
     #[error("Hedef, var olan bir klasör olmalı")]
     TargetInvalid,
     #[error("Sistem klasörlerine (Windows, Program Files, sistem sürücüsünün kökü) taşınamaz")]
@@ -127,6 +130,7 @@ impl MoveError {
             Self::SourceShared => ErrorCode::new("move.sourceShared"),
             Self::SharedWithGame => ErrorCode::new("move.sharedWithGame"),
             Self::InsideOtherGame => ErrorCode::new("move.insideOtherGame"),
+            Self::InUse => ErrorCode::new("move.inUse"),
             Self::TargetInvalid => ErrorCode::new("move.targetInvalid"),
             Self::TargetSystem => ErrorCode::new("move.targetSystem"),
             Self::TargetSteam => ErrorCode::new("move.targetSteam"),

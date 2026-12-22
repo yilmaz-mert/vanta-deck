@@ -55,6 +55,18 @@ fn parts(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Where `path` is once the folder `from` went to `to` (Windows case rules);
+/// `None` when it is neither that folder nor in it.
+pub fn relocated(path: &str, from: &Path, to: &Path) -> Option<String> {
+    let (path, depth) = (Path::new(path), parts(from).len());
+    if depth == 0 || !parts(path).starts_with(&parts(from)) {
+        return None;
+    }
+    let rest: PathBuf = path.components().filter(|c| !matches!(c, Component::CurDir)).skip(depth).collect();
+    let moved = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
+    Some(moved.to_string_lossy().into_owned())
+}
+
 /// `\\?\C:\x` → `C:\x`, `\\?\UNC\host\share` → `\\host\share` (what `canonicalize` returns).
 fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy().into_owned();

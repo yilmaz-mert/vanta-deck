@@ -1,9 +1,12 @@
 //! SQL of the torrent module.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::autopilot::{Plan, PlanState, RowState, parse_stop, stop_str};
 use super::model::{AutoInstallStop, CompletedFile, CompletedRecord, Installed};
+use super::paths::relocated;
 use crate::core::error::{AppError, AppResult};
 
 /// `(download_dir, seed_on_complete)`; `None` = the default folder.
@@ -94,6 +97,25 @@ pub fn set_installed(c: &Connection, id: i64, folder: &str, at: i64) -> AppResul
 pub fn clear_installed(c: &Connection, id: i64) -> AppResult<()> {
     c.execute("UPDATE completed_torrents SET installed_at = NULL, install_dir = NULL WHERE id = ?1", params![id])?;
     Ok(())
+}
+
+/// The folder `from` went to `to`: the finished downloads that lay in it, and
+/// the games installed there, are in the new place. `true` = there was one.
+pub fn relocate(c: &Connection, from: &Path, to: &Path) -> AppResult<bool> {
+    let mut any = false;
+    for (id, record) in list_completed(c)? {
+        let output = relocated(&record.output_folder, from, to);
+        let installed = record.installed.and_then(|game| relocated(&game.folder, from, to));
+        if output.is_none() && installed.is_none() {
+            continue;
+        }
+        c.execute(
+            "UPDATE completed_torrents SET output_folder = COALESCE(?2, output_folder), install_dir = COALESCE(?3, install_dir) WHERE id = ?1",
+            params![id, output, installed],
+        )?;
+        any = true;
+    }
+    Ok(any)
 }
 
 /// The game of download `id` is ready to play in `folder`: the download's
@@ -240,6 +262,35 @@ mod tests {
             clear_installed(c, a)?;
             assert_eq!(get_completed(c, a)?.installed, None, "the game was removed");
             assert_eq!(get_completed(c, a)?.name, record("aa", 3).name, "the download stays");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_moved_folder_takes_the_downloads_and_games_in_it_along() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let ready = insert_completed(c, &record("aa", 1))?;
+            set_in_place(c, ready, r"D:\A\Game", 5)?;
+            let repack = insert_completed(c, &record("bb", 2))?;
+            set_installed(c, repack, r"d:\a\GAME\", 6)?;
+            // The library knows only the inner folder of this install.
+            let around = insert_completed(c, &record("cc", 3))?;
+            set_installed(c, around, r"D:\A", 7)?;
+            let neighbour = insert_completed(c, &record("dd", 4))?;
+            set_installed(c, neighbour, r"D:\A\Game 2", 8)?;
+
+            assert!(relocate(c, Path::new(r"D:\A\Game"), Path::new(r"E:\B\Game"))?);
+            let places = |id: i64| get_completed(c, id).map(|r| (r.output_folder, r.installed.map(|i| i.folder)));
+            assert_eq!(places(ready)?, (r"E:\B\Game".into(), Some(r"E:\B\Game".into())), "a ready game is its own download");
+            assert_eq!(places(repack)?, (r"D:\T\bb".into(), Some(r"E:\B\Game".into())), "the setup files stayed");
+            assert_eq!(get_completed(c, repack)?.installed.map(|i| i.at), Some(6));
+            assert_eq!(places(around)?.1.as_deref(), Some(r"D:\A"), "a part of it went, not the folder");
+            assert_eq!(places(neighbour)?.1.as_deref(), Some(r"D:\A\Game 2"));
+
+            assert!(relocate(c, Path::new(r"D:\T"), Path::new(r"F:\T"))?, "a folder around them");
+            assert_eq!(places(repack)?, (r"F:\T\bb".into(), Some(r"E:\B\Game".into())));
+            assert!(!relocate(c, Path::new(r"D:\T"), Path::new(r"F:\T"))?, "nothing there any more");
             Ok(())
         })
     }

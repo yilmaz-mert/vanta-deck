@@ -49,6 +49,7 @@ export const errors = {
     sourceShared: "Klasör yalnızca bu oyunun değil: başka oyunların da durduğu bir klasör ya da sürücünün kendisi. Taşınsaydı başka dosyalar da giderdi.",
     sharedWithGame: "Bu klasörde kütüphanedeki başka bir oyun da var; taşınamaz.",
     insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; taşınsaydı o oyun eksik kalırdı.",
+    inUse: "Oyunun ya da hedefin klasörü şu an kullanılıyor (indirme, paylaşım, kurulum ya da kayıt yedekleme). Bitmesini bekle ya da İndirmeler'den durdur, sonra yeniden dene.",
     targetInvalid: "Hedef, var olan bir klasör olmalı.",
     targetSystem: "Sistem klasörlerine (Windows, Program Files, sistem sürücüsünün kökü) taşınamaz; başka bir klasör seç.",
     targetSteam: "Steam'in oyun klasörü seçilemez: Steam kendi kurmadığı oyunu ne taşır ne kaldırır. Başka bir klasör seç.",

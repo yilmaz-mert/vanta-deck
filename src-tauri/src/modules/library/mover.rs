@@ -12,6 +12,8 @@
 //!   folder inside the game (or holding it) and a taken name as the
 //!   destination.
 //! - [`may_be_own`]: whether a folder above a hand-picked exe may be its game's.
+//! - [`held_back`]: whether another module uses either end of a [`Route`]
+//!   (`core::held_folders`).
 //! - [`transfer`]: the work itself (`core::folder_move`): copy, verify, point
 //!   the library at the copy, and only then delete the source.
 //! - [`relocated`]: a path inside the old folder → its place in the new one.
@@ -30,6 +32,7 @@ use super::stores::Store;
 use super::tracker::{GameFingerprint, ProcessInfo, claimable_dir, is_under, normalize_path};
 pub use crate::core::folder_move::{MoveError, MoveProgress, Route, transfer};
 use crate::core::folder_move::{io_failed, is_free, resolved};
+use crate::core::held_folders::{Held, Hold};
 use crate::core::links::is_link;
 
 // ── One move at a time ────────────────────────────────────────────────────
@@ -288,6 +291,21 @@ pub fn plan(install_dir: &str, target_parent: &str, fence: &Fence, others: &[Str
         return Err(MoveError::TargetExists);
     }
     Ok(Route { source, dest })
+}
+
+/// Refuses a move while something else uses either end of it: a folder of
+/// everybody's downloads in the game's, or files being read or written
+/// (a download, sharing, an install, a save backup). A finished download may
+/// be the game's folder or lie in it: it goes along.
+pub fn held_back(route: &Route, held: &[Held]) -> Result<(), MoveError> {
+    for held in held {
+        match held.hold {
+            Hold::Shared if held.blocks(&route.source) => return Err(MoveError::SourceShared),
+            Hold::InUse if held.blocks(&route.source) || held.blocks(&route.dest) => return Err(MoveError::InUse),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Free bytes of the drive `path` is on; `None` when Windows does not say.
@@ -764,6 +782,22 @@ mod tests {
         assert!(!route.dest.exists());
         drop(held);
         bench.clean()
+    }
+
+    #[test]
+    fn a_folder_in_use_at_either_end_stays_but_a_finished_download_goes_along() {
+        let route = Route { source: PathBuf::from(r"Q:\Old\Hades"), dest: PathBuf::from(r"R:\New\Hades") };
+        let answer = |folder: &str, hold: Hold| held_back(&route, &[Held { folder: PathBuf::from(folder), hold }]);
+        assert_eq!(answer(r"q:\old\hades", Hold::InUse), Err(MoveError::InUse), "shared with others, backed up");
+        assert_eq!(answer(r"Q:\Old\Hades\setup", Hold::InUse), Err(MoveError::InUse));
+        assert_eq!(answer(r"R:\New\Hades", Hold::InUse), Err(MoveError::InUse), "an install goes there");
+        assert_eq!(answer(r"R:\New", Hold::InUse), Err(MoveError::InUse), "a download into the folder around it");
+        assert_eq!(answer(r"Q:\Old\Hades\Downloads", Hold::Shared), Err(MoveError::SourceShared));
+        for own in [r"Q:\Old\Hades", r"Q:\Old\Hades\setup", r"R:\New"] {
+            assert_eq!(answer(own, Hold::Own), Ok(()), "{own}");
+        }
+        assert_eq!(answer(r"Q:\Old", Hold::Shared), Ok(()), "the game lies in it");
+        assert_eq!(answer(r"Q:\Old\Hades II", Hold::InUse), Ok(()), "a neighbour");
     }
 
     #[test]

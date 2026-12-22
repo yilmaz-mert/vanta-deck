@@ -100,6 +100,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.move.sharedWithGame;
     case "move.insideOtherGame":
       return e.move.insideOtherGame;
+    case "move.inUse":
+      return e.move.inUse;
     case "move.targetInvalid":
       return e.move.targetInvalid;
     case "move.targetSystem":

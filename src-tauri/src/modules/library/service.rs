@@ -804,6 +804,7 @@ impl Library {
                 }
                 Err(err) => tracing::warn!(error = %err, "process table unavailable before a move"),
             }
+            mover::held_back(&route, &library.holders.current()?)?;
             tracing::info!(game_id = %game.id, "moving a game to another folder");
             // The store's own record keeps the old folder: from now on the exe starts it.
             let store_launch_off = game.launch_via_store && mover::store_record_left_behind(game.store);
@@ -824,6 +825,8 @@ impl Library {
             })
             .inspect_err(|err| tracing::info!(game_id = %game.id, error = %err, "the game was not moved"))?;
             tracing::info!(game_id = %game.id, files = moved.files, bytes = moved.bytes, leftover = moved.leftover.is_some(), "game moved");
+            let text = |path: &Path| path.to_string_lossy().into_owned();
+            library.bus.publish(DomainEvent::GameFolderMoved { from: text(&route.source), to: text(&route.dest) });
             Ok(GameMoveReport {
                 game: stored.ok_or(MoveError::RecordChanged)?,
                 moved_bytes: moved.bytes,
