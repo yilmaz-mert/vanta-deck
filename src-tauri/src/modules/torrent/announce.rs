@@ -41,6 +41,10 @@ pub enum News {
     Installed { name: String, library: Option<InstallLibraryOutcome> },
     NeedsWizard { name: String },
     Stopped { name: String, stop: Option<Stop> },
+    /// The list of downloads was damaged; this many came back from its copy, paused.
+    ListRestored { count: usize },
+    /// The list of downloads was damaged and there was no copy of it.
+    ListLost,
 }
 
 /// What is kept for after a game, at most; the oldest go first.
@@ -156,6 +160,22 @@ fn words(locale: Locale, news: &News) -> (String, String) {
             }
             .to_owned(),
         ),
+        (Locale::Tr, News::ListRestored { count }) => (
+            "İndirme listesi onarıldı".to_owned(),
+            format!("Listenin dosyası bozulmuştu. {count} indirme yedekten geri geldi ve duraklatıldı; sürdürmek için tıkla."),
+        ),
+        (Locale::En, News::ListRestored { count }) => (
+            "The download list was repaired".to_owned(),
+            format!("Its file was damaged. Downloads brought back from the copy, paused: {count}. Click to resume them."),
+        ),
+        (Locale::Tr, News::ListLost) => (
+            "İndirme listesi kayboldu".to_owned(),
+            "Listenin dosyası bozulmuştu. İnen dosyaların diskte duruyor; yarım kalanları yeniden eklemen gerekir.".to_owned(),
+        ),
+        (Locale::En, News::ListLost) => (
+            "The download list was lost".to_owned(),
+            "Its file was damaged. The files you downloaded are still on the disk; add the unfinished ones again.".to_owned(),
+        ),
     }
 }
 
@@ -199,5 +219,14 @@ mod tests {
         assert_eq!(one, Some(("Hades kuruldu".to_owned(), "Kütüphaneye eklendi".to_owned())));
         let many = toast_text(Locale::En, &[News::Finished { name: "A".into() }, News::Stopped { name: "B".into(), stop: Some(Stop::PermissionDenied) }]);
         assert_eq!(many, Some(("Downloads: 2 updates".to_owned(), "Download finished: A · B wasn't installed".to_owned())));
+    }
+
+    #[test]
+    fn a_repaired_list_says_what_became_of_the_downloads() {
+        let text = |locale, news| toast_text(locale, &[news]).map(|(_, text)| text).unwrap_or_default();
+        assert!(text(Locale::Tr, News::ListRestored { count: 3 }).contains("3 indirme yedekten geri geldi ve duraklatıldı"));
+        assert!(text(Locale::En, News::ListRestored { count: 3 }).contains("paused: 3"));
+        assert!(text(Locale::Tr, News::ListLost).contains("diskte duruyor"));
+        assert!(text(Locale::En, News::ListLost).contains("still on the disk"));
     }
 }

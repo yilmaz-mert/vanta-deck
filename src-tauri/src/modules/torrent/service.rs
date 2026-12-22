@@ -58,6 +58,7 @@ use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
+use super::saved::{self, Mended};
 use crate::core::appearance::{AppearanceStore, system_locale};
 use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
@@ -86,8 +87,6 @@ pub const PLACE_EVENT: &str = "vanta://download-move-progress";
 
 /// `$APPDATA/torrent-session/`: the session's own state (list, resume data, DHT).
 pub const SESSION_DIR: &str = "torrent-session";
-/// The session writes this once it has something to remember.
-const SESSION_FILE: &str = "session.json";
 /// Downloads automation paused (ids), kept until it resumes them: librqbit
 /// saves the paused flag, so after a crash they would stay paused for good.
 const HOLD_FILE: &str = "automation-paused.json";
@@ -174,6 +173,8 @@ struct Inner {
     session: Mutex<SessionSlot>,
     /// Sessions start one at a time.
     session_start: tokio::sync::Mutex<()>,
+    /// The version of the saved list last copied (`saved::keep_copy`).
+    copied: Mutex<Option<saved::Stamp>>,
     inspections: Mutex<Inspections>,
     /// Running previews, so a cancel stops the work too.
     resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
@@ -343,6 +344,7 @@ impl Torrents {
                 forbidden: Forbidden::of_this_system(),
                 session: Mutex::new(SessionSlot { running: None, needed_at: Instant::now() }),
                 session_start: tokio::sync::Mutex::new(()),
+                copied: Mutex::new(None),
                 inspections: Mutex::new(Inspections::default()),
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
@@ -402,9 +404,18 @@ impl Torrents {
     pub fn resume_saved_session(&self) {
         let torrents = self.clone();
         tauri::async_runtime::spawn(async move {
-            let saved = tokio::fs::read(torrents.inner.session_dir.join(SESSION_FILE)).await;
-            if !saved.is_ok_and(|bytes| has_saved_downloads(&bytes)) {
-                return;
+            let saved = {
+                // Not under a session that starts right now.
+                let _starting = torrents.inner.session_start.lock().await;
+                if torrents.running().is_some() {
+                    return;
+                }
+                torrents.open_saved().await
+            };
+            match saved {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(err) => return tracing::warn!(error = %err, "could not read the list of downloads"),
             }
             if let Err(err) = torrents.session().await {
                 tracing::warn!(error = %err, "could not resume the torrent session");
@@ -424,6 +435,7 @@ impl Torrents {
         if let Some(session) = running {
             return Ok(session);
         }
+        self.open_saved().await?;
         let session = self.start_session().await?;
         self.resume_after_crash(&session).await;
         {
@@ -434,6 +446,33 @@ impl Torrents {
         self.spawn_progress_loop(&session);
         tracing::info!("torrent session started");
         Ok(session)
+    }
+
+    /// How many downloads the last run left, in a list the engine can read
+    /// (`saved`). Told to the user when that took a repair, window or not: the
+    /// downloads they remember are paused, or not there. Only while no
+    /// session runs.
+    async fn open_saved(&self) -> AppResult<usize> {
+        let dir = self.inner.session_dir.clone();
+        let (count, mended) = blocking(move || saved::open(&dir)).await?;
+        if let Some(mended) = mended {
+            tracing::warn!(?mended, "the list of downloads could not be read and was set aside");
+            let news = match mended {
+                Mended::Restored(count) => News::ListRestored { count },
+                Mended::Lost => News::ListLost,
+            };
+            let torrents = self.clone();
+            tauri::async_runtime::spawn_blocking(move || torrents.toast(&[news]));
+        }
+        Ok(count)
+    }
+
+    /// Copies the saved list after a change (`saved`).
+    async fn keep_list(&self) {
+        let (dir, last) = (self.inner.session_dir.clone(), *lock(&self.inner.copied));
+        if let Ok(stamp) = blocking(move || Ok(saved::keep_copy(&dir, last))).await {
+            *lock(&self.inner.copied) = stamp;
+        }
     }
 
     /// The session if it runs; never starts one.
@@ -488,6 +527,7 @@ impl Torrents {
             Ok(()) => tracing::info!("torrent session stopped"),
             Err(_) => tracing::warn!("torrent session did not stop in time"),
         }
+        self.keep_list().await;
     }
 
     // ── Previews ─────────────────────────────────────────────────────────
@@ -908,6 +948,7 @@ impl Torrents {
                     let shown = torrents.inner.viewers.ask(&torrents.inner.app).await;
                     torrents.send(progress, &shown);
                 }
+                torrents.keep_list().await;
                 let idle = lock(&torrents.inner.session).idle_check(session, holds, Instant::now());
                 if let Some(idle) = idle {
                     torrents.stop_idle(idle).await;
@@ -1101,7 +1142,9 @@ impl Torrents {
     }
 
     fn toast(&self, news: &[News]) {
-        let locale = self.inner.app.state::<AppearanceStore>().get().locale(system_locale());
+        // A repaired list is told at launch, maybe before the settings are there.
+        let store = self.inner.app.try_state::<AppearanceStore>();
+        let locale = store.map_or_else(system_locale, |store| store.get().locale(system_locale()));
         if let Some((title, text)) = announce::toast_text(locale, news) {
             toast::show(&self.inner.app, title, text, shell::open_downloads);
         }
@@ -2301,14 +2344,6 @@ fn resumes_with_all(state: &TorrentStatsState, paused: bool, finished: bool) -> 
     matches!(state, TorrentStatsState::Error) || (paused && !finished)
 }
 
-/// Whether the session file lists any download (`{"torrents":{…}}`).
-fn has_saved_downloads(session_json: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(session_json)
-        .ok()
-        .and_then(|v| v.get("torrents")?.as_object().map(|t| !t.is_empty()))
-        .unwrap_or(false)
-}
-
 /// A picked `.torrent`: an absolute path to a file with that extension.
 fn torrent_file_path(raw: &str) -> AppResult<PathBuf> {
     let path = PathBuf::from(raw.trim());
@@ -2952,6 +2987,42 @@ mod tests {
         Ok(())
     }
 
+    /// librqbit does not start at all with a list it cannot read; what
+    /// [`saved::open`] leaves behind it does, with the downloads in it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_engine_starts_again_after_its_list_was_damaged() -> AppResult<()> {
+        use librqbit::{CreateTorrentOptions, create_torrent, spawn_utils::BlockingSpawner};
+
+        let base = crate::core::test_support::scratch("torrent-damaged-list")?;
+        let (state, folder) = (base.join("state"), base.join("game"));
+        std::fs::create_dir_all(&state)?;
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("game.bin"), vec![7_u8; 50_000])?;
+        let failed = fixed_error::<anyhow::Error>("test");
+        let torrent = create_torrent(&folder, CreateTorrentOptions::default(), &BlockingSpawner::new(2)).await.and_then(|t| t.as_bytes()).map_err(&failed)?;
+        let start = || {
+            let persistence = Some(SessionPersistenceConfig::Json { folder: Some(state.clone()) });
+            Session::new_with_opts(state.clone(), SessionOptions { persistence, fastresume: true, ..offline() })
+        };
+        let session = start().await.map_err(&failed)?;
+        let options = AddTorrentOptions { output_folder: Some(folder.to_string_lossy().into_owned()), overwrite: true, ..AddTorrentOptions::default() };
+        session.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await.map_err(&failed)?;
+        assert!(saved::keep_copy(&state, None).is_some());
+        session.stop().await;
+        drop(session);
+
+        std::fs::write(state.join("session.json"), b"")?;
+        assert_eq!(saved::open(&state)?, (1, Some(Mended::Restored(1))));
+        let session = start().await.map_err(&failed)?;
+        let all = handles(&session);
+        assert_eq!(all.len(), 1);
+        assert!(all.iter().all(|h| h.is_paused() && h.output_folder() == folder));
+        session.stop().await;
+        drop((all, session));
+        drop(std::fs::remove_dir_all(&base));
+        Ok(())
+    }
+
     #[test]
     fn time_left_is_only_given_while_downloading() {
         assert_eq!(eta(TorrentStatus::Downloading, 10, 3), Some(4));
@@ -3028,14 +3099,6 @@ mod tests {
         assert!(slot.idle_check(&session, false, at(idle * 9)).is_some_and(|stopped| Arc::ptr_eq(&stopped, &session)));
         assert!(slot.running.is_none() && slot.in_use(at(idle * 9)).is_none(), "the next use starts a new one");
         assert!(slot.idle_check(&session, false, at(idle * 10)).is_none(), "stopped once");
-    }
-
-    #[test]
-    fn the_session_starts_at_launch_only_with_downloads_to_resume() {
-        assert!(has_saved_downloads(br#"{"torrents":{"0":{"info_hash":"00"}}}"#));
-        assert!(!has_saved_downloads(br#"{"torrents":{}}"#));
-        assert!(!has_saved_downloads(b"not json"));
-        assert!(!has_saved_downloads(b""));
     }
 
     #[test]
