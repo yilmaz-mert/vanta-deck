@@ -6,14 +6,18 @@ use std::collections::HashMap;
 
 /// Seconds until the next try after the first, second… failure in a row; the
 /// last one repeats.
-const WAITS: [i64; 4] = [10 * 60, 20 * 60, 40 * 60, 60 * 60];
+const WAITS: [i64; 6] = [10 * 60, 20 * 60, 40 * 60, 60 * 60, 3 * 60 * 60, 12 * 60 * 60];
+/// The first ones are all a missing connection gets: it may be back any time,
+/// while a full Drive costs packing the saves again at every try.
+const OFFLINE_WAITS: usize = 4;
 
 #[derive(Debug, Default)]
 pub struct Pace(HashMap<String, Failed>);
 
 #[derive(Debug)]
 struct Failed {
-    in_a_row: usize,
+    /// Which of [`WAITS`] comes after another failure.
+    next_wait: usize,
     next_at: i64,
 }
 
@@ -23,10 +27,11 @@ impl Pace {
         self.0.get(game_id).is_none_or(|f| f.next_at <= now)
     }
 
-    pub fn failed(&mut self, game_id: &str, now: i64) {
-        let in_a_row = self.0.get(game_id).map_or(0, |f| f.in_a_row);
-        let wait = WAITS.get(in_a_row).or(WAITS.last()).copied().unwrap_or_default();
-        self.0.insert(game_id.to_owned(), Failed { in_a_row: in_a_row + 1, next_at: now + wait });
+    /// `offline`: there was no connection.
+    pub fn failed(&mut self, game_id: &str, now: i64, offline: bool) {
+        let waits = if offline { &WAITS[..OFFLINE_WAITS] } else { &WAITS[..] };
+        let step = self.0.get(game_id).map_or(0, |f| f.next_wait).min(waits.len() - 1);
+        self.0.insert(game_id.to_owned(), Failed { next_wait: step + 1, next_at: now + waits[step] });
     }
 
     /// It went through, or the game closed again: the waits start over.
@@ -45,16 +50,29 @@ mod tests {
         assert!(pace.is_due("g", 0), "nothing failed yet");
         let mut now = 0;
         for minutes in [10, 20, 40, 60, 60] {
-            pace.failed("g", now);
+            pace.failed("g", now, true);
             assert!(!pace.is_due("g", now + minutes * 60 - 1), "{minutes}");
             assert!(pace.is_due("other", now), "each game has its own waits");
             now += minutes * 60;
             assert!(pace.is_due("g", now), "{minutes}");
         }
-        pace.failed("g", now);
+        pace.failed("g", now, true);
         pace.start_over("g");
         assert!(pace.is_due("g", now));
-        pace.failed("g", now);
+        pace.failed("g", now, true);
         assert!(pace.is_due("g", now + 10 * 60), "back to the first wait");
+    }
+
+    /// A full Drive: every try packs the saves again, only to be refused.
+    #[test]
+    fn what_a_new_connection_would_not_settle_waits_longer_than_an_hour() {
+        let mut pace = Pace::default();
+        let mut now = 0;
+        for (minutes, offline) in [(10, false), (20, false), (40, false), (60, false), (180, false), (720, false), (720, false), (60, true), (180, false)] {
+            pace.failed("g", now, offline);
+            assert!(!pace.is_due("g", now + minutes * 60 - 1), "{minutes}");
+            now += minutes * 60;
+            assert!(pace.is_due("g", now), "{minutes}");
+        }
     }
 }

@@ -491,7 +491,7 @@ impl CloudSave {
                 Err(err @ AppError::AuthRequired) => return Err(err),
                 Err(err) => {
                     tracing::warn!(error = %err, %game_id, "an owed backup failed; it stays owed");
-                    lock(&self.pace).failed(&game_id, unix_now());
+                    lock(&self.pace).failed(&game_id, unix_now(), matches!(err, AppError::Http(_)));
                 }
                 Ok(()) => lock(&self.pace).start_over(&game_id),
             }
