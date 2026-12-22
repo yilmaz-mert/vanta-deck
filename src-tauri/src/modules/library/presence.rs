@@ -29,6 +29,7 @@ use super::model::{Game, Store};
 use super::mover::relocated;
 use super::steam::{self, Place};
 use super::tracker::normalize_path;
+use crate::core::folder_move::drive_is_there;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
@@ -76,10 +77,6 @@ impl Shelves<'_> {
 /// Looked for and not there; a path that cannot be looked at is not missing.
 fn is_missing(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|err| err.kind() == ErrorKind::NotFound)
-}
-
-fn drive_is_there(path: &Path) -> bool {
-    path.ancestors().last().is_some_and(Path::is_dir)
 }
 
 /// The ids a store (other than Steam) lists; `None` when its records cannot

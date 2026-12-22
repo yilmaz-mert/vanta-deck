@@ -153,6 +153,12 @@ impl From<MoveError> for AppError {
     }
 }
 
+/// Whether the drive (or network share) of `path` can be reached now: a
+/// missing folder may be on an unplugged one.
+pub fn drive_is_there(path: &Path) -> bool {
+    path.ancestors().last().is_some_and(Path::is_dir)
+}
+
 pub(crate) fn io_failed(err: &io::Error) -> MoveError {
     MoveError::Io(err.raw_os_error().and_then(|code| u32::try_from(code).ok()).unwrap_or(0))
 }

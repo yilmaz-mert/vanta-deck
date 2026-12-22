@@ -1183,7 +1183,7 @@ impl Torrents {
                 continue;
             }
             let output = PathBuf::from(&record.output_folder);
-            let files_there = blocking(move || Ok(output.is_dir())).await.unwrap_or(true);
+            let files_there = blocking(move || Ok(files_there(&output))).await.unwrap_or(true);
             let Some(effect) = game_gone(&record, &folder, files_there) else { continue };
             let done = match effect {
                 GameGone::Forget => {
@@ -2480,6 +2480,12 @@ fn game_gone(record: &CompletedRecord, folder: &str, files_there: bool) -> Optio
     Some(if in_place(record) || record.setup_wiped || !files_there { GameGone::Forget } else { GameGone::Unmark })
 }
 
+/// Whether a finished download's folder is still there, as far as anyone can
+/// tell: on an unplugged drive it may be.
+fn files_there(output: &Path) -> bool {
+    output.is_dir() || !folder_move::drive_is_there(output)
+}
+
 fn in_place(record: &CompletedRecord) -> bool {
     record.installed.as_ref().is_some_and(|game| same_folder(&game.folder, &record.output_folder))
 }
@@ -2958,6 +2964,17 @@ mod tests {
         assert_eq!(game_gone(&CompletedRecord { setup_wiped: true, ..record.clone() }, game, true), Some(GameGone::Forget), "files deleted after the install");
         let in_place = CompletedRecord { output_folder: r"D:\Games\The Strange City".into(), ..record };
         assert_eq!(game_gone(&in_place, game, true), Some(GameGone::Forget), "the game was the download itself");
+    }
+
+    #[test]
+    fn files_on_an_unplugged_drive_are_not_taken_for_deleted() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("files-there")?;
+        assert!(files_there(&dir) && !files_there(&dir.join("gone")));
+        if let Some(free) = ('A'..='Z').rev().map(|letter| format!(r"{letter}:\")).find(|root| !Path::new(root).is_dir()) {
+            assert!(files_there(&Path::new(&free).join("Downloads").join("Hades")), "{free} is not there: nobody can tell");
+        }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
