@@ -725,7 +725,8 @@ impl Automation {
                     let message = "Bu bilgisayarda Yüksek Performans güç planı yok; güç planına dokunulmadı".into();
                     done.push(Done { rule: None, outcome: Outcome::Skipped, message });
                 }
-                self.game_mode().started(source, unix_now(), game_mode::results(&left, &outcomes));
+                let in_force = self.holds().active_rules();
+                self.game_mode().started(source, unix_now(), game_mode::results(&left, &outcomes, &in_force));
             }
             Change::End => {
                 let steps = engine::plan(&Happened::Ended { game_id: game_mode::HOLDER.into(), exited: false }, &[], &mut self.holds());

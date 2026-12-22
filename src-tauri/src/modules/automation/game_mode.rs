@@ -125,6 +125,8 @@ pub enum PartOutcome {
     Applied,
     /// A rule (or a game) had already done it; it is undone when the last of them ends.
     Shared,
+    /// A rule holds it with another value, and that one applies; undone when the last of them ends.
+    Overruled,
     /// Not possible on this PC (no High Performance plan); nothing changed, not a failure.
     Skipped,
     Failed,
@@ -173,14 +175,16 @@ pub fn rules(settings: &GameModeSettings, high_performance_available: bool) -> (
 }
 
 /// Every part's result, in order: `left` from [`rules`] and the history
-/// outcome of each virtual rule's step (an engine `Skip` = another holder had it).
-pub fn results(left: &[PartResult], done: &[(String, Outcome)]) -> Vec<PartResult> {
+/// outcome of each virtual rule's step (an engine `Skip` = another holder had
+/// it: with the same value when the rule is among `in_force`).
+pub fn results(left: &[PartResult], done: &[(String, Outcome)], in_force: &[String]) -> Vec<PartResult> {
     let mut out: Vec<PartResult> = left.to_vec();
     for (id, outcome) in done {
         let Some(part) = Part::of_rule(id) else { continue };
         let outcome = match outcome {
             Outcome::Ok => PartOutcome::Applied,
-            Outcome::Skipped => PartOutcome::Shared,
+            Outcome::Skipped if in_force.contains(id) => PartOutcome::Shared,
+            Outcome::Skipped => PartOutcome::Overruled,
             Outcome::Failed => PartOutcome::Failed,
         };
         out.retain(|r| r.part != part);
@@ -393,7 +397,7 @@ mod tests {
     fn results_come_in_order_from_the_steps() {
         let left = [PartResult { part: Part::Dpi, outcome: PartOutcome::Untouched }, PartResult { part: Part::Power, outcome: PartOutcome::Skipped }];
         let done = [("game-mode:fans".to_owned(), Outcome::Failed), ("game-mode:downloads".to_owned(), Outcome::Skipped), ("rule-x".to_owned(), Outcome::Ok)];
-        let out = results(&left, &done);
+        let out = results(&left, &done, &["game-mode:downloads".to_owned()]);
         let parts: Vec<_> = out.iter().map(|r| (r.part, r.outcome)).collect();
         assert_eq!(
             parts,
@@ -466,6 +470,28 @@ mod tests {
         assert!(engine::plan(&off(), &[], &mut holds).is_empty(), "the game still holds it");
         assert!(holds.is_held(Effect::PowerPlan));
         assert_eq!(ids(&engine::plan(&Happened::Ended { game_id: "a".into(), exited: true }, &user, &mut holds)), ["revert:PowerPlan"]);
+    }
+
+    /// Two rules of the game came first: one with game mode's own value, one with another.
+    #[test]
+    fn a_part_is_shared_only_when_the_rule_asks_for_the_same() {
+        let user = [user_rule("power", Action::PowerPlan { plan: PowerPlan::HighPerformance }), user_rule("quiet", Action::FanProfile { profile: "silent".into() })];
+        let (gm_rules, left) = rules(&GameModeSettings { fan_profile: Some("max".into()), ..GameModeSettings::default() }, true);
+        let mut holds = Holds::default();
+        engine::plan(&Happened::Launched { game_id: "a".into() }, &user, &mut holds);
+        let done: Vec<(String, Outcome)> = engine::plan(&on(), &gm_rules, &mut holds)
+            .into_iter()
+            .filter_map(|step| match step {
+                Step::Apply { rule, .. } => Some((rule.id, Outcome::Ok)),
+                Step::Skip { rule, .. } => Some((rule.id, Outcome::Skipped)),
+                _ => None,
+            })
+            .collect();
+        let parts: Vec<_> = results(&left, &done, &holds.active_rules()).iter().map(|r| (r.part, r.outcome)).collect();
+        assert_eq!(
+            parts,
+            [(Part::Downloads, PartOutcome::Applied), (Part::Power, PartOutcome::Shared), (Part::Fans, PartOutcome::Overruled), (Part::Dpi, PartOutcome::Untouched)]
+        );
     }
 
     /// Game mode came on before the game: the rule's step is a logged skip and

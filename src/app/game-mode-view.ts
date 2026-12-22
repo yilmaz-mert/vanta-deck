@@ -52,7 +52,7 @@ export interface PartLine {
   aside?: string;
 }
 
-const TONE: Record<GameModeOutcome, LineTone> = { applied: "ok", shared: "ok", skipped: "idle", failed: "warn", untouched: "idle" };
+const TONE: Record<GameModeOutcome, LineTone> = { applied: "ok", shared: "ok", overruled: "idle", skipped: "idle", failed: "warn", untouched: "idle" };
 
 /** The chip's list: what each part did this time, and the notices, which always wait. */
 export function partLines(view: GameModeView, services: Services, t: Words): PartLine[] {
@@ -65,6 +65,8 @@ export function partLines(view: GameModeView, services: Services, t: Words): Par
         return line(t.done.failed);
       case "shared":
         return line(t.done.shared, "ok", t.done.sharedAside);
+      case "overruled":
+        return line(t.done.overruled);
       case "skipped":
         return line(t.done.powerMissing);
       case "applied":

@@ -1450,10 +1450,10 @@ export interface GameModeSettings {
 export type GameModePart = "downloads" | "power" | "fans" | "dpi";
 /**
  * `automation::game_mode::PartOutcome`: `applied` (done, or asked of the fans / DPI module, which act only while
- * their service runs), `shared` (a rule had done it already), `skipped` (no High Performance plan on this PC),
- * `failed`, `untouched` ("Dokunma").
+ * their service runs), `shared` (a rule had done it already), `overruled` (a rule holds it with another value),
+ * `skipped` (no High Performance plan on this PC), `failed`, `untouched` ("Dokunma").
  */
-export type GameModeOutcome = "applied" | "shared" | "skipped" | "failed" | "untouched";
+export type GameModeOutcome = "applied" | "shared" | "overruled" | "skipped" | "failed" | "untouched";
 
 /** `automation::game_mode::GameModeView` — answer of the game mode commands and payload of `vanta://game-mode`. */
 export interface GameModeView {
@@ -2663,7 +2663,7 @@ function isRecord(p: unknown): p is Record<string, unknown> {
 }
 
 const isGameModePart = oneOf<GameModePart>({ downloads: true, power: true, fans: true, dpi: true });
-const isGameModeOutcome = oneOf<GameModeOutcome>({ applied: true, shared: true, skipped: true, failed: true, untouched: true });
+const isGameModeOutcome = oneOf<GameModeOutcome>({ applied: true, shared: true, overruled: true, skipped: true, failed: true, untouched: true });
 const isGameModeFan = oneOf<GameModeFan>({ silent: true, balanced: true, gaming: true, max: true });
 const isGameModeDpi = oneOf<GameModeDpi>({ leave: true, stop: true, light: true });
 

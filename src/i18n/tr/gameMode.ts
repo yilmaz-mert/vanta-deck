@@ -26,6 +26,7 @@ export const gameMode = {
     dpiLight: "Hafif profil",
     shared: "Bir kuralla ortak",
     sharedAside: "· ikisi bitince geri alınır",
+    overruled: "Bir kuralın ayarı geçerli",
     powerMissing: "Bu bilgisayarda plan yok",
     failed: "Yapılamadı",
     untouched: "Dokunulmadı",

@@ -45,6 +45,8 @@ test("the chip's list says what each part did, then the held notices", () => {
   );
   const failed = partLines(view([{ part: "power", outcome: "failed" }, { part: "downloads", outcome: "shared" }]), running, en.gameMode);
   assert.deepEqual(failed.map((l) => [l.part, l.tone, l.detail]).slice(0, 2), [["power", "warn", "Could not be done"], ["downloads", "ok", "Shared with a rule"]]);
+  const overruled = partLines(view([{ part: "fans", outcome: "overruled" }]), running, tr.gameMode);
+  assert.deepEqual([overruled[0].tone, overruled[0].detail], ["idle", "Bir kuralın ayarı geçerli"], "the fans do not run at game mode's own profile");
   const missing = partLines(view([{ part: "power", outcome: "skipped" }]), running, tr.gameMode);
   assert.deepEqual([missing[0].tone, missing[0].detail], ["idle", "Bu bilgisayarda plan yok"]);
 });

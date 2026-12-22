@@ -25,6 +25,7 @@ export const gameMode: Messages["gameMode"] = {
     dpiLight: "Light profile",
     shared: "Shared with a rule",
     sharedAside: "· undone when both end",
+    overruled: "A rule's setting applies",
     powerMissing: "This PC has no such plan",
     failed: "Could not be done",
     untouched: "Left alone",
