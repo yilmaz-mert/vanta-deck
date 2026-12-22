@@ -47,10 +47,12 @@ pub fn parse_listed(raw: &str) -> AppResult<String> {
 fn names_public_host(value: &str) -> bool {
     let link = Url::parse(&format!("magnet:?tr={value}")).ok();
     let tracker = link.as_ref().and_then(|link| link.query_pairs().next()).map(|(_, tracker)| tracker.into_owned());
-    let Some((_, rest)) = tracker.as_deref().and_then(|tracker| tracker.split_once(':')) else { return false };
-    // Read as `http` whatever the scheme: only then are the other spellings
-    // of an IPv4 address (`0x7f.1`, `2130706433`) turned into the usual one.
-    let Ok(url) = Url::parse(&format!("http://{}", rest.trim_start_matches(['/', '\\']))) else { return false };
+    // The host as the torrent client finds it: where it ends depends on the scheme.
+    let Some(tracker) = tracker.and_then(|tracker| Url::parse(&tracker).ok()) else { return false };
+    let Some(host) = tracker.host_str() else { return false };
+    // Then read as one of `http` whatever the scheme: only then are the other
+    // spellings of an IPv4 address (`0x7f.1`, `2130706433`) turned into the usual one.
+    let Ok(url) = Url::parse(&format!("http://{host}")) else { return false };
     let Some(host) = url.host_str() else { return false };
     match host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
         Ok(ip) => net::is_public_ip(ip),
@@ -154,6 +156,10 @@ mod tests {
             "http://router/reboot",
             "http://nas.local:9000/x",
             "http%3A%2F%2F",
+            // For `udp` a backslash belongs to the user name: these lead to 127.0.0.1.
+            "udp%3A%2F%2Fevil.com%5C%40127.0.0.1%3A53",
+            "udp%3A%2F%2Fevil.com%5C%400x7f.1%3A53",
+            "udp%3A%2F%2Fevil.com%5C%40NAS.LOCAL%3A53",
         ] {
             let raw = format!("{plain}&tr={tracker}");
             assert_eq!(parse_listed(&raw)?, plain, "{tracker}");
