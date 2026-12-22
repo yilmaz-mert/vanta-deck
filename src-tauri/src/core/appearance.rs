@@ -309,7 +309,8 @@ impl Appearance {
     }
 
     /// Hands the preferences (and the system's language) to the webview
-    /// before any of its scripts run.
+    /// before any of its scripts run. Only our own page gets them: WebView2 runs
+    /// the script in every frame, a video's player page too.
     /// `held_back`: the window keeps its content hidden until the splash is over.
     /// `woke`: handed to the page as `window.__VANTA_WOKE__`, as JSON (no other text goes in).
     fn init_script(&self, system: Locale, held_back: bool, woke: Option<&serde_json::Value>) -> AppResult<String> {
@@ -328,6 +329,7 @@ impl Appearance {
         // first paint, i.e. before the app's own module scripts run.
         Ok(format!(
             r#"(() => {{
+  if (window.top !== window) return;
   const a = (window.__VANTA_APPEARANCE__ = {json});
   window.__VANTA_SYSTEM_LOCALE__ = "{system_tag}";{woke}
   const apply = () => {{
@@ -553,6 +555,17 @@ mod tests {
         assert_eq!(system.locale(Locale::Tr), Locale::Tr);
         let english = Appearance { language: Language::En, ..Appearance::default() };
         assert_eq!(english.locale(Locale::Tr), Locale::En);
+    }
+
+    /// WebView2 runs the script in embedded pages (a game's video) as well.
+    #[test]
+    fn what_the_last_window_left_is_given_to_our_own_page_only() -> AppResult<()> {
+        let left = serde_json::json!({ "history": [{ "title": "Hades II" }] });
+        let script = Appearance::default().init_script(Locale::Tr, false, Some(&left))?;
+        let guard = script.find("if (window.top !== window) return;");
+        let first = script.find("window.__VANTA_");
+        assert!(guard.is_some() && guard < first, "{script}");
+        Ok(())
     }
 
     #[test]
