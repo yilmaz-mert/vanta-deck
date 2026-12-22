@@ -493,6 +493,17 @@ pub fn import_sessions(conn: &mut Connection, game_id: &str, sessions: &[PlaySpa
     Ok(added)
 }
 
+/// Takes a last-played date another program knows, when it is newer than ours
+/// by more than a minute: both saw the same session end, and our own end
+/// stands. A date in the future (`now`) is none. Returns whether it was taken.
+pub fn raise_last_played(conn: &Connection, id: &str, at: i64, now: i64) -> AppResult<bool> {
+    let changed = conn.execute(
+        "UPDATE games SET last_played_at = ?2 WHERE id = ?1 AND ?2 > coalesce(last_played_at, 0) + 60 AND ?2 <= ?3",
+        params![id, at, now],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Removes a session that never really started (the launch failed).
 pub fn delete_session(conn: &Connection, session_id: i64) -> AppResult<()> {
     conn.execute("DELETE FROM play_sessions WHERE id = ?1 AND ended_at IS NULL", [session_id])?;
@@ -724,6 +735,24 @@ mod tests {
 
     fn beat(session_id: i64, last_seen_at: i64, played_secs: u64) -> Heartbeat {
         Heartbeat { session_id, last_seen_at, played_secs }
+    }
+
+    #[test]
+    fn another_programs_date_counts_only_when_it_is_newer() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\Games\\Hades.exe")], 10)?;
+            let id = &ids[0];
+            assert!(raise_last_played(c, id, 5_000, 20_000)?, "nothing known yet");
+            assert_eq!(get_game(c, id)?.last_played_at, Some(5_000));
+            for (at, why) in [(4_000, "older"), (5_004, "the same end, a few seconds apart"), (20_001, "in the future")] {
+                assert!(!raise_last_played(c, id, at, 20_000)?, "{why}");
+            }
+            assert!(raise_last_played(c, id, 9_000, 20_000)?);
+            let game = get_game(c, id)?;
+            assert_eq!((game.last_played_at, game.total_playtime_secs), (Some(9_000), 0), "no playtime comes with it");
+            Ok(())
+        })
     }
 
     #[test]

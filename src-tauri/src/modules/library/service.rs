@@ -79,6 +79,9 @@ const SHRINK_AFTER: Duration = Duration::from_secs(25);
 const OLD_PICTURE_KEPT: Duration = Duration::from_secs(2);
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
+/// After a Steam game ended, before Steam's own date is looked at: Steam writes
+/// it a few seconds later.
+const STEAM_DATE_AFTER: Duration = Duration::from_secs(10);
 /// How often the process table is searched for games started outside
 /// Vanta Deck. With sessions running (2 s polls) this is every other poll.
 const WATCH_INTERVAL: Duration = Duration::from_secs(4);
@@ -530,8 +533,9 @@ impl Library {
         });
     }
 
-    /// Fills the missing app ids of Steam games from the local manifests.
-    /// Best effort: a failure only means the game starts from its `.exe`.
+    /// Fills the missing app ids of Steam games from the local manifests, and
+    /// takes the newer last-played dates in them. Best effort: a failure only
+    /// means the game starts from its `.exe` and keeps the date it has.
     pub async fn discover_steam_ids(&self) {
         let _turn = self.discovery_turn.lock().await;
         if let Err(err) = self.try_discover_steam_ids().await {
@@ -539,6 +543,10 @@ impl Library {
         }
         if let Err(err) = self.link_store_games().await {
             tracing::warn!(error = %err, "could not read the other stores' records");
+        }
+        match self.list().await {
+            Ok(games) => self.take_steam_dates(games).await,
+            Err(err) => tracing::warn!(error = %err, "could not list the games for Steam's dates"),
         }
     }
 
@@ -559,6 +567,27 @@ impl Library {
             .await?;
         self.changed();
         Ok(())
+    }
+
+    /// Steam's own last-played date for the ones of `games` it has installed,
+    /// where it is newer than ours (played without Vanta Deck). The playtime
+    /// stays: only our own sessions count into it.
+    async fn take_steam_dates(&self, games: Vec<Game>) {
+        let taken = async {
+            let dates = blocking(move || Ok(steam::last_played(games.iter().map(|g| (g.id.as_str(), g.install_dir.as_str()))))).await?;
+            let now = unix_now();
+            self.db
+                .run(move |c| dates.iter().try_fold(0u32, |taken, (id, at)| Ok(taken + u32::from(repo::raise_last_played(c, id, *at, now)?))))
+                .await
+        };
+        match taken.await {
+            Ok(0) => {}
+            Ok(taken) => {
+                tracing::info!(taken, "newer last-played dates taken from Steam");
+                self.changed();
+            }
+            Err(err) => tracing::warn!(error = %err, "could not take Steam's last-played dates"),
+        }
     }
 
     // ── Other stores (Step 16 F1) ────────────────────────────────────────
@@ -1406,6 +1435,7 @@ impl Library {
 
     async fn finish(&self, session: FinishedSession) {
         let FinishedSession { game_id, title, session_id, ended_at, duration_secs, discard } = session;
+        let ended = game_id.clone();
         let recorded = self
             .db
             .run(move |c| {
@@ -1431,6 +1461,23 @@ impl Library {
         self.bus.publish(event);
         self.emit(GAME_STATUS_EVENT, GameStatus { game_id, running: false, started_at: None });
         self.changed();
+        if !discard {
+            self.look_at_steams_date(ended);
+        }
+    }
+
+    /// Our session may have ended before the game did; Steam's date tells.
+    fn look_at_steams_date(&self, game_id: String) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(STEAM_DATE_AFTER).await;
+            // Removed meanwhile: nothing to date.
+            if let Ok(game) = library.game(&game_id).await
+                && game.store == Some(Store::Steam)
+            {
+                library.take_steam_dates(vec![game]).await;
+            }
+        });
     }
 
     async fn heartbeat(&self) {
