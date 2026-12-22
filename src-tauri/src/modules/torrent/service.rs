@@ -998,11 +998,11 @@ impl Torrents {
         let id = self.inner.db.run(move |c| repo::insert_completed(c, &record)).await?;
         let torrent_id = handle.id();
         lock(&self.inner.meter).complete(torrent_id);
-        if session.delete(TorrentIdOrHash::Id(torrent_id), false).await.is_err() {
-            if let Err(err) = self.inner.db.run(move |c| repo::delete_completed(c, id)).await {
-                tracing::warn!(error = %err, "could not drop the record of a download still in the engine");
+        if let Err(err) = leave_engine(session, handle).await {
+            if let Err(drop_err) = self.inner.db.run(move |c| repo::delete_completed(c, id)).await {
+                tracing::warn!(error = %drop_err, "could not drop the record of a download still in the engine");
             }
-            return Err(AppError::Remote("İndirme motoru dosyaları bırakamadı".into()));
+            return Err(err);
         }
         lock(&self.inner.settled).remove(&torrent_id);
         self.let_go(Some(torrent_id)).await;
@@ -1258,7 +1258,7 @@ impl Torrents {
         blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
             let setup = payload::detect(&folder).setup(&folder, None)?;
-            installer::verify(&folder, &setup.manifests, progress)
+            installer::verify(&folder, &setup.manifests, &record.files, progress)
         })
         .await
     }
@@ -1278,7 +1278,7 @@ impl Torrents {
             if manifests.is_empty() {
                 return Err(AppError::NotFound("Kurulu oyunun MD5 listesi".into()));
             }
-            installer::verify(&target, &manifests, progress)
+            installer::verify(&target, &manifests, &[], progress)
         })
         .await;
         lock(&self.inner.verifying).remove(&id);
@@ -1890,7 +1890,7 @@ impl Torrents {
             if manifests.is_empty() {
                 return Ok(0);
             }
-            let report = installer::verify(&target, &manifests, progress)?;
+            let report = installer::verify(&target, &manifests, &[], progress)?;
             Ok(report.corrupt.saturating_add(report.missing).saturating_add(report.rejected))
         })
         .await;
@@ -2279,6 +2279,24 @@ async fn start(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> AppResul
     session.unpause(handle).await.map_err(fixed_error("İndirme sürdürülemedi"))
 }
 
+/// Takes a finished download out of the engine; its files stay. The engine
+/// made a file for everything in the torrent, also for what the user left
+/// out: those go.
+async fn leave_engine(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> AppResult<()> {
+    // Two names that differ only in case are one file on Windows.
+    let chosen: HashSet<String> = torrent_files(handle, true)?.into_iter().map(|file| file.path.to_lowercase()).collect();
+    let mut left_out = torrent_files(handle, false)?;
+    left_out.retain(|file| !chosen.contains(&file.path.to_lowercase()));
+    let folder = handle.output_folder().to_path_buf();
+    session.delete(TorrentIdOrHash::Id(handle.id()), false).await.map_err(fixed_error("İndirme motoru dosyaları bırakamadı"))?;
+    if !left_out.is_empty()
+        && let Err(err) = blocking(move || installer::delete_listed(&folder, &left_out)).await
+    {
+        tracing::warn!(error = %err, "could not delete the empty files of a download that were not chosen");
+    }
+    Ok(())
+}
+
 /// What "resume all" starts: what is paused and unfinished, and what failed.
 fn resumes_with_all(state: &TorrentStatsState, paused: bool, finished: bool) -> bool {
     matches!(state, TorrentStatsState::Error) || (paused && !finished)
@@ -2398,17 +2416,7 @@ fn chosen_pieces(handle: &ManagedTorrent, total: usize) -> Option<Vec<usize>> {
 /// What a finished torrent downloaded: its files (padding and files left
 /// out by the user's selection excluded), relative to its folder.
 fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRecord> {
-    let only = handle.only_files();
-    let files = handle
-        .with_metadata(|meta| {
-            meta.file_infos
-                .iter()
-                .enumerate()
-                .filter(|(index, file)| !file.attrs.padding && only.as_ref().is_none_or(|o| o.contains(index)))
-                .map(|(_, file)| CompletedFile { path: relative_path(&file.relative_filename), bytes: file.len })
-                .collect::<Vec<_>>()
-        })
-        .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))?;
+    let files = torrent_files(handle, true)?;
     Ok(CompletedRecord {
         info_hash: handle.info_hash().as_string(),
         name: name_of(handle),
@@ -2420,6 +2428,21 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
         engine_failed: None,
         setup_wiped: false,
     })
+}
+
+/// The files the user chose (`chosen`), or the ones left out; never padding.
+fn torrent_files(handle: &ManagedTorrent, chosen: bool) -> AppResult<Vec<CompletedFile>> {
+    let only = handle.only_files();
+    handle
+        .with_metadata(|meta| {
+            meta.file_infos
+                .iter()
+                .enumerate()
+                .filter(|(index, file)| !file.attrs.padding && only.as_ref().is_none_or(|o| o.contains(index)) == chosen)
+                .map(|(_, file)| CompletedFile { path: relative_path(&file.relative_filename), bytes: file.len })
+                .collect()
+        })
+        .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))
 }
 
 /// `a\b\c.bin` → `a/b/c.bin` (only plain parts are kept).
@@ -2707,6 +2730,18 @@ mod tests {
     use super::super::model::Installed;
     use super::*;
 
+    /// A session that talks to nobody.
+    fn offline() -> SessionOptions {
+        SessionOptions {
+            dht: None,
+            persistence: None,
+            listen: None,
+            disable_trackers: true,
+            disable_local_service_discovery: true,
+            ..SessionOptions::default()
+        }
+    }
+
     #[test]
     fn shown_progress_counts_data_in_flight_but_never_reaches_the_total_early() {
         const MIB: u64 = 1_048_576;
@@ -2794,11 +2829,9 @@ mod tests {
         let options = CreateTorrentOptions { piece_length: Some(PIECE), ..CreateTorrentOptions::default() };
         let torrent = create_torrent(&seed_dir, options, &BlockingSpawner::new(2)).await.and_then(|t| t.as_bytes()).map_err(&failed)?;
 
-        let offline = || SessionOptions { disable_trackers: true, disable_local_service_discovery: true, ..SessionOptions::default() };
-        let offline = || SessionOptions { dht: None, persistence: None, ..offline() };
         let listen = ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ..ListenerOptions::default() };
         let seeder = Session::new_with_opts(seed_dir.clone(), SessionOptions { listen: Some(listen), ..offline() }).await.map_err(&failed)?;
-        let getter = Session::new_with_opts(get_dir.clone(), SessionOptions { listen: None, ..offline() }).await.map_err(&failed)?;
+        let getter = Session::new_with_opts(get_dir.clone(), offline()).await.map_err(&failed)?;
         let add = |dir: &Path| AddTorrentOptions { output_folder: Some(dir.to_string_lossy().into_owned()), overwrite: true, ..AddTorrentOptions::default() };
         seeder.add_torrent(AddTorrent::from_bytes(torrent.clone()), Some(add(&seed_dir))).await.map_err(&failed)?;
         let port = seeder.listen_addr().map(|a| a.port()).ok_or_else(|| AppError::NotFound("port".into()))?;
@@ -2853,6 +2886,61 @@ mod tests {
         seeder.stop().await;
         assert!(std::fs::read(get_dir.join("game.bin"))? == bytes, "every byte is there");
         drop((api, handle, getter, seeder));
+        drop(std::fs::remove_dir_all(&base));
+        Ok(())
+    }
+
+    /// The real engine makes every file of a torrent, also the ones the user
+    /// left out: one that shares a piece with a chosen file even gets its
+    /// full length.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_download_leaves_nothing_of_the_files_left_out() -> AppResult<()> {
+        use librqbit::{CreateTorrentOptions, create_torrent, spawn_utils::BlockingSpawner};
+
+        const PIECE: u32 = 64 * 1024;
+        let base = crate::core::test_support::scratch("torrent-left-out")?;
+        let (made, got) = (base.join("made"), base.join("got"));
+        std::fs::create_dir_all(made.join("extra"))?;
+        std::fs::create_dir_all(&got)?;
+        // `extra/a.bin` ends in the piece `b.bin` begins in.
+        std::fs::write(made.join("extra").join("a.bin"), vec![1_u8; 100_000])?;
+        std::fs::write(made.join("b.bin"), vec![2_u8; 100_000])?;
+        let failed = fixed_error::<anyhow::Error>("test");
+        let options = CreateTorrentOptions { piece_length: Some(PIECE), ..CreateTorrentOptions::default() };
+        let torrent = create_torrent(&made, options, &BlockingSpawner::new(2)).await.and_then(|t| t.as_bytes()).map_err(&failed)?;
+        let session = Session::new_with_opts(got.clone(), offline()).await.map_err(&failed)?;
+        let listed = session
+            .add_torrent(AddTorrent::from_bytes(torrent.clone()), Some(AddTorrentOptions { list_only: true, ..AddTorrentOptions::default() }))
+            .await
+            .map_err(&failed)?;
+        let AddTorrentResponse::ListOnly(listed) = listed else { return Err(AppError::Conflict("listed".into())) };
+        let names: Vec<String> = listed.info.iter_file_details().map(|d| d.filename.to_vec().join("/")).collect();
+        let chosen = names.iter().position(|name| name == "b.bin").ok_or_else(|| AppError::NotFound("b.bin".into()))?;
+        // The chosen file is there already, so the check finds it complete.
+        std::fs::copy(made.join("b.bin"), got.join("b.bin"))?;
+        std::fs::create_dir_all(got.join("extra"))?;
+        std::fs::copy(made.join("extra").join("a.bin"), got.join("extra").join("a.bin"))?;
+        let options = AddTorrentOptions {
+            output_folder: Some(got.to_string_lossy().into_owned()),
+            overwrite: true,
+            only_files: Some(vec![chosen]),
+            ..AddTorrentOptions::default()
+        };
+        let added = session.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await.map_err(&failed)?;
+        let AddTorrentResponse::Added(_, handle) = added else { return Err(AppError::Conflict("added".into())) };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !handle.stats().finished {
+            assert!(Instant::now() < deadline, "never finished: {:?}", handle.stats().state);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let record = completed_record(&handle, 0)?;
+        assert_eq!(record.files, [CompletedFile { path: "b.bin".into(), bytes: 100_000 }]);
+        assert!(got.join("extra").join("a.bin").exists());
+        leave_engine(&session, &handle).await?;
+        assert!(!got.join("extra").exists(), "the file left out and its folder are gone");
+        assert_eq!(std::fs::read(got.join("b.bin"))?, vec![2_u8; 100_000]);
+        session.stop().await;
+        drop((handle, session));
         drop(std::fs::remove_dir_all(&base));
         Ok(())
     }

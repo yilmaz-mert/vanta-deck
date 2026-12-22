@@ -34,6 +34,7 @@
 //!
 //! Links and junctions are never followed by any walk here.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -344,9 +345,13 @@ fn plain_file(path: &Path) -> Option<u64> {
 }
 
 /// Checks every file the manifests list against its MD5. `root` is the
-/// download's folder; entries leaving it are counted as rejected. Blocking.
-pub fn verify(root: &Path, manifests: &[PathBuf], mut on_progress: impl FnMut(&VerifyProgress)) -> AppResult<VerifyReport> {
+/// download's folder; entries leaving it are counted as rejected. Files that
+/// are not in `chosen` were never downloaded (the user left them out): they
+/// are neither read nor counted. An empty `chosen` checks every entry.
+/// Blocking.
+pub fn verify(root: &Path, manifests: &[PathBuf], chosen: &[CompletedFile], mut on_progress: impl FnMut(&VerifyProgress)) -> AppResult<VerifyReport> {
     let mut report = VerifyReport { no_manifest: manifests.is_empty(), ..VerifyReport::default() };
+    let chosen: HashSet<String> = chosen.iter().map(|file| file.path.to_lowercase()).collect();
     let mut jobs: Vec<(String, Option<PathBuf>, [u8; 16])> = Vec::new();
     for manifest in manifests {
         let Some(size) = plain_file(manifest) else { continue };
@@ -359,6 +364,11 @@ pub fn verify(root: &Path, manifests: &[PathBuf], mut on_progress: impl FnMut(&V
             let target = resolve_entry(root, base, &entry.path);
             if target.is_none() {
                 report.rejected += 1;
+                continue;
+            }
+            let within = target.as_deref().and_then(|path| path.strip_prefix(root).ok());
+            let within = within.map(|path| path.to_string_lossy().replace('\\', "/").to_lowercase());
+            if !chosen.is_empty() && within.is_some_and(|path| !chosen.contains(&path)) {
                 continue;
             }
             jobs.push((entry.path, target, entry.md5));
@@ -758,14 +768,39 @@ mod tests {
         );
         write(&root.join("MD5").join("fitgirl-bins.md5"), manifest.as_bytes())?;
         let mut seen = Vec::new();
-        let report = verify(&root, &[root.join("MD5").join("fitgirl-bins.md5")], |p| seen.push(p.clone()))?;
+        let report = verify(&root, &[root.join("MD5").join("fitgirl-bins.md5")], &[], |p| seen.push(p.clone()))?;
         assert_eq!((report.ok, report.corrupt, report.missing, report.rejected), (2, 1, 1, 1));
         assert_eq!(report.problems, [r"..\fg-02.bin", r"..\fg-03.bin"]);
         let last = seen.last().ok_or_else(|| AppError::NotFound("progress".into()))?;
         assert_eq!((last.files_done, last.files_total), (4, 4));
         assert_eq!(last.bytes_done, last.bytes_total);
         assert!(!report.no_manifest);
-        assert!(verify(&root, &[], |_| {})?.no_manifest);
+        assert!(verify(&root, &[], &[], |_| {})?.no_manifest);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn verification_leaves_out_what_the_user_did_not_choose() -> AppResult<()> {
+        let root = scratch("verify-chosen")?;
+        write(&root.join("FG-01.bin"), b"first part")?;
+        // What the engine leaves of a file that was not chosen.
+        write(&root.join("fg-optional-french.bin"), b"")?;
+        let manifest = format!(
+            "{} *..\\fg-01.bin\n{} *..\\fg-optional-french.bin\n{} *..\\fg-optional-german.bin\n{} *..\\fg-02.bin\n",
+            md5_hex(b"first part"),
+            md5_hex(b"french"),
+            md5_hex(b"german"),
+            md5_hex(b"second part"),
+        );
+        let manifest_file = root.join("MD5").join("fitgirl-bins.md5");
+        write(&manifest_file, manifest.as_bytes())?;
+        let chosen = ["fg-01.bin", "fg-02.bin", "MD5/fitgirl-bins.md5"].map(|path| CompletedFile { path: path.into(), bytes: 1 });
+        let mut last = None;
+        let report = verify(&root, &[manifest_file], &chosen, |p| last = Some((p.files_done, p.files_total)))?;
+        assert_eq!((report.ok, report.corrupt, report.missing, report.rejected), (1, 0, 1, 0));
+        assert_eq!(report.problems, [r"..\fg-02.bin"], "a chosen file that is gone is still a problem");
+        assert_eq!(last, Some((2, 2)));
         fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -867,7 +902,7 @@ mod tests {
         write(&game.join("_Redist").join("QuickSFV.EXE"), b"x")?;
         let manifests = installed_manifests(&game);
         assert_eq!(manifests, [game.join("_Redist").join("fitgirl.md5")]);
-        let report = verify(&game, &manifests, |_| {})?;
+        let report = verify(&game, &manifests, &[], |_| {})?;
         assert_eq!((report.ok, report.corrupt, report.missing, report.rejected), (2, 0, 0, 0));
         assert!(installed_manifests(&game.join("Game_Data")).is_empty());
         fs::remove_dir_all(game)?;
