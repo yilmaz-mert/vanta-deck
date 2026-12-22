@@ -13,7 +13,6 @@ export function lineText({ hardware: t }: Messages, { kind, source, temp, duty, 
       return { text: duty === 0 ? lines.curveStops(sensor) : lines.curve(sensor, to), warn: false };
     }
     case "fixed":
-    case "hand":
     case "boost":
       return { text: lines[kind](to), warn: false };
     case "calibrating":

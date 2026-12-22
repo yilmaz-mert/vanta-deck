@@ -43,7 +43,7 @@ export function sceneOf(state: HardwareState, answer: ServiceAnswer): Scene {
 }
 
 /** Who runs the fans right now, most pressing first: the one sentence at the top. */
-export type Situation = Exclude<Scene, "setup" | "fans"> | "critical" | "boost" | "calibrating" | "paused" | "held" | "board" | "profile";
+export type Situation = Exclude<Scene, "setup" | "fans"> | "critical" | "boost" | "calibrating" | "held" | "board" | "profile";
 
 export function situationOf(state: HardwareState, live: LiveHardwareService | null, answer: ServiceAnswer): Situation {
   const scene = sceneOf(state, answer);
@@ -53,7 +53,6 @@ export function situationOf(state: HardwareState, live: LiveHardwareService | nu
   if (engine?.critical === true) return "critical";
   if ((engine?.boostSecsLeft ?? 0) > 0) return "boost";
   if (engine != null && engine.calibration !== null) return "calibrating";
-  if (engine?.paused === true) return "paused";
   if (state.heldProfile !== null) return "held";
   return state.activeProfile === BOARD ? "board" : "profile";
 }
@@ -102,11 +101,11 @@ export function canRepair(code: string | undefined): boolean {
 
 // ── Profiles ──────────────────────────────────────────────────────────────
 
-/** Whether picking the profile that already shows as picked does something: a rule holds another one, or an older version paused the service. */
-export const canPickAgain = (state: Pick<HardwareState, "activeProfile" | "heldProfile">, shown: string): boolean => state.heldProfile !== null || shown !== state.activeProfile;
+/** Whether picking the profile that already shows as picked does something: a rule holds another one. */
+export const canPickAgain = (state: Pick<HardwareState, "heldProfile">): boolean => state.heldProfile !== null;
 
 /** The profiles the command palette offers. */
-export const pickable = (state: HardwareState): FanProfile[] => state.profiles.filter((p) => p.id !== state.activeProfile || canPickAgain(state, p.id));
+export const pickable = (state: HardwareState): FanProfile[] => state.profiles.filter((p) => p.id !== state.activeProfile || canPickAgain(state));
 
 // ── Fans ──────────────────────────────────────────────────────────────────
 
@@ -200,7 +199,7 @@ export const orderToSave = (rows: readonly FanRow[]): string[] => rows.filter((f
 
 /** Why a fan turns as it does, for one line of text. */
 export interface FanLine {
-  kind: "curve" | "fixed" | "stopped" | "board" | "hand" | "identify" | "calibrating" | "queued" | "boost" | "critical" | "lostSensor" | "stalled" | "readOnly" | "empty" | "unknown";
+  kind: "curve" | "fixed" | "stopped" | "board" | "identify" | "calibrating" | "queued" | "boost" | "critical" | "lostSensor" | "stalled" | "readOnly" | "empty" | "unknown";
   /** The sensor the curve follows right now, and what it says. */
   source: "cpu" | "gpu" | null;
   temp: number | null;
@@ -232,8 +231,6 @@ export function fanLine(fan: FanRow, telemetry: HardwareTelemetry | null): FanLi
     case "lostSensor":
     case "calibrating":
       return line(status.control, { duty });
-    case "override":
-      return line("hand", { duty });
     case "fixed":
       return duty === 0 ? line("stopped") : line("fixed", { duty });
     case "curve": {

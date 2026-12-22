@@ -7,9 +7,7 @@
 //! 2. critical temperature → 100 %,
 //! 3. boost → 100 %,
 //! 4. "which fan is this?" → 80 % for a moment,
-//! 5. paused → the BIOS,
-//! 6. a duty set by hand,
-//! 7. the profile; a lost sensor → the safe duty.
+//! 5. the profile; a lost sensor → the safe duty.
 //!
 //! Safety never waits for the ramp. Everything else does.
 //!
@@ -80,7 +78,6 @@ pub enum Control {
     Bios,
     Fixed,
     Curve,
-    Override,
     Identify,
     Calibrating,
     Boost,
@@ -106,7 +103,6 @@ pub struct FanStatus {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EngineStatus {
-    pub paused: bool,
     pub critical: bool,
     pub boost_secs_left: u32,
     pub calibration: Option<Progress>,
@@ -155,14 +151,12 @@ pub struct Engine {
     sensors: Sensors,
     fans: BTreeMap<FanId, Fan>,
     controllable: BTreeSet<FanId>,
-    overrides: BTreeMap<FanId, u8>,
     identifying: Option<(FanId, f32)>,
     boost_left: f32,
     calibration: Option<Run>,
     calibrations: BTreeMap<FanId, Calibration>,
     calibration_changed: bool,
     calibration_too_hot: bool,
-    paused: bool,
     critical: bool,
     uptime: f32,
 }
@@ -176,50 +170,32 @@ impl Engine {
             sensors: Sensors::default(),
             fans: BTreeMap::new(),
             controllable: BTreeSet::new(),
-            overrides: BTreeMap::new(),
             identifying: None,
             boost_left: 0.0,
             calibration: None,
             calibrations,
             calibration_changed: false,
             calibration_too_hot: false,
-            paused: false,
             critical: false,
             uptime: 0.0,
         })
     }
 
-    /// Keeps the fans' present speed, so a change is a ramp and not a jump, and
-    /// a pause: only the user lifts that.
+    /// Keeps the fans' present speed, so a change is a ramp and not a jump.
     pub fn configure(&mut self, config: &Config) -> HwResult<()> {
         let profile = config.profile(&config.active_profile)?;
         self.critical_temp = f32::from(config.critical_temp_c);
         self.lost_duty = config.lost_sensor_duty;
         self.profile = profile;
-        self.overrides.clear();
         Ok(())
     }
 
-    /// Choosing a profile also ends what was set by hand and the pause.
     pub fn set_profile(&mut self, profile: Profile) {
         self.profile = profile;
-        self.overrides.clear();
-        self.paused = false;
     }
 
     pub fn profile_id(&self) -> &str {
         &self.profile.id
-    }
-
-    /// `None` gives the fan back to the profile.
-    pub fn set_override(&mut self, fan: &str, duty: Option<u8>) -> HwResult<()> {
-        self.check_fan(fan)?;
-        match duty {
-            Some(duty) if duty > 100 => return Err(HwError::BadRequest("duty > 100".into())),
-            Some(duty) => self.overrides.insert(fan.to_owned(), duty),
-            None => self.overrides.remove(fan),
-        };
-        Ok(())
     }
 
     pub fn identify(&mut self, fan: &str) -> HwResult<()> {
@@ -262,17 +238,6 @@ impl Engine {
         let secs = secs.min(MAX_BOOST_SECS) as f32;
         self.boost_left = secs;
         if secs > 0.0 {
-            self.end_calibration();
-        }
-    }
-
-    /// Every fan back to the BIOS until it is lifted or a profile is chosen.
-    pub fn pause(&mut self, paused: bool) {
-        self.paused = paused;
-        if paused {
-            self.boost_left = 0.0;
-            self.identifying = None;
-            self.overrides.clear();
             self.end_calibration();
         }
     }
@@ -334,7 +299,6 @@ impl Engine {
             }
         }
         EngineStatus {
-            paused: self.paused,
             critical: self.critical,
             #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0-600")]
             boost_secs_left: self.boost_left.ceil() as u32,
@@ -428,8 +392,7 @@ impl Engine {
             return Wanted::Now(duty, Control::Calibrating);
         }
         let identified = self.identifying.as_ref().is_some_and(|(current, _)| current == id);
-        let by_hand = self.overrides.get(id).copied();
-        let ours = self.boost_left > 0.0 || identified || (!self.paused && (by_hand.is_some() || settings.mode != FanMode::Bios));
+        let ours = self.boost_left > 0.0 || identified || settings.mode != FanMode::Bios;
         if !ours {
             return Wanted::Bios;
         }
@@ -441,9 +404,6 @@ impl Engine {
         }
         if identified {
             return Wanted::Now(IDENTIFY_DUTY, Control::Identify);
-        }
-        if let Some(duty) = by_hand {
-            return Wanted::Ramped(f32::from(duty), Control::Override);
         }
         match &settings.mode {
             FanMode::Bios => Wanted::Bios,
@@ -578,7 +538,7 @@ mod tests {
     use super::*;
     use crate::config::{CPU, Combine, CurvePoint, GPU};
     use crate::model::{CpuReading, GpuReading};
-    use crate::profiles::{BIOS, GAMING, MAX, SILENT, builtin};
+    use crate::profiles::{BIOS, MAX, SILENT};
 
     const FAN: &str = "nct6798d/1";
     const OTHER: &str = "nct6798d/2";
@@ -849,8 +809,6 @@ mod tests {
             let mut world = World::new(settings)?;
             world.readings.fans.iter_mut().for_each(|fan| fan.cpu = true);
             assert_eq!(world.run(5), Some(Command::Duty(CPU_FLOOR)));
-            world.engine.set_override(FAN, Some(0))?;
-            assert_eq!(world.run(5), Some(Command::Duty(CPU_FLOOR)), "nor by hand");
             assert_eq!(world.engine.status().fans.get(FAN).and_then(|fan| fan.floor_duty), Some(CPU_FLOOR));
         }
         Ok(())
@@ -894,38 +852,6 @@ mod tests {
         assert_eq!(world.engine.status().boost_secs_left, MAX_BOOST_SECS);
         world.engine.boost(0);
         assert_eq!(world.tick(), Some(Command::Bios));
-        Ok(())
-    }
-
-    #[test]
-    fn pausing_gives_everything_back_until_a_profile_is_chosen() -> HwResult<()> {
-        let mut world = World::builtin(GAMING)?;
-        world.run(3);
-        world.engine.set_override(FAN, Some(60))?;
-        world.engine.boost(60);
-        world.engine.pause(true);
-        assert_eq!(world.tick(), Some(Command::Bios));
-        assert!(world.engine.status().paused);
-        world.engine.pause(false);
-        assert!(matches!(world.tick(), Some(Command::Duty(_))));
-        world.engine.pause(true);
-        world.engine.set_profile(builtin(MAX).ok_or(HwError::UnknownProfile(MAX.into()))?);
-        assert_eq!(world.run(2), Some(Command::Duty(100)));
-        assert!(!world.engine.status().paused);
-        Ok(())
-    }
-
-    #[test]
-    fn a_duty_set_by_hand_wins_until_it_is_cleared_but_not_over_the_critical_temperature() -> HwResult<()> {
-        let mut world = World::new(direct())?;
-        world.temps(Some(50.0), None).tick();
-        world.engine.set_override(FAN, Some(65))?;
-        assert_eq!(world.run(2), Some(Command::Duty(65)));
-        assert_eq!(world.temps(Some(95.0), None).tick(), Some(Command::Duty(100)));
-        world.temps(Some(50.0), None).run(2);
-        world.engine.set_override(FAN, None)?;
-        assert_eq!(world.run(2), Some(Command::Duty(40)));
-        assert!(matches!(world.engine.set_override(FAN, Some(101)), Err(HwError::BadRequest(_))));
         Ok(())
     }
 

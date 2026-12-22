@@ -30,11 +30,6 @@ pub enum Request {
     SetProfile {
         profile: String,
     },
-    /// `duty: null` gives the fan back to the profile.
-    SetFanOverride {
-        fan: FanId,
-        duty: Option<u8>,
-    },
     IdentifyFan {
         fan: FanId,
     },
@@ -45,9 +40,6 @@ pub enum Request {
     /// 0 ends it.
     Boost {
         seconds: u32,
-    },
-    PauseBios {
-        paused: bool,
     },
     ReloadConfig,
 }
@@ -131,12 +123,9 @@ mod tests {
         for (line, request) in [
             (r#"{"cmd":"status"}"#, Request::Status),
             (r#"{"cmd":"set_profile","profile":"silent"}"#, Request::SetProfile { profile: "silent".into() }),
-            (r#"{"cmd":"set_fan_override","fan":"a/1","duty":60}"#, Request::SetFanOverride { fan: "a/1".into(), duty: Some(60) }),
-            (r#"{"cmd":"set_fan_override","fan":"a/1","duty":null}"#, Request::SetFanOverride { fan: "a/1".into(), duty: None }),
             (r#"{"cmd":"identify_fan","fan":"a/1"}"#, Request::IdentifyFan { fan: "a/1".into() }),
             (r#"{"cmd":"calibrate","fans":["a/1"]}"#, Request::Calibrate { fans: vec!["a/1".into()] }),
             (r#"{"cmd":"boost","seconds":60}"#, Request::Boost { seconds: 60 }),
-            (r#"{"cmd":"pause_bios","paused":true}"#, Request::PauseBios { paused: true }),
             (r#"{"cmd":"reload_config"}"#, Request::ReloadConfig),
         ] {
             assert_eq!(Request::parse(line.as_bytes())?, request);
@@ -167,7 +156,7 @@ mod tests {
             r#"{"cmd":"boost"}"#,
             r#"{"cmd":"boost","seconds":-1}"#,
             r#"{"cmd":"set_profile","profile":"silent","config":"C:\\x"}"#,
-            r#"{"cmd":"set_fan_override","fan":"a/1","duty":300}"#,
+            r#"{"cmd":"set_fan_duty","fan":"a/1","duty":60}"#,
         ] {
             assert!(matches!(Request::parse(line.as_bytes()), Err(HwError::BadRequest(_))), "{line}");
         }
@@ -195,6 +184,9 @@ mod tests {
         // A newer service may say more than this app knows.
         let newer = br#"{"status":{"version":"9.0","profile":"silent","future":1,"readings":{"cpu":{"name":"x","cores":8}}}}"#;
         assert_eq!(Response::parse(newer)?.into_result().map(|s| s.version), Ok("9.0".into()));
+        // An older one too.
+        let older = br#"{"status":{"version":"0.2.4","engine":{"paused":false,"critical":true}}}"#;
+        assert_eq!(Response::parse(older)?.into_result().map(|s| s.engine.critical), Ok(true));
         Ok(())
     }
 }

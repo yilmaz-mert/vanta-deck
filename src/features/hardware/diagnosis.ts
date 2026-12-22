@@ -25,7 +25,7 @@ export function hardwareDiagnosis(app: string, state: HardwareState, telemetry: 
 
   const { engine, driver, controlError } = live;
   const problems = [...engine.warnings, ...driver.problems, ...(controlError === null ? [] : [controlError])].map((p) => p.code);
-  const doing = [engine.critical && "critical", engine.boostSecsLeft > 0 && "boost", engine.calibration !== null && `calibrating ${engine.calibration.fan}`, engine.paused && "paused"].filter(Boolean);
+  const doing = [engine.critical && "critical", engine.boostSecsLeft > 0 && "boost", engine.calibration !== null && `calibrating ${engine.calibration.fan}`].filter(Boolean);
   lines.push(
     `  running profile: ${live.profile}, driver connected: ${yes(driver.connected)}, now: ${doing.join(", ") || "nothing special"}`,
     `  problems: ${[...new Set(problems)].join(", ") || "none"}`,

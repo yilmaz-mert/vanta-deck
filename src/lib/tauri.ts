@@ -1751,7 +1751,7 @@ export interface HardwareProblem {
 }
 
 /** Why a fan does what it does (`vanta_hw_service::engine::Control`). */
-export type FanControl = "bios" | "fixed" | "curve" | "override" | "identify" | "calibrating" | "boost" | "critical" | "lostSensor";
+export type FanControl = "bios" | "fixed" | "curve" | "identify" | "calibrating" | "boost" | "critical" | "lostSensor";
 
 export interface FanStatus {
   control: FanControl;
@@ -1777,7 +1777,6 @@ export interface FanCalibration {
 export interface LiveHardwareService {
   profile: string;
   engine: {
-    paused: boolean;
     critical: boolean;
     boostSecsLeft: number;
     /** `fraction`: 0–1 over the whole run; `waiting`: whose turn comes later, missing from an older service. */

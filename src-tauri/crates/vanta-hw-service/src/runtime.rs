@@ -184,19 +184,10 @@ impl<B: HardwareBackend> Runtime<B> {
                 self.engine.set_profile(self.config.profile(&profile)?);
                 Ok(())
             }
-            Request::SetFanOverride { fan, duty } => self.engine.set_override(&fan, duty),
             Request::IdentifyFan { fan } => self.engine.identify(&fan),
             Request::Calibrate { fans } => self.engine.calibrate(fans),
             Request::Boost { seconds } => {
                 self.engine.boost(seconds);
-                Ok(())
-            }
-            Request::PauseBios { paused } => {
-                self.engine.pause(paused);
-                if paused {
-                    // At once, not at the next tick.
-                    self.release_all();
-                }
                 Ok(())
             }
             Request::ReloadConfig => {
@@ -588,8 +579,6 @@ mod tests {
         let ask = |runtime: &mut Runtime<MockBackend>, request: Request| runtime.handle(request).into_result().map_err(|e| e.code);
 
         assert_eq!(ask(&mut runtime, Request::Status).map(|s| (s.profile, s.readings.fans.len())), Ok(("max".into(), 2)));
-        assert!(ask(&mut runtime, Request::PauseBios { paused: true }).is_ok_and(|s| s.engine.paused));
-        assert!(world.all_bios(), "at once");
         assert!(ask(&mut runtime, Request::SetProfile { profile: "gaming".into() }).is_ok());
         ticks(&mut runtime, 2);
         assert!(!world.all_bios());
@@ -600,8 +589,7 @@ mod tests {
         assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|_| ()), Err("hardware.configInvalid".into()));
         assert_eq!(runtime.snapshot().profile, "gaming", "goes on with what it had");
         world.write_config(MAX_PROFILE)?;
-        assert!(ask(&mut runtime, Request::PauseBios { paused: true }).is_ok());
-        assert!(ask(&mut runtime, Request::ReloadConfig).is_ok_and(|s| s.profile == "max" && s.engine.paused), "new settings do not lift the pause");
+        assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|s| s.profile), Ok("max".into()));
         world.write_config("{}")?;
         assert_eq!(ask(&mut runtime, Request::ReloadConfig).map(|s| s.profile), Ok("bios".into()));
         runtime.tick(1.0);

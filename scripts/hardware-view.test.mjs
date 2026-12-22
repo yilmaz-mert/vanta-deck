@@ -77,7 +77,7 @@ const state = (patch = {}) => ({
 /** What the user said about a socket. */
 const label = (id, patch = {}) => ({ fanId: `nct6793d/${id}`, name: null, hidden: false, position: null, protected: false, ...patch });
 const fan = (id, patch = {}) => ({ id: `nct6793d/${id}`, label: `FAN${id}`, rpm: 900, dutyPercent: 40, controllable: true, ...patch });
-const engine = (patch = {}) => ({ paused: false, critical: false, boostSecsLeft: 0, calibration: null, fans: {}, warnings: [], ...patch });
+const engine = (patch = {}) => ({ critical: false, boostSecsLeft: 0, calibration: null, fans: {}, warnings: [], ...patch });
 const service = (patch = {}) => ({ profile: "balanced", engine: engine(), driver: { connected: true, problems: [] }, calibrations: {}, controlError: null, ...patch });
 const telemetry = (patch = {}, readings = {}) => ({
   seq: 1,
@@ -174,8 +174,7 @@ test("the big picture and the one sentence about it", () => {
   assert.equal(says({}, {}), "profile");
   assert.equal(says({ activeProfile: "bios" }, {}), "board");
   assert.equal(says({ heldProfile: "gaming" }, {}), "held");
-  assert.equal(says({ heldProfile: "gaming" }, { paused: true }), "paused");
-  assert.equal(says({}, { calibration: run, paused: true }), "calibrating");
+  assert.equal(says({ heldProfile: "gaming" }, { calibration: run }), "calibrating");
   assert.equal(says({}, { boostSecsLeft: 5 }), "boost");
   assert.equal(says({}, { boostSecsLeft: 5, critical: true }), "critical", "safety comes first");
   assert.deepEqual([says({}, null, "no"), says({ status: { state: "stopped" } }, null)], ["silent", "stopped"]);
@@ -183,8 +182,7 @@ test("the big picture and the one sentence about it", () => {
 
 test("while a rule holds the fans, the user's own profile can be picked again", () => {
   const held = state({ heldProfile: "gaming" });
-  assert.deepEqual([state(), held].map((s) => canPickAgain(s, "balanced")), [false, true]);
-  assert.equal(canPickAgain(state(), "bios"), true, "a paused service shows the motherboard");
+  assert.deepEqual([state(), held].map((s) => canPickAgain(s)), [false, true]);
   assert.deepEqual(pickable(state()).map((p) => p.id), ["bios", "gaming"]);
   assert.deepEqual(pickable(held).map((p) => p.id), ["bios", "balanced", "gaming"]);
 });
@@ -266,7 +264,7 @@ test("a fan's line says why it turns as it does", () => {
   assert.deepEqual(says({ goalDuty: undefined }), line("curve", { source: "gpu", temp: 52, duty: 40 }), "an older service has no goal");
   assert.deepEqual([says({ control: "fixed", goalDuty: 60 }), says({ control: "fixed", goalDuty: 0 })], [line("fixed", { duty: 60 }), line("stopped")]);
   for (const control of ["critical", "boost", "identify", "lostSensor"]) assert.equal(says({ control }).kind, control);
-  assert.deepEqual([says({ control: "bios" }).kind, says({ control: "override" }).kind], ["board", "hand"]);
+  assert.equal(says({ control: "bios" }).kind, "board");
   assert.equal(says({ stalled: true, control: "boost" }).kind, "stalled", "what is wrong comes first");
   assert.deepEqual([says({ control: "bios" }, { patch: { controllable: false } }).kind, says({}, { patch: { empty: true } }).kind], ["readOnly", "empty"]);
   assert.deepEqual([fanLine(fanRows(state(), socketsOf(telemetry()))[0], telemetry({ service: null })).kind], ["unknown"]);

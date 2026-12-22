@@ -145,8 +145,8 @@ impl<M: Machine> Engine<M> {
         let after = self.machine.ask(&Request::ReloadConfig)?;
         let held = lock(&self.held).clone();
         match held {
-            Some(profile) if !after.engine.paused => Ok(Some(self.machine.ask(&Request::SetProfile { profile })?)),
-            _ => Ok(Some(after)),
+            Some(profile) => Ok(Some(self.machine.ask(&Request::SetProfile { profile })?)),
+            None => Ok(Some(after)),
         }
     }
 
@@ -248,14 +248,11 @@ impl<M: Machine> Engine<M> {
 
     // ── Profiles and fans ────────────────────────────────────────────────
 
-    /// The user's own choice: it also ends a rule's profile and a pause.
+    /// The user's own choice: it also ends a rule's profile.
     pub fn set_profile(&self, id: &str) -> AppResult<Option<Snapshot>> {
         self.db.run_blocking(|c| repo::set_active_profile(c, id))?;
         *lock(&self.held) = None;
-        match self.follow_config()? {
-            Some(_) => Ok(Some(self.machine.ask(&Request::SetProfile { profile: id.to_owned() })?)),
-            None => Ok(None),
-        }
+        self.follow_config()
     }
 
     /// One fan or all of them: saved at once, and the service reads its file once.
@@ -305,13 +302,12 @@ impl<M: Machine> Engine<M> {
     // ── Automation ───────────────────────────────────────────────────────
 
     /// An automation rule's request. Without a running service there is nothing
-    /// to do and no error; nor while it is paused, which an older Vanta Deck
-    /// could ask of it: only a profile the user picks ends that.
+    /// to do and no error.
     pub fn automation(&self, command: &FanCommand) -> AppResult<Option<Snapshot>> {
         match command {
             FanCommand::Restore => self.restore(true),
             FanCommand::UseProfile(profile) => match self.snapshot() {
-                Some(now) if !now.engine.paused => {
+                Some(_) => {
                     let after = self.machine.ask(&Request::SetProfile { profile: profile.clone() });
                     // Without an answer the service may have done it all the same.
                     if matches!(after, Ok(_) | Err(HardwareError::Timeout | HardwareError::Unreachable)) {
@@ -319,8 +315,8 @@ impl<M: Machine> Engine<M> {
                     }
                     Ok(Some(after?))
                 }
-                _ => {
-                    tracing::debug!("the hardware service does not run or is paused; the rule has nothing to do");
+                None => {
+                    tracing::debug!("the hardware service does not run; the rule has nothing to do");
                     Ok(None)
                 }
             },
@@ -381,7 +377,7 @@ mod tests {
     use crate::core::win_service::{ERROR_SERVICE_NOT_ACTIVE, ServiceControl};
 
     /// A computer whose service only remembers: it reads the same config file
-    /// the real one would and answers with its profile and pause.
+    /// the real one would and answers with its profile.
     struct Fake {
         found: Mutex<Found>,
         /// What a start leads to.
@@ -472,7 +468,7 @@ mod tests {
             match request {
                 Request::SetProfile { profile } => {
                     self.config()?.profile(profile)?;
-                    (live.profile, live.engine.paused) = (profile.clone(), false);
+                    live.profile.clone_from(profile);
                 }
                 Request::ReloadConfig => live.profile = self.config()?.active_profile,
                 Request::Boost { seconds } => live.engine.boost_secs_left = *seconds,
@@ -770,18 +766,6 @@ mod tests {
         assert_eq!((w.used().as_str(), w.chosen()?.1), (SILENT, None));
         assert_eq!(code(w.engine.automation(&rule("turbo"))).as_deref(), Some("hardware.unknownProfile"));
         assert_eq!(w.chosen()?.1, None, "refused, so not held");
-        Ok(())
-    }
-
-    #[test]
-    fn fans_the_user_left_to_the_bios_stay_there() -> AppResult<()> {
-        let w = World::new(Found::Running)?;
-        w.engine.set_profile(BALANCED)?;
-        lock(&w.pc.live).engine.paused = true;
-        assert!(w.engine.automation(&rule(GAMING))?.is_none());
-        assert_eq!((w.used().as_str(), w.chosen()?.1), (BALANCED, None));
-        let after = w.engine.set_profile(BALANCED)?;
-        assert_eq!(after.map(|s| s.engine.paused), Some(false), "the same profile, picked again");
         Ok(())
     }
 

@@ -12,7 +12,6 @@ export function HardwareStrip() {
   useLiveHardware();
   const cpu = useHardware((s) => rounded(s.telemetry?.readings.cpu.tempC));
   const gpu = useHardware((s) => rounded(s.telemetry?.readings.gpus[0]?.tempC));
-  const paused = useHardware((s) => s.telemetry?.service?.engine.paused === true);
   const profile = useHardware((s) => s.state?.heldProfile ?? s.state?.activeProfile ?? "bios");
   const navigate = useUiStore((s) => s.navigate);
   const names: Partial<Record<string, string>> = t.profiles;
@@ -23,7 +22,7 @@ export function HardwareStrip() {
       <dl className="flex flex-1 flex-wrap items-baseline gap-x-8 gap-y-2">
         <Item term={t.cards.cpu} value={cpu === null ? "—" : formatTemp(cpu)} numeric />
         <Item term={t.cards.gpu} value={gpu === null ? "—" : formatTemp(gpu)} numeric />
-        <Item term={t.profile} value={paused ? t.profiles.bios : (names[profile] ?? profile)} />
+        <Item term={t.profile} value={names[profile] ?? profile} />
       </dl>
       {/* Only its arrow where the strip is short, so the fan profile stays on the readings' line. */}
       <Button size="sm" variant="ghost" className="@max-3xl:w-8 @max-3xl:px-0" aria-label={t.overview.open} title={t.overview.open} onClick={() => navigate("hardware")}>

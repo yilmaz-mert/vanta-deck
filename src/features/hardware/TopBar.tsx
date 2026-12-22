@@ -76,9 +76,7 @@ function Sentence({ state }: { state: HardwareState }) {
 function ProfilePicker({ state, label }: { state: HardwareState; label: string }) {
   const m = useT();
   const name = useId();
-  // A pause comes from an older version; picking a profile ends it.
-  const paused = useLive((telemetry) => telemetry?.service?.engine.paused === true);
-  const chosen = paused ? BOARD : state.activeProfile;
+  const chosen = state.activeProfile;
   const option = (id: string) => {
     const profile = profileOf(state, id);
     const changed = profile !== null && Object.keys(profile.fans).length > 0;
@@ -99,7 +97,7 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
           onChange={() => setProfile(id)}
           // A radio that is checked does not change: this is how the fans are taken back from a rule.
           onClick={() => {
-            if (chosen === id && canPickAgain(state, id)) setProfile(id);
+            if (chosen === id && canPickAgain(state)) setProfile(id);
           }}
         />
         {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className="bg-brand-strong" /> : null}
