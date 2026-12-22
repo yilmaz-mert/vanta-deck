@@ -11,6 +11,7 @@ use super::mover::MoveError;
 use super::news::PatchNote;
 use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
+use super::tracker::Heartbeat;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::PlaySpan;
 
@@ -502,15 +503,16 @@ pub fn session_appeared(conn: &Connection, session_id: i64, at: i64) -> AppResul
     Ok(())
 }
 
-/// Records that running sessions were alive at the given times.
-pub fn touch_sessions(conn: &mut Connection, seen: &[(i64, i64)]) -> AppResult<()> {
+/// Records how far running sessions are: when each was last alive and how long
+/// it has been played.
+pub fn touch_sessions(conn: &mut Connection, seen: &[Heartbeat]) -> AppResult<()> {
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare_cached(
-            "UPDATE play_sessions SET last_seen_at = max(coalesce(last_seen_at, 0), ?2) WHERE id = ?1 AND ended_at IS NULL",
+            "UPDATE play_sessions SET last_seen_at = max(coalesce(last_seen_at, 0), ?2), duration_secs = ?3 WHERE id = ?1 AND ended_at IS NULL",
         )?;
-        for (session_id, last_seen) in seen {
-            stmt.execute(params![session_id, last_seen])?;
+        for Heartbeat { session_id, last_seen_at, played_secs } in seen {
+            stmt.execute(params![session_id, last_seen_at, i64::try_from(*played_secs).unwrap_or(i64::MAX)])?;
         }
     }
     tx.commit()?;
@@ -540,21 +542,20 @@ pub fn finish_session(conn: &mut Connection, session_id: i64, ended_at: i64, dur
 }
 
 /// Closes sessions a previous run left open (app quit or crashed while a game
-/// ran): each ends at its last heartbeat and counts up to there. Returns how
-/// many were recovered.
+/// ran): each ends at its last heartbeat and counts what had been played by
+/// then. Returns how many were recovered.
 pub fn recover_open_sessions(conn: &mut Connection) -> AppResult<usize> {
     // Still waiting for Steam when the app quit: nothing was played.
     conn.execute("DELETE FROM play_sessions WHERE ended_at IS NULL AND last_seen_at IS NULL", [])?;
     let open: Vec<(i64, i64, i64)> = {
+        // Left open by an earlier version, or before the first heartbeat: up to when it was last seen.
         let mut stmt = conn.prepare(
-            "SELECT id, started_at, coalesce(last_seen_at, started_at) FROM play_sessions WHERE ended_at IS NULL",
+            "SELECT id, max(last_seen_at, started_at), coalesce(duration_secs, last_seen_at - started_at) FROM play_sessions WHERE ended_at IS NULL",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    for (session_id, started_at, last_seen) in &open {
-        let ended_at = (*last_seen).max(*started_at);
-        let duration = u64::try_from(ended_at - started_at).unwrap_or(0);
-        finish_session(conn, *session_id, ended_at, duration)?;
+    for (session_id, ended_at, played) in &open {
+        finish_session(conn, *session_id, *ended_at, u64::try_from(*played).unwrap_or(0))?;
     }
     Ok(open.len())
 }
@@ -709,6 +710,10 @@ mod tests {
         NewGame { title: title.into(), exe_path: exe.into(), install_dir: "C:\\Games".into() }
     }
 
+    fn beat(session_id: i64, last_seen_at: i64, played_secs: u64) -> Heartbeat {
+        Heartbeat { session_id, last_seen_at, played_secs }
+    }
+
     #[test]
     fn import_skips_exes_already_in_the_library() -> AppResult<()> {
         let db = Db::open_in_memory()?;
@@ -826,7 +831,7 @@ mod tests {
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
             let session = start_session(c, &ids[0], 1_000, SessionSource::App)?;
-            touch_sessions(c, &[(session, 11_800)])?;
+            touch_sessions(c, &[beat(session, 11_800, 10_800)])?;
             assert_eq!(recover_open_sessions(c)?, 1, "closed at its last heartbeat, 3 h in");
             finish_session(c, session, 12_000, 11_000)?;
             finish_session(c, session, 13_000, 12_000)?;
@@ -869,7 +874,7 @@ mod tests {
             let seen = start_session(c, &ids[0], 100, SessionSource::App)?;
             await_session(c, seen)?;
             session_appeared(c, seen, 140)?;
-            touch_sessions(c, &[(seen, 200)])?;
+            touch_sessions(c, &[beat(seen, 200, 60)])?;
             assert_eq!(recover_open_sessions(c)?, 1);
             assert_eq!(get_game(c, &ids[0])?.total_playtime_secs, 60);
             Ok(())
@@ -885,14 +890,16 @@ mod tests {
             finish_session(c, done, 50, 50)?;
             // App quit while the game ran: last seen 300 s in.
             let open = start_session(c, &ids[0], 100, SessionSource::App)?;
-            touch_sessions(c, &[(open, 400)])?;
-            touch_sessions(c, &[(open, 350)])?; // never moves backwards
+            touch_sessions(c, &[beat(open, 400, 250)])?; // 50 s of it asleep
+            touch_sessions(c, &[beat(open, 350, 250)])?; // never moves backwards
+            // One an earlier version left open knows only when it was last seen.
+            c.execute("INSERT INTO play_sessions (game_id, started_at, last_seen_at) VALUES (?1, 500, 540)", [&ids[0]])?;
             // A launch that crashed before any heartbeat counts zero.
             start_session(c, &ids[0], 1_000, SessionSource::App)?;
 
-            assert_eq!(recover_open_sessions(c)?, 2);
+            assert_eq!(recover_open_sessions(c)?, 3);
             let game = get_game(c, &ids[0])?;
-            assert_eq!(game.total_playtime_secs, 350);
+            assert_eq!(game.total_playtime_secs, 340);
             assert_eq!(game.last_played_at, Some(1_000));
             assert_eq!(recover_open_sessions(c)?, 0);
             Ok(())

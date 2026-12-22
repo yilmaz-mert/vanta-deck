@@ -237,6 +237,8 @@ impl SessionSource {
 pub struct GameStatus {
     pub game_id: String,
     pub running: bool,
+    /// Where the timer of the time played starts: the session's start, later
+    /// by what the PC slept meanwhile.
     pub started_at: Option<i64>,
 }
 

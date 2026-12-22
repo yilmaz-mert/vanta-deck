@@ -1354,6 +1354,9 @@ impl Library {
                 for appeared in library.tracker.take_appeared() {
                     library.begin_awaited(appeared).await;
                 }
+                for status in library.tracker.take_shifted() {
+                    library.emit(GAME_STATUS_EVENT, status);
+                }
                 for session in finished {
                     library.finish(session).await;
                 }

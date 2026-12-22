@@ -30,6 +30,8 @@
 //! - Absence is tolerated for a grace period — long right after launch
 //!   (launchers hand off slowly), short afterwards — and the session ends at
 //!   the last moment the game was seen alive.
+//! - Time in which nobody looked ([`LONGEST_GAP_SECS`]: the PC slept) and a
+//!   changed clock are not played time.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -42,14 +44,18 @@ pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2)
 /// [`STARTUP_GRACE_SECS`]. Short on purpose: once a game has really run for a
 /// few polls, closing it must end the session in [`EXIT_GRACE_SECS`], not in
 /// the launcher-handoff time.
-const STARTUP_WINDOW_SECS: i64 = 10;
+const STARTUP_WINDOW_SECS: u64 = 10;
 /// Absence tolerated while a launcher may still be handing off.
-const STARTUP_GRACE_SECS: i64 = 45;
+const STARTUP_GRACE_SECS: u64 = 45;
 /// Absence tolerated once the game has settled (restarts, splash → game).
-const EXIT_GRACE_SECS: i64 = 8;
+const EXIT_GRACE_SECS: u64 = 8;
+
+/// Two looks that saw the game further apart than this: the PC slept (or its
+/// clock was set forward) in between. Well above [`POLL_INTERVAL`].
+const LONGEST_GAP_SECS: i64 = 60;
 
 /// How long Steam gets to start a game before the launch is given up.
-const STEAM_WAIT_SECS: i64 = 45;
+const STEAM_WAIT_SECS: u64 = 45;
 
 /// Processes that outlive or merely surround a game. One of them counting as
 /// the game keeps its session open forever. Not a launcher that hands the game
@@ -352,6 +358,12 @@ pub struct SessionClock {
     /// `None` until a Steam-started game has appeared.
     first_alive_at: Option<i64>,
     last_alive_at: i64,
+    /// `false` until a look has seen the game: a found one may have run for
+    /// long before the first look, and that counts.
+    looked: bool,
+    /// Between the first and the last look but not played: the PC slept.
+    /// Below zero when the clock was set back.
+    away_secs: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,12 +375,12 @@ pub enum Verdict {
 impl SessionClock {
     /// The game is running from `started_at`.
     pub fn new(started_at: i64) -> Self {
-        Self { started_at, first_alive_at: Some(started_at), last_alive_at: started_at }
+        Self { started_at, first_alive_at: Some(started_at), last_alive_at: started_at, looked: false, away_secs: 0 }
     }
 
     /// Someone else was asked at `started_at` to start the game.
     pub fn awaiting(started_at: i64) -> Self {
-        Self { started_at, first_alive_at: None, last_alive_at: started_at }
+        Self { started_at, first_alive_at: None, last_alive_at: started_at, looked: false, away_secs: 0 }
     }
 
     /// `false` while the game has not appeared at all.
@@ -378,7 +390,12 @@ impl SessionClock {
 
     /// Time the game has been seen running.
     fn played_secs(&self) -> u64 {
-        self.first_alive_at.map_or(0, |first| u64::try_from(self.last_alive_at - first).unwrap_or(0))
+        self.first_alive_at.map_or(0, |first| u64::try_from(self.last_alive_at - first - self.away_secs).unwrap_or(0))
+    }
+
+    /// Where a timer that shows the time played starts.
+    fn counts_from(&self) -> i64 {
+        self.started_at + self.away_secs
     }
 
     pub fn observe(&mut self, alive: bool, now: i64) -> Verdict {
@@ -387,19 +404,26 @@ impl SessionClock {
                 // The wait for Steam is not part of the session.
                 self.first_alive_at = Some(now);
                 self.started_at = now;
+                self.last_alive_at = now;
             }
-            self.last_alive_at = self.last_alive_at.max(now);
+            let gap = now - self.last_alive_at;
+            if gap < 0 || (self.looked && gap > LONGEST_GAP_SECS) {
+                self.away_secs += gap;
+            }
+            self.looked = true;
+            self.last_alive_at = now;
             return Verdict::Running;
         }
         let (since, grace) = match self.first_alive_at {
             None => (self.started_at, STEAM_WAIT_SECS),
-            Some(first) if self.last_alive_at - first < STARTUP_WINDOW_SECS => (self.last_alive_at, STARTUP_GRACE_SECS),
+            Some(_) if self.played_secs() < STARTUP_WINDOW_SECS => (self.last_alive_at, STARTUP_GRACE_SECS),
             Some(_) => (self.last_alive_at, EXIT_GRACE_SECS),
         };
-        if now - since < grace {
+        // A clock set back would keep a closed game running until it caught up.
+        if (now - since).unsigned_abs() < grace {
             return Verdict::Running;
         }
-        Verdict::Ended { ended_at: self.last_alive_at, duration_secs: self.played_secs() }
+        Verdict::Ended { ended_at: self.last_alive_at.max(self.started_at), duration_secs: self.played_secs() }
     }
 }
 
@@ -413,6 +437,11 @@ struct Session {
 }
 
 impl Session {
+    /// What the windows show while it runs.
+    fn status(&self, game_id: &str) -> GameStatus {
+        GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(self.clock.counts_from()) }
+    }
+
     fn finished(&self, game_id: &str, ended_at: i64, duration_secs: u64) -> FinishedSession {
         FinishedSession {
             game_id: game_id.to_owned(),
@@ -460,6 +489,15 @@ pub struct FinishedSession {
     pub discard: bool,
 }
 
+/// How far a running session is, as it is stored for the case that nobody
+/// gets to finish it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heartbeat {
+    pub session_id: i64,
+    pub last_seen_at: i64,
+    pub played_secs: u64,
+}
+
 /// A Steam-started game seen running for the first time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Appeared {
@@ -472,6 +510,8 @@ pub struct Appeared {
 struct State {
     launching: HashSet<String>,
     appeared: Vec<Appeared>,
+    /// Running games whose timer starts elsewhere now (the PC slept).
+    shifted: Vec<GameStatus>,
     sessions: HashMap<String, Session>,
 }
 
@@ -536,14 +576,14 @@ impl Tracker {
         state.sessions.contains_key(game_id) || state.launching.contains(game_id)
     }
 
-    /// `(session_id, last seen alive)` of every session whose game has been
-    /// seen, for the heartbeat that lets it survive an app quit or crash.
-    pub fn heartbeats(&self) -> Vec<(i64, i64)> {
+    /// Every session whose game has been seen, for the heartbeat that lets it
+    /// survive an app quit or crash.
+    pub fn heartbeats(&self) -> Vec<Heartbeat> {
         self.lock()
             .sessions
             .values()
             .filter(|s| s.clock.seen())
-            .map(|s| (s.session_id, s.clock.last_alive_at))
+            .map(|s| Heartbeat { session_id: s.session_id, last_seen_at: s.clock.last_alive_at, played_secs: s.clock.played_secs() })
             .collect()
     }
 
@@ -552,12 +592,13 @@ impl Tracker {
         std::mem::take(&mut self.lock().appeared)
     }
 
+    /// Running games whose timer [`Tracker::poll`] moved since the last call.
+    pub fn take_shifted(&self) -> Vec<GameStatus> {
+        std::mem::take(&mut self.lock().shifted)
+    }
+
     pub fn running(&self) -> Vec<GameStatus> {
-        self.lock()
-            .sessions
-            .iter()
-            .map(|(id, s)| GameStatus { game_id: id.clone(), running: true, started_at: Some(s.clock.started_at) })
-            .collect()
+        self.lock().sessions.iter().map(|(id, s)| s.status(id)).collect()
     }
 
     /// The titles of the running games.
@@ -574,13 +615,18 @@ impl Tracker {
     pub fn poll(&self, procs: &[ProcessInfo], now: i64) -> Vec<FinishedSession> {
         let mut state = self.lock();
         let mut finished = Vec::new();
-        let State { sessions, appeared, .. } = &mut *state;
+        let State { sessions, appeared, shifted, .. } = &mut *state;
         sessions.retain(|game_id, session| {
             let alive = session.family.is_alive(procs);
             if alive && !session.clock.seen() {
                 appeared.push(Appeared { game_id: game_id.clone(), session_id: session.session_id, at: now });
             }
-            match session.clock.observe(alive, now) {
+            let away = session.clock.away_secs;
+            let verdict = session.clock.observe(alive, now);
+            if session.clock.away_secs != away {
+                shifted.push(session.status(game_id));
+            }
+            match verdict {
                 Verdict::Running => true,
                 Verdict::Ended { ended_at, duration_secs } => {
                     tracing::debug!(%game_id, last_holders = ?session.family.holders, "session ended");
@@ -622,6 +668,13 @@ mod tests {
         let exe = exe.map(normalize_path);
         let name = exe.as_deref().and_then(|e| e.rsplit('\\').next()).unwrap_or_default().to_owned();
         ProcessInfo { pid, parent, name, started: 0, exe }
+    }
+
+    /// A look every two seconds that sees the game, from `from` to `to`.
+    fn look_alive(clock: &mut SessionClock, from: i64, to: i64) {
+        for now in (from..=to).step_by(2) {
+            assert_eq!(clock.observe(true, now), Verdict::Running);
+        }
     }
 
     fn proc_at(started: u64, mut p: ProcessInfo) -> ProcessInfo {
@@ -693,8 +746,7 @@ mod tests {
         let mut clock = SessionClock::awaiting(1_000);
         assert_eq!(clock.observe(false, 1_044), Verdict::Running);
         assert!(!clock.seen());
-        assert_eq!(clock.observe(true, 1_044), Verdict::Running);
-        clock.observe(true, 1_644);
+        look_alive(&mut clock, 1_044, 1_644);
         assert_eq!(clock.observe(false, 1_652), Verdict::Ended { ended_at: 1_644, duration_secs: 600 });
     }
 
@@ -708,7 +760,7 @@ mod tests {
         tracker.poll(&game, 1_042);
         assert_eq!(tracker.take_appeared(), [Appeared { game_id: "g".into(), session_id: 7, at: 1_040 }]);
         assert_eq!(tracker.running()[0].started_at, Some(1_040));
-        assert_eq!(tracker.heartbeats(), [(7, 1_042)]);
+        assert_eq!(tracker.heartbeats(), [Heartbeat { session_id: 7, last_seen_at: 1_042, played_secs: 2 }]);
     }
 
     #[test]
@@ -770,8 +822,7 @@ mod tests {
         let mut clock = SessionClock::new(0);
         assert_eq!(clock.observe(false, 2), Verdict::Running);
         assert_eq!(clock.observe(false, 40), Verdict::Running);
-        assert_eq!(clock.observe(true, 42), Verdict::Running);
-        assert_eq!(clock.observe(true, 600), Verdict::Running);
+        look_alive(&mut clock, 42, 600);
         assert_eq!(clock.observe(false, 606), Verdict::Running);
         assert_eq!(clock.observe(false, 608), Verdict::Ended { ended_at: 600, duration_secs: 600 });
     }
@@ -805,11 +856,49 @@ mod tests {
     }
 
     #[test]
+    fn hours_asleep_with_the_game_open_are_not_played() {
+        let mut clock = SessionClock::new(0);
+        look_alive(&mut clock, 0, 600);
+        // The PC sleeps for eight hours; the next look comes right after waking.
+        look_alive(&mut clock, 29_400, 30_000);
+        assert_eq!(clock.observe(false, 30_060), Verdict::Ended { ended_at: 30_000, duration_secs: 1_200 });
+    }
+
+    #[test]
+    fn a_game_closed_after_the_clock_was_set_back_ends() {
+        let mut clock = SessionClock::new(9_000);
+        look_alive(&mut clock, 9_000, 10_000);
+        clock.observe(false, 2_800);
+        assert!(matches!(clock.observe(false, 2_900), Verdict::Ended { duration_secs: 1_000, .. }));
+    }
+
+    #[test]
     fn clock_ignores_time_going_backwards() {
         let mut clock = SessionClock::new(100);
-        clock.observe(true, 500);
-        clock.observe(true, 300);
-        assert_eq!(clock.observe(false, 520), Verdict::Ended { ended_at: 500, duration_secs: 400 });
+        look_alive(&mut clock, 100, 500);
+        look_alive(&mut clock, 300, 320);
+        assert_eq!(clock.observe(false, 330), Verdict::Ended { ended_at: 320, duration_secs: 420 });
+        // Set back to before the session began: it ends no earlier than that.
+        let mut clock = SessionClock::new(100);
+        look_alive(&mut clock, 100, 200);
+        look_alive(&mut clock, 20, 40);
+        assert_eq!(clock.observe(false, 50), Verdict::Ended { ended_at: 100, duration_secs: 120 });
+    }
+
+    #[test]
+    fn a_running_games_timer_leaves_out_the_hours_asleep() {
+        let tracker = Tracker::default();
+        tracker.begin(&launch_of("g"));
+        let game = [proc(10, Some(1), Some(r"D:\Games\Hades\Hades.exe"))];
+        for now in (1_000..=1_600).step_by(2) {
+            tracker.poll(&game, now);
+        }
+        assert!(tracker.take_shifted().is_empty());
+        tracker.poll(&game, 30_400);
+        let shifted = tracker.take_shifted();
+        assert_eq!(shifted.iter().map(|s| (s.running, s.started_at)).collect::<Vec<_>>(), [(true, Some(29_800))], "600 s in");
+        assert_eq!((tracker.running(), tracker.take_shifted().len()), (shifted, 0));
+        assert_eq!(tracker.heartbeats(), [Heartbeat { session_id: 7, last_seen_at: 30_400, played_secs: 600 }]);
     }
 
     #[test]
@@ -938,12 +1027,12 @@ mod tests {
         tracker.begin(&Launch { exe_path: r"D:\Repack\Hades\Hades.exe", ..launch_of("g") });
         let game = hidden(10, Some(1), "hades.exe", 900);
         assert!(tracker.poll(std::slice::from_ref(&game), 1_010).is_empty());
-        assert!(tracker.poll(&[game], 1_100).is_empty());
+        assert!(tracker.poll(&[game], 1_060).is_empty());
         // The pid now belongs to a stranger with another start time.
-        let stranger = hidden(10, Some(1), "notepad.exe", 1_103);
-        assert!(tracker.poll(std::slice::from_ref(&stranger), 1_104).is_empty());
-        let done = tracker.poll(&[stranger], 1_110);
-        assert_eq!((done.len(), done[0].duration_secs), (1, 100));
+        let stranger = hidden(10, Some(1), "notepad.exe", 1_063);
+        assert!(tracker.poll(std::slice::from_ref(&stranger), 1_064).is_empty());
+        let done = tracker.poll(&[stranger], 1_070);
+        assert_eq!((done.len(), done[0].duration_secs), (1, 60));
     }
 
     #[test]
@@ -964,7 +1053,7 @@ mod tests {
         // Steam stays: it never holds the session open.
         let steam = proc(3, Some(1), Some(r"C:\Steam\steam.exe"));
         assert!(tracker.poll(&[steam.clone(), game], 1_000).is_empty());
-        assert_eq!(tracker.heartbeats(), [(7, 1_000)]);
+        assert_eq!(tracker.heartbeats(), [Heartbeat { session_id: 7, last_seen_at: 1_000, played_secs: 100 }], "it ran before the first look");
         assert!(tracker.poll(std::slice::from_ref(&steam), 1_004).is_empty());
         let done = tracker.poll(&[steam], 1_010);
         assert_eq!((done[0].duration_secs, done[0].discard), (100, false));
@@ -1009,7 +1098,7 @@ mod tests {
         let tracker = Tracker::default();
         tracker.begin(&launch_of("g"));
         tracker.poll(&[proc(10, Some(1), None)], 1_090);
-        assert_eq!(tracker.heartbeats(), [(7, 1_090)]);
+        assert_eq!(tracker.heartbeats(), [Heartbeat { session_id: 7, last_seen_at: 1_090, played_secs: 90 }]);
     }
 
     #[test]
