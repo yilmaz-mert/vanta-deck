@@ -36,6 +36,7 @@ use serde_json::json;
 
 use super::oauth::GoogleAuth;
 use super::orphans::BackupFolders;
+use super::playtime;
 use super::sync::{PreparedUpload, RemoteSnapshot, SnapshotRemote};
 use crate::core::error::{AppError, AppResult};
 
@@ -871,6 +872,22 @@ impl BackupFolders for Drive {
 
     async fn trash_folder(&self, folder: &str) -> AppResult<()> {
         self.trash(folder).await
+    }
+
+    async fn folder_title(&self, folder: &str) -> AppResult<Option<String>> {
+        match self.get(folder).await {
+            Ok(file) if !file.trashed => Ok(file.prop("vanta_title").map(str::to_owned)),
+            Ok(_) | Err(AppError::NotFound(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn read_playtime(&self, folder: &str) -> AppResult<Vec<Vec<u8>>> {
+        let mut found = Vec::new();
+        for file in self.playtime_files(folder).await? {
+            found.push(self.read_small(&file.id, playtime::MAX_BYTES).await?);
+        }
+        Ok(found)
     }
 }
 

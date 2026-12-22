@@ -1142,7 +1142,7 @@ impl CloudSave {
             known = self.config(&game.id).await?.drive_folder_id;
         }
         let root = self.ensure_root().await?;
-        if let Some(own) = orphans::own_folder(&self.drive, &root, known.as_deref(), &game.id).await? {
+        if let Some(own) = orphans::own_folder(&self.db, &self.drive, &root, known.as_deref(), &game.id).await? {
             return Ok(own);
         }
         if known.is_none()
@@ -1625,7 +1625,7 @@ impl CloudSave {
             orphans::orphan_folder(&self.db, &self.drive, &game.id, orphan_id).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?;
         let known = self.config(&game.id).await?.drive_folder_id;
         let root = self.ensure_root().await?;
-        let own = orphans::own_folder(&self.drive, &root, known.as_deref(), &game.id).await?;
+        let own = orphans::own_folder(&self.db, &self.drive, &root, known.as_deref(), &game.id).await?;
         let folder = match own {
             Some(own) if own != orphan_folder => {
                 let mut moved = 0usize;
@@ -1667,6 +1667,7 @@ impl CloudSave {
     /// Brings the game's sessions and its folder's `playtime.json` together:
     /// what Drive has and this PC lacks goes to the library
     /// (`PlaySessionsFound`), and the union goes up when Drive lacks some.
+    /// What other PCs' folders know of the game is part of the union.
     async fn sync_playtime(&self, game: &GameRef, folder: &str) -> AppResult<()> {
         // An uninstalled-save entry has no sessions; its file waits for the game.
         if is_standalone(&game.id) {
@@ -1694,7 +1695,8 @@ impl CloudSave {
                 }
             }
         }
-        let merged = playtime::union(&remote, &local);
+        let elsewhere = orphans::played_elsewhere(&self.db, &self.drive, game, folder).await?;
+        let merged = playtime::union(&playtime::union(&remote, &elsewhere), &local);
         let found = playtime::missing(&local, &merged);
         if !found.is_empty() {
             tracing::info!(game_id = %game.id, sessions = found.len(), "play sessions found on Drive");

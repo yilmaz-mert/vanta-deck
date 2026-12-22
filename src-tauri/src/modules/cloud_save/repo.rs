@@ -454,6 +454,13 @@ pub fn forget_folder(c: &Connection, game_id: &str, folder: &str) -> AppResult<(
     Ok(())
 }
 
+/// Drive labels `folder` for `owner` now (another PC took it over): the
+/// versions cached there as `game_id`'s are `owner`'s.
+pub fn hand_over_folder(c: &Connection, game_id: &str, folder: &str, owner: &str) -> AppResult<()> {
+    c.execute("UPDATE cloud_snapshots SET game_id = ?3 WHERE game_id = ?1 AND folder_id = ?2", [game_id, folder, owner])?;
+    Ok(())
+}
+
 /// Every Drive folder the cached snapshots of `game_id` lie in.
 pub fn snapshot_folders(c: &Connection, game_id: &str) -> AppResult<Vec<String>> {
     let mut stmt = c.prepare("SELECT DISTINCT folder_id FROM cloud_snapshots WHERE game_id = ?1 ORDER BY folder_id")?;
@@ -554,6 +561,17 @@ pub fn replace_playtime(c: &mut Connection, rows: &[(String, u64, usize)]) -> Ap
     }
     tx.commit()?;
     Ok(())
+}
+
+/// Folders with playtime and the title `title` that belong to no game this PC
+/// ever had, but `own` (another PC's, or an earlier install's).
+pub fn playtime_folders_elsewhere(c: &Connection, title: &str, own: &str) -> AppResult<Vec<String>> {
+    let mut stmt = c.prepare(
+        "SELECT DISTINCT s.folder_id FROM cloud_snapshots s JOIN cloud_playtime p ON p.folder_id = s.folder_id
+         WHERE s.game_title = ?1 AND s.folder_id <> ?2 AND s.game_id NOT IN (SELECT id FROM games) ORDER BY s.folder_id",
+    )?;
+    let rows = stmt.query_map([title, own], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
 }
 
 /// Played time on Drive of each game with cached snapshots (by their folder).

@@ -1,5 +1,7 @@
 //! Playtime that travels with a game's backups: one small `playtime.json`
-//! per game folder on Drive, next to its snapshots (pure, tested).
+//! per game folder on Drive, next to its snapshots (pure, tested). Each PC
+//! writes the one in its own folder and reads the others' too
+//! (`orphans::played_elsewhere`).
 //!
 //! # Interface
 //! - [`union`] merges session lists by their start: a session is the same

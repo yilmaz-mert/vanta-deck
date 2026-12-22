@@ -8,6 +8,9 @@
 //!   itself.
 //! - [`own_folder`] is the folder a game's backups go to: one Drive labels for
 //!   it. Two PCs on one account give the game two ids, hence two folders.
+//!   One another PC took over is that PC's from then on.
+//! - [`played_elsewhere`] reads, and only reads, what such a second folder
+//!   knows of the game's playtime.
 //! - [`plan_links`] picks the orphans that link themselves after a Drive scan
 //!   or when the library gains a game: the title is one game's alone, that
 //!   game has no Drive folder yet, and nothing else claims it. Two games with
@@ -29,11 +32,13 @@ use rusqlite::Connection;
 
 use super::manifest;
 use super::model::{GameRef, SaveConfig, Snapshot, UnmatchedBackup};
+use super::playtime;
 use super::repo;
 use super::sync;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::PlaySpan;
 
 /// What cloud save asks of Drive about whole game folders.
 pub trait BackupFolders {
@@ -45,6 +50,10 @@ pub trait BackupFolders {
     fn relabel_folder(&self, folder: &str, game_id: &str, name: &str, title: &str) -> impl Future<Output = AppResult<()>> + Send;
     /// Moves `folder`, with everything in it, to the Drive trash.
     fn trash_folder(&self, folder: &str) -> impl Future<Output = AppResult<()>> + Send;
+    /// The game title `folder` is labelled with; `None` when it is gone or in the trash.
+    fn folder_title(&self, folder: &str) -> impl Future<Output = AppResult<Option<String>>> + Send;
+    /// The contents of the playtime files in `folder`; normally one.
+    fn read_playtime(&self, folder: &str) -> impl Future<Output = AppResult<Vec<Vec<u8>>>> + Send;
 }
 
 /// Groups orphan snapshots (newest first) by game, suggesting a library
@@ -106,14 +115,55 @@ pub fn plan_links(
 /// The game's own folder on Drive: the one this PC knows, as long as Drive
 /// labels it for the game, else the one Drive does. Another PC on the same
 /// account may have taken the known one over: its versions are not rotated
-/// from here.
-pub async fn own_folder<R: BackupFolders>(remote: &R, root: &str, known: Option<&str>, game_id: &str) -> AppResult<Option<String>> {
+/// from here, and the cache knows them as that PC's.
+pub async fn own_folder<R: BackupFolders>(db: &Db, remote: &R, root: &str, known: Option<&str>, game_id: &str) -> AppResult<Option<String>> {
     if let Some(folder) = known
-        && remote.folder_owner(folder).await?.as_deref() == Some(game_id)
+        && let Some(owner) = remote.folder_owner(folder).await?
     {
-        return Ok(Some(folder.to_owned()));
+        if owner == game_id {
+            return Ok(Some(folder.to_owned()));
+        }
+        let (id, folder) = (game_id.to_owned(), folder.to_owned());
+        db.run(move |c| repo::hand_over_folder(c, &id, &folder, &owner)).await?;
     }
     remote.labelled_folder(root, game_id).await
+}
+
+/// The sessions other folders on Drive keep for `game`, each once: another PC
+/// on the account writes its own `playtime.json`. Only folders with exactly
+/// this title, as the cache knows them, and only when no other library game has
+/// it: a session the library took cannot be told apart again. Without such a
+/// folder Drive is not asked. Never writes there.
+pub async fn played_elsewhere<R: BackupFolders>(db: &Db, remote: &R, game: &GameRef, own: &str) -> AppResult<Vec<PlaySpan>> {
+    let (subject, own) = (game.clone(), own.to_owned());
+    let folders = db
+        .run(move |c| {
+            let title = manifest::normalize_title(&subject.title);
+            if repo::games(c)?.iter().any(|g| g.id != subject.id && manifest::normalize_title(&g.title) == title) {
+                return Ok(Vec::new());
+            }
+            repo::playtime_folders_elsewhere(c, &subject.title, &own)
+        })
+        .await?;
+    let mut found = Vec::new();
+    for folder in folders {
+        match sessions_in(remote, &folder, &game.title).await {
+            Ok(sessions) => found = playtime::union(&found, &sessions),
+            Err(err) => tracing::warn!(error = %err, "could not read the playtime another folder keeps for the game"),
+        }
+    }
+    Ok(found)
+}
+
+/// Nothing when `folder` is gone or has another title by now.
+async fn sessions_in<R: BackupFolders>(remote: &R, folder: &str, title: &str) -> AppResult<Vec<PlaySpan>> {
+    let mut found = Vec::new();
+    if remote.folder_title(folder).await?.as_deref() == Some(title) {
+        for file in remote.read_playtime(folder).await? {
+            found = playtime::union(&found, &playtime::decode(&file)?);
+        }
+    }
+    Ok(found)
 }
 
 /// The folder of `orphan_id` that Drive still has and labels for it (or for
@@ -261,16 +311,24 @@ mod tests {
     struct FakeDrive {
         labels: Mutex<HashMap<String, String>>,
         trashed: Mutex<Vec<String>>,
+        /// Folder → its title and its playtime file.
+        played: HashMap<String, (String, Vec<u8>)>,
+        /// Folders whose title or playtime was asked for.
+        asked: Mutex<Vec<String>>,
     }
 
     impl FakeDrive {
         fn with(folders: &[(&str, &str)]) -> Self {
             let labels = folders.iter().map(|(f, g)| ((*f).to_owned(), (*g).to_owned())).collect();
-            Self { labels: Mutex::new(labels), trashed: Mutex::default() }
+            Self { labels: Mutex::new(labels), ..Self::default() }
         }
 
         fn label(&self, folder: &str) -> Option<String> {
             self.labels.lock().ok()?.get(folder).cloned()
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default()
         }
 
         fn trashed(&self) -> Vec<String> {
@@ -299,6 +357,15 @@ mod tests {
             self.labels.lock().map_err(|_| AppError::Conflict("poisoned".into()))?.remove(folder);
             self.trashed.lock().map_err(|_| AppError::Conflict("poisoned".into()))?.push(folder.to_owned());
             Ok(())
+        }
+
+        async fn folder_title(&self, folder: &str) -> AppResult<Option<String>> {
+            self.asked.lock().map_err(|_| AppError::Conflict("poisoned".into()))?.push(folder.to_owned());
+            Ok(self.played.get(folder).map(|(title, _)| title.clone()))
+        }
+
+        async fn read_playtime(&self, folder: &str) -> AppResult<Vec<Vec<u8>>> {
+            Ok(self.played.get(folder).map(|(_, file)| file.clone()).into_iter().collect())
         }
     }
 
@@ -518,15 +585,65 @@ mod tests {
     /// own game, a backup from here would rotate that PC's versions away.
     #[tokio::test]
     async fn a_folder_labelled_for_another_game_is_not_the_games_own() -> AppResult<()> {
+        let db = library(&[("hades", "Hades")])?;
+        scanned(&db, &[(snap("a", "hades", "Hades", 1), "f-one")])?;
         let mine = FakeDrive::with(&[("f-one", "hades")]);
-        assert_eq!(own_folder(&mine, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-one"), "one PC keeps its folder");
-        assert_eq!(own_folder(&mine, "root", None, "hades").await?.as_deref(), Some("f-one"), "found by its label");
+        assert_eq!(own_folder(&db, &mine, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-one"), "one PC keeps its folder");
+        assert_eq!(own_folder(&db, &mine, "root", None, "hades").await?.as_deref(), Some("f-one"), "found by its label");
 
         let taken = FakeDrive::with(&[("f-one", "laptop-hades")]);
-        assert_eq!(own_folder(&taken, "root", Some("f-one"), "hades").await?, None, "it needs a folder of its own");
+        assert_eq!(own_folder(&db, &taken, "root", Some("f-one"), "hades").await?, None, "it needs a folder of its own");
         let apart = FakeDrive::with(&[("f-one", "laptop-hades"), ("f-two", "hades")]);
-        assert_eq!(own_folder(&apart, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-two"));
-        assert_eq!(own_folder(&FakeDrive::default(), "root", Some("f-gone"), "hades").await?, None, "deleted on Drive");
+        assert_eq!(own_folder(&db, &apart, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-two"));
+        assert_eq!(own_folder(&db, &FakeDrive::default(), "root", Some("f-gone"), "hades").await?, None, "deleted on Drive");
+        db.run_blocking(|c| {
+            assert_eq!(repo::orphan_snapshots(c)?.first().map(|s| s.game_id.as_str()), Some("laptop-hades"), "known as the other PC's from now on");
+            Ok(())
+        })
+    }
+
+    /// Two PCs, two folders: each used to know only the time played on itself.
+    #[tokio::test]
+    async fn playtime_in_another_pcs_folder_is_read_for_the_one_game_with_that_title() -> AppResult<()> {
+        let span = |start: i64| PlaySpan { started_at: start, ended_at: start + 60, duration_secs: 60 };
+        let file = |title: &str, starts: &[i64]| -> AppResult<(String, Vec<u8>)> {
+            Ok((title.to_owned(), playtime::encode(title, &starts.iter().map(|s| span(*s)).collect::<Vec<_>>())?))
+        };
+        let db = library(&[("hades", "Hades"), ("ori", "Ori"), ("doom1", "Doom"), ("doom2", "DOOM"), ("gone", "Hades")])?;
+        db.run_blocking(|c| Ok(c.execute("UPDATE games SET gone_at = 5 WHERE id = 'gone'", [])?))?;
+        let rows = [
+            (snap("a", "hades", "Hades", 1), "f-mine"),
+            (snap("b", "laptop-hades", "Hades", 2), "f-laptop"),
+            (snap("c", "laptop-hades", "Hades", 3), "f-laptop"),
+            (snap("d", "old-hades", "Hades", 4), "f-old"),
+            (snap("e", "gone", "Hades", 5), "f-gone"),
+            (snap("f", "like", "Hades 2", 6), "f-like"),
+            (snap("g", "laptop-doom", "Doom", 7), "f-doom"),
+            (snap("h", "broken", "Hades", 8), "f-broken"),
+        ];
+        scanned(&db, &rows)?;
+        let known: Vec<(String, u64, usize)> = rows.iter().map(|(_, folder)| ((*folder).to_owned(), 60, 1)).collect();
+        db.run_blocking(|c| repo::replace_playtime(c, &known))?;
+        let mut drive = FakeDrive::default();
+        for (folder, title, starts) in
+            [("f-mine", "Hades", vec![1]), ("f-laptop", "Hades", vec![100, 500]), ("f-old", "Hades", vec![100, 900]), ("f-like", "Hades 2", vec![2]), ("f-doom", "Doom", vec![3])]
+        {
+            drive.played.insert(folder.into(), file(title, &starts)?);
+        }
+        drive.played.insert("f-broken".into(), ("Hades".into(), b"not json".to_vec()));
+
+        let hades = game("hades", "Hades");
+        assert_eq!(played_elsewhere(&db, &drive, &hades, "f-mine").await?, [span(100), span(500), span(900)], "each session once");
+        assert_eq!(drive.asked(), ["f-broken", "f-laptop", "f-old"], "one that cannot be read does not stop the others");
+        // Nothing with that title, or two library games with it: Drive is not even asked.
+        assert_eq!(played_elsewhere(&db, &drive, &game("ori", "Ori"), "f-ori").await?, []);
+        assert_eq!(played_elsewhere(&db, &drive, &game("doom1", "Doom"), "f-x").await?, []);
+        assert!(drive.asked().is_empty());
+
+        // Linked to another game since the scan, or in the trash.
+        drive.played.insert("f-laptop".into(), file("Celeste", &[100, 500])?);
+        drive.played.remove("f-old");
+        assert_eq!(played_elsewhere(&db, &drive, &hades, "f-mine").await?, []);
         Ok(())
     }
 
