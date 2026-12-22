@@ -511,6 +511,21 @@ mod tests {
     }
 
     #[test]
+    fn game_mode_changed_and_turned_on_again_during_a_game_does_not_count_as_shared() {
+        let user = [user_rule("quiet", Action::FanProfile { profile: "silent".into() })];
+        let fans = |profile: &str| rules(&GameModeSettings { fan_profile: Some(profile.into()), ..GameModeSettings::default() }, true);
+        let mut holds = Holds::default();
+        engine::plan(&on(), &fans("max").0, &mut holds);
+        engine::plan(&Happened::Launched { game_id: "a".into() }, &user, &mut holds);
+        engine::plan(&off(), &[], &mut holds);
+        let (again, left) = fans("balanced");
+        engine::plan(&on(), &again, &mut holds);
+        let done = [(Part::Fans.rule_id(), Outcome::Skipped)];
+        let fans_now = results(&left, &done, &holds.active_rules()).into_iter().find(|r| r.part == Part::Fans);
+        assert_eq!(fans_now.map(|r| r.outcome), Some(PartOutcome::Overruled), "the game still holds what was set first");
+    }
+
+    #[test]
     fn a_failed_part_is_forgotten_and_not_undone() {
         let (gm_rules, _) = rules(&GameModeSettings::default(), true);
         let mut holds = Holds::default();

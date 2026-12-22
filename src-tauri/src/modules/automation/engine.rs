@@ -141,8 +141,12 @@ pub fn plan(happened: &Happened, rules: &[Rule], holds: &mut Holds) -> Vec<Step>
                     let joined = games.insert(game.to_owned());
                     // The rule is in force only if it asks for what was applied.
                     let same = holds.in_force.get(&effect) == Some(&rule.action);
+                    let active = holds.rules_by_effect.entry(effect).or_default();
                     if same {
-                        holds.rules_by_effect.entry(effect).or_default().insert(rule.id.clone());
+                        active.insert(rule.id.clone());
+                    } else {
+                        // It may have been in force earlier, with the value it had then.
+                        active.remove(&rule.id);
                     }
                     let reason = match (same, game == HOLDER, games.contains(HOLDER), joined) {
                         (true, true, ..) => "Bir kural için zaten etkin; ikisi de bitince geri alınır",
