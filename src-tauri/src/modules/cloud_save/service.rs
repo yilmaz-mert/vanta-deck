@@ -1308,7 +1308,8 @@ impl CloudSave {
             let cfg = db.run_blocking(|c| repo::config(c, &id))?;
             let templates = cfg.map(|cfg| cfg.templates()).unwrap_or_default();
             let local = !templates.is_empty()
-                && archive::collect(&KnownFolders::current(), &templates).is_ok_and(|found| !found.files.is_empty());
+                && archive::collect(&KnownFolders::current(), &templates)
+                    .is_ok_and(|found| !found.files.is_empty() || archive::require_complete(&found).is_err());
             if !local {
                 db.run_blocking(|c| repo::delete_standalone(c, &id))?;
             }
@@ -1886,9 +1887,10 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
     let state = match &collected {
         _ if cfg.paths.is_empty() => SaveState::NoPaths,
         None => SaveState::NoFiles,
-        Some(c) if c.files.is_empty() => SaveState::NoFiles,
+        // With a link nobody read there may be saves, and none of them is backed up.
+        Some(c) if c.files.is_empty() && c.links.is_empty() => SaveState::NoFiles,
         Some(_) if snapshot_count == 0 || cfg.last_local_hash.is_none() => SaveState::NeverBackedUp,
-        Some(c) if cfg.last_fingerprint.as_deref() == Some(archive::fingerprint(c).as_str()) => SaveState::UpToDate,
+        Some(c) if c.links.is_empty() && cfg.last_fingerprint.as_deref() == Some(archive::fingerprint(c).as_str()) => SaveState::UpToDate,
         Some(_) => SaveState::Changed,
     };
     CloudGame {
@@ -2251,6 +2253,10 @@ mod tests {
         cfg.last_fingerprint = Some(archive::fingerprint(&collected));
         assert_eq!(view(&g, Some(&cfg), &folders, 1, false).state, SaveState::UpToDate);
         assert_eq!(view(&g, Some(&cfg), &folders, 0, false).state, SaveState::NeverBackedUp, "no version of it is left on Drive");
+        let link = dir.join("Roaming").join("G").join("Linked");
+        crate::core::test_support::junction(&link, &dir.join("Roaming"))?;
+        assert_eq!(view(&g, Some(&cfg), &folders, 1, false).state, SaveState::Changed, "what is behind a link is in no backup");
+        std::fs::remove_dir(&link)?;
         std::fs::write(dir.join("Roaming").join("G").join("b.sav"), b"y")?;
         assert_eq!(view(&g, Some(&cfg), &folders, 1, false).state, SaveState::Changed);
         std::fs::remove_dir_all(&dir)?;

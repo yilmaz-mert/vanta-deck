@@ -4,10 +4,12 @@
 //! # Interface
 //! - [`collect`] expands portable templates (`%APPDATA%/Game/*.sav`) into
 //!   the files that exist on this PC, grouped under *roots* (the template of
-//!   the folder they are relative to). Symlinks/junctions are not followed.
-//!   What could not be read is listed too ([`Collected::unreadable`]):
-//!   [`require_complete`] refuses to back such a collection up, because the
-//!   snapshot would look whole and push a whole one out of the rotation.
+//!   the folder they are relative to). A location that is itself a link is
+//!   read where it leads; a symlink/junction inside one is not followed. What
+//!   could not be read is listed too ([`Collected::unreadable`],
+//!   [`Collected::links`]): [`require_complete`] refuses to back such a
+//!   collection up, because the snapshot would look whole and push a whole
+//!   one out of the rotation.
 //! - [`fingerprint`] is a cheap digest (names, sizes, mtimes — no reads) used
 //!   to show "changed since the last backup" without hashing.
 //! - [`digest`] reads every file once and returns the deterministic
@@ -75,6 +77,9 @@ pub struct Collected {
     pub files: Vec<SaveFile>,
     /// Files and folders that are there but could not be read.
     pub unreadable: Vec<PathBuf>,
+    /// Links inside a location, and locations whose link leads nowhere:
+    /// whatever is behind them is not in `files`.
+    pub links: Vec<PathBuf>,
 }
 
 impl Collected {
@@ -197,6 +202,7 @@ struct Collector {
     seen: HashSet<(usize, String)>,
     files: Vec<SaveFile>,
     unreadable: Vec<PathBuf>,
+    links: Vec<PathBuf>,
     total: u64,
 }
 
@@ -248,6 +254,26 @@ impl Collector {
         Ok(())
     }
 
+    /// What a save location is. One that is a link (the folder was moved, a
+    /// junction left in its place) is what it leads to.
+    fn location(&mut self, path: &Path) -> Option<fs::Metadata> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(err) => {
+                self.cannot_read(path, &err);
+                return None;
+            }
+        };
+        if !meta.file_type().is_symlink() {
+            return Some(meta);
+        }
+        let target = fs::metadata(path).ok();
+        if target.is_none() {
+            self.links.push(path.to_path_buf());
+        }
+        target
+    }
+
     /// Adds `path` (file or folder, never a link) under `root` with `prefix`.
     fn add_tree(&mut self, root: usize, prefix: &str, path: &Path) -> AppResult<()> {
         let meta = match fs::symlink_metadata(path) {
@@ -258,10 +284,15 @@ impl Collector {
             }
         };
         if meta.file_type().is_symlink() {
+            self.links.push(path.to_path_buf());
             return Ok(());
         }
+        self.add_entry(root, prefix, path, &meta)
+    }
+
+    fn add_entry(&mut self, root: usize, prefix: &str, path: &Path, meta: &fs::Metadata) -> AppResult<()> {
         if meta.is_file() {
-            return self.add_file(root, prefix.to_owned(), path, &meta);
+            return self.add_file(root, prefix.to_owned(), path, meta);
         }
         if !meta.is_dir() {
             return Ok(());
@@ -290,7 +321,8 @@ impl Collector {
 /// Every save file the templates point at on this PC. Templates whose
 /// variable has no value here (e.g. `<install_dir>` for a game without one)
 /// and paths that do not exist are skipped, not errors; what exists but
-/// cannot be read ends up in [`Collected::unreadable`].
+/// cannot be read ends up in [`Collected::unreadable`] or
+/// [`Collected::links`].
 pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collected> {
     let mut c = Collector {
         roots: Vec::new(),
@@ -298,22 +330,17 @@ pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collec
         seen: HashSet::new(),
         files: Vec::new(),
         unreadable: Vec::new(),
+        links: Vec::new(),
         total: 0,
     };
     for template in templates {
         let (base, pattern) = split_glob(template);
         let Ok(base_abs) = folders.resolve(&base) else { continue };
         if pattern.is_empty() {
-            let meta = match fs::symlink_metadata(&base_abs) {
-                Ok(meta) => meta,
-                Err(err) => {
-                    c.cannot_read(&base_abs, &err);
-                    continue;
-                }
-            };
-            if meta.is_dir() && !meta.file_type().is_symlink() {
+            let Some(meta) = c.location(&base_abs) else { continue };
+            if meta.is_dir() {
                 let root = c.root(&base);
-                c.add_tree(root, "", &base_abs)?;
+                c.add_entry(root, "", &base_abs, &meta)?;
             } else if meta.is_file() {
                 // A single file: its folder is the root.
                 let Some((parent, name)) = parent_template(&base) else { continue };
@@ -358,20 +385,34 @@ pub fn collect(folders: &KnownFolders, templates: &[String]) -> AppResult<Collec
             if rel.is_empty() {
                 continue;
             }
-            c.add_tree(root, &rel, &path)?;
+            let Some(meta) = c.location(&path) else { continue };
+            c.add_entry(root, &rel, &path, &meta)?;
         }
     }
-    let mut collected = Collected { roots: c.roots, files: c.files, unreadable: c.unreadable };
+    let mut collected = Collected { roots: c.roots, files: c.files, unreadable: c.unreadable, links: c.links };
     sort(&mut collected);
     Ok(collected)
 }
 
 /// Refuses to back up saves of which a part could not be read.
 pub fn require_complete(c: &Collected) -> AppResult<()> {
-    match c.unreadable.as_slice() {
-        [] => Ok(()),
-        [only] => Err(incomplete(&only.display().to_string())),
-        [first, rest @ ..] => Err(incomplete(&format!("{} ve {} öğe daha", first.display(), rest.len()))),
+    if let Some(what) = named(&c.unreadable) {
+        return Err(incomplete(&what));
+    }
+    match named(&c.links) {
+        Some(what) => Err(AppError::Integrity(format!(
+            "Kayıt klasöründe içi okunmayan bir bağlantı var ({what}). Eksik yedek alınmadı; Drive'daki yedeklere dokunulmadı."
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The first of `paths` and how many more there are.
+fn named(paths: &[PathBuf]) -> Option<String> {
+    match paths {
+        [] => None,
+        [only] => Some(only.display().to_string()),
+        [first, rest @ ..] => Some(format!("{} ve {} öğe daha", first.display(), rest.len())),
     }
 }
 
@@ -761,7 +802,7 @@ pub fn existing_targets(manifest: &ArchiveManifest, targets: &[RestoreTarget]) -
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         files.push(SaveFile { root: t.root, rel: t.rel.clone(), abs: t.target.clone(), size: meta.len(), modified });
     }
-    Ok(Collected { roots: manifest.roots.clone(), files, unreadable: Vec::new() })
+    Ok(Collected { roots: manifest.roots.clone(), files, ..Collected::default() })
 }
 
 #[cfg(test)]
@@ -1225,6 +1266,41 @@ mod tests {
         assert_eq!(fs::read(staging.join(r"0\Profile1.sav"))?, b"profile one");
         assert_eq!(fs::read(staging.join(r"0\sub\Profile2.sav"))?, b"profile two");
         assert_eq!(fs::read(staging.join(r"1\slot1.dat"))?, b"slot");
+        Ok(())
+    }
+
+    /// Moved to another drive, a junction left in its place: the location was
+    /// shown as found, yet there was "nothing to back up".
+    #[test]
+    fn a_save_folder_that_is_a_link_is_backed_up_from_where_it_leads() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let link = t.0.join(r"Roaming\Hades");
+        write(&t.0.join(r"Elsewhere\sub\Profile1.sav"), b"moved")?;
+        fs::create_dir_all(t.0.join("Roaming"))?;
+        crate::core::test_support::junction(&link, &t.0.join("Elsewhere"))?;
+        for template in ["%APPDATA%/Hades", "%APPDATA%/Had*"] {
+            let c = collect(&folders(&t.0), &[template.into()])?;
+            require_complete(&c)?;
+            assert_eq!(c.files.len(), 1, "{template}");
+            assert!(c.files[0].rel.ends_with("sub/Profile1.sav"));
+        }
+        // Where it leads is gone (a drive that is not connected).
+        fs::remove_dir_all(t.0.join("Elsewhere"))?;
+        let refused = require_complete(&collect(&folders(&t.0), &["%APPDATA%/Hades".into()])?);
+        assert!(matches!(&refused, Err(AppError::Integrity(m)) if m.contains("Hades")), "{refused:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_link_inside_a_save_folder_stops_the_backup_and_is_named() -> AppResult<()> {
+        let t = TempDir::new()?;
+        let templates = saves(&t)?;
+        write(&t.0.join(r"Elsewhere\slot.sav"), b"elsewhere")?;
+        crate::core::test_support::junction(&t.0.join(r"Roaming\Hades\Linked"), &t.0.join("Elsewhere"))?;
+        let c = collect(&folders(&t.0), &templates)?;
+        assert_eq!(c.files.len(), 3, "the rest is still found (for the game's page)");
+        let refused = require_complete(&c);
+        assert!(matches!(&refused, Err(AppError::Integrity(m)) if m.contains("Linked") && m.contains("bağlantı")), "{refused:?}");
         Ok(())
     }
 }
