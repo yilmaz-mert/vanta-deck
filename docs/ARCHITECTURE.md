@@ -66,7 +66,7 @@ src-tauri/src/
 │   ├── title.rs          # başlık normalizasyonu + arama sonucu puanlama
 │   ├── markup.rs         # uzak BBCode/HTML → düz metin satırları
 │   ├── magnet.rs         # magnet doğrulama/normalleştirme (catalog ve torrent ortak kullanır)
-│   ├── net.rs            # SSRF korumalı https getirici (yalnızca https, yalnızca genel IP, ≤5 doğrulanmış yönlendirme, boyut/süre sınırı, ETag); `NetError` (kodlu hatalar, Cloudflare doğrulama sayfası ayrımı), `check_public_host` (tarayıcı penceresi öncesi DNS denetimi)
+│   ├── net.rs            # SSRF korumalı https getirici (yalnızca https, yalnızca genel IP, ≤5 doğrulanmış yönlendirme, `Referer` yok: önceki adres anahtar taşıyabilir, boyut/süre sınırı, ETag); `NetError` (kodlu hatalar, Cloudflare doğrulama sayfası ayrımı), `check_public_host` (tarayıcı penceresi öncesi DNS denetimi)
 │   ├── error.rs          # AppError (thiserror) — IPC seam'inden geçen tek hata tipi
 │   ├── db.rs             # SQLite (rusqlite bundled): WAL, user_version migration'ları, Db::run (blocking pool)
 │   ├── secrets.rs        # Windows Credential Manager (keyring) — SecretKey enum'u, değer Rust'tan çıkmaz

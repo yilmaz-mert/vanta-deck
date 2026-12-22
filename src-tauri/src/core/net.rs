@@ -260,6 +260,8 @@ fn builder(user_agent: &str) -> reqwest::ClientBuilder {
         .no_proxy()
         .dns_resolver(Arc::new(PublicOnly))
         .redirect(redirects)
+        // The address before a redirect may hold a private token (a catalog's).
+        .referer(false)
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(20))
 }
@@ -440,6 +442,13 @@ mod tests {
         for bad in [vec![], vec![ip("192.168.1.2")], vec![ip("1.1.1.1"), ip("127.0.0.1")], vec![ip("fd00::1")]] {
             assert!(matches!(pinned_client("t", "dns.test", &bad), Err(AppError::InvalidInput(_))), "{bad:?}");
         }
+    }
+
+    /// The first address may hold a key; the next host must not read it in `Referer`.
+    #[test]
+    fn a_redirect_does_not_tell_the_next_host_where_it_came_from() -> AppResult<()> {
+        assert!(!format!("{:?}", client("t")?).contains("referer: true"));
+        Ok(())
     }
 
     const CHALLENGE_PAGE: &str = r#"<!DOCTYPE html><html><head><title>Just a moment...</title></head>
