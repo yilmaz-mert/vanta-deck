@@ -628,6 +628,29 @@ mod tests {
         Ok(())
     }
 
+    /// Never three good seconds in a row: no step can be judged. Whenever this
+    /// begins, the fan must not be left at the step's duty.
+    #[test]
+    fn a_calibration_on_a_bus_that_is_busy_again_and_again_ends() -> HwResult<()> {
+        for (config, after) in [("{}", None), (MAX_PROFILE, Some(100))] {
+            for (every, from) in [2, 3].into_iter().flat_map(|every| (1..=45).step_by(4).map(move |from| (every, from))) {
+                let world = World::new("calibration-choppy", config)?;
+                let mut runtime = world.open()?;
+                runtime.tick(1.0);
+                assert!(runtime.handle(Request::Calibrate { fans: FANS.map(Into::into).into() }).into_result().is_ok());
+                for second in 1..=from + 40 {
+                    let busy = second >= from && second % every == 0;
+                    world.backend.hold_bus(busy);
+                    world.backend.fail(busy);
+                    runtime.tick(1.0);
+                }
+                assert_eq!(runtime.snapshot().engine.calibration, None, "busy every {every} seconds from {from} on");
+                assert_eq!(FANS.map(|fan| world.backend.duty(fan)), [after; 2], "busy every {every} seconds from {from} on");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn the_loop_answers_and_ends_with_the_fans_given_back() -> HwResult<()> {
         let world = World::new("loop", MAX_PROFILE)?;

@@ -18,7 +18,8 @@ const STEP_SECS: f32 = 2.5;
 const STEP: u8 = 5;
 /// Slowing down begins here: nothing stalls above.
 const DOWN_FROM: u8 = 60;
-/// Without any reading for this long the run ends.
+/// A step that could not be read for this long in all ends the run: its fan may
+/// be standing still.
 const BLIND_SECS: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,8 +63,6 @@ pub struct Run {
     total: usize,
     current: Option<Fan>,
     results: BTreeMap<FanId, Calibration>,
-    /// Seconds in a row in which the fan could not be read.
-    unread_for: f32,
 }
 
 #[derive(Debug)]
@@ -72,16 +71,19 @@ struct Fan {
     phase: Phase,
     duty: u8,
     elapsed: f32,
+    /// Seconds of this step in which the fan could not be read; good ones in
+    /// between do not undo them.
+    unread_for: f32,
     found: Calibration,
 }
 
 impl Fan {
     fn new(id: FanId) -> Self {
-        Self { id, phase: Phase::SpinUp, duty: 100, elapsed: 0.0, found: Calibration::default() }
+        Self { id, phase: Phase::SpinUp, duty: 100, elapsed: 0.0, unread_for: 0.0, found: Calibration::default() }
     }
 
     fn to(&mut self, phase: Phase, duty: u8) {
-        (self.phase, self.duty, self.elapsed) = (phase, duty, 0.0);
+        (self.phase, self.duty, self.elapsed, self.unread_for) = (phase, duty, 0.0, 0.0);
     }
 
     /// `true` once everything about this fan is known.
@@ -141,7 +143,7 @@ impl Run {
         let mut waiting: VecDeque<FanId> = fans.into();
         let total = waiting.len();
         let current = waiting.pop_front().map(Fan::new);
-        Self { waiting, total, current, results: BTreeMap::new(), unread_for: 0.0 }
+        Self { waiting, total, current, results: BTreeMap::new() }
     }
 
     /// The fan being looked at and the duty it needs now.
@@ -151,7 +153,6 @@ impl Run {
 
     /// One tick; `rpm` is the current fan's. A finished fan is in `results`.
     pub fn step(&mut self, rpm: Option<u32>, dt: f32) {
-        self.unread_for = 0.0;
         let Some(fan) = &mut self.current else { return };
         if fan.step(rpm.unwrap_or(0), dt) {
             self.results.insert(fan.id.clone(), fan.found);
@@ -163,14 +164,15 @@ impl Run {
     /// fan: the second does not count, and the step it was in is measured again
     /// (the way up to full speed only goes on).
     pub fn skip(&mut self, dt: f32) {
-        self.unread_for += dt;
-        if let Some(fan) = self.current.as_mut().filter(|fan| fan.phase != Phase::SpinUp) {
+        let Some(fan) = &mut self.current else { return };
+        fan.unread_for += dt;
+        if fan.phase != Phase::SpinUp {
             fan.elapsed = 0.0;
         }
     }
 
     pub fn is_blind(&self) -> bool {
-        self.unread_for > BLIND_SECS
+        self.current.as_ref().is_some_and(|fan| fan.unread_for > BLIND_SECS)
     }
 
     pub fn is_done(&self) -> bool {
