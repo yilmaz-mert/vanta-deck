@@ -9,6 +9,8 @@ export const torrent: Messages["torrent"] = {
   footerIdle: { checking: "Checking files…", downloading: "", seeding: "", paused: "Paused · no transfer", completed: "Completed", error: "Stopped" },
   failure: {
     diskFull: "The drive is full. Free up some space and press «Try again»: the files are checked and the download carries on from there.",
+    driveMissing: "The drive it downloads to isn't connected. Connect it and press «Try again»: the files are checked and the download carries on from there.",
+    notLoaded: "This download couldn't be loaded. Press «Try again»; if that doesn't help, remove it from the list and add it again.",
     other: "Stopped by an error. The drive has to be connected and the folder writable; «Try again» checks the files and carries on from there.",
   },
   unlimited: "Unlimited",
@@ -105,6 +107,7 @@ export const torrent: Messages["torrent"] = {
     completedCount: "Completed",
     previewClipboard: "Preview the magnet on the clipboard",
     removeTitle: "Remove the download?",
+    removeNotLoaded: "It only leaves the list. Its files aren't touched, because it couldn't be loaded.",
     deleteBody: "The files downloaded so far will be deleted. To get the game again you would have to download it from the start. This can't be undone.",
   },
   disk: {

@@ -18,7 +18,7 @@ import { getT, useT } from "@/i18n";
 import { dialogs, errorMessage, events, ipc, type TorrentRow, type TorrentStatus } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
-import { rowBarState, rowRatio } from "@/lib/torrent-summary";
+import { neverLoaded, rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
 import { PlanMark, PlanToggle } from "./AutoInstallParts";
 import { CompletedDownloads } from "./CompletedDownloads";
@@ -130,7 +130,8 @@ export function DownloadsPage() {
           removing && {
             name: removing.name,
             title: t.page.removeTitle,
-            warning: t.page.deleteBody,
+            warning: neverLoaded(removing) ? null : t.page.deleteBody,
+            note: t.page.removeNotLoaded,
             remove: (deleteFiles) => removeTorrent(removing, deleteFiles),
           }
         }
@@ -364,7 +365,7 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
           {finished ? busy ? <VantaLoader size={14} /> : <Unlock /> : paused ? <Play /> : <Pause />}
         </Button>
       )}
-      <Button size="icon" variant="ghost" aria-label={p.openFolder} title={p.openFolder} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(n.folderOpenFailed))}>
+      <Button size="icon" variant="ghost" aria-label={p.openFolder} title={p.openFolder} disabled={row.error === "driveMissing"} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(n.folderOpenFailed))}>
         <FolderOpen />
       </Button>
       <PlanToggle row={row} />

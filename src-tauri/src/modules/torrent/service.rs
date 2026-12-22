@@ -58,7 +58,7 @@ use super::taskbar::Feed;
 use super::paths::{self, Forbidden};
 use std::num::NonZeroU32;
 use super::repo;
-use super::saved::{self, Mended};
+use super::saved::{self, Mended, NotLoaded, Saved};
 use crate::core::appearance::{AppearanceStore, system_locale};
 use crate::core::busy::{Busy, BusyItem, BusyKind};
 use crate::core::clock::unix_now;
@@ -175,6 +175,9 @@ struct Inner {
     session_start: tokio::sync::Mutex<()>,
     /// The version of the saved list last copied (`saved::keep_copy`).
     copied: Mutex<Option<saved::Stamp>>,
+    /// Saved downloads the engine did not take at its last start. They keep
+    /// their ids: librqbit gives those to no other download.
+    not_loaded: Mutex<Vec<NotLoaded>>,
     inspections: Mutex<Inspections>,
     /// Running previews, so a cancel stops the work too.
     resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
@@ -345,6 +348,7 @@ impl Torrents {
                 session: Mutex::new(SessionSlot { running: None, needed_at: Instant::now() }),
                 session_start: tokio::sync::Mutex::new(()),
                 copied: Mutex::new(None),
+                not_loaded: Mutex::new(Vec::new()),
                 inspections: Mutex::new(Inspections::default()),
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
@@ -413,7 +417,7 @@ impl Torrents {
                 torrents.open_saved().await
             };
             match saved {
-                Ok(0) => return,
+                Ok(saved) if saved.is_empty() => return,
                 Ok(_) => {}
                 Err(err) => return tracing::warn!(error = %err, "could not read the list of downloads"),
             }
@@ -435,8 +439,21 @@ impl Torrents {
         if let Some(session) = running {
             return Ok(session);
         }
-        self.open_saved().await?;
-        let session = self.start_session().await?;
+        let saved = self.open_saved().await?;
+        let started = self.start_session().await;
+        let loaded: HashSet<usize> = started.iter().flat_map(handles).map(|handle| handle.id()).collect();
+        let not_loaded = blocking(move || Ok(saved::not_loaded(saved, &loaded))).await?;
+        if !not_loaded.is_empty() {
+            tracing::warn!(count = not_loaded.len(), "saved downloads are not in the torrent session");
+        }
+        *lock(&self.inner.not_loaded) = not_loaded;
+        let session = match started {
+            Ok(session) => session,
+            Err(err) => {
+                self.publish_rows(self.rows(None));
+                return Err(err);
+            }
+        };
         self.resume_after_crash(&session).await;
         {
             let mut slot = lock(&self.inner.session);
@@ -448,13 +465,13 @@ impl Torrents {
         Ok(session)
     }
 
-    /// How many downloads the last run left, in a list the engine can read
+    /// The downloads the last run left, in a list the engine can read
     /// (`saved`). Told to the user when that took a repair, window or not: the
     /// downloads they remember are paused, or not there. Only while no
     /// session runs.
-    async fn open_saved(&self) -> AppResult<usize> {
+    async fn open_saved(&self) -> AppResult<Vec<Saved>> {
         let dir = self.inner.session_dir.clone();
-        let (count, mended) = blocking(move || saved::open(&dir)).await?;
+        let (saved, mended) = blocking(move || saved::open(&dir)).await?;
         if let Some(mended) = mended {
             tracing::warn!(?mended, "the list of downloads could not be read and was set aside");
             let news = match mended {
@@ -464,7 +481,7 @@ impl Torrents {
             let torrents = self.clone();
             tauri::async_runtime::spawn_blocking(move || torrents.toast(&[news]));
         }
-        Ok(count)
+        Ok(saved)
     }
 
     /// Copies the saved list after a change (`saved`).
@@ -598,6 +615,10 @@ impl Torrents {
         let AddTorrentResponse::ListOnly(listed) = response else {
             return Err(AppError::Conflict(ALREADY_ADDED.into()));
         };
+        let info_hash = listed.info_hash.as_string();
+        if lock(&self.inner.not_loaded).iter().any(|waiting| waiting.saved.info_hash.eq_ignore_ascii_case(&info_hash)) {
+            return Err(AppError::Conflict(ALREADY_ADDED.into()));
+        }
         let destination = self.preview_destination().await?;
         ready_from(&listed, destination)
     }
@@ -688,20 +709,24 @@ impl Torrents {
     }
 
     pub fn list(&self) -> Vec<TorrentRow> {
-        self.running().map(|session| self.rows(&session)).unwrap_or_default()
+        self.rows(self.running().as_ref())
     }
 
-    /// Every download as the windows show it, by id.
-    fn rows(&self, session: &Arc<Session>) -> Vec<TorrentRow> {
-        let api = Api::new(session.clone(), None);
-        let all = handles(session);
-        let mut rows: Vec<TorrentRow> = all.iter().map(|h| row_of(&api, h)).collect();
-        {
+    /// Every download as the windows show it, by id: those of `session`, and
+    /// the saved ones that are not in it.
+    fn rows(&self, session: Option<&Arc<Session>>) -> Vec<TorrentRow> {
+        let mut rows = Vec::new();
+        if let Some(session) = session {
+            let api = Api::new(session.clone(), None);
+            let all = handles(session);
+            rows.extend(all.iter().map(|h| row_of(&api, h)));
             let pilot = self.pilot();
             for (row, handle) in rows.iter_mut().zip(&all) {
                 row.install_plan = pilot.planned(&handle.info_hash().as_string(), &row.name);
             }
         }
+        let loaded: HashSet<usize> = rows.iter().map(|row| row.id).collect();
+        rows.extend(lock(&self.inner.not_loaded).iter().filter(|waiting| !loaded.contains(&waiting.saved.id)).map(NotLoaded::row));
         rows.sort_by_key(|r| r.id);
         lock(&self.inner.meter).fill(&mut rows);
         rows
@@ -752,6 +777,7 @@ impl Torrents {
         }));
         let running = self.running().as_ref().map(handles).unwrap_or_default();
         held.extend(running.iter().map(|h| Held { folder: h.output_folder().to_path_buf(), hold: Hold::InUse }));
+        held.extend(lock(&self.inner.not_loaded).iter().map(|waiting| Held { folder: waiting.saved.folder.clone(), hold: Hold::Own }));
         held.extend(self.pilot().working_targets().into_iter().map(|target| Held { folder: PathBuf::from(target), hold: Hold::InUse }));
         Ok(held)
     }
@@ -774,26 +800,77 @@ impl Torrents {
     /// error (see [`start`]).
     pub async fn resume(&self, id: usize) -> AppResult<()> {
         self.let_go(Some(id)).await;
+        if self.not_loaded(id).is_some() {
+            return self.load_again(id).await;
+        }
         let (session, handle) = self.handle(id)?;
         start(&session, &handle).await?;
         self.publish_progress(&session);
         Ok(())
     }
 
+    /// The saved download `id` that is not in the engine.
+    fn not_loaded(&self, id: usize) -> Option<Saved> {
+        lock(&self.inner.not_loaded).iter().find(|waiting| waiting.saved.id == id).map(|waiting| waiting.saved.clone())
+    }
+
+    /// Gives a saved download to the engine that did not take it at its start
+    /// (the drive is connected again), and lets it run.
+    async fn load_again(&self, id: usize) -> AppResult<()> {
+        // A session that starts for this has just tried every saved download.
+        let session = self.session().await?;
+        let result = match (self.not_loaded(id), session.get(TorrentIdOrHash::Id(id))) {
+            (_, Some(handle)) => start(&session, &handle).await,
+            (Some(saved), None) => load(&session, &self.inner.session_dir, &saved).await,
+            (None, None) => Err(AppError::NotFound("İndirme".into())),
+        };
+        if result.is_ok() {
+            lock(&self.inner.not_loaded).retain(|waiting| waiting.saved.id != id);
+        } else if let Some(saved) = self.not_loaded(id) {
+            let why = blocking(move || Ok(saved.failure())).await?;
+            lock(&self.inner.not_loaded).iter_mut().filter(|waiting| waiting.saved.id == id).for_each(|waiting| waiting.why = why);
+        }
+        self.publish_progress(&session);
+        result
+    }
+
+    /// Removes a download that is not in the engine from the list. Its files
+    /// stay: which ones are its own only the engine can tell.
+    async fn forget_saved(&self, saved: Saved, delete_files: bool) -> AppResult<()> {
+        if delete_files {
+            return Err(AppError::Conflict("Yüklenemeyen bir indirmenin dosyaları silinemez; yalnızca listeden çıkarılabilir".into()));
+        }
+        let (dir, gone) = (self.inner.session_dir.clone(), saved.clone());
+        blocking(move || saved::forget(&dir, &gone)).await?;
+        lock(&self.inner.not_loaded).retain(|waiting| waiting.saved.id != saved.id);
+        self.drop_plan(saved.info_hash).await;
+        self.let_go(Some(saved.id)).await;
+        self.publish_rows(self.list());
+        Ok(())
+    }
+
+    /// The install plan of a removed download goes with it.
+    async fn drop_plan(&self, info_hash: String) {
+        if self.pilot().has_plan(&info_hash)
+            && let Err(err) = self.forget_plan(info_hash).await
+        {
+            tracing::warn!(error = %err, "could not forget the install plan of a removed download");
+        }
+    }
+
     /// Removes a download; with `delete_files` its files go too, then every
     /// folder of it left empty (a folder that still holds anything stays).
     pub async fn remove(&self, id: usize, delete_files: bool) -> AppResult<()> {
+        if let Some(saved) = self.not_loaded(id) {
+            return self.forget_saved(saved, delete_files).await;
+        }
         let (session, handle) = self.handle(id)?;
         let folder = handle.output_folder().to_path_buf();
         let info_hash = handle.info_hash().as_string();
         drop(handle);
         session.delete(TorrentIdOrHash::Id(id), delete_files).await.map_err(fixed_error("İndirme kaldırılamadı"))?;
         lock(&self.inner.settled).remove(&id);
-        if self.pilot().has_plan(&info_hash)
-            && let Err(err) = self.forget_plan(info_hash).await
-        {
-            tracing::warn!(error = %err, "could not forget the install plan of a removed download");
-        }
+        self.drop_plan(info_hash).await;
         self.let_go(Some(id)).await;
         if delete_files {
             let cleaned = blocking(move || match paths::remove_empty_dirs(&folder) {
@@ -812,8 +889,10 @@ impl Torrents {
     /// Shows the download's folder in Explorer. The path comes from the
     /// session, never from the webview.
     pub async fn open_folder(&self, id: usize) -> AppResult<()> {
-        let (_, handle) = self.handle(id)?;
-        let folder = handle.output_folder().to_path_buf();
+        let folder = match self.not_loaded(id) {
+            Some(saved) => saved.folder,
+            None => self.handle(id)?.1.output_folder().to_path_buf(),
+        };
         blocking(move || {
             tauri_plugin_opener::open_path(folder, None::<&str>)
                 .map_err(|_| AppError::Remote("İndirme klasörü açılamadı".into()))
@@ -834,9 +913,20 @@ impl Torrents {
     }
 
     /// Resumes every paused download that is not complete and tries the
-    /// failed ones again (the user's choice: automation lets go of them).
+    /// failed ones again, also those that are not in the engine (the user's
+    /// choice: automation lets go of them).
     pub async fn resume_all(&self) {
         self.let_go(None).await;
+        let waiting: Vec<usize> = lock(&self.inner.not_loaded).iter().map(|waiting| waiting.saved.id).collect();
+        // No session to give them to: it would not start for the next one either.
+        if !waiting.is_empty() && self.session().await.is_err() {
+            return;
+        }
+        for id in waiting {
+            if let Err(err) = self.load_again(id).await {
+                tracing::debug!(error = %err, "could not load a saved download");
+            }
+        }
         let Some(session) = self.running() else { return };
         for handle in handles(&session) {
             let stats = handle.stats();
@@ -853,7 +943,10 @@ impl Torrents {
 
     /// Right after a change the user made.
     fn publish_progress(&self, session: &Arc<Session>) {
-        let rows = self.rows(session);
+        self.publish_rows(self.rows(Some(session)));
+    }
+
+    fn publish_rows(&self, rows: Vec<TorrentRow>) {
         self.inner.taskbar.downloads(&rows);
         let progress = lock(&self.inner.meter).report(rows);
         let torrents = self.clone();
@@ -908,9 +1001,9 @@ impl Torrents {
                     break;
                 }
                 let archived = torrents.settle_finished(session).await;
-                let rows = torrents.rows(session);
+                let rows = torrents.rows(Some(session));
                 // A preview being read needs the session as much as a download.
-                let holds = !rows.is_empty() || !lock(&torrents.inner.resolving).is_empty();
+                let holds = !handles(session).is_empty() || !lock(&torrents.inner.resolving).is_empty();
                 torrents.inner.taskbar.downloads(&rows);
                 {
                     // Seen downloading → announced when it leaves the engine. One
@@ -2339,6 +2432,28 @@ async fn leave_engine(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> A
     Ok(())
 }
 
+/// Gives a saved download to the running engine under the id it always had.
+async fn load(session: &Arc<Session>, dir: &Path, saved: &Saved) -> AppResult<()> {
+    let checked = saved.clone();
+    if blocking(move || Ok(checked.failure())).await? == DownloadFailure::DriveMissing {
+        return Err(AppError::Conflict("İndirmenin diski takılı değil".into()));
+    }
+    let torrent = tokio::fs::read(saved::torrent_file(dir, &saved.info_hash)).await.map_err(fixed_error("İndirme yüklenemedi"))?;
+    let options = AddTorrentOptions {
+        output_folder: Some(saved.folder.to_string_lossy().into_owned()),
+        // Its own folder, with what it downloaded so far.
+        overwrite: true,
+        only_files: saved.only_files.clone(),
+        preferred_id: Some(saved.id),
+        ..AddTorrentOptions::default()
+    };
+    match session.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await {
+        Ok(AddTorrentResponse::Added(..)) => Ok(()),
+        Ok(_) => Err(AppError::Conflict(ALREADY_ADDED.into())),
+        Err(err) => Err(fixed_error("İndirme yüklenemedi")(err)),
+    }
+}
+
 /// What "resume all" starts: what is paused and unfinished, and what failed.
 fn resumes_with_all(state: &TorrentStatsState, paused: bool, finished: bool) -> bool {
     matches!(state, TorrentStatsState::Error) || (paused && !finished)
@@ -3012,13 +3127,71 @@ mod tests {
         drop(session);
 
         std::fs::write(state.join("session.json"), b"")?;
-        assert_eq!(saved::open(&state)?, (1, Some(Mended::Restored(1))));
+        let (found, mended) = saved::open(&state)?;
+        assert_eq!((found.len(), mended), (1, Some(Mended::Restored(1))));
         let session = start().await.map_err(&failed)?;
         let all = handles(&session);
         assert_eq!(all.len(), 1);
         assert!(all.iter().all(|h| h.is_paused() && h.output_folder() == folder));
         session.stop().await;
         drop((all, session));
+        drop(std::fs::remove_dir_all(&base));
+        Ok(())
+    }
+
+    /// The engine says nothing about a saved download it could not take over;
+    /// once its folder can be used again it is given back, id and files.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_download_the_engine_skipped_is_found_and_loaded_again() -> AppResult<()> {
+        use librqbit::{CreateTorrentOptions, create_torrent, spawn_utils::BlockingSpawner};
+
+        let base = crate::core::test_support::scratch("torrent-skipped")?;
+        let (state, drive) = (base.join("state"), base.join("drive"));
+        let folder = drive.join("Game");
+        std::fs::create_dir_all(&state)?;
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("game.bin"), vec![7_u8; 50_000])?;
+        let failed = fixed_error::<anyhow::Error>("test");
+        let torrent = create_torrent(&folder, CreateTorrentOptions::default(), &BlockingSpawner::new(2)).await.and_then(|t| t.as_bytes()).map_err(&failed)?;
+        let start = || {
+            let persistence = Some(SessionPersistenceConfig::Json { folder: Some(state.clone()) });
+            Session::new_with_opts(state.clone(), SessionOptions { persistence, fastresume: true, ..offline() })
+        };
+        let session = start().await.map_err(&failed)?;
+        let options = AddTorrentOptions {
+            output_folder: Some(folder.to_string_lossy().into_owned()),
+            overwrite: true,
+            preferred_id: Some(4),
+            ..AddTorrentOptions::default()
+        };
+        session.add_torrent(AddTorrent::from_bytes(torrent), Some(options)).await.map_err(&failed)?;
+        session.stop().await;
+        drop(session);
+
+        // As good as a drive that is away: no folder can be made there.
+        std::fs::rename(&drive, base.join("away"))?;
+        std::fs::write(&drive, b"")?;
+        let (found, _) = saved::open(&state)?;
+        let session = start().await.map_err(&failed)?;
+        let loaded: HashSet<usize> = handles(&session).iter().map(|h| h.id()).collect();
+        let waiting = saved::not_loaded(found, &loaded);
+        assert_eq!(waiting.iter().map(|w| (w.saved.id, w.why)).collect::<Vec<_>>(), [(4, DownloadFailure::NotLoaded)]);
+        let Some(NotLoaded { saved, .. }) = waiting.into_iter().next() else { return Err(AppError::NotFound("saved".into())) };
+        assert!(load(&session, &state, &saved).await.is_err(), "still away");
+
+        std::fs::remove_file(&drive)?;
+        std::fs::rename(base.join("away"), &drive)?;
+        load(&session, &state, &saved).await?;
+        let handle = session.get(TorrentIdOrHash::Id(4)).ok_or_else(|| AppError::NotFound("4".into()))?;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !handle.stats().finished {
+            assert!(Instant::now() < deadline, "never finished: {:?}", handle.stats().state);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(handle.output_folder(), folder);
+        assert_eq!(saved::open(&state)?.0, [saved], "the list has it once");
+        session.stop().await;
+        drop((handle, session));
         drop(std::fs::remove_dir_all(&base));
         Ok(())
     }

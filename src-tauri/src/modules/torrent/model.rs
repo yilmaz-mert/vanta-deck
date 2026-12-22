@@ -90,7 +90,18 @@ pub enum TorrentStatus {
 pub enum DownloadFailure {
     /// The drive it writes to is full.
     DiskFull,
+    /// Saved, but not in the engine: the drive it is on is not connected.
+    DriveMissing,
+    /// Saved, but the engine did not take it for another reason.
+    NotLoaded,
     Other,
+}
+
+impl DownloadFailure {
+    /// It was never started in this run (`saved`), rather than stopped.
+    pub fn never_loaded(self) -> bool {
+        matches!(self, Self::DriveMissing | Self::NotLoaded)
+    }
 }
 
 /// Payload of `vanta://torrent-progress`: all a window shows of the downloads.

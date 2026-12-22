@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accentColors, contrast, darkenedFor } from "../src/lib/contrast.ts";
-import { installBarState, installRatio, isInstalling, rowBarState, rowRatio, shownWork, summarizeDownloads } from "../src/lib/torrent-summary.ts";
+import { installBarState, installRatio, isInstalling, neverLoaded, rowBarState, rowRatio, shownWork, summarizeDownloads } from "../src/lib/torrent-summary.ts";
 
 const row = (id, status, extra = {}) => ({ id, status, downloadSpeed: 0, progressBytes: 10, totalBytes: 100, progressKnown: true, ...extra });
 
@@ -28,6 +28,10 @@ test("the download named is the one that needs eyes: running, failed, paused; ne
   assert.equal(lead(row(1, "paused"), row(2, "error")), 2);
   assert.equal(lead(row(1, "paused")), 1);
   assert.equal(lead(row(1, "seeding"), row(2, "completed")), null);
+});
+
+test("a saved download that never got into the engine is told from one that stopped", () => {
+  assert.deepEqual(["driveMissing", "notLoaded", "diskFull", "other", null].map((error) => neverLoaded({ error })), [true, true, false, false, false]);
 });
 
 test("a download's bar: its share, or nothing when nobody knows", () => {

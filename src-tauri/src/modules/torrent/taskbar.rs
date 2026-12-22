@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use tauri::AppHandle;
 
-use super::model::{InstallEngine, InstallPhase, InstallProgress, TorrentRow, TorrentStatus};
+use super::model::{DownloadFailure, InstallEngine, InstallPhase, InstallProgress, TorrentRow, TorrentStatus};
 use crate::core::taskbar::{self, Work};
 use crate::core::tray;
 
@@ -57,9 +57,11 @@ fn of_install(progress: &InstallProgress) -> Option<Work> {
 }
 
 /// What runs wins over what failed, and that over what is paused. Files being
-/// checked have no share of the download yet.
+/// checked have no share of the download yet. A download that waits for its
+/// drive is left out: the button would stay red for as long as that is away.
 fn of_downloads(rows: &[TorrentRow]) -> Option<Work> {
-    let with = |status: TorrentStatus| rows.iter().filter(move |r| r.status == status);
+    let loaded = || rows.iter().filter(|r| !r.error.is_some_and(DownloadFailure::never_loaded));
+    let with = |status: TorrentStatus| loaded().filter(move |r| r.status == status);
     if with(TorrentStatus::Downloading).next().is_some() {
         return Some(Work::Running(share(with(TorrentStatus::Downloading))));
     }
@@ -116,6 +118,8 @@ mod tests {
         assert_eq!(of_downloads(&[row(Paused, 1, 4), row(Seeding, 9, 9)]), Some(Work::Paused(25)));
         assert_eq!(of_downloads(&[row(Seeding, 9, 9)]), None, "done: the button is cleared");
         assert_eq!(of_downloads(&[]), None);
+        let waiting = TorrentRow { error: Some(DownloadFailure::DriveMissing), progress_known: false, ..row(Error, 0, 0) };
+        assert_eq!(of_downloads(&[waiting, row(Paused, 1, 4)]), Some(Work::Paused(25)), "its drive is away");
     }
 
     #[test]

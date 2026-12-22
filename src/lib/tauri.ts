@@ -781,7 +781,7 @@ export interface DestinationSpace {
 export type TorrentStatus = "checking" | "downloading" | "seeding" | "paused" | "completed" | "error";
 
 /** `model::DownloadFailure` — why a download stopped; worded by the UI. */
-export type DownloadFailure = "diskFull" | "other";
+export type DownloadFailure = "diskFull" | "driveMissing" | "notLoaded" | "other";
 
 /** `model::SpeedSample` — bytes per second, every download together. */
 export interface SpeedSample {
@@ -2817,6 +2817,8 @@ function isUpdateStatus(p: unknown): p is UpdateStatus {
   );
 }
 
+const isDownloadFailure = oneOf<DownloadFailure>({ diskFull: true, driveMissing: true, notLoaded: true, other: true });
+
 const isTorrentStatus = oneOf<TorrentStatus>({
   checking: true,
   downloading: true,
@@ -2839,7 +2841,7 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     typeof p.uploadSpeed === "number" &&
     typeof p.uploadedBytes === "number" &&
     (p.etaSecs === null || typeof p.etaSecs === "number") &&
-    (p.error === null || p.error === "diskFull" || p.error === "other") &&
+    (p.error === null || isDownloadFailure(p.error)) &&
     Array.isArray(p.pieces) &&
     p.pieces.every((b: unknown) => typeof b === "number") &&
     typeof p.pieceCount === "number" &&

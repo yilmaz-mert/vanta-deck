@@ -42,6 +42,11 @@ export function rowRatio(row: Pick<TorrentRow, "progressKnown" | "progressBytes"
   return row.totalBytes > 0 ? Math.min(1, row.progressBytes / row.totalBytes) : 0;
 }
 
+/** Saved, but not in the engine (its drive is away, for one): it can be tried again or taken off the list, nothing else. */
+export function neverLoaded(row: Pick<TorrentRow, "error">): boolean {
+  return row.error === "driveMissing" || row.error === "notLoaded";
+}
+
 type BarState = "normal" | "neutral" | "muted" | "error";
 
 export function rowBarState(row: Pick<TorrentRow, "status">): BarState {

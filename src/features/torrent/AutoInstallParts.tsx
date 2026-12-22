@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { formatPercent } from "@/lib/format";
 import { type AutoInstallView, dialogs, errorMessage, type InstallPlan, ipc, type TorrentRow } from "@/lib/tauri";
-import { installBarState, installRatio } from "@/lib/torrent-summary";
+import { installBarState, installRatio, neverLoaded } from "@/lib/torrent-summary";
 import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, doneParts, isChainBusy } from "./auto-install-view";
@@ -237,7 +237,7 @@ export function PlanToggle({ row }: { row: TorrentRow }) {
       aria-label={label}
       title={label}
       aria-pressed={planned}
-      disabled={busy || finished}
+      disabled={busy || finished || neverLoaded(row)}
       className={cn(planned && "text-brand hover:text-brand")}
       onClick={() => void toggle()}
     >
