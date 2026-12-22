@@ -100,6 +100,14 @@ print_stdout = "deny"
 print_stderr = "deny"
 dbg_macro = "deny"
 
+# Development builds keep line numbers for backtraces and the log, but no full debug info:
+# with it, src-tauri/target grew past 200 GB. Dependencies carry no debug info at all.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 codegen-units = 1
 lto = true
