@@ -116,12 +116,29 @@ pub async fn own_folder<R: BackupFolders>(remote: &R, root: &str, known: Option<
     remote.labelled_folder(root, game_id).await
 }
 
-/// Re-labels the orphan's Drive folder for `game` and moves its cached
-/// versions; returns the folder, or `None` when no folder of the orphan is
-/// known.
-pub async fn adopt<R: BackupFolders>(db: &Db, remote: &R, game: &GameRef, orphan_id: &str) -> AppResult<Option<String>> {
+/// The folder of `orphan_id` that Drive still has and labels for it (or for
+/// `game_id` already). The cache may be older than what the user tidied up on
+/// Drive, or than another PC's link: such a folder's versions are forgotten.
+pub async fn orphan_folder<R: BackupFolders>(db: &Db, remote: &R, game_id: &str, orphan_id: &str) -> AppResult<Option<String>> {
     let id = orphan_id.to_owned();
-    let Some(folder) = db.run(move |c| repo::snapshot_folder(c, &id)).await? else { return Ok(None) };
+    let mut found = None;
+    for folder in db.run(move |c| repo::snapshot_folders(c, &id)).await? {
+        if remote.folder_owner(&folder).await?.is_some_and(|owner| owner == orphan_id || owner == game_id) {
+            found = found.or(Some(folder));
+            continue;
+        }
+        tracing::info!("an earlier backup's Drive folder is gone or another game's; forgetting its versions");
+        let id = orphan_id.to_owned();
+        db.run(move |c| repo::forget_folder(c, &id, &folder)).await?;
+    }
+    Ok(found)
+}
+
+/// Re-labels the orphan's Drive folder for `game` and moves its cached
+/// versions; returns the folder, or `None` when the orphan has none
+/// ([`orphan_folder`]).
+pub async fn adopt<R: BackupFolders>(db: &Db, remote: &R, game: &GameRef, orphan_id: &str) -> AppResult<Option<String>> {
+    let Some(folder) = orphan_folder(db, remote, &game.id, orphan_id).await? else { return Ok(None) };
     let name = sync::folder_name(&game.title, &game.id);
     remote.relabel_folder(&folder, &game.id, &name, &game.title).await?;
     let (from, to, title) = (orphan_id.to_owned(), game.id.clone(), game.title.clone());
@@ -273,7 +290,8 @@ mod tests {
 
         async fn relabel_folder(&self, folder: &str, game_id: &str, _name: &str, _title: &str) -> AppResult<()> {
             let mut labels = self.labels.lock().map_err(|_| AppError::Conflict("poisoned".into()))?;
-            labels.insert(folder.to_owned(), game_id.to_owned());
+            let label = labels.get_mut(folder).ok_or_else(|| AppError::NotFound("Drive dosyası".into()))?;
+            *label = game_id.to_owned();
             Ok(())
         }
 
@@ -509,6 +527,31 @@ mod tests {
         let apart = FakeDrive::with(&[("f-one", "laptop-hades"), ("f-two", "hades")]);
         assert_eq!(own_folder(&apart, "root", Some("f-one"), "hades").await?.as_deref(), Some("f-two"));
         assert_eq!(own_folder(&FakeDrive::default(), "root", Some("f-gone"), "hades").await?, None, "deleted on Drive");
+        Ok(())
+    }
+
+    /// Tidied up on drive.google.com after the scan: every backup of a new
+    /// game with that name used to fail on the folder that is gone.
+    #[tokio::test]
+    async fn an_orphan_whose_folder_is_gone_is_forgotten_instead_of_adopted() -> AppResult<()> {
+        let db = library(&[("hades", "Hades")])?;
+        let left = |db: &Db| db.run_blocking(|c| Ok(repo::orphan_snapshots(c)?.len()));
+        scanned(&db, &[(snap("a", "old-hades", "Hades", 1), "f-hades"), (snap("b", "old-ori", "Ori", 1), "f-ori")])?;
+        let drive = FakeDrive::with(&[]);
+        assert_eq!(adopt(&db, &drive, &game("hades", "Hades"), "old-hades").await?, None);
+        assert_eq!(left(&db)?, 1, "only the row of the folder that is gone goes");
+
+        // A second folder of the same orphan is still there.
+        scanned(&db, &[(snap("a", "old-hades", "Hades", 1), "f-1"), (snap("b", "old-hades", "Hades", 2), "f-2")])?;
+        let drive = FakeDrive::with(&[("f-2", "old-hades")]);
+        assert_eq!(adopt(&db, &drive, &game("hades", "Hades"), "old-hades").await?.as_deref(), Some("f-2"));
+        assert_eq!(db.run_blocking(|c| repo::snapshot_counts(c))?.get("hades"), Some(&1));
+
+        // Another PC took it since the scan: it stays that PC's.
+        scanned(&db, &[(snap("a", "old-hades", "Hades", 1), "f-1")])?;
+        let drive = FakeDrive::with(&[("f-1", "laptop-hades")]);
+        assert_eq!(adopt(&db, &drive, &game("hades", "Hades"), "old-hades").await?, None);
+        assert_eq!(drive.label("f-1").as_deref(), Some("laptop-hades"));
         Ok(())
     }
 }

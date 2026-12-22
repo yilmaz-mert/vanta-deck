@@ -1477,7 +1477,7 @@ impl CloudSave {
     }
 
     /// Re-labels the orphan's Drive folder for `game`; returns it, or `None`
-    /// when no folder of the orphan is known.
+    /// when the orphan has none any more.
     async fn adopt_orphan(&self, game: &GameRef, orphan_id: &str) -> AppResult<Option<String>> {
         orphans::adopt(&self.db, &self.drive, game, orphan_id).await
     }
@@ -1508,9 +1508,8 @@ impl CloudSave {
     }
 
     async fn link_locked(&self, game: &GameRef, orphan_id: &str) -> AppResult<()> {
-        let id = orphan_id.to_owned();
         let orphan_folder =
-            self.db.run(move |c| repo::snapshot_folder(c, &id)).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?;
+            orphans::orphan_folder(&self.db, &self.drive, &game.id, orphan_id).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?;
         let known = self.config(&game.id).await?.drive_folder_id;
         let root = self.ensure_root().await?;
         let own = orphans::own_folder(&self.drive, &root, known.as_deref(), &game.id).await?;
@@ -1534,8 +1533,7 @@ impl CloudSave {
                 tracing::info!(game_id = %game.id, moved, "merged an earlier install's backups into the game's folder");
                 own
             }
-            Some(own) => own,
-            None => self.adopt_orphan(game, orphan_id).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?,
+            _ => self.adopt_orphan(game, orphan_id).await?.ok_or_else(|| AppError::NotFound("Bulut yedeği".into()))?,
         };
         let linked = folder.clone();
         self.update_config(&game.id, move |cfg| cfg.drive_folder_id = Some(linked)).await?;

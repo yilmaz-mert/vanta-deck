@@ -447,9 +447,10 @@ pub fn has_version(c: &Connection, game_id: &str, content_hash: &str) -> AppResu
     Ok(c.query_row(sql, [game_id, content_hash], |_| Ok(())).optional()?.is_some())
 }
 
-/// The Drive folder the cached snapshots of `game_id` lie in.
-pub fn snapshot_folder(c: &Connection, game_id: &str) -> AppResult<Option<String>> {
-    Ok(c.query_row("SELECT folder_id FROM cloud_snapshots WHERE game_id = ?1 LIMIT 1", [game_id], |r| r.get(0)).optional()?)
+/// The backups of `game_id` in `folder` are not there any more.
+pub fn forget_folder(c: &Connection, game_id: &str, folder: &str) -> AppResult<()> {
+    c.execute("DELETE FROM cloud_snapshots WHERE game_id = ?1 AND folder_id = ?2", [game_id, folder])?;
+    Ok(())
 }
 
 /// Every Drive folder the cached snapshots of `game_id` lie in.
@@ -793,11 +794,11 @@ mod tests {
             upsert_standalone(c, &old, "Hades", &[], 1)?;
             let (a, b) = (snap("a", &old, 1), snap("b", &old, 2));
             replace_snapshots(c, &[SnapshotRow { snapshot: &a, folder_id: "f-old" }, SnapshotRow { snapshot: &b, folder_id: "f-old" }], &[], 3)?;
-            assert_eq!(snapshot_folder(c, &old)?.as_deref(), Some("f-old"));
+            assert_eq!(snapshot_folders(c, &old)?, ["f-old"]);
             move_snapshots(c, &old, "g1", "Hades", Some("f-new"))?;
             assert_eq!(snapshot_counts(c)?.get("g1"), Some(&2));
-            assert_eq!(snapshot_folder(c, "g1")?.as_deref(), Some("f-new"));
-            assert_eq!(snapshot_folder(c, &old)?, None);
+            assert_eq!(snapshot_folders(c, "g1")?, ["f-new"]);
+            assert!(snapshot_folders(c, &old)?.is_empty());
             assert!(standalones(c)?.is_empty(), "the uninstalled-save entry went with its backups");
             // Adopted: the folder stays the same one.
             let d = snap("d", "old", 4);
