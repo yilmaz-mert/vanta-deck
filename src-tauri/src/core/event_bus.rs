@@ -88,7 +88,8 @@ pub enum DomainEvent {
     /// The torrent module forgets the install it made there.
     GameFolderRemoved { folder: String },
     /// The library moved a game's folder `from` one place `to` another. The
-    /// torrent module follows with what it keeps of the downloads there.
+    /// torrent module follows with what it keeps of the downloads there. Said
+    /// once more when the library had written `from` differently (a junction).
     GameFolderMoved { from: String, to: String },
     /// "Kur ve unut": every planned install is over and one the user marked
     /// "Hepsi bitince uyut" finished. The automation engine starts the same

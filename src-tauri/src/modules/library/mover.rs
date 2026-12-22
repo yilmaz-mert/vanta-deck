@@ -322,6 +322,14 @@ pub fn free_space(path: &Path) -> Option<u64> {
         .map(|(_, free)| free)
 }
 
+/// The moved folder's old paths, for those who wrote it down: the real one, and
+/// the library's own spelling when that led there through a link.
+pub fn old_spellings(install_dir: &str, route: &Route) -> Vec<String> {
+    let real = route.source.to_string_lossy().into_owned();
+    let stored = install_dir.trim();
+    if normalize_path(stored) == normalize_path(&real) { vec![real] } else { vec![real, stored.to_owned()] }
+}
+
 /// `path` with the folder `from` replaced by `to` (Windows case rules);
 /// `None` when it is not inside `from`.
 pub fn relocated(path: &str, from: &Path, to: &Path) -> Option<PathBuf> {
@@ -629,6 +637,14 @@ mod tests {
         fs::rename(stuff.join("Other"), stuff.join("Launcher"))?;
         assert!(may_be_own(&stuff, &none, &[], &[]), "a launcher is no other game");
         bench.clean()
+    }
+
+    #[test]
+    fn a_move_names_the_old_folder_as_the_library_wrote_it_too() {
+        let route = Route { source: PathBuf::from(r"E:\X\Hades"), dest: PathBuf::from(r"F:\Games\Hades") };
+        assert_eq!(old_spellings(r"D:\Oyunlar\Hades", &route), [r"E:\X\Hades", r"D:\Oyunlar\Hades"], "D:\\Oyunlar is a junction");
+        assert_eq!(old_spellings(r"E:\X\Hades", &route), [r"E:\X\Hades"]);
+        assert_eq!(old_spellings(r"e:/x/hades/", &route), [r"E:\X\Hades"], "the same path");
     }
 
     #[test]
