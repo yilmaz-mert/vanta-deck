@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::{Manager, RunEvent};
+use tokio::runtime::Runtime;
 
 use crate::core::away_log::{self, AwayLog};
 use crate::core::busy::Busy;
@@ -37,6 +38,7 @@ pub fn run() {
     // Kept until the app exits: dropping it writes out the log file's queue.
     let logging = logging::init(&context.config().identifier);
     logging::log_panics();
+    own_background();
     let log_dir = logging.dir().map(Path::to_path_buf);
     // Shared with `setup`, which ends the process itself when the start fails.
     let logging = Arc::new(Mutex::new(Some(logging)));
@@ -69,6 +71,10 @@ pub fn run() {
             move |app| {
                 if let Err(err) = start(app, &bus, &busy, log_dir.as_deref()) {
                     tracing::error!(error = %err, "the app could not start");
+                    // The box may stay open for hours. What already runs must
+                    // not go on behind it: installs, rules, sleep.
+                    wind_down(app.handle());
+                    stop_background();
                     start_error::tell(app.handle(), &err, log_dir.as_deref());
                     close_log(&logging);
                     // Handed on, it would only become a panic inside Tauri.
@@ -339,14 +345,38 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     Ok(())
 }
 
+/// The runtime every background task of the app runs on.
+static BACKGROUND: Mutex<Option<Runtime>> = Mutex::new(None);
+
+/// Gives Tauri a runtime of ours, the same as the one it would make for
+/// itself: that one cannot be stopped. Before anything is spawned.
+fn own_background() {
+    match Runtime::new() {
+        Ok(runtime) => {
+            tauri::async_runtime::set(runtime.handle().clone());
+            *BACKGROUND.lock().unwrap_or_else(PoisonError::into_inner) = Some(runtime);
+        }
+        Err(err) => tracing::warn!(error = %err, "no runtime of our own; Tauri makes one"),
+    }
+}
+
+/// Ends every background task where it waits, and starts no new one. Only for
+/// a process that is about to end.
+fn stop_background() {
+    if let Some(runtime) = BACKGROUND.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        runtime.shutdown_background();
+    }
+}
+
 /// Writes out the log file's queue; nothing is written to the file after it.
 fn close_log(logging: &Mutex<Option<logging::Logging>>) {
     drop(logging.lock().unwrap_or_else(PoisonError::into_inner).take());
 }
 
 /// Puts away what the app changed, before it ends. Runs once: at a normal exit,
-/// or just before an update's installer starts (the updater then ends the
-/// process itself and `RunEvent::Exit` never comes).
+/// when the start failed (then maybe only some modules are there), or just
+/// before an update's installer starts (the updater then ends the process
+/// itself and `RunEvent::Exit` never comes).
 fn wind_down(app: &tauri::AppHandle) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::SeqCst) {
