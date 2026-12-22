@@ -41,8 +41,8 @@ jobs:
       - name: Tools
         run: |
           npm install --global pnpm@12.29.0
-          rustup toolchain install 1.95.0 --profile minimal
-          rustup default 1.95.0
+          rustup toolchain install 1.96.1 --profile minimal
+          rustup default 1.96.1
       - run: pnpm install --frozen-lockfile
       - name: Tag matches the version
         run: node scripts/release-manifest.mjs check "$env:TAG"

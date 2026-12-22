@@ -53,7 +53,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 
 You need:
 - Node.js 24 and pnpm 12.29;
-- Rust 1.95 (MSVC);
+- Rust 1.95 or newer (MSVC);
 - Visual Studio Build Tools with the C++ x64 toolset.
 
 ```sh

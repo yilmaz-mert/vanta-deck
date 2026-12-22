@@ -67,12 +67,17 @@ test("this repository's versions agree", () => {
   const pinned = workflow.match(/@tauri-apps\/cli@(\d+\.\d+\.\d+)/)?.[1];
   assert.ok(pinned, "release.yml pins the Tauri CLI");
   assert.match(lock, new RegExp(`'@tauri-apps/cli@${pinned.replaceAll(".", "\\.")}'`));
-  // And the same pnpm as `packageManager`, the Rust that `rust-version` asks for.
+  // And the same pnpm as `packageManager`, and one Rust for the release and the check, not older than `rust-version`.
   const pnpm = JSON.parse(read("package.json")).packageManager.replace("pnpm@", "");
   assert.equal(workflow.match(/pnpm@(\d+\.\d+\.\d+)/g)?.length, 2);
   assert.ok(workflow.match(/pnpm@(\d+\.\d+\.\d+)/g)?.every((pin) => pin === `pnpm@${pnpm}`));
   const rust = read("src-tauri/Cargo.toml").match(/^rust-version\s*=\s*"([^"]+)"/m)?.[1];
-  assert.match(workflow, new RegExp(`rustup toolchain install ${rust?.replace(".", "\\.")}\\.0 `));
+  const compiler = workflow.match(/rustup toolchain install (1\.\d+\.\d+) /)?.[1];
+  assert.ok(compiler && Number(compiler.split(".")[1]) >= Number(rust?.split(".")[1]), "release.yml pins a Rust that can build it");
+  for (const text of [workflow, read(".github/workflows/ci.yml")]) {
+    const pins = text.match(/(?:toolchain install|rustup default|rust-version:) (1\.\d+\.\d+)/g) ?? [];
+    assert.ok(pins.length >= 2 && pins.every((pin) => pin.endsWith(` ${compiler}`)));
+  }
   // The app trusts one key, asks one address and wants the version signed in.
   const updater = JSON.parse(read("src-tauri/tauri.conf.json")).plugins.updater;
   assert.equal(parsePublicKey(updater.pubkey).keyId.length, 8);
