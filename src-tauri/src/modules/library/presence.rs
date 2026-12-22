@@ -147,6 +147,11 @@ fn went(game: &Game, listed: &[Game], handed_over: &HashSet<String>, shelves: &S
 fn came_back(game: &Game, listed: &[Game], shelves: &Shelves<'_>, stores: &Listings<'_>) -> Option<Finding> {
     let there = Path::new(&game.exe_path).is_file();
     if let Some((store, id)) = store_game(game) {
+        // Xbox keeps its records on the drives themselves: a look at every
+        // focus would touch each of them. "Mağazalardan bul" brings it back.
+        if !there && store == Store::Xbox {
+            return None;
+        }
         let records = stores.records(store);
         let record = records.as_ref().and_then(|all| all.iter().find(|r| r.store_id == id));
         if there {
@@ -311,6 +316,23 @@ mod tests {
 
         fs::remove_dir_all(&new)?;
         assert_eq!(look_with(std::slice::from_ref(&game), &[]), [], "still being copied");
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_uninstalled_xbox_game_does_not_have_the_drives_read_at_every_look() -> AppResult<()> {
+        let base = scratch("presence-xbox")?;
+        let mut game = record(&base.join("Control").join("Content"), None)?;
+        game.store = Some(Store::Xbox);
+        game.store_id = Some("n:i:Control".into());
+        let reads = Cell::new(0);
+        let back = || findings(look(&[], std::slice::from_ref(&game), &HashSet::new(), None, &epic(&reads, Some(&["n:i:Control"]), Path::new(&game.install_dir))));
+        assert_eq!(back(), []);
+        assert_eq!(reads.get(), 0, "its files are away");
+        fs::create_dir_all(&game.install_dir)?;
+        fs::write(&game.exe_path, b"MZ")?;
+        assert_eq!(back(), [Finding::Back], "installed again where it was");
         fs::remove_dir_all(base)?;
         Ok(())
     }
