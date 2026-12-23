@@ -38,30 +38,30 @@ export const automation: Messages["automation"] = {
     torrent: (state) => `Torrent: ${state}`,
   },
   templates: {
-    pauseDownloads: { name: "On Game Start: Pause Downloads", text: "Running downloads stop when a game starts; only those resume when it closes." },
+    pauseDownloads: { name: "On game start: pause downloads", text: "Running downloads stop when a game starts; only those resume when it closes." },
     highPerformance: {
-      name: "On Game Start: High Performance Power Plan",
+      name: "On game start: High Performance power plan",
       text: "High Performance plan while you play; the previous plan comes back when the game closes.",
     },
     limitDownloads: {
-      name: "Low Ping: Limit Downloads to 1 MB/s",
+      name: "Low ping: limit downloads to 1 MB/s",
       text: "Downloads keep going without choking the connection; your saved limit returns when the game closes.",
     },
     competitivePause: {
-      name: "Competitive Mode: Pause Downloads",
+      name: "Competitive mode: pause downloads",
       text: "Only for the game you pick: downloads stop when it starts and resume when it closes.",
     },
     competitiveLimit: {
-      name: "Competitive Mode: Limit Downloads",
+      name: "Competitive mode: limit downloads",
       text: "Only for the game you pick: downloads are capped at 512 KB/s; your saved limit returns when it closes.",
     },
     cloudSaveOnExit: {
-      name: "Back Up with Cloud Save on Exit",
+      name: "Back up with Cloud Save on exit",
       text: "Saves are backed up to Google Drive when a game closes; all games or the one you pick.",
     },
-    notifyWhenDownloadsDone: { name: "Notify When Downloads Finish", text: "You get a notification once every queued download is done." },
+    notifyWhenDownloadsDone: { name: "Notify when downloads finish", text: "You get a notification once every queued download is done." },
     sleepWhenDownloadsDone: {
-      name: "Sleep When Downloads Finish",
+      name: "Sleep when downloads finish",
       text: "Once every download is done, the PC sleeps after a cancellable 60 s countdown; a running game or install is waited for.",
     },
   },

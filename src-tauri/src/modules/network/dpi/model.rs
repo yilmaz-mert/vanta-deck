@@ -278,7 +278,7 @@ pub enum DpiSetupError {
     DomainInvalid,
     #[error("Bu ad zaten hazır listede")]
     DomainBuiltin,
-    #[error("Bu ad Hariç Tutulanlar'daki bir kayıtla korunuyor; önce oradan çıkarın")]
+    #[error("Bu ad Hariç tutulanlar listesindeki bir kayıtla korunuyor; önce oradan çıkarın")]
     DomainProtected,
     #[error("En fazla {0} alan adı eklenebilir")]
     DomainLimit(u64),

@@ -10,7 +10,7 @@ import { getT } from "../i18n/index.ts";
  * the template's identity (a template counts as added when a rule has its
  * name), not display copy: shown through `ruleDisplayName` in the UI language.
  * The two "Oyun Modu: …" names stay as stored (rules already added carry them);
- * since Step 16.16 they show as "Oyun Açılınca: …", so "Oyun modu" names only
+ * since Step 16.16 they show as "Oyun açılınca: …", so "Oyun modu" names only
  * the game mode switch.
  */
 export const TEMPLATE_RULE_NAMES: Record<AutomationTemplate, string> = {

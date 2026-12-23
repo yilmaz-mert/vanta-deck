@@ -37,30 +37,30 @@ export const automation = {
     torrent: (state: string) => `Torrent: ${state}`,
   },
   templates: {
-    pauseDownloads: { name: "Oyun Açılınca: İndirmeleri Duraklat", text: "Oyun açılınca çalışan indirmeler durur, kapanınca yalnızca onlar sürer." },
+    pauseDownloads: { name: "Oyun açılınca: indirmeleri duraklat", text: "Oyun açılınca çalışan indirmeler durur, kapanınca yalnızca onlar sürer." },
     highPerformance: {
-      name: "Oyun Açılınca: Yüksek Performans Güç Planı",
+      name: "Oyun açılınca: Yüksek Performans güç planı",
       text: "Oyun boyunca Yüksek Performans planı; kapanınca önceki plan geri gelir.",
     },
     limitDownloads: {
-      name: "Düşük Ping: İndirmeleri 1 MB/sn Sınırla",
+      name: "Düşük ping: indirmeleri 1 MB/sn ile sınırla",
       text: "İndirmeler sürer ama bağlantıyı boğmaz; oyun kapanınca kayıtlı sınır döner.",
     },
     competitivePause: {
-      name: "Rekabetçi Mod: İndirmeleri Duraklat",
+      name: "Rekabetçi mod: indirmeleri duraklat",
       text: "Yalnızca seçtiğin oyun için: açılınca indirmeler durur, kapanınca sürer.",
     },
     competitiveLimit: {
-      name: "Rekabetçi Mod: İndirmeleri Sınırla",
+      name: "Rekabetçi mod: indirmeleri sınırla",
       text: "Yalnızca seçtiğin oyun için: indirmeler 512 KB/sn ile sınırlanır, kapanınca kayıtlı sınır döner.",
     },
     cloudSaveOnExit: {
-      name: "Oyun Kapanınca Cloud Save Yedekle",
+      name: "Oyun kapanınca Cloud Save ile yedekle",
       text: "Oyun kapanınca kayıtlar Google Drive'a yedeklenir; tüm oyunlar ya da seçtiğin oyun.",
     },
-    notifyWhenDownloadsDone: { name: "İndirmeler Bitince Bildir", text: "Kuyruktaki tüm indirmeler tamamlanınca bildirim gelir." },
+    notifyWhenDownloadsDone: { name: "İndirmeler bitince bildir", text: "Kuyruktaki tüm indirmeler tamamlanınca bildirim gelir." },
     sleepWhenDownloadsDone: {
-      name: "İndirmeler Bitince Sistemi Uyut",
+      name: "İndirmeler bitince sistemi uyut",
       text: "Tüm indirmeler bitince 60 sn'lik iptal edilebilir geri sayımdan sonra PC uyur; açık oyun ya da kurulum varsa bitmesini bekler.",
     },
   },

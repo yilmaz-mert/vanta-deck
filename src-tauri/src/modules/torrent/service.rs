@@ -4,7 +4,7 @@
 //! Nothing starts on its own: a source is first previewed (metadata only),
 //! and only a preview the user confirmed is added. Downloaded files are never
 //! opened or run on their own: the only exception is a download's installer,
-//! started after the user clicked "Kurulumu Başlat" and confirmed the folder,
+//! started after the user clicked "Kurulumu başlat" and confirmed the folder,
 //! or — only for a download the user marked "Bitince kur" (Step 16.17,
 //! `autopilot`) — the silent install engine once it finished, behind a UAC
 //! prompt every time. The repack's wizard never opens by itself.

@@ -1,5 +1,5 @@
 //! Repack installer assistant (FitGirl and other Inno Setup repacks): the
-//! rules and file work behind "Kurulumu Başlat". Nothing here starts a
+//! rules and file work behind "Kurulumu başlat". Nothing here starts a
 //! process — the service does, only after the user's click.
 //!
 //! # Interface
