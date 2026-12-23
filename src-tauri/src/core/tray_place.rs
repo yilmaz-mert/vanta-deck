@@ -36,6 +36,11 @@ impl PxRect {
         self.y + self.height
     }
 
+    pub fn contains(self, x: f64, y: f64) -> bool {
+        let within = |at: f64, from: i32, to: i32| at >= f64::from(from) && at < f64::from(to);
+        within(x, self.x, self.right()) && within(y, self.y, self.bottom())
+    }
+
     fn centre(self) -> (i32, i32) {
         (self.x + self.width / 2, self.y + self.height / 2)
     }
@@ -246,6 +251,13 @@ mod tests {
         let left = Screen { bounds, work: PxRect { x: -2488, width: 2488, ..bounds }, taskbar: to_physical(TASKBAR, 1.5) };
         let at = panel_position(left, (540, 660), 18, Some(PxRect { x: -2548, y: 1100, width: 48, height: 48 }), None);
         assert_eq!(at, (-2470, 1240 - 660 - 18));
+    }
+
+    #[test]
+    fn the_mouse_is_on_the_icon_only_inside_its_rectangle() {
+        let icon = PxRect { x: -40, y: 1040, width: 32, height: 32 };
+        assert!(icon.contains(-40.0, 1040.0) && icon.contains(-9.0, 1071.0));
+        assert!(!icon.contains(-8.0, 1050.0) && !icon.contains(-20.0, 1072.0) && !icon.contains(-41.0, 1050.0));
     }
 
     #[test]
