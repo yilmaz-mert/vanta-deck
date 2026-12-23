@@ -13,6 +13,7 @@
 //!   widget's own command) or after [`READY_WAIT`]; hidden for
 //!   [`UNUSED_AFTER`], the window goes again, with its WebView2 process. One
 //!   the mouse built and nobody opened goes after [`HOVERED_FOR`].
+//! - [`open_widget`] — shows the widget, from any thread.
 //! - [`work_goes_on`] — told by whoever downloads or installs: while it does
 //!   and `main` is there, the widget is kept ready (built hidden if need be),
 //!   so a look at the progress is there at once. When the work ends, the wait
@@ -43,9 +44,10 @@ use tokio::sync::oneshot;
 
 use super::appearance::{self, AppearanceStore, system_locale};
 use super::error::AppResult;
+use super::event_bus::{DomainEvent, EventBus};
 use super::shell::{self, MAIN_WINDOW};
 use super::timing::{self, PageMarks};
-use super::tray_menu::{self, MENU_OPEN_MAIN, MENU_QUIT, MENU_TOGGLE_WIDGET, Ongoing, TRAY_ID};
+use super::tray_menu::{self, MENU_OPEN_MAIN, MENU_PLAY, MENU_QUIT, MENU_TOGGLE_WIDGET, Ongoing, TRAY_ID};
 use super::tray_place::{self, PxRect, Screen, to_physical};
 
 pub const WIDGET_WINDOW: &str = "tray-widget";
@@ -174,6 +176,11 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            MENU_PLAY => {
+                if let Some(game_id) = tray_menu::last_game_id(app) {
+                    app.state::<EventBus>().publish(DomainEvent::GameLaunchRequested { game_id });
+                }
+            }
             MENU_OPEN_MAIN => log_err("show main window", shell::show_main(app)),
             MENU_TOGGLE_WIDGET => log_err("toggle tray widget", toggle_widget(app)),
             MENU_QUIT => shell::request_quit(app),
@@ -213,6 +220,12 @@ pub fn toggle_widget(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
     show_widget(app, None)
+}
+
+pub fn open_widget(app: &AppHandle) {
+    let handle = app.clone();
+    let asked = app.run_on_main_thread(move || log_err("open the tray widget", show_widget(&handle, None)));
+    log_err("open the tray widget", asked);
 }
 
 #[tauri::command]

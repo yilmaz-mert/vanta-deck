@@ -374,10 +374,19 @@ async fn build_unseen(app: &AppHandle) -> AppResult<WebviewWindow> {
 
 /// Shows `main` on the Downloads page: a notification about a download was clicked.
 pub fn open_downloads(app: &AppHandle) {
+    open_page(app, "downloads");
+}
+
+/// Shows `main` on the library: a notification about a game was clicked.
+pub fn open_library(app: &AppHandle) {
+    open_page(app, "library");
+}
+
+fn open_page(app: &AppHandle, page: &'static str) {
     if let Err(err) = show_main(app) {
         tracing::warn!(error = %err, "could not show the window for a notification");
     }
-    emit_to_main(app, NAVIGATE_EVENT, "downloads");
+    emit_to_main(app, NAVIGATE_EVENT, page);
 }
 
 fn hide_main(app: &AppHandle) -> tauri::Result<()> {

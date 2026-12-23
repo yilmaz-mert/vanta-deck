@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::copies::{self, Answer, Record, Session, Shelf, Standing, SteamTime};
 use super::model::{
-    ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, Origin, PlayState, ScanRoot, SessionSource, Source,
-    Store,
+    ArtworkKind, Game, GameDetails, GameName, IgnoredPath, ImportReport, LibrarySettings, NewGame, Origin, PlayState, ScanRoot, SessionSource,
+    Source, Store,
 };
 use super::mover::MoveError;
 use super::news::PatchNote;
@@ -72,6 +72,17 @@ fn store_of(stored: Option<&str>, steam_app_id: Option<u32>, install_dir: &str) 
 /// The library as it is shown: games set aside ([`set_gone`]) are not in it.
 pub fn list_games(conn: &Connection) -> AppResult<Vec<Game>> {
     games_where(conn, "gone_at IS NULL")
+}
+
+/// The game played last, by the rule of the tray widget (`lastGame` in
+/// `src/features/tray/tray-view.ts`), but only one that was played: `playing`
+/// (it runs now), else the newest last-played date, then the newest record.
+pub fn last_game(conn: &Connection, playing: Option<&str>) -> AppResult<Option<GameName>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, title FROM games WHERE gone_at IS NULL AND (last_played_at IS NOT NULL OR id = ?1)
+         ORDER BY id = ?1 DESC, last_played_at DESC, added_at DESC, title COLLATE NOCASE LIMIT 1",
+    )?;
+    Ok(stmt.query_row([playing], |r| Ok(GameName { id: r.get(0)?, title: r.get(1)? })).optional()?)
 }
 
 /// Records of games that are not on this PC any more.
@@ -1216,6 +1227,39 @@ mod tests {
             c.execute("UPDATE games SET play_state = 'someday' WHERE id = ?1", [id])?;
             assert_eq!(get_game(c, id)?.play_state, None, "an unknown name reads as nothing said");
             assert!(matches!(set_play_state(c, "missing", None, 1), Err(AppError::NotFound(_))));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn the_last_game_is_the_one_played_last_that_is_still_here() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let mut ids = Vec::new();
+            for (at, title) in [(10, "Celeste"), (20, "Hades"), (30, "Tunic")] {
+                ids.extend(insert_games(c, &[new_game(title, &format!("C:\\{title}.exe"))], at)?.1);
+            }
+            let last = |c: &Connection, playing: Option<&str>| AppResult::Ok(last_game(c, playing)?.map(|g| g.title));
+            assert_eq!(last(c, None)?, None, "the newest one was never played");
+            assert_eq!(last(c, Some(&ids[2]))?.as_deref(), Some("Tunic"), "it is being played for the first time");
+
+            for id in &ids[..2] {
+                assert!(raise_last_played(c, id, 5_000, 20_000)?);
+            }
+            assert_eq!(last(c, None)?.as_deref(), Some("Hades"), "the same date: the newer record, as in the widget");
+            assert!(raise_last_played(c, &ids[0], 6_000, 20_000)?, "Steam's date counts too");
+            assert_eq!(last(c, None)?.as_deref(), Some("Celeste"));
+            assert_eq!(last(c, Some(&ids[1]))?.as_deref(), Some("Hades"), "it runs now");
+            assert_eq!(last(c, Some("missing"))?.as_deref(), Some("Celeste"));
+
+            assert!(set_gone(c, &ids[0], Some(7_000))?);
+            assert_eq!(last(c, None)?.as_deref(), Some("Hades"), "Steam removed it");
+            assert_eq!(last(c, Some(&ids[0]))?.as_deref(), Some("Hades"));
+            assert!(set_gone(c, &ids[0], None)?);
+            assert_eq!(last(c, None)?.as_deref(), Some("Celeste"), "and it is back");
+            remove_game(c, &ids[0], Hours::Keep, 8_000)?;
+            remove_game(c, &ids[1], Hours::Keep, 8_000)?;
+            assert_eq!(last(c, None)?, None);
             Ok(())
         })
     }

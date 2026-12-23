@@ -4,6 +4,9 @@
 //! - [`TrayWords`] — managed once (`lib.rs`), before the modules start: they
 //!   may speak before the icon is there.
 //! - [`build`] — the menu, for the icon (`tray::init`).
+//! - [`last_game`] — the game "Play: …" at the top of the menu starts (`None`:
+//!   no such item); [`last_game_id`] when it is clicked. The library decides
+//!   which game that is and starts it (`DomainEvent::GameLaunchRequested`).
 //! - [`work`] — what the tooltip says while a download or an install runs.
 //! - [`relabel`] — everything in another interface language.
 //!
@@ -18,11 +21,14 @@ use tauri::{AppHandle, Manager, Wry};
 use super::appearance::Locale;
 
 pub const TRAY_ID: &str = "vanta-tray";
+pub const MENU_PLAY: &str = "play-last";
 pub const MENU_OPEN_MAIN: &str = "open-main";
 pub const MENU_TOGGLE_WIDGET: &str = "toggle-widget";
 pub const MENU_QUIT: &str = "quit";
 
 const APP: &str = "Vanta Deck";
+/// A longer title would make the whole menu as wide as itself.
+const TITLE_CHARS: usize = 40;
 
 /// The kind of work the tooltip names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +44,12 @@ pub struct Ongoing {
     pub percent: Option<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastGame {
+    pub id: String,
+    pub title: String,
+}
+
 /// The menu's fixed words (the frontend's dictionaries stay in the webview).
 struct MenuText {
     open: &'static str,
@@ -50,6 +62,23 @@ fn menu_text(locale: Locale) -> MenuText {
         Locale::Tr => MenuText { open: "Vanta Deck'i Aç", widget: "Mini Widget", quit: "Çıkış" },
         Locale::En => MenuText { open: "Open Vanta Deck", widget: "Mini Widget", quit: "Quit" },
     }
+}
+
+/// The menu reads `&` as "underline the next letter" and a tab as "a shortcut
+/// follows".
+fn play_text(locale: Locale, title: &str) -> String {
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let short = if title.chars().count() > TITLE_CHARS {
+        let start: String = title.chars().take(TITLE_CHARS - 1).collect();
+        format!("{}…", start.trim_end())
+    } else {
+        title
+    };
+    let play = match locale {
+        Locale::Tr => "Oyna",
+        Locale::En => "Play",
+    };
+    format!("{play}: {}", short.replace('&', "&&"))
 }
 
 /// Far below the 128 UTF-16 units Windows gives a tooltip.
@@ -74,7 +103,10 @@ struct Words {
     /// `None` until the icon is there.
     locale: Option<Locale>,
     work: Option<Ongoing>,
+    game: Option<LastGame>,
     told_tooltip: Option<String>,
+    /// The text of the "Play: …" item; `None`: the menu has none.
+    told_play: Option<String>,
 }
 
 impl Words {
@@ -85,6 +117,17 @@ impl Words {
             return None;
         }
         self.told_tooltip = Some(text.clone());
+        Some(text)
+    }
+
+    /// The text of the "Play: …" item (`None`: it goes), when the menu has another one.
+    fn new_play(&mut self) -> Option<Option<String>> {
+        let locale = self.locale?;
+        let text = self.game.as_ref().map(|game| play_text(locale, &game.title));
+        if self.told_play == text {
+            return None;
+        }
+        self.told_play.clone_from(&text);
         Some(text)
     }
 }
@@ -98,8 +141,11 @@ impl TrayWords {
     }
 }
 
-/// The items [`relabel`] changes.
+/// The menu and the items that change.
 struct Items {
+    menu: Menu<Wry>,
+    /// "Play: …" and the line under it, while they are in the menu.
+    play: Mutex<Option<(MenuItem<Wry>, PredefinedMenuItem<Wry>)>>,
     open: MenuItem<Wry>,
     widget: MenuItem<Wry>,
     quit: MenuItem<Wry>,
@@ -112,8 +158,33 @@ pub fn build(app: &AppHandle, locale: Locale) -> tauri::Result<Menu<Wry>> {
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, text.quit, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &widget, &separator, &quit])?;
-    app.manage(Items { open, widget, quit });
+    app.manage(Items { menu: menu.clone(), play: Mutex::default(), open, widget, quit });
     Ok(menu)
+}
+
+impl Items {
+    /// On the main thread only.
+    fn show_play(&self, app: &AppHandle, text: Option<String>) -> tauri::Result<()> {
+        let mut play = self.play.lock().unwrap_or_else(PoisonError::into_inner);
+        match text {
+            Some(text) => {
+                if let Some((item, _)) = play.as_ref() {
+                    return item.set_text(text);
+                }
+                let item = MenuItem::with_id(app, MENU_PLAY, text, true, None::<&str>)?;
+                let line = PredefinedMenuItem::separator(app)?;
+                self.menu.insert_items(&[&item, &line], 0)?;
+                *play = Some((item, line));
+            }
+            None => {
+                if let Some((item, line)) = play.take() {
+                    self.menu.remove(&item)?;
+                    self.menu.remove(&line)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Puts the menu and the tooltip into `locale`. Called once the icon is there, too.
@@ -139,12 +210,40 @@ pub fn work(app: &AppHandle, work: Option<Ongoing>) {
     }
 }
 
+/// The game played last (`None`: none yet). Only a change does anything.
+pub fn last_game(app: &AppHandle, game: Option<LastGame>) {
+    let Some(words) = app.try_state::<TrayWords>() else { return };
+    let changed = {
+        let mut words = words.lock();
+        let changed = words.game != game;
+        words.game = game;
+        changed
+    };
+    if changed {
+        tell(app);
+    }
+}
+
+/// The game the "Play: …" item means now.
+pub fn last_game_id(app: &AppHandle) -> Option<String> {
+    app.try_state::<TrayWords>()?.lock().game.as_ref().map(|game| game.id.clone())
+}
+
 /// Tells Windows what is new, on the main thread. Does not wait for it.
 fn tell(app: &AppHandle) {
     let handle = app.clone();
     let asked = app.run_on_main_thread(move || {
         // Read here, so that the last change wins; not held while Windows is told.
-        let tooltip = handle.state::<TrayWords>().lock().new_tooltip();
+        let (tooltip, play) = {
+            let words = handle.state::<TrayWords>();
+            let mut words = words.lock();
+            (words.new_tooltip(), words.new_play())
+        };
+        if let (Some(text), Some(items)) = (play, handle.try_state::<Items>())
+            && let Err(err) = items.show_play(&handle, text)
+        {
+            tracing::warn!(error = %err, "could not put the last game into the tray menu");
+        }
         if let (Some(text), Some(icon)) = (tooltip, handle.tray_by_id(TRAY_ID))
             && let Err(err) = icon.set_tooltip(Some(text))
         {
@@ -166,6 +265,38 @@ mod tests {
     fn the_menu_speaks_the_interface_language() {
         assert_eq!((menu_text(Locale::Tr).open, menu_text(Locale::Tr).quit), ("Vanta Deck'i Aç", "Çıkış"));
         assert_eq!((menu_text(Locale::En).open, menu_text(Locale::En).quit), ("Open Vanta Deck", "Quit"));
+    }
+
+    #[test]
+    fn the_last_game_is_named_as_it_is_and_never_too_wide() {
+        assert_eq!(play_text(Locale::Tr, "Hades"), "Oyna: Hades");
+        assert_eq!(play_text(Locale::En, "Hades"), "Play: Hades");
+        assert_eq!(play_text(Locale::En, "Baldur's Gate & Co"), "Play: Baldur's Gate && Co", "one & is seen");
+        assert_eq!(play_text(Locale::En, "A\tB"), "Play: A B", "no shortcut column");
+        let forty = "ş".repeat(40);
+        assert_eq!(play_text(Locale::Tr, &forty), format!("Oyna: {forty}"));
+        assert_eq!(play_text(Locale::Tr, &"ş".repeat(41)), format!("Oyna: {}…", "ş".repeat(39)));
+        let cut_at_a_space = format!("{} {}", "a".repeat(38), "b".repeat(20));
+        assert_eq!(play_text(Locale::En, &cut_at_a_space), format!("Play: {}…", "a".repeat(38)));
+        let ampersands = play_text(Locale::En, &"&".repeat(60));
+        assert_eq!(ampersands, format!("Play: {}…", "&&".repeat(39)), "cut before they are doubled");
+    }
+
+    #[test]
+    fn the_menu_gets_changes_and_forgets_a_game_that_is_gone() {
+        let game = |title: &str| Some(LastGame { id: "g".into(), title: title.into() });
+        let mut words = Words { game: game("Hades"), ..Words::default() };
+        assert_eq!(words.new_play(), None, "the menu is not there yet");
+        words.locale = Some(Locale::Tr);
+        assert_eq!(words.new_play(), Some(Some("Oyna: Hades".into())));
+        assert_eq!(words.new_play(), None);
+        words.game = game("Hades II");
+        assert_eq!(words.new_play(), Some(Some("Oyna: Hades II".into())), "renamed");
+        words.locale = Some(Locale::En);
+        assert_eq!(words.new_play(), Some(Some("Play: Hades II".into())));
+        words.game = None;
+        assert_eq!(words.new_play(), Some(None), "the item goes");
+        assert_eq!(words.new_play(), None);
     }
 
     #[test]

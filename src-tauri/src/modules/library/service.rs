@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Notify, Semaphore};
 
 use super::artwork::{
@@ -36,7 +36,9 @@ use super::stores::records::ThisPc;
 use super::stores::{self, LaunchTarget, Shelf, Store, StoreFind, StoreKey};
 use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport};
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
+use super::tray_play;
 use super::watcher::{self, Sighting, Watcher};
+use crate::core::appearance::{AppearanceStore, system_locale};
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
@@ -48,6 +50,8 @@ use crate::core::inno;
 use crate::core::secrets::{self, SecretKey};
 use crate::core::store_roots;
 use crate::core::title::{match_score, normalize_title};
+use crate::core::tray_menu::{self, LastGame};
+use crate::core::{shell, toast, tray};
 
 /// Pushed to every window when a game starts or stops. Payload: [`GameStatus`].
 pub const GAME_STATUS_EVENT: &str = "vanta://game-status";
@@ -83,6 +87,8 @@ const RETONE_AFTER: Duration = Duration::from_secs(5);
 const SHRINK_AFTER: Duration = Duration::from_secs(25);
 /// The windows reload the library 150 ms after a change; then nothing shows the old file.
 const OLD_PICTURE_KEPT: Duration = Duration::from_secs(2);
+/// Changes come in bursts (an import, many pictures): the tray menu follows once.
+const LAST_GAME_SETTLES: Duration = Duration::from_millis(150);
 /// Polls between heartbeat writes for running sessions (15 × 2 s = 30 s).
 const HEARTBEAT_EVERY_POLLS: u32 = 15;
 /// After a Steam game ended, before Steam's own date is looked at: Steam writes
@@ -214,6 +220,8 @@ pub struct Library {
     removals: Removals,
     holders: HeldFolders,
     wake: Arc<Notify>,
+    /// The game played last may be another one now, or have another name.
+    last_game: Arc<Notify>,
     capture: Arc<Capture>,
     presence: Arc<Presence>,
     sgdb: SteamGridDb,
@@ -368,6 +376,7 @@ impl Library {
             removals: Removals::default(),
             holders,
             wake: Arc::new(Notify::new()),
+            last_game: Arc::new(Notify::new()),
             capture: Arc::new(Capture::default()),
             presence: Arc::new(Presence::default()),
             sgdb: SteamGridDb::new()?,
@@ -397,6 +406,7 @@ impl Library {
 
     fn changed(&self) {
         self.capture.generation.fetch_add(1, Ordering::SeqCst);
+        self.last_game.notify_one();
         self.emit(LIBRARY_CHANGED_EVENT, ());
     }
 
@@ -1399,7 +1409,50 @@ impl Library {
         self.bus.publish(DomainEvent::GameLaunched { game_id: game_id.to_owned(), title: title.to_owned(), started_at });
         let status = GameStatus { game_id: game_id.to_owned(), running: true, started_at: Some(started_at), awaiting };
         self.emit(GAME_STATUS_EVENT, status.clone());
+        self.last_game.notify_one();
         status
+    }
+
+    /// Keeps "Play: …" in the tray icon's menu on the game played last: looks
+    /// once at the start (nobody waits for it), then after every change
+    /// ([`Self::changed`]) and every start of a game.
+    pub fn spawn_last_game(&self) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                // A game that runs is the last one played, before its session is counted.
+                let playing = library.running().into_iter().max_by_key(|status| status.started_at).map(|status| status.game_id);
+                match library.db.run(move |c| repo::last_game(c, playing.as_deref())).await {
+                    Ok(game) => tray_menu::last_game(&library.app, game.map(|GameName { id, title }| LastGame { id, title })),
+                    Err(err) => tracing::warn!(error = %err, "could not read which game was played last"),
+                }
+                library.last_game.notified().await;
+                tokio::time::sleep(LAST_GAME_SETTLES).await;
+            }
+        });
+    }
+
+    /// "Play: …" in the tray icon's menu. While a game runs or this one is
+    /// already starting, it only shows the tray widget, which says so.
+    async fn play_from_tray(&self, id: String) {
+        let game = match self.game(&id).await {
+            Ok(game) => game,
+            Err(err) => return tracing::warn!(error = %err, game_id = %id, "the game picked in the tray menu is gone"),
+        };
+        if !self.tracker.is_idle() {
+            return tray::open_widget(&self.app);
+        }
+        let Err(err) = self.launch(id).await else { return };
+        let held = self.untouched(&game.id).is_err();
+        if matches!(err, AppError::Conflict(_)) && !held {
+            return tray::open_widget(&self.app);
+        }
+        tracing::warn!(error = %err, game_id = %game.id, "could not start the game picked in the tray menu");
+        let store = self.app.try_state::<AppearanceStore>();
+        let locale = store.map_or_else(system_locale, |store| store.get().locale(system_locale()));
+        if let Some((title, text)) = tray_play::failure_text(locale, &game.title, &err, held) {
+            toast::show(&self.app, title, text, shell::open_library);
+        }
     }
 
     /// How this game's store is asked to start it, when it is to be started
@@ -1554,8 +1607,9 @@ impl Library {
     /// started outside Vanta Deck while passive capture is on; parks on a
     /// notification when neither is needed.
     /// Adds the play sessions Cloud Save found on Drive (played on another
-    /// PC, or before a clean install) to their game, and looks at the games
-    /// "Kur ve unut" installed (`DomainEvent::GameInstalled`).
+    /// PC, or before a clean install) to their game, looks at the games
+    /// "Kur ve unut" installed (`DomainEvent::GameInstalled`), and starts the
+    /// one picked in the tray menu (`DomainEvent::GameLaunchRequested`).
     pub fn spawn_session_listener(&self) {
         let library = self.clone();
         let mut rx = self.bus.subscribe();
@@ -1572,6 +1626,11 @@ impl Library {
                             }
                             Err(err) => tracing::warn!(error = %err, %game_id, "could not add play sessions from Drive"),
                         }
+                    }
+                    // Not here: a start may wait for the user's answer to Windows.
+                    Ok(DomainEvent::GameLaunchRequested { game_id }) => {
+                        let library = library.clone();
+                        tauri::async_runtime::spawn(async move { library.play_from_tray(game_id).await });
                     }
                     Ok(DomainEvent::GameInstalled { completed_id, folder, title }) => {
                         let library = library.clone();

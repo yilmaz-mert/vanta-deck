@@ -1,0 +1,48 @@
+//! What a notification says when "Play: …" in the tray icon's menu could not
+//! start the game: no page asked for it, so none can tell. Pure.
+
+use crate::core::appearance::Locale;
+use crate::core::error::AppError;
+
+/// `None`: nothing to tell. The user said no to Windows' question (UAC).
+/// `held`: its folder is being moved or removed right now.
+pub fn failure_text(locale: Locale, title: &str, err: &AppError, held: bool) -> Option<(String, String)> {
+    if matches!(err, AppError::ElevationCancelled) {
+        return None;
+    }
+    let head = match locale {
+        Locale::Tr => format!("{title} başlatılamadı"),
+        Locale::En => format!("Couldn't start {title}"),
+    };
+    let why = match (locale, err) {
+        (Locale::Tr, _) if held => "Klasörü taşınıyor ya da siliniyor. Bitince yeniden dene.",
+        (Locale::En, _) if held => "Its folder is being moved or removed. Try again when that is done.",
+        (Locale::Tr, AppError::NotFound(_)) => "Programı yerinde yok. Kütüphaneyi açmak için tıkla.",
+        (Locale::En, AppError::NotFound(_)) => "Its program is not where it was. Click to open the library.",
+        (Locale::Tr, _) => "Kütüphaneyi açmak için tıkla.",
+        (Locale::En, _) => "Click to open the library.",
+    };
+    Some((head, why.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_that_failed_is_told_in_the_interface_language_without_the_error_itself() {
+        let missing = AppError::NotFound("Çalıştırılabilir dosya".into());
+        let text = |locale, err: &AppError, held| failure_text(locale, "Hades", err, held).unwrap_or_default();
+        assert_eq!(text(Locale::Tr, &missing, false).0, "Hades başlatılamadı");
+        assert_eq!(text(Locale::En, &missing, false).0, "Couldn't start Hades");
+        assert!(text(Locale::Tr, &missing, false).1.starts_with("Programı yerinde yok"));
+        assert!(text(Locale::En, &missing, true).1.contains("moved or removed"));
+        let private = AppError::Io(std::io::Error::other("C:\\Users\\someone\\Hades.exe"));
+        assert_eq!(text(Locale::En, &private, false).1, "Click to open the library.");
+    }
+
+    #[test]
+    fn a_no_to_windows_question_is_the_users_own() {
+        assert_eq!(failure_text(Locale::Tr, "Hades", &AppError::ElevationCancelled, false), None);
+    }
+}

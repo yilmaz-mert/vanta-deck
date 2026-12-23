@@ -44,6 +44,9 @@
 //! - Looks at a game "Kur ve unut" installed (`DomainEvent::GameInstalled`):
 //!   adds it when one clear game is there (`scanner::clear_game`) and answers
 //!   with `DomainEvent::InstalledGameAdded` (`added | already | pick`).
+//! - Tells the tray icon's menu which game was played last (`core::tray_menu`),
+//!   whenever that may have changed, and starts it when it is picked there
+//!   (`DomainEvent::GameLaunchRequested`).
 //! - Reports running games, a move and a removal to `core::busy`, so quitting asks first
 //!   and the PC is not put to sleep meanwhile.
 //! - A game whose exe demands admin rights (or that the user marked "run as
@@ -72,6 +75,7 @@ mod steam_hours;
 mod store_art;
 mod stores;
 mod tracker;
+mod tray_play;
 mod uninstall;
 mod watcher;
 
@@ -109,6 +113,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     library.load_settings()?;
     library.spawn_tracker();
     library.spawn_session_listener();
+    library.spawn_last_game();
     library.tidy_old_artwork();
     let watched = library.clone();
     busy.watch(move || watched.busy());

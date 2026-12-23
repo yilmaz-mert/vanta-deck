@@ -34,6 +34,9 @@ pub enum DomainEvent {
     /// (Steam did not launch it in time). It is no longer "running", and its
     /// saves are not backed up automatically.
     NeverStarted { game_id: String },
+    /// The user picked "Play: …" in the tray icon's menu. The library starts the
+    /// game the way its own page does, or tells the user why it could not.
+    GameLaunchRequested { game_id: String },
     /// Games came into the library: imported or added by hand (a game set
     /// aside that came back with an import counts too). Cloud save links the
     /// backups an earlier install left on Drive, when the match is plain.
