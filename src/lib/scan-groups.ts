@@ -50,6 +50,12 @@ export function withGames<R extends Placed>(rows: readonly R[], include: boolean
   return rows.map((row) => (!row.candidate.alreadyAdded && row.group === "games" ? { ...row, include } : row));
 }
 
+/** The names of the first few loose exes (`ScanReport.looseExes`), and how many more there are. */
+export function nameSome(paths: readonly string[], most = 3): { names: string; more: number } {
+  const names = paths.slice(0, most).map((path) => path.slice(path.lastIndexOf("\\") + 1));
+  return { names: names.join(", "), more: paths.length - names.length };
+}
+
 export interface ScanLayout {
   /** The installed game is not told for sure: what may be it comes before what the library has. */
   unsureFirst: boolean;
@@ -59,13 +65,15 @@ export interface ScanLayout {
 
 /**
  * How the preview starts. In the folder of a game that was just installed
- * (`installed`) there is one: with no sure game, what may be it is in sight.
+ * (`installed`) what may be it is in sight, also beside a sure game: the library
+ * asks because it could not tell which of them was installed. With no sure one
+ * it comes first.
  */
 export function startLayout(rows: readonly Placed[], installed: boolean): ScanLayout {
   const { games, unsure, not } = groupRows(rows);
-  const pick = installed && unsure.length > 0 && !games.some((r) => !r.candidate.alreadyAdded);
+  const pick = installed && unsure.length > 0;
   return {
-    unsureFirst: pick,
+    unsureFirst: pick && !games.some((r) => !r.candidate.alreadyAdded),
     open: {
       unsure: pick,
       not: installed && not.length > 0 && games.length + unsure.length === 0,

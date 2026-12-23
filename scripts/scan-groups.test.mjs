@@ -1,7 +1,7 @@
 // Run with `pnpm test`: how the scan preview groups and ticks what a scan found.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupRows, place, startLayout, withGames } from "../src/lib/scan-groups.ts";
+import { groupRows, nameSome, place, startLayout, withGames } from "../src/lib/scan-groups.ts";
 
 const c = (installDir, verdict, alreadyAdded = false) => ({ installDir, verdict, alreadyAdded });
 const names = (rows) => rows.map((r) => r.candidate.installDir);
@@ -61,10 +61,10 @@ test("the unsure ones are folded in every scan the user starts", () => {
   }
 });
 
-test("in an installed game's folder what may be it is in sight and first, unless a sure game is there", () => {
+test("in an installed game's folder what may be it is in sight, and first unless a sure game is there", () => {
   const two = [c("tool", "unsure"), c("moon", "sure", true), c("game", "unsure")];
   assert.deepEqual([layout(two, true).open.unsure, layout(two, true).unsureFirst], [true, true]);
-  assert.deepEqual([layout(mixed, true).open.unsure, layout(mixed, true).unsureFirst], [false, false]);
+  assert.deepEqual([layout(mixed, true).open.unsure, layout(mixed, true).unsureFirst], [true, false], "either may be it");
   assert.equal(layout([c("moon", "sure", true), c("obs", "no"), c("git", "no")], true).unsureFirst, false);
 });
 
@@ -73,4 +73,9 @@ test("the ones that look like programs open only when an installed game's folder
   assert.equal(layout([c("game", "no"), c("editor", "no")]).open.not, false);
   assert.equal(layout([c("game", "no"), c("editor", "no")], true).open.not, true);
   assert.equal(layout([c("game", "unsure"), c("editor", "no")], true).open.not, false);
+});
+
+test("the loose exes are named, the first three", () => {
+  assert.deepEqual(nameSome(["D:\\İndirilenler\\a.exe"]), { names: "a.exe", more: 0 });
+  assert.deepEqual(nameSome(["D:\\a.exe", "D:\\b.exe", "D:\\x\\c.exe", "D:\\d.exe", "D:\\e.exe"]), { names: "a.exe, b.exe, c.exe", more: 2 });
 });

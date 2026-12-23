@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { revealSoon } from "@/lib/reveal";
-import { groupRows, type Placed, place, type ScanLayout, startLayout, withGames } from "@/lib/scan-groups";
+import { groupRows, nameSome, type Placed, place, type ScanLayout, startLayout, withGames } from "@/lib/scan-groups";
 import { errorMessage, ipc, type ScanCandidate, type ScanReport } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useLibraryView } from "./library-view";
@@ -266,6 +266,11 @@ export function ScanPreviewDialog({ path, installed }: { path: string; installed
                 </p>
               ) : null}
               <div className="divide-y divide-hairline">{unsureFirst ? [unsurePart, gamesPart, notPart] : [gamesPart, unsurePart, notPart]}</div>
+              {state.stats.looseExes.length > 0 ? (
+                <p className="border-t border-hairline px-6 py-3 text-[12px] leading-relaxed text-muted-foreground">
+                  <LooseExes paths={state.stats.looseExes} /> {s.looseHint(state.stats.looseExes.length)}
+                </p>
+              ) : null}
             </>
           )}
         </DialogBody>
@@ -355,11 +360,22 @@ function FoldedGroup({
   );
 }
 
+/** The exes no row stands for, by name; the paths on hover. */
+function LooseExes({ paths }: { paths: string[] }) {
+  const s = useT().library.scan;
+  const { names, more } = nameSome(paths);
+  return (
+    <span className="break-words" title={paths.slice(0, 20).join("\n")}>
+      {s.loose(paths.length, names, more)}
+    </span>
+  );
+}
+
 /** Why nothing was found, and the two ways forward. `seeBelow`: what was found instead stands below and says why. */
 function EmptyScan({ stats, seeBelow, onAddSingle }: { stats: ScanStats; seeBelow?: "unsure" | "programs"; onAddSingle: () => void }) {
   const t = useT().library;
   const s = t.scan;
-  const reason = seeBelow ? null : stats.exesIgnored > 0 ? s.ignored(stats.exesIgnored) : s.noExe;
+  const reason = stats.looseExes.length > 0 ? <LooseExes paths={stats.looseExes} /> : seeBelow ? null : stats.exesIgnored > 0 ? s.ignored(stats.exesIgnored) : s.noExe;
 
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">

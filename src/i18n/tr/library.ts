@@ -495,7 +495,10 @@ export const library = {
     addN: (n: number) => `${n} oyunu ekle`,
     pickGames: "Oyun seç",
     ignored: (n: number) => `${n} çalıştırılabilir dosya bulundu ama hepsi kurulum, güncelleyici, çökme raporu ya da sunucu aracı olduğu için elendi.`,
-    noExe: "İncelenen klasörlerde başlatılabilir bir oyun dosyası (.exe) yok.",
+    noExe: "İncelenen klasörlerde oyun olarak eklenebilecek bir .exe yok.",
+    loose: (n: number, names: string, more: number) =>
+      `Kendi klasörü olmayan ${n} .exe listelenmedi: ${names}${more > 0 ? ` ve ${more} dosya daha` : ""}.`,
+    looseHint: (n: number) => `${n === 1 ? "Oyunsa “Oyun ekle” ile" : "İçlerinde oyun varsa “Oyun ekle” ile tek tek"} ekleyebilirsin.`,
     noneFound: "Bu klasörde oyun bulunamadı",
     checked: (_n: number) => "{count} klasör incelendi.",
     limitShort: " Klasör çok büyük olduğu için bir kısmı taranmadı; daha alt bir klasör seç.",

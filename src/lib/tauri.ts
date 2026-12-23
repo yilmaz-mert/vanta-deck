@@ -471,6 +471,8 @@ export interface ScanReport {
   candidates: ScanCandidate[];
   foldersChecked: number;
   exesIgnored: number;
+  /** Paths of playable exes that lie among other things, not in a folder of their own: no candidates. */
+  looseExes: string[];
   /** Left out because the user said they are not games. */
   foldersHidden: number;
   limitReached: boolean;

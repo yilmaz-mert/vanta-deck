@@ -443,6 +443,7 @@ impl Library {
             unsure = count(Verdict::Unsure),
             no = count(Verdict::No),
             folders = report.folders_checked,
+            loose = report.loose_exes.len(),
             limit = report.limit_reached,
             "a folder was scanned for games"
         );
