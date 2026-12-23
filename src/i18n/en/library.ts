@@ -255,7 +255,7 @@ export const library: Messages["library"] = {
     more: (n) => `and ${n} more`,
     links: (n) => `The folder has ${n} ${n === 1 ? "link" : "links"} (symlink/junction). Links and what they point to are not deleted.`,
     keepRecord: "Keep it in the library",
-    keepRecordHint: "Playtime and notes are kept, and go on when you install the game again.",
+    keepRecordHint: "The record and notes are kept, and go on when you install the game again.",
     saves: {
       insideUnsaved: "Your saves are inside this folder and have no current backup; if the folder is deleted, they go with it.",
       insideSaved: "Your saves are inside this folder; their Cloud Save backup is current.",

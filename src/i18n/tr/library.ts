@@ -270,7 +270,7 @@ export const library = {
     more: (n: number) => `ve ${n} öğe daha`,
     links: (n: number) => `Klasörde ${n} bağlantı (symlink/junction) var. Bağlantılar ve gösterdikleri yerler silinmez.`,
     keepRecord: "Kütüphanede kalsın",
-    keepRecordHint: "Oynama süresi ve notlar silinmez; oyunu yeniden kurunca kaldığı yerden sürer.",
+    keepRecordHint: "Kayıt ve notlar silinmez; oyunu yeniden kurunca kaldığı yerden sürer.",
     saves: {
       insideUnsaved: "Kayıtların bu klasörün içinde ve güncel yedeği yok; klasör silinirse onlar da gider.",
       insideSaved: "Kayıtların bu klasörün içinde; Cloud Save'deki yedeği güncel.",
