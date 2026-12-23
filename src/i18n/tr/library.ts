@@ -248,7 +248,7 @@ export const library = {
     library: "Yalnızca kütüphaneden sil",
     libraryHint: "Dosyalara dokunulmaz. Kayıt ve notlar silinir, oynama süresi saklanır. Oyunu yeniden eklersen süresini geri alabilirsin.",
     notGame: "Bu bir oyun değil",
-    notGameHint: "Klasör sonraki taramalarda da gösterilmez, oynama süresi silinir. Geri almak için: Ayarlar → Kütüphane.",
+    notGameHint: "Oynama süresi kalıcı olarak silinir. Klasör sonraki taramalarda da gösterilmez; bunu Ayarlar → Kütüphane'den geri alabilirsin.",
     leavesBySelf: "Kaldırma bitince oyun kütüphaneden kendiliğinden çıkar. Oynama süresi ve notlar saklanır; yeniden kurunca geri gelir.",
     /** One per way (`UninstallMethod`). */
     how: {

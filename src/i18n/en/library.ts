@@ -237,7 +237,7 @@ export const library: Messages["library"] = {
     library: "Remove from the library only",
     libraryHint: "The files aren't touched. The record and notes are deleted, the playtime is kept. If you add the game again, you can get it back.",
     notGame: "This isn't a game",
-    notGameHint: "Later scans leave the folder out too, and its playtime is deleted. Undo it in Settings → Library.",
+    notGameHint: "Its playtime is deleted for good. Later scans leave the folder out too; you can undo that in Settings → Library.",
     leavesBySelf: "When it's removed, the game leaves the library by itself. Playtime and notes are kept, and come back when you install it again.",
     how: {
       steam: "Steam installed this game, and removes it in its own window.",
