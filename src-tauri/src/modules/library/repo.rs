@@ -588,7 +588,7 @@ fn forget_copy(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult<(
 /// game, or only the one with the id `only`. Sessions are read just for copies
 /// that may have another one or that Steam counts.
 pub fn copies_shelf(conn: &Connection, only: Option<&str>) -> AppResult<Shelf> {
-    let mut shelf = Shelf::new(copy_records(conn)?, &copy_answers(conn)?, steam_shown(conn)?);
+    let mut shelf = Shelf::new(copy_records(conn)?, &shared_sessions(conn)?, &copy_answers(conn)?, steam_shown(conn)?);
     for (id, standing) in shelf.wanted(only) {
         let sessions = sessions_of(conn, &id, standing)?;
         shelf.add_sessions(id, sessions);
@@ -629,6 +629,35 @@ fn copy_records(conn: &Connection) -> AppResult<Vec<Record>> {
         records.push(record?);
     }
     Ok(records)
+}
+
+/// Copies of which one has a session from Drive that this PC recorded in the
+/// other: the same start is the same session (`cloud_save::playtime`).
+fn shared_sessions(conn: &Connection) -> AppResult<Vec<(String, String)>> {
+    let starts = |sql: &str| -> AppResult<Vec<(String, i64)>> {
+        let mut stmt = conn.prepare_cached(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    };
+    let mut from_drive: HashMap<i64, Vec<String>> = HashMap::new();
+    for (id, start) in starts(
+        "SELECT game_id, started_at FROM play_sessions WHERE source = 'cloud'
+         UNION ALL SELECT copy_id, started_at FROM kept_sessions WHERE source = 'cloud'",
+    )? {
+        from_drive.entry(start).or_default().push(id);
+    }
+    if from_drive.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut shared = HashSet::new();
+    for (id, start) in starts(
+        "SELECT game_id, started_at FROM play_sessions WHERE source <> 'cloud'
+         UNION ALL SELECT copy_id, started_at FROM kept_sessions WHERE source <> 'cloud'",
+    )? {
+        let others = from_drive.get(&start).into_iter().flatten().filter(|other| **other != id);
+        shared.extend(others.map(|other| (other.clone(), id.clone())));
+    }
+    Ok(shared.into_iter().collect())
 }
 
 fn copy_answers(conn: &Connection) -> AppResult<Vec<Answer>> {
@@ -1726,6 +1755,29 @@ mod tests {
             assert_eq!((shown(c, &repack)?, shown(c, &again[0])?), (102 * H, 102 * H));
             let copies = get_game(c, &again[0])?.copies;
             assert_eq!(copies.map(|g| (g.joined, g.offered)), Some((vec![repack], vec![])), "nobody is asked again");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn hours_drive_took_from_another_copy_wait_for_an_answer_under_any_name() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (repack, steam) = two_copies(c)?;
+            // What was played in the repack, by way of its folder on Drive.
+            let span = PlaySpan { started_at: 1_000, ended_at: 1_000 + 2 * H, duration_secs: 2 * H, steam_app: Some(0) };
+            assert_eq!(import_sessions(c, &steam, &[span])?, 1);
+            c.execute("UPDATE games SET title = 'My Hades' WHERE id = ?1", [&steam])?;
+            for removed in [false, true] {
+                if removed {
+                    remove_game(c, &repack, Hours::Keep, 10)?;
+                }
+                assert_eq!(shown(c, &steam)?, H);
+                let offered: Vec<String> = get_game(c, &steam)?.copies.into_iter().flat_map(|g| g.offered).map(|o| o.node).collect();
+                assert_eq!(offered, [repack.clone()]);
+            }
+            answer_copies(c, &steam, &[repack], true, 20)?;
+            assert_eq!(shown(c, &steam)?, 3 * H);
             Ok(())
         })
     }

@@ -13,8 +13,8 @@
 //!   not counted yet on top ([`SteamTime::raised`], [`SteamTime::shown`]).
 //!
 //! Two copies are joined only by the user. They are offered to be when their
-//! titles are the same ([`key`]) or Steam's patch notes name the same app;
-//! two different Steam apps never are.
+//! titles are the same ([`key`]), Steam's patch notes name the same app, or one
+//! has from Drive what was played in the other; two different Steam apps never are.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -245,8 +245,10 @@ impl Merged {
 }
 
 impl Shelf {
-    /// `steam`: [`SteamTime::shown`] of every app Steam told us about.
-    pub fn new(records: Vec<Record>, answers: &[Answer], steam: HashMap<u32, i64>) -> Self {
+    /// `shared`: records (ids) of which one has a session from Drive that this
+    /// PC recorded in the other. `steam`: [`SteamTime::shown`] of every app
+    /// Steam told us about.
+    pub fn new(records: Vec<Record>, shared: &[(String, String)], answers: &[Answer], steam: HashMap<u32, i64>) -> Self {
         let mut nodes: Vec<Node> = Vec::with_capacity(records.len());
         let mut by_name: HashMap<String, usize> = HashMap::with_capacity(records.len());
         let mut node_of = HashMap::with_capacity(records.len());
@@ -271,14 +273,15 @@ impl Shelf {
             node.records.sort_by_key(|r| records[*r].standing);
         }
         let mut shelf = Self { records, nodes, node_of, groups: Vec::new(), clusters: Vec::new(), steam, sessions: HashMap::new() };
-        shelf.find_alike(&by_name);
+        shelf.find_alike(&by_name, shared);
         shelf.sort_out(answers, &by_name);
         shelf
     }
 
-    fn find_alike(&mut self, by_name: &HashMap<String, usize>) {
+    fn find_alike(&mut self, by_name: &HashMap<String, usize>, shared: &[(String, String)]) {
         let mut by_key: HashMap<String, BTreeSet<usize>> = HashMap::new();
-        let mut alike: Vec<(usize, usize)> = Vec::new();
+        // Whatever they are called: Drive took them for one game already.
+        let mut alike: Vec<(usize, usize)> = shared.iter().filter_map(|(a, b)| Some((*self.node_of.get(a)?, *self.node_of.get(b)?))).collect();
         for (at, node) in self.nodes.iter().enumerate() {
             for record in node.records.iter().map(|r| &self.records[*r]) {
                 // Which game it is, is not known yet; its id comes with the first look at Steam.
@@ -297,7 +300,7 @@ impl Shelf {
             alike.extend(same.iter().flat_map(|a| same.range(a + 1..).map(|b| (*a, *b))));
         }
         for (a, b) in alike {
-            if self.nodes[a].app.is_none() || self.nodes[b].app.is_none() {
+            if a != b && (self.nodes[a].app.is_none() || self.nodes[b].app.is_none()) {
                 self.nodes[a].alike.insert(b);
                 self.nodes[b].alike.insert(a);
             }
@@ -648,7 +651,12 @@ mod tests {
 
         fn shelf(&self) -> Shelf {
             let steam = self.steam.iter().map(|(app, time)| (*app, time.shown(self.recorded(*app, false)))).collect();
-            let mut shelf = Shelf::new(self.records.clone(), &self.answers, steam);
+            let mut shared = Vec::new();
+            for (id, there) in self.sessions.iter().filter(|(_, s)| s.cloud) {
+                let here = self.sessions.iter().filter(|(of, s)| of != id && !s.cloud && s.started_at == there.started_at);
+                shared.extend(here.map(|(of, _)| (id.clone(), of.clone())));
+            }
+            let mut shelf = Shelf::new(self.records.clone(), &shared, &self.answers, steam);
             for (id, _) in shelf.wanted(None) {
                 let sessions = self.sessions.iter().filter(|(of, _)| *of == id).map(|(_, s)| *s).collect();
                 shelf.add_sessions(id, sessions);
@@ -793,6 +801,27 @@ mod tests {
         assert_eq!((both.total("f"), both.total("s")), (60, 150));
         assert!(both.answer("f", &["steam:1145360"], true));
         assert_eq!(both.total("f"), 150);
+    }
+
+    #[test]
+    fn a_new_name_does_not_add_the_hours_of_another_copy() {
+        let mut world = World::pair();
+        world.played("f", 1_000, 2 * H).standing("f", Standing::Kept).drive_has("s", 1_000, 2 * H, Some(0)).steam_says(100 * H);
+        world.records[1].title = "Hades (Steam)".into();
+        assert_eq!(world.total("s"), 360_000);
+        assert_eq!(world.offered("s"), ["f"], "still a question");
+        let mut joined = world.clone();
+        assert!(joined.answer("s", &["f"], true));
+        assert_eq!(joined.total("s"), 367_200);
+        assert!(world.answer("s", &["f"], false));
+        assert_eq!(world.total("s"), 360_000);
+
+        // Two records of one app, and two Steam apps: nothing to ask.
+        let mut twice = World::default();
+        twice.copy("a", "Hades", STEAM, Some(HADES)).copy("b", "My Hades", STEAM, Some(HADES)).copy("c", "Celeste", STEAM, Some(7));
+        twice.played("a", 10, H).drive_has("b", 10, H, None).drive_has("c", 10, H, None);
+        assert_eq!((twice.offered("a"), twice.offered("c")), (vec![], vec![]));
+        assert_eq!(twice.total("b"), H);
     }
 
     #[test]
