@@ -25,7 +25,7 @@ import {
   type SyncProgress,
   type UnmatchedBackup,
 } from "@/lib/tauri";
-import { isActivePhase, type SyncJobs, withoutLostJobs } from "@/lib/cloud-sync";
+import { isActivePhase, type SyncJobs, versionsPlace, withoutLostJobs } from "@/lib/cloud-sync";
 import { describeError } from "@/lib/error-text";
 import { dateFormat, getT, type Messages, relativeFormat } from "@/i18n";
 import { type Notice, notify } from "./notices";
@@ -244,9 +244,11 @@ export function showCloudGame(gameId: string): void {
  * game's own page, or for saves without a game under their row on Cloud Save.
  */
 export function showCloudVersions(gameId: string): void {
-  if (useCloud.getState().archives.some((a) => a.gameId === gameId)) return showCloudGame(gameId);
-  askFor(gameId);
-  useUiStore.getState().openGame(gameId);
+  const { games, status } = useCloud.getState();
+  const place = versionsPlace(gameId, { games, connected: status?.connected ?? false });
+  if (place.on === "cloudSave") return showCloudGame(place.id);
+  askFor(place.id);
+  useUiStore.getState().openGame(place.id);
 }
 
 /** An earlier run ended in the middle of a restore of this game. */

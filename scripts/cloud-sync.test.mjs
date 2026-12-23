@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { isActivePhase, isCancellablePhase, isSyncPhase, withoutLostJobs } from "../src/lib/cloud-sync.ts";
+import { isActivePhase, isCancellablePhase, isSyncPhase, versionsPlace, withoutLostJobs } from "../src/lib/cloud-sync.ts";
 
 const job = (gameId, phase) => ({ gameId, title: gameId.toUpperCase(), phase, progress: null, message: null });
 const status = (activeJobs = [], waitingJobs = []) => ({ activeJobs, waitingJobs });
@@ -24,6 +24,15 @@ test("a cancelled backup is over; a restore is at work but cannot be stopped", (
   assert.ok(!isActivePhase("cancelled") && !isCancellablePhase("cancelled"));
   assert.ok(isActivePhase("restoring") && !isCancellablePhase("restoring"));
   assert.ok(isActivePhase("queued") && isCancellablePhase("scanning"));
+});
+
+test("the versions open on the game page only for a game the library holds, while Drive is connected", () => {
+  const games = [{ gameId: "hades" }];
+  assert.deepEqual(versionsPlace("hades", { games, connected: true }), { on: "game", id: "hades" });
+  // Saves without a game, a game that left the library, and a list that was not read yet.
+  assert.deepEqual(versionsPlace("gone", { games, connected: true }), { on: "cloudSave", id: "gone" });
+  assert.equal(versionsPlace("hades", { games: null, connected: true }).on, "cloudSave");
+  assert.equal(versionsPlace("hades", { games, connected: false }).on, "cloudSave");
 });
 
 test("a job Rust no longer knows leaves the screen, a waiting one does not", () => {

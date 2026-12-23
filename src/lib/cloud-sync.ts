@@ -2,7 +2,7 @@
  * What a cloud-save job's phase means, and which jobs on screen are really
  * over. Pure (no Tauri or React import): `pnpm test` runs it under Node.
  */
-import type { CloudStatus, SyncPhase, SyncProgress } from "./tauri";
+import type { CloudGame, CloudStatus, SyncPhase, SyncProgress } from "./tauri";
 
 /**
  * Every phase Rust can report. A `Record`, so that a phase missing here does
@@ -36,6 +36,21 @@ export function isActivePhase(phase: SyncPhase): boolean {
 /** A backup in such a phase can be stopped; a restore cannot. */
 export function isCancellablePhase(phase: SyncPhase): boolean {
   return PHASES[phase] === "stoppable";
+}
+
+/** Where a game's versions are shown: on its own page, or by the row of this id on Cloud Save. */
+export interface VersionsPlace {
+  on: "game" | "cloudSave";
+  id: string;
+}
+
+/**
+ * The game page only for a game that is known to be in the library, and while
+ * Drive can be read: Cloud Save has every other row, and the way to connect.
+ */
+export function versionsPlace(gameId: string, cloud: { connected: boolean; games: readonly Pick<CloudGame, "gameId">[] | null }): VersionsPlace {
+  const listed = cloud.games?.some((g) => g.gameId === gameId) ?? false;
+  return { on: listed && cloud.connected ? "game" : "cloudSave", id: gameId };
 }
 
 export type SyncJobs = Record<string, SyncProgress>;
