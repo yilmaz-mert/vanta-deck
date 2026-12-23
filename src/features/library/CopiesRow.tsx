@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { attemptDone, formatPlaytime, useLibrary } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { getT, type Messages, useT } from "@/i18n";
@@ -97,11 +97,12 @@ function Offer({ row }: { row: Extract<Row, { kind: "offer" }> }) {
   return (
     <p className="flex overflow-hidden whitespace-pre tabular-nums" title={`${lead} ${names.map((name) => name.title + name.about).join("")}`}>
       <span className="shrink-0">{lead} </span>
+      {/* Side by side in one line: only titles give way, and no source runs over the next name. */}
       {names.map((name) => (
-        <span key={name.node} className="flex min-w-0">
-          <span className="truncate">{name.title}</span>
+        <Fragment key={name.node}>
+          <span className="min-w-0 truncate">{name.title}</span>
           <span className="shrink-0">{name.about}</span>
-        </span>
+        </Fragment>
       ))}
     </p>
   );
