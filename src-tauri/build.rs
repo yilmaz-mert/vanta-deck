@@ -58,6 +58,8 @@ const COMMANDS: &[&str] = &[
     "library_set_launch_via_store",
     "get_library_settings",
     "set_library_settings",
+    "library_steam_accounts",
+    "library_set_steam_accounts",
     "remove_game",
     "launch_game",
     "running_games",

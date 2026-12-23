@@ -7,7 +7,7 @@ use super::artwork::{ArtworkOption, SgdbGame};
 use super::news::PatchNotes;
 use super::model::{
     ArtworkBatchReport, ArtworkKind, Game, GameMoveReport, GamePatch, GameStatus, IgnoredPath, ImportReport, LibrarySettings, NewGame,
-    PlayState, ScanRoot,
+    PlayState, ScanRoot, SteamAccounts,
 };
 use super::pcgw::{PcgwInfo, ReferenceTarget};
 use super::scanner::ScanReport;
@@ -166,6 +166,18 @@ pub async fn get_library_settings(library: State<'_, Library>) -> AppResult<Libr
 #[tauri::command]
 pub async fn set_library_settings(library: State<'_, Library>, settings: LibrarySettings) -> AppResult<LibrarySettings> {
     library.set_settings(settings).await
+}
+
+/// The Steam accounts used on this PC and which of them count.
+#[tauri::command]
+pub async fn library_steam_accounts(library: State<'_, Library>) -> AppResult<SteamAccounts> {
+    library.steam_accounts().await
+}
+
+/// Whose playtime on Steam counts; ids that are not on this PC are left out.
+#[tauri::command]
+pub async fn library_set_steam_accounts(library: State<'_, Library>, ids: Vec<u32>) -> AppResult<SteamAccounts> {
+    library.set_steam_accounts(ids).await
 }
 
 /// "Topla" / "Ayrı kalsın" / "Ayır" on a game's page: whether its copies

@@ -25,7 +25,7 @@ import { RADIUS } from "@/lib/radius";
 import { errorMessage, ipc, type StartWithWindows } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
-import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection, StoresSection } from "./LibrarySettings";
+import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection, SteamHoursSection, StoresSection } from "./LibrarySettings";
 import { searchSettings, TABS } from "./settings-index";
 import { ControlsSection, CoreSection, DiagnosticsSection } from "./SystemAboutSection";
 import { CSS_EASE } from "@/lib/motion";
@@ -274,6 +274,7 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       return (
         <>
           <ExternalCaptureSection />
+          <SteamHoursSection />
           <GameModeSection />
           <SteamGridDbSection />
           <StoresSection />

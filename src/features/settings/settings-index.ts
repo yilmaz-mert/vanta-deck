@@ -49,6 +49,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       const l = s.library;
       return [
         { id: "tracking", title: l.tracking, more: [l.captureExternal] },
+        { id: "steam-hours", title: l.steamHours, more: ["Steam", "playtime"] },
         {
           id: "game-mode",
           title: m.gameMode.title,

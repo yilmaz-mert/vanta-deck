@@ -36,6 +36,8 @@
 //!   stays several records; the user joins their playtime once, and it is
 //!   added up only in `copies`. A deleted record leaves its hours. Who packed
 //!   a game of no store is told by its download or its folder (`origin`).
+//! - Steam's own playtime counts for the accounts the user picked in Settings
+//!   (none at first): read from Steam's files (`steam_hours`), kept on this PC.
 //! - Looks at a game "Kur ve unut" installed (`DomainEvent::GameInstalled`):
 //!   adds it when one clear game is there (`scanner::clear_game`) and answers
 //!   with `DomainEvent::InstalledGameAdded` (`added | already | pick`).
@@ -63,6 +65,7 @@ mod scanner;
 mod screenshots;
 mod service;
 mod steam;
+mod steam_hours;
 mod stores;
 mod tracker;
 mod uninstall;

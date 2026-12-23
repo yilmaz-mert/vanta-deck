@@ -136,6 +136,8 @@ pub fn run() {
             lib_cmd::library_set_launch_via_store,
             lib_cmd::get_library_settings,
             lib_cmd::set_library_settings,
+            lib_cmd::library_steam_accounts,
+            lib_cmd::library_set_steam_accounts,
             lib_cmd::remove_game,
             lib_cmd::launch_game,
             lib_cmd::running_games,

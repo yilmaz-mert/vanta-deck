@@ -20,7 +20,8 @@ import { Switch } from "@/components/ui/switch";
 import { FetchArtworkButton, StoreFindDialog, StoreLine } from "@/features/library";
 import { getT, useT } from "@/i18n";
 import { STORE_NAME } from "@/lib/stores";
-import { errorMessage, type IgnoredPath, ipc, type LibrarySettings, type ScanRoot, type StoreFind } from "@/lib/tauri";
+import { errorMessage, type IgnoredPath, ipc, type LibrarySettings, type ScanRoot, type SteamAccounts, type StoreFind } from "@/lib/tauri";
+import { accountLabels, pickedAfter } from "./steam-accounts";
 
 /**
  * SteamGridDB API key. The key goes to Rust once, is validated against
@@ -180,6 +181,84 @@ export function ExternalCaptureSection() {
           aria-labelledby="capture-external-title"
           aria-describedby="capture-external-desc"
         />
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * Which Steam accounts' time counts. None does until the user picks one:
+ * Steam's file also holds the friends list and sign-in data.
+ */
+export function SteamHoursSection() {
+  const [steam, setSteam] = useState<SteamAccounts | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const t = useT().settings.library;
+
+  useEffect(() => {
+    let cancelled = false;
+    ipc.library
+      .steamAccounts()
+      .then((loaded) => !cancelled && setSteam(loaded))
+      .catch((e: unknown) => !cancelled && setError(errorMessage(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggle = async (before: SteamAccounts, id: number, counted: boolean) => {
+    setBusy(true);
+    // Shown at once: Rust answers only after it has read Steam's files.
+    setSteam({ ...before, accounts: before.accounts.map((a) => (a.id === id ? { ...a, counted } : a)) });
+    const saved = await attempt(t.settingSaveFailed, () => ipc.library.setSteamAccounts(pickedAfter(before.accounts, id, counted)));
+    setBusy(false);
+    setSteam(saved ?? before);
+  };
+
+  const labels = accountLabels(steam?.accounts ?? [], t.steamUnnamed);
+
+  return (
+    <Panel data-setting="steam-hours">
+      <PanelHeader
+        title={t.steamHours}
+        aside={
+          steam?.unreadable ? (
+            <span role="status" className="flex items-center gap-2 text-[12px] text-muted-foreground">
+              <StatusDot tone="warn" />
+              {t.steamUnreadable}
+            </span>
+          ) : null
+        }
+      />
+      <div className="px-5 pt-2 pb-2">
+        <p className="max-w-[72ch] text-[13px] leading-relaxed text-muted-foreground">{t.steamHoursBody}</p>
+        {error !== null ? (
+          <p role="alert" className="mt-2 py-3 text-[13px] leading-5 text-destructive">
+            {error}
+          </p>
+        ) : steam === null ? (
+          // As high as one account, the usual number.
+          <div aria-hidden className="mt-2 h-11" />
+        ) : steam.accounts.length === 0 ? (
+          <p className="mt-2 py-3 text-[13px] leading-5 text-muted-foreground">{t.steamNoAccount}</p>
+        ) : (
+          <ul className="mt-2">
+            {steam.accounts.map((account, i) => (
+              <li key={account.id} className="flex items-center gap-6 border-b border-hairline py-3 last:border-b-0">
+                <p id={`steam-account-${account.id}`} title={labels[i]} className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">
+                  {labels[i]}
+                </p>
+                <Switch
+                  checked={account.counted}
+                  disabled={busy}
+                  onCheckedChange={(counted) => void toggle(steam, account.id, counted)}
+                  aria-labelledby={`steam-account-${account.id}`}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </Panel>
   );

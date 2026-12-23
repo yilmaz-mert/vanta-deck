@@ -227,6 +227,22 @@ export interface LibrarySettings {
   captureExternal: boolean;
 }
 
+/** A Steam account that was used on this PC. */
+export interface SteamAccount {
+  id: number;
+  /** The name it shows in Steam; `null`: Steam's file does not say. */
+  name: string | null;
+  /** Its time counts for the games in the library. */
+  counted: boolean;
+}
+
+/** `model::SteamAccounts` */
+export interface SteamAccounts {
+  accounts: SteamAccount[];
+  /** The last time a picked account's playtime could not be read. */
+  unreadable: boolean;
+}
+
 /** `model::NewGame` */
 export interface NewGame {
   title: string;
@@ -1981,6 +1997,8 @@ interface Commands {
   library_set_launch_via_store: { args: { gameId: string; enabled: boolean }; result: Game };
   get_library_settings: { args: NoArgs; result: LibrarySettings };
   set_library_settings: { args: { settings: LibrarySettings }; result: LibrarySettings };
+  library_steam_accounts: { args: NoArgs; result: SteamAccounts };
+  library_set_steam_accounts: { args: { ids: number[] }; result: SteamAccounts };
   remove_game: { args: { id: string }; result: void };
   launch_game: { args: { id: string }; result: GameStatus };
   running_games: { args: NoArgs; result: GameStatus[] };
@@ -2289,6 +2307,9 @@ export const ipc = {
     setLaunchViaStore: (gameId: string, enabled: boolean) => call("library_set_launch_via_store", { gameId, enabled }),
     settings: () => call("get_library_settings", {}),
     setSettings: (settings: LibrarySettings) => call("set_library_settings", { settings }),
+    steamAccounts: () => call("library_steam_accounts", {}),
+    /** The accounts whose time counts from now on; Rust reads them at once. */
+    setSteamAccounts: (ids: number[]) => call("library_set_steam_accounts", { ids }),
     /** Forgets the record and cached artwork; never deletes game files. */
     remove: (id: string) => call("remove_game", { id }),
     launch: (id: string) => call("launch_game", { id }),

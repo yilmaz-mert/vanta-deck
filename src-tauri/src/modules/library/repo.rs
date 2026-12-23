@@ -732,7 +732,6 @@ pub fn steam_apps(conn: &Connection) -> AppResult<HashSet<u32>> {
 /// Takes what Steam's own files say, in minutes per app, in the caller's
 /// transaction. A number only rises: after Steam is installed anew its files
 /// are nearly empty for a while. Returns whether one did.
-#[cfg_attr(not(test), expect(dead_code, reason = "the reader of Steam's files calls it"))]
 pub fn set_steam_minutes(tx: &Connection, minutes: &HashMap<u32, u64>) -> AppResult<bool> {
     let (apps, before, ours) = (steam_apps(tx)?, steam_times(tx)?, recorded_while_steam_counted(tx, true)?);
     let mut changed = false;
@@ -763,7 +762,6 @@ pub fn steam_accounts(conn: &Connection) -> AppResult<Vec<u32>> {
 /// Stores the picked accounts, in the caller's transaction. Another choice
 /// starts from nothing: Steam's numbers so far were those of the accounts
 /// before. Returns whether it is another one.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Settings section calls it"))]
 pub fn set_steam_accounts(tx: &Connection, accounts: &[u32]) -> AppResult<bool> {
     let mut accounts = accounts.to_vec();
     accounts.sort_unstable();

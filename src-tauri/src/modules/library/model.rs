@@ -319,6 +319,24 @@ pub struct LibrarySettings {
     pub capture_external: bool,
 }
 
+/// A Steam account used on this PC, as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SteamAccount {
+    pub id: u32,
+    /// The name it shows in Steam; `None`: Steam's file does not say.
+    pub name: Option<String>,
+    /// The user picked it: its time counts for the games in the library.
+    pub counted: bool,
+}
+
+/// Whose playtime counts. Mirrored by `SteamAccounts` in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SteamAccounts {
+    pub accounts: Vec<SteamAccount>,
+    /// The last time a picked account's playtime could not be read.
+    pub unreadable: bool,
+}
+
 /// Where a play session came from (`play_sessions.source`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionSource {

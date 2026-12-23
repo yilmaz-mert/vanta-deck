@@ -21,7 +21,8 @@ use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::origin;
 use super::model::{
     ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GameName, GamePatch, GameStatus, IgnoredPath,
-    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PlayState, PresenceChange, ScanRoot, SessionSource, missing_artwork,
+    ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PlayState, PresenceChange, ScanRoot, SessionSource, SteamAccount, SteamAccounts,
+    missing_artwork,
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::presence::{self, Finding, Found, Listing};
@@ -29,6 +30,7 @@ use super::repo::{self, Hours, NewStoreGame, SlotOutcome, SlotWrite, ToneSource}
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
+use super::steam_hours;
 use super::stores::records::ThisPc;
 use super::stores::{self, LaunchTarget, Shelf, Store, StoreFind, StoreKey};
 use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport};
@@ -83,6 +85,9 @@ const HEARTBEAT_EVERY_POLLS: u32 = 15;
 /// After a Steam game ended, before Steam's own date is looked at: Steam writes
 /// it a few seconds later.
 const STEAM_DATE_AFTER: Duration = Duration::from_secs(10);
+/// After that, before its playtime is read. How soon Steam writes it is not
+/// documented; what this look misses, the next one finds.
+const STEAM_HOURS_AFTER: Duration = Duration::from_secs(50);
 /// How often the process table is searched for games started outside
 /// Vanta Deck. With sessions running (2 s polls) this is every other poll.
 const WATCH_INTERVAL: Duration = Duration::from_secs(4);
@@ -178,6 +183,12 @@ pub struct Library {
     batch_running: Arc<AtomicBool>,
     /// One look in the Steam manifests and the stores' records at a time.
     discovery_turn: Arc<tokio::sync::Mutex<()>>,
+    /// Held from asking whose playtime counts until what Steam's files say is
+    /// stored: a reading that began before an account was taken out must not
+    /// bring its hours back.
+    steam_turn: Arc<tokio::sync::Mutex<()>>,
+    /// The last reading had to leave out a picked account's file.
+    steam_unreadable: Arc<AtomicBool>,
     pcgw: PcgwWeb,
     /// One PCGamingWiki lookup at a time (their limit is 60 requests/minute).
     pcgw_turn: Arc<tokio::sync::Mutex<()>>,
@@ -191,6 +202,11 @@ pub struct Library {
 /// Runs blocking work on the blocking pool.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
+}
+
+/// The Steam accounts used on this PC; none without Steam. Reads the disk.
+fn steam_here() -> Vec<steam_hours::Account> {
+    store_roots::steam_root().map(|root| steam_hours::accounts(&root)).unwrap_or_default()
 }
 
 /// Opens `url` with its registered handler, off the runtime.
@@ -309,6 +325,8 @@ impl Library {
             artwork_queue: Arc::new(tokio::sync::Mutex::new(())),
             batch_running: Arc::new(AtomicBool::new(false)),
             discovery_turn: Arc::new(tokio::sync::Mutex::new(())),
+            steam_turn: Arc::new(tokio::sync::Mutex::new(())),
+            steam_unreadable: Arc::new(AtomicBool::new(false)),
             pcgw: PcgwWeb::new()?,
             pcgw_turn: Arc::new(tokio::sync::Mutex::new(())),
             previews: PreviewStore::new(previews_dir),
@@ -539,8 +557,8 @@ impl Library {
 
     /// Fills the missing app ids of Steam games from the local manifests, and
     /// takes the newer last-played dates in them; then looks who packed the
-    /// games of no store. Best effort: a failure only means the game starts
-    /// from its `.exe` and keeps the date it has.
+    /// games of no store and reads Steam's playtime. Best effort: a failure
+    /// only means the game starts from its `.exe` and keeps the date it has.
     pub async fn discover_steam_ids(&self) {
         let _turn = self.discovery_turn.lock().await;
         if let Err(err) = self.try_discover_steam_ids().await {
@@ -558,6 +576,7 @@ impl Library {
             }
             Err(err) => tracing::warn!(error = %err, "could not list the games"),
         }
+        self.take_steam_hours().await;
     }
 
     async fn try_discover_steam_ids(&self) -> AppResult<()> {
@@ -626,6 +645,88 @@ impl Library {
             }
             Err(err) => tracing::warn!(error = %err, "could not take Steam's last-played dates"),
         }
+    }
+
+    // ── Steam's own playtime ─────────────────────────────────────────────
+
+    /// The Steam accounts used on this PC and which of them count.
+    pub async fn steam_accounts(&self) -> AppResult<SteamAccounts> {
+        let counted = self.db.run(|c| repo::steam_accounts(c)).await?;
+        let here = blocking(|| Ok(steam_here())).await?;
+        let accounts = here.into_iter().map(|a| SteamAccount { counted: counted.contains(&a.id), id: a.id, name: a.name }).collect();
+        Ok(SteamAccounts { accounts, unreadable: self.steam_unreadable.load(Ordering::SeqCst) })
+    }
+
+    /// Counts the time of the accounts in `ids` from now on, and only of ones
+    /// that are on this PC; reads it at once.
+    pub async fn set_steam_accounts(&self, ids: Vec<u32>) -> AppResult<SteamAccounts> {
+        let turn = self.steam_turn.lock().await;
+        let here = blocking(|| Ok(steam_here())).await?;
+        let picked: Vec<u32> = here.iter().map(|a| a.id).filter(|id| ids.contains(id)).collect();
+        let count = picked.len();
+        let other = self
+            .db
+            .run(move |c| {
+                let tx = c.transaction()?;
+                let other = repo::set_steam_accounts(&tx, &picked)?;
+                tx.commit()?;
+                Ok(other)
+            })
+            .await?;
+        let rose = self.read_steam_hours().await.unwrap_or_else(|err| {
+            // The choice is stored; the next look reads the hours.
+            tracing::warn!(error = %err, "could not take Steam's playtime");
+            false
+        });
+        drop(turn);
+        if other {
+            tracing::info!(count, "another choice of Steam accounts whose playtime counts");
+        }
+        if other || rose {
+            self.changed();
+        }
+        self.steam_accounts().await
+    }
+
+    /// What Steam's files say about the playtime of the picked accounts, if
+    /// there are any. Best effort.
+    async fn take_steam_hours(&self) {
+        let _turn = self.steam_turn.lock().await;
+        match self.read_steam_hours().await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(err) => tracing::warn!(error = %err, "could not take Steam's playtime"),
+        }
+    }
+
+    /// Whether a game's number rose. The caller holds `steam_turn`.
+    async fn read_steam_hours(&self) -> AppResult<bool> {
+        let (accounts, wanted) = self.db.run(|c| Ok((repo::steam_accounts(c)?, repo::steam_apps(c)?))).await?;
+        if accounts.is_empty() {
+            self.steam_unreadable.store(false, Ordering::SeqCst);
+            return Ok(false);
+        }
+        let read = blocking(move || {
+            // No game of Steam's in the library: its files stay closed.
+            let root = if wanted.is_empty() { None } else { store_roots::steam_root() };
+            Ok(root.map(|root| steam_hours::read(&root, &accounts, &wanted)))
+        })
+        .await?;
+        self.steam_unreadable.store(read.as_ref().is_some_and(|read| !read.whole), Ordering::SeqCst);
+        let minutes = read.map(|read| read.minutes).unwrap_or_default();
+        let rose = self
+            .db
+            .run(move |c| {
+                let tx = c.transaction()?;
+                let rose = repo::set_steam_minutes(&tx, &minutes)?;
+                tx.commit()?;
+                Ok(rose)
+            })
+            .await?;
+        if rose {
+            tracing::info!("newer playtime taken from Steam");
+        }
+        Ok(rose)
     }
 
     // ── Other stores (Step 16 F1) ────────────────────────────────────────
@@ -1531,7 +1632,8 @@ impl Library {
         }
     }
 
-    /// Our session may have ended before the game did; Steam's date tells.
+    /// Our session may have ended before the game did; Steam's date tells. Its
+    /// playtime is looked at too, later.
     fn look_at_steams_date(&self, game_id: String) {
         let library = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -1541,6 +1643,8 @@ impl Library {
                 && game.store == Some(Store::Steam)
             {
                 library.take_steam_dates(vec![game]).await;
+                tokio::time::sleep(STEAM_HOURS_AFTER).await;
+                library.take_steam_hours().await;
             }
         });
     }

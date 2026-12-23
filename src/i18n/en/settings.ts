@@ -15,6 +15,7 @@ export const settings: Messages["settings"] = {
       scale: ["size", "zoom", "bigger"],
       sidebar: ["menu"],
       tracking: ["playtime", "epic"],
+      "steam-hours": ["account", "hours"],
       steamgriddb: ["cover", "artwork", "image"],
       "scan-roots": ["game folder"],
       "cloud-auto": ["backup"],
@@ -344,6 +345,12 @@ export const settings: Messages["settings"] = {
     captureExternal: "Catch games started elsewhere in the background (Steam etc.)",
     captureExternalHint:
       "When you open a library game from Steam, Epic or a desktop shortcut, Vanta Deck notices within a few seconds: playtime, automation rules, the mini widget and automatic Cloud Save work the same way. Steam, browsers and crash reporters never count as games.",
+    steamHours: "Time played on Steam",
+    steamHoursBody:
+      "Choose the Steam accounts whose time counts. Vanta Deck takes only the playtime of the games in your library, and it stays on this PC. Steam keeps your friends list and sign-in data in the same file; Vanta Deck doesn't take or store them.",
+    steamNoAccount: "No Steam account found on this PC.",
+    steamUnnamed: "Account without a name",
+    steamUnreadable: "The playtime couldn't be read just now. Vanta Deck will try again.",
     removeRootFailed: "Could not remove the folder",
     scannedFolders: "Scanned folders",
     addFolder: "Add folder",
