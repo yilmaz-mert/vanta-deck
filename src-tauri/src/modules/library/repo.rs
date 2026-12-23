@@ -1792,7 +1792,7 @@ mod tests {
                 }
                 assert_eq!(shown(c, &steam)?, H);
                 let offered: Vec<String> = get_game(c, &steam)?.copies.into_iter().flat_map(|g| g.offered).map(|o| o.node).collect();
-                assert_eq!(offered, [repack.clone()]);
+                assert_eq!(offered, std::slice::from_ref(&repack));
             }
             answer_copies(c, &steam, &[repack], true, 20)?;
             assert_eq!(shown(c, &steam)?, 3 * H);
