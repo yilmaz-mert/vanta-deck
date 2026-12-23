@@ -22,7 +22,7 @@ const ICON_TONE: Record<NoticeTone, string> = {
 
 const CLOCK = { hour: "2-digit", minute: "2-digit" } as const;
 
-/** Past notices, newest first. Presentational: the caller owns the list and what "new" means. */
+/** Past notices, newest first; a text too long for its lines is in the tooltip in full. Presentational: the caller owns the list and what "new" means. */
 export function NoticeHistoryList({
   items,
   fresh,
@@ -43,20 +43,24 @@ export function NoticeHistoryList({
         const isFresh = fresh.has(item.id);
         return (
           <li key={item.id} className={cn("relative flex items-start gap-3 border-b border-hairline last:border-b-0", dense ? "px-4 py-2.5" : "px-4 py-3")}>
-            <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[item.tone])} aria-hidden />
+            <Icon className={cn("mt-0.5 size-4 shrink-0", ICON_TONE[item.tone])} aria-hidden />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline gap-3">
-                <p className={cn("min-w-0 flex-1 truncate text-[13px]", isFresh ? "font-medium text-foreground" : "text-foreground/85")} title={item.title}>
+                <p className={cn("line-clamp-3 min-w-0 flex-1 text-[13px] break-words", isFresh ? "font-medium text-foreground" : "text-foreground/85")} title={item.title}>
                   {item.title}
                 </p>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {isFresh ? <span aria-hidden className="size-1.5 rounded-full bg-foreground" /> : null}
+                <span className="flex shrink-0 items-baseline gap-1.5">
+                  {isFresh ? <span aria-hidden className="size-1.5 self-center rounded-full bg-foreground" /> : null}
                   <time className="tabular-nums text-[11px] text-faint" dateTime={new Date(item.at).toISOString()}>
                     {clock.format(item.at)}
                   </time>
                 </span>
               </div>
-              {item.message ? <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">{item.message}</p> : null}
+              {item.message ? (
+                <p className="mt-0.5 line-clamp-4 text-[12px] leading-relaxed break-words text-muted-foreground" title={item.message}>
+                  {item.message}
+                </p>
+              ) : null}
               {item.action ? (
                 <button
                   type="button"

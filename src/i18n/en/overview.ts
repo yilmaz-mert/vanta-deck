@@ -3,6 +3,7 @@ import type { Messages } from "../tr/index.ts";
 export const overview: Messages["overview"] = {
   cloud: {
     disconnected: "Google Drive not connected",
+    connectionLost: "Google Drive connection lost",
     reading: "Reading…",
     noLocation: "No save location",
     pending: "New save, waiting for backup",
@@ -43,6 +44,8 @@ export const overview: Messages["overview"] = {
     cloud: "Cloud Save",
     notConnected: "Not connected",
     connect: "Connect Google Drive",
+    connectionLost: "Connection lost",
+    reconnect: "Reconnect",
     desktopOnly: "Works on desktop",
     pending: (n: string) => `${n} waiting`,
     upToDate: "Up to date",

@@ -8,6 +8,7 @@ import { getT } from "@/i18n";
 import { type CompletedDownload, errorMessage, events, type GameMoveProgress, IpcCallError, ipc } from "@/lib/tauri";
 import { requestScan } from "./library";
 import { notify } from "./notices";
+import { libraryAction } from "./torrents";
 
 interface ReadyMoveState {
   /** The finished download being moved; `null` = none. */
@@ -17,7 +18,7 @@ interface ReadyMoveState {
   cancelling: boolean;
   /** Why the last move did not happen, until the next try. */
   failure: { id: number; cancelled: boolean; message: string } | null;
-  /** The download whose dialog is open: it shows a failure itself and goes on to the library. */
+  /** The download whose dialog is open: it shows a failure itself and goes on to the library when the user has to pick. */
   viewing: number | null;
 }
 
@@ -39,7 +40,7 @@ function listen(): void {
   );
 }
 
-/** Moves the game into `target`, or leaves it where it is (`null`); then the library scans its folder. */
+/** Moves the game into `target`, or leaves it where it is (`null`); Rust then asks the library about it. */
 export async function placeReady(item: Pick<CompletedDownload, "id" | "name">, target: string | null): Promise<boolean> {
   if (useReadyMove.getState().movingId !== null) return false;
   listen();
@@ -51,15 +52,18 @@ export async function placeReady(item: Pick<CompletedDownload, "id" | "name">, t
     const here = useReadyMove.getState().viewing === item.id;
     useReadyMove.setState(over);
     const leftover = placed.leftover === null ? null : t.torrent.ready.leftover(placed.leftover);
-    if (!here || leftover !== null) {
+    // Only the user can say which one it is: the preview opens for who still looks at the dialog.
+    // Someone who went on to other things is not pulled out of them.
+    const pickHere = here && placed.library === "pick";
+    if (!pickHere || leftover !== null) {
       notify({
         tone: leftover === null ? "success" : "info",
         title: target === null ? t.torrent.ready.kept : t.library.move.doneTitle(item.name),
-        message: leftover ?? placed.folder,
+        message: leftover ?? t.torrent.auto.done[placed.library],
+        action: pickHere ? undefined : libraryAction(placed.library, placed.gameId, placed.folder),
       });
     }
-    // Someone who went on to other things is not pulled out of them: the card offers it too.
-    if (here) requestScan(placed.folder);
+    if (pickHere) requestScan(placed.folder, true);
     return true;
   } catch (e) {
     const cancelled = e instanceof IpcCallError && e.coded?.code === "move.cancelled";

@@ -19,6 +19,8 @@
 //! - A game's pictures come from SteamGridDB when a key is stored, else (and
 //!   for what it has not) from Steam and the Xbox store, without any key
 //!   (`store_art`).
+//! - A folder the scan is not sure of counts as a game when Steam or the Xbox
+//!   store knows a game of its name (`name_check`).
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Games of other stores (Epic, GOG, Ubisoft Connect, Xbox; Step 16 F1) are
 //!   read from the stores' own records (`stores`, read-only) and added only
@@ -41,7 +43,8 @@
 //!   a game of no store is told by its download or its folder (`origin`).
 //! - Steam's own playtime counts for the accounts the user picked in Settings
 //!   (none at first): read from Steam's files (`steam_hours`), kept on this PC.
-//! - Looks at a game "Kur ve unut" installed (`DomainEvent::GameInstalled`):
+//! - Looks at a game installed from a download, by "Kur ve unut" or by the
+//!   user, or put in its place (`DomainEvent::GameInstalled`, `installed`):
 //!   adds it when one clear game is there (`scanner::clear_game`) and answers
 //!   with `DomainEvent::InstalledGameAdded` (`added | already | pick`).
 //! - Tells the tray icon's menu which game was played last (`core::tray_menu`),
@@ -58,15 +61,18 @@
 mod artwork;
 pub mod commands;
 mod copies;
+mod installed;
 mod launcher;
 mod model;
 mod mover;
+mod name_check;
 mod news;
 mod origin;
 mod patch_blocks;
 mod pcgw;
 mod presence;
 mod repo;
+mod scan_evidence;
 mod scanner;
 mod screenshots;
 mod service;

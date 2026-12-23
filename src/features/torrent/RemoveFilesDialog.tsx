@@ -1,5 +1,5 @@
 import { Trash2 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
@@ -12,14 +12,21 @@ export interface RemoveSubject {
   /** What deleting takes with it; `null`: its files are never deleted, and `note` says why. */
   warning: ReactNode | null;
   note?: string;
+  /** Set where the files themselves are what goes: one question without the box, and this is its button. */
+  deleteLabel?: string;
   /** Does it and reports the outcome; `true` closes the dialog. */
   remove: (deleteFiles: boolean) => Promise<boolean>;
 }
 
+/** A press this soon after the dialog opened is the second half of a double click. */
+const TOO_SOON_MS = 500;
+
 /**
  * Taking a download off the list keeps its files unless the box is ticked, and
  * deleting asks once more. In that second step "Vazgeç" covers the place of the
- * first click, so a double click (or a second Enter) deletes nothing.
+ * first click, so a double click (or a second Enter) deletes nothing. With
+ * `deleteLabel` that second step is the whole dialog; there the opening click
+ * is the first one, so a press right after it does nothing.
  */
 export function RemoveFilesDialog({ subject, onClose }: { subject: RemoveSubject | null; onClose: () => void }) {
   const t = useT();
@@ -27,6 +34,12 @@ export function RemoveFilesDialog({ subject, onClose }: { subject: RemoveSubject
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const deleteLabel = subject?.warning == null ? undefined : subject.deleteLabel;
+  const asking = confirming || deleteLabel !== undefined;
+  const openedAt = useRef(0);
+  useEffect(() => {
+    if (deleteLabel !== undefined) openedAt.current = performance.now();
+  }, [deleteLabel]);
 
   const close = () => {
     setDeleteFiles(false);
@@ -35,9 +48,9 @@ export function RemoveFilesDialog({ subject, onClose }: { subject: RemoveSubject
   };
 
   const remove = async () => {
-    if (!subject || busy) return;
+    if (!subject || busy || (deleteLabel !== undefined && performance.now() - openedAt.current < TOO_SOON_MS)) return;
     setBusy(true);
-    const done = await subject.remove(deleteFiles);
+    const done = await subject.remove(deleteFiles || deleteLabel !== undefined);
     setBusy(false);
     if (done) close();
   };
@@ -47,8 +60,8 @@ export function RemoveFilesDialog({ subject, onClose }: { subject: RemoveSubject
       {subject ? (
         <DialogContent title={confirming ? c.confirmDeleteTitle : subject.title} description={subject.name} size="sm">
           <DialogBody>
-            {confirming || subject.warning === null ? (
-              <p className="text-[13px] leading-relaxed text-foreground">{confirming ? subject.warning : subject.note}</p>
+            {asking || subject.warning === null ? (
+              <p className="text-[13px] leading-relaxed text-foreground">{asking ? subject.warning : subject.note}</p>
             ) : (
               <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-foreground">
                 <input
@@ -64,11 +77,11 @@ export function RemoveFilesDialog({ subject, onClose }: { subject: RemoveSubject
               </label>
             )}
           </DialogBody>
-          {confirming ? (
+          {asking ? (
             <DialogFooter key="confirm">
               <Button variant="danger" onClick={() => void remove()} disabled={busy}>
                 {busy ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
-                {c.yesDelete}
+                {deleteLabel ?? c.yesDelete}
               </Button>
               <Button className="flex-1" autoFocus onClick={close} disabled={busy}>
                 {t.common.cancel}

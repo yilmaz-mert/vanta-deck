@@ -1,0 +1,74 @@
+/**
+ * How the scan preview sorts what a scan found: the games, and one line each for
+ * what may be one and what looks like a program. Nothing is left out. Pure (no Tauri or React
+ * import): `scripts/scan-groups.test.mjs` loads it.
+ */
+import type { ScanCandidate } from "./tauri.ts";
+
+type Judged = Pick<ScanCandidate, "installDir" | "alreadyAdded" | "verdict">;
+
+/** Only the games are listed; the other two are counted until the user asks to see them. */
+export type ScanGroup = "games" | "unsure" | "not";
+
+/** A candidate's place in the preview. Set once, when the scan answers: ticking moves no row. */
+export interface Placed<C extends Judged = Judged> {
+  candidate: C;
+  group: ScanGroup;
+  include: boolean;
+}
+
+/** A game of the library stays with the games, whatever its files look like. */
+function groupOf({ alreadyAdded, verdict }: Judged): ScanGroup {
+  if (alreadyAdded || verdict === "sure") return "games";
+  return verdict === "unsure" ? "unsure" : "not";
+}
+
+/**
+ * Every candidate with its group, the sure games ticked. `installed`: the folder
+ * of a game that was just installed; the only thing in it is that game, even
+ * when no file says so.
+ */
+export function place<C extends Judged>(candidates: readonly C[], installed: boolean): Placed<C>[] {
+  const open = candidates.filter((c) => !c.alreadyAdded);
+  const only = installed && open.length === 1 && candidates.every((c) => c.verdict !== "sure") ? open[0] : undefined;
+  return candidates.map((candidate) => {
+    const group = candidate === only ? "games" : groupOf(candidate);
+    return { candidate, group, include: group === "games" && !candidate.alreadyAdded };
+  });
+}
+
+/** The rows of each group. The library's own games stand after the ones that can be added. */
+export function groupRows<R extends Placed>(rows: readonly R[]): Record<ScanGroup, R[]> {
+  const groups: Record<ScanGroup, R[]> = { games: [], unsure: [], not: [] };
+  for (const row of rows) if (!row.candidate.alreadyAdded) groups[row.group].push(row);
+  groups.games.push(...rows.filter((r) => r.candidate.alreadyAdded));
+  return groups;
+}
+
+/** "Select all" means the games: the others are picked one by one. */
+export function withGames<R extends Placed>(rows: readonly R[], include: boolean): R[] {
+  return rows.map((row) => (!row.candidate.alreadyAdded && row.group === "games" ? { ...row, include } : row));
+}
+
+export interface ScanLayout {
+  /** The installed game is not told for sure: what may be it comes before what the library has. */
+  unsureFirst: boolean;
+  /** Which of the two lower groups are unfolded. */
+  open: Record<"unsure" | "not", boolean>;
+}
+
+/**
+ * How the preview starts. In the folder of a game that was just installed
+ * (`installed`) there is one: with no sure game, what may be it is in sight.
+ */
+export function startLayout(rows: readonly Placed[], installed: boolean): ScanLayout {
+  const { games, unsure, not } = groupRows(rows);
+  const pick = installed && unsure.length > 0 && !games.some((r) => !r.candidate.alreadyAdded);
+  return {
+    unsureFirst: pick,
+    open: {
+      unsure: pick,
+      not: installed && not.length > 0 && games.length + unsure.length === 0,
+    },
+  };
+}

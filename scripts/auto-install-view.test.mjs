@@ -1,7 +1,7 @@
 // Run with `pnpm test`: how a "Kur ve unut" chain looks on its card (Step 16.17).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chainNotice, chainNotices } from "../src/lib/auto-install-notice.ts";
+import { chainNotice, chainNotices, completedNews, retryOf } from "../src/lib/auto-install-notice.ts";
 import {
   chainActions,
   chainSentence,
@@ -76,11 +76,35 @@ test("cancel only where Rust takes it", () => {
 
 test("the way on: Kur for the wizard and failed installs, Ayrıntı for a failed check", () => {
   assert.deepEqual(chainActions(view({ stage: "needsWizard" })), ["cancel", "install"]);
-  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "permissionDenied" })), ["cancel", "install"]);
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "notEmpty" })), ["cancel", "install"]);
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "noTarget" })), ["cancel", "install"]);
   assert.deepEqual(chainActions(view({ stage: "stopped", stop: "installFailed" })), ["cancel", "install"]);
   assert.deepEqual(chainActions(view({ stage: "stopped", stop: "verifyFailed" })), ["cancel", "details"]);
   assert.deepEqual(chainActions(view({ stage: "installing" })), ["watch"]);
   assert.deepEqual(chainActions(view({ stage: "permission" })), []);
+});
+
+test("a missed permission and a full drive go on with the same chain", () => {
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "permissionDenied" })), ["cancel", "allow"]);
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "noSpace" })), ["cancel", "retry"]);
+  for (const stop of [null, "installFailed", "verifyFailed", "noTarget", "notEmpty", "ownSetup", "missingFiles", "unsupported"]) assert.equal(retryOf(stop), null, String(stop));
+});
+
+test("without the download's files the card says so, and names or shows no button that needs them", () => {
+  const waiting = ["ownSetup", "missingFiles", "unsupported"].map((stop) => view({ stage: "needsWizard", stop }));
+  const stopped = [null, "permissionDenied", "noSpace", "installFailed", "verifyFailed", "noTarget", "notEmpty"].map((stop) => view({ stage: "stopped", stop }));
+  for (const files of ["noFolder", "noSetup"]) {
+    for (const chain of [...waiting, ...stopped]) {
+      assert.deepEqual(chainActions(chain, files), ["cancel"], `${chain.stop} ${files}`);
+      assert.equal(chainSentence(chain, files), files, String(chain.stop));
+      assert.equal(chainTone(chain, files), "warning", String(chain.stop));
+    }
+    // The setup files may be meant to be gone, or a step still looks at them itself.
+    for (const stage of ["queued", "installing", "done"]) {
+      assert.equal(chainSentence(view({ stage }), files), stage);
+      assert.equal(chainTone(view({ stage }), files), "neutral");
+    }
+  }
 });
 
 test("done: go to the game, or let the user pick the library entry", () => {
@@ -88,6 +112,21 @@ test("done: go to the game, or let the user pick the library entry", () => {
   assert.deepEqual(chainActions(view({ stage: "done", library: "already", gameId: "g1" })), ["openGame"]);
   assert.deepEqual(chainActions(view({ stage: "done", library: "pick" })), ["addToLibrary"]);
   assert.deepEqual(chainActions(view({ stage: "done" })), []);
+});
+
+test("done: the library as it is now counts, not as it answered then", () => {
+  const added = view({ stage: "done", library: "added", gameId: "g1" });
+  const pick = view({ stage: "done", library: "pick" });
+  assert.deepEqual(chainActions(pick, "ok", "g2"), ["openGame"], "added by the user since");
+  assert.deepEqual(doneParts(pick, "g2"), ["added"]);
+  assert.deepEqual(chainActions(added, "ok", null), ["addToLibrary"], "taken out since");
+  assert.deepEqual(doneParts(added, null), [], "nothing is unclear about which file starts it");
+  assert.deepEqual(doneParts(pick, null), ["pick"]);
+  assert.deepEqual(doneParts(view({ stage: "done" }), null), ["pick"]);
+  assert.deepEqual(chainActions(view({ stage: "done" }), "ok", null), ["addToLibrary"], "it never answered");
+  assert.deepEqual(chainActions(added, "ok", undefined), ["openGame"], "the library is not read yet");
+  assert.deepEqual(doneParts(view({ library: "already", gameId: "g1" }), "g1"), ["already"]);
+  assert.deepEqual(chainActions(view({ stage: "queued" }), "ok", "g1"), ["cancel"]);
 });
 
 test("only a stopped chain is a warning; the wizard case is not", () => {
@@ -101,6 +140,9 @@ test("sentences follow the stage, a stop names its reason", () => {
   assert.equal(chainSentence(view({ stage: "stopped", stop: "verifyFailed" })), "verifyFailed");
   assert.equal(chainSentence(view({ stage: "stopped", stop: null })), "installFailed");
   assert.equal(chainSentence(view({ stage: "stopped", stop: "noSpace" })), "noSpace");
+  assert.equal(chainSentence(view({ stage: "stopped", stop: "notEmpty" })), "notEmpty");
+  for (const stop of ["ownSetup", "missingFiles", "unsupported"]) assert.equal(chainSentence(view({ stage: "needsWizard", stop })), stop);
+  assert.equal(chainSentence(view({ stage: "needsWizard" })), "unsupported", "a plan of an older version did not say");
   assert.deepEqual(doneParts(view({ library: "added", wiped: true })), ["added", "wiped"]);
   assert.deepEqual(doneParts(view({ library: "pick", wiped: false })), ["pick"]);
   assert.deepEqual(doneParts(view()), []);
@@ -132,4 +174,39 @@ test("the first list after start announces nothing", () => {
     chainNotices([{ id: 1, autoInstall: view({ stage: "cleaning" }) }, { id: 2, autoInstall: null }], [...items, { id: 2, autoInstall: null }]).map((n) => [n.item.id, n.notice]),
     [[1, "done"]],
   );
+});
+
+const update = (patch) => ({ items: [], justFinished: [], plansDropped: [], ...patch });
+
+test("a finished download is told once, by what comes next", () => {
+  const items = [
+    { id: 1, autoInstall: null },
+    { id: 2, autoInstall: view() },
+    { id: 3, autoInstall: view({ stage: "needsWizard", stop: "ownSetup" }) },
+    { id: 4, autoInstall: null },
+  ];
+  const justFinished = [
+    { id: 1, name: "Plain", after: "user" },
+    { id: 2, name: "Repack", after: "install" },
+    { id: 3, name: "Gog", after: "ownSetup" },
+    { id: 4, name: "Rar", after: "archive" },
+  ];
+  const expected = [
+    { kind: "finished", name: "Plain", planned: false },
+    { kind: "finished", name: "Repack", planned: true },
+    { kind: "dropped", name: "Rar", why: "archive" },
+    { kind: "chain", item: items[2], notice: "needsWizard" },
+  ];
+  assert.deepEqual(completedNews([], update({ items, justFinished })), expected);
+  assert.deepEqual(completedNews(null, update({ items, justFinished })), expected, "also the first thing heard after the window slept");
+  assert.deepEqual(completedNews(items, update({ items })), [], "the same list again says nothing");
+});
+
+test("a plan let go at the start, and a chain that stopped, are told on their own", () => {
+  const before = [{ id: 1, autoInstall: view({ stage: "permission" }) }, { id: 2, autoInstall: view({ stage: "permission" }) }];
+  const items = [{ id: 1, autoInstall: null }, { id: 2, autoInstall: view({ stage: "stopped", stop: "permissionDenied" }) }];
+  assert.deepEqual(completedNews(before, update({ items, plansDropped: [{ name: "Ready", why: "ready" }] })), [
+    { kind: "dropped", name: "Ready", why: "ready" },
+    { kind: "chain", item: items[1], notice: "stopped" },
+  ]);
 });

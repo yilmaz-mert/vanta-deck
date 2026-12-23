@@ -6,12 +6,12 @@
 //! - [`check_file_paths`] — every file path inside a torrent stays inside its
 //!   folder and is a valid Windows name; otherwise the torrent is refused.
 //! - [`folder_name`] / [`unique_folder`] — each torrent gets a fresh folder of
-//!   its own, so nothing it writes can overwrite a file already on disk.
-//! - [`remove_empty_dirs`] — after deleting a torrent's files, only empty
-//!   folders are removed, bottom-up; nothing is removed recursively blind.
+//!   its own, so nothing it writes can overwrite a file already on disk, and
+//!   nothing that is deleted for one download can be another's.
 
 use std::path::{Component, Path, PathBuf};
 
+use super::played;
 use crate::core::error::{AppError, AppResult};
 
 const MAX_FOLDER_CHARS: usize = 120;
@@ -163,37 +163,15 @@ pub fn folder_name(name: &str, fallback: &str) -> String {
     if is_reserved(&cleaned) { format!("_{cleaned}") } else { cleaned }
 }
 
-/// `dir\name`, or `dir\name (2)`, `(3)`… when that already exists.
-pub fn unique_folder(dir: &Path, name: &str) -> AppResult<PathBuf> {
-    let first = dir.join(name);
-    if !first.exists() {
-        return Ok(first);
-    }
-    (2..=MAX_SAME_NAME)
-        .map(|n| dir.join(format!("{name} ({n})")))
-        .find(|candidate| !candidate.exists())
+/// `dir\name`, or `dir\name (2)`, `(3)`… when that already exists or is one of
+/// `taken`: the folders the other downloads of the list name, also when they
+/// were deleted. Blocking.
+pub fn unique_folder(dir: &Path, name: &str, taken: &[PathBuf]) -> AppResult<PathBuf> {
+    let taken: Vec<Vec<String>> = taken.iter().map(|folder| played::parts(folder)).collect();
+    std::iter::once(dir.join(name))
+        .chain((2..=MAX_SAME_NAME).map(|n| dir.join(format!("{name} ({n})"))))
+        .find(|candidate| !candidate.exists() && !taken.contains(&played::parts(candidate)))
         .ok_or_else(|| AppError::Conflict("Bu adla çok fazla klasör var; başka bir indirme klasörü seçin".into()))
-}
-
-/// Removes `root` and the folders below it that are empty, deepest first.
-/// Files, and links/junctions (never followed), are left in place together
-/// with every folder that still holds something.
-pub fn remove_empty_dirs(root: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(root)?;
-    if !meta.is_dir() || meta.file_type().is_symlink() {
-        return Ok(());
-    }
-    for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() && !kind.is_symlink() {
-            remove_empty_dirs(&entry.path())?;
-        }
-    }
-    if std::fs::read_dir(root)?.next().is_none() {
-        std::fs::remove_dir(root)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -296,28 +274,14 @@ mod tests {
     #[test]
     fn a_taken_folder_name_gets_a_number() -> AppResult<()> {
         let base = temp("unique")?;
-        assert_eq!(unique_folder(&base, "Game")?, base.join("Game"));
+        assert_eq!(unique_folder(&base, "Game", &[])?, base.join("Game"));
+        // A download of the list had it, and its folder was deleted by hand.
+        let listed = [PathBuf::from(base.join("GAME").to_string_lossy().into_owned() + "\\"), base.join("Game (3)")];
+        assert_eq!(unique_folder(&base, "Game", &listed)?, base.join("Game (2)"));
         std::fs::create_dir_all(base.join("Game"))?;
         std::fs::create_dir_all(base.join("Game (2)"))?;
-        assert_eq!(unique_folder(&base, "Game")?, base.join("Game (3)"));
-        std::fs::remove_dir_all(base)?;
-        Ok(())
-    }
-
-    #[test]
-    fn only_empty_folders_are_removed() -> AppResult<()> {
-        let base = temp("prune")?;
-        let root = base.join("Torrent");
-        std::fs::create_dir_all(root.join("a/b/c"))?;
-        std::fs::create_dir_all(root.join("keep/deep"))?;
-        std::fs::write(root.join("keep/deep/user-file.txt"), b"x")?;
-        remove_empty_dirs(&root)?;
-        assert!(!root.join("a").exists(), "empty branch removed");
-        assert!(root.join("keep/deep/user-file.txt").exists(), "files stay");
-        assert!(root.exists(), "a folder that still holds something stays");
-        std::fs::remove_file(root.join("keep/deep/user-file.txt"))?;
-        remove_empty_dirs(&root)?;
-        assert!(!root.exists(), "the torrent folder goes once empty");
+        assert_eq!(unique_folder(&base, "Game", &[])?, base.join("Game (3)"));
+        assert_eq!(unique_folder(&base, "Game", &listed)?, base.join("Game (4)"));
         std::fs::remove_dir_all(base)?;
         Ok(())
     }

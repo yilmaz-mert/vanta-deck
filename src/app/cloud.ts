@@ -26,7 +26,7 @@ import {
   type UnmatchedBackup,
 } from "@/lib/tauri";
 import { isActivePhase, type SyncJobs, versionsPlace, withoutLostJobs } from "@/lib/cloud-sync";
-import { describeError } from "@/lib/error-text";
+import { describeError, type ErrorCode } from "@/lib/error-text";
 import { dateFormat, getT, type Messages, relativeFormat } from "@/i18n";
 import { type Notice, notify } from "./notices";
 import { useUiStore } from "./ui-store";
@@ -37,6 +37,15 @@ type LoadState = "loading" | "ready" | "offline";
 export interface CloudFocus {
   gameId: string;
   at: number;
+}
+
+/** Which button started connecting: its failure is told there. */
+export type ConnectFrom = "page" | "form";
+
+export interface ConnectFailure {
+  message: string;
+  coded: ErrorCode | null;
+  from: ConnectFrom;
 }
 
 interface CloudState {
@@ -51,6 +60,12 @@ interface CloudState {
   archives: CloudGame[];
   /** Bumps on every `vanta://cloud-changed`: views that fetch on their own refetch on it. */
   revision: number;
+  /** This window waits for `connectDrive`. */
+  connectBusy: boolean;
+  /** Why the last try to connect failed: until the next one, also when the page was left meanwhile. */
+  connectFailure: ConnectFailure | null;
+  /** Connected a moment ago: Cloud Save says so until it is dismissed or left. */
+  justConnected: boolean;
   /** The row to show (`showCloudGame`); clears itself. */
   focus: CloudFocus | null;
   refreshStatus: () => Promise<void>;
@@ -78,6 +93,9 @@ export const useCloud = create<CloudState>()((set, get) => ({
   unmatched: [],
   archives: [],
   revision: 0,
+  connectBusy: false,
+  connectFailure: null,
+  justConnected: false,
   focus: null,
   refreshStatus: async () => {
     const request = ++latestStatus;
@@ -328,6 +346,68 @@ async function ownJob<T>(gameId: string, action: () => Promise<T>): Promise<T> {
 }
 
 // ── Actions (report their own outcome) ────────────────────────────────────
+
+/** Ends the "connected" line of Cloud Save with the visit it was shown in. */
+let endOfVisit: (() => void) | undefined;
+
+export function dismissConnected(): void {
+  endOfVisit?.();
+  endOfVisit = undefined;
+  useCloud.setState({ justConnected: false });
+}
+
+/**
+ * Opens Google's page and waits for the user there. Empty id and secret: the
+ * stored own client, else the built-in one. The outcome lives in the store:
+ * Cloud Save shows it, also when it was left meanwhile. `true` = connected.
+ */
+export async function connectDrive(from: ConnectFrom, clientId = "", secret = ""): Promise<boolean> {
+  useCloud.setState({ connectBusy: true, connectFailure: null });
+  try {
+    const status = await ipc.cloud.connect(clientId, secret);
+    latestStatus += 1;
+    dismissConnected();
+    useCloud.setState({ status, load: "ready", connectBusy: false, justConnected: true });
+    endOfVisit = useUiStore.subscribe((now, before) => {
+      if (before.page === "cloud-save" && now.page !== "cloud-save") dismissConnected();
+    });
+    // The page says it itself.
+    if (useUiStore.getState().page !== "cloud-save") {
+      notify({ tone: "success", title: getT().cloud.connect.connected, message: status.accountEmail ?? undefined });
+    }
+    return true;
+  } catch (e) {
+    const coded = e instanceof IpcCallError ? e.coded : null;
+    if (coded?.code === "cloud.consentOpen") {
+      // Another try is waiting already: the page shows that one.
+      useCloud.setState({ connectBusy: false });
+      void useCloud.getState().refreshStatus();
+      return false;
+    }
+    latestStatus += 1;
+    // Stopped by the user: nothing went wrong.
+    const failure = isKind(e, "cancelled") ? null : { message: e instanceof Error ? e.message : String(e), coded, from };
+    useCloud.setState((s) => ({ connectBusy: false, connectFailure: failure, status: s.status && { ...s.status, connecting: null } }));
+    return false;
+  }
+}
+
+/** Google's page again, for a tab that was closed. */
+export async function reopenConsent(): Promise<void> {
+  try {
+    await ipc.cloud.reopenConsent();
+  } catch (e) {
+    void useCloud.getState().refreshStatus();
+    // The user's answer came a moment ago: nothing to open, and nothing wrong.
+    if (e instanceof IpcCallError && e.coded?.code === "cloud.consentNotWaiting") return;
+    notify({ tone: "error", title: getT().cloud.connect.reopenFailed, message: errorMessage(e) });
+  }
+}
+
+/** Stops waiting for Google; `connectDrive` then ends without a failure. */
+export function cancelConnect(): void {
+  void ipc.cloud.cancelConnect().catch(() => {});
+}
 
 export async function backupGame(game: { gameId: string; title: string }, force = false): Promise<void> {
   try {

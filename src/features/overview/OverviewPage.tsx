@@ -103,9 +103,9 @@ function Cell({ className, children }: { className?: string; children: ReactNode
 // ── The stage: last played game ──────────────────────────────────────────
 
 /** What the cloud module knows about one game, in a few words. */
-function cloudLine(games: CloudGame[] | null, id: string, connected: boolean): { text: string; tone: "ok" | "warn" | "idle" } {
+function cloudLine(games: CloudGame[] | null, id: string, connected: boolean, lost: boolean): { text: string; tone: "ok" | "warn" | "idle" } {
   const c = getT().overview.cloud;
-  if (!connected) return { text: c.disconnected, tone: "idle" };
+  if (!connected) return { text: lost ? c.connectionLost : c.disconnected, tone: "idle" };
   if (games === null) return { text: c.reading, tone: "idle" };
   const game = games.find((g) => g.gameId === id);
   if (!game || game.ignored || game.paths.length === 0) return { text: c.noLocation, tone: "idle" };
@@ -125,6 +125,7 @@ function Stage() {
   const navigate = useUiStore((s) => s.navigate);
   const cloudGames = useCloud((s) => s.games);
   const connected = useCloud((s) => s.status?.connected ?? false);
+  const lost = useCloud((s) => s.status?.connectionLost ?? false);
   useCloudGames();
 
   const { games: top, played } = featuredGames(games, 1);
@@ -152,7 +153,7 @@ function Stage() {
   const isRunning = game.id in running;
   const heroSrc = assetUrl(game.heroPath);
   const playtime = formatPlaytime(game.totalPlaytimeSecs);
-  const cloud = cloudLine(cloudGames, game.id, connected);
+  const cloud = cloudLine(cloudGames, game.id, connected, lost);
   const accentStyle: CSSProperties & { "--game-accent"?: string } =
     game.accentColor && HEX.test(game.accentColor) ? { "--game-accent": game.accentColor } : {};
 
@@ -342,7 +343,9 @@ function QuietRow() {
     cloudLoad === "loading"
       ? { value: null, sub: null }
       : !connected
-        ? { value: q.notConnected, sub: cloudLoad === "offline" ? q.desktopOnly : q.connect }
+        ? cloudStatus?.connectionLost
+          ? { value: q.connectionLost, sub: q.reconnect }
+          : { value: q.notConnected, sub: cloudLoad === "offline" ? q.desktopOnly : q.connect }
         : tracked === null
           ? { value: null, sub: null }
           : tracked.length === 0

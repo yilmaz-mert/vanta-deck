@@ -1,9 +1,10 @@
-import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2, Trash2 } from "lucide-react";
+import { Check, ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, FilePlus2, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2, Trash2, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import {
   backupAll,
   backupGame,
   cancelAllBackups,
+  dismissConnected,
   formatAgo,
   formatDateTime,
   isRestoreCut,
@@ -27,15 +28,18 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
+import { openAddGame } from "@/features/library";
 import { isActivePhase } from "@/lib/cloud-sync";
-import { type BulkProgress, type CloudGame, ipc, type UnmatchedBackup } from "@/lib/tauri";
+import { type BulkProgress, type CloudGame, type CloudStatus, ipc, type UnmatchedBackup } from "@/lib/tauri";
 import { useBriefly } from "@/lib/use-briefly";
 import { getT, lower, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
-import { ConnectGuide } from "./ConnectGuide";
+import { AdvancedConnect, OwnClientGuide } from "./ConnectGuide";
+import { ConnectPanel } from "./ConnectPanel";
+import { afterConnect, connectView, showsArchives } from "./connect-view";
 import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
 import { BackupButton, CELL, Glow, JobBar, needsBackup, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, SnapshotSlots, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
@@ -74,22 +78,66 @@ export function CloudSavePage() {
     return (
       <>
         <Header />
-        {/* What the page is for, until Drive is connected; after that the page shows it. */}
-        <p className="text-[13px] leading-relaxed text-muted-foreground">{t.description}</p>
-        <ConnectGuide />
-        <ArchivesPanel />
+        <NotConnected status={status} />
       </>
     );
   }
   return (
     <>
       <Header actions={<HeaderActions />} />
+      <ReadyLine />
       <AccountStrip />
       <GamesPanel query={query} onQuery={setQuery} />
       <ArchivesPanel />
       <UnmatchedPanel />
       <IgnoredPanel query={query} />
     </>
+  );
+}
+
+const useLibraryState = () => useLibrary((s) => (s.load === "loading" ? "unread" : s.load === "ready" && s.games.length === 0 ? "empty" : "games"));
+
+/** The first visit, or a connection Google ended (`connect-view.ts` decides). */
+function NotConnected({ status }: { status: CloudStatus }) {
+  const c = useT().cloud.connect;
+  const busy = useCloud((s) => s.connectBusy);
+  const failed = useCloud((s) => s.connectFailure?.from === "page");
+  const archives = useCloud((s) => s.archives.length);
+  const library = useLibraryState();
+  const view = connectView(status, { busy, failed });
+  return (
+    <>
+      {/* Without the panel nothing else says what the guide is for. */}
+      {view.panel ? <ConnectPanel view={view} /> : <p className="mt-6 max-w-[64ch] text-[13px] leading-relaxed text-muted-foreground">{c.body}</p>}
+      {view.guide === "open" ? <OwnClientGuide className={view.panel ? "mt-3" : "mt-4"} waiting={view.waiting} /> : null}
+      {library === "empty" && !status.connectionLost ? <p className="mt-3 max-w-[72ch] px-5 text-[13px] leading-relaxed text-muted-foreground">{c.noGamesYet}</p> : null}
+      {showsArchives(status, archives) ? <ArchivesPanel /> : null}
+      {view.guide === "advanced" ? <AdvancedConnect waiting={view.waiting} /> : null}
+    </>
+  );
+}
+
+function useAfterConnect() {
+  const justConnected = useCloud((s) => s.justConnected);
+  const autoBackup = useCloud((s) => s.status?.settings.autoBackup ?? false);
+  return afterConnect({ justConnected, autoBackup, library: useLibraryState() });
+}
+
+/** Right after connecting: what happens from here on. Gone when dismissed or when the page is left. */
+function ReadyLine() {
+  const c = useT().cloud.connect;
+  const { line } = useAfterConnect();
+  if (line === null) return null;
+  return (
+    <Panel className="mt-6 flex-row items-center gap-3 py-2.5 pr-3 pl-5">
+      <Check className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <p role="status" className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
+        {c[line]}
+      </p>
+      <Button size="icon" variant="ghost" title={c.dismissReady} aria-label={c.dismissReady} onClick={dismissConnected}>
+        <X />
+      </Button>
+    </Panel>
   );
 }
 
@@ -101,6 +149,8 @@ function HeaderActions() {
   const p = useT().cloud.page;
   // Wherever it was started: here, the overview, the palette or the tray.
   const bulk = useCloud((s) => s.status?.backupAll ?? null);
+  const empty = useLibraryState() === "empty";
+  const archives = useCloud((s) => s.archives.length);
   const [running, setRunning] = useState<"all" | "scan" | null>(null);
   const [backedUp, showBackedUp] = useBriefly();
   const run = async (kind: "all" | "scan") => {
@@ -117,8 +167,9 @@ function HeaderActions() {
       </Button>
       {bulk ? (
         <BulkRun bulk={bulk} />
-      ) : (
-        <Button variant="primary" onClick={() => void run("all")} disabled={running !== null}>
+      ) : empty && archives === 0 ? null : (
+        // Without a game the one to press is "Add game".
+        <Button variant={empty ? "secondary" : "primary"} onClick={() => void run("all")} disabled={running !== null}>
           {running === "all" || backedUp ? <VantaLoader tone="mono" done={running !== "all"} /> : <CloudUpload />}
           {p.backupAll}
         </Button>
@@ -161,11 +212,12 @@ function AccountStrip() {
   const p = useT().cloud.page;
   const status = useCloud((s) => s.status);
   const openSettings = useUiStore((s) => s.openSettings);
+  const below = useAfterConnect().line !== null;
   if (!status) return null;
   const { settings } = status;
   return (
     // One row at every width: only a long address gives way.
-    <Panel className="mt-6 flex-row items-center gap-x-3 px-5 py-4 @3xl:gap-x-6">
+    <Panel className={cn("flex-row items-center gap-x-3 px-5 py-4 @3xl:gap-x-6", below ? "mt-3" : "mt-6")}>
       <div className="flex min-w-0 flex-1 items-center gap-x-4 whitespace-nowrap *:not-first:shrink-0 @3xl:gap-x-6 @4xl:gap-x-10">
         <Fact term={p.account}>
           <span className="flex items-center gap-2">
@@ -216,27 +268,27 @@ const isPending = (game: CloudGame) => game.state === "changed" || game.state ==
 function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
   const p = useT().cloud.page;
   const games = useCloud((s) => s.games);
-  const libraryCount = useLibrary((s) => s.games.length);
   // Until the library is read, "no games" would be a guess.
-  const libraryRead = useLibrary((s) => s.load !== "loading");
-  const navigate = useUiStore((s) => s.navigate);
+  const library = useLibraryState();
+  const { empty } = useAfterConnect();
   // What waited for the user when the page opened comes first, and stays there:
   // a row does not move away while its backup runs.
   const [first, setFirst] = useState<ReadonlySet<string> | null>(null);
   if (games !== null && first === null) setFirst(new Set(games.filter(isPending).map((g) => g.gameId)));
 
-  if (games === null || !libraryRead) return null;
-  if (libraryCount === 0) {
+  if (games === null || library === "unread") return null;
+  if (library === "empty") {
     return (
       <EmptyState
         className="mt-3"
         icon={History}
         art="backups"
-        title={p.noGames}
-        description={p.noGamesBody}
+        title={empty === "plain" ? p.noGames : p.readyNoGames}
+        description={{ plain: p.noGamesBody, auto: p.readyNoGamesAuto, manual: p.readyNoGamesManual }[empty]}
       >
-        <Button className="mt-5" onClick={() => navigate("library")}>
-          {p.openLibrary}
+        <Button variant="primary" className="mt-5" onClick={openAddGame}>
+          <FilePlus2 />
+          {p.addGame}
         </Button>
       </EmptyState>
     );
@@ -254,7 +306,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
     <>
       <Panel className="mt-3">
         <PanelHeader
-          title={p.backedUpGames}
+          title={p.gameSaves}
           aside={
             <div className="flex items-center gap-4">
               <span className="hidden text-[12px] text-muted-foreground @2xl:inline">

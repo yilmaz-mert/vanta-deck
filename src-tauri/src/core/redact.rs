@@ -389,6 +389,8 @@ mod tests {
             (r#"rule="Oyun açılınca" fired"#, "rule=<name> fired"),
             ("verifying host=my-catalog.example.org", "verifying host=<name>"),
             ("label=Kasa fanı 2 rpm=900", "label=<name> rpm=900"),
+            // Files that could not be deleted (`core::folder_remove`).
+            (r#"left=2 held=1 refused=1 file="Hades.exe | x64\\big file=1.pak""#, "left=2 held=1 refused=1 file=<name>"),
             (r#"event=GameLaunched { title: "Hollow Knight", game_id: "a1" }"#, r#"event=GameLaunched { title: <name>, game_id: "a1" }"#),
             (r#"a thread panicked at=librqbit-9.1.0\src\session.rs:12 panic="no file D:\\Oyunlar\\Hades II""#, r"a thread panicked at=librqbit-9.1.0\src\session.rs:12 panic=<name>"),
             // IP addresses.

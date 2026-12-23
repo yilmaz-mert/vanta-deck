@@ -93,10 +93,12 @@ const COMMANDS: &[&str] = &[
     "library_cancel_game_move",
     "library_uninstall_plan",
     "library_uninstall",
+    "library_reveal_folder",
     // cloud save
     "cloud_status",
     "cloud_connect",
     "cloud_cancel_connect",
+    "cloud_reopen_consent",
     "cloud_disconnect",
     "cloud_update_settings",
     "cloud_refresh_manifest",
@@ -144,6 +146,7 @@ const COMMANDS: &[&str] = &[
     "torrent_release",
     "torrent_completed_list",
     "torrent_completed_remove",
+    "torrent_delete_setup",
     "torrent_completed_open_folder",
     "torrent_install_target",
     "torrent_place_ready",
@@ -159,6 +162,7 @@ const COMMANDS: &[&str] = &[
     "torrent_verify_installed",
     "torrent_set_install_plan",
     "torrent_cancel_auto_install",
+    "torrent_retry_auto_install",
     "torrent_settings",
     "set_torrent_settings",
     // storage (Step 4)

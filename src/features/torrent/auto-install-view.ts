@@ -8,12 +8,17 @@
  *   each step done, running, waiting or where it stopped. `Temizle` shows only
  *   when the setup files are to be deleted, `Uyut` only when sleep was asked.
  * - `chainActions`: the buttons, left to right (the last one is the main one).
- * - `chainTone`: only a chain that stopped is a warning; one that waits for
- *   the repack's own wizard is not.
+ *   A missed permission and a full drive go on with the same chain; every
+ *   other stop opens the install window. All of them need the download's files
+ *   (`DownloadFiles`): without them only "Vazgeç" is left.
+ *   A finished one goes by the library as it is now, not as it answered then.
+ * - `chainTone`: only a chain that stopped, or whose files are gone, is a
+ *   warning; one that waits for the user is not.
  * - `chainSentence` / `doneParts`: what the status line says.
  * Which change of stage is announced lives in `lib/auto-install-notice.ts`
  * (the torrents store uses it).
  */
+import { retryOf, waitReason } from "../../lib/auto-install-notice.ts";
 import type { AutoInstallStage, AutoInstallStop, AutoInstallView, InstallPlan } from "../../lib/tauri.ts";
 
 export type PlanEffect = "wipe" | "sleep";
@@ -69,10 +74,26 @@ export function chainSteps(chain: Chain): { key: StepKey; state: StepState }[] {
   return keys.map((key, i) => ({ key, state: i < at ? "done" : i === at ? state : "wait" }));
 }
 
-export type ChainAction = "cancel" | "install" | "details" | "watch" | "openGame" | "addToLibrary";
+/** The download's own files now: there, its folder gone (deleted, moved, its drive away), or no installer left in it. */
+export type DownloadFiles = "ok" | "noFolder" | "noSetup";
 
-/** The card's buttons, left to right; the last one is the main one. `cancel` only where Rust takes it. */
-export function chainActions(chain: Pick<AutoInstallView, "stage" | "stop" | "library" | "gameId">): ChainAction[] {
+/** What a chain that waits for the user cannot do without. */
+const lacks = (stage: AutoInstallStage, files: DownloadFiles): files is Exclude<DownloadFiles, "ok"> =>
+  files !== "ok" && (stage === "needsWizard" || stage === "stopped");
+
+export type ChainAction = "cancel" | "allow" | "retry" | "install" | "details" | "watch" | "openGame" | "addToLibrary";
+
+/**
+ * The card's buttons, left to right; the last one is the main one. `cancel` only where Rust takes it.
+ * `game`: the library's game in the chain's folder now (`null` = none, `undefined` = not known: the chain's
+ * own answer counts).
+ */
+export function chainActions(
+  chain: Pick<AutoInstallView, "stage" | "stop" | "library" | "gameId">,
+  files: DownloadFiles = "ok",
+  game?: string | null,
+): ChainAction[] {
+  if (lacks(chain.stage, files)) return ["cancel"];
   switch (chain.stage) {
     case "queued":
     case "waitingGame":
@@ -82,34 +103,45 @@ export function chainActions(chain: Pick<AutoInstallView, "stage" | "stop" | "li
       return ["watch"];
     case "needsWizard":
       return ["cancel", "install"];
-    case "stopped":
+    case "stopped": {
+      const again = retryOf(chain.stop);
+      if (again !== null) return ["cancel", again];
       return chain.stop === "verifyFailed" ? ["cancel", "details"] : ["cancel", "install"];
+    }
     case "done":
-      if (chain.gameId !== null) return ["openGame"];
-      return chain.library === "pick" ? ["addToLibrary"] : [];
+      if (game === undefined ? chain.gameId !== null : game !== null) return ["openGame"];
+      return game === null || chain.library === "pick" ? ["addToLibrary"] : [];
     default:
       // permission, library, cleaning: a step is under way and cannot be called off.
       return [];
   }
 }
 
-/** Amber is for a chain that stopped on a problem; waiting for the wizard is a plain state. */
-export const chainTone = (chain: Pick<AutoInstallView, "stage">): "neutral" | "warning" => (chain.stage === "stopped" ? "warning" : "neutral");
+/** Amber is for a chain that stopped on a problem; waiting for the user is a plain state. */
+export const chainTone = (chain: Pick<AutoInstallView, "stage">, files: DownloadFiles = "ok"): "neutral" | "warning" =>
+  chain.stage === "stopped" || lacks(chain.stage, files) ? "warning" : "neutral";
 
-export type ChainSentence = Exclude<AutoInstallStage, "stopped"> | AutoInstallStop;
+export type ChainSentence = Exclude<AutoInstallStage, "stopped" | "needsWizard"> | AutoInstallStop | Exclude<DownloadFiles, "ok">;
 
-/** Which status line the card shows. */
-export function chainSentence(chain: Pick<AutoInstallView, "stage" | "stop">): ChainSentence {
+/** Which status line the card shows. Missing files come first: every other reason names a button that needs them. */
+export function chainSentence(chain: Pick<AutoInstallView, "stage" | "stop">, files: DownloadFiles = "ok"): ChainSentence {
+  if (lacks(chain.stage, files)) return files;
+  if (chain.stage === "needsWizard") return waitReason(chain.stop);
   if (chain.stage !== "stopped") return chain.stage;
   return chain.stop ?? "installFailed";
 }
 
 export type DonePart = "added" | "already" | "pick" | "wiped" | "unchecked";
 
-/** What a finished chain did after the install, in order. */
-export function doneParts(chain: Pick<AutoInstallView, "library" | "wiped" | "wipeSetup" | "unchecked">): DonePart[] {
+/** What a finished chain did after the install, in order; `game` as in `chainActions`. */
+export function doneParts(chain: Pick<AutoInstallView, "library" | "wiped" | "wipeSetup" | "unchecked">, game?: string | null): DonePart[] {
   const parts: DonePart[] = [];
-  if (chain.library !== null) parts.push(chain.library);
+  if (game === undefined) {
+    if (chain.library !== null) parts.push(chain.library);
+  } else if (game === null) {
+    // Added then and taken out since: there is nothing unclear about it.
+    if (chain.library === null || chain.library === "pick") parts.push("pick");
+  } else parts.push(chain.library === "already" ? "already" : "added");
   if (chain.wiped) parts.push("wiped");
   // They were to go, but nothing proved the game whole.
   else if (chain.wipeSetup && chain.unchecked) parts.push("unchecked");

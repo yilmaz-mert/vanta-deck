@@ -6,10 +6,10 @@
  * the work goes on after the dialog is closed. Read with selectors.
  */
 import { create } from "zustand";
-import { getT } from "@/i18n";
+import { formatCount, getT } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { errorMessage, events, type Game, IpcCallError, ipc, type LibraryPresence, type UninstallMethod, type UninstallPlan, type UninstallReport } from "@/lib/tauri";
-import { endOf, type UninstallEnd } from "@/lib/uninstall-rules";
+import { endOf, type UninstallEnd, whatStayed } from "@/lib/uninstall-rules";
 import { useCloud, watchCloudGames } from "./cloud";
 import { forgetDraft } from "./extras-drafts";
 import { attempt, attemptDone } from "./library";
@@ -54,6 +54,14 @@ export function closeUninstall(): void {
   useUninstall.setState({ target: null, ended: null, failure: null });
 }
 
+/** Why something of the game is still there, after Vanta deleted its folder. */
+export function whyStayed(report: UninstallReport): string {
+  const { stayed } = getT().library.uninstall;
+  return whatStayed(report)
+    .map(({ why, count }) => stayed[why](formatCount(count), count))
+    .join(" ");
+}
+
 const isShown = (gameId: string) => useUninstall.getState().target?.id === gameId;
 
 /** The game left the library: its page and its saves' row have nothing to show any more. */
@@ -66,7 +74,8 @@ function leavePage(gameId: string): void {
 export async function startUninstall(game: UninstallTarget, plan: UninstallPlan, keepRecord: boolean): Promise<void> {
   if (useUninstall.getState().working !== null) return;
   const { method } = plan;
-  useUninstall.setState({ working: { gameId: game.id, method }, ended: null, failure: null });
+  // Only the entry goes: that takes no time, and what the dialog shows stays until it is done.
+  useUninstall.setState((s) => ({ working: { gameId: game.id, method }, ended: method === "record" ? s.ended : null, failure: null }));
   try {
     const report = await ipc.library.uninstall(game.id, plan.folder, method, keepRecord);
     const end = endOf(method, report);
@@ -87,20 +96,22 @@ export async function startUninstall(game: UninstallTarget, plan: UninstallPlan,
       }
       notify({
         tone: "success",
-        title: method === "record" ? getT().library.detail.removed(game.title) : t.done(game.title),
+        title: method === "record" && report.recordRemoved ? getT().library.detail.removed(game.title) : t.done(game.title),
         message: report.freedBytes > 0 ? t.freed(formatBytes(report.freedBytes)) : undefined,
       });
       return;
     }
     // Only for the dialog that is open: the next one reads the folder anew.
     if (shown) useUninstall.setState({ ended: { gameId: game.id, end, report } });
-    else notify({ tone: "info", title: end === "kept" ? t.stillThere(game.title) : t.leftoverTitle(game.title), message: end === "kept" ? undefined : t.leftoverLater });
+    else if (end === "kept") notify({ tone: "info", title: t.stillThere(game.title) });
+    else if (end === "untouched") notify({ tone: "error", title: t.failed(game.title), message: whyStayed(report) });
+    else notify({ tone: "info", title: t.leftoverTitle(game.title), message: end === "stuck" ? whyStayed(report) : t.leftoverLater });
   } catch (e) {
     // "No" on the UAC prompt is the user's choice, not a failure.
     const declined = e instanceof IpcCallError && e.kind === "elevationCancelled";
     const failure = { gameId: game.id, declined, message: errorMessage(e) };
     const shown = isShown(game.id);
-    useUninstall.setState({ working: null, failure: shown ? failure : null });
+    useUninstall.setState({ working: null, ended: null, failure: shown ? failure : null });
     if (!shown) notify({ tone: declined ? "info" : "error", title: getT().library.uninstall.failed(game.title), message: failure.message });
   }
 }

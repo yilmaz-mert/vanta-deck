@@ -157,6 +157,24 @@ pub fn all_game_places(c: &Connection) -> AppResult<Vec<String>> {
     places(c, "SELECT install_dir, exe_path FROM games")
 }
 
+/// Where a game of the library is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryGame {
+    pub id: String,
+    pub title: String,
+    pub folder: String,
+    pub program: String,
+    /// Set aside: not on this PC when the library last looked.
+    pub aside: bool,
+}
+
+pub fn library_games(c: &Connection) -> AppResult<Vec<LibraryGame>> {
+    let mut stmt = c.prepare_cached("SELECT id, title, install_dir, exe_path, gone_at IS NOT NULL FROM games")?;
+    let games =
+        stmt.query_map([], |r| Ok(LibraryGame { id: r.get(0)?, title: r.get(1)?, folder: r.get(2)?, program: r.get(3)?, aside: r.get(4)? }))?;
+    Ok(games.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 fn places(c: &Connection, sql: &str) -> AppResult<Vec<String>> {
     let mut stmt = c.prepare(sql)?;
     let rows = stmt.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get(1)?]))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -338,6 +356,11 @@ mod tests {
             )?;
             assert_eq!(game_places(c)?, [r"D:\Hades", r"D:\Hades\x64\h.exe"]);
             assert_eq!(all_game_places(c)?.len(), 4, "a game set aside may come back");
+            let mut games: Vec<(String, String, bool)> = library_games(c)?.into_iter().map(|game| (game.program, game.title, game.aside)).collect();
+            games.sort();
+            assert_eq!(games, [(r"D:\B\b.exe".into(), "Gone".into(), true), (r"D:\Hades\x64\h.exe".into(), "Hades".into(), false)]);
+            c.execute("ALTER TABLE games RENAME TO unreadable", [])?;
+            assert!(library_games(c).is_err(), "never an empty library");
             Ok(())
         })
     }
@@ -356,6 +379,9 @@ mod tests {
             set_plan_row(c, "aa", Some((PlanState::Stopped, Some(AutoInstallStop::VerifyFailed))))?;
             let stopped = list_plans(c)?.into_iter().find(|p| p.info_hash == "aa");
             assert_eq!(stopped.map(|p| (p.state, p.stop)), Some((PlanState::Stopped, Some(AutoInstallStop::VerifyFailed))));
+            set_plan_row(c, "aa", Some((PlanState::NeedsWizard, Some(AutoInstallStop::MissingFiles))))?;
+            let waiting = list_plans(c)?.into_iter().find(|p| p.info_hash == "aa");
+            assert_eq!(waiting.map(|p| (p.state, p.stop)), Some((PlanState::NeedsWizard, Some(AutoInstallStop::MissingFiles))), "why it waits is kept");
             upsert_plan(c, "aa", &plan("F:\\G", 3))?;
             let again = list_plans(c)?.into_iter().find(|p| p.info_hash == "aa");
             assert_eq!(again.map(|p| (p.state, p.stop, p.plan.install_root)), Some((PlanState::Pending, None, "F:\\G".into())), "chosen again");

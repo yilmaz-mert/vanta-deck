@@ -14,6 +14,7 @@ pub mod error;
 pub mod event_bus;
 pub mod folder_move;
 pub mod folder_remove;
+pub mod folder_rights;
 pub mod held_folders;
 pub mod inno;
 pub mod internet;

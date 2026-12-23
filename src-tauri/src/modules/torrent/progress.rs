@@ -110,6 +110,7 @@ mod tests {
         TorrentRow {
             id,
             name: format!("t{id}"),
+            folder: String::new(),
             status,
             progress_bytes,
             total_bytes,

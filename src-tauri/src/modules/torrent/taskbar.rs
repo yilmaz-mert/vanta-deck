@@ -103,6 +103,7 @@ mod tests {
         TorrentRow {
             id: 1,
             name: "x".into(),
+            folder: String::new(),
             status,
             progress_bytes: done,
             total_bytes: total,

@@ -24,9 +24,12 @@
 //!   "Bitince kur" installs by itself once it finishes — one at a time,
 //!   first in first out, never while a game is open (it learns of games from
 //!   `core::busy` and wakes on `DomainEvent::GameExited`), only with the
-//!   engine and a UAC prompt every time. Then its MD5 check, then
+//!   engine and a UAC prompt every time; one that brought nothing to install
+//!   loses its plan. Then its MD5 check, then
 //!   `DomainEvent::GameInstalled` (the library answers with
-//!   `DomainEvent::InstalledGameAdded`), then, only after a clean check and
+//!   `DomainEvent::InstalledGameAdded`; it is asked the same way, once, about
+//!   an install the user started that ended well and a ready game put in its
+//!   place, `library_ask`), then, only after a clean check and
 //!   when asked, its downloaded files go (the record stays). When all is
 //!   over and one asked for it: `DomainEvent::SleepRequested`. A paused, failed
 //!   or long stuck download does not hold that up (`stall`).
@@ -43,7 +46,7 @@
 //! pinned `arc-unpack-vanta` sidecar, checked against its SHA-256 before
 //! every start (`sidecar`, `engine`).
 //!
-//! Inside: `announce` (Windows notifications for downloads and planned installs, pure) · `automation` (what automation paused or limited, pure) · `autopilot` (Kur ve unut: plans, the line and the chain, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `stall` (running downloads that get nothing: why, and when they stop holding up the sleep, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `announce` (Windows notifications for downloads and planned installs, pure) · `automation` (what automation paused or limited, pure) · `autopilot` (Kur ve unut: plans, the line and the chain, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `stall` (running downloads that get nothing: why, and when they stop holding up the sleep, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `played` (whether a library game lives in a download: its files are not deleted then) · `library_ask` (asking the library about a game no chain installed) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `saved` (librqbit's list of the downloads, its copy and its repair) · `service` (session, network, files).
 //! Depends only on `core`.
 
@@ -58,10 +61,12 @@ mod flaky_storage;
 mod inspect;
 mod install_run;
 mod installer;
+mod library_ask;
 mod model;
 mod paths;
 mod payload;
 mod pieces;
+mod played;
 mod progress;
 mod repo;
 mod saved;
@@ -86,17 +91,18 @@ use service::{SESSION_DIR, Torrents};
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, data_dir: &Path) -> AppResult<()> {
     let torrents = Torrents::new(app.clone(), db, bus.clone(), busy.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
-    torrents.resume_saved_session();
-    torrents.restore_install_runs();
-    torrents.spawn_autopilot();
     let watched = torrents.clone();
     busy.watch(move || watched.busy());
     let watched = torrents.clone();
     holders.watch(move || watched.held_folders());
-    app.manage(torrents);
+    app.manage(torrents.clone());
     // Finished downloads (each names its own) and how each install ended, while `main` slept.
     away_log::keep(app, service::COMPLETED_EVENT, Keep::Every);
     away_log::keep(app, install_run::INSTALL_EVENT, Keep::LatestBy("runId"));
+    // Last: what they find goes through the state and the listeners above.
+    torrents.resume_saved_session();
+    torrents.restore_install_runs();
+    torrents.spawn_autopilot();
     Ok(())
 }
 

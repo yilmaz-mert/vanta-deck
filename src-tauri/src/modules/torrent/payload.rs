@@ -5,6 +5,8 @@
 //! # Interface
 //! - [`detect`]: the kind and, for the two installer kinds, every installer to
 //!   choose from (the biggest first). Blocking.
+//! - [`came_packed`]: whether a download brought an installer or archives, by
+//!   the files it lists, whatever its folder looks like now.
 //! - [`Payload::setup`]: the installer the user picked, only if it is one of
 //!   those found.
 //!
@@ -18,7 +20,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::installer::{self, SetupLocation};
-use super::model::PayloadKind;
+use super::model::{CompletedFile, PayloadKind};
 use crate::core::error::{AppError, AppResult};
 
 /// `…\Game\Engine\Binaries\Win64\Game-Win64-Shipping.exe` is still seen.
@@ -41,7 +43,7 @@ impl Payload {
 }
 
 /// `game.rar`, `game.7z`, `game.iso`, and the parts of one (`.r07`, `.z01`, `.003`).
-fn is_archive(name: &str) -> bool {
+pub fn is_archive(name: &str) -> bool {
     let Some((_, ext)) = name.rsplit_once('.') else { return false };
     let ext = ext.to_ascii_lowercase();
     let numbered = |rest: &str, digits: usize| rest.len() == digits && rest.bytes().all(|b| b.is_ascii_digit());
@@ -116,9 +118,66 @@ pub fn detect(root: &Path) -> Payload {
     Payload { kind, setups }
 }
 
+/// Whether the listed `files` are an installer or mostly archives: a game in
+/// their folder was installed or unpacked there, it is not the download. The
+/// rules of [`detect`], without the disk; where a game's program is beside
+/// them, they may be that game's own, and the answer is no. So it is for what
+/// an emulator plays as it is: a disc image, a `.zip` or `.7z` in one piece.
+pub fn came_packed(files: &[CompletedFile]) -> bool {
+    let (mut bytes, mut archive_bytes) = (0_u64, 0_u64);
+    let (mut archive_dirs, mut game_dirs, mut setup_dirs) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for file in files {
+        let path = file.path.to_lowercase();
+        let mut dirs: Vec<String> = path.split('/').map(str::to_owned).collect();
+        let Some(name) = dirs.pop() else { continue };
+        if dirs.iter().any(|dir| installer::is_support_folder(dir)) {
+            continue;
+        }
+        bytes = bytes.saturating_add(file.bytes);
+        let playable = [".iso", ".zip", ".7z"].iter().any(|ext| name.ends_with(ext));
+        if dirs.len() <= 1 && is_archive(&name) && !playable {
+            archive_bytes = archive_bytes.saturating_add(file.bytes);
+            archive_dirs.insert(dirs);
+        } else if installer::is_installer_name(&name) {
+            setup_dirs.insert(dirs);
+        } else if installer::is_game_program(&name) {
+            game_dirs.insert(dirs);
+        }
+    }
+    let is_side_tool = |setup: &[String]| game_dirs.iter().any(|game| setup.starts_with(game));
+    setup_dirs.iter().any(|setup| !is_side_tool(setup)) || (archive_bytes > bytes / 2 && game_dirs.is_disjoint(&archive_dirs))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_download_brought_is_told_by_its_list() {
+        let packed = |files: &[(&str, u64)]| came_packed(&files.iter().map(|(path, bytes)| CompletedFile { path: (*path).into(), bytes: *bytes }).collect::<Vec<_>>());
+        for files in [
+            &[("hades.rar", 50), ("hades.r00", 50), ("read.nfo", 1)][..],
+            &[("Hades/hades.rar", 50), ("Crack/hades.exe", 1)],
+            &[("hades.7z.001", 50), ("hades.7z.002", 50)],
+            &[("setup.exe", 1), ("fg-01.bin", 90), ("MD5/QuickSFV.exe", 1)],
+            &[("Hades [DODI]/Setup.exe", 1), ("Hades [DODI]/data1.doi", 90)],
+            &[("setup_hades_1.38.exe", 90)],
+        ] {
+            assert!(packed(files), "{files:?}");
+        }
+        for files in [
+            &[("Hades.exe", 1), ("data.zip", 90)][..],
+            &[("x64/Hades.exe", 1), ("a.pak", 90)],
+            &[("Hades.exe", 1), ("setup.exe", 1), ("a.pak", 90)],
+            &[("a.pak", 90), ("_Redist/setup.exe", 1)],
+            &[("Hades.exe", 1), ("a.pak", 90), ("extras/bonus.rar", 5)],
+            &[("Shadow of the Colossus.iso", 90)],
+            &[("Pokemon Emerald.zip", 90)],
+            &[],
+        ] {
+            assert!(!packed(files), "{files:?}");
+        }
+    }
     use crate::core::test_support::scratch;
 
     const INNO: &str = "MZ <assemblyIdentity name=\"JR.Inno.Setup\">";

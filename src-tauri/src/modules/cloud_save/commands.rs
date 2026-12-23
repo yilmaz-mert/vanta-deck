@@ -30,6 +30,13 @@ pub fn cloud_cancel_connect(cloud: State<'_, CloudSave>) -> AppResult<()> {
     Ok(())
 }
 
+/// Opens the page of the consent that waits again (its tab was closed). The
+/// address is Rust's own: the webview neither sends nor gets it.
+#[tauri::command]
+pub async fn cloud_reopen_consent(cloud: State<'_, CloudSave>) -> AppResult<()> {
+    cloud.reopen_consent().await
+}
+
 #[tauri::command]
 pub async fn cloud_disconnect(cloud: State<'_, CloudSave>, forget_client: bool) -> AppResult<CloudStatus> {
     cloud.disconnect(forget_client).await

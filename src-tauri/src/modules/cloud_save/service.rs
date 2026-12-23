@@ -26,11 +26,11 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::archive::{self, ArchiveManifest, Collected, ContentDigest};
 use super::cancel::CancelToken;
+use super::consent::{self, Account, Consent, Consents, Limits};
 use super::cut_off::{self, CutOff, Mark};
 use super::discovery::{self, is_standalone};
 use super::drive::{self, Drive, DriveRemote};
@@ -41,7 +41,7 @@ use super::model::{
     PathSource, RemoteScanReport, RestoreReport, SaveConfig, SaveError, SavePath, SavePathView, SaveState, Snapshot, SyncPhase,
     SyncProgress, UnmatchedBackup,
 };
-use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
+use super::oauth::{self, ClientCredentials, GoogleAuth, Grant, Pkce};
 use super::online::{self, SteamStore, StoreCategories};
 use super::orphans::{self, BackupFolders, group_unmatched, sole_match};
 use super::pace::Pace;
@@ -50,11 +50,12 @@ use super::playtime;
 use super::repo::{self, BackupMark, SnapshotRow};
 use super::swap::Swap;
 use super::sync::{self, PreparedUpload, RemoteSnapshot, Stored};
+use crate::core::appearance::{AppearanceStore, Locale, system_locale};
 use crate::core::busy::BusyItem;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::held_folders::{Held, Hold};
+use crate::core::held_folders::{Held, Hold, Holder};
 use crate::core::event_bus::{DomainEvent, EventBus, PlaySpan};
 use crate::core::shell::MAIN_WINDOW;
 
@@ -64,7 +65,6 @@ pub const CLOUD_SYNC_EVENT: &str = "vanta://cloud-sync";
 pub const CLOUD_CHANGED_EVENT: &str = "vanta://cloud-changed";
 /// Earlier backups linked themselves to library games. Payload: `Vec<LinkedBackup>`.
 pub const CLOUD_LINKED_EVENT: &str = "vanta://cloud-linked";
-const CONSENT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Compressed snapshots are never larger than the saves plus framing.
 const MAX_DOWNLOAD_BYTES: u64 = archive::MAX_TOTAL_BYTES + 256 * 1024 * 1024;
 /// After the app started: time for the library to notice games that run
@@ -109,6 +109,35 @@ impl Drop for Writing {
     }
 }
 
+/// The account that is being connected, at Google and on this PC.
+struct Connecting<'a> {
+    service: &'a CloudSave,
+    client: &'a ClientCredentials,
+    pkce: &'a Pkce,
+    redirect_uri: &'a str,
+}
+
+impl Account for Connecting<'_> {
+    fn own_client(&self) -> bool {
+        self.client.own
+    }
+
+    async fn exchange(&self, code: &str) -> AppResult<Grant> {
+        // The page is not waited for any more (`ConnectPhase::Finishing`).
+        self.service.changed();
+        self.service.auth.exchange(self.client, code, &self.pkce.verifier, self.redirect_uri).await
+    }
+
+    async fn email(&self, access_token: &str) -> AppResult<String> {
+        self.service.auth.email(access_token).await
+    }
+
+    async fn store(&self, grant: Grant, email: String) -> AppResult<()> {
+        self.service.auth.store(self.client.clone(), grant).await?;
+        self.service.db.run(move |c| repo::connect_account(c, &email, unix_now())).await
+    }
+}
+
 /// Cheap `Clone` handle; all clones share state.
 #[derive(Clone)]
 pub struct CloudSave {
@@ -131,8 +160,8 @@ pub struct CloudSave {
     stopping: Arc<AtomicBool>,
     /// Games running right now, from `GameLaunched` / `GameExited`.
     running: Arc<Mutex<HashSet<String>>>,
-    /// Cancels the consent flow that is waiting, if any.
-    consent: Arc<Mutex<Option<Arc<Notify>>>>,
+    /// The consent at Google that is open, if any.
+    consents: Consents,
     /// One Drive scan at a time (`ensure_scanned`, `scan_remote`).
     scanning: Arc<tokio::sync::Mutex<()>>,
     /// When a failed owed backup is tried again (`retry_owed`).
@@ -173,7 +202,7 @@ impl CloudSave {
             writing: Arc::new(AtomicUsize::new(0)),
             stopping: Arc::new(AtomicBool::new(false)),
             running: Arc::new(Mutex::new(HashSet::new())),
-            consent: Arc::new(Mutex::new(None)),
+            consents: Consents::default(),
             scanning: Arc::new(tokio::sync::Mutex::new(())),
             pace: Arc::new(Mutex::new(Pace::default())),
             quiet: false,
@@ -216,7 +245,7 @@ impl CloudSave {
             return Ok(Vec::new());
         }
         let games = self.db.run_blocking(|c| repo::games(c))?;
-        Ok(games.into_iter().filter(|g| ids.contains(&g.id)).map(|g| Held { folder: PathBuf::from(g.install_dir), hold: Hold::InUse }).collect())
+        Ok(games.into_iter().filter(|g| ids.contains(&g.id)).map(|g| Held { folder: PathBuf::from(g.install_dir), hold: Hold::InUse(Holder::Saves) }).collect())
     }
 
     /// The app is closing: from now on no restore starts replacing files, and
@@ -544,7 +573,7 @@ impl CloudSave {
         Ok(CloudStatus {
             connected: email.is_some(),
             connection_lost: email.is_none() && lost.is_some(),
-            connecting: lock(&self.consent).is_some(),
+            connecting: self.consents.phase(),
             client_configured,
             built_in_client: ClientCredentials::built_in().is_some(),
             account_email: email,
@@ -590,56 +619,56 @@ impl CloudSave {
         } else {
             ClientCredentials::parse(&client_id, &client_secret)?
         };
-        let cancel = Arc::new(Notify::new());
-        {
-            let mut slot = lock(&self.consent);
-            if slot.is_some() {
-                return Err(AppError::Conflict("Google onayı zaten bekleniyor".into()));
-            }
-            *slot = Some(cancel.clone());
-        }
+        let consent = self.consents.begin()?;
         self.changed();
-        let result = self.consent_flow(client, &cancel).await;
-        *lock(&self.consent) = None;
+        let result = self.consent_flow(client, &consent).await;
+        drop(consent);
         self.changed();
         result?;
         self.status().await
     }
 
     pub fn cancel_connect(&self) {
-        if let Some(cancel) = lock(&self.consent).as_ref() {
-            cancel.notify_one();
-        }
+        self.consents.cancel();
     }
 
-    async fn consent_flow(&self, client: ClientCredentials, cancel: &Notify) -> AppResult<()> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    /// The consent page again, for a tab that was closed.
+    pub async fn reopen_consent(&self) -> AppResult<()> {
+        let address = self.consents.address()?;
+        blocking(move || open_consent_page(&address)).await
+    }
+
+    fn locale(&self) -> Locale {
+        let store = self.app.try_state::<AppearanceStore>();
+        store.map_or_else(system_locale, |store| store.get().locale(system_locale()))
+    }
+
+    async fn consent_flow(&self, client: ClientCredentials, consent: &Consent) -> AppResult<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(|err| consent::explained(err.into(), client.own))?;
         let redirect_uri = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
         let pkce = Pkce::new()?;
         let state = oauth::random_token(32)?;
         let url = oauth::authorization_url(&client.id, &redirect_uri, &pkce.challenge, &state)?;
         open_consent_page(&url)?;
-        let code = oauth::wait_for_code(listener, &state, cancel, CONSENT_TIMEOUT).await?;
-        let grant = self.auth.exchange(&client, &code, &pkce.verifier, &redirect_uri).await?;
-        if !grant.scopes.iter().any(|s| s == oauth::SCOPE_DRIVE_FILE) {
-            return Err(AppError::InvalidInput(
-                "Google Drive izni verilmedi: onay ekranında Drive erişimi kutusunu işaretleyip yeniden dene".into(),
-            ));
-        }
-        let email = self.auth.email(grant.access_token()).await?;
-        let own_client = client.own;
-        self.auth.store(client, grant).await?;
-        let account = email.clone();
-        self.db.run(move |c| repo::connect_account(c, &account, unix_now())).await?;
-        tracing::info!(own_client, "Google Drive connected");
-        match self.ensure_root().await {
-            Ok(_) => {}
-            Err(err) => tracing::warn!(error = %err, "could not prepare the Drive folder yet"),
-        }
-        // Backups made before a reinstall show up by themselves; then what
-        // failed, or was only noted, because the connection was gone.
+        consent.waits_at(url);
+        self.changed();
+        let account = Connecting { service: self, client: &client, pkce: &pkce, redirect_uri: &redirect_uri };
+        consent::connect(listener, &state, consent, Limits::default(), || self.locale(), &account).await?;
+        tracing::info!(own_client = client.own, "Google Drive connected");
+        // Not waited for: the tab says "connected" by now, and so must the
+        // app. The folder on Drive; then backups made before a reinstall show
+        // up by themselves; then what failed, or was only noted, because the
+        // connection was gone.
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
+            {
+                // A first backup looks for the folder in its own turn: two at
+                // once would make two.
+                let _turn = service.scanning.lock().await;
+                if let Err(err) = service.ensure_root().await {
+                    tracing::warn!(error = %err, "could not prepare the Drive folder yet");
+                }
+            }
             service.scan_once().await;
             service.catch_up().await;
         });
@@ -1875,7 +1904,10 @@ fn open_consent_page(url: &str) -> AppResult<()> {
     if parsed.scheme() != "https" || parsed.host_str() != Some(oauth::AUTH_HOST) {
         return Err(AppError::InvalidInput("Beklenmeyen yetkilendirme adresi".into()));
     }
-    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| AppError::Remote(format!("Tarayıcı açılamadı: {e}")))
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|err| {
+        tracing::warn!(error = %err, "could not open the browser");
+        consent::browser_not_opened()
+    })
 }
 
 /// A snapshot restores into its own game, or a library game adopts an orphan

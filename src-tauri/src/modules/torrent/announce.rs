@@ -6,16 +6,20 @@
 //!
 //! # Interface
 //! - [`Announcer::seen`]: the news a list brings, once each: a download that
-//!   just finished, and a "Kur ve unut" chain that just ended (done, stopped,
-//!   or turned out to need the wizard). The first list after start brings no
-//!   chain news: those ended in an earlier run.
+//!   just finished (and what comes next), a "Kur ve unut" chain that just
+//!   ended (done, stopped, or turned out to need the user) and a plan that was
+//!   let go. The first list after start brings no chain news: those ended in
+//!   an earlier run.
 //! - [`Announcer::hold`] / [`Announcer::take_held`]: kept while a game runs.
 //! - [`toast_text`]: the words of one notification for all of it, in the
-//!   app's language. Names are the downloads' own; nothing else goes in.
+//!   app's language. Names are the downloads' own (what was installed, or
+//!   not, goes by the game's: the release's is so long that the end of the
+//!   title is cut); nothing else goes in.
 
 use std::collections::HashMap;
 
-use super::model::{AutoInstallStage as Stage, AutoInstallStop as Stop};
+use super::installer::suggested_name;
+use super::model::{AfterDownload, AutoInstallStage as Stage, AutoInstallStop as Stop, JustFinished, PlanDrop, PlanDropped};
 use crate::core::appearance::Locale;
 use crate::core::event_bus::InstallLibraryOutcome;
 
@@ -37,9 +41,14 @@ pub struct Chain {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
-    Finished { name: String },
+    /// `planned`: it installs by itself next.
+    Finished { name: String, planned: bool },
+    /// Its plan was let go: nothing in it installs. Also says that it finished.
+    PlanDropped { name: String, why: PlanDrop },
     Installed { name: String, library: Option<InstallLibraryOutcome> },
-    NeedsWizard { name: String },
+    /// Installed, but files failed the engine's check: not in the library.
+    Damaged { name: String },
+    NeedsWizard { name: String, why: Option<Stop> },
     Stopped { name: String, stop: Option<Stop> },
     /// The list of downloads was damaged; this many came back from its copy, paused.
     ListRestored { count: usize },
@@ -60,18 +69,21 @@ pub struct Announcer {
 }
 
 impl Announcer {
-    pub fn seen(&mut self, cards: &[Card<'_>], just_finished: &[String]) -> Vec<News> {
-        let mut news: Vec<News> = just_finished.iter().map(|name| News::Finished { name: name.clone() }).collect();
+    pub fn seen(&mut self, cards: &[Card<'_>], just_finished: &[JustFinished], plans_dropped: &[PlanDropped]) -> Vec<News> {
+        let mut news: Vec<News> = just_finished.iter().map(finished).collect();
+        news.extend(plans_dropped.iter().map(|plan| News::PlanDropped { name: plan.name.clone(), why: plan.why }));
+        // Its finish has just said what its card says.
+        let told = |id: i64| just_finished.iter().any(|done| done.id == id && done.after == AfterDownload::OwnSetup);
         if let Some(last) = &self.last {
             for card in cards {
                 let Some(chain) = card.chain else { continue };
-                if last.get(&card.id) == Some(&(chain.stage, chain.stop)) {
+                if last.get(&card.id) == Some(&(chain.stage, chain.stop)) || told(card.id) {
                     continue;
                 }
                 let name = card.name.to_owned();
                 news.push(match chain.stage {
                     Stage::Done => News::Installed { name, library: chain.library },
-                    Stage::NeedsWizard => News::NeedsWizard { name },
+                    Stage::NeedsWizard => News::NeedsWizard { name, why: chain.stop },
                     Stage::Stopped => News::Stopped { name, stop: chain.stop },
                     _ => continue,
                 });
@@ -89,6 +101,17 @@ impl Announcer {
 
     pub fn take_held(&mut self) -> Vec<News> {
         std::mem::take(&mut self.held)
+    }
+}
+
+/// The one piece of news of a download that just finished.
+fn finished(done: &JustFinished) -> News {
+    let name = done.name.clone();
+    match done.after {
+        AfterDownload::User => News::Finished { name, planned: false },
+        AfterDownload::Install => News::Finished { name, planned: true },
+        AfterDownload::OwnSetup => News::NeedsWizard { name, why: Some(Stop::OwnSetup) },
+        AfterDownload::Dropped(why) => News::PlanDropped { name, why },
     }
 }
 
@@ -111,56 +134,101 @@ pub fn toast_text(locale: Locale, news: &[News]) -> Option<(String, String)> {
 
 fn words(locale: Locale, news: &News) -> (String, String) {
     use InstallLibraryOutcome as L;
+    let game = suggested_name;
     match (locale, news) {
-        (Locale::Tr, News::Finished { name }) => (format!("İndirme tamamlandı: {name}"), "Kurmak ya da klasörünü açmak için tıkla.".to_owned()),
-        (Locale::En, News::Finished { name }) => (format!("Download finished: {name}"), "Click to install it or open its folder.".to_owned()),
+        (Locale::Tr, News::Finished { name, planned }) => (
+            format!("İndirme tamamlandı: {name}"),
+            if *planned { "Sırada kurulumu var, kendiliğinden başlar. Windows izin isteyince onayla." } else { "Kurmak ya da klasörünü açmak için tıkla." }.to_owned(),
+        ),
+        (Locale::En, News::Finished { name, planned }) => (
+            format!("Download finished: {name}"),
+            if *planned { "Its install comes next, by itself. Approve it when Windows asks for permission." } else { "Click to install it or open its folder." }.to_owned(),
+        ),
+        (Locale::Tr, News::PlanDropped { name, why }) => (
+            format!("{} kendiliğinden kurulmadı", game(name)),
+            match why {
+                PlanDrop::Archive => "İndirme bitti. İçinde yalnızca arşiv var; klasörü açıp dosyaları çıkarman gerekiyor.",
+                PlanDrop::Ready => "İndirme bitti. Oyun zaten oynanmaya hazır; kurulacak bir şey yok.",
+                PlanDrop::Unknown => "İndirme bitti, ama içinde kurulum dosyası ya da oyun bulunamadı.",
+            }
+            .to_owned(),
+        ),
+        (Locale::En, News::PlanDropped { name, why }) => (
+            format!("{} didn't install by itself", game(name)),
+            match why {
+                PlanDrop::Archive => "The download is done. It only holds archives; open the folder and unpack them.",
+                PlanDrop::Ready => "The download is done. The game is ready to play as it is; there is nothing to install.",
+                PlanDrop::Unknown => "The download is done, but no installer or game was found in it.",
+            }
+            .to_owned(),
+        ),
         (Locale::Tr, News::Installed { name, library }) => (
-            format!("{name} kuruldu"),
+            format!("{} kuruldu", game(name)),
             match library {
                 Some(L::Added) => "Kütüphaneye eklendi",
                 Some(L::Already) => "Zaten kütüphanedeydi",
-                Some(L::Pick) => "Kütüphaneye eklemek için seç",
+                Some(L::Pick) => "Oyunu açan dosya belli değil; kütüphaneye eklerken sen seç",
                 None => "Kurulum tamamlandı",
             }
             .to_owned(),
         ),
         (Locale::En, News::Installed { name, library }) => (
-            format!("{name} installed"),
+            format!("{} installed", game(name)),
             match library {
                 Some(L::Added) => "Added to the library",
                 Some(L::Already) => "Already in the library",
-                Some(L::Pick) => "Pick it to add it to the library",
+                Some(L::Pick) => "It isn't clear which file starts the game; choose it when you add it to the library",
                 None => "The install is complete",
             }
             .to_owned(),
         ),
-        (Locale::Tr, News::NeedsWizard { name }) => (
-            format!("{name} sihirbazla kurulur"),
-            "İndirme hazır; bu repack'i yalnızca kendi sihirbazı kurabilir. Kur'a bastığında açılır.".to_owned(),
+        (Locale::Tr, News::Damaged { name }) => (
+            format!("{} kuruldu, ama dosyalarında sorun var", game(name)),
+            "Bazı dosyalar sağlam görünmüyor; oyun kütüphaneye eklenmedi. Yeniden kurmayı dene.".to_owned(),
         ),
-        (Locale::En, News::NeedsWizard { name }) => (
-            format!("{name} installs with its wizard"),
-            "The download is ready; only this repack's own wizard can install it. It opens when you press Install.".to_owned(),
+        (Locale::En, News::Damaged { name }) => (
+            format!("{} installed, but some files have problems", game(name)),
+            "Some files don't look intact, so the game wasn't added to the library. Try installing it again.".to_owned(),
+        ),
+        (Locale::Tr, News::NeedsWizard { name, why }) => (
+            format!("{} kurulmak için seni bekliyor", game(name)),
+            match why {
+                Some(Stop::OwnSetup) => "İndirme hazır. Bu kurulum kendi penceresinde yapılıyor; Kur'a bas, adımları orada tamamla.",
+                Some(Stop::MissingFiles) => "Kurulumun istediği bazı dosyalar indirilmemiş. Kur'a bas, neyin kurulacağını sen seç.",
+                _ => "Vanta bu repack'i kendi başına kuramıyor. Kur'a bas, kurulum penceresinden devam et.",
+            }
+            .to_owned(),
+        ),
+        (Locale::En, News::NeedsWizard { name, why }) => (
+            format!("{} is waiting for you to install it", game(name)),
+            match why {
+                Some(Stop::OwnSetup) => "The download is ready. This one installs in its own window; press Install and finish the steps there.",
+                Some(Stop::MissingFiles) => "Some files the install needs were not downloaded. Press Install and choose what goes in.",
+                _ => "Vanta can't install this repack by itself. Press Install and carry on in the install window.",
+            }
+            .to_owned(),
         ),
         (Locale::Tr, News::Stopped { name, stop }) => (
-            format!("{name} kurulmadı"),
+            format!("{} kurulmadı", game(name)),
             match stop {
-                Some(Stop::PermissionDenied) => "Windows izni verilmedi; kurulum başlamadı, hiçbir şey silinmedi",
+                Some(Stop::PermissionDenied) => "Windows izni verilmedi, kurulum başlamadı. «İzin ver ve kur»a basarsan aynı seçimlerle başlar",
                 Some(Stop::VerifyFailed) => "Doğrulama sorun buldu; kurulum dosyaları silinmedi",
                 Some(Stop::NoTarget) => "Kurulacağı klasör kullanılamıyor; kurulum başlamadı",
-                Some(Stop::NoSpace) => "Oyun sürücüye sığmıyor; kurulum başlamadı. Yer açınca Kur'a bas",
-                Some(Stop::InstallFailed) | None => "Kurulum tamamlanamadı; kurulum dosyaları silinmedi",
+                Some(Stop::NotEmpty) => "Kurulacağı klasörde zaten dosyalar var; Vanta üstüne kendiliğinden kurmaz",
+                Some(Stop::NoSpace) => "Oyun sürücüye sığmıyor; kurulum başlamadı. Yer açınca «Yeniden dene»ye bas",
+                _ => "Kurulum tamamlanamadı; kurulum dosyaları silinmedi",
             }
             .to_owned(),
         ),
         (Locale::En, News::Stopped { name, stop }) => (
-            format!("{name} wasn't installed"),
+            format!("{} wasn't installed", game(name)),
             match stop {
-                Some(Stop::PermissionDenied) => "Windows permission was not given; the install didn't start and nothing was deleted",
+                Some(Stop::PermissionDenied) => "Windows permission was not given, so the install didn't start. Press «Allow and install» to start it with the same choices",
                 Some(Stop::VerifyFailed) => "Verification found a problem; the setup files were kept",
                 Some(Stop::NoTarget) => "The install folder can't be used; the install didn't start",
-                Some(Stop::NoSpace) => "The game doesn't fit on the drive; the install didn't start. Make room, then press Install",
-                Some(Stop::InstallFailed) | None => "The install didn't finish; the setup files were kept",
+                Some(Stop::NotEmpty) => "The folder it goes into already holds files; Vanta doesn't install over them by itself",
+                Some(Stop::NoSpace) => "The game doesn't fit on the drive; the install didn't start. Make room, then press «Try again»",
+                _ => "The install didn't finish; the setup files were kept",
             }
             .to_owned(),
         ),
@@ -199,28 +267,97 @@ mod tests {
         Card { id, name, chain: stage.map(|stage| Chain { stage, stop: (stage == Stage::Stopped).then_some(Stop::InstallFailed), library: None }) }
     }
 
+    fn done(id: i64, name: &str, after: AfterDownload) -> JustFinished {
+        JustFinished { id, name: name.into(), after }
+    }
+
     #[test]
     fn a_list_announces_finished_downloads_and_chains_that_just_ended_once() {
         let mut a = Announcer::default();
         // The first list: chains that ended before are not news, a finished download is.
-        let first = a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Installing))], &["Celeste".to_owned()]);
-        assert_eq!(first, [News::Finished { name: "Celeste".into() }]);
-        let second = a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Done)), card(3, "Waltz", Some(Stage::NeedsWizard))], &[]);
-        assert_eq!(second, [News::Installed { name: "Hades".into(), library: None }, News::NeedsWizard { name: "Waltz".into() }]);
+        let first = a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Installing))], &[done(9, "Celeste", AfterDownload::User)], &[]);
+        assert_eq!(first, [News::Finished { name: "Celeste".into(), planned: false }]);
+        let second = a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Done)), card(3, "Waltz", Some(Stage::NeedsWizard))], &[], &[]);
+        assert_eq!(second, [News::Installed { name: "Hades".into(), library: None }, News::NeedsWizard { name: "Waltz".into(), why: None }]);
         // The same list again says nothing.
-        assert_eq!(a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Done)), card(3, "Waltz", Some(Stage::NeedsWizard))], &[]), []);
+        assert_eq!(a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Done)), card(3, "Waltz", Some(Stage::NeedsWizard))], &[], &[]), []);
         // A chain in the middle, or a download without one, is not news.
-        assert_eq!(a.seen(&[card(4, "Fogg", Some(Stage::Verifying)), card(5, "Plain", None)], &[]), []);
-        assert_eq!(a.seen(&[card(4, "Fogg", Some(Stage::Stopped))], &[]), [News::Stopped { name: "Fogg".into(), stop: Some(Stop::InstallFailed) }]);
+        assert_eq!(a.seen(&[card(4, "Fogg", Some(Stage::Verifying)), card(5, "Plain", None)], &[], &[]), []);
+        assert_eq!(a.seen(&[card(4, "Fogg", Some(Stage::Stopped))], &[], &[]), [News::Stopped { name: "Fogg".into(), stop: Some(Stop::InstallFailed) }]);
+    }
+
+    #[test]
+    fn a_planned_download_is_told_once_by_what_comes_next() {
+        let waiting = |id: i64, name: &'static str, stage: Stage, stop: Option<Stop>| Card { id, name, chain: Some(Chain { stage, stop, library: None }) };
+        let mut a = Announcer::default();
+        a.seen(&[], &[], &[]);
+        let gog = waiting(2, "Gog", Stage::NeedsWizard, Some(Stop::OwnSetup));
+        let cards = [waiting(1, "Hades", Stage::Queued, None), gog, card(3, "Rar", None)];
+        let finished = [done(1, "Hades", AfterDownload::Install), done(2, "Gog", AfterDownload::OwnSetup), done(3, "Rar", AfterDownload::Dropped(PlanDrop::Archive))];
+        assert_eq!(
+            a.seen(&cards, &finished, &[]),
+            [
+                News::Finished { name: "Hades".into(), planned: true },
+                News::NeedsWizard { name: "Gog".into(), why: Some(Stop::OwnSetup) },
+                News::PlanDropped { name: "Rar".into(), why: PlanDrop::Archive },
+            ]
+        );
+        assert_eq!(a.seen(&cards, &[], &[]), []);
+        // Found out only at the start: its finish was told before.
+        let dropped = [PlanDropped { name: "Hades".into(), why: PlanDrop::Ready }];
+        assert_eq!(a.seen(&[card(1, "Hades", None), gog], &[], &dropped), [News::PlanDropped { name: "Hades".into(), why: PlanDrop::Ready }]);
+        // The very first list after a start says it all the same.
+        let mut fresh = Announcer::default();
+        assert_eq!(fresh.seen(&cards, &finished, &[]).len(), 3);
+    }
+
+    #[test]
+    fn a_missed_permission_is_told_each_time_and_names_the_button() {
+        let at = |stage: Stage, stop: Option<Stop>| [Card { id: 1, name: "Hades", chain: Some(Chain { stage, stop, library: None }) }];
+        let mut a = Announcer::default();
+        a.seen(&at(Stage::Permission, None), &[], &[]);
+        for _ in 0..2 {
+            assert_eq!(a.seen(&at(Stage::Stopped, Some(Stop::PermissionDenied)), &[], &[]).len(), 1);
+            assert_eq!(a.seen(&at(Stage::Queued, None), &[], &[]), [], "pressed: back in line");
+        }
+        let text = |locale, stop| toast_text(locale, &[News::Stopped { name: "Hades".into(), stop: Some(stop) }]).map(|(_, text)| text).unwrap_or_default();
+        assert!(text(Locale::Tr, Stop::PermissionDenied).contains("«İzin ver ve kur»"));
+        assert!(text(Locale::En, Stop::PermissionDenied).contains("«Allow and install»"));
+        assert!(text(Locale::Tr, Stop::NoSpace).contains("«Yeniden dene»"));
+        assert!(text(Locale::En, Stop::NoSpace).contains("«Try again»"));
+        assert_ne!(text(Locale::Tr, Stop::NotEmpty), text(Locale::Tr, Stop::NoTarget));
+    }
+
+    #[test]
+    fn the_words_of_a_finished_download_follow_its_plan() {
+        let text = |locale, news| toast_text(locale, &[news]).map(|(_, text)| text).unwrap_or_default();
+        let finished = |planned| News::Finished { name: "Hades".into(), planned };
+        assert!(text(Locale::Tr, finished(false)).starts_with("Kurmak"));
+        assert!(text(Locale::Tr, finished(true)).contains("kendiliğinden") && text(Locale::Tr, finished(true)).contains("Windows izin"));
+        assert!(!text(Locale::En, finished(true)).contains("Click to install") && text(Locale::En, finished(true)).contains("permission"));
+        for locale in [Locale::Tr, Locale::En] {
+            let reasons = [Stop::OwnSetup, Stop::MissingFiles, Stop::Unsupported].map(|why| text(locale, News::NeedsWizard { name: "Hades".into(), why: Some(why) }));
+            assert!(reasons[0] != reasons[1] && reasons[1] != reasons[2] && reasons[0] != reasons[2]);
+            assert!(!reasons[0].contains("repack"), "a GOG installer is no repack");
+            let drops = [PlanDrop::Archive, PlanDrop::Ready, PlanDrop::Unknown].map(|why| text(locale, News::PlanDropped { name: "Hades".into(), why }));
+            assert!(drops[0] != drops[1] && drops[1] != drops[2] && drops[0] != drops[2]);
+        }
+    }
+
+    #[test]
+    fn what_comes_after_a_download_reads_the_same_in_the_webview() {
+        let word = |after: AfterDownload| serde_json::to_value(after).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        assert_eq!([AfterDownload::User, AfterDownload::Install, AfterDownload::OwnSetup].map(word), ["user", "install", "ownSetup"]);
+        assert_eq!([PlanDrop::Archive, PlanDrop::Ready, PlanDrop::Unknown].map(|why| word(AfterDownload::Dropped(why))), ["archive", "ready", "unknown"]);
     }
 
     #[test]
     fn held_news_wait_for_the_game_and_only_the_newest_are_kept() {
         let mut a = Announcer::default();
-        a.hold((0..25).map(|i| News::Finished { name: i.to_string() }).collect());
+        a.hold((0..25).map(|i| News::Finished { name: i.to_string(), planned: false }).collect());
         let held = a.take_held();
         assert_eq!(held.len(), HELD_MAX);
-        assert_eq!(held.first(), Some(&News::Finished { name: "5".into() }));
+        assert_eq!(held.first(), Some(&News::Finished { name: "5".into(), planned: false }));
         assert!(a.take_held().is_empty());
     }
 
@@ -229,8 +366,28 @@ mod tests {
         assert_eq!(toast_text(Locale::En, &[]), None);
         let one = toast_text(Locale::Tr, &[News::Installed { name: "Hades".into(), library: Some(InstallLibraryOutcome::Added) }]);
         assert_eq!(one, Some(("Hades kuruldu".to_owned(), "Kütüphaneye eklendi".to_owned())));
-        let many = toast_text(Locale::En, &[News::Finished { name: "A".into() }, News::Stopped { name: "B".into(), stop: Some(Stop::PermissionDenied) }]);
+        let many = toast_text(Locale::En, &[News::Finished { name: "A".into(), planned: false }, News::Stopped { name: "B".into(), stop: Some(Stop::PermissionDenied) }]);
         assert_eq!(many, Some(("Downloads: 2 updates".to_owned(), "Download finished: A · B wasn't installed".to_owned())));
+    }
+
+    #[test]
+    fn a_damaged_install_never_reads_like_a_good_one() {
+        let name = || "Hades".to_owned();
+        for locale in [Locale::Tr, Locale::En] {
+            let (title, text) = toast_text(locale, &[News::Damaged { name: name() }]).unwrap_or_default();
+            let (pick_title, pick_text) = toast_text(locale, &[News::Installed { name: name(), library: Some(InstallLibraryOutcome::Pick) }]).unwrap_or_default();
+            assert!(title.starts_with("Hades") && title != pick_title, "among other news only the title is shown: {title}");
+            assert_ne!(text, pick_text);
+        }
+    }
+
+    #[test]
+    fn what_happened_to_a_game_stands_behind_its_own_name() {
+        let release = "Trails through Daybreak II - Ultimate Edition (v1.2 + 41 DLCs, MULTi6) [FitGirl Repack]";
+        let title = |news| toast_text(Locale::Tr, &[news]).map(|(title, _)| title).unwrap_or_default();
+        assert_eq!(title(News::Stopped { name: release.into(), stop: None }), "Trails through Daybreak II - Ultimate Edition kurulmadı");
+        assert_eq!(title(News::Installed { name: release.into(), library: None }), "Trails through Daybreak II - Ultimate Edition kuruldu");
+        assert_eq!(title(News::Finished { name: release.into(), planned: false }), format!("İndirme tamamlandı: {release}"), "the download keeps its name");
     }
 
     #[test]

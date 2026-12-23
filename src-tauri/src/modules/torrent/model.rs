@@ -142,6 +142,8 @@ pub struct SpeedSample {
 pub struct TorrentRow {
     pub id: usize,
     pub name: String,
+    /// The folder made for it.
+    pub folder: String,
     pub status: TorrentStatus,
     pub progress_bytes: u64,
     pub total_bytes: u64,
@@ -209,27 +211,64 @@ pub enum AutoInstallStage {
     /// The downloaded files are being deleted.
     Cleaning,
     Done,
-    /// The engine cannot install this download: nothing was started, the
-    /// user installs it from the dialog (the wizard never opens by itself).
+    /// It cannot install by itself (`stop` says why): the user installs it
+    /// from the dialog (the wizard never opens by itself).
     NeedsWizard,
     /// The chain stopped (`stop` says why); nothing was deleted.
     Stopped,
 }
 
-/// Why a chain stopped.
+/// Why a chain does not go on by itself: it stopped, or, for the last three,
+/// it needs the user from the start (`needsWizard`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutoInstallStop {
-    /// The UAC prompt was declined.
+    /// The UAC prompt was declined, or nobody answered it.
     PermissionDenied,
     InstallFailed,
     /// The engine's own check or the MD5 lists found a problem.
     VerifyFailed,
-    /// The folder may not be installed into (refused, overlaps the
-    /// download, or not empty).
+    /// The folder may not be installed into (refused, or overlaps the
+    /// download).
     NoTarget,
+    /// The game's folder holds files already: nothing installs over them by
+    /// itself.
+    NotEmpty,
     /// The game would not fit on the drive.
     NoSpace,
+    /// Not a repack (`setup_<game>.exe`): it installs in its own window.
+    OwnSetup,
+    /// Files the default installation needs were left out of the download.
+    MissingFiles,
+    /// The engine cannot open this repack, or could not before.
+    Unsupported,
+}
+
+/// Why a plan was let go: nothing in the download installs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanDrop {
+    /// Archives only: the user unpacks them.
+    Archive,
+    /// The game is ready to play.
+    Ready,
+    /// No installer and no game was found.
+    Unknown,
+}
+
+/// What comes after a download that just finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AfterDownload {
+    /// No plan: the user goes on from its card.
+    User,
+    /// In line to install by itself ("Bitince kur").
+    Install,
+    /// Planned, but only its own window installs it.
+    OwnSetup,
+    /// Planned, but the plan was let go.
+    #[serde(untagged)]
+    Dropped(PlanDrop),
 }
 
 /// A finished download's chain, on its card (`CompletedDownload.autoInstall`).
@@ -237,7 +276,8 @@ pub enum AutoInstallStop {
 #[serde(rename_all = "camelCase")]
 pub struct AutoInstallView {
     pub stage: AutoInstallStage,
-    /// Only when `stage` is `stopped`.
+    /// Only when `stage` is `stopped` or `needsWizard` (there `None` = a plan
+    /// of an older version, before the reason was kept).
     pub stop: Option<AutoInstallStop>,
     /// The game's folder.
     pub target: String,
@@ -356,6 +396,9 @@ pub struct CompletedDownload {
     /// The folder is still on disk.
     pub present: bool,
     pub kind: PayloadKind,
+    /// It brought an installer or archives (`payload::came_packed`): a game in
+    /// its folder was put there by them.
+    pub packed: bool,
     /// The installers to choose from, the biggest first.
     pub setups: Vec<SetupInfo>,
     /// Folder name proposed for the game.
@@ -365,6 +408,9 @@ pub struct CompletedDownload {
     /// The download's folder is the game's own (it was ready to play): its
     /// files are not setup files and are never deleted from here.
     pub in_place: bool,
+    /// A game of the library is played from these files (`played`): like
+    /// `in_place`, they are never deleted from here.
+    pub holds_game: bool,
     /// This version of the install engine could not unpack it: the dialog
     /// starts with the repack's wizard.
     pub engine_failed: bool,
@@ -375,13 +421,33 @@ pub struct CompletedDownload {
     pub setup_wiped: bool,
 }
 
-/// Payload of `vanta://torrent-completed`: the whole list, and the names of
-/// downloads that finished downloading just now (not released by hand).
+/// A download that finished downloading just now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JustFinished {
+    /// Its record.
+    pub id: i64,
+    pub name: String,
+    pub after: AfterDownload,
+}
+
+/// A plan let go other than at the finish `JustFinished` tells of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDropped {
+    pub name: String,
+    pub why: PlanDrop,
+}
+
+/// Payload of `vanta://torrent-completed`: the whole list, the downloads that
+/// finished downloading just now (not released by hand) and the plans let go
+/// since the last one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletedUpdate {
     pub items: Vec<CompletedDownload>,
-    pub just_finished: Vec<String>,
+    pub just_finished: Vec<JustFinished>,
+    pub plans_dropped: Vec<PlanDropped>,
 }
 
 /// A ready game was put in its place (or left where it is).
@@ -391,6 +457,19 @@ pub struct PlacedGame {
     pub folder: String,
     /// The old folder, when something in it could not be moved or deleted.
     pub leftover: Option<String>,
+    /// What the library answered; it never turns a finished move into an error.
+    pub library: InstallLibraryOutcome,
+    /// `Added` / `Already`: the game's id.
+    pub game_id: Option<String>,
+}
+
+/// The setup files of an installed game were deleted ("Temizle").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedSetup {
+    pub freed: u64,
+    /// The download stays in the list: its game is not in the library yet.
+    pub kept: bool,
 }
 
 /// A checked install folder and the room on its drive.
@@ -577,6 +656,14 @@ pub struct InstallProgress {
     /// Engine: the run ended while Vanta Deck was closed or cut off
     /// ("yarıda kaldı"); restored from its run folder at the next start.
     pub interrupted: bool,
+    /// "Kur ve unut" started it: its chain asks the library and tells the
+    /// user, `library` stays `None` here.
+    pub planned: bool,
+    /// What the library answered for a completed run the user started
+    /// (`Installs::answered`); `None` until then.
+    pub library: Option<InstallLibraryOutcome>,
+    /// `Added` / `Already`: the game's id.
+    pub game_id: Option<String>,
 }
 
 /// One component of a repack, as the engine's `probe` reads its installer.

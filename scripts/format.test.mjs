@@ -7,7 +7,7 @@ import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/main
 import { formatBytes, formatEta, formatPercent, formatSize, formatSpeed } from "../src/lib/format.ts";
 import { getT, resolveLocale, setLocale } from "../src/i18n/index.ts";
 import { decodeAlpha } from "./ink-png.mjs";
-import { isInstallProgress, justEnded, mergeInstall } from "../src/lib/install-progress.ts";
+import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgress, justEnded, landedElsewhere, mergeInstall } from "../src/lib/install-progress.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
   assert.equal(formatBytes(0), "0 B");
@@ -514,6 +514,9 @@ const snap = (runId, seq, phase, extra = {}) => ({
   report: null,
   partialCleanable: false,
   interrupted: false,
+  planned: false,
+  library: null,
+  gameId: null,
   ...extra,
 });
 
@@ -550,6 +553,7 @@ test("engine snapshots (Step 4.6c) pass the guard; malformed engine fields do no
     cancelRequested: true,
   });
   assert.ok(isInstallProgress(running));
+  assert.ok(isInstallProgress(snap(1, 4, "completed", { library: "added", gameId: "g" })));
   assert.ok(isInstallProgress(snap(1, 3, "completed", { engine: "arc", percent: 100, report })));
   assert.ok(isInstallProgress(snap(1, 3, "cancelled", { engine: "arc", partialCleanable: true, interrupted: true })));
   for (const [field, bad] of [
@@ -564,6 +568,9 @@ test("engine snapshots (Step 4.6c) pass the guard; malformed engine fields do no
     ["report", { ...report, problems: [1] }],
     ["partialCleanable", "yes"],
     ["interrupted", undefined],
+    ["planned", undefined],
+    ["library", "unknown"],
+    ["gameId", 7],
   ]) {
     assert.equal(isInstallProgress({ ...running, [field]: bad }), false, `${field}: ${JSON.stringify(bad)}`);
   }
@@ -591,4 +598,56 @@ test("the end of a run is announced once", () => {
   assert.equal(justEnded(done, snap(1, 4, "completed")), false);
   assert.equal(justEnded(null, done), false, "seen first after it ended (app reopened)");
   assert.equal(justEnded(running, snap(2, 5, "completed")), false, "another run");
+});
+
+test("a completed run is told once, with the library's answer; a planned one by its chain", () => {
+  const running = snap(1, 2, "running");
+  const done = snap(1, 3, "completed");
+  const answered = snap(1, 4, "completed", { library: "added", gameId: "g" });
+  const told = (...seen) => seen.slice(1).filter((next, i) => announcesEnd(seen[i], next)).length;
+  assert.equal(announcesEnd(running, done), false, "the library has not answered");
+  assert.equal(announcesEnd(done, answered), true);
+  assert.equal(told(running, done, answered, { ...answered, seq: 5 }), 1);
+  assert.equal(told(running, answered), 1, "the snapshot between them was not seen");
+  assert.equal(told(null, done, answered), 1, "the window opened while the library was asked");
+  assert.equal(told(null, answered), 0, "the app was opened after it was all over");
+  const planned = { planned: true };
+  assert.equal(told({ ...running, ...planned }, { ...done, ...planned }), 0);
+  for (const phase of ["cancelled", "failed", "uncertain"]) {
+    assert.equal(told(running, snap(1, 3, phase), snap(1, 4, phase)), 1, phase);
+    assert.equal(told({ ...running, ...planned }, snap(1, 3, phase, planned)), 0, `planned, ${phase}: its chain says it`);
+    assert.equal(endedAway(snap(1, 3, phase)), true, phase);
+    assert.equal(endedAway(snap(1, 3, phase, planned)), false, `planned, ${phase}, while the window slept`);
+  }
+  for (const [p, tells] of [[running, false], [done, false], [answered, true], [{ ...answered, ...planned }, false], [{ ...answered, dismissed: true }, false]]) {
+    assert.equal(endedAway(p), tells);
+  }
+
+  const next = snap(2, 5, "running");
+  assert.equal(announcesEnd(done, next), false);
+  assert.equal(endedUnanswered(done, next), true, "another install took the screen before the answer came");
+  assert.equal(endedUnanswered(answered, next), false);
+  assert.equal(endedUnanswered(done, answered), false);
+  assert.equal(endedUnanswered({ ...done, ...planned }, next), false);
+  assert.equal(endedUnanswered(null, next), false);
+});
+
+test("a damaged install is not told as a good one that only needs its program chosen", () => {
+  const report = (filesOk, problemCount) => ({ filesOk, filesMd5: 5, problemCount });
+  assert.equal(installedAs({ library: "pick", report: report(5, 0) }), "pick");
+  assert.equal(installedAs({ library: "pick", report: null }), "pick", "a wizard brings no report");
+  assert.equal(installedAs({ library: "pick", report: report(5, 3) }), "damaged");
+  assert.equal(installedAs({ library: "pick", report: report(4, 0) }), "damaged");
+  assert.equal(installedAs({ library: null, report: report(4, 0) }), "damaged", "another run came before the answer");
+  assert.equal(installedAs({ library: "added", report: report(5, 0) }), "added");
+});
+
+test("a wizard that closed well over an empty folder installed somewhere else", () => {
+  const closed = (extra) => landedElsewhere(snap(1, 3, "cancelled", { exitCode: 0, ...extra }));
+  assert.equal(closed({}), true);
+  assert.equal(closed({ exitCode: null }), true);
+  assert.equal(closed({ exitCode: 2 }), false, "cancelled in the wizard");
+  assert.equal(closed({ writtenBytes: 10 }), false);
+  assert.equal(closed({ engine: "arc" }), false);
+  assert.equal(closed({ phase: "completed" }), false);
 });

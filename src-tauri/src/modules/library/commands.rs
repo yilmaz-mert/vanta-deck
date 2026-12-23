@@ -92,6 +92,13 @@ pub async fn library_uninstall(
     library.uninstall(game_id, folder, method, keep_record).await
 }
 
+/// Shows the game's folder (from its record) selected in Explorer: what Vanta
+/// could not delete is deleted there.
+#[tauri::command]
+pub async fn library_reveal_folder(library: State<'_, Library>, game_id: String) -> AppResult<()> {
+    library.reveal_folder(game_id).await
+}
+
 /// Opens the game's PCGamingWiki or HowLongToBeat page; Rust builds the URL.
 #[tauri::command]
 pub async fn library_open_reference_link(library: State<'_, Library>, game_id: String, target: ReferenceTarget) -> AppResult<()> {

@@ -11,6 +11,7 @@
 //! Item bodies leave this module as structural blocks of plain text
 //! ([`patch_blocks`](super::patch_blocks)): the frontend never receives markup.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -208,6 +209,15 @@ pub(super) fn manifest_app_id(index: &Path, title: &str, install_dir: &Path) -> 
             .find(|g| normalize_title(&g.name) == key || Some(g.name.as_str()) == target)
             .and_then(|g| g.steam_id)
     })
+}
+
+/// The Steam id of each of `titles` in the manifest, by the game's own name:
+/// an alias ("BG3") may be a program's name as well.
+pub(super) fn manifest_app_ids(index: &Path, titles: &[String]) -> Vec<Option<u32>> {
+    let read = std::fs::read(index).ok().and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok());
+    let games: HashMap<String, u32> =
+        read.into_iter().flat_map(|index| index.games).filter_map(|g| Some((normalize_title(&g.name), g.steam_id?))).collect();
+    titles.iter().map(|title| games.get(&normalize_title(title)).copied()).collect()
 }
 
 /// Words a store may append to a game's name without it becoming another product.

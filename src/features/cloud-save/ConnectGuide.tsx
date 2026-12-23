@@ -1,125 +1,48 @@
-import { Check, ChevronDown, ExternalLink, LogIn, X } from "lucide-react";
+import { ChevronDown, ExternalLink, LogIn } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { useCloud } from "@/app/cloud";
-import { notify } from "@/app/notices";
-import { VantaLoader } from "@/components/brand/VantaLoader";
+import { type ConnectFailure, connectDrive, useCloud } from "@/app/cloud";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { getT, useT } from "@/i18n";
+import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
-import { errorMessage, ipc } from "@/lib/tauri";
+import { describeError } from "@/lib/error-text";
+import type { ConnectPhase } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { Step, WaitingForGoogle } from "./ConnectPanel";
 
 const SCOPE = <span className="numeric text-foreground">drive.file</span>;
 
-/**
- * A release carries Vanta Deck's own Google client (Step 16.26): one button.
- * The user's own client stays under "Advanced"; dev builds and forks have
- * only that.
- */
-export function ConnectGuide() {
-  const builtIn = useCloud((s) => s.status?.builtInClient ?? false);
-  return builtIn ? <QuickConnect /> : <OwnClientGuide className="mt-6" />;
-}
+const useFormFailure = (): ConnectFailure | null => useCloud((s) => (s.connectFailure?.from === "form" ? s.connectFailure : null));
 
-/** One consent flow at a time; `status.connecting` also covers a flow another panel started. */
-function useConnect() {
-  const connecting = useCloud((s) => s.status?.connecting ?? false);
-  const setStatus = useCloud((s) => s.setStatus);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  /** Empty id and secret: the stored own client, else the built-in one. */
-  const connect = async (clientId: string, secret: string): Promise<boolean> => {
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await ipc.cloud.connect(clientId, secret);
-      setStatus(next);
-      notify({ tone: "success", title: getT().cloud.connect.connected, message: next.accountEmail ?? undefined });
-      return true;
-    } catch (e) {
-      setError(errorMessage(e));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return { connect, error, waiting: busy || connecting };
-}
-
-function Waiting() {
+/** The way with an own Google client, folded at the bottom of the page. */
+export function AdvancedConnect({ waiting }: { waiting: ConnectPhase | null }) {
   const c = useT().cloud.connect;
-  return (
-    <div className="flex flex-1 flex-col px-5 pt-2 pb-5" aria-live="polite">
-      <div className="flex items-center gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3.5">
-        <VantaLoader size={16} className="shrink-0" />
-        <div className="min-w-0">
-          <p className="text-[13px] font-medium text-foreground">{c.waiting}</p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{c.waitingHint}</p>
-        </div>
-      </div>
-      <Button className="mt-4 self-start" onClick={() => void ipc.cloud.cancelConnect().catch(() => {})}>
-        <X />
-        {c.cancel}
-      </Button>
-    </div>
-  );
-}
-
-function QuickConnect() {
-  const c = useT().cloud.connect;
-  const ownStored = useCloud((s) => s.status?.clientConfigured ?? false);
-  const { connect, error, waiting } = useConnect();
-  const [advanced, setAdvanced] = useState(false);
-
+  const failure = useFormFailure();
+  const [open, setOpen] = useState(false);
+  // Its form's failure opens it, also after the page was left meanwhile.
+  const [seen, setSeen] = useState<ConnectFailure | null>(null);
+  if (failure !== seen) {
+    setSeen(failure);
+    if (failure) setOpen(true);
+  }
   return (
     <>
-      <Panel className="mt-6">
-        <PanelHeader title={c.title} />
-        {waiting ? (
-          <Waiting />
-        ) : (
-          <div className="px-5 pt-1 pb-5">
-            <p className="max-w-[64ch] text-[13px] leading-relaxed text-muted-foreground">{c.quickBody}</p>
-            <ul className="mt-3 flex flex-col gap-1.5">
-              {c.quickPoints.map((point) => (
-                <li key={point} className="flex gap-2.5 text-[13px] leading-relaxed text-muted-foreground">
-                  <Check className="mt-1 size-3.5 shrink-0 text-faint" aria-hidden />
-                  <span>
-                    <Rich text={point} values={{ scope: SCOPE }} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {error ? (
-              <p role="alert" className="mt-3 text-[13px] text-destructive">
-                {error}
-              </p>
-            ) : null}
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button variant="primary" onClick={() => void connect("", "")}>
-                <LogIn />
-                {c.withGoogle}
-              </Button>
-              {ownStored ? <span className="text-[12px] text-faint">{c.usesStored}</span> : null}
-            </div>
-          </div>
-        )}
-      </Panel>
-      <Button size="sm" variant="ghost" className="mt-3 self-start" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
+      <Button size="sm" variant="ghost" className="mt-6 ml-2 self-start" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {c.advanced}
-        <ChevronDown className={cn("transition-transform", advanced && "rotate-180")} />
+        <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
       </Button>
-      {advanced ? <OwnClientGuide className="mt-2" /> : null}
+      {open ? <OwnClientGuide className="mt-2" waiting={waiting} folded /> : null}
     </>
   );
 }
 
-/** A real sequence: the user does these steps in this order in Google Cloud Console. */
-function OwnClientGuide({ className }: { className: string }) {
+/**
+ * A real sequence: the user does these steps in this order in Google Cloud
+ * Console. `folded`: the page's own panel above it has the main button and
+ * says that Google is waited for.
+ */
+export function OwnClientGuide({ className, waiting, folded = false }: { className: string; waiting: ConnectPhase | null; folded?: boolean }) {
   const c = useT().cloud.connect;
   return (
     <div className={cn("grid grid-cols-12 gap-3", className)}>
@@ -130,45 +53,43 @@ function OwnClientGuide({ className }: { className: string }) {
         </p>
         <ol className="flex flex-col gap-4 px-5 pt-4 pb-5">
           {c.steps.map((step, i) => (
-            <li key={step.title} className="flex gap-3.5">
-              <span className="tabular-nums grid size-6 shrink-0 place-items-center rounded-md border border-hairline bg-elevated text-[12px] text-muted-foreground">
-                {i + 1}
-              </span>
-              <div className="min-w-0 pt-0.5">
-                <p className="text-[13px] font-medium text-foreground">{step.title}</p>
-                <p className="mt-0.5 max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{step.detail}</p>
-              </div>
-            </li>
+            <Step key={step.title} n={i + 1}>
+              <p className="text-[13px] font-medium text-foreground">{step.title}</p>
+              <p className="mt-0.5 max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{step.detail}</p>
+            </Step>
           ))}
         </ol>
       </Panel>
-      <ConnectForm />
+      <ConnectForm waiting={waiting} folded={folded} />
     </div>
   );
 }
 
-function ConnectForm() {
-  const c = useT().cloud.connect;
+function ConnectForm({ waiting, folded }: { waiting: ConnectPhase | null; folded: boolean }) {
+  const t = useT();
+  const c = t.cloud.connect;
   const stored = useCloud((s) => s.status?.clientConfigured ?? false);
-  const { connect, error, waiting } = useConnect();
+  const failure = useFormFailure();
+  const error = failure && describeError(failure.message, failure.coded, t);
   const [clientId, setClientId] = useState("");
   const [secret, setSecret] = useState("");
+  // Folded, the page's own button already uses a stored client.
+  const offersStored = stored && !folded;
+  // One filled button: the stored client's, until something is typed.
+  const storedFirst = offersStored && clientId.trim() === "" && secret.trim() === "";
 
-  const submit = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (await connect(clientId, secret)) {
-      setClientId("");
-      setSecret("");
-    }
+    void connectDrive("form", clientId, secret);
   };
 
   return (
     <Panel className="col-span-12 @4xl:col-span-5">
       <PanelHeader title={c.ownFormTitle} />
-      {waiting ? (
-        <Waiting />
+      {waiting && !folded ? (
+        <WaitingForGoogle phase={waiting} className="px-5 pt-2 pb-5" />
       ) : (
-        <form onSubmit={(e) => void submit(e)} className="flex flex-1 flex-col gap-3 px-5 pt-2 pb-5">
+        <form onSubmit={submit} className="flex flex-1 flex-col gap-3 px-5 pt-2 pb-5">
           <Field id="cloud-client-id" label="Client ID">
             <Input
               id="cloud-client-id"
@@ -196,16 +117,16 @@ function ConnectForm() {
           </Field>
           <p className="text-[12px] leading-relaxed text-faint">{c.stored}</p>
           <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
-            <Button type="submit" variant="primary" disabled={clientId.trim() === "" || secret.trim() === ""}>
-              <ExternalLink />
-              {c.inBrowser}
-            </Button>
-            {stored ? (
-              <Button onClick={() => void connect("", "")}>
+            {offersStored ? (
+              <Button variant={storedFirst ? "primary" : "secondary"} onClick={() => void connectDrive("form")}>
                 <LogIn />
                 {c.withStored}
               </Button>
             ) : null}
+            <Button type="submit" variant={folded || storedFirst ? "secondary" : "primary"} disabled={waiting !== null || clientId.trim() === "" || secret.trim() === ""}>
+              <ExternalLink />
+              {c.inBrowser}
+            </Button>
           </div>
         </form>
       )}

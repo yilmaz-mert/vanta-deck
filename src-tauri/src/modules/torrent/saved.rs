@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::model::{DownloadFailure, TorrentRow, TorrentStatus};
 use crate::core::clock::unix_now;
 use crate::core::error::AppResult;
-use crate::core::held_folders::{Held, Hold};
+use crate::core::held_folders::{Held, Hold, Holder};
 
 /// librqbit writes this once it has something to remember.
 const LIST: &str = "session.json";
@@ -87,7 +87,7 @@ impl NotLoaded {
     /// Its folder goes nowhere while the list names it: loaded again after a
     /// move, everything would be downloaded a second time into the old place.
     pub fn held(&self) -> Held {
-        Held { folder: self.saved.folder.clone(), hold: Hold::InUse }
+        Held { folder: self.saved.folder.clone(), hold: Hold::InUse(Holder::Download) }
     }
 
     /// Its row on the page. The list knows no name, only the folder made for it.
@@ -96,6 +96,7 @@ impl NotLoaded {
         TorrentRow {
             id: self.saved.id,
             name,
+            folder: self.saved.folder.to_string_lossy().into_owned(),
             status: TorrentStatus::Error,
             progress_bytes: 0,
             total_bytes: 0,

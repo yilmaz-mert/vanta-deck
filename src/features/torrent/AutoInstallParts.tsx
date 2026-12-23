@@ -4,11 +4,11 @@
  * chain on a finished download's card. Rust runs the chain; what each stage
  * looks like is decided in `auto-install-view.ts`.
  */
-import { Check, CircleAlert, CircleCheck, FolderInput, Hourglass, LibraryBig, PackageCheck, PackageOpen, ShieldCheck, X } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, FolderInput, Hourglass, LibraryBig, PackageCheck, PackageOpen, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { requestScan } from "@/app/library";
 import { notify } from "@/app/notices";
-import { formatEta, formatSize, useTorrents } from "@/app/torrents";
+import { formatEta, formatSize, retryAutoInstall, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -21,9 +21,10 @@ import { type AutoInstallView, dialogs, errorMessage, type InstallPlan, ipc, typ
 import { installBarState, installRatio, neverLoaded } from "@/lib/torrent-summary";
 import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
-import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, doneParts, isChainBusy, planEffects } from "./auto-install-view";
+import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, type DownloadFiles, doneParts, isChainBusy, planEffects } from "./auto-install-view";
 import { joinPath } from "./install-options";
 import { proposedInstallRoot } from "./InstallTarget";
+import { useInstalledGame } from "./use-installed-game";
 
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
 
@@ -309,9 +310,10 @@ function Steps({ chain }: { chain: AutoInstallView }) {
 }
 
 /** What is happening now, in one line. */
-function useSentence(chain: AutoInstallView): { icon: ReactNode; text: string } {
-  const a = useT().torrent.auto;
-  const key = chainSentence(chain);
+function useSentence(chain: AutoInstallView, files: DownloadFiles, game: string | null | undefined): { icon: ReactNode; text: string } {
+  const t = useT().torrent;
+  const a = t.auto;
+  const key = chainSentence(chain, files);
   const hourglass = <Hourglass className="size-3.5 shrink-0 text-faint" aria-hidden />;
   const loader = <VantaLoader size={14} />;
   const stop = <CircleAlert className="size-3.5 shrink-0" aria-hidden />;
@@ -328,11 +330,17 @@ function useSentence(chain: AutoInstallView): { icon: ReactNode; text: string } 
     case "cleaning":
       return { icon: loader, text: a.sentence[key] };
     case "done": {
-      const parts = doneParts(chain).map((part) => (part === "wiped" ? a.done.wiped(formatSize(chain.setupBytes)) : a.done[part]));
+      const parts = doneParts(chain, game).map((part) => (part === "wiped" ? a.done.wiped(formatSize(chain.setupBytes)) : a.done[part]));
       return { icon: <Check className="size-3.5 shrink-0 text-brand" aria-hidden />, text: [a.sentence.done, ...parts].join(" · ") };
     }
-    case "needsWizard":
-      return { icon: <PackageOpen className="size-3.5 shrink-0 text-brand" aria-hidden />, text: a.sentence.needsWizard };
+    case "ownSetup":
+    case "missingFiles":
+    case "unsupported":
+      return { icon: <PackageOpen className="size-3.5 shrink-0 text-brand" aria-hidden />, text: a.sentence[key] };
+    case "noFolder":
+      return { icon: stop, text: t.completed.folderMissing };
+    case "noSetup":
+      return { icon: stop, text: t.completed.unknown };
     case "verifyFailed":
       return { icon: stop, text: a.sentence.verifyFailed(chain.problems) };
     default:
@@ -382,6 +390,8 @@ function useEta(completedId: number, chain: AutoInstallView): string | null {
 
 const VARIANT: Record<ChainAction, "primary" | "secondary" | "ghost"> = {
   cancel: "ghost",
+  allow: "primary",
+  retry: "primary",
   install: "primary",
   details: "secondary",
   watch: "secondary",
@@ -391,35 +401,53 @@ const VARIANT: Record<ChainAction, "primary" | "secondary" | "ghost"> = {
 
 /**
  * Steps, the running step's bar, one status line and the buttons. `onInstall`
- * opens the download's install dialog (to install with the wizard, try
- * again, watch or see why the check failed).
+ * opens the download's install dialog (to install it by hand, try again,
+ * watch or see why the check failed); `files` = whether there is still
+ * something to open it for; `name` = the game's, as the download gives it.
  */
-export function ChainBody({ completedId, chain, onInstall }: { completedId: number; chain: AutoInstallView; onInstall: () => void }) {
+export function ChainBody({
+  completedId,
+  name,
+  chain,
+  files,
+  onInstall,
+}: {
+  completedId: number;
+  name: string;
+  chain: AutoInstallView;
+  files: DownloadFiles;
+  onInstall: () => void;
+}) {
   const t = useT().torrent;
   const a = t.auto;
   const openGame = useUiStore((s) => s.openGame);
-  const [busy, setBusy] = useState(false);
-  const sentence = useSentence(chain);
+  const [busy, setBusy] = useState<ChainAction | null>(null);
+  const game = useInstalledGame(chain.stage === "done" ? chain.target : null, name, chain.gameId);
+  const sentence = useSentence(chain, files, game);
   const eta = useEta(completedId, chain);
-  const warning = chainTone(chain) === "warning";
+  const warning = chainTone(chain, files) === "warning";
 
-  const cancel = () => {
-    setBusy(true);
-    void ipc.torrents
-      .cancelAutoInstall(completedId)
-      .catch(fail(a.cancelFailed))
-      .finally(() => setBusy(false));
+  const ask = (action: ChainAction, answer: Promise<unknown>) => {
+    setBusy(action);
+    void answer.finally(() => setBusy(null));
   };
   const run: Record<ChainAction, () => void> = {
-    cancel,
+    cancel: () => ask("cancel", ipc.torrents.cancelAutoInstall(completedId).catch(fail(a.cancelFailed))),
+    allow: () => ask("allow", retryAutoInstall(completedId)),
+    retry: () => ask("retry", retryAutoInstall(completedId)),
     install: onInstall,
     details: onInstall,
     watch: onInstall,
-    openGame: () => chain.gameId !== null && openGame(chain.gameId),
-    addToLibrary: () => requestScan(chain.target),
+    openGame: () => {
+      const id = game ?? chain.gameId;
+      if (id !== null) openGame(id);
+    },
+    addToLibrary: () => requestScan(chain.target, true),
   };
   const icon: Record<ChainAction, ReactNode> = {
     cancel: <X />,
+    allow: <ShieldCheck />,
+    retry: <RotateCcw />,
     install: <PackageOpen />,
     details: null,
     watch: null,
@@ -432,8 +460,9 @@ export function ChainBody({ completedId, chain, onInstall }: { completedId: numb
       {/* Done, the sentence below says it all (installed, in the library, setup files removed). */}
       {chain.stage === "done" ? null : <Steps chain={chain} />}
       <ChainProgress completedId={completedId} chain={chain} />
-      <div className="mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px]">
-        <span className={cn("flex min-w-0 items-start gap-1.5 leading-relaxed", warning ? "text-warning" : "text-muted-foreground")} title={chain.target}>
+      {/* Room for two lines from the start: a press that shortens the sentence does not pull up the cards below. */}
+      <div className={cn("mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px] leading-relaxed", chain.stage !== "done" && "min-h-[calc(2lh+--spacing(3))]")}>
+        <span className={cn("flex min-w-0 items-start gap-1.5", warning ? "text-warning" : "text-muted-foreground")} title={chain.target}>
           <span className="mt-[2px] shrink-0">{sentence.icon}</span>
           <span className="min-w-0">
             <Dotted text={sentence.text} />
@@ -446,9 +475,9 @@ export function ChainBody({ completedId, chain, onInstall }: { completedId: numb
           </span>
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {chainActions(chain).map((action) => (
-            <Button key={action} size="sm" variant={VARIANT[action]} disabled={action === "cancel" && busy} onClick={run[action]}>
-              {action === "cancel" && busy ? <VantaLoader size={14} /> : icon[action]}
+          {chainActions(chain, files, game).map((action) => (
+            <Button key={action} size="sm" variant={VARIANT[action]} disabled={busy !== null} onClick={run[action]}>
+              {action === busy ? <VantaLoader size={14} tone={VARIANT[action] === "primary" ? "mono" : "brand"} /> : icon[action]}
               {a.actions[action]}
             </Button>
           ))}

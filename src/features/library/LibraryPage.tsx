@@ -21,6 +21,7 @@ const AddGameDialog = lazy(() => import("./AddGameDialog").then((m) => ({ defaul
 export function LibraryPage() {
   const detailId = useUiStore((s) => s.detailGameId);
   const scanPath = useLibrary((s) => s.scanPath);
+  const scanInstalled = useLibrary((s) => s.scanInstalled);
   const addOpen = useLibraryView((s) => s.addOpen);
 
   return (
@@ -33,7 +34,7 @@ export function LibraryPage() {
         <LibraryGridView />
       )}
       <Suspense fallback={null}>
-        {scanPath ? <ScanPreviewDialog key={scanPath} path={scanPath} /> : null}
+        {scanPath ? <ScanPreviewDialog key={scanPath} path={scanPath} installed={scanInstalled} /> : null}
         {addOpen ? <AddGameDialog /> : null}
       </Suspense>
     </>

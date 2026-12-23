@@ -18,6 +18,7 @@ import { shortSavePath, storeSaveOfPaths } from "@/lib/stores";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
+import { lostText } from "./connect-view";
 import { BackupButton, Glow, JobBar, SaveStateLabel, SnapshotSlots, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
@@ -150,6 +151,7 @@ function IgnoreButton({ gameId, onChange }: { gameId: string; onChange: (g: Clou
 
 function NotConnectedPanel({ game, onChange }: { game: CloudGame | undefined; onChange: (g: CloudGame) => void }) {
   const t = useT().cloud;
+  const lost = useCloud((s) => (s.status?.connectionLost ? lostText(s.status.settings) : null));
   const navigate = useUiStore((s) => s.navigate);
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
@@ -158,18 +160,18 @@ function NotConnectedPanel({ game, onChange }: { game: CloudGame | undefined; on
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <StatusDot tone="idle" />
-            {t.game.notConnected}
+            {lost ? t.game.connectionLost : t.game.notConnected}
           </span>
         }
       />
       <div className="flex flex-1 flex-col px-5 pt-2 pb-5">
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {t.game.notConnectedBody}
+          {lost ? t.connect[lost] : t.game.notConnectedBody}
         </p>
         <div className="mt-auto flex flex-wrap gap-2 pt-4">
           <Button size="sm" onClick={() => navigate("cloud-save")}>
             <CloudUpload />
-            {t.game.connect}
+            {lost ? t.connect.reconnect : t.game.connect}
           </Button>
           {game && game.paths.length === 0 ? <IgnoreButton gameId={game.gameId} onChange={onChange} /> : null}
         </div>

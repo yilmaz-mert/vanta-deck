@@ -179,9 +179,9 @@ export function runButtons(install: Pick<InstallProgress, "engine" | "cancelRequ
 
 export type EndKind = "completed" | "cancelled" | "failed" | "uncertain" | "interrupted";
 
-/** How the finished view names a run; an `interrupted` run is its own state. */
+/** How the finished view names a run; an `interrupted` run is its own state, unless it had ended well before the app closed. */
 export function endKind(install: Pick<InstallProgress, "phase" | "interrupted">): EndKind {
-  if (install.interrupted) return "interrupted";
+  if (install.interrupted && install.phase !== "completed") return "interrupted";
   return install.phase === "running" ? "uncertain" : install.phase;
 }
 
@@ -190,7 +190,7 @@ export function endKind(install: Pick<InstallProgress, "phase" | "interrupted">)
  * engine failed on its own, `offered` when the run was only cut off.
  */
 export function wizardStep(install: Pick<InstallProgress, "engine" | "phase" | "interrupted">): "recommended" | "offered" | null {
-  if (install.engine !== "arc") return null;
+  if (install.engine !== "arc" || install.phase === "completed") return null;
   if (install.interrupted) return "offered";
   return install.phase === "failed" ? "recommended" : null;
 }

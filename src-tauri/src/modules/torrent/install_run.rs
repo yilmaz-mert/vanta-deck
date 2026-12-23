@@ -33,6 +33,8 @@
 //!   [`Installs::kept_entries`]: the library entries that were there first.
 //! - [`Installs::restore`]: a run that ended while the app was closed
 //!   (`sidecar::RunDir::unfinished`) shown again, as `interrupted`.
+//! - [`Installs::answered`]: what the library said of the completed run on
+//!   screen, once; it never makes a run "running" again.
 //! - [`Installs::status`], [`Installs::is_running_for`],
 //!   [`Installs::finished_target`], [`Installs::forget`]: what the service
 //!   needs to know about the run on screen.
@@ -55,6 +57,7 @@ use super::model::{ComponentAudit, InstallEngine, InstallPhase, InstallProgress}
 use super::sidecar::{RunDir, RunMeta};
 use crate::core::elevate::{self, StartPriority};
 use crate::core::error::{AppError, AppResult};
+use crate::core::event_bus::InstallLibraryOutcome;
 use crate::core::inno;
 
 /// A running repack installer (`InstallProgress`), about every 2 s.
@@ -251,6 +254,15 @@ impl Installs {
         lock(&self.inner.engine_run).as_ref().filter(|info| info.run == run).map(|info| info.kept.clone()).unwrap_or_default()
     }
 
+    /// Some of run `run`'s unfinished files could not be deleted. Deleting the
+    /// others changed the folders: that is nothing new in there, so the next try
+    /// is not refused for it.
+    pub fn partly_removed(&self, run: u64) {
+        if let Some(info) = lock(&self.inner.engine_run).as_mut().filter(|info| info.run == run && info.kept.ended_at.is_some()) {
+            info.kept.ended_at = Some(SystemTime::now());
+        }
+    }
+
     /// After the unfinished files of run `run` were removed.
     pub fn partial_removed(&self, run: u64) -> Option<InstallProgress> {
         let mut current = lock(&self.inner.current);
@@ -259,6 +271,19 @@ impl Installs {
         progress.written_bytes = 0;
         self.send(progress);
         Some(progress.clone())
+    }
+
+    /// The library's answer for run `run`: only while it is the one on
+    /// screen, completed and not answered yet (`false` otherwise). Not from
+    /// inside the emitter: the state is locked there.
+    pub fn answered(&self, run: u64, outcome: InstallLibraryOutcome, game_id: Option<String>) -> bool {
+        let mut current = lock(&self.inner.current);
+        let waiting = |p: &&mut InstallProgress| p.run_id == run && p.phase == InstallPhase::Completed && p.library.is_none();
+        let Some(progress) = current.as_mut().filter(waiting) else { return false };
+        progress.library = Some(outcome);
+        progress.game_id = game_id.filter(|_| outcome != InstallLibraryOutcome::Pick);
+        self.send(progress);
+        true
     }
 
     /// Shows a run that ended while the app was closed (read back from its
@@ -649,6 +674,9 @@ pub fn new_progress(
         report: None,
         partial_cleanable: false,
         interrupted: false,
+        planned: false,
+        library: None,
+        game_id: None,
     }
 }
 
@@ -998,6 +1026,16 @@ mod tests {
         assert_eq!((run, target, fresh), (1, PathBuf::from(r"D:\Games\Game"), true));
         let kept = installs.kept_entries(run);
         assert!(kept.places.is_empty() && kept.ended_at.is_none(), "how it started is not known any more");
+        installs.partly_removed(run);
+        assert!(installs.kept_entries(run).ended_at.is_none(), "a clean-up does not make up for it");
+        let ended = SystemTime::now() - Duration::from_secs(60);
+        if let Some(info) = lock(&installs.inner.engine_run).as_mut() {
+            info.kept.ended_at = Some(ended);
+        }
+        installs.partly_removed(run + 1);
+        assert_eq!(installs.kept_entries(run).ended_at, Some(ended), "another run's");
+        installs.partly_removed(run);
+        assert!(installs.kept_entries(run).ended_at > Some(ended), "what our own clean-up changed is nothing new");
         assert!(installs.partial_removed(run).is_some_and(|p| !p.partial_cleanable));
         assert!(installs.partial_target(3).is_err(), "cleaned once");
 
@@ -1026,6 +1064,38 @@ mod tests {
         assert!(matches!(installs.cancel(8), Err(AppError::Conflict(_))), "a wizard is cancelled in its own window");
         assert!(matches!(installs.cancel(9), Err(AppError::NotFound(_))));
         assert!(installs.dismiss(8).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_completed_run_takes_one_answer_and_no_answer_starts_it_again() -> AppResult<()> {
+        let game = || Some("g1".to_owned());
+        let ended = |installs: &Installs, phase: InstallPhase| {
+            if let Some(run) = lock(&installs.inner.current).as_mut() {
+                run.phase = phase;
+            }
+        };
+        for phase in [InstallPhase::Running, InstallPhase::Cancelled, InstallPhase::Failed, InstallPhase::Uncertain] {
+            let (installs, sent) = recorder();
+            let slot = installs.claim()?;
+            let shown = installs.publish_start(&slot, progress(7));
+            ended(&installs, phase);
+            let before = lock(&sent).len();
+            assert!(!installs.answered(shown.run_id, InstallLibraryOutcome::Added, game()), "{phase:?}");
+            let now = installs.status().ok_or_else(|| AppError::NotFound("run".into()))?;
+            assert!(now.phase == phase && now.library.is_none() && now.game_id.is_none());
+            assert_eq!(lock(&sent).len(), before, "nothing is sent");
+        }
+
+        let (installs, _) = recorder();
+        let slot = installs.claim()?;
+        let run = installs.publish_start(&slot, progress(7)).run_id;
+        ended(&installs, InstallPhase::Completed);
+        assert!(!installs.answered(run + 1, InstallLibraryOutcome::Added, game()), "another run");
+        assert!(installs.answered(run, InstallLibraryOutcome::Added, game()));
+        assert!(!installs.answered(run, InstallLibraryOutcome::Pick, None), "answered once");
+        let now = installs.status().ok_or_else(|| AppError::NotFound("run".into()))?;
+        assert!(now.phase == InstallPhase::Completed && now.library == Some(InstallLibraryOutcome::Added) && now.game_id == game());
         Ok(())
     }
 }

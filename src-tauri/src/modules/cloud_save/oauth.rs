@@ -5,9 +5,9 @@
 //!   `state` value, from the OS CSPRNG.
 //! - [`authorization_url`] builds the consent URL (`drive.file` +
 //!   `userinfo.email`, `access_type=offline`, `prompt=consent`).
-//! - [`wait_for_code`] serves `http://127.0.0.1:<port>` until a request
-//!   with the right `state` arrives (wrong-state requests are answered with
-//!   400 and ignored), the user denies, the flow is cancelled or it times out.
+//! - [`parse_callback`] reads what a request to the loopback address means;
+//!   `consent` serves that address and answers the browser.
+//! - [`Grant::require_drive`]: Google lets the user sign in without giving Drive.
 //! - [`GoogleAuth`] holds the token lifecycle: code exchange, cached access
 //!   token with refresh (one refresh at a time), revoke. Tokens live only in
 //!   Credential Manager and memory; nothing here logs or formats one, and no
@@ -26,10 +26,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio::sync::Notify;
 
+use super::consent::drive_not_ticked;
 use crate::core::clock::unix_now;
 use crate::core::error::{AppError, AppResult};
 use crate::core::secrets::{self, SecretKey};
@@ -39,11 +37,10 @@ const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
-pub const SCOPE_DRIVE_FILE: &str = "https://www.googleapis.com/auth/drive.file";
+const SCOPE_DRIVE_FILE: &str = "https://www.googleapis.com/auth/drive.file";
 const SCOPE_EMAIL: &str = "https://www.googleapis.com/auth/userinfo.email";
 /// Refresh this long before the access token actually expires.
 const EXPIRY_MARGIN_SECS: i64 = 120;
-const MAX_REQUEST_BYTES: usize = 8 * 1024;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
@@ -204,64 +201,6 @@ pub fn parse_callback(request_line: &str, expected_state: &str) -> Callback {
     }
 }
 
-const PAGE_DONE: &str = "<!doctype html><meta charset=utf-8><title>Vanta Deck</title><body style=\"font:15px system-ui;background:#09090b;color:#fafafa;display:grid;place-items:center;height:90vh\"><div><h1 style=\"font-size:20px\">Google Drive bağlandı</h1><p style=\"color:#a1a1aa\">Bu sekmeyi kapatıp Vanta Deck'e dönebilirsin.</p></div>";
-const PAGE_DENIED: &str = "<!doctype html><meta charset=utf-8><title>Vanta Deck</title><body style=\"font:15px system-ui;background:#09090b;color:#fafafa;display:grid;place-items:center;height:90vh\"><div><h1 style=\"font-size:20px\">Bağlantı tamamlanmadı</h1><p style=\"color:#a1a1aa\">Vanta Deck'e dönüp yeniden deneyebilirsin.</p></div>";
-
-async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
-}
-
-async fn read_request_line(stream: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 1024];
-    while !buf.windows(2).any(|w| w == b"\r\n") && buf.len() < MAX_REQUEST_BYTES {
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await.ok()?.ok()?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-    let text = String::from_utf8_lossy(&buf);
-    text.split("\r\n").next().map(str::to_owned)
-}
-
-/// Serves the loopback redirect until the authorization code arrives.
-pub async fn wait_for_code(listener: TcpListener, state: &str, cancel: &Notify, timeout: Duration) -> AppResult<String> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let accepted = tokio::select! {
-            accepted = listener.accept() => accepted,
-            () = cancel.notified() => return Err(AppError::Conflict("Bağlantı iptal edildi".into())),
-            () = tokio::time::sleep_until(deadline) => {
-                return Err(AppError::Remote("Google onayı zaman aşımına uğradı; yeniden dene".into()))
-            }
-        };
-        let Ok((mut stream, _)) = accepted else { continue };
-        let Some(line) = read_request_line(&mut stream).await else { continue };
-        match parse_callback(&line, state) {
-            Callback::Code(code) => {
-                respond(&mut stream, "200 OK", PAGE_DONE).await;
-                return Ok(code);
-            }
-            Callback::Denied(error) => {
-                respond(&mut stream, "200 OK", PAGE_DENIED).await;
-                let message = if error == "access_denied" { "Google erişimi reddedildi".to_owned() } else { format!("Google yetkilendirme hatası: {}", error.chars().take(60).collect::<String>()) };
-                return Err(AppError::Remote(message));
-            }
-            Callback::WrongState => {
-                tracing::warn!("ignored an OAuth redirect with an unexpected state");
-                respond(&mut stream, "400 Bad Request", PAGE_DENIED).await;
-            }
-            Callback::Other => respond(&mut stream, "404 Not Found", "").await,
-        }
-    }
-}
-
 // ── Tokens ────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -298,12 +237,29 @@ struct TokenError {
 pub struct Grant {
     access: AccessToken,
     refresh: String,
-    pub scopes: Vec<String>,
+    scopes: Vec<String>,
 }
 
 impl Grant {
     pub fn access_token(&self) -> &str {
         &self.access.token
+    }
+
+    /// Fails when the box for Drive on Google's page was left empty.
+    pub fn require_drive(&self) -> AppResult<()> {
+        if self.scopes.iter().any(|s| s == SCOPE_DRIVE_FILE) { Ok(()) } else { Err(drive_not_ticked()) }
+    }
+}
+
+#[cfg(test)]
+impl Grant {
+    /// What Google would grant for `scope` (words with a space between them).
+    pub fn of_scope(scope: &str) -> Self {
+        Self {
+            access: AccessToken { token: "t".into(), expires_at: 0 },
+            refresh: "r".into(),
+            scopes: scope.split(' ').map(str::to_owned).collect(),
+        }
     }
 }
 
@@ -574,44 +530,12 @@ mod tests {
         Ok(())
     }
 
-    async fn send(port: u16, request: &str) -> AppResult<String> {
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
-        stream.write_all(request.as_bytes()).await?;
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).await?;
-        Ok(reply)
-    }
-
-    #[tokio::test]
-    async fn the_loopback_server_ignores_forged_redirects_until_the_real_one() -> AppResult<()> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let port = listener.local_addr()?.port();
-        let cancel = Notify::new();
-        let server = wait_for_code(listener, "good-state", &cancel, Duration::from_secs(10));
-        let client = async {
-            let forged = send(port, "GET /?state=bad&code=evil HTTP/1.1\r\nHost: x\r\n\r\n").await?;
-            assert!(forged.starts_with("HTTP/1.1 400"));
-            let favicon = send(port, "GET /favicon.ico HTTP/1.1\r\n\r\n").await?;
-            assert!(favicon.starts_with("HTTP/1.1 404"));
-            let real = send(port, "GET /?state=good-state&code=real HTTP/1.1\r\n\r\n").await?;
-            assert!(real.starts_with("HTTP/1.1 200"));
-            AppResult::Ok(())
-        };
-        let (code, sent) = tokio::join!(server, client);
-        sent?;
-        assert_eq!(code?, "real");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_loopback_server_stops_on_cancel_and_timeout() -> AppResult<()> {
-        let cancel = Notify::new();
-        cancel.notify_one();
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        assert!(matches!(wait_for_code(listener, "s", &cancel, Duration::from_secs(10)).await, Err(AppError::Conflict(_))));
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let never = Notify::new();
-        assert!(matches!(wait_for_code(listener, "s", &never, Duration::from_millis(50)).await, Err(AppError::Remote(_))));
-        Ok(())
+    #[test]
+    fn a_grant_without_the_drive_box_is_refused() {
+        let grant = Grant::of_scope;
+        assert!(grant(&format!("openid {SCOPE_EMAIL} {SCOPE_DRIVE_FILE}")).require_drive().is_ok());
+        let refused = grant(&format!("openid {SCOPE_EMAIL}")).require_drive();
+        assert!(refused.is_err_and(|err| err.code().is_some_and(|c| c.code == "cloud.driveNotTicked")));
+        assert!(grant("").require_drive().is_err());
     }
 }

@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowRight, ArrowUp, Check, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
@@ -16,7 +17,7 @@ import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { getT, useT } from "@/i18n";
 import { Dot, Dotted, Rich } from "@/i18n/rich";
-import { dialogs, errorMessage, events, ipc, type TorrentRow } from "@/lib/tauri";
+import { dialogs, errorMessage, events, IpcCallError, ipc, type TorrentRow } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { neverLoaded, rowBarState, rowRatio } from "@/lib/torrent-summary";
@@ -26,6 +27,7 @@ import { CompletedDownloads } from "./CompletedDownloads";
 import { classifyDrop, rejectionMessage } from "./drop";
 import { DiskStrip } from "./DiskStrip";
 import { InstallDialog } from "./InstallDialog";
+import { holdsLibraryGame, sharesFolder } from "./library-game";
 import { PieceMapBar } from "./PieceMapBar";
 import { ReadyGameDialog } from "./ReadyGameDialog";
 import { RemoveFilesDialog } from "./RemoveFilesDialog";
@@ -38,8 +40,10 @@ async function removeTorrent(row: TorrentRow, deleteFiles: boolean): Promise<boo
     notify({ tone: "success", title: deleteFiles ? n.removedWithFiles : n.removed, message: row.name });
     return true;
   } catch (e) {
-    notify({ tone: "error", title: n.removeFailed, message: errorMessage(e) });
-    return false;
+    // It is not a running download any more, only some of its files are still there.
+    const left = e instanceof IpcCallError && (e.coded?.code === "torrent.filesLeft" || e.coded?.code === "torrent.filesKept");
+    notify({ tone: "error", title: left ? n.filesLeft : n.removeFailed, message: errorMessage(e) });
+    return left;
   }
 }
 
@@ -85,6 +89,8 @@ export function DownloadsPage() {
   // Only somebody who has never finished a download still has the firewall's question ahead.
   const firstAhead = useTorrents((s) => s.completed?.length === 0 && s.session.completed === 0);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
+  const played = useLibrary((s) => removing !== null && holdsLibraryGame(s.games, removing.folder));
+  const shared = useTorrents((s) => removing !== null && sharesFolder(removing.folder, s.rows ?? [], s.completed ?? []));
   // By id: the dialog follows the list (and closes once the download is cleaned up).
   const [installFor, setInstallFor] = useState<number | null>(null);
   const installing = completed?.find((c) => c.id === installFor) ?? null;
@@ -134,8 +140,8 @@ export function DownloadsPage() {
           removing && {
             name: removing.name,
             title: t.page.removeTitle,
-            warning: neverLoaded(removing) ? null : t.page.deleteBody,
-            note: t.page.removeNotLoaded,
+            warning: neverLoaded(removing) || played || shared ? null : t.page.deleteBody,
+            note: neverLoaded(removing) ? t.page.removeNotLoaded : played ? t.completed.playedRemove : t.completed.sharedRemove,
             remove: (deleteFiles) => removeTorrent(removing, deleteFiles),
           }
         }

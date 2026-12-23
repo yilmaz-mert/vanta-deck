@@ -19,7 +19,7 @@ registerCommandProvider("cloud-save", () => {
     return [
       {
         id: "cloud:connect",
-        title: c.connect,
+        title: status.connectionLost ? c.reconnect : c.connect,
         group: GROUP,
         icon: CloudUpload,
         keywords: c.connectKeywords,

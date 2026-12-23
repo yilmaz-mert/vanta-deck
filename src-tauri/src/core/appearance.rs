@@ -137,7 +137,8 @@ pub enum Locale {
 }
 
 impl Locale {
-    fn tag(self) -> &'static str {
+    /// The BCP 47 tag, for `lang` attributes.
+    pub fn tag(self) -> &'static str {
         match self {
             Self::Tr => "tr",
             Self::En => "en",

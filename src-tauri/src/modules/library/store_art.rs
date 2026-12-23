@@ -27,7 +27,7 @@ use crate::core::net::{self, NetError, Validators};
 use crate::core::steam_pictures::{Assets, STORE_ITEMS, STORE_SEARCH, assets_query, classic, hashed, parse_assets, parse_search};
 use crate::core::title::normalize_title;
 
-const XBOX_SEARCH: &str = "https://displaycatalog.mp.microsoft.com/v7.0/productFamilies/autosuggest";
+pub(super) const XBOX_SEARCH: &str = "https://displaycatalog.mp.microsoft.com/v7.0/productFamilies/autosuggest";
 const XBOX_PRODUCTS: &str = "https://displaycatalog.mp.microsoft.com/v7.0/products";
 const XBOX_IMAGES: &str = "//store-images.s-microsoft.com/image/";
 /// More words of an edition's name, taken off (and at the Xbox store: let
@@ -39,7 +39,7 @@ const MINECRAFT_EDITIONS: &[&str] = &["java", "bedrock"];
 /// What the Xbox store appends to a game's name: an edition or what it runs
 /// on. A number only as part of the latter, so `Mortal Kombat 11` is never an
 /// edition of `Mortal Kombat`.
-fn xbox_appends(previous: &str, word: &str) -> bool {
+pub(super) fn xbox_appends(previous: &str, word: &str) -> bool {
     match word {
         "for" | "windows" | "pc" | "xbox" | "and" => true,
         "one" | "series" => previous == "xbox",
@@ -262,7 +262,7 @@ fn no_answer(store: &str) -> AppError {
 
 /// "The Witcher 3 Game of the Year Edition" → "The Witcher 3". Only for a name
 /// that ends by saying it is an edition: "The Final Cut" is a name.
-fn without_edition(title: &str) -> Option<String> {
+pub(super) fn without_edition(title: &str) -> Option<String> {
     let mut words: Vec<&str> = title.split_whitespace().collect();
     if !words.last().is_some_and(|w| matches!(normalize_title(w).as_str(), "edition" | "goty")) {
         return None;
@@ -309,7 +309,7 @@ struct XboxFound {
 }
 
 /// `(product id, name)` of the games in a search answer.
-fn parse_xbox_search(body: &[u8]) -> AppResult<Vec<(String, String)>> {
+pub(super) fn parse_xbox_search(body: &[u8]) -> AppResult<Vec<(String, String)>> {
     let answer: XboxSearch = serde_json::from_slice(body).map_err(|_| no_answer("Xbox"))?;
     let is_id = |id: &str| !id.is_empty() && id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric());
     let found = answer.results.into_iter().flat_map(|family| family.products);

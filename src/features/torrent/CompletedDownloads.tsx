@@ -4,6 +4,7 @@ import { requestScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useReadyMove } from "@/app/ready-move";
 import { formatSize, useTorrents } from "@/app/torrents";
+import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { InstallLine } from "@/components/game/InstallLine";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +19,9 @@ import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { ChainBadge, ChainBody } from "./AutoInstallParts";
 import { isChainBusy } from "./auto-install-view";
+import { holdsLibraryGame } from "./library-game";
 import { RemoveCompletedDialog } from "./RemoveCompletedDialog";
+import { useInstalledGame } from "./use-installed-game";
 
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
 
@@ -51,13 +54,6 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
   );
 }
 
-/** Whether a game of the library lives in `folder`. */
-function holdsLibraryGame(games: readonly { installDir: string }[], folder: string): boolean {
-  const key = (path: string) => `${path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()}\\`;
-  const own = key(folder);
-  return games.some((g) => key(g.installDir).startsWith(own));
-}
-
 /** What was found in the folder, in one line. */
 function Found({ icon, title, children }: { icon?: ReactNode; title?: string | undefined; children: ReactNode }) {
   return (
@@ -87,6 +83,10 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
   // run that did not finish has its own line.
   const installed = item.installed;
   // An installed card says when it was installed. The download's own numbers are in its tooltip: its size beside "Installed" read as the game's.
+  // The game it was installed as, whatever became of the downloaded files since.
+  const game = useInstalledGame(installed?.folder ?? null, item.suggestedName, install?.gameId);
+  const askingLibrary = install?.phase === "completed" && !install.planned && install.library === null;
+  const toLibrary = installed !== null && chain === null && !working && !askingLibrary && game !== undefined;
   const settled = installed !== null && chain === null && !working && !item.inPlace;
   const finished = dateFormat(DATE).format(new Date(item.completedAt * 1000));
   const meta = t.completed.meta(formatSize(item.totalBytes), item.fileCount, finished);
@@ -144,7 +144,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
         </div>
       </div>
 
-      {chain ? <ChainBody completedId={item.id} chain={chain} onInstall={onInstall} /> : null}
+      {chain ? <ChainBody completedId={item.id} name={item.suggestedName} chain={chain} files={!item.present ? "noFolder" : setup === null ? "noSetup" : "ok"} onInstall={onInstall} /> : null}
       {!chain && running && install ? <InstallLine install={install} className="mt-3" /> : null}
       <div className={cn("mt-auto flex min-w-0 items-center gap-3 pt-3 text-[12px]", chain && "hidden")}>
         {item.setupWiped && !item.present ? (
@@ -162,7 +162,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
           <span className="numeric min-w-0 truncate text-faint" title={install.target}>
             {install.target}
           </span>
-        ) : install?.interrupted ? (
+        ) : install?.interrupted && install.phase !== "completed" ? (
           <span className="flex min-w-0 items-center gap-1.5 text-warning">
             <CircleAlert className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">{t.completed.interrupted}</span>
@@ -197,10 +197,15 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             {t.completed.openFolder}
           </Button>
         ) : null}
-        {item.present && item.inPlace && !moving && !inLibrary ? (
-          <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => requestScan(item.folder)}>
+        {toLibrary ? (
+          <Button
+            size="sm"
+            variant={game === null ? "secondary" : "ghost"}
+            className="ml-auto shrink-0"
+            onClick={() => (game === null ? requestScan(installed.folder, true) : useUiStore.getState().openGame(game))}
+          >
             <LibraryBig />
-            {t.completed.addToLibrary}
+            {game === null ? t.completed.addToLibrary : t.auto.actions.openGame}
           </Button>
         ) : null}
         {moving || (item.present && item.kind === "ready" && !item.inPlace && !inLibrary) ? (
@@ -210,7 +215,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
           </Button>
         ) : null}
         {item.present && setup && !item.inPlace ? (
-          <Button size="sm" variant={running || install ? "secondary" : installed ? "ghost" : "primary"} className="ml-auto shrink-0" onClick={onInstall}>
+          <Button size="sm" variant={running || install ? "secondary" : installed ? "ghost" : "primary"} className={cn("shrink-0", !toLibrary && "ml-auto")} onClick={onInstall}>
             {installed && !install ? <RotateCcw /> : <PackageOpen />}
             {running ? t.completed.watchInstall : install ? t.completed.installResult : installed ? t.completed.reinstall : t.completed.startInstall}
           </Button>

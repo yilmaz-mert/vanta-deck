@@ -8,7 +8,7 @@ import { useUiStore } from "@/app/ui-store";
 import { registerCommandProvider } from "@/features/command-palette/commandRegistry";
 import { getT } from "@/i18n";
 import { ipc, type PlayState } from "@/lib/tauri";
-import { useLibraryView } from "./library-view";
+import { openAddGame, useLibraryView } from "./library-view";
 
 /** How many games the palette starts with. */
 const RECENT = 4;
@@ -34,10 +34,7 @@ registerCommandProvider("library", () => {
       group: c.group,
       icon: FilePlus2,
       keywords: c.addKeywords,
-      perform: () => {
-        useUiStore.getState().navigate("library");
-        useLibraryView.getState().setAddOpen(true);
-      },
+      perform: openAddGame,
     },
   ];
 

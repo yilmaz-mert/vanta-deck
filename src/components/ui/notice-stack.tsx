@@ -60,7 +60,7 @@ export function NoticeStack({
               role={notice.tone === "error" ? "alert" : "status"}
               className="pointer-events-auto flex items-start gap-3 rounded-xl border border-card-border bg-popover p-3.5 shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-float)]"
             >
-              <Icon className={cn("mt-px size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
+              <Icon className={cn("mt-0.5 size-4 shrink-0", ICON_TONE[notice.tone])} aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-medium break-words text-foreground">{notice.title}</p>
                 {notice.message || notice.aside ? (

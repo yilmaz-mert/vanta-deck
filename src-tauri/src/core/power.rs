@@ -57,7 +57,7 @@ pub fn parse_active_name(output: &str) -> Option<String> {
 }
 
 /// A System32 tool's path: the system copy, not whatever the PATH finds first.
-fn system_tool(exe: &str) -> std::path::PathBuf {
+pub(super) fn system_tool(exe: &str) -> std::path::PathBuf {
     let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     std::path::Path::new(&system_root).join("System32").join(exe)
 }

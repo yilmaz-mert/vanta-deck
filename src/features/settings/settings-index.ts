@@ -67,7 +67,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "cloud-timing", title: c.delay, more: [] },
         { id: "cloud-timing", title: c.keep, more: [] },
         { id: "cloud-manifest", title: c.manifest, more: ["Ludusavi", "PCGamingWiki"] },
-        { id: "cloud-account", title: c.account, more: ["Google Drive", c.connect, c.disconnect] },
+        { id: "cloud-account", title: c.account, more: ["Google Drive", c.connect, c.reconnect, c.disconnect] },
       ];
     }
     case "catalog": {

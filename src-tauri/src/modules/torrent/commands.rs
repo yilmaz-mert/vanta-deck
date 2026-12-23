@@ -5,7 +5,7 @@ use tauri::State;
 
 use super::installer::VerifyReport;
 use super::model::{
-    CompletedDownload, DestinationSpace, InspectSource, InstallOptionsInput, InstallPlan, InstallProgress, InstallTarget, PartialInstall, PlacedGame,
+    CompletedDownload, DeletedSetup, DestinationSpace, InspectSource, InstallOptionsInput, InstallPlan, InstallProgress, InstallTarget, PartialInstall, PlacedGame,
     ProbeReport, TorrentRow, TorrentSettings, TorrentSettingsInput,
 };
 use super::service::Torrents;
@@ -47,6 +47,14 @@ pub async fn torrent_set_install_plan(torrents: State<'_, Torrents>, id: usize, 
 #[tauri::command]
 pub async fn torrent_cancel_auto_install(torrents: State<'_, Torrents>, id: i64) -> AppResult<()> {
     torrents.cancel_auto_install(id).await
+}
+
+/// "İzin ver ve kur" / "Yeniden dene" on a chain that stopped for want of
+/// Windows' permission or of room: back in line with the same choices. In any
+/// other state nothing changes.
+#[tauri::command]
+pub async fn torrent_retry_auto_install(torrents: State<'_, Torrents>, id: i64) -> AppResult<()> {
+    torrents.retry_auto_install(id).await
 }
 
 /// The room for a new download (`None` = the settings' folder). Reads only;
@@ -110,6 +118,13 @@ pub async fn torrent_completed_list(torrents: State<'_, Torrents>) -> AppResult<
 #[tauri::command]
 pub async fn torrent_completed_remove(torrents: State<'_, Torrents>, id: i64, delete_files: bool) -> AppResult<u64> {
     torrents.remove_completed(id, delete_files).await
+}
+
+/// "Temizle" in the install's result window: only the downloaded files go;
+/// the record stays while its game is not in the library.
+#[tauri::command]
+pub async fn torrent_delete_setup(torrents: State<'_, Torrents>, id: i64) -> AppResult<DeletedSetup> {
+    torrents.delete_setup(id).await
 }
 
 #[tauri::command]

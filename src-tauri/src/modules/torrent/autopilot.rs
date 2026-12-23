@@ -6,7 +6,8 @@
 //! # Interface
 //! - Plans of running downloads, by torrent ([`Autopilot::set_plan`],
 //!   [`Autopilot::drop_plan`], [`Autopilot::planned`]). A finished one becomes
-//!   a chain ([`Autopilot::enqueue`]) and leaves the plans.
+//!   a chain ([`Autopilot::enqueue`]) and leaves the plans; one that brought
+//!   nothing to install (an archive, a ready game) becomes none ([`installs_alone`]).
 //! - [`Autopilot::pump`]: the oldest chain in line starts when nothing else
 //!   installs, no other chain runs and no game is open; the others say what
 //!   they wait for. One at a time (the install slot is single).
@@ -15,6 +16,9 @@
 //!   check of every file) → `done`. A declined UAC prompt, a failed install or check, a
 //!   folder that may not be used stops it (`stopped`); a download the engine
 //!   cannot install never starts (`needsWizard`): the wizard is the user's.
+//!   Both say why ([`Stop`]).
+//! - [`Autopilot::retry`]: a chain stopped by a missed permission or a full
+//!   drive is back in line, with the same choices.
 //!   Every step answers only in the stage it belongs to: a late or repeated
 //!   event changes nothing.
 //! - [`Autopilot::take_sleep`]: once, when nothing is waiting or running and
@@ -26,7 +30,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::installer;
-use super::model::{AutoInstallStage as Stage, AutoInstallStop as Stop, AutoInstallView, PlannedInstall};
+use super::model::{AfterDownload, AutoInstallStage as Stage, AutoInstallStop as Stop, AutoInstallView, PayloadKind, PlanDrop, PlannedInstall};
 use crate::core::event_bus::InstallLibraryOutcome;
 
 /// What the user chose for a download.
@@ -79,8 +83,21 @@ impl PlanState {
     }
 }
 
-/// An `install_plans` row's state and stop.
+/// An `install_plans` row's state and stop (why it is `stopped` or
+/// `needsWizard`).
 pub type RowState = (PlanState, Option<Stop>);
+
+const STOPS: [Stop; 9] = [
+    Stop::PermissionDenied,
+    Stop::InstallFailed,
+    Stop::VerifyFailed,
+    Stop::NoTarget,
+    Stop::NotEmpty,
+    Stop::NoSpace,
+    Stop::OwnSetup,
+    Stop::MissingFiles,
+    Stop::Unsupported,
+];
 
 pub fn stop_str(stop: Stop) -> &'static str {
     match stop {
@@ -88,12 +105,24 @@ pub fn stop_str(stop: Stop) -> &'static str {
         Stop::InstallFailed => "installFailed",
         Stop::VerifyFailed => "verifyFailed",
         Stop::NoTarget => "noTarget",
+        Stop::NotEmpty => "notEmpty",
         Stop::NoSpace => "noSpace",
+        Stop::OwnSetup => "ownSetup",
+        Stop::MissingFiles => "missingFiles",
+        Stop::Unsupported => "unsupported",
     }
 }
 
 pub fn parse_stop(text: &str) -> Option<Stop> {
-    [Stop::PermissionDenied, Stop::InstallFailed, Stop::VerifyFailed, Stop::NoTarget, Stop::NoSpace].into_iter().find(|s| stop_str(*s) == text)
+    STOPS.into_iter().find(|s| stop_str(*s) == text)
+}
+
+/// The stage a chain with this reason stands in.
+fn stage_of(stop: Stop) -> Stage {
+    match stop {
+        Stop::OwnSetup | Stop::MissingFiles | Stop::Unsupported => Stage::NeedsWizard,
+        Stop::PermissionDenied | Stop::InstallFailed | Stop::VerifyFailed | Stop::NoTarget | Stop::NotEmpty | Stop::NoSpace => Stage::Stopped,
+    }
 }
 
 /// A finished download entering the chain.
@@ -167,9 +196,21 @@ pub struct Pump {
 pub enum Halt {
     /// The slot or the record is busy after all: back in line.
     Later,
-    /// The engine cannot install it.
-    Wizard,
+    /// It stopped, or needs the user (the reason says which).
     Stop(Stop),
+    /// Nothing in the download installs: its chain and plan go.
+    Drop(PlanDrop),
+}
+
+/// Whether a download of this kind can install by itself.
+pub fn installs_alone(kind: PayloadKind) -> Result<(), Halt> {
+    match kind {
+        PayloadKind::Repack => Ok(()),
+        PayloadKind::Installer => Err(Halt::Stop(Stop::OwnSetup)),
+        PayloadKind::Archive => Err(Halt::Drop(PlanDrop::Archive)),
+        PayloadKind::Ready => Err(Halt::Drop(PlanDrop::Ready)),
+        PayloadKind::Unknown => Err(Halt::Drop(PlanDrop::Unknown)),
+    }
 }
 
 /// How the engine run ended, read from its last snapshot.
@@ -216,6 +257,13 @@ pub struct Autopilot {
     sleep_owed: bool,
 }
 
+impl Entry {
+    fn halt(&mut self, stop: Stop) {
+        self.stage = stage_of(stop);
+        self.stop = Some(stop);
+    }
+}
+
 fn waits(stage: Stage) -> bool {
     matches!(stage, Stage::Queued | Stage::WaitingGame)
 }
@@ -254,16 +302,30 @@ impl Autopilot {
         })
     }
 
-    /// The download of a plan finished as record `completed_id`: its chain
-    /// gets in line (the plan leaves the running ones). `false` = it had no
-    /// plan, or that record's chain runs.
-    pub fn enqueue(&mut self, completed_id: i64, info_hash: &str, name: &str, setup_bytes: u64) -> bool {
-        if self.entries.iter().any(|e| e.ticket.completed_id == completed_id && runs(e.stage)) {
-            return false;
+    /// The download of a plan finished as record `completed_id`; `kind` is what
+    /// its files are (`None`: its folder cannot be read now). The plan leaves
+    /// the running ones: its chain gets in line, waits for the user, or there
+    /// is none. `User` = it had no plan, or that record's chain runs.
+    pub fn enqueue(&mut self, completed_id: i64, info_hash: &str, name: &str, setup_bytes: u64, kind: Option<PayloadKind>) -> AfterDownload {
+        if self.is_running(completed_id) {
+            return AfterDownload::User;
         }
-        let Some(plan) = self.plans.remove(info_hash) else { return false };
-        self.push(Ticket::new(completed_id, info_hash, name, setup_bytes, &plan), Stage::Queued, None);
-        true
+        let Some(plan) = self.plans.remove(info_hash) else { return AfterDownload::User };
+        let ticket = Ticket::new(completed_id, info_hash, name, setup_bytes, &plan);
+        match kind.and_then(|kind| installs_alone(kind).err()) {
+            Some(Halt::Drop(why)) => {
+                self.entries.retain(|e| e.ticket.completed_id != completed_id);
+                AfterDownload::Dropped(why)
+            }
+            Some(Halt::Stop(stop)) => {
+                self.push(ticket, stage_of(stop), Some(stop));
+                AfterDownload::OwnSetup
+            }
+            Some(Halt::Later) | None => {
+                self.push(ticket, Stage::Queued, None);
+                AfterDownload::Install
+            }
+        }
     }
 
     fn push(&mut self, ticket: Ticket, stage: Stage, stop: Option<Stop>) {
@@ -348,12 +410,23 @@ impl Autopilot {
         let Some(entry) = self.at(completed_id, Stage::Permission) else { return false };
         match halt {
             Halt::Later => entry.stage = Stage::Queued,
-            Halt::Wizard => entry.stage = Stage::NeedsWizard,
-            Halt::Stop(stop) => {
-                entry.stage = Stage::Stopped;
-                entry.stop = Some(stop);
-            }
+            Halt::Stop(stop) => entry.halt(stop),
+            Halt::Drop(_) => self.entries.retain(|e| e.ticket.completed_id != completed_id),
         }
+        true
+    }
+
+    /// "İzin ver ve kur", "Yeniden dene": a chain that stopped before anything
+    /// ran, for want of the permission or of room, is back at its place in
+    /// line with the same choices. `false` = it is in no such state (a second
+    /// press).
+    pub fn retry(&mut self, completed_id: i64) -> bool {
+        let Some(entry) = self.at(completed_id, Stage::Stopped) else { return false };
+        if !matches!(entry.stop, Some(Stop::PermissionDenied | Stop::NoSpace)) {
+            return false;
+        }
+        entry.stage = Stage::Queued;
+        entry.stop = None;
         true
     }
 
@@ -366,15 +439,11 @@ impl Autopilot {
                 entry.unchecked = true;
             }
             InstallEnd::Problems(count) => {
-                entry.stage = Stage::Stopped;
-                entry.stop = Some(Stop::VerifyFailed);
+                entry.halt(Stop::VerifyFailed);
                 entry.problems = Some(count);
             }
-            InstallEnd::Unsupported => entry.stage = Stage::NeedsWizard,
-            InstallEnd::Failed => {
-                entry.stage = Stage::Stopped;
-                entry.stop = Some(Stop::InstallFailed);
-            }
+            InstallEnd::Unsupported => entry.halt(Stop::Unsupported),
+            InstallEnd::Failed => entry.halt(Stop::InstallFailed),
         }
         true
     }
@@ -389,19 +458,19 @@ impl Autopilot {
         if problems == Some(0) {
             entry.stage = Stage::Library;
         } else {
-            entry.stage = Stage::Stopped;
-            entry.stop = Some(Stop::VerifyFailed);
+            entry.halt(Stop::VerifyFailed);
             entry.problems = problems;
         }
         true
     }
 
-    /// The library's answer (`None`: it gave none in time). The chain goes on
-    /// whatever it says.
+    /// The library's answer (`None`: it gave none in time, so the user picks).
+    /// The chain goes on whatever it says.
     pub fn library_done(&mut self, completed_id: i64, outcome: Option<InstallLibraryOutcome>, game_id: Option<String>) -> bool {
         let Some(entry) = self.at(completed_id, Stage::Library) else { return false };
-        entry.library = outcome;
-        entry.game_id = game_id.filter(|_| matches!(outcome, Some(InstallLibraryOutcome::Added | InstallLibraryOutcome::Already)));
+        let outcome = outcome.unwrap_or(InstallLibraryOutcome::Pick);
+        entry.library = Some(outcome);
+        entry.game_id = game_id.filter(|_| outcome != InstallLibraryOutcome::Pick);
         if entry.ticket.wipe_setup && !entry.unchecked {
             entry.stage = Stage::Cleaning;
         } else {
@@ -435,6 +504,12 @@ impl Autopilot {
         }
     }
 
+    /// The chain stands stopped because its install was cut short: what a
+    /// restart made of it when the run's end was not seen.
+    pub fn was_cut_short(&self, completed_id: i64) -> bool {
+        self.entries.iter().any(|e| e.ticket.completed_id == completed_id && e.stop == Some(Stop::InstallFailed))
+    }
+
     /// A step of record `completed_id`'s chain runs: nothing else may touch it.
     pub fn is_running(&self, completed_id: i64) -> bool {
         self.entries.iter().any(|e| e.ticket.completed_id == completed_id && runs(e.stage))
@@ -456,7 +531,7 @@ impl Autopilot {
         Some(match entry.stage {
             Stage::Queued | Stage::WaitingGame => Some((PlanState::Queued, None)),
             Stage::Permission | Stage::Installing | Stage::Verifying | Stage::Library | Stage::Cleaning => Some((PlanState::Running, None)),
-            Stage::NeedsWizard => Some((PlanState::NeedsWizard, None)),
+            Stage::NeedsWizard => Some((PlanState::NeedsWizard, entry.stop)),
             Stage::Stopped => Some((PlanState::Stopped, entry.stop)),
             Stage::Done => None,
         })
@@ -469,7 +544,7 @@ impl Autopilot {
             .map(|e| {
                 let view = AutoInstallView {
                     stage: e.stage,
-                    stop: e.stop.filter(|_| e.stage == Stage::Stopped),
+                    stop: e.stop.filter(|_| matches!(e.stage, Stage::Stopped | Stage::NeedsWizard)),
                     target: e.ticket.target.clone(),
                     setup_bytes: e.ticket.setup_bytes,
                     wipe_setup: e.ticket.wipe_setup,
@@ -524,13 +599,27 @@ pub struct Finished {
     pub name: String,
     pub total_bytes: u64,
     pub completed_at: i64,
+    /// When its game was installed; an earlier download of the same torrent
+    /// may have left one from before the plan.
+    pub installed_at: Option<i64>,
+    /// What its files are, only asked for a `needsWizard` row without a reason
+    /// ([`unexplained`]); `None` otherwise, and when they cannot be read.
+    pub kind: Option<PayloadKind>,
+}
+
+/// A `needsWizard` row of a version that did not write why.
+pub fn unexplained(row: &super::repo::StoredPlan) -> bool {
+    row.state == PlanState::NeedsWizard && row.stop.is_none_or(|stop| stage_of(stop) != Stage::NeedsWizard)
 }
 
 /// The `install_plans` rows of the last run back: a plan whose download is
 /// still to finish waits for it; a finished one gets in line again (oldest
-/// first); a chain that was past the line cannot go on (`installFailed`);
-/// `needsWizard` and `stopped` stay as they were. Returns the rows to write:
-/// `(info_hash, None)` = the row goes (its record is gone).
+/// first); a chain that was past the line cannot go on (`installFailed`),
+/// unless its install had already ended well: then its row goes, and the card
+/// offers what is left to do;
+/// `needsWizard` and `stopped` stay as they were, with their reason. An
+/// [`unexplained`] row gets its reason, or goes when nothing there installs.
+/// Returns the rows to write: `(info_hash, None)` = the row goes.
 pub fn restore(autopilot: &mut Autopilot, rows: Vec<super::repo::StoredPlan>, records: &[Finished]) -> Vec<(String, Option<RowState>)> {
     let mut writes = Vec::new();
     for row in rows {
@@ -544,12 +633,25 @@ pub fn restore(autopilot: &mut Autopilot, rows: Vec<super::repo::StoredPlan>, re
             }
             continue;
         };
+        if row.state == PlanState::Running && record.installed_at.is_some_and(|at| at >= row.plan.created_at) {
+            writes.push((row.info_hash, None));
+            continue;
+        }
         let ticket = Ticket::new(record.completed_id, &row.info_hash, &record.name, record.total_bytes, &row.plan);
         let (stage, stop) = match row.state {
             PlanState::Pending | PlanState::Queued => (Stage::Queued, None),
             PlanState::Running => (Stage::Stopped, Some(Stop::InstallFailed)),
-            PlanState::NeedsWizard => (Stage::NeedsWizard, None),
-            PlanState::Stopped => (Stage::Stopped, Some(row.stop.unwrap_or(Stop::InstallFailed))),
+            PlanState::NeedsWizard if !unexplained(&row) => (Stage::NeedsWizard, row.stop),
+            PlanState::NeedsWizard => match record.kind.map(installs_alone) {
+                Some(Err(Halt::Drop(_))) => {
+                    writes.push((row.info_hash, None));
+                    continue;
+                }
+                Some(Err(Halt::Stop(stop))) => (Stage::NeedsWizard, Some(stop)),
+                Some(Ok(()) | Err(Halt::Later)) => (Stage::NeedsWizard, Some(Stop::Unsupported)),
+                None => (Stage::NeedsWizard, None),
+            },
+            PlanState::Stopped => (Stage::Stopped, Some(row.stop.filter(|stop| stage_of(*stop) == Stage::Stopped).unwrap_or(Stop::InstallFailed))),
         };
         autopilot.push(ticket, stage, stop);
         let now = autopilot.row(record.completed_id).flatten();
@@ -574,7 +676,7 @@ mod tests {
     fn queued(pilot: &mut Autopilot, id: i64, wipe: bool, sleep: bool) {
         let hash = format!("h{id}");
         pilot.set_plan(&hash, plan(wipe, sleep));
-        assert!(pilot.enqueue(id, &hash, &format!("Game {id}"), 100), "queued {id}");
+        assert_eq!(pilot.enqueue(id, &hash, &format!("Game {id}"), 100, Some(PayloadKind::Repack)), AfterDownload::Install, "queued {id}");
     }
 
     fn free() -> Situation {
@@ -601,8 +703,8 @@ mod tests {
         let shown = pilot.planned("aa", "Hades II v0.9 [FitGirl Repack]");
         assert_eq!(shown, Some(PlannedInstall { target: r"D:\Games\Hades II".into(), wipe_setup: true, sleep_after: false }));
         assert_eq!(pilot.planned("bb", "x"), None);
-        assert!(!pilot.enqueue(1, "bb", "x", 1), "no plan, no chain");
-        assert!(pilot.enqueue(1, "aa", "Hades II v0.9 [FitGirl Repack]", 1));
+        assert_eq!(pilot.enqueue(1, "bb", "x", 1, None), AfterDownload::User, "no plan, no chain");
+        assert_eq!(pilot.enqueue(1, "aa", "Hades II v0.9 [FitGirl Repack]", 1, None), AfterDownload::Install, "a folder nobody can read now is looked at before the start");
         assert!(!pilot.has_plan("aa"), "the plan left the running downloads");
         assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.target)), Some((Stage::Queued, r"D:\Games\Hades II".into())));
         assert!(!pilot.drop_plan("aa"));
@@ -676,8 +778,11 @@ mod tests {
         let cases = [
             (Halt::Stop(Stop::PermissionDenied), Stage::Stopped, Some(Stop::PermissionDenied)),
             (Halt::Stop(Stop::NoTarget), Stage::Stopped, Some(Stop::NoTarget)),
+            (Halt::Stop(Stop::NotEmpty), Stage::Stopped, Some(Stop::NotEmpty)),
             (Halt::Stop(Stop::InstallFailed), Stage::Stopped, Some(Stop::InstallFailed)),
-            (Halt::Wizard, Stage::NeedsWizard, None),
+            (Halt::Stop(Stop::OwnSetup), Stage::NeedsWizard, Some(Stop::OwnSetup)),
+            (Halt::Stop(Stop::MissingFiles), Stage::NeedsWizard, Some(Stop::MissingFiles)),
+            (Halt::Stop(Stop::Unsupported), Stage::NeedsWizard, Some(Stop::Unsupported)),
         ];
         for (halt, stage, stop) in cases {
             let mut pilot = Autopilot::default();
@@ -693,11 +798,85 @@ mod tests {
     }
 
     #[test]
+    fn a_download_that_installs_nothing_keeps_no_chain() {
+        for (kind, why) in [(PayloadKind::Archive, PlanDrop::Archive), (PayloadKind::Ready, PlanDrop::Ready), (PayloadKind::Unknown, PlanDrop::Unknown)] {
+            // Seen as it finishes.
+            let mut pilot = Autopilot::default();
+            pilot.set_plan("h1", plan(true, true));
+            assert_eq!(pilot.enqueue(1, "h1", "Game 1", 1, Some(kind)), AfterDownload::Dropped(why));
+            assert!(!pilot.has_plan("h1") && pilot.views().is_empty(), "the card is an ordinary one");
+            assert!(!pilot.wants_sleep());
+
+            // Seen only as it is about to start.
+            queued(&mut pilot, 1, true, true);
+            queued(&mut pilot, 2, false, false);
+            assert_eq!(installs_alone(kind), Err(Halt::Drop(why)));
+            assert!(!pilot.not_started(1, Halt::Drop(why)), "not at its start yet");
+            assert_eq!(pilot.pump(&free()).start, Some(1));
+            assert!(pilot.not_started(1, Halt::Drop(why)));
+            assert_eq!((view(&pilot, 1), pilot.row(1)), (None, None));
+            assert!(!pilot.take_sleep(false), "it did nothing to sleep after");
+            assert_eq!(pilot.pump(&free()).start, Some(2), "the line goes on");
+        }
+    }
+
+    #[test]
+    fn another_makers_installer_waits_for_the_user_from_the_start() {
+        let mut pilot = Autopilot::default();
+        pilot.set_plan("h1", plan(true, false));
+        assert_eq!(pilot.enqueue(1, "h1", "Game 1", 1, Some(PayloadKind::Installer)), AfterDownload::OwnSetup);
+        assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.stop)), Some((Stage::NeedsWizard, Some(Stop::OwnSetup))));
+        assert_eq!(pilot.pump(&free()), Pump::default(), "it is not in line");
+        assert!(!pilot.retry(1));
+        assert_eq!(pilot.cancel(1), Ok(Some("h1".into())));
+    }
+
+    #[test]
+    fn a_missed_permission_or_a_full_drive_goes_on_with_the_same_choices() {
+        for stop in [Stop::PermissionDenied, Stop::NoSpace] {
+            let mut pilot = Autopilot::default();
+            queued(&mut pilot, 1, true, true);
+            queued(&mut pilot, 2, false, false);
+            assert!(!pilot.retry(1), "in line already");
+            pilot.pump(&free());
+            assert!(!pilot.retry(1), "the prompt is on screen");
+            pilot.not_started(1, Halt::Stop(stop));
+            let ticket = pilot.ticket(1).cloned();
+            assert!(pilot.retry(1));
+            assert!(!pilot.retry(1), "a second press changes nothing");
+            assert_eq!(pilot.ticket(1), ticket.as_ref(), "the same folder, clean-up and sleep");
+            assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.stop)), Some((Stage::Queued, None)));
+            assert_eq!(pilot.row(1), Some(Some((PlanState::Queued, None))), "a restart keeps it in line");
+
+            let playing = Situation { games: vec!["Celeste".into()], ..free() };
+            assert_eq!(pilot.pump(&playing).start, None, "the same gates as the first time");
+            assert_eq!(pilot.pump(&Situation { slot_claimed: true, ..free() }).start, None);
+            assert_eq!(pilot.pump(&free()).start, Some(1), "at its place, before the one that came later");
+            assert_eq!(pilot.pump(&free()).start, None, "one at a time");
+            pilot.not_started(1, Halt::Stop(stop));
+            assert_eq!(view(&pilot, 1).map(|v| v.stop), Some(Some(stop)), "missed again: said again");
+            assert!(pilot.retry(1));
+            through_library(&mut pilot, 1);
+            assert!(pilot.cleaned(1, true));
+            assert_eq!(pilot.stage(1), Some(Stage::Done));
+            assert!(!pilot.retry(1));
+        }
+        for stop in STOPS.into_iter().filter(|stop| !matches!(stop, Stop::PermissionDenied | Stop::NoSpace)) {
+            let mut pilot = Autopilot::default();
+            queued(&mut pilot, 1, true, true);
+            pilot.pump(&free());
+            pilot.not_started(1, Halt::Stop(stop));
+            assert!(!pilot.retry(1), "{stop:?} is for the install window");
+        }
+        assert!(!Autopilot::default().retry(1), "nothing there");
+    }
+
+    #[test]
     fn how_the_engine_ended_decides_the_next_step() {
         let mut pilot = Autopilot::default();
         for (id, end, stage, stop, problems) in [
             (1, InstallEnd::Problems(3), Stage::Stopped, Some(Stop::VerifyFailed), Some(3)),
-            (2, InstallEnd::Unsupported, Stage::NeedsWizard, None, None),
+            (2, InstallEnd::Unsupported, Stage::NeedsWizard, Some(Stop::Unsupported), None),
             (3, InstallEnd::Failed, Stage::Stopped, Some(Stop::InstallFailed), None),
             (4, InstallEnd::Clean, Stage::Verifying, None, None),
         ] {
@@ -749,7 +928,7 @@ mod tests {
         pilot.pump(&free());
         assert!(pilot.started(1) && pilot.install_ended(1, InstallEnd::Clean) && pilot.verified(1, Some(0), true));
         assert!(pilot.library_done(1, None, Some("g".into())), "no answer in time: on it goes");
-        assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.library, v.game_id)), Some((Stage::Done, None, None)));
+        assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.library, v.game_id)), Some((Stage::Done, Some(InstallLibraryOutcome::Pick), None)), "the user picks");
     }
 
     #[test]
@@ -810,7 +989,7 @@ mod tests {
         assert_eq!(pilot.busy(), ["Game 2"], "the run itself is reported by the install");
         assert_eq!(pilot.working_targets(), [r"D:\Games\Game 1"]);
         pilot.install_ended(1, InstallEnd::Unsupported);
-        assert_eq!(pilot.row(1), Some(Some((PlanState::NeedsWizard, None))));
+        assert_eq!(pilot.row(1), Some(Some((PlanState::NeedsWizard, Some(Stop::Unsupported)))));
         pilot.pump(&free());
         pilot.not_started(2, Halt::Stop(Stop::NoTarget));
         assert_eq!(pilot.row(2), Some(Some((PlanState::Stopped, Some(Stop::NoTarget)))));
@@ -823,9 +1002,9 @@ mod tests {
         queued(&mut pilot, 1, false, false);
         pilot.pump(&free());
         pilot.set_plan("h1", plan(false, false));
-        assert!(!pilot.enqueue(1, "h1", "Game 1", 1), "its chain runs");
+        assert_eq!(pilot.enqueue(1, "h1", "Game 1", 1, None), AfterDownload::User, "its chain runs");
         pilot.not_started(1, Halt::Stop(Stop::PermissionDenied));
-        assert!(pilot.enqueue(1, "h1", "Game 1", 1));
+        assert_eq!(pilot.enqueue(1, "h1", "Game 1", 1, None), AfterDownload::Install);
         assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.stop)), Some((Stage::Queued, None)));
         assert_eq!(pilot.views().len(), 1);
     }
@@ -888,7 +1067,7 @@ mod tests {
         for state in [PlanState::Pending, PlanState::Queued, PlanState::Running, PlanState::NeedsWizard, PlanState::Stopped] {
             assert_eq!(PlanState::parse(state.as_str()), Some(state));
         }
-        for stop in [Stop::PermissionDenied, Stop::InstallFailed, Stop::VerifyFailed, Stop::NoTarget, Stop::NoSpace] {
+        for stop in STOPS {
             assert_eq!(parse_stop(stop_str(stop)), Some(stop));
             assert_eq!(serde_json::to_value(stop).ok(), Some(serde_json::Value::String(stop_str(stop).into())), "the same words as the webview");
         }
@@ -903,13 +1082,13 @@ mod tests {
             state,
             stop,
         };
-        let finished = |id: i64, hash: &str, at: i64| Finished { completed_id: id, info_hash: hash.into(), name: format!("Game {id}"), total_bytes: 5, completed_at: at };
+        let finished = |id: i64, hash: &str, at: i64| Finished { completed_id: id, info_hash: hash.into(), name: format!("Game {id}"), total_bytes: 5, completed_at: at, installed_at: None, kind: None };
         let rows = vec![
             stored("run", PlanState::Pending, None, 10),
             stored("old", PlanState::Pending, None, 10),
             stored("q1", PlanState::Queued, None, 10),
             stored("cut", PlanState::Running, None, 10),
-            stored("wiz", PlanState::NeedsWizard, None, 10),
+            stored("wiz", PlanState::NeedsWizard, Some(Stop::MissingFiles), 10),
             stored("stop", PlanState::Stopped, Some(Stop::VerifyFailed), 10),
             stored("q2", PlanState::Pending, None, 11),
             stored("gone", PlanState::Queued, None, 10),
@@ -928,7 +1107,7 @@ mod tests {
         assert!(pilot.has_plan("old"), "the record is of an earlier download of the same torrent");
         assert_eq!(pilot.stage(2), Some(Stage::Queued));
         assert_eq!(view(&pilot, 3).map(|v| (v.stage, v.stop)), Some((Stage::Stopped, Some(Stop::InstallFailed))));
-        assert_eq!(pilot.stage(4), Some(Stage::NeedsWizard));
+        assert_eq!(view(&pilot, 4).map(|v| (v.stage, v.stop)), Some((Stage::NeedsWizard, Some(Stop::MissingFiles))));
         assert_eq!(view(&pilot, 5).map(|v| v.stop), Some(Some(Stop::VerifyFailed)));
         assert_eq!(pilot.stage(6), Some(Stage::Queued), "finished while the app was closed");
         assert_eq!(
@@ -940,5 +1119,58 @@ mod tests {
             ]
         );
         assert_eq!(pilot.pump(&free()).start, Some(2), "in the order they were planned");
+    }
+
+    #[test]
+    fn a_chain_cut_after_its_install_ended_well_is_not_called_failed() {
+        let after_restart = |installed_at: Option<i64>| {
+            let row = StoredPlan { info_hash: "h1".into(), plan: plan(true, false), state: PlanState::Running, stop: None };
+            let record = Finished { completed_id: 1, info_hash: "h1".into(), name: "Game 1".into(), total_bytes: 1, completed_at: 12, installed_at, kind: None };
+            let mut pilot = Autopilot::default();
+            let writes = restore(&mut pilot, vec![row], &[record]);
+            (pilot.stage(1), pilot.was_cut_short(1), writes)
+        };
+        assert_eq!(after_restart(Some(12)), (None, false, vec![("h1".to_owned(), None)]));
+        let failed = vec![("h1".to_owned(), Some((PlanState::Stopped, Some(Stop::InstallFailed))))];
+        assert_eq!(after_restart(None), (Some(Stage::Stopped), true, failed.clone()));
+        assert_eq!(after_restart(Some(9)), (Some(Stage::Stopped), true, failed), "installed before the plan was made");
+    }
+
+    #[test]
+    fn after_a_restart_every_reason_is_kept_and_a_missed_permission_still_goes_on() {
+        let row = |state: PlanState, stop: Option<Stop>| StoredPlan { info_hash: "h1".into(), plan: plan(true, true), state, stop };
+        let restored = |row: StoredPlan, kind: Option<PayloadKind>| {
+            let record = Finished { completed_id: 1, info_hash: "h1".into(), name: "Game 1".into(), total_bytes: 100, completed_at: 12, installed_at: None, kind };
+            let mut pilot = Autopilot::default();
+            let writes = restore(&mut pilot, vec![row], &[record]);
+            (pilot, writes)
+        };
+        for stop in STOPS {
+            let mut before = Autopilot::default();
+            queued(&mut before, 1, true, true);
+            before.pump(&free());
+            before.not_started(1, Halt::Stop(stop));
+            let kept = before.row(1).flatten();
+            assert!(kept.is_some(), "{stop:?}");
+            let Some((state, kept)) = kept else { continue };
+            let (mut pilot, writes) = restored(row(state, kept), None);
+            assert_eq!((pilot.views(), writes), (before.views(), Vec::new()), "{stop:?}");
+            assert_eq!(pilot.retry(1), before.retry(1), "{stop:?}");
+            assert_eq!(pilot.views(), before.views(), "with the same choices");
+        }
+
+        // Rows of a version that did not say why.
+        let old = |kind: Option<PayloadKind>| {
+            let row = row(PlanState::NeedsWizard, None);
+            assert!(unexplained(&row));
+            let (pilot, writes) = restored(row, kind);
+            (view(&pilot, 1).map(|v| (v.stage, v.stop)), writes)
+        };
+        let now = |stop: Stop| vec![("h1".to_owned(), Some((PlanState::NeedsWizard, Some(stop))))];
+        assert_eq!(old(Some(PayloadKind::Archive)), (None, vec![("h1".to_owned(), None)]), "its card was stuck");
+        assert_eq!(old(Some(PayloadKind::Installer)), (Some((Stage::NeedsWizard, Some(Stop::OwnSetup))), now(Stop::OwnSetup)));
+        assert_eq!(old(Some(PayloadKind::Repack)), (Some((Stage::NeedsWizard, Some(Stop::Unsupported))), now(Stop::Unsupported)));
+        assert_eq!(old(None), (Some((Stage::NeedsWizard, None)), Vec::new()), "its drive is away: asked again next time");
+        assert!(!unexplained(&row(PlanState::NeedsWizard, Some(Stop::OwnSetup))) && !unexplained(&row(PlanState::Stopped, None)));
     }
 }

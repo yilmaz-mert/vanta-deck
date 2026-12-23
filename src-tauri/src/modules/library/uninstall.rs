@@ -12,6 +12,8 @@
 //!   - [`Method::Folder`]: nobody else feels responsible (the Vanta engine, a
 //!     ready game): the folder is deleted, for good.
 //!   - [`Method::Record`]: the folder is gone already; only the entry is left.
+//!     Never while its drive is not connected: the game may still be on it.
+//! - [`ensure_nothing_runs`]: the last gate before either of the next two.
 //! - [`run_own`]: starts the game's own uninstaller and waits for it.
 //! - [`delete`]: deletes the folder of a [`Method::Folder`] plan.
 //! - [`Removals`]: one removal at a time, whichever way it ends.
@@ -35,13 +37,13 @@ use super::model::{Game, Store};
 use super::mover::{self, Fence, MoveError};
 use super::scanner;
 use super::steam;
-use super::tracker::{is_under, normalize_path};
+use super::tracker::{ProcessInfo, is_under, normalize_path};
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::elevate::{self, StartPriority};
 use crate::core::error::{AppError, AppResult, ErrorCode};
-use crate::core::folder_move::resolved_or_gone;
+use crate::core::folder_move::{drive_is_there, resolved_or_gone};
 use crate::core::folder_remove::{Removal, TreeSize, remove_tree, tree_size};
-use crate::core::held_folders::{Held, Hold};
+use crate::core::held_folders::{Held, Hold, Holder};
 use crate::core::inno;
 
 /// Names shown of what is in the folder, unless it is not clearly the game's.
@@ -51,11 +53,16 @@ const SHOWN_CONTENTS: usize = 6;
 const SETTLE: Duration = Duration::from_secs(10);
 const SETTLE_TICK: Duration = Duration::from_millis(250);
 
-/// Why a game was not removed. Nothing was deleted in any of these cases.
+/// Why a game was not removed. Nothing was deleted in any of these cases
+/// (`DriveMissing` alone can also come in the middle of it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UninstallError {
     #[error("Oyun çalışırken kaldırılamaz; önce oyunu kapat")]
     Running,
+    /// Not the session the library follows: any program of the game's folder,
+    /// a crash reporter it left behind for example.
+    #[error("Oyunun klasöründeki bir program hâlâ çalışıyor; kapatıp yeniden dene")]
+    RunningInside,
     #[error("Başka bir oyun kaldırılıyor; bitmesini bekle")]
     Busy,
     /// Another action on a game that is being removed.
@@ -73,11 +80,20 @@ pub enum UninstallError {
     InsideOtherGame,
     #[error("Bu klasörün içinde indirmeler de var; silinmez")]
     HoldsDownload,
-    #[error("Bu klasör şu an kullanılıyor (indirme, kurulum ya da kayıt yedekleme); bitince yeniden dene")]
-    InUse,
+    #[error("Bu klasörü İndirmeler'deki bir indirme kullanıyor; bitmesini bekle ya da onu listeden kaldır")]
+    InUseDownload,
+    #[error("Bu klasördeki indirme hâlâ paylaşılıyor; İndirmeler'de paylaşımı durdur, sonra yeniden dene")]
+    InUseSharing,
+    #[error("Bu klasörde bir kurulum ya da dosya denetimi sürüyor; bitince yeniden dene")]
+    InUseInstall,
+    #[error("Bu oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; kendiliğinden biter, birazdan yeniden dene")]
+    InUseSaves,
     /// The record or the folder is not what the user was shown.
     #[error("Oyunun klasörü ya da kaldırma yolu değişti; pencereyi kapatıp yeniden aç")]
     Changed,
+    /// Nobody can tell what is still on it: the entry stays.
+    #[error("Oyunun bulunduğu sürücü bağlı değil; oyun kütüphanede kalıyor. Sürücüyü bağlayıp yeniden dene")]
+    DriveMissing,
     /// Whether the game runs could not be found out.
     #[error("Oyunun çalışıp çalışmadığı anlaşılamadı; silinmedi")]
     Unchecked,
@@ -88,6 +104,7 @@ impl UninstallError {
     fn code(self) -> &'static str {
         match self {
             Self::Running => "uninstall.running",
+            Self::RunningInside => "uninstall.runningInside",
             Self::Busy => "uninstall.busy",
             Self::InProgress => "uninstall.inProgress",
             Self::Steam => "uninstall.steam",
@@ -96,9 +113,24 @@ impl UninstallError {
             Self::SharedWithGame => "uninstall.sharedWithGame",
             Self::InsideOtherGame => "uninstall.insideOtherGame",
             Self::HoldsDownload => "uninstall.holdsDownload",
-            Self::InUse => "uninstall.inUse",
+            Self::InUseDownload => "uninstall.inUseDownload",
+            Self::InUseSharing => "uninstall.inUseSharing",
+            Self::InUseInstall => "uninstall.inUseInstall",
+            Self::InUseSaves => "uninstall.inUseSaves",
             Self::Changed => "uninstall.changed",
+            Self::DriveMissing => "uninstall.driveMissing",
             Self::Unchecked => "uninstall.unchecked",
+        }
+    }
+}
+
+impl From<Holder> for UninstallError {
+    fn from(holder: Holder) -> Self {
+        match holder {
+            Holder::Download => Self::InUseDownload,
+            Holder::Sharing => Self::InUseSharing,
+            Holder::Install => Self::InUseInstall,
+            Holder::Saves => Self::InUseSaves,
         }
     }
 }
@@ -199,17 +231,32 @@ pub struct UninstallPlan {
 }
 
 /// Outcome of a removal. Mirrored by `UninstallReport`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UninstallReport {
     /// The game is not installed any more (Steam and Windows do not tell).
+    /// Empty folders that stayed do not count.
     pub gone: bool,
     pub files: u64,
     pub freed_bytes: u64,
-    /// Files (and, after deleting, folders and links) still in the folder.
+    /// Files still in the folder.
     pub left: u64,
+    /// Those of `left` that another program holds open. After our own deleting
+    /// Windows refused the others; an uninstaller does not say why.
+    pub held: u64,
+    /// Links and junctions still in the folder: never deleted.
+    pub links: u64,
+    /// Some of the files we could not delete, relative to the folder.
+    pub left_names: Vec<String>,
     /// The game left the library too.
     pub record_removed: bool,
+}
+
+impl UninstallReport {
+    /// No file and no link is left where the game was.
+    pub fn nothing_left(&self) -> bool {
+        self.gone && self.left == 0 && self.links == 0
+    }
 }
 
 /// What this PC knows besides the game itself.
@@ -272,6 +319,9 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
     // Not `exists`: a folder that cannot be looked at is not a missing one.
     let missing = std::fs::symlink_metadata(&stored).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
     if missing {
+        if !drive_is_there(&stored) {
+            return Err(UninstallError::DriveMissing.into());
+        }
         return Ok(Route { plan: bare(Method::Record), folder: PathBuf::new(), uninstaller: None, steam_app_id: None });
     }
     // An Xbox game's package is Windows' own: only its "Installed apps" page removes it.
@@ -291,8 +341,8 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
     };
     if method == Method::Folder {
         deletable(game, &folder, around)?;
-    } else if around.held.iter().any(|held| held.hold == Hold::InUse && held.blocks(&folder)) {
-        return Err(UninstallError::InUse.into());
+    } else if let Some(holder) = around.held.iter().filter(|held| held.blocks(&folder)).find_map(in_use_by) {
+        return Err(UninstallError::from(holder).into());
     }
     let mut plan = UninstallPlan {
         uninstaller: uninstaller.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()),
@@ -333,9 +383,15 @@ fn deletable(game: &Game, folder: &Path, around: &Surroundings) -> Result<(), Un
         return Err(UninstallError::Shared);
     }
     match around.held.iter().find(|held| held.blocks(folder)) {
-        Some(held) if held.hold == Hold::InUse => Err(UninstallError::InUse),
-        Some(_) => Err(UninstallError::HoldsDownload),
+        Some(held) => Err(in_use_by(held).map_or(UninstallError::HoldsDownload, UninstallError::from)),
         None => Ok(()),
+    }
+}
+
+fn in_use_by(held: &Held) -> Option<Holder> {
+    match held.hold {
+        Hold::InUse(holder) => Some(holder),
+        Hold::Shared | Hold::Own => None,
     }
 }
 
@@ -350,12 +406,27 @@ fn contents_of(folder: &Path, shown: usize) -> (Vec<String>, u64) {
     (names.into_iter().take(shown).map(|(_, name)| name).collect(), more)
 }
 
+/// Refuses while a program of the game's folder runs: its files could not go.
+/// Which one is only logged, under a key the diagnostics mask (`core::redact`).
+pub fn ensure_nothing_runs(procs: &[ProcessInfo], game: &Game, folder: &Path) -> Result<(), UninstallError> {
+    let Some(process) = mover::running_inside(procs, game, folder) else { return Ok(()) };
+    tracing::info!(file = %process.name, "a program from the game's folder still runs");
+    Err(UninstallError::RunningInside)
+}
+
 // ── The work ──────────────────────────────────────────────────────────────
 
-/// Deletes the folder of a [`Method::Folder`] route. Blocking.
-pub fn delete(route: &Route) -> UninstallReport {
-    let Removal { files, freed_bytes, left } = remove_tree(&route.folder);
-    UninstallReport { gone: left == 0, files, freed_bytes, left, record_removed: false }
+/// Deletes the folder of a [`Method::Folder`] route. When only empty folders
+/// stay (a program works in one), the game is gone all the same; when its
+/// drive went meanwhile, nobody knows, and that is an error. Blocking.
+pub fn delete(route: &Route) -> AppResult<UninstallReport> {
+    let removal = remove_tree(&route.folder);
+    let gone = removal.is_done();
+    let Removal { files, freed_bytes, left, held, links, names, drive_gone, .. } = removal;
+    if drive_gone {
+        return Err(UninstallError::DriveMissing.into());
+    }
+    Ok(UninstallReport { gone, files, freed_bytes, left, held, links, left_names: names, record_removed: false })
 }
 
 /// Starts the game's own uninstaller in its own window (through UAC when it
@@ -370,7 +441,7 @@ pub fn run_own(route: &Route) -> AppResult<UninstallReport> {
         std::thread::sleep(SETTLE_TICK);
     }
     tracing::info!(?code, gone = !exe.exists(), "the game's own uninstaller closed");
-    Ok(after_own(route, exe, before))
+    after_own(route, exe, before)
 }
 
 /// Waits inside this call; no argument is ever given. Started away from the
@@ -386,35 +457,41 @@ fn start_and_wait(exe: &Path) -> AppResult<Option<i32>> {
     }
 }
 
-/// The folder read again after the uninstaller: gone when its uninstaller is.
+/// The folder read again after the uninstaller: gone when its uninstaller is
+/// and the drive still answers.
 /// `before`: the folder as it was when the uninstaller started.
-fn after_own(route: &Route, exe: &Path, before: TreeSize) -> UninstallReport {
-    if exe.exists() {
-        return UninstallReport { left: tree_size(&route.folder).files, ..UninstallReport::default() };
-    }
+fn after_own(route: &Route, exe: &Path, before: TreeSize) -> AppResult<UninstallReport> {
     let rest = tree_size(&route.folder);
-    if rest.files + rest.links == 0 {
-        // Nothing but empty folders.
-        remove_tree(&route.folder);
+    if exe.exists() {
+        return Ok(UninstallReport { left: rest.files, links: rest.links, ..UninstallReport::default() });
     }
-    UninstallReport {
+    // Nothing but empty folders: they go too. One that could not be read shows up here.
+    let stayed = if rest.files + rest.links == 0 { remove_tree(&route.folder) } else { Removal::default() };
+    if stayed.drive_gone || !drive_is_there(&route.folder) {
+        return Err(UninstallError::DriveMissing.into());
+    }
+    Ok(UninstallReport {
         gone: true,
         files: before.files.saturating_sub(rest.files),
         freed_bytes: before.bytes.saturating_sub(rest.bytes),
-        left: rest.files + rest.links,
+        left: rest.files + stayed.left,
+        held: stayed.held,
+        links: rest.links + stayed.links,
+        left_names: stayed.names,
         record_removed: false,
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
     use crate::core::db::Db;
     use crate::core::folder_move::resolved;
     use crate::core::links::is_link;
-    use crate::core::test_support::{junction, scratch};
+    use crate::core::test_support::{drive_away, end_program, junction, program_in, scratch, shell};
     use crate::modules::library::model::NewGame;
     use crate::modules::library::repo;
 
@@ -484,10 +561,37 @@ mod tests {
         assert_eq!((checked.plan.method, checked.plan.folder.as_str(), checked.folder.as_path()), (Method::Folder, route.plan.folder.as_str(), route.folder.as_path()));
         assert_eq!((checked.plan.files, checked.plan.bytes, checked.plan.contents.len()), (0, 0, 0), "the second look does not walk the folder");
 
-        assert_eq!(delete(&route), UninstallReport { gone: true, files: 2, freed_bytes: 9, left: 0, record_removed: false });
+        let report = delete(&route)?;
+        assert_eq!(report, UninstallReport { gone: true, files: 2, freed_bytes: 9, ..UninstallReport::default() });
+        assert!(report.nothing_left());
         assert!(!bench.dir.exists() && neighbour.is_dir());
         let after = bench.plan(&alone())?;
         assert_eq!(after.plan.method, Method::Record, "only the entry is left");
+        bench.clean()
+    }
+
+    /// An unplugged drive answers like a folder that was deleted.
+    #[test]
+    fn a_game_on_a_drive_that_is_away_is_never_called_gone() -> AppResult<()> {
+        let bench = Bench::new("gone-away")?;
+        if let Some(dir) = drive_away().map(|drive| drive.join("Games").join("Hades")) {
+            for looked in [plan(&record(&dir, None)?, &alone(), UNLISTED), check(&record(&dir, Some(7))?, &alone(), UNLISTED)] {
+                assert_eq!(code_of(looked), "uninstall.driveMissing");
+            }
+            // It went after the plan was made: in the middle of our deleting, or of its own uninstaller.
+            let route = Route { folder: dir.clone(), ..bench.plan(&alone())? };
+            assert_eq!(code_of(delete(&route)), "uninstall.driveMissing");
+            assert_eq!(code_of(after_own(&route, &dir.join("unins000.exe"), TreeSize::default())), "uninstall.driveMissing");
+        }
+        // A link whose target was deleted leads to a drive that is there.
+        let (real, link) = (bench.base.join("Real"), bench.base.join("ToReal"));
+        fs::create_dir(&real)?;
+        junction(&link, &real)?;
+        fs::remove_dir(&real)?;
+        for gone in [bench.base.join("Gone"), link.join("Hades")] {
+            assert_eq!(plan(&record(&gone, None)?, &alone(), UNLISTED)?.plan.method, Method::Record, "deleted by hand: {}", gone.display());
+        }
+        fs::remove_dir(&link)?;
         bench.clean()
     }
 
@@ -500,11 +604,59 @@ mod tests {
         junction(&bench.dir.join("mods"), &outside)?;
         let route = bench.plan(&alone())?;
         assert_eq!(route.plan.links, 1);
-        let report = delete(&route);
-        assert!(!report.gone && report.left == 2 && report.files == 2, "{report:?}");
+        let report = delete(&route)?;
+        assert_eq!(report, UninstallReport { files: 2, freed_bytes: 9, links: 1, ..UninstallReport::default() }, "no file failed");
+        assert!(!report.nothing_left());
         assert!(fs::symlink_metadata(bench.dir.join("mods")).is_ok_and(|m| is_link(&m)));
         assert_eq!(fs::read(outside.join("precious.txt"))?, b"keep me");
         fs::remove_dir(bench.dir.join("mods"))?;
+        bench.clean()
+    }
+
+    #[test]
+    fn a_game_is_gone_when_only_its_empty_folder_stays() -> AppResult<()> {
+        let bench = Bench::new("gone-empty")?;
+        let route = bench.plan(&alone())?;
+        let program = program_in(&shell(), &bench.dir)?;
+        let report = delete(&route)?;
+        let stayed = bench.dir.is_dir();
+        end_program(program)?;
+        assert!(stayed, "Windows kept the folder");
+        assert_eq!(report, UninstallReport { gone: true, files: 2, freed_bytes: 9, ..UninstallReport::default() });
+        assert!(report.nothing_left());
+        bench.clean()
+    }
+
+    #[test]
+    fn another_program_from_the_folder_is_not_called_the_game() -> AppResult<()> {
+        let bench = Bench::new("gone-helper")?;
+        let game = record(&bench.dir, None)?;
+        let process = |exe: &Path| ProcessInfo {
+            pid: 7,
+            parent: None,
+            name: exe.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default(),
+            started: 1,
+            exe: Some(normalize_path(&text(exe))),
+        };
+        let refused = |exe: &Path| ensure_nothing_runs(&[process(exe)], &game, &bench.dir).map_err(AppError::from);
+        assert_eq!(code_of(refused(&bench.dir.join("data").join("crash_reporter.exe"))), "uninstall.runningInside");
+        assert_eq!(code_of(refused(&bench.base.join("Oyunlar").join("Hades II").join("h.exe"))), "", "a longer name is another folder");
+        assert_eq!(code_of::<()>(Err(UninstallError::Running.into())), "uninstall.running", "the followed session keeps its own");
+        bench.clean()
+    }
+
+    #[test]
+    fn a_file_that_stayed_is_reported_with_its_name_and_reason() -> AppResult<()> {
+        let bench = Bench::new("gone-held")?;
+        let route = bench.plan(&alone())?;
+        let held = fs::OpenOptions::new().read(true).share_mode(0x1).open(bench.dir.join("data").join("level0"))?;
+        let report = delete(&route)?;
+        drop(held);
+        let expected = UninstallReport { files: 1, freed_bytes: 4, left: 1, held: 1, left_names: vec![r"data\level0".into()], ..UninstallReport::default() };
+        assert_eq!(report, expected);
+        assert!(!report.gone && !report.nothing_left());
+        let json = serde_json::to_value(&report).map_err(|err| AppError::InvalidInput(err.to_string()))?;
+        assert_eq!((&json["left"], &json["held"], &json["links"], &json["leftNames"][0]), (&1.into(), &1.into(), &0.into(), &r"data\level0".into()));
         bench.clean()
     }
 
@@ -549,19 +701,20 @@ mod tests {
         fs::write(bench.dir.join("unins000.dat"), b"x")?;
         let route = check(&record(&bench.dir, None)?, &alone(), UNLISTED)?;
         let before = tree_size(&bench.dir);
-        let still = after_own(&route, &exe, before);
+        let still = after_own(&route, &exe, before)?;
         assert!(!still.gone && still.left == 4, "closed without removing: {still:?}");
 
         for removed in ["unins000.exe", "unins000.dat", "h.exe"] {
             fs::remove_file(bench.dir.join(removed))?;
         }
-        let report = after_own(&route, &exe, before);
-        assert_eq!((report.gone, report.files, report.left), (true, 3, 1));
+        let report = after_own(&route, &exe, before)?;
+        assert_eq!((report.gone, report.files, report.left, report.links), (true, 3, 1, 0));
+        assert!(!report.nothing_left(), "the entry stays until the user decided");
         assert!(bench.dir.join("data").join("level0").exists(), "left for the user to decide");
         assert_eq!(bench.plan(&alone())?.plan.method, Method::Folder, "what is left can be deleted next");
 
         fs::remove_file(bench.dir.join("data").join("level0"))?;
-        assert_eq!(after_own(&route, &exe, before).left, 0);
+        assert_eq!(after_own(&route, &exe, before)?.left, 0);
         assert!(!bench.dir.exists(), "empty folders are not worth a question");
         bench.clean()
     }
@@ -589,7 +742,28 @@ mod tests {
         assert_eq!(with(&|s| s.held = vec![held(&below, Hold::Own)]), "uninstall.holdsDownload");
         assert_eq!(with(&|s| s.held = vec![held(&bench.dir, Hold::Shared)]), "uninstall.holdsDownload", "the download folder itself");
         assert_eq!(with(&|s| s.held = vec![held(&bench.dir, Hold::Own)]), "", "a ready game is its own download");
-        assert_eq!(with(&|s| s.held = vec![held(&bench.dir, Hold::InUse)]), "uninstall.inUse");
+        let uses = [
+            (Holder::Download, "uninstall.inUseDownload"),
+            (Holder::Sharing, "uninstall.inUseSharing"),
+            (Holder::Install, "uninstall.inUseInstall"),
+            (Holder::Saves, "uninstall.inUseSaves"),
+        ];
+        for (holder, code) in uses {
+            for folder in [&bench.dir, &below, &bench.base] {
+                assert_eq!(with(&|s| s.held = vec![held(folder, Hold::InUse(holder))]), code, "{}", folder.display());
+            }
+        }
+        // Its own uninstaller is stopped by what is in use, not by a finished download beside it.
+        let own = [bench.dir.join("unins000.exe"), bench.dir.join("unins000.dat")];
+        for file in &own {
+            fs::write(file, b"x")?;
+        }
+        let finished = held(&below, Hold::Own);
+        assert_eq!(with(&|s| s.held = vec![finished.clone(), held(&bench.dir, Hold::InUse(Holder::Saves))]), "uninstall.inUseSaves");
+        assert_eq!(with(&|s| s.held = vec![finished.clone()]), "");
+        for file in &own {
+            fs::remove_file(file)?;
+        }
         assert_eq!(with(&|s| s.held = vec![held(&bench.base, Hold::Shared)]), "", "games next to the downloads");
 
         let link = bench.base.join("Oyunlar").join("Linked");

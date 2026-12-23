@@ -6,6 +6,7 @@
 //!   the folders it uses now. Nothing is copied here, so nothing can go stale.
 //! - [`HeldFolders::current`] (blocking: a source may read the database).
 //! - [`Held::blocks`]: whether one of them stands in the way of deleting a folder.
+//! - [`Holder`]: what uses the folder now, so that a refusal can say it.
 //!
 //! Like `core::busy`, this only knows the kinds of use, never the modules: the
 //! library asks before it deletes a game's folder without knowing that it is
@@ -18,6 +19,20 @@ use std::sync::{Arc, PoisonError, RwLock};
 use super::error::AppResult;
 use super::folder_move::resolved_or_gone;
 
+/// What reads or writes the files of a [`Hold::InUse`] folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// A download in the list that is not finished: running, paused, stopped
+    /// or waiting to be loaded.
+    Download,
+    /// A finished download that is still shared.
+    Sharing,
+    /// An install, or a finished download being checked or put in its place.
+    Install,
+    /// Saves being backed up or restored, or waiting for it.
+    Saves,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hold {
     /// Other things live here too: neither it nor a folder around it may go.
@@ -27,7 +42,7 @@ pub enum Hold {
     Own,
     /// Files in it are being read or written right now: nothing around it and
     /// nothing inside it may go.
-    InUse,
+    InUse(Holder),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +64,7 @@ impl Held {
         match self.hold {
             Hold::Shared => inside,
             Hold::Own => inside && held.len() > folder.len(),
-            Hold::InUse => inside || folder.starts_with(&held),
+            Hold::InUse(_) => inside || folder.starts_with(&held),
         }
     }
 }
@@ -98,9 +113,11 @@ mod tests {
         assert!(held(r"Q:\Games\Hades\repack", Hold::Own).blocks(game));
 
         for around in [r"Q:\Games", r"Q:\Games\Hades", r"Q:\Games\Hades\x64"] {
-            assert!(held(around, Hold::InUse).blocks(game), "{around}");
+            for holder in [Holder::Download, Holder::Sharing, Holder::Install, Holder::Saves] {
+                assert!(held(around, Hold::InUse(holder)).blocks(game), "{around}");
+            }
         }
-        assert!(!held(r"Q:\Games\Hades II", Hold::InUse).blocks(game));
+        assert!(!held(r"Q:\Games\Hades II", Hold::InUse(Holder::Download)).blocks(game));
     }
 
     /// A library entry whose program is gone, in a folder reached through a link.
@@ -125,7 +142,7 @@ mod tests {
         let holders = HeldFolders::default();
         assert!(holders.current()?.is_empty());
         holders.watch(|| Ok(vec![held(r"Q:\A", Hold::Own)]));
-        holders.clone().watch(|| Ok(vec![held(r"Q:\B", Hold::InUse)]));
+        holders.clone().watch(|| Ok(vec![held(r"Q:\B", Hold::InUse(Holder::Saves))]));
         assert_eq!(holders.current()?.len(), 2);
         holders.watch(|| Err(AppError::NotFound("x".into())));
         assert!(holders.current().is_err());

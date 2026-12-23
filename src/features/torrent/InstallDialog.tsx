@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { requestScan } from "@/app/library";
+import { pickAndScan, requestScan } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatSize, receiveInstall, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
@@ -43,7 +43,7 @@ import {
   type VerifyReport,
 } from "@/lib/tauri";
 import { formatPercent } from "@/lib/format";
-import { wizardFailure } from "@/lib/install-progress";
+import { landedElsewhere, wizardFailure } from "@/lib/install-progress";
 import { everyWhileVisible } from "@/lib/visible-interval";
 import {
   AdvancedDrawer,
@@ -73,6 +73,9 @@ import {
   toggleComponent,
   wizardStep,
 } from "./install-options";
+import { isChainBusy } from "./auto-install-view";
+import { libraryLine } from "./library-game";
+import { useInstalledGame } from "./use-installed-game";
 
 /**
  * The install assistant. Nothing runs until "Kurulumu başlat": Rust finds
@@ -621,10 +624,21 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
   /** Whether the setup files themselves are whole: the first question after a failure. */
   const canCheckDownload = phase === "failed" && kind !== "interrupted" && item.present && item.setups[0]?.hasMd5 === true;
   const asking = partial !== null || confirmClean;
+  const chain = item.autoInstall;
+  /** The library's answer is still to come (a planned install's own chain waits for it). */
+  const askingLibrary = phase === "completed" && (install.planned ? chain !== null && isChainBusy(chain.stage) : install.library === null);
+  const game = useInstalledGame(installed ? install.target : null, item.suggestedName, install.gameId ?? chain?.gameId);
+  const line = libraryLine({ ...install, library: install.library ?? chain?.library ?? null }, game, askingLibrary, chain?.stop === "verifyFailed");
+  const elsewhere = landedElsewhere(install);
 
   const addToLibrary = () => {
     onClose();
-    requestScan(install.target);
+    requestScan(install.target, true);
+  };
+
+  const pickFolder = () => {
+    onClose();
+    void pickAndScan();
   };
 
   const verify = async () => {
@@ -644,7 +658,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     if (cleaning) return;
     setCleaning(true);
     try {
-      const freed = await ipc.torrents.removeCompleted(item.id, true);
+      const { freed } = await ipc.torrents.deleteSetup(item.id);
       notify({ tone: "success", title: getT().torrent.install.cleaned(formatSize(freed)), message: getT().torrent.install.gameUntouched });
       onClose();
     } catch (e) {
@@ -707,13 +721,13 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           <p className="flex items-center gap-2 text-[15px] font-medium text-foreground">
             {phase === "completed" ? <CircleCheck className="size-4 shrink-0 text-foreground" aria-hidden /> : null}
             {phase === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden /> : null}
-            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : phase === "failed" && stuck ? e.unpackTitle : i.titles[phase]}
+            {install.dismissed ? i.dismissedTitle : kind === "interrupted" ? e.interruptedTitle : engineRun && phase === "uncertain" ? e.uncertainTitle : phase === "failed" && stuck ? e.unpackTitle : elsewhere ? i.titles.uncertain : i.titles[phase]}
             {kind === "interrupted" ? (
               <Badge tone="warning" size="sm">
                 {e.interrupted}
               </Badge>
             ) : null}
-            {install.exitCode !== null && phase !== "completed" && !engineRun ? (
+            {install.exitCode !== null && phase !== "completed" && !engineRun && !elsewhere ? (
               <span className="tabular-nums ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
             ) : null}
           </p>
@@ -731,9 +745,11 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           ) : null}
           {kind !== "interrupted" && phase === "cancelled" ? (
             <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
-              {engineRun
-                ? `${install.percent !== null ? e.cancelledAt(formatPercent(install.percent / 100)) : i.rolledBack} ${install.partialCleanable || !empty ? e.cancelledHint : ""}`.trim()
-                : `${cancelText(i, install.exitCode)}${!empty ? i.leftovers : ""}`}
+              {elsewhere
+                ? t.torrent.notices.installElsewhere(item.suggestedName)
+                : engineRun
+                  ? `${install.percent !== null ? e.cancelledAt(formatPercent(install.percent / 100)) : i.rolledBack} ${install.partialCleanable || !empty ? e.cancelledHint : ""}`.trim()
+                  : `${cancelText(i, install.exitCode)}${!empty ? i.leftovers : ""}`}
             </p>
           ) : null}
           {kind !== "interrupted" && phase === "failed" ? (
@@ -751,8 +767,13 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
               {install.dismissed ? i.dismissedHint : engineRun ? e.uncertain : i.uncertainHint}
             </p>
           ) : null}
-          {phase === "completed" ? (
-            <p className="mt-2 text-[12px] text-muted-foreground">{i.completedHint}</p>
+          {line === "damaged" ? (
+            <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
+              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+              {i.library.damaged}
+            </p>
+          ) : line !== null ? (
+            <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">{i.library[line]}</p>
           ) : null}
           {engineRun && install.report ? (
             <>
@@ -792,7 +813,8 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             onVerify={() => void verify()}
           />
         ) : null}
-        {!asking && installed && item.present ? (
+        {/* Not for a damaged game: installing it again needs them. */}
+        {!asking && installed && item.present && line !== "damaged" ? (
           <ActionRow title={i.setupFiles} value={formatSize(item.totalBytes)}>
             <Button
               size="icon"
@@ -812,7 +834,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         {confirmClean ? (
           <div className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4 text-[13px] leading-relaxed text-foreground">
             <Rich
-              text={i.cleanBody}
+              text={phase === "completed" && game === null ? i.cleanBodyKept : i.cleanBody}
               values={{
                 files: <span className="tabular-nums">{item.fileCount}</span>,
                 size: <span className="numeric">{formatSize(item.totalBytes)}</span>,
@@ -845,16 +867,46 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
               {i.yesClean}
             </Button>
           </>
-        ) : installed ? (
+        ) : line === "damaged" ? (
           <>
-            <Button variant="ghost" className="mr-auto" onClick={retry} disabled={verifying}>
-              <RotateCcw />
-              {i.reinstall}
-            </Button>
-            <Button variant="primary" onClick={addToLibrary} disabled={empty || verifying}>
+            <Button onClick={addToLibrary} disabled={empty || verifying}>
               <LibraryBig />
               {i.addToLibrary}
             </Button>
+            <Button variant="primary" onClick={retry} disabled={verifying}>
+              <RotateCcw />
+              {i.reinstall}
+            </Button>
+          </>
+        ) : installed ? (
+          <>
+            {/* Not while the library is asked: its answer would bring this result back over the setup page. */}
+            <Button variant="ghost" className="mr-auto" onClick={retry} disabled={verifying || askingLibrary}>
+              <RotateCcw />
+              {i.reinstall}
+            </Button>
+            {typeof game === "string" ? (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  onClose();
+                  useUiStore.getState().openGame(game);
+                }}
+              >
+                <LibraryBig />
+                {t.torrent.auto.actions.openGame}
+              </Button>
+            ) : askingLibrary ? (
+              <Button variant="primary" disabled>
+                <VantaLoader size={16} tone="mono" />
+                {i.library.asking}
+              </Button>
+            ) : (
+              <Button variant="primary" onClick={addToLibrary} disabled={empty || verifying}>
+                <LibraryBig />
+                {i.addToLibrary}
+              </Button>
+            )}
           </>
         ) : (
           <>
@@ -862,6 +914,12 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
               {t.common.close}
             </Button>
             {wizard === "offered" ? wizardButton : null}
+            {elsewhere ? (
+              <Button onClick={pickFolder}>
+                <LibraryBig />
+                {t.torrent.auto.pick}
+              </Button>
+            ) : null}
             <Button variant={wizard === "recommended" ? "secondary" : "primary"} onClick={retry} disabled={busy}>
               <RotateCcw />
               {i.reinstall}

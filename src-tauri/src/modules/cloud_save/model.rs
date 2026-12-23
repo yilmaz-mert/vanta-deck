@@ -242,17 +242,29 @@ pub struct ManifestStatus {
     pub games: u32,
 }
 
+/// How far the consent at Google is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectPhase {
+    /// The browser is being opened.
+    Opening,
+    /// Google's page is open: the user's turn. Only now it can be opened again.
+    Waiting,
+    /// Google answered: the rest is asked and stored.
+    Finishing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudStatus {
     pub connected: bool,
     /// Google ended the connection, not the user (`repo::lose_connection`).
     pub connection_lost: bool,
-    /// A browser consent flow is waiting.
-    pub connecting: bool,
+    /// The browser consent that is open, if any.
+    pub connecting: Option<ConnectPhase>,
     /// The user's OAuth client is stored (the values never leave Rust).
     pub client_configured: bool,
-    /// This build carries Vanta Deck's own client: "Sign in with Google"
+    /// This build carries Vanta Deck's own client: "Connect with Google"
     /// needs nothing pasted (Step 16.26). Only the flag leaves Rust.
     pub built_in_client: bool,
     pub account_email: Option<String>,

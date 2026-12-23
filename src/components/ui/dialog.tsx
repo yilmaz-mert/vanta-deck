@@ -43,7 +43,7 @@ export function DialogContent({
   resizes = false,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   description?: ReactNode;
   size?: keyof typeof SIZES;
   className?: string;

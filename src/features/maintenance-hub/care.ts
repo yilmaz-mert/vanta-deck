@@ -131,11 +131,11 @@ export function readinessLines(readiness: Readiness): ReadinessLine[] {
 
 /**
  * Finished downloads that only take up room now: their game is installed (and
- * still there), the setup files are too, and they are not the game's own
- * folder. The biggest first.
+ * still there), the setup files are too, and no game is played from them.
+ * The biggest first.
  */
 export function leftoverSetups(completed: readonly CompletedDownload[]): CompletedDownload[] {
   return completed
-    .filter((item) => item.present && item.installed !== null && !item.inPlace && item.setups.length > 0)
+    .filter((item) => item.present && item.installed !== null && !item.inPlace && !item.holdsGame && item.setups.length > 0)
     .sort((a, b) => b.totalBytes - a.totalBytes);
 }

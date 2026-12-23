@@ -72,16 +72,54 @@ export function saveAdvice(
 /**
  * How a removal ended.
  * - `handedOver`: Steam or Windows was opened; it goes on there.
- * - `done`: nothing is left.
+ * - `done`: no file and no link is left (an empty folder may be).
  * - `kept`: the game's own uninstaller closed and the game is still there.
  * - `rest`: the uninstaller is through, files are left in the folder.
- * - `stuck`: some of the files could not be deleted; `denied`: none could.
+ * - `stuck`: something of it could not be deleted; `untouched`: no file could.
  */
-export type UninstallEnd = "handedOver" | "done" | "kept" | "rest" | "stuck" | "denied";
+export type UninstallEnd = "handedOver" | "done" | "kept" | "rest" | "stuck" | "untouched";
 
-export function endOf(method: UninstallMethod, report: Pick<UninstallReport, "gone" | "files" | "left">): UninstallEnd {
+export function endOf(method: UninstallMethod, report: Pick<UninstallReport, "gone" | "files" | "left" | "links">): UninstallEnd {
   if (method === "steam" || method === "windows") return "handedOver";
-  if (report.gone && report.left === 0) return "done";
+  if (report.gone && report.left === 0 && report.links === 0) return "done";
   if (method === "own") return report.gone ? "rest" : "kept";
-  return report.files === 0 ? "denied" : "stuck";
+  return report.files === 0 && report.left > 0 ? "untouched" : "stuck";
+}
+
+/**
+ * What is left to do by hand after Vanta could not delete every file.
+ * - `explorer`: Windows can (its own admin prompt, the Recycle Bin): show the folder there.
+ * - `gone`: the folder is not there any more; only the library's entry is left.
+ * `now`: the plan as last read (none for a drive that is away, that is an error
+ * of its own). The entry is still never forgotten without asking. Links that
+ * stayed are no failure.
+ */
+export type ByHand = "explorer" | "gone";
+
+export function byHand(ended: { end: UninstallEnd; report: Pick<UninstallReport, "left"> } | null, now: Pick<UninstallPlan, "method"> | null): ByHand | null {
+  if (ended === null || (ended.end !== "stuck" && ended.end !== "untouched") || ended.report.left === 0) return null;
+  return now?.method === "record" ? "gone" : "explorer";
+}
+
+/** Only links stayed. No deletion takes them (`core::folder_remove`), so none is offered; the user can remove them in Explorer. */
+export const onlyLinksLeft = (ended: { report: Pick<UninstallReport, "left" | "links"> } | null): boolean =>
+  ended !== null && ended.report.left === 0 && ended.report.links > 0;
+
+/**
+ * The plan to show when it was read again under an open dialog: the new one
+ * (its numbers), unless another way or warning would move what is on the
+ * screen. Rust looks at the way again before anything is deleted.
+ */
+export function planOnReturn<P extends Pick<UninstallPlan, "method" | "unsure">>(shown: P | null, next: P): P {
+  return shown === null || (shown.method === next.method && shown.unsure === next.unsure) ? next : shown;
+}
+
+/** Why something stayed after Vanta deleted, with how much of it: only what Windows said, never a guess. */
+export function whatStayed({ left, held, links }: Pick<UninstallReport, "left" | "held" | "links">): { why: "held" | "refused" | "links"; count: number }[] {
+  const all = [
+    { why: "held" as const, count: held },
+    { why: "refused" as const, count: left - held },
+    { why: "links" as const, count: links },
+  ];
+  return all.filter(({ count }) => count > 0);
 }

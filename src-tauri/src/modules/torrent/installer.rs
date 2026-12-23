@@ -26,8 +26,9 @@
 //!   a drive root, not a system folder); [`check_new_target`]: before one is
 //!   put there.
 //! - [`suggested_name`]: a game folder name from a repack title.
-//! - [`delete_listed`]: removes exactly the files the torrent downloaded
-//!   (the installed game is never touched); [`ensure_closed`] first refuses
+//! - [`delete_listed`]: removes exactly the files the torrent downloaded, and
+//!   the folders they came in once those are empty (the installed game is never
+//!   touched); [`ensure_closed`] first refuses
 //!   while an installer among them is still open.
 //! - [`is_fresh_target`] + [`remove_partial`]: an engine run that did not
 //!   finish may have its files removed, only when its folder was new or
@@ -36,7 +37,7 @@
 //!
 //! Links and junctions are never followed by any walk here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -48,8 +49,8 @@ use serde::Serialize;
 use super::model::{CompletedFile, InstallPhase};
 use super::paths::{self, Forbidden};
 use crate::core::error::{AppError, AppResult, ErrorCode};
-use crate::core::folder_move::MoveError;
-use crate::core::folder_remove::{Removal, remove_tree};
+use crate::core::folder_move::{MoveError, drive_is_there};
+use crate::core::folder_remove::{Removal, remove_file, remove_folder, remove_tree};
 use crate::core::inno::UNINSTALL_DIR;
 use crate::core::links::is_link;
 use crate::core::store_roots::place_of;
@@ -159,7 +160,7 @@ fn named_setups_in(dir: &Path) -> Vec<SetupLocation> {
 
 /// `setup_hades_1.38.exe`, `install.exe`, `hades_setup.exe` (lower case);
 /// never a redistributable's.
-fn is_installer_name(name: &str) -> bool {
+pub fn is_installer_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".exe") else { return false };
     let first = ["setup_", "setup-", "setup ", "install_", "install-"].iter().any(|p| stem.starts_with(p));
     let last = ["_setup", "-setup", " setup", "installer"].iter().any(|s| stem.ends_with(s));
@@ -638,35 +639,74 @@ pub fn ensure_closed(setups: &[SetupLocation]) -> AppResult<()> {
 }
 
 /// Deletes the downloaded files listed in `files` from `root`, then the
-/// folders they leave empty. Anything else in the folder (and every link)
-/// stays. Returns the bytes freed. Blocking.
+/// folders they came in, as far as those are empty now. Anything else in the
+/// folder stays, also an empty folder of the installed game, and no link is
+/// gone through: what lies behind one was put elsewhere by the user. A file
+/// that cannot be deleted does not stop the others; the first such error is
+/// returned in the end, and so is a drive that is not there: nothing may
+/// forget the download then. Returns the bytes freed. Blocking.
 pub fn delete_listed(root: &Path, files: &[CompletedFile]) -> AppResult<u64> {
+    use std::io::ErrorKind::{DirectoryNotEmpty, NotFound};
     let meta = match fs::symlink_metadata(root) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(err) if err.kind() == NotFound => return if drive_is_there(root) { Ok(0) } else { Err(drive_missing()) },
         Err(err) => return Err(err.into()),
     };
     if !meta.is_dir() || is_link(&meta) {
         return Err(AppError::InvalidInput("İndirme klasörü bir klasör değil".into()));
     }
     let mut freed = 0_u64;
+    let mut failed: Option<std::io::Error> = None;
+    // The folders of the files, and whether each is a real one.
+    let mut folders: HashMap<PathBuf, bool> = HashMap::from([(root.to_path_buf(), true)]);
     for file in files {
         let parts: Vec<&str> = file.path.split('/').collect();
-        if parts.is_empty() || !parts.iter().all(|p| paths::is_safe_part(p)) {
+        let Some((name, inside)) = parts.split_last().filter(|_| parts.iter().all(|p| paths::is_safe_part(p))) else {
             tracing::warn!("skipped an unsafe path while deleting a download");
             continue;
+        };
+        let mut dir = root.to_path_buf();
+        let reached = inside.iter().all(|part| {
+            dir.push(part);
+            *folders.entry(dir.clone()).or_insert_with(|| match fs::symlink_metadata(&dir) {
+                Ok(meta) => meta.is_dir() && !is_link(&meta),
+                Err(err) => {
+                    if err.kind() != NotFound {
+                        failed.get_or_insert(err);
+                    }
+                    false
+                }
+            })
+        });
+        if !reached {
+            continue;
         }
-        let path = parts.iter().fold(root.to_path_buf(), |path, part| path.join(part));
-        let Some(size) = plain_file(&path) else { continue };
-        match fs::remove_file(&path) {
-            Ok(()) => freed = freed.saturating_add(size),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
+        let path = dir.join(name);
+        let removed = match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.is_file() || is_link(&meta) => continue,
+            Ok(meta) => remove_file(&path, &meta).map(|()| meta.len()),
+            Err(err) => Err(err),
+        };
+        match removed {
+            Ok(bytes) => freed = freed.saturating_add(bytes),
+            Err(err) if err.kind() == NotFound => {}
+            Err(err) => {
+                failed.get_or_insert(err);
+            }
         }
     }
-    match paths::remove_empty_dirs(root) {
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
-        _ => Ok(freed),
+    let mut own: Vec<PathBuf> = folders.into_iter().filter_map(|(dir, real)| real.then_some(dir)).collect();
+    own.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in own {
+        match remove_folder(&dir) {
+            Err(err) if !matches!(err.kind(), NotFound | DirectoryNotEmpty) => tracing::info!(error = %err, "an empty folder of a download stays"),
+            _ => {}
+        }
+    }
+    match failed {
+        _ if !drive_is_there(root) => Err(drive_missing()),
+        Some(err) => Err(err.into()),
+        None => Ok(freed),
     }
 }
 
@@ -705,12 +745,21 @@ pub fn changed_since(target: &Path, when: SystemTime) -> bool {
     false
 }
 
+/// The files may still be on a drive that is not connected: nobody can say
+/// that they were deleted.
+pub fn drive_missing() -> AppError {
+    AppError::InvalidCoded {
+        message: "Dosyaların bulunduğu sürücü bağlı değil; sürücüyü bağlayıp yeniden dene".into(),
+        code: ErrorCode::new("torrent.driveMissing"),
+    }
+}
+
 /// Removes what an unfinished install wrote into `target`: its files, then
 /// the folders that became empty, `target` last. Only for a run whose
 /// folder was fresh ([`is_fresh_target`] at its start): anything else is
 /// refused. Links are never followed or removed (a folder holding one
-/// stays). A file that cannot be removed is left and counted. Returns the
-/// bytes freed. Blocking.
+/// stays). A file that cannot be removed is left, counted and logged
+/// (`core::folder_remove`). Blocking.
 pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<Removal> {
     if !fresh_target {
         return Err(AppError::Conflict("Klasör kurulumdan önce boş değildi; yarım dosyalar elle silinmeli".into()));
@@ -720,20 +769,22 @@ pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<Removal> {
     }
     let meta = match fs::symlink_metadata(target) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Removal::default()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && drive_is_there(target) => return Ok(Removal::default()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(drive_missing()),
         Err(err) => return Err(err.into()),
     };
     if !meta.is_dir() || is_link(&meta) {
         return Err(AppError::InvalidInput("Kurulum klasörü bir klasör değil ya da bağlantı".into()));
     }
-    Ok(remove_tree(target))
+    let removal = remove_tree(target);
+    if removal.drive_gone { Err(drive_missing()) } else { Ok(removal) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::folder_remove::tree_size;
-    use crate::core::test_support::{junction, scratch};
+    use crate::core::test_support::{drive_away, junction, scratch};
 
     fn write(path: &Path, bytes: &[u8]) -> AppResult<()> {
         if let Some(dir) = path.parent() {
@@ -1035,6 +1086,72 @@ mod tests {
         Ok(())
     }
 
+    fn listed(paths: &[&str]) -> Vec<CompletedFile> {
+        paths.iter().map(|path| CompletedFile { path: (*path).into(), bytes: 1 }).collect()
+    }
+
+    /// The user moved a part of it to another drive and left a link there.
+    #[test]
+    fn deleting_a_download_does_not_go_through_a_link() -> AppResult<()> {
+        let base = scratch("delete-linked")?;
+        let (root, elsewhere) = (base.join("X"), base.join("elsewhere"));
+        write(&elsewhere.join("Data").join("a.pak"), b"the game")?;
+        write(&root.join("b.pak"), b"12")?;
+        junction(&root.join("Game"), &elsewhere)?;
+        assert_eq!(delete_listed(&root, &listed(&["Game/Data/a.pak", "b.pak"]))?, 2);
+        assert_eq!(fs::read(elsewhere.join("Data").join("a.pak"))?, b"the game");
+        assert!(fs::symlink_metadata(root.join("Game")).is_ok_and(|meta| is_link(&meta)), "the link stays too");
+        assert!(!root.join("b.pak").exists());
+        fs::remove_dir(root.join("Game"))?;
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_folders_of_the_deleted_files_go() -> AppResult<()> {
+        let base = scratch("delete-folders")?;
+        let root = base.join("X");
+        write(&root.join("a").join("b").join("c.bin"), b"1")?;
+        write(&root.join("keep").join("deep").join("old.bin"), b"1")?;
+        write(&root.join("keep").join("deep").join("mine.txt"), b"1")?;
+        fs::create_dir_all(root.join("Game").join("Saves"))?;
+        let files = listed(&["a/b/c.bin", "keep/deep/old.bin"]);
+        delete_listed(&root, &files)?;
+        assert!(!root.join("a").exists(), "the empty branch goes");
+        assert!(root.join("keep").join("deep").join("mine.txt").exists());
+        assert!(root.join("Game").join("Saves").is_dir(), "an empty folder of the game is not the download's");
+        fs::remove_dir_all(root.join("Game"))?;
+        fs::remove_file(root.join("keep").join("deep").join("mine.txt"))?;
+        delete_listed(&root, &files)?;
+        assert!(!root.exists(), "the download's folder goes once it is empty");
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_cannot_go_does_not_keep_the_others_and_is_told() -> AppResult<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = scratch("delete-held")?;
+        write(&root.join("a.bin"), b"1")?;
+        write(&root.join("b.bin"), b"1")?;
+        let held = fs::OpenOptions::new().read(true).share_mode(0x1).open(root.join("a.bin"))?;
+        assert!(delete_listed(&root, &listed(&["a.bin", "b.bin"])).is_err());
+        assert!(root.join("a.bin").exists() && !root.join("b.bin").exists());
+        drop(held);
+        assert_eq!(delete_listed(&root, &listed(&["a.bin", "b.bin"]))?, 1);
+        assert!(!root.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_deleted_on_a_drive_that_is_away() {
+        let Some(drive) = drive_away() else { return };
+        let code = |err: Option<AppError>| err.and_then(|err| err.code()).map(|code| code.code);
+        let folder = drive.join("Downloads").join("Hades");
+        assert_eq!(code(delete_listed(&folder, &listed(&["setup.exe"])).err()).as_deref(), Some("torrent.driveMissing"));
+        assert_eq!(code(remove_partial(&folder, true).err()).as_deref(), Some("torrent.driveMissing"));
+    }
+
     #[test]
     fn only_a_fresh_target_counts_as_one() -> AppResult<()> {
         let base = scratch("fresh-target")?;
@@ -1078,7 +1195,7 @@ mod tests {
         assert!(outside.join("keep.txt").exists(), "a junction is never followed");
         assert!(target.join("Data").join("link").exists(), "…nor removed: its folder stays");
         assert!(!target.join("Game.exe").exists() && !target.join("Data").join("deep").exists());
-        assert!(removal.left >= 1);
+        assert_eq!((removal.left, removal.links), (0, 1));
 
         fs::remove_dir(target.join("Data").join("link"))?;
         assert_eq!(remove_partial(&target, true)?.left, 0);

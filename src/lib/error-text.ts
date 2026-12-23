@@ -70,8 +70,20 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("secs", e.metadataTimeout);
     case "torrent.setupOpen":
       return e.setupOpen;
+    case "torrent.partialLeft":
+      return withValue("count", e.partialLeft);
     case "torrent.partialOccupied":
       return e.partialOccupied;
+    case "torrent.holdsGame":
+      return e.holdsGame;
+    case "torrent.sharedFolder":
+      return e.sharedFolder;
+    case "torrent.driveMissing":
+      return e.driveMissing;
+    case "torrent.filesKept":
+      return e.filesKept;
+    case "torrent.filesLeft":
+      return e.filesLeft;
     case "torrent.notPaused":
       return withValue("count", e.notPaused);
     case "torrent.notResumed":
@@ -80,6 +92,26 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.restoreCut;
     case "cloud.clientMissing":
       return e.googleClientMissing;
+    case "cloud.consentRefused":
+      return e.driveConnect.refused;
+    case "cloud.driveNotTicked":
+      return e.driveConnect.driveNotTicked;
+    case "cloud.consentTimeout":
+      return withValue("minutes", e.driveConnect.timeout);
+    case "cloud.consentUnfinished":
+      return e.driveConnect.unfinished;
+    case "cloud.consentOffline":
+      return e.driveConnect.offline;
+    case "cloud.consentNotStored":
+      return e.driveConnect.notStored;
+    case "cloud.clientRejected":
+      return e.driveConnect.clientRejected;
+    case "cloud.browserNotOpened":
+      return e.driveConnect.browserNotOpened;
+    case "cloud.consentOpen":
+      return e.driveConnect.alreadyOpen;
+    case "cloud.consentNotWaiting":
+      return e.driveConnect.notWaiting;
     case "launchArgs.control":
       return e.launchArgsControl;
     case "launchArgs.unclosedQuote":
@@ -144,6 +176,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return withValue("os", e.move.io);
     case "uninstall.running":
       return e.uninstall.running;
+    case "uninstall.runningInside":
+      return e.uninstall.runningInside;
     case "uninstall.busy":
       return e.uninstall.busy;
     case "uninstall.inProgress":
@@ -160,10 +194,18 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.uninstall.insideOtherGame;
     case "uninstall.holdsDownload":
       return e.uninstall.holdsDownload;
-    case "uninstall.inUse":
-      return e.uninstall.inUse;
+    case "uninstall.inUseDownload":
+      return e.uninstall.inUseDownload;
+    case "uninstall.inUseSharing":
+      return e.uninstall.inUseSharing;
+    case "uninstall.inUseInstall":
+      return e.uninstall.inUseInstall;
+    case "uninstall.inUseSaves":
+      return e.uninstall.inUseSaves;
     case "uninstall.changed":
       return e.uninstall.changed;
+    case "uninstall.driveMissing":
+      return e.uninstall.driveMissing;
     case "uninstall.unchecked":
       return e.uninstall.unchecked;
     case "dns.busy":

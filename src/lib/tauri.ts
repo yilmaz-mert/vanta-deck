@@ -411,8 +411,14 @@ export interface UninstallReport {
   gone: boolean;
   files: number;
   freedBytes: number;
-  /** What is still in the folder. */
+  /** Files still in the folder; empty folders do not count. */
   left: number;
+  /** Those of `left` another program holds open. After Vanta's own deleting Windows refused the others. */
+  held: number;
+  /** Links and junctions still in the folder; they are never deleted. */
+  links: number;
+  /** Some of the files Vanta could not delete, relative to the folder. */
+  leftNames: string[];
   recordRemoved: boolean;
 }
 
@@ -447,6 +453,9 @@ export interface ExeOption {
   score: number;
 }
 
+/** `scan_evidence::Verdict` — whether a candidate is a game at all. */
+export type ScanVerdict = "sure" | "unsure" | "no";
+
 /** `scanner::ScanCandidate` — `exeOptions` is best-first and never empty. */
 export interface ScanCandidate {
   title: string;
@@ -454,6 +463,7 @@ export interface ScanCandidate {
   exeOptions: ExeOption[];
   /** One of the exe options is already in the library. */
   alreadyAdded: boolean;
+  verdict: ScanVerdict;
 }
 
 /** `scanner::ScanReport` — the counters explain an empty result. */
@@ -616,15 +626,19 @@ export interface ManifestStatus {
   games: number;
 }
 
+/** `model::ConnectPhase` — `waiting`: the user's turn at Google's page, which can be opened again. */
+export type ConnectPhase = "opening" | "waiting" | "finishing";
+
 /** `model::CloudStatus` — OAuth values never reach the frontend, only `clientConfigured` and `builtInClient`. */
 export interface CloudStatus {
   connected: boolean;
   /** Google ended the connection, not the user: games closed now are backed up after the next connect. */
   connectionLost: boolean;
-  connecting: boolean;
+  /** The consent at Google that is open; `null`: none. */
+  connecting: ConnectPhase | null;
   /** The user's own client is stored. */
   clientConfigured: boolean;
-  /** This build carries Vanta Deck's own client: one "Sign in with Google" button (Step 16.26). */
+  /** This build carries Vanta Deck's own client: one "Connect with Google" button (Step 16.26). */
   builtInClient: boolean;
   accountEmail: string | null;
   lastSyncAt: number | null;
@@ -897,6 +911,8 @@ export type Waiting =
 export interface TorrentRow {
   id: number;
   name: string;
+  /** The folder made for it. */
+  folder: string;
   status: TorrentStatus;
   progressBytes: number;
   totalBytes: number;
@@ -949,18 +965,31 @@ export type AutoInstallStage =
   | "library"
   | "cleaning"
   | "done"
-  /** The engine cannot unpack this repack: nothing started, the user installs with the dialog. */
+  /** It cannot install by itself (`AutoInstallView.stop` says why): the user installs with the dialog. */
   | "needsWizard"
   /** See `AutoInstallView.stop`. */
   | "stopped";
 
-/** `model::AutoInstallStop` */
-export type AutoInstallStop = "permissionDenied" | "installFailed" | "verifyFailed" | "noTarget" | "noSpace";
+/** `model::AutoInstallStop` — why a chain stopped, or (the last three) why it needs the user (`needsWizard`). */
+export type AutoInstallStop =
+  | "permissionDenied"
+  | "installFailed"
+  | "verifyFailed"
+  | "noTarget"
+  /** The game's folder holds files already. */
+  | "notEmpty"
+  | "noSpace"
+  /** Not a repack: it installs in its own window. */
+  | "ownSetup"
+  /** Files the default installation needs were not downloaded. */
+  | "missingFiles"
+  /** The engine cannot open this repack. */
+  | "unsupported";
 
 /** `model::AutoInstallView` */
 export interface AutoInstallView {
   stage: AutoInstallStage;
-  /** Set only when `stage` is `stopped`. */
+  /** Set only when `stage` is `stopped` or `needsWizard` (there `null` = a plan of an older version). */
   stop: AutoInstallStop | null;
   /** The game's folder. */
   target: string;
@@ -972,7 +1001,7 @@ export interface AutoInstallView {
   /** `verifyFailed`: corrupt + missing files. */
   problems: number | null;
   /** After the library step; `pick` = several candidates, the user picks. */
-  library: "added" | "already" | "pick" | null;
+  library: InstallLibraryOutcome | null;
   /** `added` / `already`: the game's id. */
   gameId: string | null;
   /** `done`: the downloaded files were deleted. */
@@ -980,6 +1009,9 @@ export interface AutoInstallView {
   /** Some installed files could not be checked by anything: the downloaded files stay, also with `wipeSetup`. */
   unchecked: boolean;
 }
+
+/** `event_bus::InstallLibraryOutcome` — what the library did with a game installed from a download. */
+export type InstallLibraryOutcome = "added" | "already" | "pick";
 
 // ── Finished downloads & repack installer (Step 4.5) ──────────────────────
 
@@ -1007,6 +1039,17 @@ export interface PlacedGame {
   folder: string;
   /** The old folder, when something in it could not be moved or deleted. */
   leftover: string | null;
+  /** What the library answered; it never makes a finished move an error. */
+  library: InstallLibraryOutcome;
+  /** `added` / `already`: the game's id. */
+  gameId: string | null;
+}
+
+/** `model::DeletedSetup`. */
+export interface DeletedSetup {
+  freed: number;
+  /** The download stays in the list: its game is not in the library yet. */
+  kept: boolean;
 }
 
 /** `model::CompletedDownload` — a finished download out of the engine (its files are free). */
@@ -1021,6 +1064,8 @@ export interface CompletedDownload {
   /** Its folder is still there. */
   present: boolean;
   kind: PayloadKind;
+  /** It brought an installer or archives: a game in its folder was put there by them, it is not the download. */
+  packed: boolean;
   /** The installers to choose from, the biggest first. */
   setups: SetupInfo[];
   /** Folder name proposed for the game. */
@@ -1029,6 +1074,8 @@ export interface CompletedDownload {
   installed: { at: number; folder: string } | null;
   /** The download's folder is the game's own: its files are never deleted from here. */
   inPlace: boolean;
+  /** A game of the library is played from these files: like `inPlace`, they are never deleted from here (Rust refuses). */
+  holdsGame: boolean;
   /** This engine version could not unpack it: the dialog starts with the wizard. */
   engineFailed: boolean;
   /** "Bitince kur" chain (Step 16.17); `null` = none. */
@@ -1045,11 +1092,25 @@ export interface UnpackFailure {
   audio: boolean;
 }
 
+/** `model::PlanDrop` — why "Bitince kur" was let go: nothing in the download installs. */
+export type PlanDrop = "archive" | "ready" | "unknown";
+
+/** `model::JustFinished` */
+export interface JustFinished {
+  /** Its record. */
+  id: number;
+  name: string;
+  /** `user`: no plan · `install`: installs by itself next · `ownSetup`: planned, but its own window installs it · else its plan was let go. */
+  after: "user" | "install" | "ownSetup" | PlanDrop;
+}
+
 /** `model::CompletedUpdate` — payload of `vanta://torrent-completed`. */
 export interface CompletedUpdate {
   items: CompletedDownload[];
-  /** Names of downloads that finished while the app watched them (announce once). */
-  justFinished: string[];
+  /** Downloads that finished while the app watched them (announce once). */
+  justFinished: JustFinished[];
+  /** Plans let go other than at such a finish (announce once). */
+  plansDropped: { name: string; why: PlanDrop }[];
 }
 
 /** `model::InstallTarget` — an install folder Rust checked. */
@@ -1174,6 +1235,12 @@ export interface InstallProgress {
   partialCleanable: boolean;
   /** Engine: it ended while the app was closed ("yarıda kaldı"). */
   interrupted: boolean;
+  /** Started by "Bitince kur": its chain asks the library and tells the user, `library` stays `null` here. */
+  planned: boolean;
+  /** What the library answered for a completed run the user started; `null` until then. */
+  library: InstallLibraryOutcome | null;
+  /** `added` / `already`: the game's id. */
+  gameId: string | null;
 }
 
 /** `model::ComponentOption` — a repack component, from the engine's probe. */
@@ -2035,10 +2102,12 @@ interface Commands {
   library_cancel_game_move: { args: { gameId: string }; result: null };
   library_uninstall_plan: { args: { gameId: string }; result: UninstallPlan };
   library_uninstall: { args: { gameId: string; folder: string; method: UninstallMethod; keepRecord: boolean }; result: UninstallReport };
+  library_reveal_folder: { args: { gameId: string }; result: null };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
   cloud_connect: { args: { clientId: string; clientSecret: string }; result: CloudStatus };
   cloud_cancel_connect: { args: NoArgs; result: void };
+  cloud_reopen_consent: { args: NoArgs; result: void };
   cloud_disconnect: { args: { forgetClient: boolean }; result: CloudStatus };
   cloud_update_settings: { args: { settings: CloudSettings }; result: CloudStatus };
   cloud_refresh_manifest: { args: NoArgs; result: ManifestRefresh };
@@ -2076,6 +2145,7 @@ interface Commands {
   torrent_add: { args: { id: number; destination: string | null; selectedFiles: number[] | null; plan: InstallPlan | null }; result: null };
   torrent_set_install_plan: { args: { id: number; plan: InstallPlan | null }; result: null };
   torrent_cancel_auto_install: { args: { id: number }; result: null };
+  torrent_retry_auto_install: { args: { id: number }; result: null };
   torrent_destination_space: { args: { destination: string | null }; result: DestinationSpace };
   torrent_list: { args: NoArgs; result: TorrentRow[] };
   torrent_pause_all: { args: NoArgs; result: null };
@@ -2087,6 +2157,7 @@ interface Commands {
   torrent_release: { args: { id: number }; result: CompletedDownload };
   torrent_completed_list: { args: NoArgs; result: CompletedDownload[] };
   torrent_completed_remove: { args: { id: number; deleteFiles: boolean }; result: number };
+  torrent_delete_setup: { args: { id: number }; result: DeletedSetup };
   torrent_completed_open_folder: { args: { id: number }; result: null };
   torrent_install_target: { args: { path: string }; result: InstallTarget };
   torrent_place_ready: { args: { id: number; target: string | null }; result: PlacedGame };
@@ -2363,6 +2434,8 @@ export const ipc = {
      */
     uninstall: (gameId: string, folder: string, method: UninstallMethod, keepRecord: boolean) =>
       call("library_uninstall", { gameId, folder, method, keepRecord }),
+    /** Shows the game's folder selected in Explorer, in the folder around it. */
+    revealFolder: (gameId: string) => call("library_reveal_folder", { gameId }),
   },
 
   artwork: {
@@ -2390,7 +2463,10 @@ export const ipc = {
     status: () => call("cloud_status", {}),
     /** Opens Google's consent page and resolves when the browser flow ends (≤ 5 min). Empty strings reuse the stored client. */
     connect: (clientId: string, clientSecret: string) => call("cloud_connect", { clientId, clientSecret }),
+    /** `connect` then rejects with kind `cancelled`. */
     cancelConnect: () => call("cloud_cancel_connect", {}),
+    /** The waiting consent's page again, for a tab that was closed. The address stays in Rust; a conflict when nothing waits. */
+    reopenConsent: () => call("cloud_reopen_consent", {}),
     disconnect: (forgetClient: boolean) => call("cloud_disconnect", { forgetClient }),
     updateSettings: (settings: CloudSettings) => call("cloud_update_settings", { settings }),
     /** Downloads nothing when the server says the local one is current. */
@@ -2456,6 +2532,8 @@ export const ipc = {
     setInstallPlan: (id: number, plan: InstallPlan | null) => call("torrent_set_install_plan", { id, plan }),
     /** "Vazgeç" on a finished download's chain (`id` = completed id); refused while a step is running. */
     cancelAutoInstall: (id: number) => call("torrent_cancel_auto_install", { id }),
+    /** A chain stopped by a missed permission or a full drive is back in line with its choices; in any other state nothing changes. */
+    retryAutoInstall: (id: number) => call("torrent_retry_auto_install", { id }),
     /** Free space where a download would go (`null` = the settings' folder); rejects a folder `add` would refuse. */
     destinationSpace: (destination: string | null) => call("torrent_destination_space", { destination }),
     pauseAll: () => call("torrent_pause_all", {}),
@@ -2472,12 +2550,15 @@ export const ipc = {
     completed: () => call("torrent_completed_list", {}),
     /** Bytes freed; files are deleted only with `deleteFiles` (only the torrent's own). */
     removeCompleted: (id: number, deleteFiles: boolean) => call("torrent_completed_remove", { id, deleteFiles }),
+    /** "Temizle" after an install: only the downloaded files go; the download stays listed while its game is not in the library. */
+    deleteSetup: (id: number) => call("torrent_delete_setup", { id }),
     openCompletedFolder: (id: number) => call("torrent_completed_open_folder", { id }),
     /** Checks an install folder in Rust and reads its drive's free space. */
     installTarget: (path: string) => call("torrent_install_target", { path }),
     /**
      * Moves a ready game into `target`, or leaves it where it is (`null`); either way its
-     * folder is the game's from then on (progress on `events.onDownloadMove`). Rejects with
+     * folder is the game's from then on (progress on `events.onDownloadMove`) and the library
+     * is asked about it (at most two minutes). Rejects with
      * a `move.*` code and the original untouched when it is refused, cancelled or fails.
      */
     placeReady: (id: number, target: string | null) => call("torrent_place_ready", { id, target }),
@@ -2968,6 +3049,7 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     isRecord(p) &&
     typeof p.id === "number" &&
     typeof p.name === "string" &&
+    typeof p.folder === "string" &&
     isTorrentStatus(p.status) &&
     typeof p.progressBytes === "number" &&
     typeof p.totalBytes === "number" &&
@@ -3028,7 +3110,19 @@ const AUTO_INSTALL_STAGES: readonly AutoInstallStage[] = [
   "needsWizard",
   "stopped",
 ];
-const AUTO_INSTALL_STOPS: readonly AutoInstallStop[] = ["permissionDenied", "installFailed", "verifyFailed", "noTarget", "noSpace"];
+const AUTO_INSTALL_STOPS: readonly AutoInstallStop[] = [
+  "permissionDenied",
+  "installFailed",
+  "verifyFailed",
+  "noTarget",
+  "notEmpty",
+  "noSpace",
+  "ownSetup",
+  "missingFiles",
+  "unsupported",
+];
+const PLAN_DROPS: readonly PlanDrop[] = ["archive", "ready", "unknown"];
+const AFTER_DOWNLOAD: readonly JustFinished["after"][] = ["user", "install", "ownSetup", ...PLAN_DROPS];
 
 function isAutoInstallView(p: unknown): p is AutoInstallView {
   return (
@@ -3059,15 +3153,23 @@ function isCompletedDownload(p: unknown): p is CompletedDownload {
     typeof p.completedAt === "number" &&
     typeof p.present === "boolean" &&
     PAYLOAD_KINDS.some((kind) => kind === p.kind) &&
+    typeof p.packed === "boolean" &&
     Array.isArray(p.setups) &&
     p.setups.every(isSetupInfo) &&
     typeof p.suggestedName === "string" &&
     typeof p.inPlace === "boolean" &&
+    typeof p.holdsGame === "boolean" &&
     (p.installed === null || (isRecord(p.installed) && typeof p.installed.at === "number" && typeof p.installed.folder === "string")) &&
     (p.autoInstall === null || isAutoInstallView(p.autoInstall)) &&
     typeof p.setupWiped === "boolean"
   );
 }
+
+const isJustFinished = (p: unknown): p is JustFinished =>
+  isRecord(p) && typeof p.id === "number" && typeof p.name === "string" && AFTER_DOWNLOAD.some((after) => after === p.after);
+
+const isPlanDropped = (p: unknown): p is CompletedUpdate["plansDropped"][number] =>
+  isRecord(p) && typeof p.name === "string" && PLAN_DROPS.some((why) => why === p.why);
 
 function isCompletedUpdate(p: unknown): p is CompletedUpdate {
   return (
@@ -3075,7 +3177,9 @@ function isCompletedUpdate(p: unknown): p is CompletedUpdate {
     Array.isArray(p.items) &&
     p.items.every(isCompletedDownload) &&
     Array.isArray(p.justFinished) &&
-    p.justFinished.every((n: unknown) => typeof n === "string")
+    p.justFinished.every(isJustFinished) &&
+    Array.isArray(p.plansDropped) &&
+    p.plansDropped.every(isPlanDropped)
   );
 }
 

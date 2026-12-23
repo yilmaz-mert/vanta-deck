@@ -9,14 +9,19 @@
  * - `mergeInstall` keeps the newest snapshot: a larger `runId` is a later
  *   run, a larger `seq` a later snapshot of the same run. A run that ended
  *   never goes back to `running`.
+ * - `announcesEnd` / `endedUnanswered` / `endedAway`: which snapshot tells the
+ *   user how a run ended, once per run. A planned one is told by its chain.
+ * - `isDamaged` / `installedAs`: a completed run whose files did not check out.
+ * - `landedElsewhere`: a wizard that closed well with nothing in its folder.
  * - `wizardFailure` words Inno Setup's exit code of a failed wizard run.
  */
 import type { Messages } from "@/i18n";
-import type { EngineReport, EngineStage, EngineStep, InstallPhase, InstallProgress, StepKind } from "./tauri";
+import type { EngineReport, EngineStage, EngineStep, InstallLibraryOutcome, InstallPhase, InstallProgress, StepKind } from "./tauri";
 
 const PHASES: readonly InstallPhase[] = ["running", "completed", "cancelled", "failed", "uncertain"];
 const STAGES: readonly EngineStage[] = ["scanning", "preparing", "verifying", "installing", "checking", "other"];
 const STEP_KINDS: readonly StepKind[] = ["extract", "run", "other"];
+const LIBRARY: readonly InstallLibraryOutcome[] = ["added", "already", "pick"];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
@@ -85,7 +90,10 @@ export function isInstallProgress(p: unknown): p is InstallProgress {
     typeof p.cancelRequested === "boolean" &&
     (p.report === null || isEngineReport(p.report)) &&
     typeof p.partialCleanable === "boolean" &&
-    typeof p.interrupted === "boolean"
+    typeof p.interrupted === "boolean" &&
+    typeof p.planned === "boolean" &&
+    (p.library === null || oneOf(LIBRARY, p.library)) &&
+    (p.gameId === null || typeof p.gameId === "string")
   );
 }
 
@@ -117,3 +125,36 @@ export function wizardFailure(i: Messages["torrent"]["install"], code: number | 
 export function justEnded(prev: InstallProgress | null, next: InstallProgress): boolean {
   return prev !== null && prev.runId === next.runId && prev.phase === "running" && next.phase !== "running";
 }
+
+/**
+ * `next` is the moment to tell how the run ended. A completed one waits for
+ * the library's answer, any other is told as soon as it ends. Never a planned
+ * one, however it ended: its chain says it.
+ */
+export function announcesEnd(prev: InstallProgress | null, next: InstallProgress): boolean {
+  if (next.planned) return false;
+  if (next.phase !== "completed") return justEnded(prev, next);
+  return prev !== null && prev.runId === next.runId && prev.library === null && next.library !== null;
+}
+
+/** `prev` completed, and another run took its place before the library answered: it is told now, without the answer. */
+export function endedUnanswered(prev: InstallProgress | null, next: InstallProgress): boolean {
+  return prev !== null && prev.runId !== next.runId && prev.phase === "completed" && !prev.planned && prev.library === null;
+}
+
+/** `p`, the last snapshot heard while there was no window, tells how a run ended (`announcesEnd`, with nothing known of before). */
+export function endedAway(p: InstallProgress): boolean {
+  if (p.phase === "running" || p.dismissed || p.planned) return false;
+  return p.phase !== "completed" || p.library !== null;
+}
+
+/** Files of the installed game failed the engine's own check (Rust: `autopilot::install_end`). */
+export const isDamaged = (report: EngineReport | null): boolean => report !== null && (report.problemCount > 0 || report.filesOk < report.filesMd5);
+
+/** How a completed run is told: by the library's answer, or as damaged. Rust answers `pick` for both a damaged game and one it cannot choose the program of. */
+export const installedAs = ({ library, report }: Pick<InstallProgress, "library" | "report">): InstallLibraryOutcome | "damaged" | null =>
+  library !== "added" && library !== "already" && isDamaged(report) ? "damaged" : library;
+
+/** The wizard closed without an error and the folder it was given is empty: the game may be in another one. */
+export const landedElsewhere = (p: Pick<InstallProgress, "engine" | "phase" | "exitCode" | "writtenBytes">): boolean =>
+  p.engine === "wizard" && p.phase === "cancelled" && (p.exitCode === 0 || p.exitCode === null) && p.writtenBytes === 0;

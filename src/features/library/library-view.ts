@@ -7,6 +7,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { LIBRARY_SORTS, type LibrarySort } from "@/app/library";
+import { useUiStore } from "@/app/ui-store";
 import type { StoreFilter } from "@/lib/stores";
 
 interface LibraryViewState {
@@ -48,3 +49,9 @@ export const useLibraryView = create<LibraryViewState>()(
     },
   ),
 );
+
+/** Goes to the library and opens its "add a game" dialog. */
+export function openAddGame(): void {
+  useUiStore.getState().navigate("library");
+  useLibraryView.getState().setAddOpen(true);
+}

@@ -2,6 +2,7 @@
 export const overview = {
   cloud: {
     disconnected: "Google Drive bağlı değil",
+    connectionLost: "Google Drive bağlantısı koptu",
     reading: "Okunuyor…",
     noLocation: "Kayıt konumu yok",
     pending: "Yeni kayıt, yedek bekliyor",
@@ -40,6 +41,8 @@ export const overview = {
     cloud: "Cloud Save",
     notConnected: "Bağlı değil",
     connect: "Google Drive'ı bağla",
+    connectionLost: "Bağlantı koptu",
+    reconnect: "Yeniden bağlan",
     desktopOnly: "Masaüstünde çalışır",
     pending: (n: string) => `${n} bekliyor`,
     upToDate: "Güncel",

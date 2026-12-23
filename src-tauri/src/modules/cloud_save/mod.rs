@@ -31,7 +31,7 @@
 //! · `orphans` (earlier installs' backups: linking, deleting) · `cancel` (the switch that stops one) · `jobs` (who is at work or waits)
 //! · `pace` (when a failed backup is tried again) · `sync` (rotation seam) · `playtime` (sessions on Drive, merged by start) · `swap` (replaces files, all or none)
 //! · `cut_off` (notes a restore a power cut ended half way)
-//! · `oauth` (PKCE loopback flow, tokens in Credential Manager) · `drive`
+//! · `oauth` (PKCE, tokens in Credential Manager) · `consent` (the loopback server and what the browser's tab is told) · `drive`
 //! (Drive v3 REST) · `repo` (SQL) · `service` (orchestration).
 //!
 //! Depends only on `core`; reads the `games` and `play_sessions` tables
@@ -40,6 +40,7 @@
 mod archive;
 mod cancel;
 pub mod commands;
+mod consent;
 mod cut_off;
 mod discovery;
 mod drive;

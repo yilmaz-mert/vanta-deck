@@ -136,9 +136,14 @@ pub fn store_record_left_behind(store: Option<Store>) -> bool {
 /// Whether anything of the game runs, tracked by us or not: one of its own
 /// processes, or any program inside its folder.
 pub fn runs_inside(procs: &[ProcessInfo], game: &Game, source: &Path) -> bool {
+    running_inside(procs, game, source).is_some()
+}
+
+/// The first process [`runs_inside`] finds.
+pub fn running_inside<'a>(procs: &'a [ProcessInfo], game: &Game, source: &Path) -> Option<&'a ProcessInfo> {
     let own = GameFingerprint::new(&game.exe_path, &game.install_dir);
     let dirs = [normalize_path(&game.install_dir), normalize_path(&source.to_string_lossy())];
-    procs.iter().any(|p| own.claim(p).is_some() || p.exe.as_deref().is_some_and(|exe| dirs.iter().any(|dir| is_under(exe, dir))))
+    procs.iter().find(|p| own.claim(p).is_some() || p.exe.as_deref().is_some_and(|exe| dirs.iter().any(|dir| is_under(exe, dir))))
 }
 
 /// Folders a move must keep away from.
@@ -301,7 +306,7 @@ pub fn held_back(route: &Route, held: &[Held]) -> Result<(), MoveError> {
     for held in held {
         match held.hold {
             Hold::Shared if held.blocks(&route.source) => return Err(MoveError::SourceShared),
-            Hold::InUse if held.blocks(&route.source) || held.blocks(&route.dest) => return Err(MoveError::InUse),
+            Hold::InUse(_) if held.blocks(&route.source) || held.blocks(&route.dest) => return Err(MoveError::InUse),
             _ => {}
         }
     }
@@ -353,6 +358,7 @@ mod tests {
     use crate::core::error::{AppError, AppResult};
     use crate::core::folder_move::{COPY_BUFFER, Inventory, MovePhase, SPACE_MARGIN};
     use crate::core::folder_remove::remove_file;
+    use crate::core::held_folders::Holder;
     use crate::core::test_support::{junction, scratch};
     use crate::modules::library::model::NewGame;
     use crate::modules::library::repo;
@@ -825,16 +831,16 @@ mod tests {
     fn a_folder_in_use_at_either_end_stays_but_a_finished_download_goes_along() {
         let route = Route { source: PathBuf::from(r"Q:\Old\Hades"), dest: PathBuf::from(r"R:\New\Hades") };
         let answer = |folder: &str, hold: Hold| held_back(&route, &[Held { folder: PathBuf::from(folder), hold }]);
-        assert_eq!(answer(r"q:\old\hades", Hold::InUse), Err(MoveError::InUse), "shared with others, backed up");
-        assert_eq!(answer(r"Q:\Old\Hades\setup", Hold::InUse), Err(MoveError::InUse));
-        assert_eq!(answer(r"R:\New\Hades", Hold::InUse), Err(MoveError::InUse), "an install goes there");
-        assert_eq!(answer(r"R:\New", Hold::InUse), Err(MoveError::InUse), "a download into the folder around it");
+        assert_eq!(answer(r"q:\old\hades", Hold::InUse(Holder::Sharing)), Err(MoveError::InUse), "shared with others, backed up");
+        assert_eq!(answer(r"Q:\Old\Hades\setup", Hold::InUse(Holder::Saves)), Err(MoveError::InUse));
+        assert_eq!(answer(r"R:\New\Hades", Hold::InUse(Holder::Install)), Err(MoveError::InUse), "an install goes there");
+        assert_eq!(answer(r"R:\New", Hold::InUse(Holder::Download)), Err(MoveError::InUse), "a download into the folder around it");
         assert_eq!(answer(r"Q:\Old\Hades\Downloads", Hold::Shared), Err(MoveError::SourceShared));
         for own in [r"Q:\Old\Hades", r"Q:\Old\Hades\setup", r"R:\New"] {
             assert_eq!(answer(own, Hold::Own), Ok(()), "{own}");
         }
         assert_eq!(answer(r"Q:\Old", Hold::Shared), Ok(()), "the game lies in it");
-        assert_eq!(answer(r"Q:\Old\Hades II", Hold::InUse), Ok(()), "a neighbour");
+        assert_eq!(answer(r"Q:\Old\Hades II", Hold::InUse(Holder::Download)), Ok(()), "a neighbour");
     }
 
     #[test]

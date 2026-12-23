@@ -115,6 +115,13 @@ pub fn has_words(key: &str, phrase: &str) -> bool {
     format!(" {key} ").contains(&format!(" {phrase} "))
 }
 
+/// One name holds all the words of the other ([`match_key`]): a game's folder
+/// or title and the name of the download it came from.
+pub fn named_alike(a: &str, b: &str) -> bool {
+    let (a, b) = (match_key(a), match_key(b));
+    !a.is_empty() && !b.is_empty() && (has_words(&a, &b) || has_words(&b, &a))
+}
+
 /// Higher is better. `None` rejects the candidate outright.
 pub fn match_score(wanted: &str, candidate: &str) -> Option<u32> {
     let (wanted, candidate) = (match_key(wanted), match_key(candidate));

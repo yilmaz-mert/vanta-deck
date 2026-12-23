@@ -15,8 +15,10 @@ use tokio::sync::{Notify, Semaphore};
 use super::artwork::{
     ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, TONE_VERSION, is_over_size_limit,
 };
+use super::installed;
 use super::launcher::{self, Started, Target};
 use super::mover::{self, Fence, MoveError, Mover};
+use super::name_check;
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
 use super::origin;
 use super::model::{
@@ -27,6 +29,7 @@ use super::model::{
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::presence::{self, Finding, Found, Listing};
 use super::repo::{self, Hours, NewStoreGame, SlotOutcome, SlotWrite, ToneSource};
+use super::scan_evidence::Verdict;
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
@@ -260,6 +263,12 @@ async fn steam_app_id_of(game: &Game) -> AppResult<Option<u32>> {
     blocking(move || Ok(steam::app_id_for(&dir))).await
 }
 
+/// Why a game was not removed, for the log: the code says it all where there is one.
+fn log_refusal(game_id: &str, err: &AppError) {
+    let code = err.code().map(|coded| coded.code);
+    tracing::info!(%game_id, code = code.as_deref().unwrap_or("none"), error = %err, "a game was not removed");
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
 }
@@ -424,6 +433,42 @@ impl Library {
     /// Scans `path` and remembers it as a scan root. Writes no games.
     pub async fn scan(&self, path: String) -> AppResult<ScanReport> {
         let root = PathBuf::from(path.trim());
+        let (mut report, _) = self.look_into(root.clone()).await?;
+        let named = self.settle_by_name(&mut report).await;
+        let count = |verdict: Verdict| report.candidates.iter().filter(|c| c.verdict == verdict).count();
+        // Counts only: no folder of the user's in the log.
+        tracing::info!(
+            sure = count(Verdict::Sure),
+            named,
+            unsure = count(Verdict::Unsure),
+            no = count(Verdict::No),
+            folders = report.folders_checked,
+            limit = report.limit_reached,
+            "a folder was scanned for games"
+        );
+        let root_text = root.to_string_lossy().into_owned();
+        self.db.run(move |c| repo::add_scan_root(c, &root_text, unix_now())).await?;
+        Ok(report)
+    }
+
+    /// Asks the stores for the names of the folders nothing else tells about; a
+    /// known game's makes the folder a game. How many it did.
+    async fn settle_by_name(&self, report: &mut ScanReport) -> usize {
+        let mut open: Vec<_> = report.candidates.iter_mut().filter(|c| c.ask_name).collect();
+        let names: Vec<String> = open.iter().map(|c| c.title.clone()).collect();
+        let known = name_check::known_games(&self.shops, &self.manifest_index, &names).await;
+        let mut named = 0;
+        for (candidate, _) in open.iter_mut().zip(known).filter(|(_, known)| *known) {
+            candidate.verdict = Verdict::Sure;
+            named += 1;
+        }
+        named
+    }
+
+    /// The games in `root`, by the library's exes, the folders the user hid and
+    /// the user's own folders of this PC, which are never a game themselves;
+    /// and those exes, in lower case.
+    async fn look_into(&self, root: PathBuf) -> AppResult<(ScanReport, HashSet<String>)> {
         let (known, hidden) = self
             .db
             .run(|c| {
@@ -431,17 +476,14 @@ impl Library {
                 Ok((repo::known_exe_paths(c)?.into_iter().collect::<HashSet<_>>(), hidden))
             })
             .await?;
-        let scan_root = root.clone();
-        let report = blocking(move || {
-            if !scan_root.is_absolute() || !scan_root.is_dir() {
+        blocking(move || {
+            if !root.is_absolute() || !root.is_dir() {
                 return Err(AppError::NotFound("Klasör".into()));
             }
-            Ok(scanner::scan(&scan_root, &known, &hidden))
+            let personal: HashSet<String> = Fence::of_this_pc().personal.iter().map(|p| scanner::path_key(&p.to_string_lossy())).collect();
+            Ok((scanner::scan(&root, &known, &hidden, &personal), known))
         })
-        .await?;
-        let root_text = root.to_string_lossy().into_owned();
-        self.db.run(move |c| repo::add_scan_root(c, &root_text, unix_now())).await?;
-        Ok(report)
+        .await
     }
 
     /// Adds the confirmed scan results; exes already in the library are skipped.
@@ -475,47 +517,32 @@ impl Library {
         Ok((report, ids))
     }
 
-    /// "Kur ve unut" installed a game into `folder` (`DomainEvent::
-    /// GameInstalled`): a folder the library has is `already`; one clear game
-    /// in it (`scanner::clear_game`) is added as `title`; anything else is
-    /// the user's to pick from the scan preview. Answers with
-    /// `DomainEvent::InstalledGameAdded`. Adds no scan root.
+    /// A game was installed into (or put in) `folder` (`DomainEvent::
+    /// GameInstalled`): the one the library has already, one clear game that is
+    /// added as `title`, or the user's to pick from the scan preview
+    /// (`installed::judge`). Answers with `DomainEvent::InstalledGameAdded`.
+    /// Adds no scan root.
     async fn installed_game(&self, completed_id: i64, folder: String, title: String) {
         let (outcome, game_id) = self.add_installed(folder, title).await.unwrap_or_else(|err| {
-            tracing::warn!(error = %err, completed_id, "could not look at a game Kur ve unut installed");
+            tracing::warn!(error = %err, completed_id, "could not look at an installed game");
             (InstallLibraryOutcome::Pick, None)
         });
-        tracing::info!(completed_id, ?outcome, "a game Kur ve unut installed was looked at");
+        tracing::info!(completed_id, ?outcome, "an installed game was looked at");
         self.bus.publish(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id });
     }
 
     async fn add_installed(&self, folder: String, title: String) -> AppResult<(InstallLibraryOutcome, Option<String>)> {
-        let key = scanner::path_key(&folder);
-        let inside = |dir: &str| {
-            let dir = scanner::path_key(dir);
-            dir == key || dir.strip_prefix(&key).is_some_and(|rest| rest.starts_with('\\'))
-        };
         let games = self.list().await?;
-        if let Some(game) = games.iter().find(|g| inside(&g.install_dir) || inside(&g.exe_path)) {
-            return Ok((InstallLibraryOutcome::Already, Some(game.id.clone())));
-        }
-        let (known, hidden) = self
-            .db
-            .run(|c| {
-                let hidden: HashSet<String> = repo::list_ignored_paths(c)?.iter().map(|p| scanner::path_key(&p.path)).collect();
-                Ok((repo::known_exe_paths(c)?.into_iter().collect::<HashSet<_>>(), hidden))
-            })
-            .await?;
         let root = PathBuf::from(&folder);
-        let report = blocking(move || {
-            if !root.is_absolute() || !root.is_dir() {
-                return Err(AppError::NotFound("Klasör".into()));
-            }
-            Ok(scanner::scan(&root, &known, &hidden))
-        })
-        .await?;
-        let Some((candidate, exe)) = scanner::clear_game(&report) else { return Ok((InstallLibraryOutcome::Pick, None)) };
-        let game = NewGame { title, exe_path: exe.path.clone(), install_dir: candidate.install_dir.clone() };
+        let (report, known) = self.look_into(root.clone()).await?;
+        let loose = blocking(move || Ok(installed::loose_exe(&root, &known))).await?;
+        let games: Vec<installed::Known<'_>> =
+            games.iter().map(|g| installed::Known { id: &g.id, title: &g.title, install_dir: &g.install_dir, exe_path: &g.exe_path }).collect();
+        let game = match installed::judge(&folder, &title, &games, &report, loose) {
+            installed::Verdict::Already(id) => return Ok((InstallLibraryOutcome::Already, Some(id))),
+            installed::Verdict::Pick => return Ok((InstallLibraryOutcome::Pick, None)),
+            installed::Verdict::Add(game) => game,
+        };
         let (_, ids) = self.import_games(vec![game]).await?;
         Ok(match ids.into_iter().next() {
             Some(id) => (InstallLibraryOutcome::Added, Some(id)),
@@ -985,6 +1012,19 @@ impl Library {
         .await
     }
 
+    /// The game's folder selected in Explorer, in the folder around it: the
+    /// way out when Vanta could not delete it (see `uninstall`).
+    pub async fn reveal_folder(&self, id: String) -> AppResult<()> {
+        let game = self.game(&id).await?;
+        blocking(move || {
+            tauri_plugin_opener::reveal_item_in_dir(&game.install_dir).map_err(|err| {
+                tracing::warn!(error = %err, "could not show a game's folder in Explorer");
+                AppError::NotFound("Oyun klasörü".into())
+            })
+        })
+        .await
+    }
+
     pub async fn scan_roots(&self) -> AppResult<Vec<ScanRoot>> {
         self.db.run(|c| repo::list_scan_roots(c)).await
     }
@@ -1132,8 +1172,11 @@ impl Library {
     /// How this game would be removed and what goes with it (see `uninstall`).
     pub async fn uninstall_plan(&self, id: String) -> AppResult<UninstallPlan> {
         let game = self.game(&id).await?;
-        self.untouched(&id)?;
-        Ok(self.uninstall_route(game, true).await?.plan)
+        let planned = match self.untouched(&id) {
+            Ok(()) => self.uninstall_route(game, true).await,
+            Err(err) => Err(err),
+        };
+        Ok(planned.inspect_err(|err| log_refusal(&id, err))?.plan)
     }
 
     /// `measured`: the dialog's plan, with the folder walked; otherwise only
@@ -1152,9 +1195,13 @@ impl Library {
     /// Removes the game, only ever from the user's confirmed dialog: `folder`
     /// and `method` are what it showed and must still be true. While it runs
     /// the game cannot be started, edited, moved or forgotten (the same
-    /// reservation a launch takes). Its entry leaves the library once nothing
-    /// is left of the folder, unless the user keeps it.
+    /// reservation a launch takes). Its entry leaves the library once no file
+    /// and no link is left in the folder, unless the user keeps it.
     pub async fn uninstall(&self, id: String, folder: String, method: Method, keep_record: bool) -> AppResult<UninstallReport> {
+        self.uninstall_checked(id.clone(), folder, method, keep_record).await.inspect_err(|err| log_refusal(&id, err))
+    }
+
+    async fn uninstall_checked(&self, id: String, folder: String, method: Method, keep_record: bool) -> AppResult<UninstallReport> {
         let game = self.game(&id).await?;
         self.untouched(&id)?;
         let slot = self.removals.begin(&game, method)?;
@@ -1188,21 +1235,21 @@ impl Library {
                         tracing::warn!(error = %err, "process table unavailable before a removal");
                         UninstallError::Unchecked
                     })?;
-                    if mover::runs_inside(&tracker::snapshot(&mut system), &game, &route.folder) {
-                        return Err(UninstallError::Running.into());
-                    }
+                    uninstall::ensure_nothing_runs(&tracker::snapshot(&mut system), &game, &route.folder)?;
                     drop(system);
                     tracing::info!(game_id = %game.id, ?method, "removing a game from the disk");
-                    if method == Method::Own { uninstall::run_own(&route) } else { Ok(uninstall::delete(&route)) }
+                    if method == Method::Own { uninstall::run_own(&route) } else { uninstall::delete(&route) }
                 })
                 .await?
             }
         };
-        tracing::info!(game_id = %id, ?report, "game removal ended");
+        // Not the whole report: it names files (`core::folder_remove` logs those, under a name the diagnostics mask).
+        let UninstallReport { gone, files, left, held, links, .. } = report;
+        tracing::info!(game_id = %id, gone, files, left, held, links, "game removal ended");
         if report.gone {
             self.bus.publish(DomainEvent::GameFolderRemoved { folder: folder.clone() });
         }
-        if report.gone && report.left == 0 && !keep_record {
+        if report.nothing_left() && !keep_record {
             let removed = self.forget_record(id).await?;
             self.forget_cached(removed).await?;
             report.record_removed = true;
@@ -1609,7 +1656,7 @@ impl Library {
     /// notification when neither is needed.
     /// Adds the play sessions Cloud Save found on Drive (played on another
     /// PC, or before a clean install) to their game, looks at the games
-    /// "Kur ve unut" installed (`DomainEvent::GameInstalled`), and starts the
+    /// installed from a download (`DomainEvent::GameInstalled`), and starts the
     /// one picked in the tray menu (`DomainEvent::GameLaunchRequested`).
     pub fn spawn_session_listener(&self) {
         let library = self.clone();

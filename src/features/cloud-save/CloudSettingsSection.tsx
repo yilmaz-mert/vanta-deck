@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { type CloudSettings, errorMessage, ipc } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 
 const DELAYS = [0, 15, 60, 300] as const;
 const KEEPS: readonly number[] = [3, 5, 10, 20];
@@ -74,7 +75,7 @@ export function CloudSettingsSection() {
         aside={
           <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <StatusDot tone={status.connected ? "ok" : "idle"} />
-            {status.connected ? s.connected : s.notConnected}
+            {status.connected ? s.connected : status.connectionLost ? t.game.connectionLost : s.notConnected}
           </span>
         }
       />
@@ -153,11 +154,17 @@ export function CloudSettingsSection() {
         <div data-setting="cloud-account" className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-medium text-foreground">{s.account}</p>
-            <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+            {/* Only an address is cut; a sentence wraps. */}
+            <p
+              className={cn("mt-0.5 text-[13px] text-muted-foreground", status.connected ? "truncate" : "leading-relaxed")}
+              title={status.connected ? (status.accountEmail ?? undefined) : undefined}
+            >
               {status.connected
                 ? (status.accountEmail ?? s.accountConnected)
                 : status.connectionLost
-                  ? s.connectionLost
+                  ? settings.autoBackup
+                    ? s.connectionLost
+                    : s.connectionLostManual
                   : status.clientConfigured
                     ? s.clientStored
                     : s.notConnected}
@@ -173,7 +180,7 @@ export function CloudSettingsSection() {
           {!status.connected && (status.connectionLost || !status.clientConfigured) ? (
             <Button size="sm" onClick={() => navigate("cloud-save")}>
               <CloudUpload />
-              {s.connect}
+              {status.connectionLost ? s.reconnect : s.connect}
             </Button>
           ) : null}
         </div>

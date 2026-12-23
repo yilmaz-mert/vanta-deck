@@ -15,12 +15,34 @@ export const errors = {
   verifyTimeout: (secs: number) => `Kaynak doğrulaması ${secs} saniyede tamamlanmadı`,
   metadataTimeout: (secs: number) => `Meta veri ${secs} saniyede alınamadı; şu an paylaşan kimse olmayabilir`,
   setupOpen: "Kurulum programı hâlâ açık; hiçbir şey silinmedi. Kurulum bitip pencere kapanınca yeniden dene.",
+  partialLeft: (count: number) => `${count} dosya silinemedi; başka bir programda açık olabilir. Biraz sonra yeniden dene.`,
   partialOccupied: "Bu klasörde artık bir indirme ya da kütüphanendeki bir oyun var; hiçbir şey silinmedi.",
+  holdsGame:
+    "Bu indirmenin dosyaları kütüphanendeki bir oyunun kendisi; hiçbir şey silinmedi. Oyunu silmek istersen indirmeyi listeden kaldır, sonra oyunu kütüphanedeki sayfasından kaldır.",
+  sharedFolder:
+    "Listedeki başka bir indirme de bu klasörü kullanıyor; hiçbir şey silinmedi. Artık istemediğini dosyalarını silmeden listeden kaldır, sonra yeniden dene.",
+  driveMissing: "Dosyaların bulunduğu sürücü bağlı değil. Sürücüyü bağlayıp yeniden dene.",
+  filesKept: "Kalan dosyalar başka bir programda açık olabilir. İndirme Tamamlananlar'da duruyor; dosyalarını oradan yeniden silebilirsin.",
+  filesLeft: "İndirme listeden çıktı. Kalan dosyalar indirme klasöründe duruyor; oradan elle silebilirsin.",
   notPaused: (count: number) => `${count} indirme duraklatılamadı`,
   notResumed: (count: number) => `${count} indirme sürdürülemedi`,
   /** Stands in the game's row until a restore or a backup of it went through. */
   restoreCut: "Geri yükleme yarım kaldı. Eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.",
   googleClientMissing: "Bu derlemede Google istemcisi yok; Google Drive'a ulaşılamıyor. Bağlantın silinmedi.",
+  /** Connecting Google Drive (`cloud_save::consent`); read by someone who does it the first time. */
+  driveConnect: {
+    refused: "Google sayfasında izin verilmedi. Yeniden deneyebilirsin.",
+    driveNotTicked: "Google'ın sayfasında Drive kutusu işaretlenmedi, bu yüzden bağlantı kurulamadı. Yeniden dene ve bu kez kutuyu işaretle.",
+    timeout: (minutes: number) => `Google sayfasındaki onay ${minutes} dakika içinde gelmedi. Yeniden dene.`,
+    unfinished: "Google bağlantıyı tamamlamadı. Biraz sonra yeniden dene.",
+    offline: "Google'a ulaşılamadı. İnternet bağlantını denetleyip yeniden dene.",
+    notStored: "Bağlantı bu bilgisayara kaydedilemedi. Yeniden dene.",
+    /** Only for a client of the user's own. */
+    clientRejected: "Google bu Client ID ve Client Secret'ı kabul etmedi.",
+    browserNotOpened: "Tarayıcı açılamadı. Windows'ta bir varsayılan tarayıcı seçili mi, bak ve yeniden dene.",
+    alreadyOpen: "Google onayı zaten bekleniyor.",
+    notWaiting: "Şu an beklenen bir Google onayı yok.",
+  },
   launchArgsControl: "Başlatma argümanları satır sonu ya da denetim karakteri içeremez",
   launchArgsQuote: "Başlatma argümanlarında kapanmamış tırnak var",
   launchArgsTooLong: (max: number) => `Başlatma argümanları en fazla ${max} karakter olabilir`,
@@ -34,6 +56,8 @@ export const errors = {
   /** Moving a game to another folder (`library::mover::MoveError`). */
   uninstall: {
     running: "Oyun çalışırken kaldırılamaz; önce oyunu kapat.",
+    runningInside:
+      "Oyunun klasöründeki bir program hâlâ çalışıyor (oyunun kendisi olmayabilir, ör. hata bildirici). Görev Yöneticisi'nden kapatıp yeniden dene.",
     busy: "Başka bir oyun kaldırılıyor; bitmesini bekle.",
     inProgress: "Oyun kaldırılıyor; bitince yeniden dene.",
     steam: "Oyun Steam kütüphanesinde ama Steam kimliği bulunamadı; Steam'den kaldır.",
@@ -42,8 +66,12 @@ export const errors = {
     sharedWithGame: "Bu klasörde kütüphanedeki başka bir oyun da var; önce onu kütüphaneden kaldır.",
     insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; silinseydi o oyun eksik kalırdı. Yalnızca kütüphaneden kaldırabilirsin.",
     holdsDownload: "Bu klasörün içinde indirmelerin de var; silinmez.",
-    inUse: "Bu klasör şu an kullanılıyor (indirme, kurulum ya da kayıt yedekleme). Bitmesini bekle ya da İndirmeler'de durdur veya listeden kaldır, sonra yeniden dene.",
+    inUseDownload: "Bu klasörü İndirmeler'deki bir indirme kullanıyor; bitmesini bekle ya da onu listeden kaldır, sonra yeniden dene.",
+    inUseSharing: "Bu klasördeki indirme hâlâ paylaşılıyor; İndirmeler'de paylaşımı durdur, sonra yeniden dene.",
+    inUseInstall: "Bu klasörde bir kurulum ya da dosya denetimi sürüyor; bitince yeniden dene.",
+    inUseSaves: "Bu klasördeki oyunun kayıtları yedekleniyor ya da geri yükleniyor; kendiliğinden biter, birazdan yeniden dene.",
     changed: "Oyunun klasörü ya da kaldırma yolu değişti. Gösterileni gözden geçirip yeniden dene.",
+    driveMissing: "Oyunun bulunduğu sürücü bağlı değil; oyun kütüphanede kalıyor. Sürücüyü bağlayıp yeniden dene.",
     unchecked: "Oyunun çalışıp çalışmadığı anlaşılamadı; hiçbir şey silinmedi.",
   },
   move: {

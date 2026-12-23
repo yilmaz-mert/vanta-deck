@@ -17,7 +17,7 @@
 import { getT } from "@/i18n";
 import { type CompletedDownload, events, ipc, type MissedEvent } from "@/lib/tauri";
 import { ruleNotice } from "./automation";
-import { backupNotice, linkedNotice } from "./cloud";
+import { backupNotice, linkedNotice, useCloud } from "./cloud";
 import { saveNotes, useExtrasDrafts } from "./extras-drafts";
 import { useGameMove } from "./game-move";
 import { ALL_NAV_ITEMS, type PageId } from "./navigation";
@@ -73,7 +73,9 @@ function busyHere(): boolean {
     useTorrents.getState().confirm !== null ||
     useQuit.getState().items !== null ||
     useGameMove.getState().movingId !== null ||
-    useReadyMove.getState().movingId !== null
+    useReadyMove.getState().movingId !== null ||
+    // The user is at Google's page in the browser; the outcome is told here.
+    useCloud.getState().connectBusy
   );
 }
 

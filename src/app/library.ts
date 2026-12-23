@@ -39,6 +39,8 @@ interface LibraryState extends LiveGames {
   artwork: ArtworkProgress | null;
   /** Folder whose scan preview is open in the library; `null` = closed. */
   scanPath: string | null;
+  /** That folder is a game's that was just installed. */
+  scanInstalled: boolean;
   closeScan: () => void;
   refresh: () => Promise<void>;
   refreshKeyStatus: () => Promise<void>;
@@ -58,6 +60,7 @@ export const useLibrary = create<LibraryState>()((set) => ({
   sgdbConfigured: null,
   artwork: null,
   scanPath: null,
+  scanInstalled: false,
   closeScan: () => set({ scanPath: null }),
   refresh: async () => {
     const request = ++latestRequest;
@@ -149,10 +152,13 @@ export async function mutateGame(failureTitle: string, action: () => Promise<Gam
   return game;
 }
 
-/** Opens the library with the scan preview for `path` (any page may call this). */
-export function requestScan(path: string): void {
+/**
+ * Opens the library with the scan preview for `path` (any page may call this).
+ * `installed`: a game was just put into this folder.
+ */
+export function requestScan(path: string, installed = false): void {
   useUiStore.getState().navigate("library");
-  useLibrary.setState({ scanPath: path });
+  useLibrary.setState({ scanPath: path, scanInstalled: installed });
 }
 
 /** Folder picker → scan preview. */

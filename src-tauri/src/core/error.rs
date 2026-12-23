@@ -82,6 +82,10 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
+    /// Like `Conflict` (same kind) with a code the frontend words itself.
+    #[error("{message}")]
+    ConflictCoded { message: String, code: ErrorCode },
+
     /// Something needed admin rights (a game, an installer, a Windows
     /// setting) and the user declined the Windows UAC prompt, or it could not
     /// be shown. Nothing was started or changed.
@@ -98,6 +102,10 @@ pub enum AppError {
     /// the request. The message is fixed, user-facing text.
     #[error("{0}")]
     Remote(String),
+
+    /// Like `Remote` (same kind) with a code the frontend words itself.
+    #[error("{message}")]
+    RemoteCoded { message: String, code: ErrorCode },
 
     /// The stored Google authorisation is gone or was revoked: the user must
     /// connect Google Drive again. Tokens are dropped when this is returned.
@@ -139,10 +147,10 @@ impl AppError {
             Self::Image(_) => "image",
             Self::NotFound(_) => "notFound",
             Self::InvalidInput(_) | Self::InvalidCoded { .. } => "invalidInput",
-            Self::Conflict(_) => "conflict",
+            Self::Conflict(_) | Self::ConflictCoded { .. } => "conflict",
             Self::ElevationCancelled => "elevationCancelled",
             Self::Cancelled => "cancelled",
-            Self::Remote(_) | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
+            Self::Remote(_) | Self::RemoteCoded { .. } | Self::Net(_) | Self::MetadataTimeout { .. } => "remote",
             Self::AuthRequired => "authRequired",
             Self::GoogleClientMissing => "googleClientMissing",
             Self::Integrity(_) => "integrity",
@@ -154,7 +162,7 @@ impl AppError {
     pub fn code(&self) -> Option<ErrorCode> {
         match self {
             Self::Net(err) => Some(err.code()),
-            Self::InvalidCoded { code, .. } => Some(code.clone()),
+            Self::InvalidCoded { code, .. } | Self::ConflictCoded { code, .. } | Self::RemoteCoded { code, .. } => Some(code.clone()),
             Self::MetadataTimeout { secs } => Some(ErrorCode::with("torrent.metadataTimeout", "secs", *secs)),
             Self::GoogleClientMissing => Some(ErrorCode::new("cloud.clientMissing")),
             _ => None,
@@ -232,6 +240,10 @@ mod tests {
         let json = serde_json::to_value(err)?;
         assert_eq!((&json["kind"], &json["message"]), (&"invalidInput".into(), &"Not çok uzun".into()));
         assert_eq!((&json["code"], &json["params"]["max"]), (&"notes.tooLong".into(), &10_000.into()));
+        let json = serde_json::to_value(AppError::ConflictCoded { message: "Bekleyen yok".into(), code: ErrorCode::new("cloud.consentNotWaiting") })?;
+        assert_eq!((&json["kind"], &json["code"]), (&"conflict".into(), &"cloud.consentNotWaiting".into()));
+        let json = serde_json::to_value(AppError::RemoteCoded { message: "İzin verilmedi".into(), code: ErrorCode::new("cloud.consentRefused") })?;
+        assert_eq!((&json["kind"], &json["code"]), (&"remote".into(), &"cloud.consentRefused".into()));
         Ok(())
     }
 

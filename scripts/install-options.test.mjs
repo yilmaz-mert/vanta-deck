@@ -120,6 +120,8 @@ test("engine run: only cancel (disabled once requested); wizard run: only dismis
 test("uncertain, interrupted and partialCleanable views", () => {
   assert.equal(endKind({ phase: "uncertain", interrupted: false }), "uncertain");
   assert.equal(endKind({ phase: "failed", interrupted: true }), "interrupted");
+  assert.equal(endKind({ phase: "completed", interrupted: true }), "completed", "it had ended well before the app closed");
+  assert.equal(wizardStep({ engine: "arc", phase: "completed", interrupted: true }), null);
   assert.equal(canCleanPartial({ partialCleanable: true, phase: "cancelled" }), true);
   assert.equal(canCleanPartial({ partialCleanable: true, phase: "uncertain" }), true);
   assert.equal(canCleanPartial({ partialCleanable: false, phase: "failed" }), false);

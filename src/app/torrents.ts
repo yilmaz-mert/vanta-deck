@@ -13,6 +13,7 @@ import {
   type CompletedUpdate,
   errorMessage,
   events,
+  type InstallLibraryOutcome,
   type InstallPlan,
   type InstallProgress,
   ipc,
@@ -25,12 +26,12 @@ import {
   type VerifyUpdate,
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
-import { type ChainNotice, chainNotices } from "@/lib/auto-install-notice";
+import { type ChainNotice, completedNews, retryOf, waitReason } from "@/lib/auto-install-notice";
 import { formatSize, formatSpeed } from "@/lib/format";
-import { justEnded, mergeInstall, wizardFailure } from "@/lib/install-progress";
+import { announcesEnd, endedAway, endedUnanswered, installedAs, landedElsewhere, mergeInstall, wizardFailure } from "@/lib/install-progress";
 import { finishedSince } from "@/lib/speed-history";
 import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
-import { requestScan } from "./library";
+import { pickAndScan, requestScan } from "./library";
 import { type Notice, notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -170,7 +171,7 @@ export function refreshCompleted(): void {
 /**
  * A finished download left the engine (or its "Bitince kur" chain moved): the
  * list is replaced; ones the app watched finish, and chains that ended,
- * stopped or need the wizard, are announced once.
+ * stopped, need the user or were let go, are announced once.
  */
 function applyCompleted(update: CompletedUpdate): void {
   for (const notice of completedNotices(useTorrents.getState().completed, update)) notify(notice);
@@ -183,88 +184,142 @@ function applyCompleted(update: CompletedUpdate): void {
 /**
  * Every installer snapshot (event, command reply or status read) goes through
  * here: an older one never replaces a newer one, and the end of a run is
- * announced once.
+ * announced once (a completed one with the library's answer).
  */
 export function receiveInstall(progress: InstallProgress): void {
   const before = useTorrents.getState().install;
   const kept = mergeInstall(before, progress);
   if (kept === before) return;
-  if (justEnded(before, kept) && !kept.dismissed) notify({ ...installEnded(kept), kind: "install", subject: kept.name });
+  if (before && endedUnanswered(before, kept)) notify(installEnded(before));
+  if (announcesEnd(before, kept) && !kept.dismissed) notify(installEnded(kept));
   useTorrents.setState({ install: kept });
 }
+
+/**
+ * The game's name in a notice, not the release's: that one is so long that
+ * what happened to it is cut off at the end of the title.
+ */
+const gameName = (name: string, items: readonly CompletedDownload[] | null = useTorrents.getState().completed): string =>
+  items?.find((item) => item.name === name)?.suggestedName ?? name;
 
 /** Names the cause, never the exit code. */
 function failureNotice(progress: InstallProgress): { title: string; message: string } {
   const t = getT().torrent;
+  const name = gameName(progress.name);
   const stuck = progress.report?.unpackFailure ?? null;
-  if (stuck) return { title: t.install.engine.unpackTitle, message: t.notices.installStuckHint(progress.name, stuck.archive) };
+  if (stuck) return { title: t.install.engine.unpackTitle, message: t.notices.installStuckHint(name, stuck.archive) };
   const reason = progress.engine === "arc" ? t.install.engine.failed : wizardFailure(t.install, progress.exitCode);
-  return { title: t.notices.installFailed, message: t.notices.installFailedHint(progress.name, reason) };
+  return { title: t.notices.installFailed, message: t.notices.installFailedHint(name, reason) };
 }
 
 /**
- * What a finished-downloads update says: each download that just finished, and
- * each "Bitince kur" chain that moved on since `before` (also while the window slept).
+ * What a finished-downloads update says (`completedNews`): also used for what
+ * happened while the window slept.
  */
 export function completedNotices(before: readonly CompletedDownload[] | null, update: CompletedUpdate): Omit<Notice, "id">[] {
   const n = getT().torrent.notices;
-  return [
-    ...update.justFinished.map((name): Omit<Notice, "id"> => ({ tone: "success", title: n.finished(name), message: n.finishedHint, kind: "download", subject: name })),
-    ...chainNotices(before, update.items).map(({ item, notice }) => chainEnded(item, notice)),
-  ];
+  const a = getT().torrent.auto;
+  return completedNews(before, update).map((news): Omit<Notice, "id"> => {
+    switch (news.kind) {
+      case "finished":
+        return { tone: "success", title: n.finished(news.name), message: news.planned ? n.finishedPlanned : n.finishedHint, kind: "download", subject: news.name };
+      case "dropped":
+        return { tone: "info", title: a.notices.dropped(gameName(news.name, update.items)), message: a.dropped[news.why], kind: "download", subject: news.name };
+      case "chain":
+        return chainEnded(news.item, news.notice);
+    }
+  });
 }
 
-/** How an installer run that ended while the window slept went; `null`: it still runs, or nobody follows it. */
+/** "İzin ver ve kur", "Yeniden dene": a stopped chain goes back in line with the choices already made. */
+export const retryAutoInstall = (completedId: number): Promise<void> =>
+  ipc.torrents.retryAutoInstall(completedId).then(
+    () => {},
+    (e: unknown) => notify({ tone: "error", title: getT().torrent.auto.retryFailed, message: errorMessage(e) }),
+  );
+
+/**
+ * How an installer run that ended while the window slept went; `null`: it still runs, nobody follows it, or it
+ * is told elsewhere (by its chain, or once the library answers).
+ */
 export function installEndNotice(progress: InstallProgress): Omit<Notice, "id"> | null {
-  if (progress.phase === "running" || progress.dismissed) return null;
-  return { ...installEnded(progress), kind: "install", subject: progress.name };
+  return endedAway(progress) ? installEnded(progress) : null;
 }
 
 /** The notice for an installer run that just ended, by how it ended. */
 function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
-  const n = getT().torrent.notices;
+  const t = getT().torrent;
+  const n = t.notices;
+  const base = { kind: "install" as const, subject: progress.name };
+  const name = gameName(progress.name);
   switch (progress.phase) {
     case "completed":
-      return { tone: "success", title: n.installCompleted, message: n.installCompletedHint(progress.name) };
+      // Its result is in the downloads: what is wrong, and installing it again.
+      if (installedAs(progress) === "damaged") return { ...base, tone: "error", title: t.auto.notices.damaged(name), message: t.install.library.damaged, action: toDownloads() };
+      return installedNotice(progress, name);
     case "cancelled":
-      return { tone: "info", title: n.installCancelled, message: n.installCancelledHint(progress.name) };
+      if (landedElsewhere(progress)) {
+        return { ...base, tone: "info", title: n.installClosed, message: n.installElsewhere(name), action: { label: t.auto.pick, run: () => void pickAndScan() } };
+      }
+      return { ...base, tone: "info", title: n.installCancelled, message: n.installCancelledHint(name) };
     case "failed":
-      return { tone: "error", ...failureNotice(progress) };
+      return { ...base, tone: "error", ...failureNotice(progress) };
     default:
-      return { tone: "info", title: progress.engine === "arc" ? n.installUnsure : n.installClosed, message: n.installClosedHint(progress.name) };
+      return {
+        ...base,
+        tone: "info",
+        title: progress.engine === "arc" ? n.installUnsure : n.installClosed,
+        message: n.installClosedHint(name),
+        action: progress.writtenBytes > 0 ? { label: t.auto.actions.addToLibrary, run: () => requestScan(progress.target, true) } : undefined,
+      };
   }
 }
 
-/** The notice for a "Bitince kur" chain that ended, stopped or waits for the wizard. */
+/** To the card, where the way on is ("Kur", "Kurulum sonucu"): the page the notice is read on may be any. */
+const toDownloads = (): Notice["action"] => ({ label: getT().torrent.auto.notices.toDownloads, run: () => useUiStore.getState().navigate("downloads") });
+
+/** The way on after the library's answer: to the game, or to the scan of `folder` where the user picks its program. */
+export function libraryAction(library: InstallLibraryOutcome | null, gameId: string | null, folder: string): Notice["action"] {
+  const a = getT().torrent.auto;
+  if (gameId !== null) return { label: a.actions.openGame, run: () => useUiStore.getState().openGame(gameId) };
+  return library === "pick" ? { label: a.actions.addToLibrary, run: () => requestScan(folder, true) } : undefined;
+}
+
+/** A game was installed: by a chain, or by a run the user started. */
+function installedNotice(game: { name: string; library: InstallLibraryOutcome | null; gameId: string | null; target: string }, name: string, wiped: string | null = null): Omit<Notice, "id"> {
+  const a = getT().torrent.auto;
+  const parts = [...(game.library !== null ? [a.done[game.library]] : []), ...(wiped !== null ? [a.done.wiped(wiped)] : [])];
+  return {
+    kind: "install",
+    subject: game.name,
+    tone: "success",
+    title: a.notices.installed(name),
+    message: parts.join(" · ") || undefined,
+    action: libraryAction(game.library, game.gameId, game.target),
+  };
+}
+
+/** The notice for a "Bitince kur" chain that ended, stopped or waits for the user. */
 function chainEnded(item: CompletedDownload, notice: ChainNotice): Omit<Notice, "id"> {
   const a = getT().torrent.auto;
   const chain = item.autoInstall;
   const base = { kind: "install" as const, subject: item.name };
-  if (!chain) return { ...base, tone: "info", title: item.name };
+  const name = item.suggestedName;
+  if (!chain) return { ...base, tone: "info", title: name };
   switch (notice) {
-    case "done": {
-      const parts = [
-        ...(chain.library !== null ? [a.done[chain.library]] : []),
-        ...(chain.wiped ? [a.done.wiped(formatSize(chain.setupBytes))] : []),
-      ];
-      const gameId = chain.gameId;
-      const action =
-        gameId !== null
-          ? { label: a.actions.openGame, run: () => useUiStore.getState().openGame(gameId) }
-          : chain.library === "pick"
-            ? { label: a.notices.pick, run: () => requestScan(chain.target) }
-            : undefined;
-      return { ...base, tone: "success", title: a.notices.installed(item.name), message: parts.join(" · ") || undefined, action };
-    }
+    case "done":
+      return installedNotice({ ...chain, name: item.name }, name, chain.wiped ? formatSize(chain.setupBytes) : null);
     case "needsWizard":
-      return { ...base, tone: "info", title: a.notices.needsWizard(item.name), message: a.notices.needsWizardHint };
+      return { ...base, tone: "info", title: a.notices.needsWizard(name), message: a.sentence[waitReason(chain.stop)], action: toDownloads() };
     case "stopped": {
       const stop = chain.stop ?? "installFailed";
+      const again = retryOf(stop);
       return {
         ...base,
         tone: "error",
-        title: a.notices.stopped(item.name),
+        title: a.notices.stopped(name),
         message: stop === "verifyFailed" ? a.sentence.verifyFailed(chain.problems) : a.sentence[stop],
+        action: again === null ? toDownloads() : { label: a.actions[again], run: () => void retryAutoInstall(item.id) },
       };
     }
   }

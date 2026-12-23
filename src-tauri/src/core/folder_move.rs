@@ -158,9 +158,24 @@ impl From<MoveError> for AppError {
 }
 
 /// Whether the drive (or network share) of `path` can be reached now: a
-/// missing folder may be on an unplugged one.
+/// missing folder may be on an unplugged one. A link on the way counts as the
+/// drive it leads to.
 pub fn drive_is_there(path: &Path) -> bool {
-    path.ancestors().last().is_some_and(Path::is_dir)
+    drive_behind(path, 8)
+}
+
+fn drive_behind(path: &Path, links: u32) -> bool {
+    if !path.ancestors().last().is_some_and(Path::is_dir) {
+        return false;
+    }
+    // The deepest part that is there: a link is, also when its target is not.
+    let there = path.ancestors().find_map(|at| Some((at, fs::symlink_metadata(at).ok()?)));
+    match there {
+        Some((at, meta)) if is_link(&meta) && fs::metadata(at).is_err() => {
+            links > 0 && fs::read_link(at).is_ok_and(|to| to.is_absolute() && drive_behind(&to, links - 1))
+        }
+        there => there.is_some(),
+    }
 }
 
 pub(crate) fn io_failed(err: &io::Error) -> MoveError {

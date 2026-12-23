@@ -2,18 +2,31 @@
 //!
 //! # Interface
 //! - [`scan`] walks a root and returns a [`ScanReport`]: one [`ScanCandidate`]
-//!   per *game folder* (exe options best-first) plus counters that explain an
-//!   empty result. Nothing is written anywhere: the caller shows the preview
+//!   per *candidate folder* (exe options best-first) plus counters that explain
+//!   an empty result. Nothing is written anywhere: the caller shows the preview
 //!   and imports what the user confirms.
-//! - **Discovery** is top-down. A folder is a *game folder* when it holds a
+//! - Every folder with a playable exe is a candidate, programs too. Each carries
+//!   a [`Verdict`] (`scan_evidence`): the engine, store and data files beside
+//!   the exe make it `Sure`, signs of a program `No`, and everything between is
+//!   `Unsure`. Nothing found is dropped: a `No` is still in the report, so the
+//!   preview can count it and show it. The scanned folder itself is never `No`.
+//! - **Discovery** is top-down and breadth-first, so a spent folder budget costs
+//!   the deepest folders, not the last names. A folder is a *game folder* when it holds a
 //!   playable exe directly, or inside an engine sub-folder (`bin`, `x64`,
 //!   `Binaries`, `Game`, `<Name>_Data`…; an `Engine` folder makes every child
 //!   count). Otherwise it is a *container* and its sub-folders are examined,
 //!   up to [`MAX_GAME_DEPTH`] levels below the root. A folder that holds two
 //!   or more self-named games (`Hades/Hades.exe`, `Celeste/Celeste.exe`) is a
 //!   container even if a stray exe sits in it, unless its own exe is named
-//!   after it. Drive roots and Steam libraries (`…/steamapps/common`) are
-//!   always containers; folders with no playable exe never become candidates.
+//!   after it. The same goes for a stray exe that nothing calls a game while
+//!   sure ones lie further down (`Stuff/rufus.exe`, `Stuff/games/Hades/Hades.exe`);
+//!   the marks of such a game never count for the exe above it. Drive roots, Steam libraries (`…/steamapps/common`) and the
+//!   folders the caller names (the user's own: Downloads, Desktop…) are always
+//!   containers; folders with no playable exe never become candidates, nor does
+//!   the Steam client's, unless a game lies in it.
+//! - Libraries of programming tools, Store apps and Windows' caches are not
+//!   entered while looking for games ([`is_not_entered`]). Only there: what
+//!   decides about a folder to be moved or deleted still sees them.
 //! - [`holds_several_games`] and [`may_hold_others`] ask the same of a folder that
 //!   is about to be deleted or moved: the evidence, and the mere doubt.
 //! - [`game_root`] goes the other way, from an exe the user picked up to its game.
@@ -40,6 +53,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
+
+use super::scan_evidence::{Entry, Evidence, Place, Verdict, is_console_exe, is_not_entered, is_source_mark, place_of, weigh};
 
 /// How many folders below the scan root a game folder may sit
 /// (`D:\` → `SteamLibrary\steamapps\common\Hades` = 4).
@@ -149,6 +164,8 @@ const LAUNCHER_DIRS: &[&str] = &[
     "bethesda.net launcher",
     "paradox launcher",
     "wargaming.net game center",
+    "redlauncher",
+    "epic online services",
 ];
 
 /// Launchers whose folder name only means something under its publisher.
@@ -181,7 +198,11 @@ const LAUNCHER_EXES: &[&str] = &[
     "bethesdanetlauncher",
     "bethesda.net launcher",
     "paradox launcher",
+    // What Paradox games leave behind when they are removed.
+    "dowser",
+    "dowser.real",
     "wgc",
+    "redlauncher",
 ];
 
 /// Windows system folders, skipped only directly under a drive root (a game
@@ -204,7 +225,7 @@ const ENGINE_DIRS: &[&str] = &[
 const PROGRAM_DIRS: &[&str] = &["binaries", "bin", "bin32", "bin64", "x64", "x86", "win32", "win64"];
 
 /// Files that make the folder they lie in one where a program is written.
-const PROJECT_FILES: &[&str] = &["sln", "slnx", "vcxproj", "csproj", "uproject"];
+pub(super) const PROJECT_FILES: &[&str] = &["sln", "slnx", "vcxproj", "csproj", "uproject"];
 
 /// File-stem prefixes of executables that are never the game.
 const NOISE_PREFIXES: &[&str] = &[
@@ -304,6 +325,11 @@ pub struct ScanCandidate {
     pub exe_options: Vec<ExeOption>,
     /// One of the exe options is already in the library.
     pub already_added: bool,
+    /// Whether it is a game at all.
+    pub verdict: Verdict,
+    /// Not sure, and its name may still tell (`name_check`).
+    #[serde(skip)]
+    pub ask_name: bool,
 }
 
 /// What one scan found, and enough counters to explain an empty result.
@@ -363,7 +389,7 @@ fn is_helper_tool(file_stem: &str) -> bool {
 }
 
 /// A folder name by its letters and digits: `_CommonRedist` → `commonredist`.
-fn folder_key(name: &str) -> String {
+pub(super) fn folder_key(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
@@ -633,18 +659,52 @@ fn steam_common(dir: &Path) -> Option<PathBuf> {
     (real_dir(&common) && common.parent().is_some_and(real_dir)).then_some(common)
 }
 
+/// Whether the Steam client's files lie in `dir`. `D:\Steam` with games in it is
+/// an ordinary folder, and so is a game that came with a client of its own.
+fn is_steam_client(dir: &Path, listing: &Listing) -> bool {
+    listing.exes.iter().any(|(exe, _)| name_of(exe).eq_ignore_ascii_case("steam.exe")) && dir.join("steamclient.dll").is_file()
+}
+
+static NO_PATHS: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
+
 struct Walk<'a> {
     known: &'a HashSet<String>,
     /// Folders the user called "not a game" ([`path_key`] form).
     hidden: &'a HashSet<String>,
+    /// Folders that are never a game themselves ([`path_key`] form).
+    containers: &'a HashSet<String>,
     hidden_met: HashSet<PathBuf>,
+    /// Folders discovery may list ([`MAX_FOLDERS`]).
+    budget: usize,
     folders: usize,
     noise: HashSet<PathBuf>,
+    /// The exes among them that the library starts a game with.
+    known_noise: Vec<PathBuf>,
     limit_reached: bool,
     found: Vec<ScanCandidate>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn new(known: &'a HashSet<String>, hidden: &'a HashSet<String>, containers: &'a HashSet<String>) -> Self {
+        Self {
+            known,
+            hidden,
+            containers,
+            hidden_met: HashSet::new(),
+            budget: MAX_FOLDERS,
+            folders: 0,
+            noise: HashSet::new(),
+            known_noise: Vec::new(),
+            limit_reached: false,
+            found: Vec::new(),
+        }
+    }
+
+    /// For a question about one folder: nothing known, nothing hidden.
+    fn plain() -> Walk<'static> {
+        Walk::new(&NO_PATHS, &NO_PATHS, &NO_PATHS)
+    }
+
     fn is_hidden(&mut self, dir: &Path) -> bool {
         let hidden = !self.hidden.is_empty() && self.hidden.contains(&path_key(&dir.to_string_lossy()));
         if hidden {
@@ -662,8 +722,8 @@ impl Walk<'_> {
 
     fn note_noise(&mut self, path: &Path) -> bool {
         let noise = is_noise(&stem_of(path));
-        if noise {
-            self.noise.insert(path.to_path_buf());
+        if noise && self.noise.insert(path.to_path_buf()) && self.known.contains(&path.to_string_lossy().to_lowercase()) {
+            self.known_noise.push(path.to_path_buf());
         }
         noise
     }
@@ -774,55 +834,199 @@ impl Walk<'_> {
         false
     }
 
-    fn discover(&mut self, dir: &Path, depth: usize, container: bool) {
-        if self.folders >= MAX_FOLDERS {
-            self.limit_reached = true;
-            return;
-        }
-        self.folders += 1;
-        if self.is_hidden(dir) || (depth > 0 && NOT_A_GAME_DIRS.contains(&folder_key(&name_of(dir)).as_str())) {
-            return;
-        }
-        let mut container = container || is_drive_root(dir);
-        match steam_common(dir) {
-            Some(common) if common != dir => {
-                let hops = common.components().count().saturating_sub(dir.components().count());
-                self.discover(&common, depth + hops, true);
+    /// Looks for games in `root` and below, the shallowest folders first.
+    fn discover(&mut self, root: &Path) {
+        let mut queue = VecDeque::from([(root.to_path_buf(), 0usize, false)]);
+        while let Some((dir, depth, container)) = queue.pop_front() {
+            if self.folders >= self.budget {
+                self.limit_reached = true;
                 return;
             }
-            Some(_) => container = true,
-            None => {}
-        }
-        let Some(listing) = self.list(dir) else { return };
-        if is_launcher_dir(dir) {
-            for games in listing.dirs.iter().filter(|d| name_of(d).eq_ignore_ascii_case("games")) {
-                self.discover(games, depth + 1, true);
+            self.folders += 1;
+            if self.is_hidden(&dir) || (depth > 0 && NOT_A_GAME_DIRS.contains(&folder_key(&name_of(&dir)).as_str())) {
+                continue;
             }
-            return;
-        }
-        if !container && self.has_game_exe(&listing) && !self.holds_several_games(dir, &listing) {
-            if let Some(candidate) = self.candidate_for(dir) {
-                self.found.push(candidate);
+            let mut container = container || is_drive_root(&dir) || self.containers.contains(&path_key(&dir.to_string_lossy()));
+            match steam_common(&dir) {
+                Some(common) if common != dir => {
+                    let hops = common.components().count().saturating_sub(dir.components().count());
+                    queue.push_back((common, depth + hops, true));
+                    continue;
+                }
+                Some(_) => container = true,
+                None => {}
             }
-            return;
-        }
-        if depth >= MAX_GAME_DEPTH {
-            return;
-        }
-        for child in &listing.dirs {
-            self.discover(child, depth + 1, false);
+            let Some(mut listing) = self.list(&dir) else { continue };
+            listing.dirs.retain(|d| !is_not_entered(d));
+            if is_launcher_dir(&dir) {
+                let games = listing.dirs.into_iter().filter(|d| name_of(d).eq_ignore_ascii_case("games"));
+                queue.extend(games.map(|d| (d, depth + 1, true)));
+                continue;
+            }
+            if !container && self.has_game_exe(&listing) && !self.holds_several_games(&dir, &listing) {
+                match self.look_at(&dir, root, &listing, depth) {
+                    Look::Game(candidate) => {
+                        self.found.push(candidate);
+                        continue;
+                    }
+                    Look::Nothing => continue,
+                    Look::Several => {}
+                    // No game itself, nor is its own `bin`; one may lie beside them.
+                    Look::SteamClient => listing.dirs.retain(|d| !is_engine_dir(&name_of(d))),
+                }
+            }
+            if depth < MAX_GAME_DEPTH {
+                queue.extend(listing.dirs.into_iter().map(|d| (d, depth + 1, false)));
+            }
         }
     }
 
-    fn candidate_for(&mut self, game_dir: &Path) -> Option<ScanCandidate> {
-        let folder_name = name_of(game_dir);
+    /// The marks in `game_dir`, as deep as its exes are looked for and within
+    /// the same budget, counted in folders. Stops at an engine's: that decides.
+    /// A folder of `games` keeps its marks to itself: another game's engine says
+    /// nothing about the exe beside it. `loose`: see [`Walk::look_at`].
+    fn evidence_in(&mut self, game_dir: &Path, games: Vec<PathBuf>, loose: bool) -> Parts {
+        let mut parts = Parts { own: Evidence::default(), games: games.into_iter().map(|dir| (dir, Evidence::default())).collect() };
+        let mut queue = VecDeque::from([Stop { dir: game_dir.to_path_buf(), depth: 0, game: None, far: false }]);
+        let mut visited = 0usize;
+        while !parts.own.has_engine() && visited <= MAX_ENTRIES_PER_GAME {
+            let Some(at) = queue.pop_front() else { break };
+            let Ok(listed) = fs::read_dir(&at.dir) else { continue };
+            let (mut entries, mut dirs) = (Vec::new(), Vec::new());
+            for entry in listed.flatten() {
+                // Links are neither: not followed, no mark.
+                let Ok(kind) = entry.file_type() else { continue };
+                if !kind.is_dir() && !kind.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if kind.is_dir() && !is_skipped_dir(&name) {
+                    dirs.push(entry.path());
+                }
+                let size = if kind.is_file() { entry.metadata().map(|m| m.len()).unwrap_or(0) } else { 0 };
+                entries.push(Entry { name: name.to_lowercase(), is_dir: kind.is_dir(), size });
+            }
+            match at.game.and_then(|i| parts.games.get_mut(i)) {
+                Some((dir, evidence)) => evidence.note_folder(&entries, folders_between(dir, &at.dir).len()),
+                None if at.far => {}
+                None => parts.own.note_folder(&entries, at.depth),
+            }
+            dirs.retain(|d| !self.is_hidden(d));
+            visited += dirs.len();
+            if at.depth < MAX_EXE_DEPTH {
+                dirs.sort();
+                for dir in dirs {
+                    let game = at.game.or_else(|| parts.games.iter().position(|(game, _)| *game == dir));
+                    let far = at.far || (loose && at.depth == 1 && !is_engine_dir(&name_of(&at.dir)));
+                    // Too far to speak for the loose exe: only another game may lie there.
+                    if game.is_some() || !far || parts.games.iter().any(|(game, _)| game.starts_with(&dir)) {
+                        queue.push_back(Stop { dir, depth: at.depth + 1, game, far });
+                    }
+                }
+            }
+        }
+        parts
+    }
+
+    /// Whether `dir` (found by scanning `root`), whose best exe is `best`, is a
+    /// game by `evidence`.
+    fn verdict_on(evidence: &Evidence, dir: &Path, root: &Path, best: &Path) -> Verdict {
+        Self::weigh_on(evidence, dir, root, best).0
+    }
+
+    /// [`Self::verdict_on`], and whether the folder's name may still tell.
+    fn weigh_on(evidence: &Evidence, dir: &Path, root: &Path, best: &Path) -> (Verdict, bool) {
+        let source_above = || dir.ancestors().skip(1).take_while(|above| *above != root && above.starts_with(root)).any(is_written_in);
+        weigh(evidence, dir, &stem_of(best), source_above, || is_console_exe(best) == Some(true))
+    }
+
+    /// Whether the games in `game_dir` are what the user is after, and not the
+    /// exe `own` that made it look like one: nothing makes that a sure game, and
+    /// below it lie two sure ones, or one that carries its folder's name. A
+    /// known program (`own` is `No`) gives way to any game of that kind.
+    fn gives_way(parts: &Parts, own: Verdict, game_dir: &Path, root: &Path, exes: &[(ExeFile, i32)]) -> bool {
+        if own == Verdict::Sure {
+            return false;
+        }
+        let gives_way_to_any = own == Verdict::No && place_of(game_dir) == Place::Elsewhere;
+        let mut sure = 0;
+        for (dir, evidence) in &parts.games {
+            let name = name_of(dir);
+            let files: Vec<ExeFile> = exes.iter().filter(|(f, _)| f.path.starts_with(dir)).map(|(f, _)| f.clone()).collect();
+            let ranked = rank_exes(files, &name);
+            let Some((best, _)) = ranked.first() else { continue };
+            let is_sure = Self::verdict_on(evidence, dir, root, &best.path) == Verdict::Sure;
+            sure += usize::from(is_sure);
+            let self_named = ranked.iter().any(|(f, _)| name_score(&stem_of(&f.path), &name) >= SELF_NAMED);
+            if sure >= 2 || (self_named && (is_sure || gives_way_to_any)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// What `game_dir`, a folder with a playable exe `depth` levels below
+    /// `root`, turns out to be. An exe is *loose* when it lies directly in a
+    /// folder that is not named after it: `Downloads2\rufus.exe`. The folder may
+    /// hold anything then, so only what lies beside the exe, one folder down or
+    /// in an engine folder speaks for it.
+    fn look_at(&mut self, game_dir: &Path, root: &Path, listing: &Listing, depth: usize) -> Look {
+        let mut folder_name = name_of(game_dir);
+        // `XboxGames\Forza Horizon 5\Content`: the game's name is one up.
+        if folder_name.eq_ignore_ascii_case("content")
+            && game_dir.join("MicrosoftGame.config").is_file()
+            && let Some(above) = game_dir.parent().map(name_of).filter(|name| !name.is_empty())
+        {
+            folder_name = above;
+        }
         let exes = self.exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
         let ranked = rank_exes(exes, &folder_name);
+        let is_named = |exe: &ExeFile| name_score(&stem_of(&exe.path), &folder_name) >= SELF_NAMED;
         // Nothing but helpers, none named after the folder: no game lives here.
-        if ranked.iter().all(|(f, _)| is_helper_tool(&stem_of(&f.path)) && name_score(&stem_of(&f.path), &folder_name) < SELF_NAMED) {
-            return None;
+        let Some((best, _)) = ranked.iter().find(|(f, _)| !is_helper_tool(&stem_of(&f.path)) || is_named(f)).and(ranked.first()) else {
+            return Look::Nothing;
+        };
+
+        let unreal = listing.dirs.iter().any(|d| name_of(d).eq_ignore_ascii_case("engine"));
+        let games = if unreal { Vec::new() } else { games_below(game_dir, &ranked) };
+        let own: Vec<&ExeFile> = ranked.iter().map(|(f, _)| f).filter(|f| !games.iter().any(|g| f.path.starts_with(g))).collect();
+        let named = own.iter().any(|f| is_named(f));
+        let loose = !unreal && !named && own.iter().any(|f| f.depth == 0);
+        let mut parts = self.evidence_in(game_dir, games, loose);
+        for (exe, _) in &ranked {
+            let stem = stem_of(&exe.path);
+            let game = parts.games.iter_mut().find(|(dir, _)| exe.path.starts_with(dir));
+            // An editor anywhere in it keeps the whole folder unticked.
+            parts.own.note_exe(&stem, if game.is_some() { EngineHint::None } else { exe.engine });
+            if let Some((_, evidence)) = game {
+                evidence.note_exe(&stem, exe.engine);
+            }
         }
-        let already_added = ranked.iter().any(|(f, _)| self.known.contains(&f.path.to_string_lossy().to_lowercase()));
+
+        if is_steam_client(game_dir, listing) && (stem_of(&best.path).eq_ignore_ascii_case("steam") || !parts.own.has_engine()) {
+            return Look::SteamClient;
+        }
+        let (own_verdict, own_ask) = own.first().map_or((Verdict::Unsure, false), |exe| Self::weigh_on(&parts.own, game_dir, root, &exe.path));
+        // What discovery would not reach again is no reason to enter.
+        let within = |dir: &Path| {
+            folders_between(game_dir, dir).len() + depth <= MAX_GAME_DEPTH && !dir.ancestors().take_while(|a| *a != game_dir).any(is_not_entered)
+        };
+        let (mut verdict, mut ask_name) = (own_verdict, own_ask);
+        if let Some((_, game)) = parts.games.iter().find(|(dir, _)| best.path.starts_with(dir)) {
+            // The folder is started by an exe further down: its marks count.
+            let mut whole = parts.own.clone();
+            whole.absorb(game);
+            (verdict, ask_name) = Self::weigh_on(&whole, game_dir, root, &best.path);
+        }
+        parts.games.retain(|(dir, _)| within(dir));
+        if !named && Self::gives_way(&parts, own_verdict, game_dir, root, &ranked) {
+            return Look::Several;
+        }
+
+        let known = |path: &Path| self.known.contains(&path.to_string_lossy().to_lowercase());
+        let already_added = ranked.iter().any(|(f, _)| known(&f.path)) || self.known_noise.iter().any(|exe| exe.starts_with(game_dir));
+        // A trainer in a folder named after the game it is for.
+        let helper = is_helper_tool(&stem_of(&best.path));
         let exe_options: Vec<ExeOption> = ranked
             .into_iter()
             .take(MAX_OPTIONS)
@@ -833,21 +1037,78 @@ impl Walk<'_> {
                 score,
             })
             .collect();
-        Some(ScanCandidate {
+        Look::Game(ScanCandidate {
             title: clean_title(&folder_name),
             install_dir: game_dir.to_string_lossy().into_owned(),
             exe_options,
             already_added,
+            // The user pointed at this very folder.
+            verdict: if verdict == Verdict::No && game_dir == root { Verdict::Unsure } else { verdict },
+            ask_name: ask_name && !already_added && !helper,
         })
     }
+}
+
+/// What a folder with a playable exe turns out to be ([`Walk::look_at`]).
+enum Look {
+    Game(ScanCandidate),
+    /// Helper tools only.
+    Nothing,
+    /// A loose exe above other games: they are looked for instead.
+    Several,
+    SteamClient,
+}
+
+/// The marks of a candidate's own files, and of every other game below it.
+struct Parts {
+    own: Evidence,
+    games: Vec<(PathBuf, Evidence)>,
+}
+
+/// One folder of [`Walk::evidence_in`]'s walk.
+struct Stop {
+    dir: PathBuf,
+    depth: usize,
+    /// The index of the game it belongs to; `None`: the candidate's own.
+    game: Option<usize>,
+    /// Too far from the loose exe to speak for it.
+    far: bool,
+}
+
+/// The folders between `top` and `dir`, `dir` included.
+fn folders_between(top: &Path, dir: &Path) -> Vec<String> {
+    dir.strip_prefix(top).map(|rel| rel.iter().map(|name| name.to_string_lossy().into_owned()).collect()).unwrap_or_default()
+}
+
+/// The folders below `game_dir` that look like games of their own: they hold an
+/// exe, directly or in an engine folder. Not the engine and launcher folders of
+/// `game_dir` itself, nor what lies in them. The topmost only.
+fn games_below(game_dir: &Path, exes: &[(ExeFile, i32)]) -> Vec<PathBuf> {
+    let homes: HashSet<PathBuf> = exes
+        .iter()
+        .filter_map(|(exe, _)| exe.path.parent())
+        .map(|dir| {
+            let names = folders_between(game_dir, dir);
+            let own = names.iter().take_while(|n| !is_engine_dir(n) && !NOT_A_GAME_DIRS.contains(&folder_key(n).as_str()));
+            own.fold(game_dir.to_path_buf(), |home, name| home.join(name))
+        })
+        .filter(|home| home != game_dir)
+        .collect();
+    let mut games: Vec<PathBuf> = homes.iter().filter(|home| !home.ancestors().skip(1).any(|above| homes.contains(above))).cloned().collect();
+    games.sort();
+    games
+}
+
+/// Whether a program is written in `dir`, by its version control or project
+/// files. For the verdict only: [`game_root`] asks [`holds_source_code`].
+fn is_written_in(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| is_source_mark(&e.file_name().to_string_lossy().to_lowercase())))
 }
 
 /// The best `.exe` in one game's folder, ranked like a scan's first option
 /// (the same depth and entry budgets). `None`: no playable one. Blocking.
 pub fn best_exe(game_dir: &Path) -> Option<PathBuf> {
-    let (known, hidden) = (HashSet::new(), HashSet::new());
-    let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
-    let exes = walk.exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
+    let exes = Walk::plain().exes_under(game_dir, MAX_EXE_DEPTH, MAX_ENTRIES_PER_GAME, false);
     rank_exes(exes, &name_of(game_dir)).into_iter().next().map(|(file, _)| file.path)
 }
 
@@ -858,8 +1119,7 @@ pub fn holds_several_games(dir: &Path, exe: Option<&Path>) -> bool {
     if exe.is_some_and(|exe| name_score(&stem_of(exe), &name_of(dir)) >= SELF_NAMED) {
         return false;
     }
-    let (known, hidden) = (HashSet::new(), HashSet::new());
-    let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+    let mut walk = Walk::plain();
     list(dir).is_some_and(|listing| walk.holds_several_games(dir, &listing))
 }
 
@@ -867,8 +1127,7 @@ pub fn holds_several_games(dir: &Path, exe: Option<&Path>) -> bool {
 /// one: one is enough, and no name speaks against it. Never in an Unreal root.
 /// Blocking.
 pub fn holds_game_beside(dir: &Path) -> bool {
-    let (known, hidden) = (HashSet::new(), HashSet::new());
-    let mut walk = Walk { known: &known, hidden: &hidden, hidden_met: HashSet::new(), folders: 0, noise: HashSet::new(), limit_reached: false, found: Vec::new() };
+    let mut walk = Walk::plain();
     list(dir).is_some_and(|listing| {
         !listing.dirs.iter().any(|d| name_of(d).eq_ignore_ascii_case("engine")) && listing.dirs.iter().any(|d| walk.is_game_beside(d))
     })
@@ -940,37 +1199,61 @@ pub fn may_hold_others(dir: &Path, exe: &Path, scanned: bool) -> bool {
 /// How far the best `.exe` must lead the next for [`clear_game`].
 const CLEAR_LEAD: i32 = 15;
 
-/// The game a scan of one installed game's folder found beyond doubt: a
-/// single candidate, none of whose exes is in the library, whose best exe is
-/// its only one or leads the next by [`CLEAR_LEAD`] points. `None`: the user
-/// picks ("Kur ve unut", Step 16.17).
+/// The game a scan of one installed game's folder found beyond doubt: the only
+/// candidate, whatever its verdict, or the only `Sure` one when all the others
+/// are `No` (one that is `Unsure` may be the game). None of its exes is in the
+/// library, and its best exe is its only one or leads its next rival
+/// ([`clear_exe`]) by [`CLEAR_LEAD`] points. `None`: the user picks.
 pub fn clear_game(report: &ScanReport) -> Option<(&ScanCandidate, &ExeOption)> {
-    let [only] = report.candidates.as_slice() else { return None };
-    if only.already_added {
+    let game = match report.candidates.as_slice() {
+        [only] => only,
+        several => {
+            let mut possible = several.iter().filter(|c| c.verdict != Verdict::No);
+            possible.next().filter(|c| c.verdict == Verdict::Sure && possible.next().is_none())?
+        }
+    };
+    if game.already_added {
         return None;
     }
-    match only.exe_options.as_slice() {
-        [best] => Some((only, best)),
-        [best, next, ..] if best.score - next.score >= CLEAR_LEAD => Some((only, best)),
-        _ => None,
-    }
+    clear_exe(&game.exe_options).map(|exe| (game, exe))
+}
+
+/// Ends of the names a game's builds for other graphics have.
+const GRAPHICS_BUILDS: [&str; 3] = ["_dx11", "_dx12", "_vulkan"];
+
+/// The exe that starts the game, of `options` (best first), when nothing else
+/// comes close to the best. Not a rival: the same file name further down in
+/// the best one's folder; the same game's builds for other graphics
+/// (`game_dx11` beside `game`), of which the plain one is taken.
+fn clear_exe(options: &[ExeOption]) -> Option<&ExeOption> {
+    let place = |exe: &ExeOption| {
+        let path = exe.path.to_lowercase();
+        let (dir, name) = path.rsplit_once('\\').unwrap_or(("", &path));
+        (format!("{dir}\\"), name.trim_end_matches(".exe").to_owned())
+    };
+    let build_of = |exe: &ExeOption, plain: &ExeOption| {
+        let ((dir, name), (plain_dir, plain_name)) = (place(exe), place(plain));
+        dir == plain_dir && GRAPHICS_BUILDS.iter().any(|end| name.strip_suffix(end) == Some(plain_name.as_str()))
+    };
+    let first = options.first()?;
+    let best = options.iter().find(|plain| build_of(first, plain)).unwrap_or(first);
+    let copy_below = |exe: &ExeOption| {
+        let ((dir, name), (best_dir, best_name)) = (place(exe), place(best));
+        name == best_name && dir != best_dir && dir.starts_with(&best_dir)
+    };
+    let rival = options.iter().find(|exe| exe.path != best.path && !build_of(exe, best) && !copy_below(exe));
+    rival.is_none_or(|rival| first.score - rival.score >= CLEAR_LEAD).then_some(best)
 }
 
 /// Scans `root` for games. `known_exes` are lower-cased exe paths already in
 /// the library; matching candidates are flagged, not hidden. `hidden` are the
 /// folders the user called "not a game" ([`path_key`] form): neither they nor
-/// anything below them is offered. Blocking.
-pub fn scan(root: &Path, known_exes: &HashSet<String>, hidden: &HashSet<String>) -> ScanReport {
-    let mut walk = Walk {
-        known: known_exes,
-        hidden,
-        hidden_met: HashSet::new(),
-        folders: 0,
-        noise: HashSet::new(),
-        limit_reached: false,
-        found: Vec::new(),
-    };
-    walk.discover(root, 0, false);
+/// anything below them is offered. `containers` (the same form) are looked into
+/// but never a game themselves: one loose exe in Downloads is not a game called
+/// "Downloads". Blocking.
+pub fn scan(root: &Path, known_exes: &HashSet<String>, hidden: &HashSet<String>, containers: &HashSet<String>) -> ScanReport {
+    let mut walk = Walk::new(known_exes, hidden, containers);
+    walk.discover(root);
     let mut candidates = walk.found;
     candidates.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.install_dir.cmp(&b.install_dir)));
     ScanReport {
@@ -994,6 +1277,8 @@ mod tests {
             install_dir: r"D:\G".into(),
             exe_options: options,
             already_added,
+            verdict: Verdict::Sure,
+            ask_name: false,
         };
         let report = |candidates: Vec<ScanCandidate>| ScanReport { candidates, folders_checked: 1, exes_ignored: 0, folders_hidden: 0, limit_reached: false };
         let picked = |r: &ScanReport| clear_game(r).map(|(_, exe)| exe.relative.clone());
@@ -1004,6 +1289,28 @@ mod tests {
         let two = vec![candidate(vec![option("A", 50)], false), candidate(vec![option("B", 50)], false)];
         assert_eq!(picked(&report(two)), None, "two games");
         assert_eq!(picked(&report(Vec::new())), None, "none");
+    }
+
+    #[test]
+    fn a_games_own_other_builds_are_no_rivals() {
+        let picked = |options: &[(&str, i32)]| {
+            let options: Vec<ExeOption> = options
+                .iter()
+                .map(|(relative, score)| ExeOption { path: format!(r"D:\G\{relative}"), relative: (*relative).into(), size_bytes: 1, score: *score })
+                .collect();
+            clear_exe(&options).map(|exe| exe.relative.clone())
+        };
+        let some = |name: &str| Some(name.to_owned());
+        assert_eq!(picked(&[(r"bin\bg3.exe", 70), (r"bin\bg3_dx11.exe", 68)]), some(r"bin\bg3.exe"));
+        assert_eq!(picked(&[(r"bin\bg3_dx11.exe", 70), (r"bin\bg3.exe", 68)]), some(r"bin\bg3.exe"), "whichever ranks first");
+        assert_eq!(picked(&[("Game.exe", 70), ("Game_DX12.exe", 69), ("Game_vulkan.exe", 69)]), some("Game.exe"));
+        assert_eq!(picked(&[("Game_dx11.exe", 70), ("Game_dx12.exe", 70)]), None, "no plain one to take");
+        assert_eq!(picked(&[("Game.exe", 70), (r"bin\Game_dx11.exe", 69)]), None, "in another folder");
+        assert_eq!(picked(&[("Game.exe", 70), (r"bin\x64\game.exe", 69)]), some("Game.exe"), "it starts the one below");
+        assert_eq!(picked(&[(r"bin\x64\Game.exe", 70), (r"bin\x86\Game.exe", 69)]), None, "side by side: the user picks");
+        assert_eq!(picked(&[("bg3.exe", 70), ("bg3_dx11.exe", 69), ("Launcher.exe", 60)]), None, "a real rival is still close");
+        assert_eq!(picked(&[("bg3.exe", 80), ("bg3_dx11.exe", 79), ("Launcher.exe", 60)]), some("bg3.exe"));
+        assert_eq!(picked(&[]), None);
     }
 
     fn exe(path: &str, depth: usize, size: u64) -> ExeFile {
@@ -1185,16 +1492,16 @@ mod tests {
         }
 
         fn scan(&self, known: &HashSet<String>) -> ScanReport {
-            scan(&self.0, known, &HashSet::new())
+            scan(&self.0, known, &NO_PATHS, &NO_PATHS)
         }
 
         fn scan_hiding(&self, rels: &[&str]) -> ScanReport {
             let hidden = rels.iter().map(|r| path_key(&self.0.join(r).to_string_lossy())).collect();
-            scan(&self.0, &HashSet::new(), &hidden)
+            scan(&self.0, &NO_PATHS, &hidden, &NO_PATHS)
         }
 
         fn scan_sub(&self, rel: &str) -> ScanReport {
-            scan(&self.0.join(rel), &HashSet::new(), &HashSet::new())
+            scan(&self.0.join(rel), &NO_PATHS, &NO_PATHS, &NO_PATHS)
         }
 
         fn known(&self, rels: &[&str]) -> HashSet<String> {
@@ -1424,6 +1731,16 @@ mod tests {
     }
 
     #[test]
+    fn a_trainer_in_a_folder_named_after_its_game_is_not_asked_by_name() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("Elden Ring/Elden Ring Trainer.exe", 10), ("Moonlit Farm/Moonlit Farm.exe", 10)])?;
+        let report = tree.scan(&HashSet::new());
+        let asked: Vec<(&str, bool)> = report.candidates.iter().map(|c| (c.title.as_str(), c.ask_name)).collect();
+        assert!(!asked.contains(&("Elden Ring", true)), "{asked:?}");
+        assert!(asked.contains(&("Moonlit Farm", true)), "{asked:?}");
+        Ok(())
+    }
+
+    #[test]
     fn small_games_whose_names_sound_like_tools_are_kept() -> std::io::Result<()> {
         let tree = TempTree::new(&[
             ("Tiny Trainer/TinyTrainer.exe", 4),
@@ -1458,7 +1775,7 @@ mod tests {
         assert_eq!(report.folders_hidden, 2);
         // Scanning the hidden folder itself changes nothing: only the user's undo does.
         let hidden = HashSet::from([path_key(&tree.0.join("Emulators").to_string_lossy())]);
-        let direct = scan(&tree.0.join("Emulators"), &HashSet::new(), &hidden);
+        let direct = scan(&tree.0.join("Emulators"), &NO_PATHS, &hidden, &NO_PATHS);
         assert!(direct.candidates.is_empty());
         assert_eq!(direct.folders_hidden, 1);
         Ok(())
@@ -1737,6 +2054,326 @@ mod tests {
         let report = tree.scan(&HashSet::new());
         assert_eq!(report.candidates.len(), 1, "Hades found once, never through the junction");
         let _ = fs::remove_dir(&link);
+        Ok(())
+    }
+
+    /// `(title, verdict)` of everything a plain scan of the tree finds.
+    fn verdicts(tree: &TempTree) -> Vec<(String, Verdict)> {
+        tree.scan(&NO_PATHS).candidates.into_iter().map(|c| (c.title, c.verdict)).collect()
+    }
+
+    fn on(title: &str, verdict: Verdict) -> (String, Verdict) {
+        (title.to_owned(), verdict)
+    }
+
+    #[test]
+    fn games_and_programs_are_told_apart_and_none_is_dropped() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Hades/Hades.exe", 64),
+            ("Hades/x64/steam_api64.dll", 1),
+            ("Moon/Moon.exe", 64),
+            ("Moon/Moon_Data/level0", 1),
+            ("Notes/Notes.exe", 64),
+            ("OBS/obs64.exe", 64),
+            ("Code/.git/HEAD", 1),
+            ("Code/out/app/app.exe", 64),
+        ])?;
+        assert_eq!(
+            verdicts(&tree),
+            [on("app", Verdict::No), on("Hades", Verdict::Sure), on("Moon", Verdict::Sure), on("Notes", Verdict::Unsure), on("OBS", Verdict::No)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn node_modules_and_store_apps_are_not_entered() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("web/node_modules/esbuild/esbuild.exe", 1),
+            ("py/Lib/site-packages/tool/tool.exe", 1),
+            ("Program Files/WindowsApps/Notepad/Notepad.exe", 1),
+            ("NVIDIA Corporation/Tool/Tool.exe", 1),
+            ("Hades/Hades.exe", 1),
+        ])?;
+        let report = tree.scan(&NO_PATHS);
+        let titles: Vec<&str> = report.candidates.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Hades", "Tool"], "a vendor's folder is entered");
+        // The tree, web, py, Lib, Program Files, NVIDIA Corporation, Tool, Hades.
+        assert_eq!(report.folders_checked, 8);
+        assert_eq!(tree.scan_sub("web/node_modules").candidates.len(), 1, "unless the user picks one");
+        Ok(())
+    }
+
+    #[test]
+    fn the_budget_reaches_a_late_name_before_deep_folders() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("aaa/1/a/x.txt", 1),
+            ("aaa/2/a/x.txt", 1),
+            ("aaa/3/a/x.txt", 1),
+            ("aaa/Deep/Deep.exe", 1),
+            ("Zelda/Zelda.exe", 1),
+        ])?;
+        let mut walk = Walk::plain();
+        walk.budget = 4;
+        walk.discover(&tree.0);
+        assert_eq!(walk.found.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Zelda"]);
+        assert!(walk.limit_reached);
+        assert_eq!(walk.folders, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn the_scanned_folder_itself_is_never_no() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("OBS/obs64.exe", 64), ("Mine/Cargo.toml", 1), ("Mine/mine.exe", 1)])?;
+        assert_eq!(verdicts(&tree), [on("Mine", Verdict::No), on("OBS", Verdict::No)]);
+        for dir in ["OBS", "Mine"] {
+            let found: Vec<Verdict> = tree.scan_sub(dir).candidates.into_iter().map(|c| c.verdict).collect();
+            assert_eq!(found, [Verdict::Unsure], "{dir}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_loose_exe_in_a_personal_folder_does_not_swallow_it() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("Downloads/tool.exe", 9), ("Downloads/Pictures/x.jpg", 1), ("Downloads/stuff/Hades 2/start.exe", 1)])?;
+        assert_eq!(summary(&tree, &tree.scan(&NO_PATHS)), [row("Downloads", "Downloads", "tool.exe")], "an ordinary folder is one candidate");
+        let personal = HashSet::from([path_key(&tree.0.join("Downloads").to_string_lossy())]);
+        for root in [tree.0.clone(), tree.0.join("Downloads")] {
+            let report = scan(&root, &NO_PATHS, &NO_PATHS, &personal);
+            assert_eq!(summary(&tree, &report), [row("Hades 2", "Downloads/stuff/Hades 2", "start.exe")]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_steam_client_is_no_game_but_games_in_a_folder_called_steam_are() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Client/Steam/steam.exe", 9),
+            ("Client/Steam/steamclient.dll", 1),
+            ("Client/Steam/bin/x64launcher.exe", 1),
+            ("Client/Steam/mss32.dll", 1),
+            ("Client/Steam/Disco/start.exe", 1),
+            ("D/Steam/Hades/Hades.exe", 1),
+            ("Library/Steam/steam.exe", 9),
+            ("Library/Steam/steamclient.dll", 1),
+            ("Library/Steam/steamapps/common/Celeste/Celeste.exe", 1),
+        ])?;
+        assert_eq!(
+            summary(&tree, &tree.scan(&NO_PATHS)),
+            [
+                row("Celeste", "Library/Steam/steamapps/common/Celeste", "Celeste.exe"),
+                row("Disco", "Client/Steam/Disco", "start.exe"),
+                row("Hades", "D/Steam/Hades", "Hades.exe"),
+            ]
+        );
+        Ok(())
+    }
+
+    /// The user's report: a loose program among folders of games.
+    #[test]
+    fn a_loose_program_neither_hides_the_games_below_it_nor_borrows_their_marks() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Indirilenler/rufus.exe", 900),
+            ("Indirilenler/oyunlar/Moon/Moon.exe", 9),
+            ("Indirilenler/oyunlar/Moon/UnityPlayer.dll", 1),
+            ("Indirilenler/oyunlar/Hades/Hades.exe", 9),
+            ("Indirilenler/oyunlar/Hades/steam_appid.txt", 1),
+            ("Yedek/belge.exe", 900),
+            ("Yedek/oyunlar/Celeste/Celeste.exe", 9),
+            ("Yedek/oyunlar/Celeste/x64/steam_api64.dll", 1),
+            ("Araclar/rufus.exe", 9),
+            ("Araclar/oyunlar/Tiny/Tiny.exe", 9),
+        ])?;
+        let sure = |report: &ScanReport| report.candidates.iter().filter(|c| c.verdict == Verdict::Sure).map(|c| c.title.clone()).collect::<Vec<_>>();
+        let report = tree.scan(&NO_PATHS);
+        assert_eq!(
+            summary(&tree, &report),
+            [
+                row("Celeste", "Yedek/oyunlar/Celeste", "Celeste.exe"),
+                row("Hades", "Indirilenler/oyunlar/Hades", "Hades.exe"),
+                row("Moon", "Indirilenler/oyunlar/Moon", "Moon.exe"),
+                row("Tiny", "Araclar/oyunlar/Tiny", "Tiny.exe"),
+            ]
+        );
+        assert_eq!(sure(&report), ["Celeste", "Hades", "Moon"]);
+        assert_eq!(sure(&tree.scan_sub("Indirilenler")), ["Hades", "Moon"], "the folder the user picked, too");
+        Ok(())
+    }
+
+    #[test]
+    fn a_loose_exe_is_judged_by_what_lies_close_to_it() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Belgeler/HxD.exe", 9),
+            ("Belgeler/video/tatil/intro.bik", 1),
+            ("Eski/belge.exe", 9),
+            ("Eski/oyunlar/Hades/x64/steam_api64.dll", 1),
+            ("Half-Life/hl.exe", 9),
+            ("Half-Life/valve/liblist.gam", 1),
+            ("Kotor/swk.exe", 9),
+            ("Kotor/data/movies/intro.bik", 1),
+            ("Long/Long.exe", 9),
+            ("Long/a/b/intro.bik", 1),
+            ("Pack/start.exe", 900),
+            ("Pack/client/play.exe", 1),
+            ("Pack/client/UnityPlayer.dll", 1),
+        ])?;
+        assert_eq!(
+            verdicts(&tree),
+            [
+                on("Belgeler", Verdict::Unsure),
+                on("Eski", Verdict::Unsure),
+                on("Half-Life", Verdict::Sure),
+                on("Kotor", Verdict::Sure),
+                on("Long", Verdict::Sure),
+                on("Pack", Verdict::Unsure),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_with_an_odd_exe_is_not_taken_for_a_collection() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            // Its editors carry no mark of a game.
+            ("Old Strategy/play.exe", 9),
+            ("Old Strategy/extra/editors/MapEd/MapEd.exe", 1),
+            ("Old Strategy/extra/editors/UnitEd/UnitEd.exe", 1),
+            // Its own marks say enough.
+            ("Shooter/run.exe", 9),
+            ("Shooter/UnityPlayer.dll", 1),
+            ("Shooter/extra/Moon/Moon.exe", 1),
+            ("Shooter/extra/Moon/steam_api.dll", 1),
+            // Started by an exe one folder down.
+            ("Wrapped/go.exe", 1),
+            ("Wrapped/client/Wrapped.exe", 900),
+            ("Wrapped/client/UnityPlayer.dll", 1),
+        ])?;
+        assert_eq!(verdicts(&tree), [on("Old Strategy", Verdict::Unsure), on("Shooter", Verdict::Sure), on("Wrapped", Verdict::Sure)]);
+        Ok(())
+    }
+
+    #[test]
+    fn games_too_deep_to_be_found_again_do_not_cost_the_candidate() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("a/b/c/d/rufus.exe", 9), ("a/b/c/d/x/Moon/Moon.exe", 1), ("a/b/c/d/x/Moon/UnityPlayer.dll", 1)])?;
+        assert_eq!(verdicts(&tree), [on("d", Verdict::No)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_the_library_starts_through_a_launcher_is_already_added() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Hearts of Iron IV/hoi4.exe", 9),
+            ("Hearts of Iron IV/dowser.exe", 9),
+            ("Hearts of Iron IV/steam_api64.dll", 1),
+            ("Hearts of Iron/hoi.exe", 9),
+        ])?;
+        let report = tree.scan(&tree.known(&["Hearts of Iron IV/dowser.exe"]));
+        let flags: Vec<(&str, bool)> = report.candidates.iter().map(|c| (c.title.as_str(), c.already_added)).collect();
+        assert_eq!(flags, [("Hearts of Iron", false), ("Hearts of Iron IV", true)]);
+        assert_eq!(report.candidates[1].exe_options.len(), 1, "it is still no choice");
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_that_came_with_steams_files_is_kept() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("CS Source/hl2.exe", 9),
+            ("CS Source/steam.exe", 1),
+            ("CS Source/steamclient.dll", 1),
+            ("CS Source/cstrike/gameinfo.txt", 1),
+            ("CS Source/bin/engine.dll", 1),
+        ])?;
+        assert_eq!(summary(&tree, &tree.scan(&NO_PATHS)), [row("CS Source", "CS Source", "hl2.exe")]);
+        assert_eq!(verdicts(&tree), [on("CS Source", Verdict::Sure)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dowser_leftover_is_no_game() -> std::io::Result<()> {
+        let tree = TempTree::new(&[("Hearts of Iron IV/dowser.real.exe", 9), ("Hearts of Iron IV/dowser.exe", 9), ("Hearts of Iron IV/steam_api64.dll", 1)])?;
+        assert!(tree.scan(&NO_PATHS).candidates.is_empty());
+        assert!(!is_noise("dowsergame"), "whole names only");
+        Ok(())
+    }
+
+    #[test]
+    fn an_xbox_content_folder_takes_its_parents_name() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("XboxGames/Forza Horizon 5/Content/ForzaHorizon5.exe", 9),
+            ("XboxGames/Forza Horizon 5/Content/MicrosoftGame.config", 1),
+            ("Odd/Content/thing.exe", 9),
+        ])?;
+        let report = tree.scan(&NO_PATHS);
+        assert_eq!(
+            summary(&tree, &report),
+            [row("Content", "Odd/Content", "thing.exe"), row("Forza Horizon 5", "XboxGames/Forza Horizon 5/Content", "ForzaHorizon5.exe")]
+        );
+        assert_eq!(report.candidates.iter().map(|c| c.verdict).collect::<Vec<_>>(), [Verdict::Unsure, Verdict::Sure]);
+        Ok(())
+    }
+
+    /// A report of candidates called `A`, `B`…, one exe each.
+    fn report_of(verdicts: &[Verdict]) -> ScanReport {
+        let candidates = verdicts
+            .iter()
+            .zip('A'..)
+            .map(|(&verdict, name)| ScanCandidate {
+                title: name.to_string(),
+                install_dir: format!(r"D:\G\{name}"),
+                exe_options: vec![ExeOption { path: format!(r"D:\G\{name}\x.exe"), relative: "x.exe".into(), size_bytes: 1, score: 50 }],
+                already_added: false,
+                verdict,
+                ask_name: false,
+            })
+            .collect();
+        ScanReport { candidates, folders_checked: 1, exes_ignored: 0, folders_hidden: 0, limit_reached: false }
+    }
+
+    fn cleared(verdicts: &[Verdict]) -> Option<String> {
+        clear_game(&report_of(verdicts)).map(|(game, _)| game.title.clone())
+    }
+
+    #[test]
+    fn clear_game_takes_an_unsure_only_candidate() {
+        for verdict in [Verdict::Sure, Verdict::Unsure, Verdict::No] {
+            assert_eq!(cleared(&[verdict]).as_deref(), Some("A"));
+        }
+    }
+
+    #[test]
+    fn clear_game_takes_the_sure_one_among_no() {
+        assert_eq!(cleared(&[Verdict::No, Verdict::Sure, Verdict::No]).as_deref(), Some("B"));
+        let mut added = report_of(&[Verdict::No, Verdict::Sure]);
+        added.candidates[1].already_added = true;
+        assert!(clear_game(&added).is_none(), "in the library already");
+    }
+
+    #[test]
+    fn clear_game_asks_when_another_is_unsure() {
+        assert_eq!(cleared(&[Verdict::Sure, Verdict::Unsure]), None);
+        assert_eq!(cleared(&[Verdict::Sure, Verdict::Sure]), None);
+        assert_eq!(cleared(&[Verdict::Unsure, Verdict::No]), None);
+        assert_eq!(cleared(&[Verdict::No, Verdict::No]), None);
+    }
+
+    /// What the scan does not enter, or calls a program, still counts when a
+    /// folder is about to be deleted or moved.
+    #[test]
+    fn delete_guards_see_what_they_saw_before() -> std::io::Result<()> {
+        let tree = TempTree::new(&[
+            ("Mixed/a.exe", 1),
+            ("Mixed/node_modules/node_modules.exe", 1),
+            ("Vendors/NVIDIA Corporation/x.exe", 1),
+            ("Vendors/WindowsApps/y.exe", 1),
+            ("Vendors/Steam/steam.exe", 1),
+            ("Vendors/Steam/steamclient.dll", 1),
+            ("Beside/site-packages/z.exe", 1),
+            ("Beside/bin/game.exe", 1),
+            ("Alone/bin/game.exe", 1),
+        ])?;
+        assert!(holds_several_games(&tree.0.join("Mixed"), Some(&tree.0.join("Mixed").join("a.exe"))));
+        assert!(holds_several_games(&tree.0.join("Vendors"), None));
+        assert!(holds_game_beside(&tree.0.join("Beside")));
+        assert!(!holds_game_beside(&tree.0.join("Alone")));
         Ok(())
     }
 }
