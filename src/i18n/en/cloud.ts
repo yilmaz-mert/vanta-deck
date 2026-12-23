@@ -87,8 +87,6 @@ export const cloud: Messages["cloud"] = {
     onExit: "When a game closes",
     backupAfter: "back up after {secs} s",
     autoOff: "Automatic backup off",
-    kept: "Versions kept",
-    perGame: "{count} per game",
     settings: "Settings",
     noGames: "No games to back up",
     noGamesBody: "When you add games to the library, their save locations are found from PCGamingWiki data and listed here.",
@@ -311,5 +309,5 @@ export const cloud: Messages["cloud"] = {
     scan: "Scan the cloud",
     scanKeywords: ["drive", "restore", "format", "find"],
   },
-  slots: (keep, filled) => `${filled} of ${keep} version slots filled`,
+  slots: (keep, filled) => `${keep} versions kept per game, ${filled} filled`,
 };

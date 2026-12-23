@@ -35,7 +35,7 @@ export function NetworkPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title={m.shell.pages.network} description={t.description} />
+      <PageHeader title={m.shell.pages.network} />
       <TabStrip
         idPrefix="network"
         label={t.tabsLabel}

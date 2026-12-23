@@ -20,7 +20,7 @@ const SCOPE = <span className="numeric text-foreground">drive.file</span>;
  */
 export function ConnectGuide() {
   const builtIn = useCloud((s) => s.status?.builtInClient ?? false);
-  return builtIn ? <QuickConnect /> : <OwnClientGuide className="mt-7" />;
+  return builtIn ? <QuickConnect /> : <OwnClientGuide className="mt-6" />;
 }
 
 /** One consent flow at a time; `status.connecting` also covers a flow another panel started. */
@@ -77,7 +77,7 @@ function QuickConnect() {
 
   return (
     <>
-      <Panel className="mt-7">
+      <Panel className="mt-6">
         <PanelHeader title={c.title} />
         {waiting ? (
           <Waiting />

@@ -1,7 +1,6 @@
 /** Maintenance hub: storage, care center, the overview cards and palette commands. */
 export const maintenance = {
   title: "Bakım & Otomasyon",
-  description: "Diskte ne yer kaplıyor, oyunların istediği bileşenler kurulu mu, oyun açılınca ne olsun.",
   tabs: { storage: "Depolama & Disk", care: "Bakım Merkezi", automation: "Otomasyon" },
   tabsLabel: "Bakım & Otomasyon bölümleri",
   activeCount: (n: number) => `${n} aktif`,

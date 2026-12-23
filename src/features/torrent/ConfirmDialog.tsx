@@ -240,7 +240,8 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
         </div>
         <AutoInstallSection choice={auto} setupBytes={needed} disabled={adding} />
       </DialogBody>
-      <DialogFooter className="justify-end">
+      <DialogFooter>
+        <p className="mr-auto min-w-0 text-[12px] text-faint">{c.untilConfirmed}</p>
         <Button variant="ghost" onClick={closeConfirm} disabled={adding}>
           {t.common.cancel}
         </Button>

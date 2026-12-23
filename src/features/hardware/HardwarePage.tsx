@@ -24,7 +24,7 @@ export function HardwarePage() {
   const m = useT();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title={m.shell.pages.hardware} description={m.hardware.description} actions={<DetailSwitch />} />
+      <PageHeader title={m.shell.pages.hardware} actions={<DetailSwitch />} />
       <Content />
     </div>
   );

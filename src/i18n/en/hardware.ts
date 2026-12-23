@@ -1,7 +1,6 @@
 import type { Messages } from "../tr/index.ts";
 
 export const hardware: Messages["hardware"] = {
-  description: "Temperatures, speeds and fan control.",
   details: "Details",
   detailsHint: "Shows every value on the cards.",
   service: "Hardware service",

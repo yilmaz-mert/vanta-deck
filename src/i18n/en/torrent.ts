@@ -4,7 +4,6 @@ const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 
 export const torrent: Messages["torrent"] = {
   title: "Downloads",
-  description: "Magnet links and .torrent files. Nothing downloads until you confirm the file list and the destination folder.",
   status: { checking: "Checking", downloading: "Downloading", seeding: "Seeding", paused: "Paused", completed: "Completed", error: "Error" },
   waiting: "Waiting",
   waitingFor: { nobody: "Connected to nobody", incomplete: "Nobody connected has it all", noData: "No data coming in" },
@@ -154,6 +153,7 @@ export const torrent: Messages["torrent"] = {
       `Not enough room on the drive: ${missing} more is needed. Free up space, pick fewer files or choose another folder; otherwise the download stops halfway.`,
     download: "Download",
     downloadAnyway: "Download anyway",
+    untilConfirmed: "Nothing downloads until you confirm.",
   },
   settings: {
     title: "Downloads",

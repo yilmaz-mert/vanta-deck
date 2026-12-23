@@ -1,7 +1,5 @@
 /** Overview: the last played game on a stage, the next covers, a quiet row and the catalog. */
 export const overview = {
-  title: "Genel bakış",
-  description: "Oyunların, indirmelerin, yedeklerin ve sistemin tek bakışta.",
   cloud: {
     disconnected: "Google Drive bağlı değil",
     reading: "Okunuyor…",

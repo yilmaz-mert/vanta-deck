@@ -1,8 +1,6 @@
 import type { Messages } from "../tr/index.ts";
 
 export const overview: Messages["overview"] = {
-  title: "Overview",
-  description: "Your games, downloads, backups and system at a glance.",
   cloud: {
     disconnected: "Google Drive not connected",
     reading: "Reading…",

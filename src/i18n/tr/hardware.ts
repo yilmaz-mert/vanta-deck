@@ -1,6 +1,5 @@
 /** Hardware & fans page. The service's status words are `network.states`. */
 export const hardware = {
-  description: "Sıcaklıklar, hızlar ve fan kontrolü.",
   details: "Ayrıntı",
   detailsHint: "Kartlarda bütün değerleri gösterir.",
   service: "Donanım servisi",

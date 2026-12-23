@@ -2,7 +2,6 @@ import type { Messages } from "../tr/index.ts";
 
 export const maintenance: Messages["maintenance"] = {
   title: "Maintenance & Automation",
-  description: "What takes up your disk, whether games have the components they need, and what happens when a game starts.",
   tabs: { storage: "Storage & Disk", care: "Care Center", automation: "Automation" },
   tabsLabel: "Maintenance & Automation sections",
   activeCount: (n) => `${n} active`,

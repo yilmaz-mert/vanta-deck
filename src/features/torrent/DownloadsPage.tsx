@@ -108,10 +108,7 @@ export function DownloadsPage() {
           </p>
         </div>
       ) : null}
-      <PageHeader
-        title={t.title}
-        description={t.description}
-      />
+      <PageHeader title={t.title} />
 
       <AddPanel />
       <DiskStrip aside={<LimitControl />} />

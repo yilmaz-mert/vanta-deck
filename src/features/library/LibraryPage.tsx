@@ -69,8 +69,7 @@ function LibraryGridView() {
   return (
     <>
       <PageHeader
-        title={l.title}
-        description={l.description}
+        title={t.shell.pages.library}
         actions={
           empty ? null : (
             <>

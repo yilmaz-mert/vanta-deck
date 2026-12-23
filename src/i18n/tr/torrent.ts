@@ -1,7 +1,6 @@
 /** Downloads (torrent client), finished downloads and the repack installer assistant. */
 export const torrent = {
   title: "İndirmeler",
-  description: "Magnet bağlantıları ve .torrent dosyaları. Dosya listesini ve hedef klasörü onaylamadan hiçbir indirme başlamaz.",
   status: { checking: "Denetleniyor", downloading: "İniyor", seeding: "Paylaşılıyor", paused: "Duraklatıldı", completed: "Tamamlandı", error: "Hata" },
   /** In place of "İniyor" once nothing has come for about five minutes, and why (`Waiting`): only what is seen. */
   waiting: "Bekliyor",
@@ -154,6 +153,7 @@ export const torrent = {
       `Sürücüde yer yetmiyor: ${missing} daha gerekiyor. Yer aç, daha az dosya seç ya da başka bir klasör seç; yoksa indirme yarıda durur.`,
     download: "İndir",
     downloadAnyway: "Yine de indir",
+    untilConfirmed: "Onaylamadan hiçbir şey inmez.",
   },
   settings: {
     title: "İndirmeler",

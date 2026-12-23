@@ -85,8 +85,6 @@ export const cloud = {
     onExit: "Oyun kapanınca",
     backupAfter: "{secs} sn sonra yedekle",
     autoOff: "Otomatik yedekleme kapalı",
-    kept: "Saklanan sürüm",
-    perGame: "{count} oyun başına",
     settings: "Ayarlar",
     noGames: "Yedeklenecek oyun yok",
     noGamesBody: "Kütüphaneye oyun eklediğinde kayıt konumları PCGamingWiki verisinden bulunur ve burada listelenir.",
@@ -311,5 +309,5 @@ export const cloud = {
     scan: "Buluttan tara",
     scanKeywords: ["drive", "geri yükle", "format", "bul", "restore"],
   },
-  slots: (keep: number, filled: number) => `${keep} sürümlük alanın ${filled} tanesi dolu`,
+  slots: (keep: number, filled: number) => `Oyun başına ${keep} sürüm saklanır, ${filled} tanesi dolu`,
 };

@@ -3,8 +3,6 @@ import type { Messages } from "../tr/index.ts";
 const games = (n: number) => `${n} ${n === 1 ? "game" : "games"}`;
 
 export const library: Messages["library"] = {
-  title: "Game library",
-  description: "The games on your PC, their cover art and playtime in one place.",
   addGame: "Add game",
   scanFolder: "Scan folder",
   findStores: "Find in stores",

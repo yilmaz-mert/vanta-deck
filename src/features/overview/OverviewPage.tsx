@@ -66,7 +66,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageHeader title={t.overview.title} description={t.overview.description} />
+      <PageHeader title={t.shell.pages.overview} />
       <motion.div className="mt-6 grid grid-cols-12 gap-3" variants={grid} initial={playIntro ? "hidden" : false} animate="show">
         <Cell>
           <Stage />

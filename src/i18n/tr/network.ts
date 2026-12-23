@@ -1,6 +1,5 @@
 /** Network page: encrypted DNS and the DPI engine. */
 export const network = {
-  description: "Şifreli DNS ve DPI motoru. Vanta Deck yönetici olarak çalışmaz; yetki gereken her değişiklikte Windows sana sorar.",
   tabsLabel: "Ağ bölümleri",
   tabs: { dns: "DNS & DoH", dpi: "DPI Motoru" },
   refresh: "Yenile",
@@ -74,7 +73,7 @@ export const network = {
     applyPlain: "Uygula",
     alreadyApplied: "Bu sağlayıcı zaten kullanımda ve sorguların şifreli.",
     reset: "Otomatiğe Dön (DHCP)",
-    elevationNote: "Windows bir kez yönetici onayı ister. Önceki ayarların saklanır.",
+    elevationNote: "Vanta Deck yönetici olarak çalışmaz; Windows bir kez onay ister. Önceki ayarların saklanır.",
     notices: {
       applied: (name: string) => `DNS değişti: ${name}`,
       noAnswer: "DNS değişti ama yanıt gelmiyor",

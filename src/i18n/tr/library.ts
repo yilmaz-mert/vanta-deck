@@ -1,7 +1,5 @@
 /** Game library: grid, game page, edit/add/scan dialogs, artwork, patch notes. */
 export const library = {
-  title: "Oyun kütüphanesi",
-  description: "Bilgisayarındaki oyunlar, kapak görselleri ve oynama süreleri tek yerde.",
   addGame: "Oyun ekle",
   scanFolder: "Klasör tara",
   findStores: "Mağazalardan bul",

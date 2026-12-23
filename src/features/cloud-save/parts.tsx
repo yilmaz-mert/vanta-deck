@@ -48,6 +48,7 @@ export function SnapshotSlots({
     <span
       role="img"
       aria-label={t.slots(keep, filled)}
+      title={t.slots(keep, filled)}
       className={cn("inline-flex shrink-0 items-center", size === "lg" ? "gap-1.5" : "gap-1", className)}
     >
       {Array.from({ length: keep }, (_, i) => (

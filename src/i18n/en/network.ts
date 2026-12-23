@@ -1,7 +1,6 @@
 import type { Messages } from "../tr/index.ts";
 
 export const network: Messages["network"] = {
-  description: "Encrypted DNS and the DPI engine. Vanta Deck never runs as administrator; Windows asks you for each change that needs it.",
   tabsLabel: "Network sections",
   tabs: { dns: "DNS & DoH", dpi: "DPI Engine" },
   refresh: "Refresh",
@@ -74,7 +73,7 @@ export const network: Messages["network"] = {
     applyPlain: "Apply",
     alreadyApplied: "This provider is already in use and your queries are encrypted.",
     reset: "Back to Automatic (DHCP)",
-    elevationNote: "Windows asks for administrator approval once. Your earlier settings are kept.",
+    elevationNote: "Vanta Deck never runs as administrator; Windows asks you once. Your earlier settings are kept.",
     notices: {
       applied: (name) => `DNS changed: ${name}`,
       noAnswer: "DNS changed, but nothing answers",

@@ -12,10 +12,7 @@ export function MaintenancePage() {
   const tab = useHub((s) => s.tab);
   return (
     <div data-fill-viewport={tab === "storage" ? "" : undefined} className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        title={t.maintenance.title}
-        description={t.maintenance.description}
-      />
+      <PageHeader title={t.maintenance.title} />
       <HubTabs />
       <div id="hub-panel" role="tabpanel" aria-labelledby={`hub-tab-${tab}`} className="flex min-h-0 flex-1 flex-col pt-5">
         {tab === "storage" ? <StorageTab /> : tab === "care" ? <CareTab /> : <AutomationTab />}

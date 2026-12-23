@@ -61,7 +61,7 @@ export function CloudSavePage() {
       <>
         <Header />
         <EmptyState
-          className="mt-7"
+          className="mt-6"
           icon={CloudUpload}
           title={t.offlineTitle}
           description={t.offlineBody}
@@ -74,6 +74,8 @@ export function CloudSavePage() {
     return (
       <>
         <Header />
+        {/* What the page is for, until Drive is connected; after that the page shows it. */}
+        <p className="text-[13px] leading-relaxed text-muted-foreground">{t.description}</p>
         <ConnectGuide />
         <ArchivesPanel />
       </>
@@ -92,14 +94,7 @@ export function CloudSavePage() {
 }
 
 function Header({ actions }: { actions?: ReactNode }) {
-  const t = useT().cloud;
-  return (
-    <PageHeader
-      title={t.title}
-      description={t.description}
-      actions={actions}
-    />
-  );
+  return <PageHeader title={useT().cloud.title} actions={actions} />;
 }
 
 function HeaderActions() {
@@ -169,13 +164,15 @@ function AccountStrip() {
   if (!status) return null;
   const { settings } = status;
   return (
-    // The facts wrap among themselves; Settings keeps its place on the right.
-    <Panel className="mt-7 flex-row items-center gap-x-6 px-5 py-4">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-4 @4xl:gap-x-10">
+    // One row at every width: only a long address gives way.
+    <Panel className="mt-6 flex-row items-center gap-x-3 px-5 py-4 @3xl:gap-x-6">
+      <div className="flex min-w-0 flex-1 items-center gap-x-4 whitespace-nowrap *:not-first:shrink-0 @3xl:gap-x-6 @4xl:gap-x-10">
         <Fact term={p.account}>
           <span className="flex items-center gap-2">
             <StatusDot tone="ok" />
-            <span className="truncate">{status.accountEmail}</span>
+            <span className="truncate" title={status.accountEmail ?? undefined}>
+              {status.accountEmail}
+            </span>
           </span>
         </Fact>
         <Fact term={p.lastBackup}>
@@ -187,9 +184,6 @@ function AccountStrip() {
           ) : (
             p.autoOff
           )}
-        </Fact>
-        <Fact term={p.kept}>
-          <Rich text={p.perGame} values={{ count: <span className="numeric">{settings.keepCount}</span> }} />
         </Fact>
       </div>
       <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openSettings("cloud")}>
@@ -537,7 +531,8 @@ function UnmatchedRow({
   return (
     <li ref={row} className="relative flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
       <Glow focus={focus} className="-inset-x-3" />
-      <div className="min-w-0 flex-1">
+      {/* Narrow: the backup's name and dates have a line of their own above the controls. */}
+      <div className="min-w-0 flex-1 basis-full @3xl:basis-0">
         <p className="truncate text-[13px] font-medium text-foreground">{backup.title}</p>
         <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
           <Rich
@@ -595,6 +590,7 @@ function UnmatchedRow({
       <Button
         size="icon"
         variant="ghost"
+        className="ml-auto @3xl:ml-0"
         disabled={linking}
         title={p.deleteTitle}
         aria-label={p.deleteOf(backup.title)}
