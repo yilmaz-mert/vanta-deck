@@ -23,6 +23,8 @@ interface Prefs {
   freeSpaceHidden: string[];
   /** "Fırçalı menü" (Step 16.23): the selected row and the downloads' progress are brush strokes. Off: a flat pill. */
   brushMenu: boolean;
+  /** How many Steam accounts Settings listed last, so that their place is kept until they are read. */
+  steamAccountRows: number;
 }
 
 export interface AutoInstallPrefs {
@@ -63,12 +65,13 @@ interface UiState {
   hideFreeSpace: (gameId: string) => void;
   showFreeSpaceAgain: () => void;
   setBrushMenu: (on: boolean) => void;
+  setSteamAccountRows: (rows: number) => void;
 }
 
 /** First time: off; when turned on, the setup files go once verified and the PC stays awake. */
 const DEFAULT_AUTO_INSTALL: AutoInstallPrefs = { on: false, wipeSetup: true, sleepAfter: false };
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [], brushMenu: true };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [], brushMenu: true, steamAccountRows: 1 };
 
 function readAutoInstall(value: unknown): AutoInstallPrefs {
   if (typeof value !== "object" || value === null) return DEFAULT_AUTO_INSTALL;
@@ -83,6 +86,9 @@ function readAutoInstall(value: unknown): AutoInstallPrefs {
 function readIds(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v !== "") : [];
 }
+
+/** At least the one line that says there is none; far more than anyone has is a broken value. */
+const readRows = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) ? Math.min(Math.max(value, 1), 20) : DEFAULT_PREFS.steamAccountRows);
 
 /** Takes what it knows; a preference that no longer exists is left behind with the next save. */
 function readPrefs(persisted: unknown): Prefs {
@@ -99,6 +105,7 @@ function readPrefs(persisted: unknown): Prefs {
     autoInstall: readAutoInstall("autoInstall" in prefs ? prefs.autoInstall : null),
     freeSpaceHidden: readIds("freeSpaceHidden" in prefs ? prefs.freeSpaceHidden : null),
     brushMenu: !("brushMenu" in prefs && prefs.brushMenu === false),
+    steamAccountRows: readRows("steamAccountRows" in prefs ? prefs.steamAccountRows : null),
   };
 }
 
@@ -131,6 +138,7 @@ export const useUiStore = create<UiState>()(
         set((s) => (s.prefs.freeSpaceHidden.includes(gameId) ? s : { prefs: { ...s.prefs, freeSpaceHidden: [...s.prefs.freeSpaceHidden, gameId] } })),
       showFreeSpaceAgain: () => set((s) => ({ prefs: { ...s.prefs, freeSpaceHidden: [] } })),
       setBrushMenu: (brushMenu) => set((s) => ({ prefs: { ...s.prefs, brushMenu } })),
+      setSteamAccountRows: (rows) => set((s) => (s.prefs.steamAccountRows === readRows(rows) ? s : { prefs: { ...s.prefs, steamAccountRows: readRows(rows) } })),
     }),
     {
       name: "vanta-deck:ui",

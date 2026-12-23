@@ -11,6 +11,7 @@ import {
   useLibrary,
 } from "@/app/library";
 import { notify } from "@/app/notices";
+import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -194,13 +195,18 @@ export function SteamHoursSection() {
   const [steam, setSteam] = useState<SteamAccounts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const rows = useUiStore((s) => s.prefs.steamAccountRows);
   const t = useT().settings.library;
 
   useEffect(() => {
     let cancelled = false;
     ipc.library
       .steamAccounts()
-      .then((loaded) => !cancelled && setSteam(loaded))
+      .then((loaded) => {
+        if (cancelled) return;
+        setSteam(loaded);
+        useUiStore.getState().setSteamAccountRows(loaded.accounts.length);
+      })
       .catch((e: unknown) => !cancelled && setError(errorMessage(e)));
     return () => {
       cancelled = true;
@@ -238,8 +244,12 @@ export function SteamHoursSection() {
             {error}
           </p>
         ) : steam === null ? (
-          // As high as one account, the usual number.
-          <div aria-hidden className="mt-2 h-11" />
+          // As high as the accounts were last time, so the sections below stay where they are.
+          <div aria-hidden className="mt-2">
+            {Array.from({ length: rows }, (_, i) => (
+              <div key={i} className="h-11 box-content border-b border-transparent last:border-b-0" />
+            ))}
+          </div>
         ) : steam.accounts.length === 0 ? (
           <p className="mt-2 py-3 text-[13px] leading-5 text-muted-foreground">{t.steamNoAccount}</p>
         ) : (
