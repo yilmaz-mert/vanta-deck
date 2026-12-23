@@ -31,8 +31,10 @@
 //! therefore records whether the widget was open — visible, or hidden within
 //! [`REOPEN_GUARD`], whatever hid it — and the *release* closes instead of
 //! reopening. Measuring at the press keeps this correct however long the button
-//! is held. The second press of a double click always closes ([`press_closes`]):
-//! the first click opened the widget, or it was open and is to stay closed.
+//! is held. The second press of a double click closes too ([`press_closes`]):
+//! the first click opened the widget, or it was open and is to stay closed. Only
+//! while the window is still being built for the first click there is nothing to
+//! close yet: any further click then just asks again.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -162,9 +164,10 @@ fn just_hidden(hidden_for: Option<Duration>) -> bool {
 }
 
 /// Whether letting go of this press closes the widget instead of opening it.
-/// `double`: Windows calls it the second press of a double click.
-fn press_closes(double: bool, visible: bool, hidden_for: Option<Duration>) -> bool {
-    double || visible || just_hidden(hidden_for)
+/// `double`: Windows calls it the second press of a double click. `awaited`: an
+/// earlier click still waits for the window, so the user has seen nothing yet.
+fn press_closes(double: bool, awaited: bool, visible: bool, hidden_for: Option<Duration>) -> bool {
+    !awaited && (double || visible || just_hidden(hidden_for))
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
@@ -284,7 +287,8 @@ fn remember_press(app: &AppHandle, double: bool) {
     let visible = app
         .get_webview_window(WIDGET_WINDOW)
         .is_some_and(|w| w.is_visible().unwrap_or(false));
-    state.release_closes.store(press_closes(double, visible, state.hidden_for()), Ordering::Relaxed);
+    let awaited = state.asked().is_some();
+    state.release_closes.store(press_closes(double, awaited, visible, state.hidden_for()), Ordering::Relaxed);
 }
 
 fn on_tray_release(app: &AppHandle, click: PhysicalPosition<f64>) -> tauri::Result<()> {
@@ -296,15 +300,12 @@ fn on_tray_release(app: &AppHandle, click: PhysicalPosition<f64>) -> tauri::Resu
 }
 
 fn hide_widget(app: &AppHandle) -> tauri::Result<()> {
-    let state = app.state::<WidgetState>();
-    // One that is still being built is not wanted any more.
-    state.asked().take();
     let Some(widget) = app.get_webview_window(WIDGET_WINDOW) else { return Ok(()) };
     // Hidden already, or not drawn yet: putting that page to rest would keep it from drawing.
     if !widget.is_visible().unwrap_or(true) {
         return Ok(());
     }
-    state.mark_hidden();
+    app.state::<WidgetState>().mark_hidden();
     shell::set_shown(&widget, false)?;
     close_when_unused(app, UNUSED_AFTER);
     Ok(())
@@ -567,6 +568,9 @@ mod tests {
     /// The widget as clicks on the icon see it, on a clock of milliseconds.
     #[derive(Default)]
     struct Clicked {
+        /// Its window is not there yet, and whether a click waits for it.
+        building: bool,
+        asked: bool,
         open: bool,
         hidden_at: Option<u64>,
         closes: bool,
@@ -588,17 +592,52 @@ mod tests {
             if blurs {
                 self.hide(now);
             }
-            self.closes = press_closes(double, self.open, self.since_hidden(now));
+            self.closes = press_closes(double, self.asked, self.open, self.since_hidden(now));
         }
 
         fn release(&mut self, now: u64) -> bool {
             if std::mem::take(&mut self.closes) {
                 self.hide(now);
+            } else if self.building {
+                self.asked = true;
             } else {
                 self.open = true;
             }
             self.open
         }
+
+        fn built(&mut self) -> bool {
+            self.building = false;
+            self.open = std::mem::take(&mut self.asked);
+            self.open
+        }
+    }
+
+    #[test]
+    fn clicking_again_while_the_window_is_built_does_not_call_it_off() {
+        for double in [false, true] {
+            let mut widget = Clicked { building: true, ..Clicked::default() };
+            widget.press(0, false, false);
+            assert!(!widget.release(80), "nothing to see yet");
+            widget.press(300, double, false);
+            assert!(!widget.release(380));
+            assert!(widget.built(), "double: {double}");
+            widget.press(5_000, false, true);
+            assert!(!widget.release(5_080), "closes as ever");
+        }
+        // The window comes while the second press is held: it stays.
+        let mut widget = Clicked { building: true, ..Clicked::default() };
+        widget.press(0, false, false);
+        widget.release(80);
+        widget.press(300, true, false);
+        assert!(widget.built() && widget.release(380));
+        // It came before that press: the double click closes what it opened.
+        let mut widget = Clicked { building: true, ..Clicked::default() };
+        widget.press(0, false, false);
+        widget.release(80);
+        assert!(widget.built());
+        widget.press(300, true, true);
+        assert!(!widget.release(380));
     }
 
     #[test]
