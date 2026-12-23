@@ -1,7 +1,17 @@
-import logoDotMask from "@/assets/logo-dot-mask.png";
-import logoRingMask from "@/assets/logo-ring-mask.png";
+import dot20 from "@/assets/logo/dot-20.png";
+import dot24 from "@/assets/logo/dot-24.png";
+import dot28 from "@/assets/logo/dot-28.png";
+import ring20 from "@/assets/logo/ring-20.png";
+import ring24 from "@/assets/logo/ring-24.png";
+import ring28 from "@/assets/logo/ring-28.png";
 import { brushGeometry } from "@/lib/brush";
 import { cn } from "@/lib/utils";
+
+const MASKS = {
+  20: { ring: ring20, dot: dot20 },
+  24: { ring: ring24, dot: dot24 },
+  28: { ring: ring28, dot: dot28 },
+};
 
 const maskStyle = (url: string) => ({
   WebkitMaskImage: `url(${url})`,
@@ -15,51 +25,31 @@ const maskStyle = (url: string) => ({
 });
 
 /**
- * Vanta Deck's mark: at `<= 32 px` uses two-step Lanczos supersampled alpha
- * masks (`1024 -> 256 -> 128`) so curves stay silky on 1x DPI Windows; above
- * `32 px` uses the pure 14-cubic vector outline. `live`: the dot breathes
- * lightly (`.ink-live`, paused with the window).
+ * Vanta Deck's mark: the app icon's brush ring and drop in the theme's colours, from alpha masks drawn
+ * for each size (`pnpm logo:masks`), so the curves stay smooth on a 100 % screen. `live`: the dot
+ * breathes lightly and a thin ring leaves it (`.ink-live`, paused with the window).
  */
-export function LogoMark({ size = 24, live = false, className }: { size?: number; live?: boolean; className?: string }) {
-  if (size <= 32) {
-    return (
-      <span
-        aria-hidden
-        style={{ width: size, height: size }}
-        className={cn("relative inline-block shrink-0", className)}
-      >
-        <span
-          data-ink="art"
-          className="absolute inset-0"
-          style={{ ...maskStyle(logoRingMask), backgroundColor: "var(--ink-stroke)" }}
-        />
-        <span
-          data-ink="art"
-          className={cn("absolute inset-0", live && "ink-live")}
-          style={{
-            ...maskStyle(logoDotMask),
-            backgroundColor: "var(--ink-dot)",
-            transformOrigin: "72.627% 27.373%",
-          }}
-        />
-      </span>
-    );
-  }
-
+export function LogoMark({ size = 24, live = false, className }: { size?: keyof typeof MASKS; live?: boolean; className?: string }) {
+  const { ring, dot } = MASKS[size];
   const g = brushGeometry(size);
+  const [x, y] = g.dotPoint;
 
   return (
-    <svg aria-hidden width={size} height={size} viewBox={`0 0 ${g.size} ${g.size}`} className={cn("shrink-0 overflow-visible", className)}>
-      <path d={g.body} style={{ fill: "var(--ink-stroke)" }} />
-      {/* Its own origin at the dot's centre: the breath scales about (0, 0). */}
-      <g
-        transform={`translate(${g.dotPoint[0]} ${g.dotPoint[1]})`}
-        className={live ? "ink-live" : undefined}
-        style={{ fill: "var(--ink-dot)", stroke: "var(--ink-dot)" }}
-      >
-        {live ? <circle className="ink-ring" r={g.dot} fill="none" strokeWidth={1} /> : null}
-        <circle className="ink-dot" r={g.dot} stroke="none" />
-      </g>
-    </svg>
+    <span aria-hidden style={{ width: size, height: size }} className={cn("relative inline-block shrink-0", className)}>
+      <span data-ink="art" className="absolute inset-0" style={{ ...maskStyle(ring), backgroundColor: "var(--ink-stroke)" }} />
+      <span className={cn("absolute inset-0", live && "ink-live")}>
+        {live ? (
+          <span
+            className="ink-ring absolute rounded-full border"
+            style={{ left: x - g.dot, top: y - g.dot, width: g.dot * 2, height: g.dot * 2, borderColor: "var(--ink-dot)", transformOrigin: "center" }}
+          />
+        ) : null}
+        <span
+          data-ink="art"
+          className="ink-dot absolute inset-0"
+          style={{ ...maskStyle(dot), backgroundColor: "var(--ink-dot)", transformOrigin: `${x}px ${y}px` }}
+        />
+      </span>
+    </span>
   );
 }

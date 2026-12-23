@@ -1,76 +1,76 @@
 /**
- * Pure optical geometry of the Vanta Deck mark up to 96 px: `LogoMark` and
- * `VantaLoader` draw this one outline (the splash paints the same arc with
- * bristles, `features/splash/ink.ts`).
+ * Pure geometry of the Vanta Deck mark inside the app (`LogoMark`, `VantaLoader`): the ensō of the
+ * app icon, tuned for the size it is drawn at. From 36 px it has the icon's own proportions; towards
+ * 16 px the ring and the dot grow heavier and the gap opens, or they would fade into the page.
  *
- * The outer wall is a strictly constant circular arc (4 symmetric cubics,
- * `R_out = 0.425 * size`). The inner wall is a 6-span clamped C2/G2 cubic
- * spline following a cosine taper (`dw/dt = 0` at both caps), joined by two
- * symmetric 90° round-cap cubics at each end with exact C1 tangent continuity.
- * No runtime imports: also run by Node (`pnpm test`).
+ * The ring itself is a picture, `src/assets/logo/ring-<size>.png`: `pnpm logo:masks`
+ * (`scripts/make-logo-masks.mjs`) bends the icon's brush to this shape. Change a number here and run
+ * it again. No runtime imports: also run by Node (that script and `pnpm test`).
  */
+
+/** The ring and the dot as shares of the size; angles in degrees, 0 = 3 o'clock, clockwise (SVG y-down). */
+export interface MarkShape {
+  /** 0 = as the app icon, 1 = tuned for 16 px and below. */
+  weight: number;
+  /** Outer radius of the ring. */
+  outer: number;
+  /** Width of the ring where the brush lands, and where it lifts off. */
+  head: number;
+  tip: number;
+  /** Centre of the round head, just before 12 o'clock; the brush then goes counter-clockwise. */
+  from: number;
+  /** Where the tail lifts off. */
+  to: number;
+  dotRadius: number;
+  dotOrbit: number;
+  dotAngle: number;
+}
 
 export interface BrushGeometry {
   /** viewBox side (= the rendered size it was tuned for). */
   size: number;
   c: number;
-  /** Centre-line radius. */
-  radius: number;
-  head: number;
-  tip: number;
-  /** Dot radius. */
+  /** Dot radius and centre. */
   dot: number;
-  /** Degrees the stroke sweeps from its start. */
-  sweep: number;
-  /** Outline of the tapered stroke (filled). */
-  body: string;
-  /** Centre-line guide the reveal mask strokes (`pathLength = 1`). */
+  dotPoint: readonly [number, number];
+  /** Centre-line arc that paints the ring as its dash opens (`pathLength = 1`). */
   guide: string;
+  guideRadius: number;
   guideWidth: number;
-  /** Guide length before the stroke start and after its tip, as a share of the guide. */
+  guideFrom: number;
+  guideTo: number;
+  /** Guide length before the head, and from the head to the tail, as shares of the guide. */
   lead: number;
   span: number;
-  dotPoint: readonly [number, number];
 }
 
 /** Dash offset that hides the whole guide (the dash sits just before its start). */
 export const GUIDE_HIDDEN = 1.02;
 
-const START_DEG = 264; // 6° CCW left of 12 o'clock (SVG y-down)
-const END_DEG = -8; // 8° above 3 o'clock
-const SWEEP_DEG = START_DEG - END_DEG; // 272° CCW
-const N_OUT = 4;
-const N_IN = 6;
-const K90 = (4 / 3) * Math.tan(Math.PI / 8);
+/** Right edge of the head: just past 12 o'clock, at every size. */
+const HEAD_END = 272;
 
-const deg = (d: number) => (d * Math.PI) / 180;
+const rad = (d: number) => (d * Math.PI) / 180;
+const deg = (r: number) => (r * 180) / Math.PI;
+const mix = (icon: number, small: number, weight: number) => icon + (small - icon) * weight;
 const f = (n: number) => (Math.round(n * 1e4) / 1e4).toString();
 
-type Point = readonly [number, number];
-
-const num = (arr: ReadonlyArray<number>, i: number): number => arr[i] ?? 0;
-
-function clampedSpline1D(y: ReadonlyArray<number>, m0: number, mn: number): number[] {
-  const n = y.length - 1;
-  const k = n - 1;
-  const a = Array<number>(k).fill(1);
-  const b = Array<number>(k).fill(4);
-  const c = Array<number>(k).fill(1);
-  const rhs = Array<number>(k).fill(0);
-  for (let i = 1; i <= k; i++) rhs[i - 1] = 3 * (num(y, i + 1) - num(y, i - 1));
-  rhs[0] = num(rhs, 0) - m0;
-  rhs[k - 1] = num(rhs, k - 1) - mn;
-  for (let i = 1; i < k; i++) {
-    const w = num(a, i) / num(b, i - 1);
-    b[i] = num(b, i) - w * num(c, i - 1);
-    rhs[i] = num(rhs, i) - w * num(rhs, i - 1);
-  }
-  const m = Array<number>(n + 1).fill(0);
-  m[0] = m0;
-  m[n] = mn;
-  m[k] = num(rhs, k - 1) / num(b, k - 1);
-  for (let i = k - 2; i >= 0; i--) m[i + 1] = (num(rhs, i) - num(c, i) * num(m, i + 2)) / num(b, i);
-  return m;
+export function markShape(size: number): MarkShape {
+  const weight = Math.min(1, Math.max(0, (36 - size) / 20));
+  const outer = mix(0.455, 0.45, weight);
+  const head = mix(0.122, 0.165, weight);
+  return {
+    weight,
+    outer,
+    head,
+    // Never thinner than a pixel.
+    tip: Math.max(mix(0.02, 0.07, weight), 1 / size),
+    from: HEAD_END - deg(head / 2 / (outer - head / 2)),
+    to: mix(-42, -24, weight),
+    dotRadius: mix(0.0705, 0.1, weight),
+    dotOrbit: mix(0.415, 0.375, weight),
+    dotAngle: mix(-66.6, -57, weight),
+  };
 }
 
 const cache = new Map<number, BrushGeometry>();
@@ -80,138 +80,33 @@ export function brushGeometry(requested: number): BrushGeometry {
   const hit = cache.get(size);
   if (hit) return hit;
 
+  const shape = markShape(size);
   const c = size / 2;
-  const rOut = size * 0.425;
-  const head = size * 0.188;
-  // Keep tip >= 1.25 px at tiny icon sizes (12-16 px) so anti-aliasing stays solid.
-  const tip = Math.max(size <= 16 ? 1.25 : 0, size * 0.076);
-  const startRad = deg(START_DEG);
-  const sweepRad = deg(SWEEP_DEG);
+  const at = (r: number, angle: number) => [c + r * Math.cos(rad(angle)), c + r * Math.sin(rad(angle))] as const;
 
-  const width = (t: number) => head - (head - tip) * (0.5 - 0.5 * Math.cos(Math.PI * t));
-  const dwidth = (t: number) => -(head - tip) * (0.5 * Math.PI * Math.sin(Math.PI * t));
-
-  const cubics: Array<[Point, Point, Point, Point]> = [];
-
-  // Outer pure circular arc (4 x 68°).
-  const stepOut = sweepRad / N_OUT;
-  const kOut = (4 / 3) * Math.tan(stepOut / 4);
-  for (let i = 0; i < N_OUT; i++) {
-    const a0 = startRad - stepOut * i;
-    const a1 = startRad - stepOut * (i + 1);
-    const p0: Point = [c + rOut * Math.cos(a0), c + rOut * Math.sin(a0)];
-    const p3: Point = [c + rOut * Math.cos(a1), c + rOut * Math.sin(a1)];
-    const t0: Point = [Math.sin(a0), -Math.cos(a0)];
-    const t1: Point = [Math.sin(a1), -Math.cos(a1)];
-    cubics.push([
-      p0,
-      [p0[0] + t0[0] * rOut * kOut, p0[1] + t0[1] * rOut * kOut],
-      [p3[0] - t1[0] * rOut * kOut, p3[1] - t1[1] * rOut * kOut],
-      p3,
-    ]);
-  }
-
-  function addRoundCap(aDeg: number, rCap: number, forward: boolean) {
-    const a = deg(aDeg);
-    const rMid = rOut - rCap;
-    const mx = c + rMid * Math.cos(a);
-    const my = c + rMid * Math.sin(a);
-    const rx = Math.cos(a);
-    const ry = Math.sin(a);
-    const tx = Math.sin(a);
-    const ty = -Math.cos(a);
-    const dir = forward ? 1 : -1;
-    const rDir = forward ? -1 : 1;
-    const s0: Point = [mx - rx * rDir * rCap, my - ry * rDir * rCap];
-    const apex: Point = [mx + tx * dir * rCap, my + ty * dir * rCap];
-    const s1: Point = [mx + rx * rDir * rCap, my + ry * rDir * rCap];
-    cubics.push([
-      s0,
-      [s0[0] + tx * dir * rCap * K90, s0[1] + ty * dir * rCap * K90],
-      [apex[0] - rx * rDir * rCap * K90, apex[1] - ry * rDir * rCap * K90],
-      apex,
-    ]);
-    cubics.push([
-      apex,
-      [apex[0] + rx * rDir * rCap * K90, apex[1] + ry * rDir * rCap * K90],
-      [s1[0] + tx * dir * rCap * K90, s1[1] + ty * dir * rCap * K90],
-      s1,
-    ]);
-  }
-
-  addRoundCap(END_DEG, tip / 2, true);
-
-  // Inner cosine-tapered spiral (exact clamped C2/G2 cubic spline, t = 1 -> 0).
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (let i = 0; i <= N_IN; i++) {
-    const t = 1 - i / N_IN;
-    const a = startRad - sweepRad * t;
-    const r = rOut - width(t);
-    xs.push(c + r * Math.cos(a));
-    ys.push(c + r * Math.sin(a));
-  }
-  const derivAt = (t: number): Point => {
-    const a = startRad - sweepRad * t;
-    const r = rOut - width(t);
-    const dr = -dwidth(t);
-    const s = -1 / N_IN;
-    return [(dr * Math.cos(a) + r * Math.sin(a) * sweepRad) * s, (dr * Math.sin(a) - r * Math.cos(a) * sweepRad) * s];
-  };
-  const d0 = derivAt(1);
-  const dn = derivAt(0);
-  const mx = clampedSpline1D(xs, d0[0], dn[0]);
-  const my = clampedSpline1D(ys, d0[1], dn[1]);
-  for (let i = 0; i < N_IN; i++) {
-    const p0: Point = [num(xs, i), num(ys, i)];
-    const p3: Point = [num(xs, i + 1), num(ys, i + 1)];
-    cubics.push([
-      p0,
-      [p0[0] + num(mx, i) / 3, p0[1] + num(my, i) / 3],
-      [p3[0] - num(mx, i + 1) / 3, p3[1] - num(my, i + 1) / 3],
-      p3,
-    ]);
-  }
-
-  addRoundCap(START_DEG, head / 2, false);
-
-  const first = cubics[0]?.[0] ?? [c, c];
-  const body =
-    `M${f(first[0])} ${f(first[1])}` +
-    cubics.map(([, p1, p2, p3]) => `C${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])} ${f(p3[0])} ${f(p3[1])}`).join("") +
-    "Z";
-
-  // Reveal mask guide arc: sits well clear of the opposite cap while covering [rOut - head, rOut].
-  const guideR = rOut - head / 2;
-  const guideWidth = size * 0.22;
-  const preDeg = 36;
-  const postDeg = 8;
-  const totalDeg = preDeg + SWEEP_DEG + postDeg;
-  const gStart = deg(START_DEG + preDeg);
-  const gEnd = deg(END_DEG - postDeg);
-  const gx0 = c + guideR * Math.cos(gStart);
-  const gy0 = c + guideR * Math.sin(gStart);
-  const gx1 = c + guideR * Math.cos(gEnd);
-  const gy1 = c + guideR * Math.sin(gEnd);
-  const guide = `M${f(gx0)} ${f(gy0)}A${f(guideR)} ${f(guideR)} 0 1 0 ${f(gx1)} ${f(gy1)}`;
-
-  const orbit = size * 0.32;
-  const dotPoint: Point = [c + orbit * Math.SQRT1_2, c - orbit * Math.SQRT1_2];
+  // Wide enough for the ring's soft edge and the loose bristles on both sides of it; its round start
+  // stays off the tail, which the brush only reaches at the end.
+  const guideRadius = (shape.outer - shape.head / 2) * size;
+  const guideWidth = Math.max(0.185, shape.head * 1.2) * size + 1.6;
+  const end = deg(guideWidth / 2 / guideRadius);
+  const guideFrom = HEAD_END + end;
+  const guideTo = shape.to - 6;
+  const [x0, y0] = at(guideRadius, guideFrom);
+  const [x1, y1] = at(guideRadius, guideTo);
+  const length = guideFrom - guideTo;
 
   const geometry: BrushGeometry = {
     size,
     c,
-    radius: rOut - (head + tip) / 4,
-    head,
-    tip,
-    dot: size * 0.106,
-    sweep: SWEEP_DEG,
-    body,
-    guide,
+    dot: shape.dotRadius * size,
+    dotPoint: at(shape.dotOrbit * size, shape.dotAngle),
+    guide: `M${f(x0)} ${f(y0)}A${f(guideRadius)} ${f(guideRadius)} 0 1 0 ${f(x1)} ${f(y1)}`,
+    guideRadius,
     guideWidth,
-    lead: preDeg / totalDeg,
-    span: SWEEP_DEG / totalDeg,
-    dotPoint,
+    guideFrom,
+    guideTo,
+    lead: (guideFrom - shape.from) / length,
+    span: (shape.from - shape.to) / length,
   };
   cache.set(size, geometry);
   return geometry;

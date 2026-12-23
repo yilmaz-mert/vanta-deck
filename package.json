@@ -16,6 +16,7 @@
     "icon": "node scripts/make-icon.mjs",
     "paper": "node scripts/make-paper.mjs",
     "ink:wet": "node scripts/make-ink-wet.mjs",
+    "logo:masks": "node scripts/make-logo-masks.mjs",
     "sidecar:fetch": "node scripts/fetch-sidecars.mjs",
     "hw:probe": "node scripts/hw-probe.mjs"
   },

@@ -1,9 +1,12 @@
 // Run with `pnpm test` (Node's built-in runner; TypeScript sources load through type stripping).
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/maintenance-hub/disk.ts";
 import { formatBytes, formatEta, formatPercent, formatSize, formatSpeed } from "../src/lib/format.ts";
 import { getT, resolveLocale, setLocale } from "../src/i18n/index.ts";
+import { decodeAlpha } from "./ink-png.mjs";
 import { isInstallProgress, justEnded, mergeInstall } from "../src/lib/install-progress.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
@@ -358,25 +361,89 @@ test("the speed curve never overshoots: a zero stays on the axis, a peak stays t
   assert.ok(flat.every((y) => y === 50));
 });
 
-const { brushGeometry, guideOffset, GUIDE_HIDDEN } = await import("../src/lib/brush.ts");
+const { brushGeometry, guideOffset, markShape, GUIDE_HIDDEN } = await import("../src/lib/brush.ts");
 
 /** Clock position (hours, 12 = 0) of a point around the loader's centre. */
 function clock(g, [x, y]) {
   return (((Math.atan2(x - g.c, g.c - y) * 180) / Math.PI + 360) % 360) / 30;
 }
 
-test("one mark at every size: the dot near 1:30, inside the canvas, clear of the stroke's head and tip", () => {
-  for (const size of [12, 14, 16, 20, 24, 32, 40, 64, 96]) {
+test("one mark at every size: the dot in the gap, inside the canvas, clear of the ring's head and tail", () => {
+  for (const size of [12, 14, 16, 20, 24, 28, 36]) {
     const g = brushGeometry(size);
-    assert.ok(!/NaN|undefined/.test(g.body + g.guide), `${size}px path is clean`);
-    assert.ok(g.tip >= 1.1, `${size}px: the tip stays solid`);
+    const m = markShape(size);
+    assert.ok(!/NaN|undefined/.test(g.guide), `${size}px path is clean`);
+    assert.ok(m.tip * size >= 1, `${size}px: the tail stays solid`);
     const dot = clock(g, g.dotPoint);
-    assert.ok(dot >= 1.4 && dot <= 1.6, `${size}px dot at ${dot.toFixed(2)} h`);
+    assert.ok(dot >= 0.7 && dot <= 1.2, `${size}px dot at ${dot.toFixed(2)} h`);
     assert.ok(Math.hypot(g.dotPoint[0] - g.c, g.dotPoint[1] - g.c) + g.dot <= g.c, `${size}px: inside`);
-    const to = (degrees) => 2 * g.radius * Math.sin((degrees * Math.PI) / 360);
-    assert.ok(to(dot * 30 + 3) - g.dot - g.head / 2 > 0, `${size}px: clear of the head`);
-    assert.ok(to(357 - g.sweep - dot * 30) - g.dot - g.tip / 2 > 0, `${size}px: clear of the tip`);
+    const gap = (angle, width) => {
+      const r = m.outer - width / 2;
+      const [x, y] = [g.c + r * size * Math.cos((angle * Math.PI) / 180), g.c + r * size * Math.sin((angle * Math.PI) / 180)];
+      return Math.hypot(g.dotPoint[0] - x, g.dotPoint[1] - y) - g.dot - (width * size) / 2;
+    };
+    assert.ok(gap(m.from, m.head) >= 0.95, `${size}px: a pixel clear of the head`);
+    assert.ok(gap(m.to, m.tip) >= 0.95, `${size}px: a pixel clear of the tail`);
     assert.ok(g.lead + g.span < 1 && g.lead > 0);
+  }
+});
+
+const LOGO = new URL("../src/assets/logo/", import.meta.url);
+const pictures = (part) => readdirSync(LOGO).filter((f) => f.startsWith(`${part}-`)).sort();
+const mask = (name) => decodeAlpha(fileURLToPath(new URL(name, LOGO)));
+
+/** Angle of a picture's pixel right of 1 o'clock (0 = 3 o'clock, up is negative); 0 anywhere else. */
+function tailAngle(i, w, g) {
+  const angle = (Math.atan2((Math.floor(i / w) + 0.5) / 4 - g.c, ((i % w) + 0.5) / 4 - g.c) * 180) / Math.PI;
+  return angle > -60 && angle < 0 ? angle : 0;
+}
+
+test("the loader's guide lays ink over the whole ring, and on none of it before the brush lands", () => {
+  const files = pictures("ring");
+  assert.deepEqual(files, [14, 16, 20, 24, 28, 36].map((size) => `ring-${size}.png`));
+  for (const file of files) {
+    const size = Number(/\d+/.exec(file)[0]);
+    const g = brushGeometry(size);
+    const { w, h, alpha } = mask(file);
+    assert.deepEqual([w, h], [size * 4, size * 4], file);
+    const at = (angle) => [g.c + g.guideRadius * Math.cos((angle * Math.PI) / 180), g.c + g.guideRadius * Math.sin((angle * Math.PI) / 180)];
+    const [start, end] = [at(g.guideFrom), at(g.guideTo)];
+    let [ink, missed, early, tail] = [0, 0, 0, 0];
+    for (let i = 0; i < alpha.length; i++) {
+      if (alpha[i] < 0.02) continue;
+      ink += alpha[i];
+      // Clear of the head's side of the gap, so this is the tail.
+      if (alpha[i] >= 0.25) tail = Math.min(tail, tailAngle(i, w, g));
+      const [x, y] = [((i % w) + 0.5) / 4, (Math.floor(i / w) + 0.5) / 4];
+      let angle = (Math.atan2(y - g.c, x - g.c) * 180) / Math.PI;
+      if (angle < g.guideTo) angle += 360;
+      const near = (p) => Math.hypot(x - p[0], y - p[1]) <= g.guideWidth / 2;
+      const onArc = angle <= g.guideFrom && Math.abs(Math.hypot(x - g.c, y - g.c) - g.guideRadius) <= g.guideWidth / 2;
+      if (!onArc && !near(start) && !near(end)) missed += alpha[i];
+      if (near(start)) early += alpha[i];
+    }
+    assert.ok(ink > 0, file);
+    assert.ok(missed / ink < 0.004, `${file}: ${((missed / ink) * 100).toFixed(2)} % never painted`);
+    const { to } = markShape(size);
+    assert.ok(Math.abs(tail - to) < 9, `${file}: the tail lifts off at ${tail.toFixed(1)}°, the shape says ${to.toFixed(1)}° (run pnpm logo:masks)`);
+    assert.ok(early / ink < 0.01, `${file}: ${((early / ink) * 100).toFixed(2)} % painted at once`);
+  }
+});
+
+test("the logo's dot picture sits where its breath is centred", () => {
+  const files = pictures("dot");
+  assert.deepEqual(files, [20, 24, 28].map((size) => `dot-${size}.png`));
+  for (const file of files) {
+    const g = brushGeometry(Number(/\d+/.exec(file)[0]));
+    const { w, alpha } = mask(file);
+    let [sum, sx, sy] = [0, 0, 0];
+    alpha.forEach((a, i) => {
+      sum += a;
+      sx += a * ((i % w) + 0.5);
+      sy += a * (Math.floor(i / w) + 0.5);
+    });
+    assert.ok(Math.hypot(sx / sum / 4 - g.dotPoint[0], sy / sum / 4 - g.dotPoint[1]) < 0.15, file);
+    assert.ok(Math.abs(Math.sqrt(sum / Math.PI) / 4 - g.dot) < 0.2, file);
   }
 });
 

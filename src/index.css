@@ -898,8 +898,8 @@
 }
 
 /*
- * The mark (components/brand, lib/brush.ts). The stroke is painted by a mask
- * guide's `stroke-dashoffset`, the one documented exception to the
+ * The mark (components/brand, lib/brush.ts). The stroke is painted along a
+ * guide by `stroke-dashoffset`, the one documented exception to the
  * transform/opacity rule (a tiny SVG; paused with the window, still under
  * reduced motion). One cycle: 0–48 % the stroke is drawn · 45–69 % the dot
  * seeps through the paper from its centre · rest · 78–94 % the stroke is wiped
@@ -916,9 +916,7 @@
  * webview does with `fill-box` on an SVG group.
  */
 .vl-seep,
-.vl-travel,
-.ink-dot,
-.ink-ring {
+.vl-travel {
   transform-box: view-box;
   transform-origin: 0 0;
 }

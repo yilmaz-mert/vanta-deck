@@ -2,8 +2,8 @@
  * The ink of the opening animation, as pixels: cold-press paper, the brush
  * stroke of 76 bristles, and the drop that lands, sends one wave outwards and
  * soaks in. Pure: no DOM and no imports, it only fills RGBA buffers
- * (`splash-scene.ts` puts them on a canvas). The stroke follows the same arc
- * as the small mark (`lib/brush.ts`).
+ * (`splash-scene.ts` puts them on a canvas). The arc is the splash's own: the
+ * mark inside the app follows the icon (`lib/brush.ts`).
  */
 
 export type Rgb = readonly [number, number, number];

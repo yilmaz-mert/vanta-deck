@@ -1,6 +1,6 @@
 /**
- * The little PNG and image maths of the brush-mask generator (`make-ink-wet.mjs`): no dependencies. Masks are white with the ink in alpha,
- * as `InkArt` expects, so only an alpha plane goes in and out.
+ * The little PNG and image maths of the brush-mask generators (`make-ink-wet.mjs`, `make-logo-masks.mjs`):
+ * no dependencies. Masks are white with the ink in alpha, as `InkArt` and `LogoMark` expect.
  */
 import { readFileSync } from "node:fs";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
@@ -38,8 +38,8 @@ export function encodeMask(w, h, alpha) {
   ]);
 }
 
-/** The alpha plane (0–1) of an 8-bit RGBA PNG that is not interlaced, as the masks are. */
-export function decodeAlpha(file) {
+/** The bytes of an 8-bit RGBA PNG that is not interlaced, as the masks and the icon's source are. */
+export function decodeRgba(file) {
   const buf = readFileSync(file);
   let at = 8;
   let w = 0;
@@ -59,7 +59,7 @@ export function decodeAlpha(file) {
   const stride = w * 4;
   const line = Buffer.alloc(stride);
   const above = Buffer.alloc(stride);
-  const alpha = new Float64Array(w * h);
+  const rgba = Buffer.alloc(stride * h);
   for (let y = 0; y < h; y++) {
     const filter = raw[y * (stride + 1)];
     for (let x = 0; x < stride; x++) {
@@ -76,10 +76,16 @@ export function decodeAlpha(file) {
       }
       line[x] = v & 255;
     }
-    for (let x = 0; x < w; x++) alpha[y * w + x] = line[x * 4 + 3] / 255;
+    line.copy(rgba, y * stride);
     line.copy(above);
   }
-  return { w, h, alpha };
+  return { w, h, rgba };
+}
+
+/** The alpha plane (0–1) of such a PNG. */
+export function decodeAlpha(file) {
+  const { w, h, rgba } = decodeRgba(file);
+  return { w, h, alpha: Float64Array.from({ length: w * h }, (_, i) => rgba[i * 4 + 3] / 255) };
 }
 
 /** A repeatable hash in [0, 1). */
