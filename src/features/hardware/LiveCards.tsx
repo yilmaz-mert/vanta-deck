@@ -30,7 +30,7 @@ export function LiveCards() {
   const gpus = useLive((telemetry) => Math.max(1, telemetry?.readings.gpus.length ?? 0));
   const details = useUiStore((s) => s.prefs.hardwareDetails);
   return (
-    <div className="grid gap-3 @2xl:grid-cols-3">
+    <div className="grid gap-3 @xl:grid-cols-3">
       <GpuCard index={0} details={details} />
       <CpuCard details={details} />
       <MemoryCard details={details} />
@@ -74,7 +74,7 @@ function CpuCard({ details }: { details: boolean }) {
   const withService = useLive((telemetry) => telemetry === null || telemetry.service !== null);
   const ccds = useLive((telemetry) => telemetry?.readings.cpu.ccdTempsC.length ?? 0);
   return (
-    <Card title={t.cpu} model={(r) => (withService ? r.readings.cpu.name || UNKNOWN : t.needsService)}>
+    <Card title={t.cpu} model={(r) => (withService ? r.readings.cpu.name || UNKNOWN : t.needsService)} short={withService ? undefined : t.needsServiceShort}>
       <Headline what={t.cpu} temp={(r) => r.readings.cpu.tempC} load={(r) => r.readings.cpu.loadPercent} temps="cpuTemp" loads="cpuLoad" />
       <Values>
         <Value term={t.load} read={(r) => known(r.readings.cpu.loadPercent, formatWholePercent)} />
@@ -121,15 +121,37 @@ function MemoryCard({ details }: { details: boolean }) {
 /** Old numbers look old (`data-stale` on the page). */
 const AGED = "transition-opacity duration-150 group-data-stale/hardware:opacity-45";
 
-/** `measured`: the line under the title is figures, not a name. */
-function Card({ title, model, measured = false, children }: { title: string; model: (telemetry: HardwareTelemetry) => string; measured?: boolean; children: ReactNode }) {
+/**
+ * `measured`: the line under the title is figures, not a name. `short`: said
+ * in a card too narrow for the whole line.
+ */
+function Card({
+  title,
+  model,
+  short,
+  measured = false,
+  children,
+}: {
+  title: string;
+  model: (telemetry: HardwareTelemetry) => string;
+  short?: string | undefined;
+  measured?: boolean;
+  children: ReactNode;
+}) {
   const name = useLive((telemetry) => (telemetry === null ? "" : model(telemetry)));
   return (
     <Panel className="@container">
       <header className="flex flex-col gap-0.5 px-5 pt-4">
         <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
         <p className={cn("h-[18px] truncate text-[12px] leading-[18px] text-muted-foreground", measured && "numeric")} title={name}>
-          {name}
+          {short === undefined ? (
+            name
+          ) : (
+            <>
+              <span className="@[310px]:hidden">{short}</span>
+              <span className="hidden @[310px]:inline">{name}</span>
+            </>
+          )}
         </p>
       </header>
       {children}
@@ -150,8 +172,8 @@ function Headline({ what, temp, load, temps, loads }: { what: string; temp: Read
   });
   const [series, range, format] = hot ? ([temps, TEMPS, formatTemp] as const) : ([loads, PERCENT, formatWholePercent] as const);
   return (
-    <div className={`flex h-[68px] items-center gap-4 px-5 ${AGED}`}>
-      <p className="numeric min-w-[92px] shrink-0 text-[28px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">{known(value, format)}</p>
+    <div className={`flex h-[68px] items-center gap-2.5 px-5 @[220px]:gap-4 ${AGED}`}>
+      <p className="numeric min-w-[98px] shrink-0 text-[28px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">{known(value, format)}</p>
       {series === null ? null : <LastMinute series={series} range={range} format={format} label={t.history(`${what}: ${hot ? t.temp : t.load}`, known(value, format))} {...(hot ? { mark: CRITICAL_TEMP } : {})} />}
     </div>
   );

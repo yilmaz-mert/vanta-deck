@@ -279,18 +279,7 @@ test("only .torrent files are offered to the preview; the rest is refused polite
 // ── Automation wording ────────────────────────────────────────────────────
 
 const { powerPlanName } = await import("../src/lib/power-plan.ts");
-const { actionFits, describeAction, DPI_CHOICES, engineBand, FAN_CHOICES, parseProgramNames, ruleFlow } = await import("../src/app/automation-copy.ts");
-
-test("a rule's flow reads trigger, action and how it is undone", () => {
-  assert.deepEqual(ruleFlow("gameLaunched", { kind: "powerPlan", plan: "highPerformance" }), {
-    trigger: "Oyun açılır",
-    action: "Güç: Yüksek Performans",
-    undo: "Kapanınca geri al",
-  });
-  assert.equal(ruleFlow("gameExited", { kind: "cloudBackup" }).undo, null);
-  assert.equal(ruleFlow("allDownloadsCompleted", { kind: "systemSleep" }).undo, "60 sn iptal süresi");
-  assert.equal(ruleFlow("gameLaunched", { kind: "closeProcesses", names: ["a.exe", "b.exe", "c.exe"] }).action, "Kapat: a.exe +2");
-});
+const { actionFits, describeAction, DPI_CHOICES, engineBand, FAN_CHOICES, parseProgramNames, revertsOnExit } = await import("../src/app/automation-copy.ts");
 
 test("actions are offered only with the triggers they work with", () => {
   assert.equal(actionFits("pauseDownloads", "gameLaunched"), true);
@@ -308,7 +297,7 @@ test("a fan rule needs a game, names its profile and is undone", () => {
     FAN_CHOICES.map((profile) => describeAction({ kind: "fanProfile", profile })),
     ["Anakart", "Sessiz", "Dengeli", "Oyun", "Maks"].map((name) => `Fan profili: ${name}`),
   );
-  assert.deepEqual(ruleFlow("gameLaunched", { kind: "fanProfile", profile: "gaming" }), { trigger: "Oyun açılır", action: "Fan: Oyun", undo: "Kapanınca geri al" });
+  assert.equal(revertsOnExit({ kind: "fanProfile", profile: "gaming" }), true);
 });
 
 test("a DPI rule needs a game, says what it does and is undone", () => {
@@ -318,11 +307,7 @@ test("a DPI rule needs a game, says what it does and is undone", () => {
     DPI_CHOICES.map((profile) => describeAction({ kind: "networkDpiProfile", profile })),
     ["DPI motorunu durdur", "DPI profili: Dengeli", "DPI profili: Ters Sıra", "DPI profili: Düşük TTL", "DPI profili: Hafif"],
   );
-  assert.deepEqual(ruleFlow("gameLaunched", { kind: "networkDpiProfile", profile: "stop" }), {
-    trigger: "Oyun açılır",
-    action: "DPI motorunu durdur",
-    undo: "Kapanınca geri al",
-  });
+  assert.equal(revertsOnExit({ kind: "networkDpiProfile", profile: "stop" }), true);
   assert.equal(describeAction({ kind: "networkDpiProfile", profile: "eski" }), "DPI profili: eski", "a rule stored before Step 8.2b");
 });
 
@@ -490,11 +475,7 @@ test("a built-in power plan is named in the interface language, whatever languag
 test("switching to English changes the wording, not the shape", () => {
   setLocale("en");
   try {
-    assert.deepEqual(ruleFlow("gameLaunched", { kind: "powerPlan", plan: "highPerformance" }), {
-      trigger: "Game starts",
-      action: "Power: High Performance",
-      undo: "Undo on close",
-    });
+    assert.equal(describeAction({ kind: "powerPlan", plan: "highPerformance" }), "High Performance power plan");
     assert.equal(engineBand({ activeRules: 1, powerPlan: null, torrent: "idle" }), "Engine on · 1 active rule · Power plan: unreadable · Torrent: idle");
     assert.equal(gameModeLine("on").value, "On");
     assert.equal(getT().common.percent(42), "42%");

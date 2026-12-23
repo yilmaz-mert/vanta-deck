@@ -1,7 +1,5 @@
-import { Play } from "lucide-react";
 import { useHardware } from "@/app/hardware";
 import { VantaLoader } from "@/components/brand/VantaLoader";
-import { BusyButton } from "@/components/ui/busy-button";
 import { Panel } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
@@ -10,7 +8,7 @@ import { FanDialogs } from "./FanDialogs";
 import { FanInspector } from "./FanInspector";
 import { FanList, FanListSkeleton } from "./FanList";
 import { profileName } from "./fan-text";
-import { startHardware, useHardwarePage } from "./hardware-store";
+import { useHardwarePage } from "./hardware-store";
 import { BOARD, type FanRow, firstFan, profileOf, sceneOf } from "./hardware-view";
 import { RepairButton } from "./Notices";
 import { StartWithWindows } from "./StartWithWindows";
@@ -45,11 +43,10 @@ function Fans({ state, rows, starting }: { state: HardwareState; rows: readonly 
   );
 }
 
-/** In the place of the list: the motherboard has the fans, or nobody answers. */
+/** In the place of the list: the motherboard has the fans, or nobody answers. The top bar starts the service. */
 function OffPanel({ state, silent }: { state: HardwareState; silent: boolean }) {
   const m = useT();
   const t = m.hardware.off;
-  const busy = useHardwarePage((s) => s.busy);
   const { status, activeProfile } = state;
   const problem = status.state === "error" ? describeError(status.message, { code: status.code, params: {} }, m) : null;
   return (
@@ -66,13 +63,7 @@ function OffPanel({ state, silent }: { state: HardwareState; silent: boolean }) 
             {silent ? t.silentBody : `${t.body} ${activeProfile === BOARD ? t.nextBoard : t.next(profileName(m, profileOf(state, activeProfile)))} ${t.otherProgram}`}
           </p>
         </div>
-        {silent ? (
-          <RepairButton label={m.hardware.setup.repair} />
-        ) : (
-          <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} variant="primary" disabled={busy !== null} onClick={() => void startHardware()}>
-            {m.hardware.start}
-          </BusyButton>
-        )}
+        {silent ? <RepairButton label={m.hardware.setup.repair} /> : null}
       </div>
       {silent ? null : (
         <div className="mt-5 border-t border-hairline pt-4">

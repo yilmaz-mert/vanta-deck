@@ -16,14 +16,6 @@ export const automation = {
     saveSyncFailed: "Kayıt yedeklenemediğinde",
     allDownloadsCompleted: "Tüm indirmeler bitince",
   },
-  /** Short forms for the one-line flow of a ready-made rule. */
-  triggerChips: {
-    gameLaunched: "Oyun açılır",
-    gameExited: "Oyun kapanır",
-    saveSynced: "Yedek alınır",
-    saveSyncFailed: "Yedek alınamaz",
-    allDownloadsCompleted: "İndirmeler biter",
-  },
   plans: { highPerformance: "Yüksek Performans", balanced: "Dengeli", powerSaver: "Güç Tasarrufu", ultimatePerformance: "Nihai Performans" },
   actions: {
     pauseDownloads: "İndirmeleri duraklat",
@@ -37,18 +29,6 @@ export const automation = {
     networkDpiProfile: (profile: string) => `DPI profili: ${profile}`,
     dpiStop: "DPI motorunu durdur",
   },
-  chips: {
-    pauseDownloads: "İndirmeleri duraklat",
-    limitDownloads: (rate: string) => `İndirme: ${rate} sınır`,
-    powerPlan: (plan: string) => `Güç: ${plan}`,
-    notify: "Bildirim göster",
-    cloudBackup: "Cloud Save yedeği",
-    systemSleep: "Sistemi uyut",
-    close: (first: string) => `Kapat: ${first}`,
-    closeMore: (first: string, more: number) => `Kapat: ${first} +${more}`,
-    fanProfile: (profile: string) => `Fan: ${profile}`,
-  },
-  undo: { onExit: "Kapanınca geri al", sleep: "60 sn iptal süresi", close: "Geri açılmaz" },
   band: {
     engine: "Motor etkin",
     activeRules: (n: number) => `${n} aktif kural`,
@@ -72,7 +52,7 @@ export const automation = {
     },
     competitiveLimit: {
       name: "Rekabetçi Mod: İndirmeleri Sınırla",
-      text: "Yalnızca seçtiğin oyun için: indirmeler 512 KB/sn ile sınırlanır, ping düşük kalır.",
+      text: "Yalnızca seçtiğin oyun için: indirmeler 512 KB/sn ile sınırlanır, kapanınca kayıtlı sınır döner.",
     },
     cloudSaveOnExit: {
       name: "Oyun Kapanınca Cloud Save Yedekle",
@@ -93,9 +73,6 @@ export const automation = {
     recentRuns: "Son çalışanlar",
     noLogs: "Bir kural çalıştığında burada görünür: ne oldu, ne yapıldı, sonuç.",
     inForce: (n: number) => `${n} kural devrede`,
-    last: "Son:",
-    flowLabel: (trigger: string, action: string, undo: string | null) =>
-      `Tetikleyici: ${trigger}, aksiyon: ${action}${undo ? `, geri alma: ${undo}` : ""}`,
     gameFor: (name: string) => `${name}: oyun`,
     pickGame: "Oyun seç",
     allGames: "Tüm oyunlar",

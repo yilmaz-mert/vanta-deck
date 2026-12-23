@@ -76,6 +76,8 @@ export const hardware = {
     of: (used: string, total: string) => `${used} / ${total}`,
     freeShort: (free: string) => `${free} boş`,
     needsService: "Sıcaklık ve güç için donanım servisi gerekir",
+    /** The same in a narrow card. */
+    needsServiceShort: "Sıcaklık için servis gerekir",
     ccd: (n: number) => `CCD ${n}`,
     /** A line of the last minute, for screen readers. */
     history: (what: string, now: string) => `${what}, son 60 saniye, şu an ${now}`,
@@ -145,6 +147,8 @@ export const hardware = {
     identify: "Fanı tanımla",
     identifyHint: "Bu fanı beş saniye hızlandırır; sesinden ve rüzgârından hangisi olduğunu bulursun.",
     calibrate: "Kalibre et…",
+    socket: (label: string) => `Fan soketi: ${label}`,
+    notCalibrated: "Henüz kalibre edilmedi",
     calibrated: (min: string, rpm: string) => `En az ${min} ile dönüyor, en çok ${rpm} RPM`,
     copy: "Eğriyi kopyala…",
     useShared: "Profilin ortak ayarına dön",

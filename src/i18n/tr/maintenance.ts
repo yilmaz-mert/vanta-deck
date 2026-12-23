@@ -60,6 +60,8 @@ export const maintenance = {
     system: "sistem",
     full: "{percent} dolu",
     freeOfTotal: "{free} boş / {total}",
+    /** On the card, beside an arrow down: the list is further down the page. */
+    folders: "Klasörler",
     showFolders: (name: string) => `${name} sürücüsünün klasörlerini göster`,
     freeSpace: "Boş alan",
     measuringBreakdown: "Dağılım ölçülüyor…",
@@ -163,7 +165,6 @@ export const maintenance = {
     cleanupHint: "Bakım Merkezi'nde {size} temizlenebilir",
     clean: "Temizle",
     drives: "Sürücüler",
-    drivesHint: "Bir sürücüye tıkla: klasörleri Klasör analizinde listelenir.",
     drivesReading: "Sürücüler okunuyor…",
     noDrives: "Sabit sürücü bulunamadı.",
     sorts: { smart: "Büyük ve unutulmuş", size: "Boyut", played: "Son oynanma" },

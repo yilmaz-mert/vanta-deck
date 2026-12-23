@@ -17,13 +17,6 @@ export const automation: Messages["automation"] = {
     saveSyncFailed: "When a save backup fails",
     allDownloadsCompleted: "When all downloads finish",
   },
-  triggerChips: {
-    gameLaunched: "Game starts",
-    gameExited: "Game closes",
-    saveSynced: "Backup done",
-    saveSyncFailed: "Backup fails",
-    allDownloadsCompleted: "Downloads finish",
-  },
   plans: { highPerformance: "High Performance", balanced: "Balanced", powerSaver: "Power Saver", ultimatePerformance: "Ultimate Performance" },
   actions: {
     pauseDownloads: "Pause downloads",
@@ -37,18 +30,6 @@ export const automation: Messages["automation"] = {
     networkDpiProfile: (profile) => `DPI profile: ${profile}`,
     dpiStop: "Stop the DPI engine",
   },
-  chips: {
-    pauseDownloads: "Pause downloads",
-    limitDownloads: (rate) => `Download: ${rate} cap`,
-    powerPlan: (plan) => `Power: ${plan}`,
-    notify: "Show a notification",
-    cloudBackup: "Cloud Save backup",
-    systemSleep: "Sleep the PC",
-    close: (first) => `Close: ${first}`,
-    closeMore: (first, more) => `Close: ${first} +${more}`,
-    fanProfile: (profile) => `Fan: ${profile}`,
-  },
-  undo: { onExit: "Undo on close", sleep: "60 s to cancel", close: "Not reopened" },
   band: {
     engine: "Engine on",
     activeRules: (n) => `${n} active ${n === 1 ? "rule" : "rules"}`,
@@ -72,7 +53,7 @@ export const automation: Messages["automation"] = {
     },
     competitiveLimit: {
       name: "Competitive Mode: Limit Downloads",
-      text: "Only for the game you pick: downloads are capped at 512 KB/s so ping stays low.",
+      text: "Only for the game you pick: downloads are capped at 512 KB/s; your saved limit returns when it closes.",
     },
     cloudSaveOnExit: {
       name: "Back Up with Cloud Save on Exit",
@@ -93,8 +74,6 @@ export const automation: Messages["automation"] = {
     recentRuns: "Recent runs",
     noLogs: "When a rule runs it shows up here: what happened, what was done, the result.",
     inForce: (n) => `${n} ${n === 1 ? "rule" : "rules"} in force`,
-    last: "Last:",
-    flowLabel: (trigger, action, undo) => `Trigger: ${trigger}, action: ${action}${undo ? `, undo: ${undo}` : ""}`,
     gameFor: (name) => `${name}: game`,
     pickGame: "Pick a game",
     allGames: "All games",

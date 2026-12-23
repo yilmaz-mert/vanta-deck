@@ -1,11 +1,9 @@
 import {
-  ArrowRight,
   CloudUpload,
   FlaskConical,
   Gauge,
   Moon,
   PauseCircle,
-  Plus,
   Swords,
   Trash2,
   Zap,
@@ -22,7 +20,6 @@ import {
   revertsOnExit,
   ruleDisplayName,
   TEMPLATE_RULE_NAMES,
-  ruleFlow,
   setRuleEnabled,
   testRule,
   triggerLabel,
@@ -40,10 +37,10 @@ import { CARD, Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
-import type { AutomationAction, AutomationLog, AutomationRule, AutomationTemplate, AutomationTrigger, DryRun } from "@/lib/tauri";
+import type { AutomationLog, AutomationRule, AutomationTemplate, DryRun } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
-import { Dot, Dotted } from "@/i18n/rich";
+import { Dotted } from "@/i18n/rich";
 import { powerPlanName } from "@/lib/power-plan";
 import { useHub } from "./hub-store";
 import { RuleDialog } from "./RuleDialog";
@@ -51,8 +48,6 @@ import { RuleDialog } from "./RuleDialog";
 interface TemplateCard {
   id: AutomationTemplate;
   icon: LucideIcon;
-  trigger: AutomationTrigger;
-  action: AutomationAction;
   /** "required": a game must be picked; "optional": it narrows the rule; none: any game / no game. */
   game?: "required" | "optional";
 }
@@ -62,53 +57,37 @@ const TEMPLATES: readonly TemplateCard[] = [
   {
     id: "pauseDownloads",
     icon: PauseCircle,
-    trigger: "gameLaunched",
-    action: { kind: "pauseDownloads" },
   },
   {
     id: "highPerformance",
     icon: Zap,
-    trigger: "gameLaunched",
-    action: { kind: "powerPlan", plan: "highPerformance" },
   },
   {
     id: "limitDownloads",
     icon: Gauge,
-    trigger: "gameLaunched",
-    action: { kind: "limitDownloads", kbps: 1024 },
   },
   {
     id: "competitivePause",
     icon: Swords,
-    trigger: "gameLaunched",
-    action: { kind: "pauseDownloads" },
     game: "required",
   },
   {
     id: "competitiveLimit",
     icon: Swords,
-    trigger: "gameLaunched",
-    action: { kind: "limitDownloads", kbps: 512 },
     game: "required",
   },
   {
     id: "cloudSaveOnExit",
     icon: CloudUpload,
-    trigger: "gameExited",
-    action: { kind: "cloudBackup" },
     game: "optional",
   },
   {
     id: "notifyWhenDownloadsDone",
     icon: BellRing,
-    trigger: "allDownloadsCompleted",
-    action: { kind: "notify" },
   },
   {
     id: "sleepWhenDownloadsDone",
     icon: Moon,
-    trigger: "allDownloadsCompleted",
-    action: { kind: "systemSleep" },
   },
 ];
 
@@ -130,15 +109,7 @@ export function AutomationTab() {
 
       <div className="grid grid-cols-12 gap-3">
         <Panel className="col-span-12 @4xl:col-span-7">
-          <PanelHeader
-            title={a.rules}
-            aside={
-              <Button size="sm" variant="ghost" onClick={() => setCreating(true)}>
-                <Plus aria-hidden />
-                {a.newRule}
-              </Button>
-            }
-          />
+          <PanelHeader title={a.rules} />
           {rules === null ? (
             <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{a.loadingRules}</p>
           ) : rules.length === 0 ? (
@@ -146,7 +117,7 @@ export function AutomationTab() {
               {a.noRules}
             </p>
           ) : (
-            <ul className="flex flex-col gap-2 px-3 pt-1 pb-3">
+            <ul className="pt-1 pb-2">
               {rules.map((r) => (
                 <RuleRow key={r.id} rule={r} />
               ))}
@@ -190,19 +161,19 @@ export function AutomationTab() {
 
 /**
  * One line: `Motor etkin · 2 aktif kural · Güç planı: Dengeli · Torrent:
- * boşta`, then (right) how many rules hold something now and the last thing
- * the engine did. The dot breathes (opacity only) while a rule is in force.
+ * boşta`, then how many rules hold something now. The dot breathes (opacity
+ * only) while a rule is in force. What ran last is the first row under
+ * it. As high as with that badge, so a rule that starts moves nothing.
  */
 function EngineBand() {
   const a = useT().automation.tab;
   const rules = useAutomation((s) => s.rules);
   const status = useAutomation((s) => s.status);
-  const last = useAutomation((s) => s.logs[0] ?? null);
   const rows = useTorrents((s) => s.rows);
   const enabled = rules?.filter((r) => r.enabled).length ?? 0;
   const inForce = status?.activeRuleIds.length ?? 0;
   return (
-    <div role="status" className={cn(CARD, "flex min-w-0 items-center gap-3 px-5 py-3")}>
+    <div role="status" className={cn(CARD, "flex min-h-[50px] min-w-0 items-center gap-3 px-5 py-3")}>
       {inForce > 0 ? <span aria-hidden className="live-dot size-2 shrink-0 rounded-full bg-brand" /> : <StatusDot tone={enabled > 0 ? "ok" : "idle"} />}
       <p className="tabular-nums min-w-0 shrink truncate text-[13px] text-foreground">
         <Dotted text={engineBand({ activeRules: enabled, powerPlan: powerPlanName(status?.powerPlan), torrent: torrentStateText(rows) })} />
@@ -210,32 +181,7 @@ function EngineBand() {
       {inForce > 0 ? (
         <Badge tone="live" className="tabular-nums">{a.inForce(inForce)}</Badge>
       ) : null}
-      {last ? (
-        <p className="ml-auto hidden min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground @4xl:flex" title={last.message}>
-          <span className="shrink-0 text-faint">{a.last}</span>
-          <span className="min-w-0 truncate">{last.ruleName !== null ? ruleDisplayName(last.ruleName) : last.event}</span>
-          <span className="tabular-nums shrink-0 text-faint">{formatAgo(last.at)}</span>
-        </p>
-      ) : null}
     </div>
-  );
-}
-
-/** `Oyun açılır → İndirmeleri duraklat · Kapanınca geri al`: one line where it fits. */
-function FlowLine({ trigger, action }: { trigger: AutomationTrigger; action: AutomationAction }) {
-  const a = useT().automation.tab;
-  const flow = ruleFlow(trigger, action);
-  return (
-    <p className="text-[12px] leading-relaxed text-muted-foreground">
-      <span className="sr-only">{a.flowLabel(flow.trigger, flow.action, flow.undo)}</span>
-      <span aria-hidden>
-        {flow.trigger}
-        <ArrowRight className="mx-1.5 inline size-3.5 align-[-0.2em] text-faint" />
-        {/* The step is a short chip: the line breaks at the arrow, never inside `Güç: Yüksek Performans`. */}
-        <span className="font-medium whitespace-nowrap text-foreground">{flow.action}</span>
-        {flow.undo ? <span className="whitespace-nowrap text-faint"><Dot />{flow.undo}</span> : null}
-      </span>
-    </p>
   );
 }
 
@@ -254,9 +200,6 @@ function TemplateTile({ template: t, added }: { template: TemplateCard; added: b
         <h3 className="min-w-0 text-[13px] leading-snug font-medium text-foreground">{copy.name}</h3>
       </div>
       <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{copy.text}</p>
-      <div className="mt-3">
-        <FlowLine trigger={t.trigger} action={t.action} />
-      </div>
       {/* One row on every card, the picker beside its button: same height, same baseline. */}
       <div className="mt-auto flex items-center gap-2 pt-4">
         {t.game ? (
@@ -299,53 +242,56 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
   };
 
   return (
-    <li className={cn("rounded-xl border px-3.5 py-3 transition-colors", live ? "border-brand/45 bg-brand/[0.04]" : "border-card-border")}>
-      <div className="flex items-start gap-3">
-        <Switch
-          className="mt-0.5"
-          checked={rule.enabled}
-          onCheckedChange={(on) => void setRuleEnabled(rule.id, on)}
-          aria-label={a.toggle(name, rule.enabled)}
-        />
-        <div className={cn("min-w-0 flex-1", !rule.enabled && "opacity-60")}>
-          <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
-            {name}
-            {live ? (
-              <Badge tone="live" size="sm">
-                <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" />
-                {a.live}
-              </Badge>
-            ) : null}
-          </p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-            {triggerLabel(rule.trigger)}
-            {rule.trigger === "allDownloadsCompleted" ? "" : ` (${rule.gameId === null ? a.anyGame : (rule.gameTitle ?? a.deletedGame)})`}:{" "}
-            {describeAction(rule.action)}
-            {revertsOnExit(rule.action) ? <span className="text-faint">{a.revertsNote}</span> : null}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <BusyButton busy={testing} icon={<FlaskConical aria-hidden />} size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title={a.testTitle}>
-            {a.test}
-          </BusyButton>
-          {confirm ? (
-            <>
-              <Button size="sm" variant="danger" onClick={() => void removeRule(rule.id)}>
-                {a.delete}
+    // The line stops at the text, as in the list beside it; the tint of a rule in force goes from edge to edge.
+    <li className={cn("group px-5 transition-colors", live && "bg-brand/[0.04]")}>
+      <div className="border-t border-hairline py-3 group-first:border-t-0">
+        <div className="flex items-start gap-3">
+          <Switch
+            className="mt-0.5"
+            checked={rule.enabled}
+            onCheckedChange={(on) => void setRuleEnabled(rule.id, on)}
+            aria-label={a.toggle(name, rule.enabled)}
+          />
+          <div className={cn("min-w-0 flex-1", !rule.enabled && "opacity-60")}>
+            <p className="flex min-h-5 flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
+              {name}
+              {live ? (
+                <Badge tone="live" size="sm">
+                  <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" />
+                  {a.live}
+                </Badge>
+              ) : null}
+            </p>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+              {triggerLabel(rule.trigger)}
+              {rule.trigger === "allDownloadsCompleted" ? "" : ` (${rule.gameId === null ? a.anyGame : (rule.gameTitle ?? a.deletedGame)})`}:{" "}
+              {describeAction(rule.action)}
+              {revertsOnExit(rule.action) ? <span className="text-faint">{a.revertsNote}</span> : null}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <BusyButton busy={testing} icon={<FlaskConical aria-hidden />} size="sm" variant="ghost" disabled={testing} onClick={() => void test()} title={a.testTitle}>
+              {a.test}
+            </BusyButton>
+            {confirm ? (
+              <>
+                <Button size="sm" variant="danger" onClick={() => void removeRule(rule.id)}>
+                  {a.delete}
+                </Button>
+                {/* Where the trash button was: a double click on it deletes nothing. */}
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+                  {t.common.cancel}
+                </Button>
+              </>
+            ) : (
+              <Button size="icon" variant="ghost" aria-label={a.deleteRule(name)} title={a.delete} onClick={() => setConfirm(true)}>
+                <Trash2 aria-hidden />
               </Button>
-              {/* Where the trash button was: a double click on it deletes nothing. */}
-              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-                {t.common.cancel}
-              </Button>
-            </>
-          ) : (
-            <Button size="icon" variant="ghost" aria-label={a.deleteRule(name)} title={a.delete} onClick={() => setConfirm(true)}>
-              <Trash2 aria-hidden />
-            </Button>
-          )}
+            )}
+          </div>
         </div>
+        {dry ? <DryRunNote dry={dry} onClose={() => setDry(null)} /> : null}
       </div>
-      {dry ? <DryRunNote dry={dry} onClose={() => setDry(null)} /> : null}
     </li>
   );
 }

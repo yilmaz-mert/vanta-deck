@@ -153,4 +153,4 @@ export async function removeRule(id: string): Promise<void> {
 
 // ── Copy (pure; lives in `automation-copy.ts` so Node's test runner can load it) ──
 
-export { ACTION_TRIGGER, actionFits, describeAction, DPI_CHOICES, dpiChoiceLabel, engineBand, FAN_CHOICES, fanProfileName, parseProgramNames, PROTECTED_HINT, formatRate, LASTING_ACTIONS, revertsOnExit, ruleDisplayName, ruleFlow, TEMPLATE_RULE_NAMES, AUTOMATION_TRIGGERS, triggerLabel, triggerHasGame } from "./automation-copy";
+export { ACTION_TRIGGER, actionFits, describeAction, DPI_CHOICES, dpiChoiceLabel, engineBand, FAN_CHOICES, fanProfileName, parseProgramNames, PROTECTED_HINT, formatRate, LASTING_ACTIONS, revertsOnExit, ruleDisplayName, TEMPLATE_RULE_NAMES, AUTOMATION_TRIGGERS, triggerLabel, triggerHasGame } from "./automation-copy";

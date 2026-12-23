@@ -428,68 +428,72 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
         {c.cacheIntro}
       </p>
 
-      {groups.safe.length > 0 ? (
-        <section aria-label={c.safeGroup} className="mt-3">
-          <GroupHeading title={c.safeGroup} note={c.safeNote} bytes={sumBytes(groups.safe)} />
-          <ul className="flex flex-col px-2">{rows(groups.safe)}</ul>
-        </section>
-      ) : null}
-      {groups.shader.length > 0 ? (
-        <section aria-label={c.shaderGroup} className="mt-3 border-t border-hairline pt-3">
-          <GroupHeading title={c.shaderGroup} note={c.shaderNote} warn={c.shaderWarn} bytes={sumBytes(groups.shader)} />
-          <ul className="flex flex-col px-2">{rows(groups.shader)}</ul>
-        </section>
-      ) : null}
+      {/* The band sticks inside this box: it never climbs over the title while only the panel's top is in view. */}
+      <div>
+        {groups.safe.length > 0 ? (
+          <section aria-label={c.safeGroup} className="mt-3">
+            <GroupHeading title={c.safeGroup} note={c.safeNote} bytes={sumBytes(groups.safe)} />
+            <ul className="flex flex-col px-2">{rows(groups.safe)}</ul>
+          </section>
+        ) : null}
+        {groups.shader.length > 0 ? (
+          <section aria-label={c.shaderGroup} className="mt-3 border-t border-hairline pt-3">
+            <GroupHeading title={c.shaderGroup} note={c.shaderNote} warn={c.shaderWarn} bytes={sumBytes(groups.shader)} />
+            <ul className="flex flex-col px-2">{rows(groups.shader)}</ul>
+          </section>
+        ) : null}
 
-      {absent.length > 0 ? (
-        <div className="px-3 pt-1">
-          <button
-            type="button"
-            aria-expanded={showAbsent}
-            onClick={() => setShowAbsent((v) => !v)}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[12px] text-faint outline-none hover:bg-elevated/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        {absent.length > 0 ? (
+          <div className="px-3 pt-1">
+            <button
+              type="button"
+              aria-expanded={showAbsent}
+              onClick={() => setShowAbsent((v) => !v)}
+              className="flex w-full scroll-mb-24 items-center gap-2 rounded-lg px-2 py-2 text-left text-[12px] text-faint outline-none hover:bg-elevated/50 hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronDown className={cn("size-3.5 transition-transform", showAbsent && "rotate-180")} aria-hidden />
+              {showAbsent ? c.hideAbsent : c.showAbsent(absent.length)}
+              <span className="ml-auto">{c.notOnPc}</span>
+            </button>
+            {showAbsent ? (
+              <ul className="pb-1">
+                {absent.map((x) => (
+                  <CacheRow key={x.id} cache={x} largest={largest} scanning={false} checked={false} onToggle={() => {}} />
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Stays at the window's lower edge while the rows go by: what is ticked and the button that cleans it are always in view. */}
+        <footer className="sticky bottom-0 z-10 mt-2 flex flex-wrap items-center gap-3 rounded-b-[13px] border-t border-hairline bg-surface px-5 py-3.5">
+          {report ? (
+            <p className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
+              <CheckCircle2 className="size-4 shrink-0 text-foreground" aria-hidden />
+              <span>
+                <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
+                {report.total.skippedFiles > 0 ? (
+                  <Rich text={c.skippedInUse} values={{ count: <span className="tabular-nums">{formatCount(report.total.skippedFiles)}</span> }} />
+                ) : null}
+              </span>
+            </p>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">
+              <Rich text={c.selected} values={{ size: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span> }} />
+            </p>
+          )}
+          <Button
+            className="ml-auto"
+            variant="primary"
+            disabled={scanning || chosen.length === 0}
+            title={scanning ? c.cleanAfterScan : undefined}
+            onClick={() => setConfirming(true)}
           >
-            <ChevronDown className={cn("size-3.5 transition-transform", showAbsent && "rotate-180")} aria-hidden />
-            {showAbsent ? c.hideAbsent : c.showAbsent(absent.length)}
-            <span className="ml-auto">{c.notOnPc}</span>
-          </button>
-          {showAbsent ? (
-            <ul className="pb-1">
-              {absent.map((x) => (
-                <CacheRow key={x.id} cache={x} largest={largest} scanning={false} checked={false} onToggle={() => {}} />
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-
-      <footer className="mt-2 flex flex-wrap items-center gap-3 border-t border-hairline px-5 py-3.5">
-        {report ? (
-          <p className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
-            <CheckCircle2 className="size-4 shrink-0 text-foreground" aria-hidden />
-            <span>
-              <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
-              {report.total.skippedFiles > 0 ? (
-                <Rich text={c.skippedInUse} values={{ count: <span className="tabular-nums">{formatCount(report.total.skippedFiles)}</span> }} />
-              ) : null}
-            </span>
-          </p>
-        ) : (
-          <p className="text-[13px] text-muted-foreground">
-            <Rich text={c.selected} values={{ size: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span> }} />
-          </p>
-        )}
-        <Button
-          className="ml-auto"
-          variant="primary"
-          disabled={scanning || chosen.length === 0}
-          title={scanning ? c.cleanAfterScan : undefined}
-          onClick={() => setConfirming(true)}
-        >
-          <Eraser aria-hidden />
-          {c.cleanSelected}
-        </Button>
-      </footer>
+            <Eraser aria-hidden />
+            {c.cleanSelected}
+          </Button>
+        </footer>
+      </div>
 
       <Dialog open={confirming} onOpenChange={(open) => !cleaning && setConfirming(open)}>
         <DialogContent size="sm" title={c.confirmTitle} description={c.confirmBody}>
@@ -586,7 +590,8 @@ function CacheRow({
     if (c.path) ipc.storage.openFolder(c.path).catch((e: unknown) => notify({ tone: "error", title: m.notices.folderOpenFailed, message: errorMessage(e) }));
   };
   return (
-    <li className="flex items-center gap-1 rounded-lg hover:bg-elevated/40">
+    // Room under what the keyboard reaches: the band with the button lies over the lower edge.
+    <li className="flex items-center gap-1 rounded-lg hover:bg-elevated/40 [&_:is(input,button)]:scroll-mb-24">
       <label className={cn("flex min-w-0 flex-1 items-start gap-3 px-3 py-2.5", available ? "cursor-pointer" : "cursor-default opacity-55")}>
         <input
           type="checkbox"

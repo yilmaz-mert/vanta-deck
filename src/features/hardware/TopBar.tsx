@@ -69,7 +69,8 @@ function Sentence({ state }: { state: HardwareState }) {
 
 /**
  * One group of radios: the motherboard, then the profiles of ours from quiet
- * to loud. Only the pill marks a name. That a profile has fans with settings
+ * to loud. Only the pill marks a name: filled while the service runs, quiet
+ * while it is off, when the choice is for the next start. That a profile has fans with settings
  * of their own is told by its tooltip, to a screen reader, and by the button
  * beside the group that takes them back out.
  */
@@ -77,6 +78,7 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
   const m = useT();
   const name = useId();
   const chosen = state.activeProfile;
+  const running = state.status.state === "running";
   const option = (id: string) => {
     const profile = profileOf(state, id);
     const changed = profile !== null && Object.keys(profile.fans).length > 0;
@@ -86,7 +88,7 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
         title={changed ? m.hardware.changed : undefined}
         className={cn(
           "relative flex h-7 cursor-pointer items-center rounded-sm px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
-          chosen === id ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+          chosen !== id ? "text-muted-foreground hover:text-foreground" : running ? "text-primary-foreground" : "text-foreground",
         )}
       >
         <input
@@ -100,7 +102,7 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
             if (chosen === id && canPickAgain(state)) setProfile(id);
           }}
         />
-        {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className="bg-brand-strong" /> : null}
+        {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className={running ? "bg-brand-strong" : "border border-hairline-strong bg-elevated"} /> : null}
         <span className="relative z-10">{profileName(m, profile, id)}</span>
         {changed ? <span className="sr-only">, {m.hardware.changed}</span> : null}
       </label>
@@ -187,6 +189,7 @@ function ServiceButtons({ state }: { state: HardwareState }) {
         busy={working}
         icon={running ? <Square aria-hidden /> : <Play aria-hidden />}
         size="sm"
+        variant={running ? "secondary" : "primary"}
         className="w-9 px-0 @[820px]:w-auto @[820px]:min-w-[96px] @[820px]:px-3"
         disabled={busy !== null}
         aria-label={running ? t.stop : t.start}

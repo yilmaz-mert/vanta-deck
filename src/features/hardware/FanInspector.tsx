@@ -116,10 +116,13 @@ function Title({ fan }: { fan: FanRow }) {
   const [draft, setDraft] = useState<string | null>(null);
   const name = fanName(fan);
   const calibrated = useLive((telemetry) => {
-    const found = telemetry?.service?.calibrations[fan.id];
-    return found?.connected ? t.calibrated(formatWholePercent(found.minSpinDuty), formatCount(found.maxRpm)) : null;
+    const known = telemetry?.service?.calibrations;
+    const found = known?.[fan.id];
+    if (found?.connected) return t.calibrated(formatWholePercent(found.minSpinDuty), formatCount(found.maxRpm));
+    return known !== undefined && found === undefined && fan.controllable ? t.notCalibrated : null;
   });
-  const about = [fan.name === null ? null : fan.label, fan.cpu ? t.notes.cpu(formatWholePercent(CPU_FLOOR)) : null, calibrated].filter((part) => part !== null).join(" · ");
+  // Never empty: a fan nobody named and nothing is known about says where it is plugged in.
+  const about = [fan.name === null ? null : fan.label, calibrated].filter((part) => part !== null).join(" · ") || t.socket(fan.label);
 
   const save = () => {
     if (draft === null) return;

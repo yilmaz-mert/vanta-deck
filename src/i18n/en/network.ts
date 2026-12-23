@@ -111,8 +111,8 @@ export const network: Messages["network"] = {
       repairHint: "Installs the files and permissions again; your settings and lists stay. Windows asks for administrator approval.",
     },
     status: {
-      running: (profile) => `Running with the ${profile} profile.`,
-      stopped: "Nothing is running in the background.",
+      running: (profile) => `Running with the ${profile} profile`,
+      stopped: "Off, nothing runs in the background",
     },
     start: "Start",
     starting: "Starting…",

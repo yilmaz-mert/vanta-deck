@@ -77,7 +77,7 @@ function TabActions({ tab }: { tab: HubTab }) {
     );
   }
   return (
-    <StripAction variant="secondary" onClick={() => setRuleDialog(true)} label={t.automation.tab.newRule}>
+    <StripAction variant="secondary" labelled onClick={() => setRuleDialog(true)} label={t.automation.tab.newRule}>
       <Plus aria-hidden />
     </StripAction>
   );

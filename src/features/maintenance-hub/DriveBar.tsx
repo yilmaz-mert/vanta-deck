@@ -1,4 +1,4 @@
-import { HardDrive, TriangleAlert } from "lucide-react";
+import { ArrowDown, HardDrive, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -126,11 +126,12 @@ export function DriveCard({
             }
           : {})}
         className={cn(
-          "flex flex-1 flex-col rounded-[13px] p-5 outline-none",
+          "group flex flex-1 flex-col rounded-[13px] p-5 outline-none",
           selectable && "cursor-pointer hover:bg-highlight/60 focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
-        <header className="flex items-center gap-2">
+        {/* As high as the badge, so that the cards beside a crowded drive line up with it. */}
+        <header className="flex min-h-6 items-center gap-2">
           <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{driveName(drive)}</h3>
           {drive.isSystem ? <span className="shrink-0 text-[12px] text-faint">{d.system}</span> : null}
@@ -144,7 +145,15 @@ export function DriveCard({
           )}
         </header>
 
-        <p className="mt-4 text-[12px] text-faint">{d.freeSpace}</p>
+        <div className="mt-4 flex items-baseline justify-between gap-3 text-[12px]">
+          <p className="text-faint">{d.freeSpace}</p>
+          {selectable ? (
+            <span aria-hidden className="flex items-center gap-1 text-muted-foreground transition-colors duration-150 group-hover:text-foreground">
+              {d.folders}
+              <ArrowDown className="size-3.5" />
+            </span>
+          ) : null}
+        </div>
         <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
           <span className={cn("numeric text-[28px] leading-none font-semibold tracking-[-0.025em]", crowded ? "text-warning" : "text-foreground")}>
             {formatBytes(drive.freeBytes)}

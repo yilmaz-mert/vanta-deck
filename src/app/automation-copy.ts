@@ -1,7 +1,6 @@
 /**
- * Pure wording of automation rules: trigger and action labels and the
- * `trigger → action → undo` flow shown on rule cards. Type-only imports: also
- * run by Node's test runner (`pnpm test`).
+ * Pure wording of automation rules: trigger and action labels, the
+ * engine's line. Type-only imports: also run by Node's test runner (`pnpm test`).
  */
 import type { AutomationAction, AutomationTemplate, AutomationTrigger, DpiProfileId, FanProfileId } from "@/lib/tauri";
 import { getT } from "../i18n/index.ts";
@@ -125,49 +124,6 @@ export function parseProgramNames(text: string): string[] {
 
 /** Programs focus mode never closes (the Rust list is the authority; this is the hint). */
 export const PROTECTED_HINT = "csrss, lsass, wininit, svchost, explorer, dwm, smss, services, vgc, vgtray, EasyAntiCheat, BattlEye, vanta-deck…";
-
-export interface RuleFlow {
-  trigger: string;
-  action: string;
-  /** The undo step, or `null` for an action nothing has to be undone for. */
-  undo: string | null;
-}
-
-function actionChip(action: AutomationAction): string {
-  const { chips, plans } = getT().automation;
-  switch (action.kind) {
-    case "pauseDownloads":
-      return chips.pauseDownloads;
-    case "limitDownloads":
-      return chips.limitDownloads(formatRate(action.kbps));
-    case "powerPlan":
-      return chips.powerPlan(plans[action.plan]);
-    case "notify":
-      return chips.notify;
-    case "cloudBackup":
-      return chips.cloudBackup;
-    case "systemSleep":
-      return chips.systemSleep;
-    case "closeProcesses": {
-      const [first, ...rest] = action.names;
-      return rest.length === 0 ? chips.close(first ?? "—") : chips.closeMore(first ?? "—", rest.length);
-    }
-    case "fanProfile":
-      return chips.fanProfile(fanProfileName(action.profile));
-    case "networkDpiProfile":
-      return dpiChoiceLabel(action.profile);
-  }
-}
-
-/** `[Oyun açılınca] → [Güç: Yüksek Performans] → [Kapanınca geri al]`. */
-export function ruleFlow(trigger: AutomationTrigger, action: AutomationAction): RuleFlow {
-  const a = getT().automation;
-  let undo: string | null = null;
-  if (revertsOnExit(action)) undo = a.undo.onExit;
-  else if (action.kind === "systemSleep") undo = a.undo.sleep;
-  else if (action.kind === "closeProcesses") undo = a.undo.close;
-  return { trigger: a.triggerChips[trigger], action: actionChip(action), undo };
-}
 
 /** `Motor etkin · 3 aktif kural · Güç planı: Dengeli · Torrent: 2 indiriyor`. */
 export function engineBand(parts: { activeRules: number; powerPlan: string | null; torrent: string }): string {

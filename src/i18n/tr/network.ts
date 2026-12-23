@@ -111,8 +111,8 @@ export const network = {
       repairHint: "Dosyaları ve izinleri yeniden kurar; ayarların ve listelerin kalır. Windows yönetici onayı ister.",
     },
     status: {
-      running: (profile: string) => `${profile} profiliyle çalışıyor.`,
-      stopped: "Arka planda hiçbir şey çalışmıyor.",
+      running: (profile: string) => `${profile} profiliyle çalışıyor`,
+      stopped: "Kapalı, arka planda hiçbir şey çalışmıyor",
     },
     start: "Başlat",
     starting: "Başlatılıyor…",

@@ -193,24 +193,27 @@ export function TabStrip<T extends string>({
   );
 }
 
-/** A button of the strip: icon and label, only the icon (label on hover) where the strip is narrow. */
+/** A button of the strip: icon and label, only the icon (label on hover) where the strip is narrow, unless `labelled`. */
 export function StripAction({
   label,
   variant,
   disabled = false,
+  labelled = false,
   onClick,
   children,
 }: {
   label: string;
   variant: "ghost" | "secondary";
   disabled?: boolean;
+  /** Keeps its word at every width: the page has no other button for it. */
+  labelled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
   return (
     <Button size="sm" variant={variant} disabled={disabled} aria-label={label} title={label} onClick={onClick}>
       {children}
-      <span className="hidden @3xl:inline">{label}</span>
+      <span className={labelled ? undefined : "hidden @3xl:inline"}>{label}</span>
     </Button>
   );
 }

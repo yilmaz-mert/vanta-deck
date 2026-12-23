@@ -1,5 +1,5 @@
 import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, Gamepad2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type CSSProperties, type RefObject, useEffect, useRef, useState } from "react";
 import { useCloud, useCloudGames } from "@/app/cloud";
 import { formatBytes, formatLastPlayed, formatPlaytime, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -13,6 +13,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageScanProgress } from "@/lib/tauri";
 import { playtimeOfPlayed } from "@/lib/copies";
 import { formatPercent } from "@/lib/format";
+import { bringIntoView } from "@/lib/reveal";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
@@ -33,6 +34,7 @@ const GAMES_WAIT_MS = 3000;
 export function StorageTab() {
   const drives = useSystem((s) => s.drives);
   const games = useSystem((s) => s.games);
+  const folders = useRef<HTMLElement>(null);
 
   useEffect(() => {
     loadDrives({ detailed: true });
@@ -50,14 +52,20 @@ export function StorageTab() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  // The keyboard goes along when the pressed card scrolls away.
+  const showFolders = () =>
+    requestAnimationFrame(() => {
+      if (bringIntoView(folders.current)) folders.current?.focus({ preventScroll: true });
+    });
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <DrivesSection />
+      <DrivesSection onPick={showFolders} />
       <FreeSpaceCard />
       {/* Tall window: the two panels share what the drive cards leave and scroll inside themselves. */}
       <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-12 @5xl:tall:min-h-[380px] @5xl:tall:flex-1 @5xl:tall:grid-rows-[minmax(0,1fr)]">
         <GamesPanel className="@5xl:col-span-7 @5xl:tall:min-h-0" />
-        <FolderPanel className="@5xl:col-span-5 @5xl:tall:min-h-0" />
+        <FolderPanel ref={folders} className="@5xl:col-span-5 @5xl:tall:min-h-0" />
       </div>
     </div>
   );
@@ -92,7 +100,8 @@ function CleanupAction({ cleanable }: { cleanable: number }) {
 
 // ── Drives ────────────────────────────────────────────────────────────────
 
-function DrivesSection() {
+/** `onPick`: the user pressed a drive (not the choice made for them when the tab opens). */
+function DrivesSection({ onPick }: { onPick: () => void }) {
   const t = useT().maintenance.storage;
   const drives = useSystem((s) => s.drives);
   const measuring = useSystem((s) => s.measuring);
@@ -103,10 +112,7 @@ function DrivesSection() {
 
   return (
     <section aria-label={t.drives}>
-      <div className="mb-3 flex items-center gap-2.5">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.drives}</h2>
-        <p className="text-[12px] text-faint">{t.drivesHint}</p>
-      </div>
+      <h2 className="mb-3 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.drives}</h2>
       {drives === null ? (
         <p className="text-[13px] text-muted-foreground">{t.drivesReading}</p>
       ) : drives.length === 0 ? (
@@ -120,7 +126,10 @@ function DrivesSection() {
               drive={d}
               measuring={measuring}
               selected={selected === d.mount}
-              onSelect={() => selectDrive(d.mount)}
+              onSelect={() => {
+                selectDrive(d.mount);
+                onPick();
+              }}
               action={crowded?.mount === d.mount && cleanable > 0 ? <CleanupAction cleanable={cleanable} /> : undefined}
             />
           ))}
@@ -274,7 +283,7 @@ function GamesPanel({ className }: { className?: string }) {
 
 // ── Folder analyser ───────────────────────────────────────────────────────
 
-function FolderPanel({ className }: { className?: string }) {
+function FolderPanel({ ref, className }: { ref: RefObject<HTMLElement | null>; className?: string }) {
   const t = useT();
   const st = t.maintenance.storage;
   const scan = useFolders((s) => s.scan);
@@ -283,7 +292,10 @@ function FolderPanel({ className }: { className?: string }) {
   const reading = useSteady(busy);
   const progress = useFolders((s) => s.progress);
   const selected = useFolders((s) => s.selected);
+  const drives = useSystem((s) => s.drives) ?? [];
   const [showHidden, setShowHidden] = useState(false);
+  /** The panel is the page's end: with a shorter list the page would end sooner and the switch would leave the pointer. */
+  const [held, setHeld] = useState(0);
 
   const pick = async () => {
     const path = await dialogs.pickFolder(st.pickFolder);
@@ -298,12 +310,30 @@ function FolderPanel({ className }: { className?: string }) {
   const crumbs = scan ? breadcrumbs(scan.path) : [];
 
   return (
-    <Panel className={className}>
+    <Panel
+      ref={ref}
+      tabIndex={-1}
+      aria-label={st.folderTitle}
+      style={{ "--held": `${held}px` } as CSSProperties}
+      className={cn("outline-none focus-visible:ring-2 focus-visible:ring-ring @max-5xl:min-h-(--held)", className)}
+    >
       <ScanBeam active={reading} />
       <PanelHeader
+        className="flex-wrap"
         title={st.folderTitle}
         aside={
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center justify-end gap-2">
+            {drives.length > 1 && selected !== null ? (
+              <Segmented
+                label={st.drives}
+                options={Object.fromEntries(drives.map((d) => [d.mount, mountLabel(d.mount)]))}
+                value={selected}
+                onChange={(mount) => {
+                  setHeld(ref.current?.offsetHeight ?? 0);
+                  selectDrive(mount);
+                }}
+              />
+            ) : null}
             <Button size="sm" disabled={busy} onClick={() => void pick()}>
               {st.chooseFolder}
             </Button>

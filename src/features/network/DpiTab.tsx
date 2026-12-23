@@ -112,15 +112,15 @@ function StatusPanel({ state }: { state: DpiState }) {
   return (
     <Panel className="px-5 py-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div className="min-w-0 flex-1" role="status">
-          <p className="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-            <StatusDot tone={SERVICE_TONES[status.state]} />
-            {t.title}: {m.network.states[status.state]}
-          </p>
-          <p className="mt-1 text-[12px] text-muted-foreground">
-            {running ? t.status.running(t.profiles[state.activeProfile ?? state.settings.profile].name) : t.status.stopped}
-          </p>
-        </div>
+        {/* Asks for its width, so a narrow card puts the buttons under the line instead of breaking it. */}
+        <p role="status" className="flex min-w-0 flex-1 basis-[330px] items-center gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+          <StatusDot tone={SERVICE_TONES[status.state]} />
+          {running
+            ? t.status.running(t.profiles[state.activeProfile ?? state.settings.profile].name)
+            : status.state === "stopped"
+              ? t.status.stopped
+              : `${t.title}: ${m.network.states[status.state]}`}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <BusyButton busy={busy === "test"} icon={<Gauge aria-hidden />} size="sm" disabled={busy !== null} title={t.test.hint} onClick={() => void testAccess()}>
             {t.test.run}
@@ -129,11 +129,11 @@ function StatusPanel({ state }: { state: DpiState }) {
             {t.search.run}
           </BusyButton>
           {running ? (
-            <BusyButton busy={busy === "stop"} icon={<Square aria-hidden />} size="sm" disabled={busy !== null} onClick={() => void stopDpi()}>
+            <BusyButton busy={busy === "stop"} icon={<Square aria-hidden />} size="sm" className="min-w-[96px]" disabled={busy !== null} onClick={() => void stopDpi()}>
               {t.stop}
             </BusyButton>
           ) : (
-            <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} size="sm" variant="primary" disabled={busy !== null} onClick={() => void startDpi()}>
+            <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} size="sm" variant="primary" className="min-w-[96px]" disabled={busy !== null} onClick={() => void startDpi()}>
               {t.start}
             </BusyButton>
           )}
