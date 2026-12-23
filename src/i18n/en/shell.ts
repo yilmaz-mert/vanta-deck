@@ -132,9 +132,9 @@ export const shell: Messages["shell"] = {
     unreadLabel: (n: number) => (n === 1 ? "1 unread notice" : `${n} unread notices`),
     title: "Notices",
     clear: "Clear",
-    unread: "Faded before you saw them",
+    unread: "New",
     earlier: "Earlier",
-    kept: (n: number) => `Kept for this session only, ${n} at most.`,
+    kept: "This list is cleared when you quit Vanta Deck.",
   },
   /** The "while you played" summary (Step 16.15): at most three points. */
   quiet: {

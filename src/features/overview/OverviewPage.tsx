@@ -1,5 +1,5 @@
 import { motion, type Variants } from "framer-motion";
-import { ArrowRight, Gamepad2, Play } from "lucide-react";
+import { ArrowRight, Boxes, Play, Settings2 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useCatalog } from "@/app/catalog";
 import { loadHardware, useHardware } from "@/app/hardware";
@@ -9,7 +9,7 @@ import { useDownloadSummary, useTorrents } from "@/app/torrents";
 import { formatPercent, formatSpeed, formatWholePercent } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
-import { InkWash } from "@/components/brand/InkArt";
+import { InkArt, InkWash } from "@/components/brand/InkArt";
 import { CoverPlate, GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { startAtNewest, useCatalogCovers } from "@/features/catalog";
-import { flyToGame, openStageOf } from "@/features/library";
+import { flyToGame, openStageOf, StartChoices, StoreFindDialog } from "@/features/library";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
 import { awaitedFrom } from "@/lib/stores";
 import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
@@ -65,13 +65,15 @@ export function OverviewPage() {
     });
   }, []);
   const hardware = useHardware((s) => s.state?.status.state === "running");
+  // Here, not on the stage: that one changes with the first game it adds.
+  const [finding, setFinding] = useState(false);
 
   return (
     <>
       <PageHeader title={t.shell.pages.overview} />
       <motion.div className="mt-6 grid grid-cols-12 gap-3" variants={grid} initial={playIntro ? "hidden" : false} animate="show">
         <Cell>
-          <Stage />
+          <Stage onFind={() => setFinding(true)} />
         </Cell>
         <Cell>
           <QuietRow />
@@ -88,6 +90,7 @@ export function OverviewPage() {
           </Cell>
         ) : null}
       </motion.div>
+      {finding ? <StoreFindDialog onClose={() => setFinding(false)} /> : null}
     </>
   );
 }
@@ -114,7 +117,7 @@ function cloudLine(games: CloudGame[] | null, id: string, connected: boolean, lo
   return { text: c.backedUp(formatAgo(game.lastBackupAt)), tone: "ok" };
 }
 
-function Stage() {
+function Stage({ onFind }: { onFind: () => void }) {
   const t = useT();
   const h = t.overview.hero;
   const games = useLibrary((s) => s.games);
@@ -122,7 +125,6 @@ function Stage() {
   const running = useLibrary((s) => s.running);
   const awaiting = useLibrary((s) => s.awaiting);
   const openGame = useUiStore((s) => s.openGame);
-  const navigate = useUiStore((s) => s.navigate);
   const cloudGames = useCloud((s) => s.games);
   const connected = useCloud((s) => s.status?.connected ?? false);
   const lost = useCloud((s) => s.status?.connectionLost ?? false);
@@ -135,16 +137,14 @@ function Stage() {
     return (
       <Panel className="min-h-[300px] flex-1" aria-busy={loading || undefined}>
         {/* Until the library has answered, nothing says "no games yet". */}
-        <div className={cn("flex flex-1 flex-wrap items-center gap-8 px-7 py-7", loading && "invisible")}>
-          <EmptyCovers />
-          <div className="min-w-0 max-w-[44ch]">
-            <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-foreground">{h.emptyTitle}</h2>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{h.emptyBody}</p>
-            <Button size="sm" className="mt-4" onClick={() => navigate("library")}>
-              <Gamepad2 />
-              {h.openLibrary}
-            </Button>
+        <div className={cn("flex flex-1 items-center gap-8 px-7 py-7", loading && "invisible")}>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-foreground">{t.library.start.title}</h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{t.library.start.body}</p>
+            <StartChoices align="start" className="mt-6" onFind={onFind} />
           </div>
+          {/* The library's own drawing; a narrow page keeps the room for the buttons. */}
+          <InkArt name="library" width={260} className="mr-3 hidden shrink-0 text-faint @4xl:block" />
         </div>
       </Panel>
     );
@@ -223,16 +223,6 @@ function Stage() {
     </Panel>
   );
 }
-
-const EmptyCovers = () => (
-  <div aria-hidden className="relative h-[136px] w-[156px] shrink-0">
-    <div className="absolute top-3 left-2 h-[112px] w-[76px] -rotate-[9deg] rounded-[10px] border border-dashed border-hairline-strong" />
-    <div className="absolute top-3 right-2 h-[112px] w-[76px] rotate-[9deg] rounded-[10px] border border-dashed border-hairline-strong" />
-    <div className="absolute top-1 left-1/2 grid h-[120px] w-[80px] -translate-x-1/2 place-items-center rounded-[10px] border border-hairline bg-elevated">
-      <Gamepad2 className="size-6 text-faint" strokeWidth={1.5} />
-    </div>
-  </div>
-);
 
 // ── The shelf: the next games ────────────────────────────────────────────
 
@@ -481,34 +471,39 @@ function RepackLatestCard() {
     navigate("catalog");
   };
 
-  // What to do in Settings before anything can be listed.
+  // What to do before anything can be listed.
   const setup =
     sources === null
       ? null
       : sources.length === 0
-        ? { text: p.noSources, action: p.addSource }
+        ? { text: p.noSources, action: p.addSource, icon: Boxes, run: () => navigate("catalog") }
         : sources.some((s) => s.enabled)
           ? null
-          : { text: t.catalog.page.allOffBody, action: t.catalog.page.openSettings };
+          : { text: t.catalog.page.allOffBody, action: t.catalog.page.openSettings, icon: Settings2, run: () => openSettings("catalog") };
 
   return (
     <Panel className="flex-1">
       <PanelHeader
         title={p.title}
+        // As high with its button as without.
+        className="min-h-[52px]"
         aside={
-          <span className="flex min-w-0 items-center gap-3">
-            {setup === null && total !== null && items.length > 0 ? <span className="truncate text-[12px] tabular-nums text-faint">{p.total(formatCount(total))}</span> : null}
-            <Button variant="ghost" size="sm" onClick={openNewest}>
-              {p.seeAll}
-              <ArrowRight />
-            </Button>
-          </span>
+          sources?.length === 0 ? null : (
+            <span className="flex min-w-0 items-center gap-3">
+              {setup === null && total !== null && items.length > 0 ? <span className="truncate text-[12px] tabular-nums text-faint">{p.total(formatCount(total))}</span> : null}
+              <Button variant="ghost" size="sm" onClick={openNewest}>
+                {p.seeAll}
+                <ArrowRight />
+              </Button>
+            </span>
+          )
         }
       />
       {setup !== null ? (
         <div className="flex flex-1 flex-col items-start gap-3 px-5 pt-2 pb-5">
           <p className="text-[13px] leading-relaxed text-muted-foreground">{setup.text}</p>
-          <Button size="sm" onClick={() => openSettings("catalog")}>
+          <Button size="sm" onClick={setup.run}>
+            <setup.icon />
             {setup.action}
           </Button>
         </div>

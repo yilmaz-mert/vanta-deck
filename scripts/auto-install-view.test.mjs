@@ -1,7 +1,7 @@
 // Run with `pnpm test`: how a "Kur ve unut" chain looks on its card (Step 16.17).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chainNotice, chainNotices, completedNews, retryOf } from "../src/lib/auto-install-notice.ts";
+import { chainNotice, chainNotices, completedNews, holdsTheLine, retryOf, startsNow, wayOn } from "../src/lib/auto-install-notice.ts";
 import {
   chainActions,
   chainSentence,
@@ -192,14 +192,40 @@ test("a finished download is told once, by what comes next", () => {
     { id: 4, name: "Rar", after: "archive" },
   ];
   const expected = [
-    { kind: "finished", name: "Plain", planned: false },
-    { kind: "finished", name: "Repack", planned: true },
+    { kind: "finished", id: 1, name: "Plain", planned: false },
+    { kind: "finished", id: 2, name: "Repack", planned: true },
     { kind: "dropped", name: "Rar", why: "archive" },
     { kind: "chain", item: items[2], notice: "needsWizard" },
   ];
   assert.deepEqual(completedNews([], update({ items, justFinished })), expected);
   assert.deepEqual(completedNews(null, update({ items, justFinished })), expected, "also the first thing heard after the window slept");
   assert.deepEqual(completedNews(items, update({ items })), [], "the same list again says nothing");
+});
+
+test("a finished download's notice opens its window only while there is something to install or to place", () => {
+  const item = (patch) => ({ present: true, inPlace: false, holdsGame: false, installed: null, autoInstall: null, setups: [{}], kind: "repack", ...patch });
+  assert.equal(wayOn(item()), "install");
+  assert.equal(wayOn(item({ kind: "ready", setups: [] })), "place");
+  for (const kind of ["archive", "unknown"]) assert.equal(wayOn(item({ kind, setups: [] })), "look");
+  const since = [{ present: false }, { installed: { at: 1, folder: "D:\\Games\\X" } }, { autoInstall: view() }, { inPlace: true }, { holdsGame: true }];
+  for (const patch of since) {
+    assert.equal(wayOn(item(patch)), "look", JSON.stringify(patch));
+    assert.equal(wayOn(item({ kind: "ready", setups: [], ...patch })), "look", JSON.stringify(patch));
+  }
+});
+
+test("a planned install is said to start now only when nothing is ahead of it", () => {
+  const items = (stage) => [{ id: 1, autoInstall: view({ stage: "queued" }) }, { id: 2, autoInstall: null }, { id: 3, autoInstall: view({ stage }) }];
+  for (const over of ["done", "needsWizard", "stopped"]) assert.equal(startsNow(1, items(over), false), true, over);
+  for (const ahead of ["queued", "waitingGame", "permission", "installing", "verifying", "library", "cleaning"]) assert.equal(startsNow(1, items(ahead), false), false, ahead);
+  assert.equal(startsNow(1, items("done"), true), false, "a game is open, or an install runs");
+});
+
+test("an install holds the next one until its game is checked and the downloaded files are gone", () => {
+  assert.equal(holdsTheLine({ phase: "running", setupFate: null }), true);
+  for (const fate of ["waiting", "checking"]) assert.equal(holdsTheLine({ phase: "completed", setupFate: fate }), true, fate);
+  for (const fate of [null, "deleted", "kept", "failed"]) assert.equal(holdsTheLine({ phase: "completed", setupFate: fate }), false, String(fate));
+  assert.equal(holdsTheLine({ phase: "failed", setupFate: "waiting" }), false);
 });
 
 test("a plan let go at the start, and a chain that stopped, are told on their own", () => {

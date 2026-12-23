@@ -30,6 +30,7 @@ import {
   type SourcePicks,
   visibleSources,
 } from "./catalog-view";
+import { EmptyCatalog } from "./EmptyCatalog";
 import { RefreshPill } from "./RefreshPill";
 import { useCatalogCovers } from "./useCatalogCovers";
 
@@ -56,6 +57,8 @@ export function CatalogView() {
   /** Why the list could not be read; it would not be what the filters ask for. */
   const [readError, setReadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** The suggested catalogs are being added from the empty page. */
+  const [adding, setAdding] = useState(false);
   const listTop = useRef<HTMLDivElement>(null);
 
   const enabled = (sources ?? []).filter((s) => s.enabled);
@@ -117,15 +120,8 @@ export function CatalogView() {
       />
     );
   }
-  if (sources.length === 0) {
-    return (
-      <EmptyState className="mt-6" icon={Boxes} art="ensoOpen" title={p.noSources} description={p.noSourcesBody}>
-        <Button className="mt-5" onClick={() => openSettings("catalog", "catalog-suggested")}>
-          <Settings2 aria-hidden />
-          {p.addSource}
-        </Button>
-      </EmptyState>
-    );
+  if (sources.length === 0 || adding) {
+    return <EmptyCatalog onAdding={setAdding} />;
   }
   if (enabled.length === 0) {
     return (

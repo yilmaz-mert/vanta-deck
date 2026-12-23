@@ -21,6 +21,8 @@ interface CatalogState {
   progress: CatalogRefreshProgress | null;
   /** New entries of a refresh that just ended well; the catalog page shows it for a moment. */
   added: number | null;
+  /** Several catalogs are being added one after the other (`features/catalog/bulk-store.ts`). */
+  adding: boolean;
   load: () => Promise<void>;
 }
 
@@ -33,6 +35,7 @@ export const useCatalog = create<CatalogState>()((set) => ({
   refreshing: false,
   progress: null,
   added: null,
+  adding: false,
   load: async () => {
     const request = ++latest;
     try {

@@ -10,10 +10,6 @@ export const overview = {
     backedUp: (ago: string) => `Yedekli, ${ago}`,
   },
   hero: {
-    emptyTitle: "Kütüphanen henüz boş",
-    emptyBody:
-      "Bir oyun klasörü eklediğinde son oynadığın oyun burada, oynama süresi ve yedek durumuyla birlikte tek tıkla başlatılabilir halde görünür.",
-    openLibrary: "Kütüphaneyi aç",
     lastPlayed: "Son oynanan",
     featured: "Öne çıkan",
     runningNow: "Şu an çalışıyor",
@@ -58,8 +54,8 @@ export const overview = {
   repacks: {
     title: "Katalogdan son düşenler",
     seeAll: "Tümünü gör",
-    noSources: "Henüz katalog kaynağı yok. Bir JSON katalog adresi eklediğinde en yeni oyunlar burada görünür.",
-    addSource: "Kaynak ekle",
+    noSources: "Bir katalog ekle, yeni oyunlar burada görünsün.",
+    addSource: "Katalog ekle",
     reading: "Okunuyor…",
     empty: "Kataloglarda gösterilecek oyun yok.",
     total: (count: string) => `Katalogda ${count} oyun`,

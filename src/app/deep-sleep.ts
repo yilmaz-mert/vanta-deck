@@ -17,6 +17,7 @@
 import { getT } from "@/i18n";
 import { type CompletedDownload, events, ipc, type MissedEvent } from "@/lib/tauri";
 import { ruleNotice } from "./automation";
+import { useCatalog } from "./catalog";
 import { backupNotice, linkedNotice, useCloud } from "./cloud";
 import { saveNotes, useExtrasDrafts } from "./extras-drafts";
 import { useGameMove } from "./game-move";
@@ -74,6 +75,8 @@ function busyHere(): boolean {
     useQuit.getState().items !== null ||
     useGameMove.getState().movingId !== null ||
     useReadyMove.getState().movingId !== null ||
+    // One after the other, from this page: the rest would never be added.
+    useCatalog.getState().adding ||
     // The user is at Google's page in the browser; the outcome is told here.
     useCloud.getState().connectBusy
   );
@@ -94,7 +97,7 @@ function noticesOf(missed: readonly MissedEvent[]): Omit<Notice, "id">[] {
       case "libraryPresence":
         return presenceNotices(m.payload);
       case "torrentCompleted": {
-        const notices = completedNotices(completed, m.payload);
+        const notices = completedNotices(completed, m.payload, false);
         completed = m.payload.items;
         return notices;
       }

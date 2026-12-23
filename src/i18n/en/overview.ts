@@ -11,10 +11,6 @@ export const overview: Messages["overview"] = {
     backedUp: (ago: string) => `Backed up ${ago}`,
   },
   hero: {
-    emptyTitle: "Your library is empty",
-    emptyBody:
-      "Once you add a game folder, your last played game shows up here with its playtime and backup status, ready to launch in one click.",
-    openLibrary: "Open library",
     lastPlayed: "Last played",
     featured: "Featured",
     runningNow: "Running now",
@@ -61,8 +57,8 @@ export const overview: Messages["overview"] = {
   repacks: {
     title: "Latest in the catalog",
     seeAll: "See all",
-    noSources: "No catalog sources yet. Add a JSON catalog address and the newest games show up here.",
-    addSource: "Add source",
+    noSources: "Add a catalog and new games appear here.",
+    addSource: "Add catalog",
     reading: "Reading…",
     empty: "The catalogs have no games to show.",
     total: (count: string) => `${count} games in the catalog`,

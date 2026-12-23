@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HISTORY_LIMIT, type PastNotice, useNotices } from "@/app/notices";
+import { type PastNotice, useNotices } from "@/app/notices";
 import { unseen as unseenOf } from "@/app/notice-log";
 import { InkArt } from "@/components/brand/InkArt";
 import { Button } from "@/components/ui/button";
@@ -66,10 +66,9 @@ export function NoticeHistoryChip() {
           {quiet ? (
             t.quiet
           ) : (
-            <>
-              <span className="tabular-nums text-foreground">{shown.length}</span>
-              {t.unit(shown.length)}
-            </>
+            <span>
+              <span className="tabular-nums text-foreground">{shown.length}</span> {t.unit(shown.length)}
+            </span>
           )}
         </button>
       </PopoverTrigger>
@@ -93,7 +92,6 @@ function NoticeList({ history, fresh, close }: { history: PastNotice[]; fresh: R
     <>
       <header className="flex items-center gap-2 border-b border-hairline py-2.5 pr-2 pl-4">
         <PopoverTitle className="text-[13px] font-semibold text-foreground">{t.title}</PopoverTitle>
-        <span className="tabular-nums text-[12px] text-faint">{history.length}</span>
         <Button
           size="sm"
           variant="ghost"
@@ -120,7 +118,7 @@ function NoticeList({ history, fresh, close }: { history: PastNotice[]; fresh: R
           </>
         ) : null}
       </div>
-      <footer className="border-t border-hairline px-4 py-2 text-[11px] text-faint">{t.kept(HISTORY_LIMIT)}</footer>
+      <footer className="border-t border-hairline px-4 py-2 text-[11px] text-faint">{t.kept}</footer>
     </>
   );
 }

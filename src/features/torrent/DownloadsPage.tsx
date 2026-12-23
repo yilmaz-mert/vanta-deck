@@ -19,6 +19,7 @@ import { getT, useT } from "@/i18n";
 import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { type CompletedDownload, dialogs, errorMessage, events, ipc, IpcCallError, type TorrentRow } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
+import { wayOn } from "@/lib/auto-install-notice";
 import { keepsResult } from "@/lib/install-progress";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { neverLoaded, rowBarState, rowRatio } from "@/lib/torrent-summary";
@@ -100,6 +101,15 @@ export function DownloadsPage() {
   const installing = seenTo && (listed === null || listed.setups.length === 0) ? installFor : listed;
   const dragging = useTorrentDrop();
   useDownloadShortcuts();
+
+  // A notice's "Kur". It may be pressed long after: a download seen to since then only has its card shown.
+  const asked = useTorrents((s) => s.installAsked);
+  useEffect(() => {
+    if (asked === null || completed === null) return;
+    useTorrents.setState({ installAsked: null });
+    const item = completed.find((c) => c.id === asked);
+    if (item && wayOn(item) !== "look") setInstallFor(item);
+  }, [asked, completed]);
 
   // What is in the folders may have changed outside (an archive unpacked, a game deleted).
   useEffect(() => {

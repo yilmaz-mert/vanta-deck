@@ -35,10 +35,12 @@ export const torrent = {
   notices: {
     settingsReadFailed: "İndirme ayarları okunamadı",
     settingSaveFailed: "Ayar kaydedilemedi",
-    finished: (name: string) => `İndirme tamamlandı: ${name}`,
-    finishedHint: "Dosyalar serbest; klasörü açabilir ya da kurabilirsin.",
-    /** "Bitince kur" is on. */
-    finishedPlanned: "Sırada kurulumu var, kendiliğinden başlar. Windows izin isteyince onayla.",
+    finished: (name: string) => `${name} indi`,
+    finishedInstall: "Kurulmaya hazır",
+    /** "Bitince kur" is on: its install starts now, or waits for another one or for a game. */
+    finishedInstalling: (name: string) => `${name} indi, şimdi kuruluyor`,
+    finishedInstallingHint: "Windows birazdan izin isteyecek; görev çubuğuna bak.",
+    finishedPlanned: "Kurulumu sırada, kendiliğinden başlar. Windows izin isteyince onayla.",
     installCancelled: "Kurulum iptal edildi",
     installCancelledHint: (name: string) => `${name} kurulmadı.`,
     installFailed: "Kurulum tamamlanamadı",

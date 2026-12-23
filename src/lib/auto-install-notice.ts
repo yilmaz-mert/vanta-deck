@@ -5,7 +5,7 @@
  * that was let go. Pure (no Tauri/React import), so `pnpm test` runs it
  * under Node.
  */
-import type { AutoInstallStop, AutoInstallView, CompletedUpdate, PlanDrop } from "./tauri.ts";
+import type { AutoInstallStop, AutoInstallView, CompletedDownload, CompletedUpdate, InstallProgress, PlanDrop } from "./tauri.ts";
 
 export type ChainNotice = "done" | "needsWizard" | "stopped";
 
@@ -53,9 +53,28 @@ export function chainNotices<T extends { id: number; autoInstall: Pick<AutoInsta
   });
 }
 
+/** What a finished download needs from the user: its installer, a place for a ready game, or a look at its card. */
+export function wayOn(item: Pick<CompletedDownload, "present" | "inPlace" | "holdsGame" | "installed" | "autoInstall" | "setups" | "kind">): "install" | "place" | "look" {
+  if (!item.present || item.inPlace || item.holdsGame || item.installed !== null || item.autoInstall !== null) return "look";
+  if (item.setups.length > 0) return "install";
+  return item.kind === "ready" ? "place" : "look";
+}
+
+/** An install that keeps the next one in line: it runs, or the game is still checked before the downloaded files go (Rust `is_settling`). */
+export const holdsTheLine = (run: Pick<InstallProgress, "phase" | "setupFate">): boolean =>
+  run.phase === "running" || (run.phase === "completed" && (run.setupFate === "waiting" || run.setupFate === "checking"));
+
+/**
+ * Whether the install planned for download `id` starts as soon as it is there. Rust tells a finish before it
+ * moves the line, so its card does not say yet what it waits for: another chain, or what `busy` stands for
+ * (an install under way, a ready game being moved, a game open).
+ */
+export const startsNow = (id: number, items: readonly { id: number; autoInstall: Pick<AutoInstallView, "stage"> | null }[], busy: boolean): boolean =>
+  !busy && !items.some((item) => item.id !== id && item.autoInstall !== null && !["done", "needsWizard", "stopped"].includes(item.autoInstall.stage));
+
 export type CompletedNews<T> =
   /** `planned`: it installs by itself next. */
-  | { kind: "finished"; name: string; planned: boolean }
+  | { kind: "finished"; id: number; name: string; planned: boolean }
   /** Also says that the download finished. */
   | { kind: "dropped"; name: string; why: PlanDrop }
   | { kind: "chain"; item: T; notice: ChainNotice };
@@ -68,13 +87,13 @@ export function completedNews<T extends { id: number; autoInstall: Pick<AutoInst
   // Such a finish is told by its card's own notice, also when nothing is known of the list before.
   const waiting = new Set(update.justFinished.filter((done) => done.after === "ownSetup").map((done) => done.id));
   return [
-    ...update.justFinished.flatMap(({ name, after }): CompletedNews<T>[] => {
+    ...update.justFinished.flatMap(({ id, name, after }): CompletedNews<T>[] => {
       switch (after) {
         case "ownSetup":
           return [];
         case "user":
         case "install":
-          return [{ kind: "finished", name, planned: after === "install" }];
+          return [{ kind: "finished", id, name, planned: after === "install" }];
         default:
           return [{ kind: "dropped", name, why: after }];
       }

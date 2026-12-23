@@ -19,10 +19,19 @@ export const library = {
   storeFilter: "Mağaza",
   allStores: "Tüm mağazalar",
   otherSource: "Diğer",
-  emptyTitle: "Henüz oyun yok",
   offlineTitle: "Kütüphane masaüstü uygulamasında açılır",
-  emptyBody:
-    "Oyunlarının bulunduğu klasörü tara; her alt klasördeki oyunu ve başlatma dosyasını bulup eklemeden önce sana gösteririz. Tek bir oyunu .exe dosyasıyla da ekleyebilirsin.",
+  /** The first step while there is no game yet (library and overview). */
+  start: {
+    title: "Oyunlarını ekleyelim",
+    body: "Bulunanlar önce sana gösterilir, yalnızca seçtiklerin eklenir.",
+    stores: "Kurulu oyunlarımı bul",
+    storesHint: "Steam, Epic, GOG, Ubisoft ve Xbox",
+    folder: "Oyun klasörü seç",
+    folderHint: "Mağaza dışından kurdukların",
+    get: "Yeni oyun indir",
+    getHint: "Oyun Kataloğu'ndan",
+    exe: "Tek bir oyunu .exe ile ekle",
+  },
   offlineBody: "Tarayıcı önizlemesinde yerel dosyalara erişilemez. Uygulamayı pnpm tauri dev ile başlat.",
   noFavorites: "Henüz favori yok",
   noFavoritesBody: "Bir kapağın üzerindeki yıldıza tıklayarak oyunu favorilerine ekle.",
@@ -434,8 +443,8 @@ export const library = {
   },
   /** "Mağazalardan bul": games the stores' own records list. Nothing is added unpicked. */
   stores: {
-    title: "Mağazalardaki oyunlar",
-    description: "Mağazaların kendi kayıtlarından okundu. Eklemeden önce seç; mağazalara hiçbir şey yazılmaz.",
+    title: "Bulunan oyunlar",
+    description: "Yalnızca işaretlediklerin kütüphanene eklenir.",
     reading: "Mağazalar okunuyor…",
     failed: "Mağazalar okunamadı",
     summary: (_fresh: number) => "{fresh} yeni oyun, {picked} seçili",

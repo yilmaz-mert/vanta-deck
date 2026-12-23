@@ -1,4 +1,4 @@
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, LibraryBig } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attempt, formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -148,7 +148,7 @@ export function StoreFindDialog({ onClose }: { onClose: (added: boolean) => void
             {t.common.cancel}
           </Button>
           <Button variant="primary" disabled={picked.size === 0 || adding} onClick={() => void add()}>
-            {adding ? <VantaLoader tone="mono" /> : null}
+            {adding ? <VantaLoader size={16} tone="mono" /> : <LibraryBig />}
             {picked.size > 0 ? s.addN(picked.size) : s.pickGames}
           </Button>
         </DialogFooter>

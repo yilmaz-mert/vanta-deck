@@ -26,12 +26,12 @@ import {
   type VerifyUpdate,
 } from "@/lib/tauri";
 import { getT } from "@/i18n";
-import { type ChainNotice, completedNews, retryOf, waitReason } from "@/lib/auto-install-notice";
+import { type ChainNotice, completedNews, holdsTheLine, retryOf, startsNow, waitReason, wayOn } from "@/lib/auto-install-notice";
 import { formatSize, formatSpeed } from "@/lib/format";
 import { announcesEnd, endedAway, endedUnanswered, installedAs, landedElsewhere, mergeInstall, runStillHolds, type SetupEnd, setupNews, wizardFailure } from "@/lib/install-progress";
 import { finishedSince } from "@/lib/speed-history";
 import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
-import { pickAndScan, requestScan } from "./library";
+import { pickAndScan, requestScan, useLibrary } from "./library";
 import { type Notice, notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -53,6 +53,10 @@ interface TorrentsState {
   install: InstallProgress | null;
   /** The MD5 check in progress, if any. */
   verify: VerifyUpdate | null;
+  /** The finished download whose window the downloads page is to open (a notice's "Kur"). */
+  installAsked: number | null;
+  /** A ready game is being moved to its place (`ready-move.ts`): installs wait in line meanwhile. */
+  placing: boolean;
 }
 
 export const useTorrents = create<TorrentsState>()(() => ({
@@ -65,6 +69,8 @@ export const useTorrents = create<TorrentsState>()(() => ({
   completed: null,
   install: null,
   verify: null,
+  installAsked: null,
+  placing: false,
 }));
 
 /** Loads the settings once per call site that needs them; failures are reported. */
@@ -176,7 +182,7 @@ const installFor = (install: InstallProgress | null, items: CompletedDownload[])
  * stopped, need the user or were let go, are announced once.
  */
 function applyCompleted(update: CompletedUpdate): void {
-  for (const notice of completedNotices(useTorrents.getState().completed, update)) notify(notice);
+  for (const notice of completedNotices(useTorrents.getState().completed, update, true)) notify(notice);
   useTorrents.setState((s) => ({
     completed: update.items,
     install: installFor(s.install, update.items),
@@ -219,21 +225,48 @@ function failureNotice(progress: InstallProgress): { title: string; message: str
 
 /**
  * What a finished-downloads update says (`completedNews`): also used for what
- * happened while the window slept.
+ * happened while the window slept. `live`: it happens now, so a planned install
+ * is still to come; told later, it is long under way or over.
  */
-export function completedNotices(before: readonly CompletedDownload[] | null, update: CompletedUpdate): Omit<Notice, "id">[] {
-  const n = getT().torrent.notices;
+export function completedNotices(before: readonly CompletedDownload[] | null, update: CompletedUpdate, live: boolean): Omit<Notice, "id">[] {
   const a = getT().torrent.auto;
   return completedNews(before, update).map((news): Omit<Notice, "id"> => {
     switch (news.kind) {
       case "finished":
-        return { tone: "success", title: n.finished(news.name), message: news.planned ? n.finishedPlanned : n.finishedHint, kind: "download", subject: news.name };
+        return finished(news, update.items, live);
       case "dropped":
         return { tone: "info", title: a.notices.dropped(gameName(news.name, update.items)), message: a.dropped[news.why], kind: "download", subject: news.name };
       case "chain":
         return chainEnded(news.item, news.notice);
     }
   });
+}
+
+/** A download came to its end: what is next, and the button for it. */
+function finished({ id, name, planned }: { id: number; name: string; planned: boolean }, items: readonly CompletedDownload[], live: boolean): Omit<Notice, "id"> {
+  const t = getT().torrent;
+  const n = t.notices;
+  const game = gameName(name, items);
+  const base = { tone: "success" as const, title: n.finished(game), kind: "download" as const, subject: name };
+  if (planned) {
+    if (!live) return base;
+    const { install, placing } = useTorrents.getState();
+    const busy = placing || (install !== null && holdsTheLine(install)) || Object.keys(useLibrary.getState().running).length > 0;
+    return startsNow(id, items, busy) ? { ...base, title: n.finishedInstalling(game), message: n.finishedInstallingHint } : { ...base, message: n.finishedPlanned };
+  }
+  const item = items.find((i) => i.id === id);
+  const open = () => {
+    useTorrents.setState({ installAsked: id });
+    useUiStore.getState().navigate("downloads");
+  };
+  switch (item && wayOn(item)) {
+    case "install":
+      return { ...base, message: n.finishedInstall, action: { label: t.auto.actions.install, run: open } };
+    case "place":
+      return { ...base, message: t.completed.ready, action: { label: t.completed.moveReady, run: open } };
+    default:
+      return { ...base, message: item?.kind === "archive" ? t.completed.archive : item?.kind === "unknown" ? t.completed.unknown : undefined, action: toDownloads() };
+  }
 }
 
 /** "İzin ver ve kur", "Yeniden dene": a stopped chain goes back in line with the choices already made. */

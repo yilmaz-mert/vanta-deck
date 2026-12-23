@@ -8,7 +8,7 @@ import { getT } from "@/i18n";
 import { type CompletedDownload, errorMessage, events, type GameMoveProgress, IpcCallError, ipc } from "@/lib/tauri";
 import { requestScan } from "./library";
 import { notify } from "./notices";
-import { libraryAction } from "./torrents";
+import { libraryAction, useTorrents } from "./torrents";
 
 interface ReadyMoveState {
   /** The finished download being moved; `null` = none. */
@@ -46,6 +46,7 @@ export async function placeReady(item: Pick<CompletedDownload, "id" | "name">, t
   listen();
   useReadyMove.setState({ movingId: item.id, progress: null, cancelling: false, failure: null });
   const over = { movingId: null, progress: null, cancelling: false };
+  useTorrents.setState({ placing: true });
   try {
     const placed = await ipc.torrents.placeReady(item.id, target);
     const t = getT();
@@ -75,6 +76,8 @@ export async function placeReady(item: Pick<CompletedDownload, "id" | "name">, t
       notify({ tone: cancelled ? "info" : "error", title: cancelled ? t.library.move.cancelled : failed, message: failure.message });
     }
     return false;
+  } finally {
+    useTorrents.setState({ placing: false });
   }
 }
 

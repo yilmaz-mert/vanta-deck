@@ -136,9 +136,9 @@ export const shell = {
     unreadLabel: (n: number) => `${n} okunmamış bildirim`,
     title: "Bildirimler",
     clear: "Temizle",
-    unread: "Görmeden kaybolanlar",
+    unread: "Yeni",
     earlier: "Daha önce",
-    kept: (n: number) => `Yalnızca bu oturumda, en çok ${n} bildirim tutulur.`,
+    kept: "Vanta Deck'ten çıkınca bu liste silinir.",
   },
   /** The "while you played" summary (Step 16.15): at most three points. */
   quiet: {

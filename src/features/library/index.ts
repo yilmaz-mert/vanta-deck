@@ -7,4 +7,5 @@ export { FetchArtworkButton } from "./FetchArtwork";
 export { openAddGame } from "./library-view";
 export { MoveGameIconButton } from "./MoveGameButton";
 export { UninstallIconButton } from "./UninstallButton";
+export { StartChoices } from "./StartChoices";
 export { StoreFindDialog, StoreLine } from "./StoreFindDialog";

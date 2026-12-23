@@ -1,10 +1,17 @@
 import type { Messages } from "../tr/index.ts";
 
 export const catalog: Messages["catalog"] = {
+  empty: {
+    title: "Add a catalog to list its games here",
+    body: "A catalog is a list of games you can download. Look at the suggested ones and add them all at once if you like.",
+    fetch: "Get the suggested list",
+    again: "Try again",
+    addAll: "Add all",
+    adding: (index: number, total: number) => `Adding ${index} of ${total}`,
+    offNote: "The ones added off can be turned on in Settings whenever you like.",
+    own: "I have my own catalog address",
+  },
   page: {
-    noSources: "No catalog sources yet",
-    noSourcesBody: "Add the suggested catalogs in one click, or enter your own Hydra-style JSON catalog address; its games become instantly searchable here.",
-    addSource: "Add catalog",
     searchLabel: "Search the catalog",
     searchPlaceholder: "Type a game name…",
     sources: "Source filter",
@@ -52,7 +59,7 @@ export const catalog: Messages["catalog"] = {
     someFailedHint: "Details in Settings > Catalog Sources.",
     refreshFailed: "Couldn't refresh the catalogs",
     noSources: "No catalogs to refresh",
-    noSourcesHint: "Add a JSON catalog address in Settings > Catalog Sources.",
+    noSourcesHint: "Add a catalog on the Game Catalog page first.",
   },
   settings: {
     title: "Catalog sources (JSON)",

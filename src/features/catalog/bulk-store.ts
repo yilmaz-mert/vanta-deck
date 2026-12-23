@@ -1,5 +1,6 @@
 /** The bulk add in progress: outlives the settings page, so leaving it loses neither the run nor its summary. */
 import { create } from "zustand";
+import { useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { getT } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/tauri";
@@ -75,3 +76,8 @@ export const useBulkAdd = create<BulkState>()((set, get) => ({
     if (stillOn.length > 0) notify({ tone: "error", title: s.bulkStillOn(stillOn.length), message: stillOn.join(", ") });
   },
 }));
+
+// Told to the shell: the window does not go to sleep in the middle of it.
+useBulkAdd.subscribe(({ running }, before) => {
+  if ((running !== null) !== (before.running !== null)) useCatalog.setState({ adding: running !== null });
+});

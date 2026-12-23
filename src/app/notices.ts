@@ -15,7 +15,7 @@ import { create } from "zustand";
 import { hold, type HeldNotice, holds, type Notice, type PastNotice, remember, seenAll, seenOne } from "./notice-log";
 
 export type { HeldGroup, HeldNotice, Notice, NoticeAction, NoticeKind, NoticeTone, PastNotice } from "./notice-log";
-export { HISTORY_LIMIT, summarize } from "./notice-log";
+export { summarize } from "./notice-log";
 
 interface NoticeState {
   notices: Notice[];

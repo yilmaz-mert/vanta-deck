@@ -1,9 +1,17 @@
 /** Game catalog (Hydra-style JSON): the Oyun Kataloğu page, its settings and palette command. */
 export const catalog = {
+  /** The page before the first catalog. */
+  empty: {
+    title: "Bir katalog ekle, oyunlar burada listelensin",
+    body: "Katalog, indirebileceğin oyunların listesidir. Önerilenlere bak, istersen hepsini birden ekle.",
+    fetch: "Önerilen listeyi getir",
+    again: "Yeniden dene",
+    addAll: "Hepsini ekle",
+    adding: (index: number, total: number) => `${index} / ${total} ekleniyor`,
+    offNote: "Kapalı eklenenleri istediğinde Ayarlar'dan açabilirsin.",
+    own: "Kendi katalog adresim var",
+  },
   page: {
-    noSources: "Henüz katalog kaynağı yok",
-    noSourcesBody: "Önerilen katalogları tek tuşla ekle ya da Hydra biçiminde kendi JSON katalog adresini gir; oyunlar burada anında aranabilir olur.",
-    addSource: "Katalog ekle",
     searchLabel: "Katalogda ara",
     searchPlaceholder: "Oyun adı yaz…",
     sources: "Kaynak süzgeci",
@@ -51,7 +59,7 @@ export const catalog = {
     someFailedHint: "Ayrıntı Ayarlar > Katalog Kaynakları'nda.",
     refreshFailed: "Kataloglar yenilenemedi",
     noSources: "Yenilenecek katalog yok",
-    noSourcesHint: "Ayarlar > Katalog Kaynakları'ndan bir JSON katalog adresi ekle.",
+    noSourcesHint: "Önce Oyun Kataloğu sayfasından bir katalog ekle.",
   },
   settings: {
     title: "Katalog kaynakları (JSON)",

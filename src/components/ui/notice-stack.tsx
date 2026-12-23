@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { DUR, EASE_OUT } from "@/lib/motion";
@@ -81,16 +82,17 @@ export function NoticeStack({
                   </ul>
                 ) : null}
                 {notice.action ? (
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="mt-2.5"
                     onClick={() => {
                       notice.action?.run();
                       onDismiss(notice.id);
                     }}
-                    className="-ml-2 mt-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-foreground outline-none hover:bg-highlight focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {notice.action.label}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
               <button
