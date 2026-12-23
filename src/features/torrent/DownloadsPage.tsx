@@ -7,7 +7,7 @@ import { InkArt } from "@/components/brand/InkArt";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { KeyCombo } from "@/components/ui/kbd";
 import { PageHeader } from "@/components/ui/page-header";
 import { CARD, Panel } from "@/components/ui/panel";
@@ -82,6 +82,8 @@ function useTorrentDrop(): boolean {
 export function DownloadsPage() {
   const t = useT().torrent;
   const completed = useTorrents((s) => s.completed);
+  // Only somebody who has never finished a download still has the firewall's question ahead.
+  const firstAhead = useTorrents((s) => s.completed?.length === 0 && s.session.completed === 0);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
   // By id: the dialog follows the list (and closes once the download is cleaned up).
   const [installFor, setInstallFor] = useState<number | null>(null);
@@ -111,17 +113,21 @@ export function DownloadsPage() {
       ) : null}
       <PageHeader title={t.title} />
 
-      <AddPanel />
-      <DiskStrip aside={<LimitControl />} />
+      <Panel className="mt-6">
+        <AddForm />
+        <DiskStrip aside={<LimitControl />} />
+      </Panel>
 
       <ActiveDownloads noCompleted={completed === null || completed.length === 0} onRemove={setRemoving} />
 
       <CompletedDownloads items={completed ?? []} onInstall={(item) => setInstallFor(item.id)} />
 
-      <p className="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-faint">
-        <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
-        {t.page.firewall}
-      </p>
+      {firstAhead ? (
+        <p className="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-faint">
+          <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
+          {t.page.firewall}
+        </p>
+      ) : null}
 
       <RemoveFilesDialog
         subject={
@@ -254,7 +260,7 @@ function byLimit(a: number | null, b: number | null): number {
   return (a ?? 0) === 0 ? -1 : (b ?? 0) === 0 ? 1 : (a ?? 0) - (b ?? 0);
 }
 
-function AddPanel() {
+function AddForm() {
   const t = useT().torrent.page;
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -268,28 +274,26 @@ function AddPanel() {
   };
 
   return (
-    <Panel className="mt-6 px-5 py-4">
-      <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
-        <Field id="torrent-magnet" label={t.magnet} className="min-w-[260px] flex-1">
-          <Input
-            id="torrent-magnet"
-            value={link}
-            onChange={(e) => setLink(e.target.value)}
-            placeholder="magnet:?xt=urn:btih:…"
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </Field>
-        <Button type="submit" disabled={busy || link.trim() === ""}>
-          {busy ? <VantaLoader size={16} tone="mono" /> : <Magnet />}
-          {t.preview}
-        </Button>
-        <Button onClick={() => void pickTorrentFile()} title="Ctrl+O">
-          <FileDown />
-          {t.pickTorrent}
-        </Button>
-      </form>
-    </Panel>
+    <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-center gap-2 px-5 py-3.5">
+      <Input
+        id="torrent-magnet"
+        aria-label={t.magnet}
+        className="w-auto min-w-[260px] flex-1"
+        value={link}
+        onChange={(e) => setLink(e.target.value)}
+        placeholder={t.magnetPlaceholder}
+        spellCheck={false}
+        autoComplete="off"
+      />
+      <Button type="submit" disabled={busy || link.trim() === ""}>
+        {busy ? <VantaLoader size={16} tone="mono" /> : <Magnet />}
+        {t.preview}
+      </Button>
+      <Button onClick={() => void pickTorrentFile()} title="Ctrl+O">
+        <FileDown />
+        {t.pickTorrent}
+      </Button>
+    </form>
   );
 }
 
@@ -297,6 +301,8 @@ function AddPanel() {
 
 /** Room for the longest value, so a number growing or shrinking moves nothing beside it. */
 const SPEED = "numeric inline-block min-w-[12ch] whitespace-nowrap";
+/** The same for a word and its value: equal columns. */
+const TOTAL = "numeric min-w-[17ch] shrink-0";
 const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
 
 /** `12 GB / 50 GB` — or, for a download that failed unseen, that nobody knows. */
@@ -515,8 +521,9 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
 // ── Several downloads: the total on top, compact cards below ──────────────
 
 /**
- * The total for 2+ downloads in three bands: counts + actions, the numbers
- * (never split between value and unit), then the chart at full width.
+ * The total for 2+ downloads: the speeds and the two buttons on one row, a
+ * small line with the peak, the session and the counts, then the chart at full
+ * width. Short, so that the downloads themselves are on the first screen.
  */
 function AggregateCard() {
   const t = useT().torrent;
@@ -528,50 +535,60 @@ function AggregateCard() {
   const running = active + seeding;
 
   return (
-    <Panel className="mt-5 px-5 pt-4 pb-5" aria-label={t.page.totalSpeed}>
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 truncate text-[13px] tabular-nums whitespace-nowrap text-muted-foreground">
-          <span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.title}</span>
-          <Dotted text={t.page.summary(active, paused, failed)} />
-        </p>
+    <Panel className="mt-5 px-5 pt-3.5 pb-4" aria-label={t.page.totalSpeed}>
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <p className="flex items-center gap-x-6">
+            <span className="numeric inline-flex items-center gap-1.5 text-[20px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
+              <ArrowDown className="size-4 text-work-download" aria-label={t.page.download} />
+              <span className="inline-block min-w-[12ch]">{formatSpeed(now.down)}</span>
+            </span>
+            <span className="numeric inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-foreground">
+              <ArrowUp className="size-3.5 text-muted-foreground" aria-label={t.page.upload} />
+              <span className={SPEED}>{formatSpeed(now.up)}</span>
+            </span>
+          </p>
+          {/* The counts change width, so they come last: nothing stands after them to be pushed. */}
+          <p className="mt-2 flex min-w-0 items-baseline gap-x-4 text-[12px] whitespace-nowrap text-muted-foreground">
+            <span className={TOTAL}>
+              <span className="font-sans">{t.page.peakInline}</span> {formatSpeed(peak.down)}
+            </span>
+            <span className={TOTAL}>
+              <span className="font-sans">{t.page.sessionInline}</span> {formatSize(session.bytes)}
+            </span>
+            <span className="min-w-0 truncate tabular-nums">
+              <Dotted text={t.page.summary(active, paused, failed)} />
+            </span>
+          </p>
+        </div>
         {/* Always both, side by side: the group never changes width; what cannot apply is disabled. */}
         <div className="flex shrink-0 items-center gap-2">
-          <Button size="sm" disabled={running === 0} onClick={() => void ipc.torrents.pauseAll().catch(fail(t.notices.pauseAllFailed))}>
+          <Button
+            size="sm"
+            className="@max-4xl:w-8 @max-4xl:px-0"
+            aria-label={t.page.pauseAll}
+            title={t.page.pauseAll}
+            disabled={running === 0}
+            onClick={() => void ipc.torrents.pauseAll().catch(fail(t.notices.pauseAllFailed))}
+          >
             <Pause />
-            {t.page.pauseAll}
+            <span className="@max-4xl:hidden">{t.page.pauseAll}</span>
           </Button>
           <Button
             size="sm"
+            className="@max-4xl:w-8 @max-4xl:px-0"
+            aria-label={t.page.resumeAll}
+            title={failed > 0 ? `${t.page.resumeAll}\n${t.page.resumeAllHint}` : t.page.resumeAll}
             disabled={paused + failed === 0}
-            title={failed > 0 ? t.page.resumeAllHint : undefined}
             onClick={() => void ipc.torrents.resumeAll().catch(fail(t.notices.resumeAllFailed))}
           >
             <Play />
-            {t.page.resumeAll}
+            <span className="@max-4xl:hidden">{t.page.resumeAll}</span>
           </Button>
         </div>
       </div>
 
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <span className="numeric inline-flex items-center gap-1.5 text-[20px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
-            <ArrowDown className="size-4 text-work-download" aria-label={t.page.download} />
-            <span className="inline-block min-w-[12ch]">{formatSpeed(now.down)}</span>
-          </span>
-          <span className="numeric inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-foreground">
-            <ArrowUp className="size-3.5 text-muted-foreground" aria-label={t.page.upload} />
-            <span className={SPEED}>{formatSpeed(now.up)}</span>
-          </span>
-          <span className="tabular-nums text-[13px] whitespace-nowrap text-muted-foreground">
-            {t.page.peakInline} <span className="numeric text-foreground">{formatSpeed(peak.down)}</span>
-          </span>
-        </div>
-        <span className="tabular-nums text-[13px] whitespace-nowrap text-muted-foreground">
-          {t.page.sessionInline} <span className="numeric text-foreground">{formatSize(session.bytes)}</span>
-        </span>
-      </div>
-
-      <SpeedSparkline className="mt-4" samples={history} height={64} paused={running === 0} label={chartLabel(now.down, now.up, peak.down)} />
+      <SpeedSparkline className="mt-3" samples={history} height={48} paused={running === 0} label={chartLabel(now.down, now.up, peak.down)} />
     </Panel>
   );
 }

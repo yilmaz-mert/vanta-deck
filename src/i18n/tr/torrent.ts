@@ -80,6 +80,7 @@ export const torrent = {
     upload: "Gönderme",
     uploadValue: (limit: string) => `Gönderme: ${limit}`,
     magnet: "Magnet bağlantısı",
+    magnetPlaceholder: "Magnet bağlantısı yapıştır…",
     preview: "Önizle",
     releaseOrStop: "Dosya kilidini bırak / Durdur",
     resume: "Sürdür",
@@ -100,7 +101,7 @@ export const torrent = {
     thisSession: "Bu oturum",
     totalSpeed: "Toplam hız",
     summary: (running: number, paused: number, failed: number) =>
-      ` · ${running} etkin · ${paused} duraklatıldı${failed > 0 ? ` · ${failed} hatalı` : ""}`,
+      `${running} etkin · ${paused} duraklatıldı${failed > 0 ? ` · ${failed} hatalı` : ""}`,
     pauseAll: "Tümünü duraklat",
     resumeAll: "Tümünü sürdür",
     resumeAllHint: "Duraklatılanları sürdürür, hata verenleri yeniden dener",
@@ -172,7 +173,6 @@ export const torrent = {
   },
   completed: {
     heading: "Tamamlananlar",
-    freed: "Dosyalar serbest: kurabilir, taşıyabilir ya da silebilirsin",
     listLabel: "Tamamlanan indirmeler",
     badge: "Tamamlandı",
     meta: (size: string, files: number, date: string) => `${size} · ${files} dosya · ${date}`,
@@ -180,7 +180,6 @@ export const torrent = {
     folderMissing: "İndirme klasörü bulunamadı (taşınmış ya da silinmiş)",
     installingBadge: "Kuruluyor",
     installedBadge: "Kuruldu",
-    installedOn: (date: string) => `Kurulum: ${date}`,
     reinstall: "Yeniden kur",
     setupFound: "Kurulum bulundu",
     hasMd5: " · MD5 doğrulaması var",

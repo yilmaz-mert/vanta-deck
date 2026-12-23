@@ -129,8 +129,6 @@ export function GameDetailView({ id }: { id: string }) {
       </div>
 
       <div data-part="body" className="mt-8 grid grid-cols-12 gap-3">
-        <TechStrip key={`tech-${game.id}`} game={game} />
-
         {/* An excluded game has only a status strip for Cloud Save: playtime takes the row. */}
         <Panel className="col-span-12 @3xl:col-span-7 [:has(>[data-cloud-ignored])>&]:col-span-12">
           <PanelHeader title={d.playSection} />
@@ -155,7 +153,9 @@ export function GameDetailView({ id }: { id: string }) {
           <CopiesRow key={`copies-${game.id}`} game={game} />
         </Panel>
 
-        <GameCloudSection gameId={game.id} running={startedAt !== undefined} />
+        <GameCloudSection gameId={game.id} running={startedAt !== undefined}>
+          <TechStrip key={`tech-${game.id}`} game={game} />
+        </GameCloudSection>
 
         <Panel className="col-span-12">
           <PanelHeader

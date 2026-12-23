@@ -10,9 +10,9 @@ import { cn } from "@/lib/utils";
 import { type BadgeState, type TechBadge, techBadges } from "./game-extras";
 
 /** Site names are the same in every language. */
-const SITES: readonly { target: ReferenceTarget; name: string; short: string }[] = [
-  { target: "pcgw", name: "PCGamingWiki", short: "PCGW" },
-  { target: "hltb", name: "HowLongToBeat", short: "HLTB" },
+const SITES: readonly { target: ReferenceTarget; name: string }[] = [
+  { target: "pcgw", name: "PCGamingWiki" },
+  { target: "hltb", name: "HowLongToBeat" },
 ];
 
 /** Facts, not work: the icon tells them apart, none has a colour. */
@@ -56,8 +56,8 @@ const TIGHT_BADGE = "@max-5xl:gap-1 @max-5xl:px-1.5";
 
 /**
  * What PCGamingWiki says about the game, and links to look further. One row as
- * long as it fits (tighter badges and short site names below 1024 px); after
- * that the links take a row of their own from its start, with full names again.
+ * long as it fits (tighter badges below 1024 px); after that the links take a
+ * row of their own from its start.
  */
 export function TechStrip({ game }: { game: Game }) {
   const t = useT().library.tech;
@@ -100,19 +100,20 @@ export function TechStrip({ game }: { game: Game }) {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        {SITES.map(({ target, name, short }) => (
+      {/* On a row of their own, the first name stands under the icon above. */}
+      <div className="flex shrink-0 items-center gap-1.5 @max-3xl:-ml-2">
+        {SITES.map(({ target, name }) => (
           <Button
             key={target}
             size="sm"
-            className="@2xl:@max-5xl:px-2"
+            variant="ghost"
+            className="@max-5xl:px-2"
             aria-label={t.open(name)}
             title={t.open(name)}
             onClick={() => void attemptDone(getT().library.notices.pageOpenFailed, () => ipc.library.openReference(game.id, target))}
           >
-            <span className="@2xl:@max-5xl:hidden">{name}</span>
-            <span className="hidden @2xl:@max-5xl:inline">{short}</span>
-            <ExternalLink className="@2xl:@max-5xl:hidden" aria-hidden />
+            {name}
+            <ExternalLink aria-hidden />
           </Button>
         ))}
         <Button size="icon" variant="ghost" aria-label={t.refresh} title={t.refresh} disabled={loading} onClick={refresh}>

@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, FileArchive, FolderInput, FolderOpen, Gamepad2, LibraryBig, PackageOpen, RotateCcw, Trash2, Unlock } from "lucide-react";
+import { CircleAlert, CircleCheck, FileArchive, FolderInput, FolderOpen, Gamepad2, LibraryBig, PackageOpen, RotateCcw, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { requestScan, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -40,10 +40,6 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
       <h2 id="completed-heading" className="flex items-baseline gap-2 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
         {t.heading}
         <span className="tabular-nums text-[12px] font-normal text-faint">{items.length}</span>
-        <span className="ml-auto flex items-center gap-1.5 text-[12px] font-normal text-faint">
-          <Unlock className="size-3.5" aria-hidden />
-          {t.freed}
-        </span>
       </h2>
       <ul className="mt-3 grid grid-cols-1 items-stretch gap-3 @4xl:grid-cols-2" aria-label={t.listLabel}>
         {items.map((item) => (
@@ -90,6 +86,10 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
   // Remembered with the download, so it is known after a restart too. A later
   // run that did not finish has its own line.
   const installed = item.installed;
+  // An installed card says when it was installed. The download's own numbers are in its tooltip: its size beside "Installed" read as the game's.
+  const settled = installed !== null && chain === null && !working && !item.inPlace;
+  const finished = dateFormat(DATE).format(new Date(item.completedAt * 1000));
+  const meta = t.completed.meta(formatSize(item.totalBytes), item.fileCount, finished);
 
   return (
     <li className={cn(CARD, "relative flex h-full min-w-0 flex-col px-5 py-4")}>
@@ -118,8 +118,12 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
                 </>
               )}
             </Badge>
-            <span className="truncate">
-              <Rich text={t.completed.meta("{size}", item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))} values={{ size: <span className="numeric">{formatSize(item.totalBytes)}</span> }} />
+            <span className="truncate" title={settled ? `${t.completed.badge} · ${meta}` : undefined}>
+              {settled ? (
+                dateFormat(DATE).format(new Date(installed.at * 1000))
+              ) : (
+                <Rich text={t.completed.meta("{size}", item.fileCount, finished)} values={{ size: <span className="numeric">{formatSize(item.totalBytes)}</span> }} />
+              )}
             </span>
           </p>
         </div>
@@ -170,9 +174,8 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             {item.folder}
           </span>
         ) : installed ? (
-          <span className="flex min-w-0 items-baseline gap-2 text-muted-foreground" title={installed.folder}>
-            <span className="tabular-nums shrink-0">{t.completed.installedOn(dateFormat(DATE).format(new Date(installed.at * 1000)))}</span>
-            <span className="numeric min-w-0 truncate text-faint">{installed.folder}</span>
+          <span className="numeric min-w-0 truncate text-muted-foreground" title={installed.folder}>
+            {installed.folder}
           </span>
         ) : setup ? (
           <Found icon={<PackageOpen className="size-3.5 shrink-0 text-brand" aria-hidden />} title={setup.relativePath}>

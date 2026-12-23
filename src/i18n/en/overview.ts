@@ -63,7 +63,5 @@ export const overview: Messages["overview"] = {
     reading: "Reading…",
     empty: "The catalogs have no games to show.",
     total: (count: string) => `${count} games in the catalog`,
-    openIn: (title: string) => `Open ${title} in the Game Catalog`,
-    open: "Open",
   },
 };

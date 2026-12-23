@@ -1,4 +1,4 @@
-/** Overview: the last played game on a stage, the next covers, a quiet row and the catalog. */
+/** Overview: the last played game on a stage, a quiet row, the next covers and the catalog. */
 export const overview = {
   cloud: {
     disconnected: "Google Drive bağlı değil",
@@ -60,7 +60,5 @@ export const overview = {
     reading: "Okunuyor…",
     empty: "Kataloglarda gösterilecek oyun yok.",
     total: (count: string) => `Katalogda ${count} oyun`,
-    openIn: (title: string) => `${title}, Oyun Kataloğu'nda aç`,
-    open: "Aç",
   },
 };

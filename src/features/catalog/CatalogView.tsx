@@ -210,7 +210,7 @@ export function CatalogView() {
           )}
         >
           {items.map((item) => (
-            <CatalogCard key={item.id} item={item} />
+            <CatalogCard key={item.id} item={item} showSource={enabled.length > 1} />
           ))}
         </ul>
       )}
@@ -338,7 +338,14 @@ function Pager({ page, pages, onGo }: { page: number; pages: number; onGo: (page
   );
 }
 
-function CatalogCard({ item }: { item: CatalogItem }) {
+/**
+ * Facts in one line with a dot between them, wrapping rather than cut: each
+ * carries its dot in front, and the one at a line's start falls outside the box.
+ */
+const FACTS = "flex min-w-0 flex-wrap -ml-3.5 text-[12px] *:relative *:max-w-full *:truncate *:pl-3.5 *:before:absolute *:before:left-0 *:before:w-3.5 *:before:text-center *:before:content-['·']";
+
+/** `showSource`: only with several catalogs on does the source tell cards apart. */
+function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: boolean }) {
   const p = useT().catalog.page;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [broken, setBroken] = useState(false);
@@ -381,26 +388,24 @@ function CatalogCard({ item }: { item: CatalogItem }) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col px-1 pt-2.5">
-        {/* The date goes under the source when both do not fit, rather than cutting the source's name. */}
-        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-faint">
-          <span className="max-w-full truncate rounded border border-hairline px-1.5 leading-[18px] text-muted-foreground" title={item.sourceName}>
-            {item.sourceName}
-          </span>
-          {item.uploadTs !== null ? (
-            <span className="tabular-nums shrink-0">{dateFormat({ dateStyle: "medium" }).format(new Date(item.uploadTs * 1000))}</span>
-          ) : null}
-        </p>
-        <h2 className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground select-text" title={item.title}>
+        <h2 className="line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground select-text" title={item.title}>
           {item.cleanTitle}
         </h2>
-        <p className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-[12px] text-muted-foreground">
-          {item.versionHint ? (
-            <span className="numeric min-w-0 truncate" title={item.versionHint}>
-              {item.versionHint}
-            </span>
-          ) : null}
-          {size !== null ? <span className="numeric shrink-0">{size}</span> : <span className="text-faint">{p.unknownSize}</span>}
-        </p>
+        <div className="mt-1 overflow-hidden">
+          <p className={cn(FACTS, "text-muted-foreground")}>
+            {item.versionHint ? (
+              <span className="numeric" title={item.versionHint}>
+                {item.versionHint}
+              </span>
+            ) : null}
+            {size !== null ? <span className="numeric">{size}</span> : <span className="text-faint">{p.unknownSize}</span>}
+          </p>
+          {/* The date goes under the source when both do not fit, rather than cutting the source's name. */}
+          <p className={cn(FACTS, "mt-0.5 text-faint")}>
+            {showSource ? <span title={item.sourceName}>{item.sourceName}</span> : null}
+            {item.uploadTs !== null ? <span className="tabular-nums">{dateFormat({ dateStyle: "medium" }).format(new Date(item.uploadTs * 1000))}</span> : null}
+          </p>
+        </div>
         <div className="mt-auto flex flex-col gap-1.5 pt-3">
           {action === "torrent" ? (
             <Button size="sm" variant="secondary" className="w-full" onClick={send}>

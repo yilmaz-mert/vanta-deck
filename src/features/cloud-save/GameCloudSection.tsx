@@ -1,5 +1,5 @@
 import { CloudUpload, EyeOff, FilePlus2, FolderPlus, FolderSearch, HardDriveDownload, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { backupGame, formatAgo, formatDateTime, mutateCloudGame, saveErrorText, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
@@ -64,32 +64,38 @@ function useCloudDetail(gameId: string) {
 /**
  * The game detail's Cloud Save: a summary panel (beside "Oynama") and a
  * full-width panel with save locations and versions. Rendered inside the
- * detail view's 12-column grid.
+ * detail view's 12-column grid. `children` stand between the two, always in
+ * the same place, so they stay mounted and still while the answer loads.
  */
-export function GameCloudSection({ gameId, running }: { gameId: string; running: boolean }) {
+export function GameCloudSection({ gameId, running, children }: { gameId: string; running: boolean; children?: ReactNode }) {
   const t = useT().cloud;
   const status = useCloud((s) => s.status);
   const { detail, failed, apply } = useCloudDetail(gameId);
   // "Yükleniyor" only when it lasts: a quick answer shows no text that is gone a moment later.
   const slow = useSteady(!detail || !status);
 
-  // An excluded (online) game shows one quiet line, connected or not.
-  if (detail?.game.ignored) return <IgnoredRow gameId={gameId} onChange={apply} />;
-  if (status && !status.connected && (detail || failed)) return <NotConnectedPanel game={detail?.game} onChange={apply} />;
-  if (!detail || !status) {
-    return (
-      <Panel className="col-span-12 @3xl:col-span-5">
-        <PanelHeader title={t.title} />
-        <p className={cn("px-5 pt-2 pb-5 text-[13px] text-muted-foreground", !failed && !slow && "invisible")}>
-          {failed ? t.game.unreadable : t.game.loading}
-        </p>
-      </Panel>
-    );
-  }
+  const full = detail && status?.connected && !detail.game.ignored ? { detail, status } : null;
+
   return (
     <>
-      <SummaryPanel game={detail.game} snapshots={detail.snapshots} keep={status.settings.keepCount} onChange={apply} />
-      <LocationsPanel game={detail.game} snapshots={detail.snapshots} running={running} onChange={apply} />
+      {full ? (
+        <SummaryPanel game={full.detail.game} snapshots={full.detail.snapshots} keep={full.status.settings.keepCount} onChange={apply} />
+      ) : detail?.game.ignored ? (
+        // An excluded (online) game shows one quiet line, connected or not.
+        <IgnoredRow gameId={gameId} onChange={apply} />
+      ) : status && !status.connected && (detail || failed) ? (
+        <NotConnectedPanel game={detail?.game} onChange={apply} />
+      ) : (
+        // As tall as the summary that replaces it: what stands below it does not move.
+        <Panel className={cn("col-span-12 @3xl:col-span-5", !failed && "min-h-48")}>
+          <PanelHeader title={t.title} />
+          <p className={cn("px-5 pt-2 pb-5 text-[13px] text-muted-foreground", !failed && !slow && "invisible")}>
+            {failed ? t.game.unreadable : t.game.loading}
+          </p>
+        </Panel>
+      )}
+      {children}
+      {full ? <LocationsPanel game={full.detail.game} snapshots={full.detail.snapshots} running={running} onChange={apply} /> : null}
     </>
   );
 }

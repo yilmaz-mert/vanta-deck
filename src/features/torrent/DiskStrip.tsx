@@ -13,7 +13,7 @@ import { mountOf } from "./drop";
 
 const REFRESH_MS = 20_000;
 
-/** The folder new downloads go into and how much room its drive has left — live. */
+/** The folder new downloads go into and how much room its drive has left — live. The lower row of the page's add card. */
 export function DiskStrip({ aside }: { aside?: ReactNode }) {
   const t = useT().torrent;
   const settings = useTorrents((s) => s.settings);
@@ -56,8 +56,8 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
   return (
     // One row that never wraps: labels give way to icons, then the path is cut short.
     // Only below 576 px is it two rows, the limit on its own with both ends used.
-    <div className="card-edge mt-3 flex flex-col gap-2 rounded-xl border border-card-border bg-surface px-4 py-2.5 text-[13px] @xl:flex-row @xl:items-center @xl:gap-3">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+    <div className="flex flex-col gap-2 border-t border-hairline px-5 py-2.5 text-[13px] @xl:flex-row @xl:items-center @xl:gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <p className="flex min-w-0 flex-1 items-baseline gap-x-2 whitespace-nowrap">
           <span className="numeric min-w-0 truncate text-foreground select-text" title={settings.downloadDir}>
@@ -89,7 +89,7 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
           </Button>
         </div>
       </div>
-      {aside ? <div className="shrink-0 @xl:border-l @xl:border-card-border @xl:pl-3">{aside}</div> : null}
+      {aside ? <div className="shrink-0 @xl:border-l @xl:border-hairline @xl:pl-2.5">{aside}</div> : null}
     </div>
   );
 }

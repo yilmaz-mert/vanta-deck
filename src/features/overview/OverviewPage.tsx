@@ -45,7 +45,8 @@ const cell: Variants = {
 
 /**
  * The game first (Step 16 D2): the last played game on a stage of its own art,
- * the next ones as covers, then one quiet row about the PC and the catalog.
+ * under it one quiet row with what may need attention, then the next games as
+ * covers and the catalog.
  * The details of drives, care and backups stay on their own pages.
  */
 export function OverviewPage() {
@@ -72,10 +73,10 @@ export function OverviewPage() {
         <Cell>
           <Stage />
         </Cell>
-        <CoverShelf />
         <Cell>
           <QuietRow />
         </Cell>
+        <CoverShelf />
         <Cell>
           <RepackLatestCard />
         </Cell>
@@ -269,7 +270,8 @@ function CoverShelf() {
             </span>
           }
         />
-        <ul className="grid grid-cols-3 gap-x-3 gap-y-4 px-5 pt-1 pb-5 @2xl:grid-cols-6">
+        {/* One row at every width: three covers where only three stand side by side. */}
+        <ul className="grid grid-cols-3 gap-x-3 px-5 pt-1 pb-5 @2xl:grid-cols-6 @max-2xl:[&>li:nth-child(n+4)]:hidden">
           {loading
             ? Array.from({ length: SHELF }, (_, i) => (
                 <li key={i} aria-hidden className="invisible">
@@ -491,10 +493,13 @@ function RepackLatestCard() {
       <PanelHeader
         title={p.title}
         aside={
-          <Button variant="ghost" size="sm" onClick={openNewest}>
-            {p.seeAll}
-            <ArrowRight />
-          </Button>
+          <span className="flex min-w-0 items-center gap-3">
+            {setup === null && total !== null && items.length > 0 ? <span className="truncate text-[12px] tabular-nums text-faint">{p.total(formatCount(total))}</span> : null}
+            <Button variant="ghost" size="sm" onClick={openNewest}>
+              {p.seeAll}
+              <ArrowRight />
+            </Button>
+          </span>
         }
       />
       {setup !== null ? (
@@ -509,14 +514,11 @@ function RepackLatestCard() {
       ) : items.length === 0 ? (
         <p className="px-5 pt-2 pb-5 text-[13px] leading-relaxed text-muted-foreground">{p.empty}</p>
       ) : (
-        <div className="flex flex-1 flex-col px-3 pb-3">
-          <ul className="flex flex-col">
-            {items.map((item) => (
-              <RepackRow key={item.id} item={item} onOpen={openNewest} />
-            ))}
-          </ul>
-          <p className="tabular-nums mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(total))}</p>
-        </div>
+        <ul className="grid gap-x-3 px-3 pb-3 @3xl:grid-cols-2">
+          {items.map((item) => (
+            <RepackRow key={item.id} item={item} onOpen={openNewest} />
+          ))}
+        </ul>
       )}
     </Panel>
   );
@@ -540,14 +542,17 @@ function repackDetails(item: CatalogItem): ReactNode {
   );
 }
 
-/** One entry: 2:3 poster, the game's name, size and age, and an open button. */
+/** One entry: 2:3 poster, the game's name, size and age. The whole row opens the catalog. */
 function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) {
   const src = assetUrl(item.coverPath);
   const details = repackDetails(item);
-  const p = useT().overview.repacks;
   return (
-    <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-elevated">
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <li className="min-w-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-ring"
+      >
         <span className="relative block aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-sm border border-hairline bg-elevated">
           {src ? (
             <img src={src} alt="" width={80} height={120} loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
@@ -564,9 +569,6 @@ function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) 
           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground tabular-nums">{details}</span>
         </span>
       </button>
-      <Button size="icon" variant="ghost" aria-label={p.openIn(item.cleanTitle)} title={p.open} onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">
-        <ArrowRight aria-hidden />
-      </Button>
     </li>
   );
 }
