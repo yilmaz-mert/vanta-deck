@@ -388,6 +388,16 @@ pub fn set_library_settings(conn: &Connection, settings: &LibrarySettings) -> Ap
 
 pub fn set_steam_app_id(conn: &Connection, id: &str, app_id: u32) -> AppResult<()> {
     conn.execute("UPDATE games SET steam_app_id = ?2 WHERE id = ?1", params![id, app_id])?;
+    // What was answered about this copy stands under its Steam app from now on.
+    let node = copies::steam_node(app_id);
+    conn.execute(
+        "INSERT OR IGNORE INTO copy_answers (a, b, same, answered_at)
+         SELECT min(?2, other), max(?2, other), same, answered_at
+           FROM (SELECT CASE WHEN a = ?1 THEN b ELSE a END AS other, same, answered_at FROM copy_answers WHERE a = ?1 OR b = ?1)
+          WHERE other <> ?2",
+        [id, &node],
+    )?;
+    conn.execute("DELETE FROM copy_answers WHERE a = ?1 OR b = ?1", [id])?;
     // A page looked up by name may have been missed or wrong; the id is certain.
     forget_pcgw(conn, id)
 }
@@ -632,29 +642,30 @@ fn copy_records(conn: &Connection) -> AppResult<Vec<Record>> {
 }
 
 /// Copies of which one has a session from Drive that this PC recorded in the
-/// other: the same start is the same session (`cloud_save::playtime`).
+/// other. The end is asked too: two games found running when Vanta Deck
+/// opens start in the same second.
 fn shared_sessions(conn: &Connection) -> AppResult<Vec<(String, String)>> {
-    let starts = |sql: &str| -> AppResult<Vec<(String, i64)>> {
+    let spans = |sql: &str| -> AppResult<Vec<(String, (i64, i64))>> {
         let mut stmt = conn.prepare_cached(sql)?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     };
-    let mut from_drive: HashMap<i64, Vec<String>> = HashMap::new();
-    for (id, start) in starts(
-        "SELECT game_id, started_at FROM play_sessions WHERE source = 'cloud'
-         UNION ALL SELECT copy_id, started_at FROM kept_sessions WHERE source = 'cloud'",
+    let mut from_drive: HashMap<(i64, i64), Vec<String>> = HashMap::new();
+    for (id, span) in spans(
+        "SELECT game_id, started_at, ended_at FROM play_sessions WHERE source = 'cloud' AND ended_at IS NOT NULL
+         UNION ALL SELECT copy_id, started_at, ended_at FROM kept_sessions WHERE source = 'cloud'",
     )? {
-        from_drive.entry(start).or_default().push(id);
+        from_drive.entry(span).or_default().push(id);
     }
     if from_drive.is_empty() {
         return Ok(Vec::new());
     }
     let mut shared = HashSet::new();
-    for (id, start) in starts(
-        "SELECT game_id, started_at FROM play_sessions WHERE source <> 'cloud'
-         UNION ALL SELECT copy_id, started_at FROM kept_sessions WHERE source <> 'cloud'",
+    for (id, span) in spans(
+        "SELECT game_id, started_at, ended_at FROM play_sessions WHERE source <> 'cloud' AND ended_at IS NOT NULL
+         UNION ALL SELECT copy_id, started_at, ended_at FROM kept_sessions WHERE source <> 'cloud'",
     )? {
-        let others = from_drive.get(&start).into_iter().flatten().filter(|other| **other != id);
+        let others = from_drive.get(&span).into_iter().flatten().filter(|other| **other != id);
         shared.extend(others.map(|other| (other.clone(), id.clone())));
     }
     Ok(shared.into_iter().collect())
@@ -1773,6 +1784,23 @@ mod tests {
             assert_eq!(shown(c, &again[0])?, 0);
             answer_copies(c, &again[0], &old, true, 30)?;
             assert_eq!(shown(c, &again[0])?, 20 * H);
+            // Installed through Steam into the same folder later.
+            set_steam_app_id(c, &again[0], 1_145_360)?;
+            assert_eq!(shown(c, &again[0])?, 20 * H, "still joined");
+            assert_eq!(row_count(c, "copy_answers")?, 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn games_that_only_started_in_the_same_second_are_not_taken_for_one() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (repack, steam) = two_copies(c)?;
+            c.execute("UPDATE games SET title = 'Another Game' WHERE id = ?1", [&steam])?;
+            let span = PlaySpan { started_at: 1_000, ended_at: 1_000 + H, duration_secs: H, steam_app: Some(0) };
+            import_sessions(c, &steam, &[span])?;
+            assert!(get_game(c, &repack)?.copies.is_none_or(|g| g.offered.is_empty()));
             Ok(())
         })
     }
