@@ -942,6 +942,12 @@ impl CloudSave {
                 report.stopped = true;
                 break;
             }
+            // Mixed saves would go up as the newest version, the one to restore.
+            let id = game.id.clone();
+            if self.db.run(move |c| is_cut_off(c, &id)).await? {
+                report.skipped += 1;
+                continue;
+            }
             match self.run_backup(game, Unchanged::Skip, &run.cancel.child()).await {
                 Ok(Some(r)) if r.uploaded => report.uploaded += 1,
                 Ok(Some(_)) => report.unchanged += 1,
@@ -1106,7 +1112,7 @@ impl CloudSave {
                             fingerprint: &fingerprint,
                             at: created_at,
                         };
-                        repo::record_backup(c, &mark, &row, &outcome.pruned, unix_now())
+                        record_upload(c, &mark, &row, &outcome.pruned, unchanged != Unchanged::Skip, unix_now())
                     })
                     .await?;
                 tracing::info!(game_id = %game.id, pruned, "save snapshot uploaded");
@@ -1922,6 +1928,23 @@ fn visible_archives(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
     Ok(repo::standalones(c)?.into_iter().filter(|a| !owned.contains(&manifest::normalize_title(&a.title))).collect())
 }
 
+/// Whether a restore of the game was cut off and nothing has settled it since.
+fn is_cut_off(c: &rusqlite::Connection, game_id: &str) -> AppResult<bool> {
+    Ok(repo::config(c, game_id)?.is_some_and(|cfg| matches!(cfg.last_error, Some(SaveError::RestoreCut { .. }))))
+}
+
+/// An upload went through. After a restore that was cut off, only a backup
+/// `asked` for this game ends the warning: one made by itself after the game
+/// closed says nothing about whether the saves are still mixed.
+fn record_upload(c: &mut rusqlite::Connection, mark: &BackupMark<'_>, uploaded: &Snapshot, pruned: &[String], asked: bool, now: i64) -> AppResult<()> {
+    let cut = repo::config(c, mark.game_id)?.and_then(|cfg| cfg.last_error).filter(|error| !asked && matches!(error, SaveError::RestoreCut { .. }));
+    repo::record_backup(c, mark, uploaded, pruned, now)?;
+    if cut.is_some() {
+        repo::update_config(c, mark.game_id, now, |cfg| cfg.last_error = cut)?;
+    }
+    Ok(())
+}
+
 /// What "back up all" covers: every library game the user has not ignored,
 /// and the uninstalled saves backed up before.
 fn backup_all_subjects(c: &rusqlite::Connection) -> AppResult<Vec<GameRef>> {
@@ -2416,6 +2439,27 @@ mod tests {
             repo::record_unchanged(c, "g", "f", 60)?;
             repo::set_backup_error(c, "g", "Ağ yok", 70)?;
             assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error), Some(SaveError::Text("Ağ yok".into())));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn only_a_backup_the_user_asked_for_ends_the_warning_of_a_cut_off_restore() -> AppResult<()> {
+        let db = database_with_game("g", "Hades")?;
+        db.run_blocking(|c| {
+            assert!(!is_cut_off(c, "g")?);
+            let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: None, from: None };
+            note_cut_off(c, &restore, 15, 20)?;
+            let mark = BackupMark { game_id: "g", folder_id: "f", local_hash: "h", fingerprint: "p", at: 30 };
+            record_upload(c, &mark, &snap("s1", "g", "Hades", 30), &[], false, 30)?;
+            assert!(is_cut_off(c, "g")?, "backed up by itself after the game closed");
+            assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_backup_at), Some(30));
+            record_upload(c, &mark, &snap("s2", "g", "Hades", 40), &[], true, 40)?;
+            assert!(!is_cut_off(c, "g")?);
+            // Any other failure ends with the next upload, whoever asked.
+            repo::set_backup_error(c, "g", "Ağ yok", 50)?;
+            record_upload(c, &mark, &snap("s3", "g", "Hades", 60), &[], false, 60)?;
+            assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error), None);
             Ok(())
         })
     }
