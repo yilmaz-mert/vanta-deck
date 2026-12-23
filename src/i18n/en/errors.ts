@@ -13,6 +13,8 @@ export const errors: Messages["errors"] = {
   metadataTimeout: (secs: number) => `Couldn't get the metadata within ${secs} seconds; nobody may be sharing it right now`,
   setupOpen: "The setup program is still open; nothing was deleted. Try again once the install is done and its window is closed.",
   partialOccupied: "This folder now holds a download or a game of your library; nothing was deleted.",
+  notPaused: (count: number) => `Downloads that could not be paused: ${count}`,
+  notResumed: (count: number) => `Downloads that could not be resumed: ${count}`,
   restoreCut: "The restore was cut off. Old and new saves may be mixed. Restore the backup again before you open the game.",
   googleClientMissing: "This build has no Google client, so Google Drive can't be reached. Your connection was not removed.",
   launchArgsControl: "Launch arguments can't contain line breaks or control characters",

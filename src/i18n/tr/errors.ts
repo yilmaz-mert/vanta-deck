@@ -16,6 +16,8 @@ export const errors = {
   metadataTimeout: (secs: number) => `Meta veri ${secs} saniyede alınamadı; şu an paylaşan kimse olmayabilir`,
   setupOpen: "Kurulum programı hâlâ açık; hiçbir şey silinmedi. Kurulum bitip pencere kapanınca yeniden dene.",
   partialOccupied: "Bu klasörde artık bir indirme ya da kütüphanendeki bir oyun var; hiçbir şey silinmedi.",
+  notPaused: (count: number) => `${count} indirme duraklatılamadı`,
+  notResumed: (count: number) => `${count} indirme sürdürülemedi`,
   /** Stands in the game's row until a restore or a backup of it went through. */
   restoreCut: "Geri yükleme yarım kaldı. Eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.",
   googleClientMissing: "Bu derlemede Google istemcisi yok; Google Drive'a ulaşılamıyor. Bağlantın silinmedi.",

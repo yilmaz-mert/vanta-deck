@@ -25,8 +25,8 @@ export const tray: Messages["tray"] = {
   resumeAll: "Resume all downloads",
   pause: "Pause",
   resume: "Resume",
-  pauseFailed: "Couldn't pause the downloads",
-  resumeFailed: "Couldn't resume the downloads",
+  pauseFailed: "Not all downloads were paused",
+  resumeFailed: "Not all downloads were resumed",
   modeDid: {
     downloads: "downloads paused",
     power: "power plan high",

@@ -55,6 +55,8 @@ test("every code Rust sends has a text in both languages", () => {
     ["torrent.metadataTimeout", { secs: 25 }],
     ["torrent.setupOpen", {}],
     ["torrent.partialOccupied", {}],
+    ["torrent.notPaused", { count: 2 }],
+    ["torrent.notResumed", { count: 1 }],
     ["cloud.clientMissing", {}],
     ["cloud.restoreCut", {}],
     ["library.ignoreInvalid", {}],

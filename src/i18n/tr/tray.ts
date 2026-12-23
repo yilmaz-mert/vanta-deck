@@ -26,8 +26,8 @@ export const tray = {
   resumeAll: "Tüm indirmeleri sürdür",
   pause: "Duraklat",
   resume: "Sürdür",
-  pauseFailed: "İndirmeler duraklatılamadı",
-  resumeFailed: "İndirmeler sürdürülemedi",
+  pauseFailed: "İndirmelerin hepsi duraklatılamadı",
+  resumeFailed: "İndirmelerin hepsi sürdürülemedi",
   /** What game mode did, joined into one sentence. */
   modeDid: {
     downloads: "indirmeler durdu",

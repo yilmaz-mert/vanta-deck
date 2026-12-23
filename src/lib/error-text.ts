@@ -72,6 +72,10 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.setupOpen;
     case "torrent.partialOccupied":
       return e.partialOccupied;
+    case "torrent.notPaused":
+      return withValue("count", e.notPaused);
+    case "torrent.notResumed":
+      return withValue("count", e.notResumed);
     case "cloud.restoreCut":
       return e.restoreCut;
     case "cloud.clientMissing":

@@ -1420,8 +1420,9 @@ impl Library {
         let library = self.clone();
         tauri::async_runtime::spawn(async move {
             loop {
-                // A game that runs is the last one played, before its session is counted.
-                let playing = library.running().into_iter().max_by_key(|status| status.started_at).map(|status| status.game_id);
+                // A game that runs is the last one played, before its session is counted; of two,
+                // the one the tray widget puts in front: it has run longest.
+                let playing = library.running().into_iter().min_by_key(|status| status.started_at).map(|status| status.game_id);
                 match library.db.run(move |c| repo::last_game(c, playing.as_deref())).await {
                     Ok(game) => tray_menu::last_game(&library.app, game.map(|GameName { id, title }| LastGame { id, title })),
                     Err(err) => tracing::warn!(error = %err, "could not read which game was played last"),
