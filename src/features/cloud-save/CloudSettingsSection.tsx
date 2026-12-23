@@ -232,7 +232,7 @@ function DisconnectDialog({ open, onClose }: { open: boolean; onClose: () => voi
           </DialogBody>
         ) : null}
         <DialogFooter className="justify-end">
-          <Button onClick={onClose} disabled={busy}>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
             {t.common.cancel}
           </Button>
           <Button variant="danger" disabled={busy} onClick={() => void disconnect()}>

@@ -94,7 +94,7 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
           />
         </Field>
         <div className="flex min-h-9 items-center gap-3">
-          <Button type="submit" variant="primary" disabled={!dirty || saving}>
+          <Button type="submit" disabled={!dirty || saving}>
             {saving ? <VantaLoader tone="mono" /> : null}
             {common.save}
           </Button>

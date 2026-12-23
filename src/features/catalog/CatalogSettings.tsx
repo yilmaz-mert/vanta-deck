@@ -380,7 +380,7 @@ function RemoveSourceDialog({
             <Button variant="ghost" autoFocus onClick={onClose} disabled={removing}>
               {t.common.cancel}
             </Button>
-            <Button variant="primary" onClick={onRemove} disabled={removing}>
+            <Button variant="danger" onClick={onRemove} disabled={removing}>
               {removing ? <VantaLoader tone="mono" /> : <Trash2 />}
               {s.remove}
             </Button>

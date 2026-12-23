@@ -75,7 +75,7 @@ export function AddGameDialog() {
             </Field>
           </DialogBody>
           <DialogFooter className="justify-end">
-            <Button onClick={() => setAddOpen(false)} disabled={saving}>
+            <Button variant="ghost" onClick={() => setAddOpen(false)} disabled={saving}>
               {t.common.cancel}
             </Button>
             <Button type="submit" variant="primary" disabled={!exePath || saving}>

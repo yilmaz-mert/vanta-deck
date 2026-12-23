@@ -144,7 +144,7 @@ export function StoreFindDialog({ onClose }: { onClose: (added: boolean) => void
         </DialogBody>
         <DialogFooter>
           <p className="mr-auto text-[12px] text-faint">{s.untouched}</p>
-          <Button disabled={adding} onClick={() => onClose(false)}>
+          <Button variant="ghost" disabled={adding} onClick={() => onClose(false)}>
             {t.common.cancel}
           </Button>
           <Button variant="primary" disabled={picked.size === 0 || adding} onClick={() => void add()}>

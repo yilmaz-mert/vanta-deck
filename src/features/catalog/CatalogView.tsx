@@ -319,11 +319,12 @@ function Pager({ page, pages, onGo }: { page: number; pages: number; onGo: (page
         <Button
           key={n}
           size="sm"
-          variant={n === page ? "primary" : "ghost"}
+          variant={n === page ? "secondary" : "ghost"}
           aria-current={n === page ? "page" : undefined}
           aria-label={p.pageOf(n, pages)}
           onClick={() => n !== page && onGo(n)}
-          className="numeric min-w-9"
+          // The same frame, unseen: no number gets wider when it is the current one.
+          className={cn("numeric min-w-9", n !== page && "border border-transparent")}
         >
           {n}
         </Button>
@@ -402,7 +403,7 @@ function CatalogCard({ item }: { item: CatalogItem }) {
         </p>
         <div className="mt-auto flex flex-col gap-1.5 pt-3">
           {action === "torrent" ? (
-            <Button size="sm" variant="primary" className="w-full" onClick={send}>
+            <Button size="sm" variant="secondary" className="w-full" onClick={send}>
               <Download aria-hidden />
               {p.sendToTorrent}
             </Button>

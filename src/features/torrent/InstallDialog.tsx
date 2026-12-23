@@ -822,7 +822,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button variant="ghost" autoFocus onClick={() => setPartial(null)} disabled={cleaningPartial}>
               {t.common.back}
             </Button>
-            <Button variant="primary" onClick={() => void cleanPartial(partial.target)} disabled={cleaningPartial}>
+            <Button variant="danger" onClick={() => void cleanPartial(partial.target)} disabled={cleaningPartial}>
               {cleaningPartial ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
               {e.yesCleanPartial}
             </Button>
@@ -832,7 +832,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Button variant="ghost" onClick={() => setConfirmClean(false)} disabled={cleaning}>
               {t.common.back}
             </Button>
-            <Button variant="primary" onClick={() => void clean()} disabled={cleaning}>
+            <Button variant="danger" onClick={() => void clean()} disabled={cleaning}>
               {cleaning ? <VantaLoader size={16} tone="mono" /> : <Trash2 />}
               {i.yesClean}
             </Button>

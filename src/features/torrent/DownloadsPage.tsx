@@ -282,7 +282,7 @@ function AddPanel() {
             autoComplete="off"
           />
         </Field>
-        <Button type="submit" variant="primary" disabled={busy || link.trim() === ""}>
+        <Button type="submit" disabled={busy || link.trim() === ""}>
           {busy ? <VantaLoader size={16} tone="mono" /> : <Magnet />}
           {t.preview}
         </Button>
@@ -644,16 +644,10 @@ function EmptyDownloads() {
           <p className="mt-1.5 max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">
             {t.emptyBody}
           </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => navigate("catalog")}>
-              {t.browseRepacks}
-              <ArrowRight aria-hidden />
-            </Button>
-            <Button onClick={() => void pickTorrentFile()}>
-              <FileDown />
-              {t.pickTorrent}
-            </Button>
-          </div>
+          <Button variant="primary" className="mt-4" onClick={() => navigate("catalog")}>
+            {t.browseRepacks}
+            <ArrowRight aria-hidden />
+          </Button>
         </div>
       </div>
       <dl className="grid grid-cols-1 content-center gap-3 border-t border-card-border p-6 text-[13px] @3xl:border-t-0 @3xl:border-l">

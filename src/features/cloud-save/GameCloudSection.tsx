@@ -1,6 +1,6 @@
 import { CloudUpload, EyeOff, FilePlus2, FolderPlus, FolderSearch, HardDriveDownload, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { backupGame, formatAgo, formatDateTime, isRestoreCut, mutateCloudGame, saveErrorText, useCloud } from "@/app/cloud";
+import { backupGame, formatAgo, formatDateTime, mutateCloudGame, saveErrorText, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
@@ -240,8 +240,6 @@ function SummaryPanel({
             title={game.title}
             job={job}
             active={active}
-            // Mixed saves are not to become the newest version by habit: the versions below come first.
-            variant={isRestoreCut(game) ? "secondary" : "primary"}
             size="sm"
             disabled={game.paths.length === 0}
             onBackup={() => void backupGame({ gameId: game.gameId, title: game.title })}

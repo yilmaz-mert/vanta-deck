@@ -153,7 +153,7 @@ function DetailsForm({ game, busy, setBusy, details, onEdit, onClose }: DetailsP
         )}
       </DialogBody>
       <DialogFooter className="justify-end">
-        <Button onClick={onClose} disabled={busy}>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
           {t.common.cancel}
         </Button>
         <Button type="submit" variant="primary" disabled={busy || title.trim() === ""}>

@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
 import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
-import { BackupButton, CELL, Glow, JobBar, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, SnapshotSlots, useAskedFor } from "./parts";
+import { BackupButton, CELL, Glow, JobBar, needsBackup, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, SnapshotSlots, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 export function CloudSavePage() {
@@ -381,6 +381,7 @@ function GameRow({ game }: { game: CloudGame }) {
           job={job}
           active={active}
           size="sm"
+          variant={needsBackup(game) ? "secondary" : "ghost"}
           className={CELL.action}
           disabled={game.state === "noFiles"}
           aria-label={p.backupOf(game.title)}

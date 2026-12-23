@@ -46,7 +46,7 @@ function ConfirmContent({ update }: { update: TorrentInspectUpdate }) {
             </p>
           </DialogBody>
           <DialogFooter className="justify-end">
-            <Button onClick={closeConfirm}>{t.torrent.confirm.cancel}</Button>
+            <Button variant="ghost" onClick={closeConfirm}>{t.torrent.confirm.cancel}</Button>
           </DialogFooter>
         </DialogContent>
       );

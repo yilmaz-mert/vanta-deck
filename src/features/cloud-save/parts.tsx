@@ -110,7 +110,7 @@ export function BackupButton({
   const done = !active && (job?.phase === "done" || job?.phase === "restored" || job?.phase === "unchanged");
   return (
     <span className={cn("inline-grid", className)}>
-      <Button size={button.size} variant={stoppable ? button.variant : undefined} tabIndex={-1} aria-hidden className={cn(PLACE, "invisible")}>
+      <Button size={button.size} tabIndex={-1} aria-hidden className={cn(PLACE, "invisible")}>
         <CloudUpload />
         {stoppable ? children : cancel}
       </Button>
@@ -118,7 +118,7 @@ export function BackupButton({
         <CancelButton gameId={gameId} title={title} size={button.size} className={PLACE} />
       ) : (
         // A press while it turns is not a second backup. It dims only for work that lasts.
-        <Button {...button} className={PLACE} title={hint} disabled={disabled || (active && steady)} aria-busy={active} onClick={() => (active ? undefined : onBackup())}>
+        <Button {...button} className={cn(PLACE, button.variant === "ghost" && QUIET)} title={hint} disabled={disabled || (active && steady)} aria-busy={active} onClick={() => (active ? undefined : onBackup())}>
           {active || done ? <VantaLoader tone="mono" done={done} /> : <CloudUpload />}
           {children}
         </Button>
@@ -128,6 +128,12 @@ export function BackupButton({
 }
 
 const PLACE = "col-start-1 row-start-1";
+/** The frame of the filled look, unseen, so neither is wider; and a hover that shows on a row that lights up itself. */
+const QUIET = "border border-transparent hover:bg-elevated-hover";
+
+/** Only such a row keeps the filled button: on the others a press would answer "up to date". */
+export const needsBackup = (game: Pick<CloudGame, "state" | "lastError">): boolean =>
+  game.state === "changed" || game.state === "neverBackedUp" || game.lastError !== null;
 
 /** Mounted only while the backup runs: a press lasts until it has stopped. */
 function CancelButton({ gameId, title, ...props }: { gameId: string; title: string } & Pick<ButtonProps, "className" | "size">) {
@@ -205,7 +211,7 @@ export function SaveStateLabel({ game, job, className }: { game: Pick<CloudGame,
     const active = isActivePhase(job.phase);
     const tone = job.phase === "failed" || job.phase === "restoreCut" ? "warn" : active || job.phase === "cancelled" ? "idle" : "ok";
     return (
-      <span className={cn("inline-flex items-center gap-1.5 text-[12px]", active ? "text-brand" : "text-muted-foreground", className)}>
+      <span className={cn("inline-flex items-center gap-1.5 text-[12px]", active ? "text-brand" : tone === "warn" ? "text-foreground" : "text-muted-foreground", className)}>
         {active ? <span aria-hidden className="live-dot size-1.5 rounded-full bg-brand" /> : <StatusDot tone={tone} />}
         {t.cloud.phases[job.phase]}
         {job.phase === "uploading" || job.phase === "downloading" ? (
@@ -215,9 +221,10 @@ export function SaveStateLabel({ game, job, className }: { game: Pick<CloudGame,
     );
   }
   const cut = isRestoreCut(game);
+  const tone = cut ? "warn" : STATE_TONE[game.state];
   return (
-    <span className={cn("inline-flex items-center gap-1.5 text-[12px] text-muted-foreground", className)}>
-      <StatusDot tone={cut ? "warn" : STATE_TONE[game.state]} />
+    <span className={cn("inline-flex items-center gap-1.5 text-[12px]", tone === "warn" ? "text-foreground" : "text-muted-foreground", className)}>
+      <StatusDot tone={tone} />
       {cut ? t.cloud.phases.restoreCut : t.cloud.states[game.state]}
     </span>
   );

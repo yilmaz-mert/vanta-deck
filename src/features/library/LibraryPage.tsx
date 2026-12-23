@@ -62,6 +62,8 @@ function LibraryGridView() {
   // the grid; only the deferred render does, once.
   const visible = useMemo(() => filterByStore(selectGames(games, deferredQuery, sort), store), [games, deferredQuery, sort, store]);
   const desktop = load !== "offline";
+  // Known to be empty: the three ways in then stand under the drawing, not in the header as well.
+  const empty = load !== "loading" && games.length === 0;
   const sourceName = (key: StoreFilter) => (key === "all" ? l.allStores : key === "other" ? l.otherSource : STORE_NAME[key].split(" ")[0]);
 
   return (
@@ -70,20 +72,22 @@ function LibraryGridView() {
         title={l.title}
         description={l.description}
         actions={
-          <>
-            <Button disabled={!desktop} onClick={() => setFinding(true)}>
-              <StoreIcon />
-              {l.findStores}
-            </Button>
-            <Button disabled={!desktop} onClick={() => setAddOpen(true)}>
-              <FilePlus2 />
-              {l.addGame}
-            </Button>
-            <Button variant="primary" disabled={!desktop} onClick={() => void pickAndScan()}>
-              <FolderSearch />
-              {l.scanFolder}
-            </Button>
-          </>
+          empty ? null : (
+            <>
+              <Button disabled={!desktop} onClick={() => setFinding(true)}>
+                <StoreIcon />
+                {l.findStores}
+              </Button>
+              <Button disabled={!desktop} onClick={() => setAddOpen(true)}>
+                <FilePlus2 />
+                {l.addGame}
+              </Button>
+              <Button disabled={!desktop} onClick={() => void pickAndScan()}>
+                <FolderSearch />
+                {l.scanFolder}
+              </Button>
+            </>
+          )
         }
       />
 
@@ -138,7 +142,7 @@ function LibraryGridView() {
         />
       </div>
 
-      {load === "loading" ? null : games.length === 0 ? (
+      {load === "loading" ? null : empty ? (
         <EmptyState
           icon={Gamepad2}
           art={desktop ? "library" : undefined}
@@ -150,10 +154,14 @@ function LibraryGridView() {
           }
         >
           {desktop ? (
-            <div className="mt-5 flex gap-3">
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
               <Button variant="primary" onClick={() => void pickAndScan()}>
                 <FolderSearch />
                 {l.scanFolder}
+              </Button>
+              <Button onClick={() => setFinding(true)}>
+                <StoreIcon />
+                {l.findStores}
               </Button>
               <Button onClick={() => setAddOpen(true)}>
                 <FilePlus2 />

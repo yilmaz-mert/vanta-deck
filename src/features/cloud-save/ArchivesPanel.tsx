@@ -14,7 +14,7 @@ import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
-import { BackupButton, CELL, Glow, JobBar, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, useAskedFor } from "./parts";
+import { BackupButton, CELL, Glow, JobBar, needsBackup, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Save folders of games that are not in the library: find, back up, restore, delete from Drive. */
@@ -140,6 +140,7 @@ function ArchiveRow({
             job={job}
             active={active}
             size="sm"
+            variant={needsBackup(archive) ? "secondary" : "ghost"}
             className={CELL.action}
             disabled={!connected || archive.localFiles === 0}
             hint={connected ? undefined : t.archives.connectToBackup}

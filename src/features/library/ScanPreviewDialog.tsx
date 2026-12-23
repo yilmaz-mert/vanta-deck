@@ -201,7 +201,7 @@ export function ScanPreviewDialog({ path }: { path: string }) {
             {s.untouched}
             {state.phase === "ready" && state.stats.foldersHidden > 0 ? ` ${t.library.ignore.hidden(state.stats.foldersHidden)}` : null}
           </p>
-          <Button onClick={closeScan} disabled={importing}>
+          <Button variant="ghost" onClick={closeScan} disabled={importing}>
             {t.common.cancel}
           </Button>
           <Button variant="primary" disabled={selected.length === 0 || importing} onClick={() => void confirm()}>

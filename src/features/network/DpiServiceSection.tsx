@@ -126,7 +126,7 @@ function RemoveDialog() {
           <DialogClose asChild>
             <Button variant="ghost">{m.common.cancel}</Button>
           </DialogClose>
-          <Button className="text-destructive" onClick={() => void uninstallDpi()}>
+          <Button variant="danger" onClick={() => void uninstallDpi()}>
             <Trash2 aria-hidden />
             {t.action}
           </Button>

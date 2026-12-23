@@ -120,7 +120,7 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
             ) : null}
           </DialogBody>
           <DialogFooter className="justify-end">
-            <Button onClick={close} disabled={running}>
+            <Button variant="ghost" onClick={close} disabled={running}>
               {failure !== null || done ? t.common.close : t.common.cancel}
             </Button>
             <Button variant="primary" onClick={() => void run()} disabled={running || done}>
