@@ -976,42 +976,63 @@ impl Torrents {
     }
 
     /// Pauses every download (the user's choice: automation lets go of them).
-    pub async fn pause_all(&self) {
+    /// All are tried; the error says how many still run.
+    pub async fn pause_all(&self) -> AppResult<()> {
         self.let_go(None).await;
-        let Some(session) = self.running() else { return };
+        let Some(session) = self.running() else { return Ok(()) };
+        let runs = |handle: &ManagedTorrent| pauses_with_all(&handle.stats().state, handle.is_paused());
+        let mut failed = 0;
         for handle in handles(&session) {
-            if let Err(err) = session.pause(&handle).await {
+            if runs(&handle)
+                && let Err(err) = session.pause(&handle).await
+            {
                 tracing::debug!(error = %err, "could not pause a download");
+                // It may have stopped by itself in the meantime.
+                failed += usize::from(runs(&handle));
             }
         }
         self.publish_progress(&session);
+        all_done(failed, "torrent.notPaused", "indirme duraklatılamadı")
     }
 
     /// Resumes every paused download that is not complete and tries the
     /// failed ones again, also those that are not in the engine (the user's
-    /// choice: automation lets go of them).
-    pub async fn resume_all(&self) {
+    /// choice: automation lets go of them). All are tried; the error says how
+    /// many did not start.
+    pub async fn resume_all(&self) -> AppResult<()> {
         self.let_go(None).await;
         let waiting: Vec<usize> = lock(&self.inner.not_loaded).iter().map(|waiting| waiting.saved.id).collect();
         // No session to give them to: it would not start for the next one either.
-        if !waiting.is_empty() && self.session().await.is_err() {
-            return;
+        if !waiting.is_empty() {
+            self.session().await?;
         }
+        // By id: one that could not be loaded may be tried once more below.
+        let mut failed = HashSet::new();
         for id in waiting {
             if let Err(err) = self.load_again(id).await {
                 tracing::debug!(error = %err, "could not load a saved download");
+                failed.insert(id);
             }
         }
-        let Some(session) = self.running() else { return };
-        for handle in handles(&session) {
-            let stats = handle.stats();
-            if resumes_with_all(&stats.state, handle.is_paused(), stats.finished)
-                && let Err(err) = start(&session, &handle).await
-            {
-                tracing::debug!(error = %err, "could not resume a download");
+        if let Some(session) = self.running() {
+            for handle in handles(&session) {
+                let stats = handle.stats();
+                if !resumes_with_all(&stats.state, handle.is_paused(), stats.finished) {
+                    continue;
+                }
+                match start(&session, &handle).await {
+                    Ok(()) => {
+                        failed.remove(&handle.id());
+                    }
+                    Err(err) => {
+                        tracing::debug!(error = %err, "could not resume a download");
+                        failed.insert(handle.id());
+                    }
+                }
             }
+            self.publish_progress(&session);
         }
-        self.publish_progress(&session);
+        all_done(failed.len(), "torrent.notResumed", "indirme sürdürülemedi")
     }
 
     // ── Progress ─────────────────────────────────────────────────────────
@@ -2633,6 +2654,22 @@ fn resumes_with_all(state: &TorrentStatsState, paused: bool, finished: bool) -> 
     matches!(state, TorrentStatsState::Error) || (paused && !finished)
 }
 
+/// Whether "Pause all" has anything to do with it: librqbit answers a paused
+/// download, and one that stopped with an error, with an error of its own.
+fn pauses_with_all(state: &TorrentStatsState, paused: bool) -> bool {
+    !paused && !matches!(state, TorrentStatsState::Paused | TorrentStatsState::Error)
+}
+
+/// What a bulk action answers after it has tried every download: `what` is
+/// said of the `failed` ones.
+fn all_done(failed: usize, code: &str, what: &str) -> AppResult<()> {
+    if failed == 0 {
+        return Ok(());
+    }
+    tracing::warn!(failed, code, "some downloads did not follow");
+    Err(AppError::InvalidCoded { message: format!("{failed} {what}"), code: ErrorCode::with(code, "count", failed as u64) })
+}
+
 /// A picked `.torrent`: an absolute path to a file with that extension.
 fn torrent_file_path(raw: &str) -> AppResult<PathBuf> {
     let path = PathBuf::from(raw.trim());
@@ -3256,6 +3293,24 @@ mod tests {
         assert!(resumes_with_all(&TorrentStatsState::Initializing { paused: true }, true, false), "paused while its files were checked");
         assert!(!resumes_with_all(&TorrentStatsState::Paused, true, true), "complete");
         assert!(!resumes_with_all(&live, false, false), "running already");
+    }
+
+    #[test]
+    fn pause_all_leaves_alone_what_does_not_run() {
+        assert!(pauses_with_all(&TorrentStatsState::Live, false));
+        assert!(pauses_with_all(&TorrentStatsState::Initializing { paused: false }, false), "its files are being checked");
+        assert!(!pauses_with_all(&TorrentStatsState::Initializing { paused: true }, true));
+        assert!(!pauses_with_all(&TorrentStatsState::Paused, true));
+        assert!(!pauses_with_all(&TorrentStatsState::Error, false), "it has stopped by itself, and the engine would refuse");
+    }
+
+    #[test]
+    fn a_bulk_action_says_how_many_downloads_did_not_follow() -> Result<(), serde_json::Error> {
+        assert!(all_done(0, "torrent.notPaused", "indirme duraklatılamadı").is_ok());
+        let json = serde_json::to_value(all_done(2, "torrent.notPaused", "indirme duraklatılamadı").err())?;
+        assert_eq!((&json["code"], &json["params"]["count"]), (&"torrent.notPaused".into(), &2.into()));
+        assert_eq!(json["message"], "2 indirme duraklatılamadı");
+        Ok(())
     }
 
     #[test]

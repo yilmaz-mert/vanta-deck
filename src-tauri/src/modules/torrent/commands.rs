@@ -56,16 +56,18 @@ pub async fn torrent_destination_space(torrents: State<'_, Torrents>, destinatio
     torrents.destination_space(destination).await
 }
 
+/// Tries every download; an error (`torrent.notPaused { count }`) says how
+/// many still run.
 #[tauri::command]
 pub async fn torrent_pause_all(torrents: State<'_, Torrents>) -> AppResult<()> {
-    torrents.pause_all().await;
-    Ok(())
+    torrents.pause_all().await
 }
 
+/// Tries every download; an error (`torrent.notResumed { count }`) says how
+/// many did not start.
 #[tauri::command]
 pub async fn torrent_resume_all(torrents: State<'_, Torrents>) -> AppResult<()> {
-    torrents.resume_all().await;
-    Ok(())
+    torrents.resume_all().await
 }
 
 #[tauri::command]
