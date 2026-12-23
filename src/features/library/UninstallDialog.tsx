@@ -1,5 +1,5 @@
 import { AppWindow, CircleAlert, CloudUpload, ExternalLink, FolderOpen, Info, Trash2, TriangleAlert } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { backupGame, loadCloudGames, useCloud } from "@/app/cloud";
 import { attemptDone, formatBytes } from "@/app/library";
 import { closeUninstall, forgetGame, ignoreGame, startUninstall, type UninstallTarget, useUninstall } from "@/app/uninstall";
@@ -13,7 +13,7 @@ import { STORE_NAME } from "@/lib/stores";
 import { errorMessage, ipc, type Store, type UninstallMethod, type UninstallPlan } from "@/lib/tauri";
 import { type RemovalChoice, removalChoice, saveAdvice, type UninstallEnd } from "@/lib/uninstall-rules";
 import { cn } from "@/lib/utils";
-import { innerFolder, storeStillLists } from "./move-rules";
+import { innerFolder, isSteamManaged, storeRecordLeftBehind, storeStillLists } from "./move-rules";
 
 /**
  * The one place a game is removed: from the disk, or only from the library.
@@ -81,9 +81,12 @@ function Removal({ game }: { game: UninstallTarget }) {
 
   const picked = removalChoice(choice, plan, { refused: error !== null, leftover });
   // While the folder is read, the likely answer holds the place of the real one.
-  const likely = plan?.method ?? (game.steamAppId === null ? "own" : "steam");
+  const likely = plan?.method ?? (isSteamManaged(game) ? "steam" : game.store === "xbox" ? "windows" : "own");
   const folder = plan?.folder ?? game.installDir;
-  const inner = leftover ? null : innerFolder(folder);
+  // The record's own folder tells it, so the line stands there before the plan does.
+  const inner = leftover || likely === "steam" || (plan !== null && plan.method !== "folder") ? null : innerFolder(folder);
+  // Steam and Xbox keep the size to themselves.
+  const measured = likely !== "steam" && likely !== "record" && game.store !== "xbox" && error === null;
 
   const start = () => {
     if (plan === null) return;
@@ -94,33 +97,39 @@ function Removal({ game }: { game: UninstallTarget }) {
 
   return (
     <DialogContent title={confirming ? u.confirmTitle : leftover ? u.leftoverTitle(game.title) : u.title(game.title)}>
-      {/* The second question lies over the first and keeps its height, so the footer stays where it was. */}
+      {/* The second question lies over the first and keeps its height, so the footer stays where it was; it is in view however far the first was scrolled. */}
       <DialogBody className="grid">
-        <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", confirming && "invisible")}>
+        <Column reading={plan === null && error === null} className={cn("col-start-1 row-start-1", confirming && "invisible")}>
           {ended ? <Line tone={ended.end === "kept" ? "info" : "warning"}>{endText(u, ended.end, ended.report.left)}</Line> : null}
+          {failure ? <Line tone={failure.declined ? "info" : "error"}>{failure.message}</Line> : null}
           {leftover ? null : <Choices picked={picked} store={game.store} plan={plan} error={error} onPick={setChoice} />}
-          {plan?.unsure ? <Line tone="warning">{u.unsure}</Line> : null}
-          <PlanFacts folder={folder} plan={plan} measured={likely !== "steam" && likely !== "record" && error === null} />
-          {/* Both answers' notes share one place: choosing moves nothing. */}
-          <div className="grid">
-            <div className={cn("col-start-1 row-start-1 min-w-0 space-y-4", picked !== "disk" && "invisible")}>
-              {plan !== null && plan.links > 0 && plan.method === "folder" ? <Line tone="info">{u.links(plan.links)}</Line> : null}
-              {inner !== null && plan?.method === "folder" ? <Line tone="warning">{t.library.innerFolder(inner)}</Line> : null}
-              {error === null ? <SavesNote game={game} folder={folder} method={likely} /> : null}
-              {failure ? <Line tone={failure.declined ? "info" : "error"}>{failure.message}</Line> : null}
-              {leftover ? null : likely === "steam" || likely === "windows" ? (
-                <Line tone="info">{u.leavesBySelf}</Line>
-              ) : (
-                <Check checked={keepRecord} onChange={setKeepRecord} label={u.keepRecord} hint={u.keepRecordHint} />
-              )}
+          {leftover && plan?.unsure ? <Line tone="warning">{u.how.folderUnsure}</Line> : null}
+          {/* Above the long parts: in the smallest window too, no answer is given without having seen it. */}
+          <SavesNote game={game} folder={folder} method={likely} alarmed={picked === "disk"} />
+          {/* Both answers' own options share one place: choosing moves nothing. */}
+          {leftover ? null : (
+            <div className="grid">
+              <div className={cn("col-start-1 row-start-1 min-w-0", picked !== "disk" && "invisible")}>
+                {likely === "steam" || likely === "windows" ? (
+                  <Line tone="info">{u.leavesBySelf}</Line>
+                ) : (
+                  <Check checked={keepRecord} onChange={setKeepRecord} label={u.keepRecord} hint={u.keepRecordHint} />
+                )}
+              </div>
+              <div className={cn("col-start-1 row-start-1 min-w-0", picked !== "library" && "invisible")}>
+                <Check checked={notGame} onChange={setNotGame} label={u.notGame} hint={u.notGameHint} />
+              </div>
             </div>
-            <div className={cn("col-start-1 row-start-1 min-w-0", picked !== "library" && "invisible")}>
-              <Check checked={notGame} onChange={setNotGame} label={u.notGame} hint={u.notGameHint} />
+          )}
+          <PlanFacts folder={folder} plan={plan} measured={measured} />
+          {inner !== null && error === null ? (
+            <div className={cn(picked !== "disk" && "invisible")}>
+              <Line tone="warning">{t.library.innerFolder(inner)}</Line>
             </div>
-          </div>
-        </div>
+          ) : null}
+        </Column>
         {confirming && plan !== null ? (
-          <div className="col-start-1 row-start-1 min-w-0">
+          <div className="sticky top-0 col-start-1 row-start-1 min-w-0 self-start">
             <p className="text-[13px] leading-relaxed text-foreground tabular-nums">{u.confirmBody(formatCount(plan.files), formatBytes(plan.bytes))}</p>
             <p className="numeric mt-3 rounded-lg border border-hairline bg-canvas px-3 py-2 text-[12px] break-all text-foreground select-text">{plan.folder}</p>
             {keepRecord ? null : <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">{u.recordToo}</p>}
@@ -170,12 +179,31 @@ function Removal({ game }: { game: UninstallTarget }) {
 /** One width for the last button, whatever it says. */
 const ACTION = "min-w-48";
 
+/**
+ * The first question. What the plan says may need less room than was kept for
+ * it: the column gets no lower then, so the buttons stay under the pointer.
+ */
+function Column({ reading, className, children }: { reading: boolean; className?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [floor, setFloor] = useState<number>();
+  useLayoutEffect(() => {
+    // Not `offsetHeight`, which rounds, nor the box on the screen, which opens scaled.
+    if (reading && box.current) setFloor(Number.parseFloat(getComputedStyle(box.current).height));
+  });
+  return (
+    <div ref={box} className={cn("min-w-0 space-y-4", className)} style={{ minHeight: reading ? undefined : floor }}>
+      {children}
+    </div>
+  );
+}
+
 /** What "remove" means this time. Each answer says its consequence in one line. */
 function Choices({ picked, store, plan, error, onPick }: { picked: RemovalChoice; store: Store | null; plan: UninstallPlan | null; error: string | null; onPick: (choice: RemovalChoice) => void }) {
   const u = useT().library.uninstall;
   const unavailable = error !== null || plan?.method === "record";
+  const unsure = error === null && plan?.unsure === true;
   const options: { id: RemovalChoice; label: string; text: string; disabled: boolean }[] = [
-    { id: "disk", label: u.disk, text: error ?? (plan ? howText(u, plan, store) : u.diskReading), disabled: unavailable },
+    { id: "disk", label: u.disk, text: error ?? (plan ? howText(u, plan, store) : storeRecordLeftBehind(store) ? u.diskReadingStore(STORE_NAME[store]) : u.diskReading), disabled: unavailable },
     { id: "library", label: u.library, text: u.libraryHint, disabled: false },
   ];
   return (
@@ -199,7 +227,18 @@ function Choices({ picked, store, plan, error, onPick }: { picked: RemovalChoice
           />
           <span className="min-w-0">
             <span className={cn("block text-[13px] font-medium", disabled ? "text-muted-foreground" : "text-foreground")}>{label}</span>
-            <span className="mt-0.5 block text-[12px] leading-relaxed break-words text-muted-foreground">{text}</span>
+            <span className="mt-0.5 grid text-[12px] leading-relaxed break-words text-muted-foreground">
+              <span className={cn("col-start-1 row-start-1 min-w-0", id === "disk" && unsure && "text-foreground")}>
+                {id === "disk" && unsure ? <TriangleAlert className="mr-1.5 mb-0.5 inline size-3.5 text-warning" aria-hidden /> : null}
+                {text}
+              </span>
+              {/* The store is known before the plan is: its longer sentence has its place from the start. */}
+              {id === "disk" && storeRecordLeftBehind(store) ? (
+                <span aria-hidden className="invisible col-start-1 row-start-1">
+                  {u.how.folderStore(STORE_NAME[store])}
+                </span>
+              ) : null}
+            </span>
           </span>
         </label>
       ))}
@@ -234,7 +273,8 @@ function endText(u: Texts, end: UninstallEnd, left: number): string {
   }
 }
 
-function howText(u: Texts, { method, uninstaller }: UninstallPlan, store: Store | null): string {
+function howText(u: Texts, { method, uninstaller, unsure }: UninstallPlan, store: Store | null): string {
+  if (unsure) return u.how.folderUnsure;
   const lists = storeStillLists(store, method);
   if (lists !== null) return u.how.folderStore(STORE_NAME[lists]);
   return method === "own" ? u.how.own(uninstaller) : u.how[method];
@@ -291,7 +331,11 @@ function DiskAction({ plan, leftover, onStart, onAsk }: { plan: UninstallPlan | 
   }
 }
 
-/** The folder as it is now: where, how much and what is in it. Keeps its size while that is read. */
+/**
+ * The folder as it is now: where, how much and what is in it. One size before
+ * and after that is read; a long list (a folder that may hold more than the
+ * game is named in full) scrolls in its place.
+ */
 function PlanFacts({ folder, plan, measured }: { folder: string; plan: UninstallPlan | null; measured: boolean }) {
   const u = useT().library.uninstall;
   return (
@@ -305,9 +349,10 @@ function PlanFacts({ folder, plan, measured }: { folder: string; plan: Uninstall
             {plan ? formatBytes(plan.bytes) : <span className="font-sans text-muted-foreground">{u.measuring}</span>}
           </Fact>
           <Fact term={plan ? u.contents(formatCount(plan.files)) : u.contentsTerm} className="col-span-full">
-            <span className="block max-h-[8lh] min-h-[2lh] overflow-y-auto text-[12px] break-words text-muted-foreground">
+            <span className="block h-[3lh] overflow-y-auto text-[12px] break-words text-muted-foreground">
               {plan?.contents.join(" · ")}
               {plan && plan.moreContents > 0 ? <span className="font-sans"> {u.more(plan.moreContents)}</span> : null}
+              {plan && plan.links > 0 ? <span className="block font-sans">{u.links(plan.links)}</span> : null}
             </span>
           </Fact>
         </>
@@ -316,8 +361,12 @@ function PlanFacts({ folder, plan, measured }: { folder: string; plan: Uninstall
   );
 }
 
-/** Whether the saves go with the folder, and the backup to take first. */
-function SavesNote({ game, folder, method }: { game: UninstallTarget; folder: string; method: UninstallMethod }) {
+/**
+ * Where the saves are and whether they are backed up, whatever is picked: a
+ * game that leaves the library is not backed up any more either. Always two
+ * lines high, so a backup made here moves nothing.
+ */
+function SavesNote({ game, folder, method, alarmed }: { game: UninstallTarget; folder: string; method: UninstallMethod; alarmed: boolean }) {
   const u = useT().library.uninstall;
   const known = useCloud((s) => s.games !== null);
   const saves = useCloud((s) => s.games?.find((g) => g.gameId === game.id) ?? null);
@@ -327,13 +376,15 @@ function SavesNote({ game, folder, method }: { game: UninstallTarget; folder: st
     if (useCloud.getState().games === null) loadCloudGames();
   }, []);
 
-  const advice = known ? saveAdvice(saves, folder, method) : null;
+  // Not read yet: a game nothing is known of says the same, and holds the place.
+  const advice = saveAdvice(saves, folder, method);
   if (advice === null) return null;
+  const warns = alarmed && advice === "insideUnsaved";
   const backingUp = job !== undefined && isActivePhase(job.phase);
   const canBackUp = connected && saves !== null && !saves.ignored && (advice === "insideUnsaved" || advice === "unsaved");
   return (
-    <div className={cn("flex items-center gap-4 rounded-xl border px-4 py-3", advice === "insideUnsaved" ? "border-warning/40 bg-warning/10" : "border-card-border")}>
-      <p className={cn("min-w-0 flex-1 text-[12px] leading-relaxed", advice === "insideUnsaved" ? "text-foreground" : "text-muted-foreground")}>{u.saves[advice]}</p>
+    <div className={cn("flex min-h-[66px] items-center gap-4 rounded-xl border px-4 py-3", warns ? "border-warning/40 bg-warning/10" : "border-card-border", !known && "invisible")}>
+      <p className={cn("min-w-0 flex-1 text-[12px] leading-relaxed", warns ? "text-foreground" : "text-muted-foreground")}>{u.saves[advice]}</p>
       {canBackUp ? (
         <Button size="sm" disabled={backingUp} onClick={() => void backupGame({ gameId: game.id, title: game.title })}>
           {backingUp ? <VantaLoader size={16} tone="mono" /> : <CloudUpload />}

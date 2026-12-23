@@ -46,13 +46,14 @@ const key = (path: string) => `${path.replaceAll("/", "\\").replace(/\\+$/, "").
 const isInside = (path: string, folder: string): boolean => key(path).startsWith(key(folder));
 
 /**
- * What to say about the game's saves before its folder goes.
+ * What to say about the game's saves before the game goes.
  * - `insideUnsaved`: they are in the folder and have no current backup.
  * - `insideSaved`: they are in the folder, the backup is current.
  * - `unsaved`: they are elsewhere and stay, but have no current backup.
- * - `unknown`: no save was found; only worth a word when the folder is deleted.
+ * - `saved`: they are elsewhere and stay, the backup is current.
+ * - `unknown`: no save was found. Not worth a word when Steam removes the game.
  */
-export type SaveAdvice = "insideUnsaved" | "insideSaved" | "unsaved" | "unknown";
+export type SaveAdvice = "insideUnsaved" | "insideSaved" | "unsaved" | "saved" | "unknown";
 
 export function saveAdvice(
   saves: Pick<CloudGame, "paths" | "state"> | null,
@@ -61,11 +62,11 @@ export function saveAdvice(
 ): SaveAdvice | null {
   if (method === "record") return null;
   const found = (saves?.paths ?? []).filter((path) => path.found && path.resolved !== null);
-  if (found.length === 0) return method === "folder" ? "unknown" : null;
+  if (found.length === 0) return method === "steam" ? null : "unknown";
   const inside = found.some((path) => path.resolved !== null && isInside(path.resolved, folder));
   const current = saves?.state === "upToDate";
   if (inside) return current ? "insideSaved" : "insideUnsaved";
-  return current ? null : "unsaved";
+  return current ? "saved" : "unsaved";
 }
 
 /**

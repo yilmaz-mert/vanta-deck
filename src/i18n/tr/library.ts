@@ -223,6 +223,9 @@ export const library = {
     /** The two things "remove" can mean. */
     disk: "Diskten kaldır",
     diskReading: "Nasıl kaldırılacağına bakılıyor…",
+    /** The store is known before the way is: said from the start. No longer than `how.folderStore`. */
+    diskReadingStore: (store: string) =>
+      `Nasıl kaldırılacağına bakılıyor… Klasör silinirse ${store} oyunu kurulu göstermeye devam eder; önce oradan kaldırmayı dene.`,
     library: "Yalnızca kütüphaneden sil",
     libraryHint: "Dosyalara dokunulmaz. Kayıt, oynama süresi ve notlar silinir.",
     notGame: "Bu bir oyun değil",
@@ -237,10 +240,10 @@ export const library = {
       /** `folder`, for a game its store still lists (`storeStillLists`). */
       folderStore: (store: string) =>
         `Oyunun klasörü kalıcı olarak silinir, ama ${store} oyunu kurulu göstermeye devam eder. Önce ${store} içinden kaldırmayı dene.`,
+      /** `folder`, when it may hold more than the game (`UninstallPlan.unsure`). One line, as `folder` is. */
+      folderUnsure: "Klasörün tamamı silinir; içinde oyundan başka şeyler de olabilir.",
       record: "Oyunun klasörü zaten yok.",
     },
-    /** The folder may hold more than the game (`UninstallPlan.unsure`). */
-    unsure: "Bu klasörde oyundan başka şeyler de olabilir. Diskten kaldırırsan aşağıdakilerin hepsi silinir.",
     folder: "Oyun klasörü",
     size: "Boyut",
     contentsTerm: "İçindekiler",
@@ -250,8 +253,9 @@ export const library = {
     keepRecord: "Kütüphanede kalsın",
     keepRecordHint: "Oynama süresi ve notlar silinmez; oyunu yeniden kurunca kaldığı yerden sürer.",
     saves: {
-      insideUnsaved: "Kayıtların bu klasörün içinde ve güncel yedeği yok; klasörle birlikte silinebilir.",
+      insideUnsaved: "Kayıtların bu klasörün içinde ve güncel yedeği yok; klasör silinirse onlar da gider.",
       insideSaved: "Kayıtların bu klasörün içinde; Cloud Save'deki yedeği güncel.",
+      saved: "Kayıtların başka bir klasörde; Cloud Save'deki yedeği güncel.",
       unsaved: "Kayıtların başka bir klasörde, ama Cloud Save'de güncel yedeği yok.",
       unknown: "Bu oyunun kayıtları bulunamadı. Klasörün içinde olabilirler; emin değilsen önce klasöre bak.",
     },

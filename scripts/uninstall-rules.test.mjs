@@ -33,10 +33,11 @@ test("the saves: in the folder, elsewhere or not found", () => {
   assert.equal(saveAdvice(saves("D:\\Games\\Hades\\", "neverBackedUp"), dir, "own"), "insideUnsaved", "the folder itself");
   assert.equal(saveAdvice(saves("D:\\Games\\Hades\\saves", "upToDate"), dir, "folder"), "insideSaved");
   assert.equal(saveAdvice(saves("D:\\Games\\Hades II\\saves", "neverBackedUp"), dir, "folder"), "unsaved", "a longer name is another folder");
-  assert.equal(saveAdvice(saves("C:\\Users\\x\\Saved Games", "upToDate"), dir, "folder"), null);
+  assert.equal(saveAdvice(saves("C:\\Users\\x\\Saved Games", "upToDate"), dir, "folder"), "saved");
   assert.equal(saveAdvice(saves("D:\\Games\\Hades\\saves", "noFiles", false), dir, "folder"), "unknown");
   assert.equal(saveAdvice(null, dir, "folder"), "unknown");
-  assert.equal(saveAdvice(null, dir, "steam"), null, "only worth a word when the whole folder goes");
+  assert.equal(saveAdvice(null, dir, "own"), "unknown", "the same words before and after the plan: nothing moves");
+  assert.equal(saveAdvice(null, dir, "steam"), null, "Steam leaves what it did not install");
   assert.equal(saveAdvice(saves("D:\\Games\\Hades\\saves", "changed"), dir, "record"), null, "there is nothing left to save");
 });
 
