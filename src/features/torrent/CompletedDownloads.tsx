@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { ChainBadge, ChainBody } from "./AutoInstallParts";
 import { isChainBusy } from "./auto-install-view";
 import { CardFoot, FILLED } from "./CardFoot";
-import { asksFirst, type CardState, cardState, setupNote } from "./completed-card";
+import { type CardState, cardState, leadCard, setupNote } from "./completed-card";
 import { stopTitle } from "./InstallEnd";
 import { whyStopped } from "./install-view";
 import { holdsLibraryGame, sharesFolder } from "./library-game";
@@ -41,10 +41,10 @@ const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour:
 export function CompletedDownloads({ items, onInstall }: { items: CompletedDownload[]; onInstall: (item: CompletedDownload) => void }) {
   const t = useT().torrent.completed;
   const [removing, setRemoving] = useState<CompletedDownload | null>(null);
-  // One filled button on the page: the first card that waits for the user.
+  // A filled button only when a single card waits for the user; several look alike.
   const movingId = useReadyMove((s) => s.movingId);
   const games = useLibrary((s) => s.games);
-  const lead = useTorrents((s) => items.find((item) => asksFirst(item, stateOf(item, s.install, movingId, games)))?.id);
+  const lead = useTorrents((s) => leadCard(items, (item) => stateOf(item, s.install, movingId, games))?.id);
   if (items.length === 0) return null;
   return (
     <section className="mt-6" aria-labelledby="completed-heading">

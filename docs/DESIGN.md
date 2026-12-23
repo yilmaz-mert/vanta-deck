@@ -41,7 +41,7 @@ Kısa, sakin, doğrudan. Kullanıcıya ne olduğunu ve ne yapabileceğini söyle
 
 Laboratuvar görüntüsü kullanıcıya gösterilmeden önce bu listeyle değerlendirilir; zayıf madde önce düzeltilir, sonuç mesajda tek satırla söylenir.
 
-1. **Tek birincil eylem:** ekranda dolu vurgulu tek düğme var.
+1. **Tek birincil eylem:** ekranda dolu vurgulu tek düğme var. Aynı işi yapan eşit satır ya da kartlarda biri öne çıkarılmaz: hepsi sade kalır.
 2. **Hiyerarşi:** göz önce o an önemli olana gidiyor.
 3. **Boşluk ritmi:** aynı ilişkideki öğeler aynı aralıkta; sıkışık ya da boşlukta yüzen yer yok.
 4. **Mürekkep yalnızca imza yerinde.**

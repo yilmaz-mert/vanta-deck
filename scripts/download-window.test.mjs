@@ -2,7 +2,7 @@
 // and how a finished download's card stands.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksFirst, cardState, setupNote } from "../src/features/torrent/completed-card.ts";
+import { asksFirst, cardState, leadCard, setupNote } from "../src/features/torrent/completed-card.ts";
 import { fileRole, installerOf, languageOf, leftOut } from "../src/features/torrent/file-roles.ts";
 import { driveOf, mayNotInstall } from "../src/features/torrent/space-check.ts";
 
@@ -93,13 +93,25 @@ test("a chain keeps the card until it is through, then the game has it", () => {
   assert.equal(cardState(item({ autoInstall: chain({ stage: "done" }), installed: INSTALLED }), null, false, false), "installed");
 });
 
-test("the first card that waits for the user gets the filled button", () => {
+test("a card waits for the user when nothing goes on without them", () => {
   const asks = (row) => asksFirst(row, cardState(row, null, false, false));
   assert.equal(asks(item()), true);
   assert.equal(asks(item({ installed: INSTALLED })), false);
   assert.equal(asks(item({ autoInstall: chain({ stage: "installing" }) })), false, "it goes on by itself");
   assert.equal(asks(item({ autoInstall: chain({ stage: "stopped", stop: "permissionDenied" }) })), true);
   assert.equal(asks(item({ autoInstall: chain({ stage: "stopped", stop: "noSpace" }), present: false })), false, "its files are gone");
+});
+
+test("only a card that waits alone gets the filled button", () => {
+  const lead = (...rows) => leadCard(rows, (row) => cardState(row, null, false, false));
+  const waits = item();
+  const stopped = item({ autoInstall: chain({ stage: "stopped", stop: "permissionDenied" }) });
+  const installed = item({ installed: INSTALLED });
+  assert.equal(lead(), null);
+  assert.equal(lead(installed), null);
+  assert.equal(lead(installed, waits), waits, "wherever it stands in the list");
+  assert.equal(lead(waits, installed, item()), null, "equal cards look alike");
+  assert.equal(lead(waits, stopped), null);
 });
 
 test("an installed card says what is still open", () => {

@@ -4,7 +4,8 @@
  * - `cardState`: its state, whatever else is known of it; an install under way
  *   or just ended speaks before what is on the disk.
  * - `asksFirst`: whether nothing goes on with it until the user presses
- *   something. The first such card has the page's filled button.
+ *   something.
+ * - `leadCard`: the card with the page's filled button, if there is one.
  * - `setupNote`: why an installed game's setup files are still there, or its
  *   way into the library is the user's.
  */
@@ -61,6 +62,15 @@ export function asksFirst(item: Item, state: CardState): boolean {
   const chain = item.autoInstall;
   if (chain === null || !item.present || item.setups.length === 0) return false;
   return chain.stage === "needsWizard" || (chain.stage === "stopped" && chain.stop !== "verifyFailed");
+}
+
+/**
+ * The only card that waits for the user. Several wait for the same thing with
+ * equal right, so none of them stands out: their buttons look alike.
+ */
+export function leadCard<T extends Item>(items: readonly T[], stateOf: (item: T) => CardState): T | null {
+  const waiting = items.filter((item) => asksFirst(item, stateOf(item)));
+  return waiting.length === 1 ? (waiting[0] ?? null) : null;
 }
 
 /**
