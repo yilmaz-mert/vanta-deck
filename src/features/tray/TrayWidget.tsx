@@ -1,4 +1,4 @@
-import { LibraryBig, TriangleAlert } from "lucide-react";
+import { ArrowDown, LibraryBig, Pause, Play, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, useCloud } from "@/app/cloud";
 import { ensureGameMode, loadGameMode, setGameMode, useGameMode } from "@/app/game-mode";
@@ -153,19 +153,23 @@ function Header() {
   );
 }
 
-/** The game in front: its cover on the stroke, what it is and the one thing to do with it. */
+/**
+ * The game in front: its cover on the stroke, what it is and the one thing to
+ * do with it. The name starts at the cover's top and what can be done ends at
+ * its foot: a long name grows into the room between, the button stays put.
+ */
 function Front({ game, startedAt }: { game: Game; startedAt: number | null }) {
   return (
     <section className="flex h-[194px] shrink-0 gap-4 px-4 pt-1">
       {/* Over the stroke, so that it stands on it. */}
       <GameCover key={game.id} game={game} eager className={cn(COVER, "z-10 h-full shrink-0 rounded-b-[3px]")} />
-      <div className="flex min-w-0 flex-1 flex-col justify-end pb-3.5">
+      <div className="flex min-w-0 flex-1 flex-col pt-0.5 pb-3.5">
         <h1 aria-live="polite" className={cn("text-[20px] leading-tight font-semibold tracking-[-0.01em] text-foreground", startedAt === null ? "line-clamp-3" : "line-clamp-2")} title={game.title}>
           {game.title}
         </h1>
         {startedAt === null ? (
           <>
-            <WhenPlayed game={game} />
+            <Played game={game} />
             <PlayButton key={game.id} game={game} />
           </>
         ) : (
@@ -179,19 +183,26 @@ function Front({ game, startedAt }: { game: Game; startedAt: number | null }) {
   );
 }
 
-/** "Dün oynandı, toplam 32 dk": a sentence, so its numbers stay in its typeface. */
-function WhenPlayed({ game }: { game: Game }) {
+/** When it was last played and for how long in all; what is not known has no row. */
+function Played({ game }: { game: Game }) {
   const w = useT().tray;
   const total = formatPlaytime(game.totalPlaytimeSecs);
+  if (game.lastPlayedAt === null && total === null) return <p className="mt-3 text-[12px] text-muted-foreground">{w.notPlayed}</p>;
   return (
-    <p className="mt-1 text-[12px] text-muted-foreground">
-      {game.lastPlayedAt === null ? w.notPlayed : w.playedWhen(formatLastPlayed(game.lastPlayedAt))}
-      {total === null ? null : (
+    <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-[12px]">
+      {game.lastPlayedAt === null ? null : (
         <>
-          , <span className="whitespace-nowrap tabular-nums">{w.inTotal(total)}</span>
+          <dt className="text-muted-foreground">{w.lastPlayed}</dt>
+          <dd className="truncate text-foreground tabular-nums first-letter:uppercase">{formatLastPlayed(game.lastPlayedAt)}</dd>
         </>
       )}
-    </p>
+      {total === null ? null : (
+        <>
+          <dt className="text-muted-foreground">{w.totalTime}</dt>
+          <dd className="numeric truncate text-foreground">{total}</dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -204,7 +215,7 @@ function PlayButton({ game }: { game: Game }) {
     setAsked(false);
   };
   return (
-    <Button variant="primary" size="sm" className="mt-4 self-start rounded-sm px-4" disabled={asked} aria-label={t.playTitle(game.title)} onClick={() => void play()}>
+    <Button variant="primary" size="sm" className="mt-auto h-9 w-full rounded-sm" disabled={asked} aria-label={t.playTitle(game.title)} onClick={() => void play()}>
       {t.play}
     </Button>
   );
@@ -215,7 +226,7 @@ function Session({ game, startedAt }: { game: Game; startedAt: number }) {
   const t = useT().library;
   const awaited = useLibrary((s) => game.id in s.awaiting);
   return (
-    <div className="mt-3.5">
+    <div className="mt-auto">
       <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
         <InkArt name="statePlaying" width={16} className="text-brand" />
         <span className="truncate">{awaited ? t.awaiting(awaitedFrom(game)) : t.playing}</span>
@@ -292,13 +303,20 @@ function WorkStroke({ work }: { work: PanelWork }) {
   return <ProgressBar look="shelf" label={w.progress(work.name)} value={work.ratio} state={work.state} work={work.kind} />;
 }
 
-/** Two lines in every state: what and how far, then what is happening and how long still. */
+/** How far, large under the stroke that draws it; what; then how fast and how long still. Each has its place in every state. */
 function WorkText({ work }: { work: PanelWork }) {
   const m = useT();
   const w = m.tray;
+  const word = w.work[work.word];
   const left = work.etaSecs === null ? null : m.torrent.eta.left(formatEta(work.etaSecs));
+  // The arrow and the speed say that it downloads; every other state is said in words.
+  const speed = work.word === "downloading" ? work.speed : null;
   return (
-    <div className="flex min-w-0 flex-1 items-end gap-3 text-[12px] leading-[18px]">
+    <div className="flex min-w-0 flex-1 items-center gap-3 text-[12px] leading-[18px]">
+      {/* As wide as "%100". */}
+      <p className={cn("numeric w-11 shrink-0 text-[20px] leading-none tracking-[-0.05em]", work.ratio === null || work.state === "muted" ? "text-muted-foreground" : work.state === "error" ? "text-destructive" : "text-foreground")}>
+        {work.ratio === null ? "—" : formatWholePercent(Math.floor(work.ratio * 100 + 1e-6))}
+      </p>
       <div className="min-w-0 flex-1">
         <button
           type="button"
@@ -309,31 +327,36 @@ function WorkText({ work }: { work: PanelWork }) {
         >
           {work.name}
         </button>
-        <p className="truncate text-muted-foreground tabular-nums">
-          {w.work[work.word]}
-          {left === null ? null : `, ${left}`}
+        <p className="flex min-w-0 gap-2.5 text-muted-foreground tabular-nums">
+          {speed === null ? (
+            <span className="truncate">{left === null ? word : `${word}, ${left}`}</span>
+          ) : (
+            <>
+              <span className="numeric flex shrink-0 items-center gap-1 text-foreground">
+                <ArrowDown className="size-3 text-work-download" aria-hidden />
+                {formatSpeed(speed)}
+              </span>
+              <span className="truncate">{left ?? word}</span>
+            </>
+          )}
           {work.others > 0 ? (
-            <span className="text-faint" title={w.othersToo(work.others)}>
-              {" "}
+            <span className="shrink-0 text-faint" title={w.othersToo(work.others)}>
               +{work.others}
             </span>
           ) : null}
         </p>
-      </div>
-      <div className="numeric shrink-0 text-right">
-        <p className="text-[13px] text-foreground">{work.ratio === null ? "\u00a0" : formatWholePercent(Math.floor(work.ratio * 100 + 1e-6))}</p>
-        <p className="text-muted-foreground">{work.speed === null ? "\u00a0" : formatSpeed(work.speed)}</p>
       </div>
       {work.action === null ? null : <PauseAll action={work.action} />}
     </div>
   );
 }
 
-/** Pause everything that runs, else resume everything paused (the tray's only download commands). Both words share one place. */
+/** Pause everything that runs, else resume everything paused (the tray's only download commands). One button, one place. */
 function PauseAll({ action }: { action: "pause" | "resume" }) {
   const w = useT().tray;
   const [busy, setBusy] = useState(false);
   const pausing = action === "pause";
+  const Icon = pausing ? Pause : Play;
   const toggle = async () => {
     setBusy(true);
     try {
@@ -345,17 +368,16 @@ function PauseAll({ action }: { action: "pause" | "resume" }) {
     }
   };
   return (
-    <button
-      type="button"
+    <Button
+      size="icon"
+      className="shrink-0 rounded-sm"
       disabled={busy}
       aria-label={pausing ? w.pauseAll : w.resumeAll}
       title={pausing ? w.pauseAll : w.resumeAll}
       onClick={() => void toggle()}
-      className={cn(WORD, "-mr-1.5 grid items-center text-right *:col-start-1 *:row-start-1")}
     >
-      <span className={pausing ? undefined : "invisible"}>{w.pause}</span>
-      <span className={pausing ? "invisible" : undefined}>{w.resume}</span>
-    </button>
+      <Icon className="size-3.5" aria-hidden />
+    </Button>
   );
 }
 

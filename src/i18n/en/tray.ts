@@ -3,8 +3,8 @@ import type { Messages } from "../tr/index.ts";
 export const tray: Messages["tray"] = {
   open: "Open",
   openMain: "Open main window",
-  playedWhen: (when) => `Played ${when}`,
-  inTotal: (time) => `${time} in total`,
+  lastPlayed: "Last played",
+  totalTime: "Total time",
   notPlayed: "Not played yet",
   shelf: "Earlier games",
   bringForward: (title) => `Bring ${title} to the front`,
@@ -23,8 +23,6 @@ export const tray: Messages["tray"] = {
   openDownloads: "Open Downloads",
   pauseAll: "Pause all downloads",
   resumeAll: "Resume all downloads",
-  pause: "Pause",
-  resume: "Resume",
   pauseFailed: "Not all downloads were paused",
   resumeFailed: "Not all downloads were resumed",
   modeDid: {

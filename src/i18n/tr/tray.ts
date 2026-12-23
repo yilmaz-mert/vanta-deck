@@ -2,9 +2,8 @@
 export const tray = {
   open: "Aç",
   openMain: "Ana pencereyi aç",
-  /** `when`: "dün", "3 gün önce", "12 Ara 2026" (the library's own words). */
-  playedWhen: (when: string) => `${when.charAt(0).toLocaleUpperCase("tr")}${when.slice(1)} oynandı`,
-  inTotal: (time: string) => `toplam ${time}`,
+  lastPlayed: "Son oynama",
+  totalTime: "Toplam süre",
   notPlayed: "Henüz oynanmadı",
   shelf: "Önceki oyunlar",
   bringForward: (title: string) => `${title} oyununu öne al`,
@@ -24,8 +23,6 @@ export const tray = {
   openDownloads: "İndirmeler'i aç",
   pauseAll: "Tüm indirmeleri duraklat",
   resumeAll: "Tüm indirmeleri sürdür",
-  pause: "Duraklat",
-  resume: "Sürdür",
   pauseFailed: "İndirmelerin hepsi duraklatılamadı",
   resumeFailed: "İndirmelerin hepsi sürdürülemedi",
   /** What game mode did, joined into one sentence. */
