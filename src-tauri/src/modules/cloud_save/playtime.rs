@@ -46,19 +46,24 @@ struct Entry {
     s: i64,
     e: i64,
     d: i64,
+    /// The Steam app that counted this session too (0 = Steam did not). Left
+    /// out while it is not known; earlier versions skip the key. It is about a
+    /// session of ours: what Steam itself counted is never in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    a: Option<u32>,
 }
 
 /// `a` and `b` as one list, oldest first. One start in both: the longer one
-/// stays (a session the other side saw cut short).
+/// stays (a session the other side saw cut short), and what one of them knows
+/// about Steam is not lost.
 pub fn union(a: &[PlaySpan], b: &[PlaySpan]) -> Vec<PlaySpan> {
     let mut by_start: BTreeMap<i64, PlaySpan> = BTreeMap::new();
     for span in a.iter().chain(b) {
         by_start
             .entry(span.started_at)
             .and_modify(|kept| {
-                if span.duration_secs > kept.duration_secs {
-                    *kept = *span;
-                }
+                let (stays, other) = if span.duration_secs > kept.duration_secs { (*span, *kept) } else { (*kept, *span) };
+                *kept = PlaySpan { steam_app: stays.steam_app.or(other.steam_app), ..stays };
             })
             .or_insert(*span);
     }
@@ -81,7 +86,7 @@ pub fn encode(title: &str, sessions: &[PlaySpan]) -> AppResult<Vec<u8>> {
     let file = File {
         format: FORMAT,
         game_title: title.to_owned(),
-        sessions: sessions[skip..].iter().map(|s| Entry { s: s.started_at, e: s.ended_at, d: s.duration_secs }).collect(),
+        sessions: sessions[skip..].iter().map(|s| Entry { s: s.started_at, e: s.ended_at, d: s.duration_secs, a: s.steam_app }).collect(),
     };
     serde_json::to_vec(&file).map_err(|e| AppError::Integrity(format!("Oynama süresi yazılamadı: {e}")))
 }
@@ -98,7 +103,7 @@ pub fn decode(bytes: &[u8]) -> AppResult<Vec<PlaySpan>> {
         .sessions
         .into_iter()
         .filter(|e| e.s > 0 && e.e >= e.s && e.d >= 0 && e.d <= e.e - e.s + 1)
-        .map(|e| PlaySpan { started_at: e.s, ended_at: e.e, duration_secs: e.d })
+        .map(|e| PlaySpan { started_at: e.s, ended_at: e.e, duration_secs: e.d, steam_app: e.a })
         .take(MAX_SESSIONS)
         .collect();
     Ok(union(&spans, &[]))
@@ -106,10 +111,12 @@ pub fn decode(bytes: &[u8]) -> AppResult<Vec<PlaySpan>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::repo;
     use super::*;
+    use crate::core::db::Db;
 
     fn span(start: i64, secs: i64) -> PlaySpan {
-        PlaySpan { started_at: start, ended_at: start + secs, duration_secs: secs }
+        PlaySpan { started_at: start, ended_at: start + secs, duration_secs: secs, steam_app: None }
     }
 
     #[test]
@@ -139,6 +146,48 @@ mod tests {
         assert_eq!(decode(&bytes)?, sessions);
         let odd = br#"{"format":1,"sessions":[{"s":100,"e":160,"d":60},{"s":50,"e":40,"d":1},{"s":10,"e":20,"d":999},{"s":0,"e":5,"d":5},{"s":7,"e":9,"d":-1}]}"#;
         assert_eq!(decode(odd)?, vec![span(100, 60)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_mark_travels_and_older_files_still_read() -> AppResult<()> {
+        let marked = vec![PlaySpan { steam_app: Some(1_145_360), ..span(100, 60) }, PlaySpan { steam_app: Some(0), ..span(500, 60) }, span(900, 60)];
+        let bytes = encode("Hades", &marked)?;
+        assert_eq!(decode(&bytes)?, marked);
+        assert!(String::from_utf8_lossy(&bytes).contains(r#"{"s":900,"e":960,"d":60}"#), "a session nothing is known about looks as before");
+        assert_eq!(decode(br#"{"format":1,"sessions":[{"s":100,"e":160,"d":60}]}"#)?, vec![span(100, 60)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_known_mark_wins_over_none() {
+        let known = PlaySpan { steam_app: Some(0), ..span(100, 30) };
+        let longer = span(100, 90);
+        let both = vec![PlaySpan { steam_app: Some(0), ..longer }];
+        assert_eq!(union(&[known], &[longer]), both);
+        assert_eq!(union(&[longer], &[known]), both);
+        // Two that disagree: the session that stays says it, and saying it again changes nothing.
+        let steam = PlaySpan { steam_app: Some(7), ..longer };
+        assert_eq!(union(&[known], &[steam]), vec![steam]);
+        assert_eq!(union(&[steam], &[PlaySpan { steam_app: Some(0), ..longer }]), vec![steam]);
+    }
+
+    /// Steam's own number is only for this PC; the marks say what the copy is now.
+    #[test]
+    fn steam_minutes_are_never_in_the_file() -> AppResult<()> {
+        let sessions = Db::open_in_memory()?.run_blocking(|c| {
+            c.execute_batch(
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, steam_app_id) VALUES ('g', 'Hades', 'h.exe', 'D:\\H', 0, 0, 1145360);
+                 INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source, steam_app) VALUES
+                    ('g', 100, 160, 60, 'app', NULL), ('g', 200, 260, 60, 'app', 0), ('g', 300, 360, 60, 'cloud', NULL);
+                 INSERT INTO steam_playtime (app_id, secs, own_secs) VALUES (1145360, 360000, 120);",
+            )?;
+            repo::local_sessions(c, "g")
+        })?;
+        assert_eq!(sessions.iter().map(|s| s.steam_app).collect::<Vec<_>>(), [Some(1_145_360), Some(0), None], "what came from Drive says only what it said there");
+        assert_eq!(total_secs(&sessions), 180);
+        let text = String::from_utf8_lossy(&encode("Hades", &sessions)?).into_owned();
+        assert!(!text.contains("6000"), "{text}");
         Ok(())
     }
 

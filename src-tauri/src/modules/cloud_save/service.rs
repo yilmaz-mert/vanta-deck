@@ -1681,7 +1681,7 @@ impl CloudSave {
 
     /// Brings the game's sessions and its folder's `playtime.json` together:
     /// what Drive has and this PC lacks goes to the library
-    /// (`PlaySessionsFound`), and the union goes up when Drive lacks some.
+    /// (`PlaySessionsFound`), and the union goes up when it says more than Drive.
     /// What other PCs' folders know of the game is part of the union.
     async fn sync_playtime(&self, game: &GameRef, folder: &str) -> AppResult<()> {
         // An uninstalled-save entry has no sessions; its file waits for the game.
@@ -1692,16 +1692,16 @@ impl CloudSave {
         let local = self.db.run(move |c| repo::local_sessions(c, &id)).await?;
         let files = self.drive.playtime_files(folder).await?;
         let mut remote: Vec<PlaySpan> = Vec::new();
-        let mut in_first: Option<usize> = None;
+        let mut in_first: Option<Vec<PlaySpan>> = None;
         let mut unreadable = false;
         for (i, file) in files.iter().enumerate() {
             let bytes = self.drive.read_small(&file.id, playtime::MAX_BYTES).await?;
             match playtime::decode(&bytes) {
                 Ok(spans) => {
-                    if i == 0 {
-                        in_first = Some(spans.len());
-                    }
                     remote = playtime::union(&remote, &spans);
+                    if i == 0 {
+                        in_first = Some(spans);
+                    }
                 }
                 // Maybe a newer format: read what can be, overwrite nothing.
                 Err(err) => {
@@ -1718,7 +1718,7 @@ impl CloudSave {
             self.bus.publish(DomainEvent::PlaySessionsFound { game_id: game.id.clone(), sessions: found });
         }
         let (total, count) = (playtime::total_secs(&merged), merged.len());
-        if !unreadable && count > 0 && (files.len() > 1 || in_first != Some(count)) {
+        if !unreadable && count > 0 && (files.len() > 1 || in_first.as_ref() != Some(&merged)) {
             let body = playtime::encode(&game.title, &merged)?;
             let (total_text, count_text) = (total.to_string(), count.to_string());
             let props = [("vanta_kind", "playtime"), ("vanta_playtime", total_text.as_str()), ("vanta_sessions", count_text.as_str())];

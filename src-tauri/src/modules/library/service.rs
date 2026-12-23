@@ -24,7 +24,7 @@ use super::model::{
 };
 use super::pcgw::{self, PcgwInfo, PcgwSubject, PcgwWeb, ReferenceTarget};
 use super::presence::{self, Finding, Found, Listing};
-use super::repo::{self, NewStoreGame, SlotOutcome, SlotWrite, ToneSource};
+use super::repo::{self, Hours, NewStoreGame, SlotOutcome, SlotWrite, ToneSource};
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
@@ -493,10 +493,13 @@ impl Library {
         let game = self
             .db
             .run(move |c| {
+                let tx = c.transaction()?;
                 if other_game {
-                    repo::forget_pcgw(c, &id)?;
+                    repo::forget_pcgw(&tx, &id)?;
                 }
-                repo::update_details(c, &id, &details, unix_now())
+                let game = repo::update_details(&tx, &id, &details, unix_now())?;
+                tx.commit()?;
+                Ok(game)
             })
             .await?;
         self.changed();
@@ -711,12 +714,23 @@ impl Library {
         Ok(game)
     }
 
-    /// Forgets the game: its record, sessions and cached artwork. The game's
-    /// own files on disk are never touched.
+    /// Forgets the game: its record and cached artwork; its hours are kept
+    /// (`repo::Hours`). The game's own files on disk are never touched.
     pub async fn remove(&self, id: String) -> AppResult<()> {
         self.removable(&id)?;
-        let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
+        let removed = self.forget_record(id).await?;
         self.forget_cached(removed).await
+    }
+
+    async fn forget_record(&self, id: String) -> AppResult<Game> {
+        self.db
+            .run(move |c| {
+                let tx = c.transaction()?;
+                let removed = repo::remove_game(&tx, &id, Hours::Keep, unix_now())?;
+                tx.commit()?;
+                Ok(removed)
+            })
+            .await
     }
 
     fn removable(&self, id: &str) -> AppResult<()> {
@@ -778,8 +792,8 @@ impl Library {
             .await
     }
 
-    /// "Not a game" for a library entry: its record goes (like [`Self::remove`])
-    /// and its folder is hidden from scans, both or neither.
+    /// "Not a game" for a library entry: its record goes with its hours, and
+    /// its folder is hidden from scans, both or neither.
     pub async fn ignore_game(&self, id: String) -> AppResult<Vec<IgnoredPath>> {
         self.removable(&id)?;
         let (removed, left) = self
@@ -788,7 +802,7 @@ impl Library {
                 let tx = c.transaction()?;
                 let path = hideable(&repo::get_game(&tx, &id)?.install_dir, &repo::list_games(&tx)?, Some(&id))?;
                 repo::add_ignored_path(&tx, &path, unix_now())?;
-                let removed = repo::delete_game(&tx, &id)?;
+                let removed = repo::remove_game(&tx, &id, Hours::Forget, unix_now())?;
                 let left = repo::list_ignored_paths(&tx)?;
                 tx.commit()?;
                 Ok((removed, left))
@@ -970,7 +984,7 @@ impl Library {
             self.bus.publish(DomainEvent::GameFolderRemoved { folder: folder.clone() });
         }
         if report.gone && report.left == 0 && !keep_record {
-            let removed = self.db.run(move |c| repo::delete_game(c, &id)).await?;
+            let removed = self.forget_record(id).await?;
             self.forget_cached(removed).await?;
             report.record_removed = true;
         } else {

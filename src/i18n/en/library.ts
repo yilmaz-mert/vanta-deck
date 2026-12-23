@@ -219,9 +219,9 @@ export const library: Messages["library"] = {
     diskReading: "Looking how it can be removed…",
     diskReadingStore: (store) => `Looking how it can be removed… If the folder is deleted, ${store} goes on showing the game as installed; try there first.`,
     library: "Remove from the library only",
-    libraryHint: "The files aren't touched. The record, playtime and notes are deleted.",
+    libraryHint: "The files aren't touched. The record and notes are deleted, the playtime is kept. If you add the game again, you can get it back.",
     notGame: "This isn't a game",
-    notGameHint: "Later scans leave the folder out too. Undo it in Settings → Library.",
+    notGameHint: "Later scans leave the folder out too, and its playtime is deleted. Undo it in Settings → Library.",
     leavesBySelf: "When it's removed, the game leaves the library by itself. Playtime and notes are kept, and come back when you install it again.",
     how: {
       steam: "Steam installed this game, and removes it in its own window.",
@@ -258,7 +258,7 @@ export const library: Messages["library"] = {
     confirmTitle: "Delete the folder permanently?",
     confirmBody: (files, size) =>
       `The folder below is deleted with everything in it (files: ${files}, ${size}). It doesn't go to the Recycle Bin and can't be undone.`,
-    recordToo: "The library record, playtime and notes are deleted too. Backups in Cloud Save stay.",
+    recordToo: "The library record and notes are deleted too. The playtime is kept, and backups in Cloud Save stay.",
     yesDelete: "Yes, delete the folder",
     ownRunning: "Continue in the uninstaller's own window. The folder is read again when it closes.",
     deleting: "Deleting the files…",

@@ -227,9 +227,9 @@ export const library = {
     diskReadingStore: (store: string) =>
       `Nasıl kaldırılacağına bakılıyor… Klasör silinirse ${store} oyunu kurulu göstermeye devam eder; önce oradan kaldırmayı dene.`,
     library: "Yalnızca kütüphaneden sil",
-    libraryHint: "Dosyalara dokunulmaz. Kayıt, oynama süresi ve notlar silinir.",
+    libraryHint: "Dosyalara dokunulmaz. Kayıt ve notlar silinir, oynama süresi saklanır. Oyunu yeniden eklersen süresini geri alabilirsin.",
     notGame: "Bu bir oyun değil",
-    notGameHint: "Klasör sonraki taramalarda da gösterilmez. Geri almak için: Ayarlar → Kütüphane.",
+    notGameHint: "Klasör sonraki taramalarda da gösterilmez, oynama süresi silinir. Geri almak için: Ayarlar → Kütüphane.",
     leavesBySelf: "Kaldırma bitince oyun kütüphaneden kendiliğinden çıkar. Oynama süresi ve notlar saklanır; yeniden kurunca geri gelir.",
     /** One per way (`UninstallMethod`). */
     how: {
@@ -270,7 +270,7 @@ export const library = {
     confirmTitle: "Klasör kalıcı olarak silinsin mi?",
     confirmBody: (files: string, size: string) =>
       `Aşağıdaki klasör, içindeki ${files} dosyayla (${size}) birlikte silinir. Geri Dönüşüm Kutusu'na gitmez, geri alınamaz.`,
-    recordToo: "Kütüphane kaydı, oynama süresi ve notlar da silinir. Cloud Save'deki yedekler kalır.",
+    recordToo: "Kütüphane kaydı ve notlar da silinir. Oynama süresi saklanır, Cloud Save'deki yedekler kalır.",
     yesDelete: "Evet, klasörü sil",
     ownRunning: "Kaldırıcının kendi penceresinde devam et. Kapanınca klasöre yeniden bakılır.",
     deleting: "Dosyalar siliniyor…",

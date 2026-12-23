@@ -527,6 +527,50 @@ const MIGRATIONS: &[&str] = &[
     // when. Only the user sets it; NULL = nothing said.
     "ALTER TABLE games ADD COLUMN play_state TEXT;
      ALTER TABLE games ADD COLUMN play_state_at INTEGER;",
+    // 38 — one game in several copies (`library::copies`), and Steam's own
+    // playtime. Only adds: no row that is there changes.
+    // `play_sessions.steam_app`: the Steam app that counted the session too,
+    // 0 = Steam did not, NULL = as its copy is now (`store_roots::steam_mark`).
+    // `games.origin`: who packed a game without a store ('fitgirl', 'dodi'…).
+    // `kept_copies` / `kept_sessions`: the hours of a game whose record was
+    // deleted, under the id it had; `source` is its store or origin.
+    // `copy_answers`: are these two the same game? `a` and `b` are nodes
+    // ('steam:<app id>' or a copy's id), `a` the smaller one.
+    // `steam_playtime`: what Steam counted (`secs`) and how much of our own
+    // recorded time is in it already (`own_secs`).
+    // `steam_accounts_json`: the accounts the user picked for that.
+    "ALTER TABLE play_sessions ADD COLUMN steam_app INTEGER;
+    ALTER TABLE games ADD COLUMN origin TEXT;
+    CREATE TABLE kept_copies (
+        id           TEXT PRIMARY KEY NOT NULL,
+        title        TEXT NOT NULL,
+        source       TEXT,
+        steam_app_id INTEGER,
+        removed_at   INTEGER NOT NULL
+    );
+    CREATE TABLE kept_sessions (
+        copy_id       TEXT NOT NULL REFERENCES kept_copies(id) ON DELETE CASCADE,
+        started_at    INTEGER NOT NULL,
+        ended_at      INTEGER NOT NULL,
+        duration_secs INTEGER NOT NULL,
+        source        TEXT NOT NULL,
+        steam_app     INTEGER
+    );
+    CREATE INDEX idx_kept_sessions_copy ON kept_sessions(copy_id);
+    CREATE TABLE copy_answers (
+        a           TEXT NOT NULL,
+        b           TEXT NOT NULL,
+        same        INTEGER NOT NULL,
+        answered_at INTEGER NOT NULL,
+        PRIMARY KEY (a, b),
+        CHECK (a < b)
+    );
+    CREATE TABLE steam_playtime (
+        app_id   INTEGER PRIMARY KEY,
+        secs     INTEGER NOT NULL,
+        own_secs INTEGER NOT NULL
+    );
+    ALTER TABLE library_settings ADD COLUMN steam_accounts_json TEXT NOT NULL DEFAULT '[]';",
 ];
 
 #[derive(Clone)]
@@ -762,6 +806,38 @@ mod tests {
         let ignored: i64 = conn.query_row("SELECT ignored FROM game_save_configs WHERE game_id = 'a'", [], |r| r.get(0))?;
         assert_eq!(ignored, 0);
         Ok(())
+    }
+
+    #[test]
+    fn a_library_from_before_the_kept_hours_stays_as_it_was() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let before = MIGRATIONS.iter().position(|sql| sql.contains("CREATE TABLE kept_copies")).unwrap_or_default();
+        for sql in &MIGRATIONS[..before] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", i64::try_from(before).unwrap_or(0))?;
+        insert_game(&conn, "g", "D:\\S\\steamapps\\common\\Hades\\h.exe")?;
+        conn.execute("UPDATE games SET steam_app_id = 1145360, total_playtime_secs = 60, updated_at = 7", [])?;
+        conn.execute("INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs) VALUES ('g', 1, 61, 60)", [])?;
+        conn.execute("UPDATE library_settings SET capture_external = 0", [])?;
+        let db = Db::configure(conn)?;
+        assert_eq!(user_version(&db)?, latest());
+        db.run_blocking(|c| {
+            let game: (i64, i64, i64, Option<String>) =
+                c.query_row("SELECT steam_app_id, total_playtime_secs, updated_at, origin FROM games", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            assert_eq!(game, (1_145_360, 60, 7, None));
+            let session: (i64, i64, Option<i64>) =
+                c.query_row("SELECT started_at, duration_secs, steam_app FROM play_sessions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            assert_eq!(session, (1, 60, None), "nothing is guessed about it");
+            let settings: (bool, String) =
+                c.query_row("SELECT capture_external, steam_accounts_json FROM library_settings", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(settings, (false, "[]".into()), "no Steam account counts until one is picked");
+            let answer = "INSERT INTO copy_answers (a, b, same, answered_at) VALUES (?1, ?2, 1, 0)";
+            c.execute(answer, ["a", "b"])?;
+            assert!(c.execute(answer, ["b", "a"]).is_err(), "one answer for two copies, whichever is named first");
+            Ok(())
+        })
     }
 
     /// A step 5.2 database whose feed tables are in use: they go with their
@@ -1342,11 +1418,14 @@ mod tests {
         drop(Db::open(&path)?);
         assert!(!copy.exists(), "nothing to migrate, nothing to keep");
 
-        // The same file as the version before left it.
+        // A file as an earlier version left it.
+        std::fs::remove_file(&path)?;
         {
             let old = Connection::open(&path)?;
+            for sql in &MIGRATIONS[..36] {
+                old.execute_batch(sql)?;
+            }
             insert_game(&old, "a", "C:\\G\\a.exe")?;
-            old.execute_batch("ALTER TABLE games DROP COLUMN play_state; ALTER TABLE games DROP COLUMN play_state_at;")?;
             old.pragma_update(None, "user_version", 36)?;
         }
         std::fs::write(&copy, b"the copy of an update before")?;

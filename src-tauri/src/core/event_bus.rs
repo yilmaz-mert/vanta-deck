@@ -117,6 +117,8 @@ pub struct PlaySpan {
     pub started_at: i64,
     pub ended_at: i64,
     pub duration_secs: i64,
+    /// The Steam app that counted it too; 0 = Steam did not, `None` = unknown.
+    pub steam_app: Option<u32>,
 }
 
 /// What the automation engine may ask of the hardware service.

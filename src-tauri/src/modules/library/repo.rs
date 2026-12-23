@@ -15,6 +15,7 @@ use super::stores;
 use super::tracker::Heartbeat;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::PlaySpan;
+use crate::core::store_roots::steam_mark;
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
@@ -230,14 +231,23 @@ pub fn set_launch_via_store(conn: &Connection, id: &str, steam: bool, enabled: b
     get_game(conn, id)
 }
 
-pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i64) -> AppResult<Game> {
+/// The user's edit, in the caller's transaction. A record that names another
+/// folder now may be another Steam app or store game (or none): its sessions
+/// first take along what its copy was until then.
+pub fn update_details(tx: &Connection, id: &str, details: &GameDetails, now: i64) -> AppResult<Game> {
     let GameDetails { title, exe_path, install_dir, launch_args, launch_via_steam } = details;
-    let changed = conn
+    if let Some(copy) = copy_of(tx, id)?
+        && copy.install_dir != *install_dir
+        && let Some(mark) = steam_mark(copy.store.as_deref(), copy.steam_app_id, &copy.install_dir)
+    {
+        tx.execute("UPDATE play_sessions SET steam_app = ?2 WHERE game_id = ?1 AND steam_app IS NULL", params![id, mark])?;
+    }
+    let changed = tx
         .execute(
-            // A game that moved may be another Steam app or store game (or none).
             "UPDATE games SET title = ?2, exe_path = ?3, install_dir = ?4, launch_args = ?5, updated_at = ?6,
                 launch_via_steam = ?7, steam_app_id = CASE WHEN install_dir = ?4 THEN steam_app_id END,
-                store = CASE WHEN install_dir = ?4 THEN store END, store_id = CASE WHEN install_dir = ?4 THEN store_id END
+                store = CASE WHEN install_dir = ?4 THEN store END, store_id = CASE WHEN install_dir = ?4 THEN store_id END,
+                origin = CASE WHEN install_dir = ?4 THEN origin END
              WHERE id = ?1",
             params![id, title, exe_path, install_dir, launch_args, now, launch_via_steam],
         )
@@ -245,7 +255,24 @@ pub fn update_details(conn: &Connection, id: &str, details: &GameDetails, now: i
     if changed == 0 {
         return Err(AppError::NotFound("Oyun".into()));
     }
-    get_game(conn, id)
+    get_game(tx, id)
+}
+
+/// The columns that say which copy of a game a record is.
+struct CopyColumns {
+    store: Option<String>,
+    steam_app_id: Option<u32>,
+    install_dir: String,
+    origin: Option<String>,
+}
+
+fn copy_of(conn: &Connection, id: &str) -> AppResult<Option<CopyColumns>> {
+    let row = conn
+        .query_row("SELECT store, steam_app_id, install_dir, origin FROM games WHERE id = ?1", [id], |r| {
+            Ok(CopyColumns { store: r.get(0)?, steam_app_id: r.get(1)?, install_dir: r.get(2)?, origin: r.get(3)? })
+        })
+        .optional()?;
+    Ok(row)
 }
 
 /// The game's folder was moved: both paths change together, and only while the
@@ -441,11 +468,73 @@ pub fn set_steamgriddb_id(conn: &Connection, id: &str, sgdb_id: i64) -> AppResul
     Ok(())
 }
 
-/// Deletes the record (sessions cascade). Never touches the game's files.
-pub fn delete_game(conn: &Connection, id: &str) -> AppResult<Game> {
-    let game = get_game(conn, id)?;
-    conn.execute("DELETE FROM games WHERE id = ?1", [id])?;
+/// What happens to the time played in a record that is deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hours {
+    /// The game was removed: another copy, or the same one added again, may
+    /// get its hours back.
+    Keep,
+    /// It never was a game.
+    Forget,
+}
+
+/// Less than this is not worth asking about later.
+const KEPT_FROM_SECS: i64 = 60;
+
+/// Deletes the record (sessions cascade), in the caller's transaction, and
+/// keeps its hours or not. Never touches the game's files.
+pub fn remove_game(tx: &Connection, id: &str, hours: Hours, now: i64) -> AppResult<Game> {
+    let game = get_game(tx, id)?;
+    let copy = copy_of(tx, id)?.ok_or_else(|| AppError::NotFound("Oyun".into()))?;
+    let steam_app = if game.store == Some(Store::Steam) { copy.steam_app_id } else { None };
+    if hours == Hours::Keep && worth_keeping(tx, id, steam_app)? {
+        let source = game.store.map(|s| s.as_str().to_owned()).or(copy.origin);
+        tx.execute(
+            "INSERT INTO kept_copies (id, title, source, steam_app_id, removed_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, game.title, source, steam_app, now],
+        )?;
+        tx.execute(&format!("INSERT INTO kept_sessions (copy_id, started_at, ended_at, duration_secs, source, steam_app) {ENDED_SESSIONS}"), [id])?;
+    }
+    tx.execute("DELETE FROM games WHERE id = ?1", [id])?;
+    forget_copy(tx, id, steam_app)?;
     Ok(game)
+}
+
+/// The sessions of one game with their end and length. One that was never
+/// closed (its last write failed) ends where it was last seen; one never seen is none.
+const ENDED_SESSIONS: &str = "SELECT game_id, started_at, coalesce(ended_at, last_seen_at), \
+     coalesce(duration_secs, coalesce(ended_at, last_seen_at) - started_at), source, steam_app \
+     FROM play_sessions WHERE game_id = ?1 AND coalesce(ended_at, last_seen_at) IS NOT NULL";
+
+fn worth_keeping(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult<bool> {
+    let counted_by_steam: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM steam_playtime WHERE app_id = ?1)", [steam_app], |r| r.get(0))?;
+    if counted_by_steam {
+        return Ok(true);
+    }
+    let mut stmt = tx.prepare_cached(ENDED_SESSIONS)?;
+    let secs = stmt.query_map([id], |r| r.get::<_, i64>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(secs.into_iter().fold(0, i64::saturating_add) >= KEPT_FROM_SECS)
+}
+
+/// The answers about a copy, and Steam's own time for it, go with its last record.
+fn forget_copy(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult<()> {
+    let (node, left): (String, bool) = match steam_app {
+        Some(app) => (
+            format!("steam:{app}"),
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM games WHERE store IS NULL AND steam_app_id = ?1)
+                     OR EXISTS(SELECT 1 FROM kept_copies WHERE steam_app_id = ?1)",
+                [app],
+                |r| r.get(0),
+            )?,
+        ),
+        None => (id.to_owned(), tx.query_row("SELECT EXISTS(SELECT 1 FROM kept_copies WHERE id = ?1)", [id], |r| r.get(0))?),
+    };
+    if !left {
+        tx.execute("DELETE FROM copy_answers WHERE a = ?1 OR b = ?1", [node])?;
+        tx.execute("DELETE FROM steam_playtime WHERE app_id = ?1", [steam_app])?;
+    }
+    Ok(())
 }
 
 /// Opens a session row; returns its id.
@@ -471,13 +560,13 @@ pub fn import_sessions(conn: &mut Connection, game_id: &str, sessions: &[PlaySpa
     {
         let mut has = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM play_sessions WHERE game_id = ?1 AND started_at = ?2)")?;
         let mut insert = tx.prepare_cached(
-            "INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source, steam_app) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         for s in sessions {
             if s.duration_secs < 0 || s.ended_at < s.started_at || has.query_row(params![game_id, s.started_at], |r| r.get::<_, bool>(0))? {
                 continue;
             }
-            insert.execute(params![game_id, s.started_at, s.ended_at, s.duration_secs, SessionSource::Cloud.as_str()])?;
+            insert.execute(params![game_id, s.started_at, s.ended_at, s.duration_secs, SessionSource::Cloud.as_str(), s.steam_app])?;
             added += 1;
             secs = secs.saturating_add(s.duration_secs);
             last = last.max(s.ended_at);
@@ -829,7 +918,7 @@ mod tests {
             let id = &ids[0];
             let here = start_session(c, id, 100, SessionSource::App)?;
             finish_session(c, here, 400, 300)?;
-            let span = |start: i64, secs: i64| PlaySpan { started_at: start, ended_at: start + secs, duration_secs: secs };
+            let span = |start: i64, secs: i64| PlaySpan { started_at: start, ended_at: start + secs, duration_secs: secs, steam_app: (secs == 60).then_some(0) };
             // One of them is the session this PC played itself.
             let found = vec![span(100, 300), span(1_000, 60), span(5_000, 600)];
             assert_eq!(import_sessions(c, id, &found)?, 2);
@@ -839,8 +928,11 @@ mod tests {
             assert_eq!(import_sessions(c, id, &found)?, 0, "delivered twice, counted once");
             assert_eq!(get_game(c, id)?.total_playtime_secs, 960);
             assert_eq!(import_sessions(c, "no-such-game", &found)?, 0);
-            let source: String = c.query_row("SELECT source FROM play_sessions WHERE started_at = 1000", [], |r| r.get(0))?;
-            assert_eq!(source, "cloud");
+            let said = |start: i64| -> AppResult<(String, Option<u32>)> {
+                Ok(c.query_row("SELECT source, steam_app FROM play_sessions WHERE started_at = ?1", [start], |r| Ok((r.get(0)?, r.get(1)?)))?)
+            };
+            assert_eq!(said(1_000)?, ("cloud".into(), Some(0)), "with what Drive knew about Steam");
+            assert_eq!(said(5_000)?, ("cloud".into(), None));
             Ok(())
         })
     }
@@ -895,7 +987,7 @@ mod tests {
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
             let session = start_session(c, &ids[0], 100, SessionSource::App)?;
-            delete_game(c, &ids[0])?;
+            remove_game(c, &ids[0], Hours::Keep, 150)?;
             finish_session(c, session, 200, 100)?;
             assert!(list_games(c)?.is_empty());
             Ok(())
@@ -1146,6 +1238,118 @@ mod tests {
             let mut details = GameDetails { title: "A".into(), exe_path: a.exe_path, install_dir: "C:\\Elsewhere".into(), launch_args: String::new(), launch_via_steam: false };
             details.exe_path = "C:\\Elsewhere\\a.exe".into();
             assert_eq!(update_details(c, &ids[0], &details, 1)?.store, None, "moved by hand: another game now");
+            Ok(())
+        })
+    }
+
+    fn row_count(c: &Connection, table: &str) -> AppResult<i64> {
+        Ok(c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?)
+    }
+
+    fn answer(c: &Connection, a: &str, b: &str) -> AppResult<()> {
+        c.execute("INSERT INTO copy_answers (a, b, same, answered_at) VALUES (min(?1, ?2), max(?1, ?2), 1, 0)", [a, b])?;
+        Ok(())
+    }
+
+    #[test]
+    fn editing_a_game_into_another_folder_keeps_its_old_marks() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_store_games(c, &[store_game(Store::Steam, "620", "D:\\S\\steamapps\\common\\Portal 2\\p.exe")], 0)?;
+            let id = &ids[0];
+            let first = start_session(c, id, 100, SessionSource::App)?;
+            finish_session(c, first, 200, 100)?;
+            c.execute("INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source, steam_app) VALUES (?1, 300, 400, 100, 'cloud', 0)", [id])?;
+            c.execute("UPDATE games SET origin = 'fitgirl'", [])?;
+            let marks = |c: &Connection| -> AppResult<Vec<Option<u32>>> {
+                Ok(c.prepare("SELECT steam_app FROM play_sessions ORDER BY started_at")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+            };
+            let game = get_game(c, id)?;
+            let mut details = GameDetails {
+                title: "Portal".into(),
+                exe_path: game.exe_path,
+                install_dir: game.install_dir,
+                launch_args: String::new(),
+                launch_via_steam: true,
+            };
+            update_details(c, id, &details, 1)?;
+            assert_eq!(marks(c)?, [None, Some(0)], "a new name changes nothing about them");
+
+            details.install_dir = "D:\\Games\\Portal 2".into();
+            update_details(c, id, &details, 2)?;
+            assert_eq!(marks(c)?, [Some(620), Some(0)], "Steam counted it, whatever the record is now");
+            let origin: Option<String> = c.query_row("SELECT origin FROM games", [], |r| r.get(0))?;
+            assert_eq!(origin, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_removed_game_leaves_its_hours_and_answers() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe"), new_game("Tried once", "C:\\T.exe")], 0)?;
+            let (_, steam) = insert_store_games(c, &[store_game(Store::Steam, "620", "D:\\S\\steamapps\\common\\Portal 2\\p.exe")], 0)?;
+            c.execute("UPDATE games SET origin = 'fitgirl' WHERE id = ?1", [&ids[0]])?;
+            let done = start_session(c, &ids[0], 100, SessionSource::App)?;
+            finish_session(c, done, 400, 250)?;
+            // Its last write failed: seen until 540.
+            c.execute("INSERT INTO play_sessions (game_id, started_at, last_seen_at, steam_app) VALUES (?1, 500, 540, 0)", [&ids[0]])?;
+            c.execute("INSERT INTO play_sessions (game_id, started_at) VALUES (?1, 900)", [&ids[0]])?;
+            let short = start_session(c, &ids[1], 100, SessionSource::App)?;
+            finish_session(c, short, 130, 30)?;
+            // Steam counted this one, though we never saw it run.
+            c.execute("INSERT INTO steam_playtime (app_id, secs, own_secs) VALUES (620, 3600, 0)", [])?;
+            answer(c, &ids[0], "steam:620")?;
+            answer(c, &ids[1], "steam:620")?;
+
+            for id in ids.iter().chain(&steam) {
+                remove_game(c, id, Hours::Keep, 1_000)?;
+            }
+            assert!(list_games(c)?.is_empty());
+            type Kept = (String, String, Option<String>, Option<u32>, i64);
+            let kept: Vec<Kept> = c
+                .prepare("SELECT id, title, source, steam_app_id, removed_at FROM kept_copies ORDER BY title")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(
+                kept,
+                [
+                    (steam[0].clone(), "620".into(), Some("steam".into()), Some(620), 1_000),
+                    (ids[0].clone(), "Hades".into(), Some("fitgirl".into()), None, 1_000),
+                ],
+                "half a minute is not kept"
+            );
+            let sessions: Vec<(i64, i64, i64, Option<u32>)> = c
+                .prepare("SELECT started_at, ended_at, duration_secs, steam_app FROM kept_sessions ORDER BY started_at")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(sessions, [(100, 400, 250, None), (500, 540, 40, Some(0))]);
+            assert_eq!(row_count(c, "copy_answers")?, 1, "only the answer about the copy that is gone for good goes");
+            assert_eq!(row_count(c, "steam_playtime")?, 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn not_a_game_leaves_nothing() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("OBS", "C:\\O.exe")], 0)?;
+            let (_, steam) = insert_store_games(c, &[store_game(Store::Steam, "620", "D:\\S\\steamapps\\common\\Tool\\t.exe")], 0)?;
+            for id in ids.iter().chain(&steam) {
+                let session = start_session(c, id, 100, SessionSource::App)?;
+                finish_session(c, session, 9_100, 9_000)?;
+            }
+            c.execute("INSERT INTO steam_playtime (app_id, secs, own_secs) VALUES (620, 9000, 9000)", [])?;
+            answer(c, &ids[0], "steam:620")?;
+            for id in ids.iter().chain(&steam) {
+                remove_game(c, id, Hours::Forget, 10_000)?;
+            }
+            for table in ["games", "play_sessions", "kept_copies", "kept_sessions", "copy_answers", "steam_playtime"] {
+                assert_eq!(row_count(c, table)?, 0, "{table}");
+            }
+            assert!(matches!(remove_game(c, &ids[0], Hours::Keep, 1), Err(AppError::NotFound(_))));
             Ok(())
         })
     }

@@ -7,6 +7,7 @@
 //!   32-bit view first): Ubisoft Connect's folder (`games`, `savegames`).
 //! - [`place_of`] — where in a Steam library a folder is (its path alone):
 //!   what Steam did not install must not go there (`library`, `torrent`).
+//! - [`steam_mark`] — which Steam app counts the time played in a copy.
 //!
 //! Read-only, no admin rights. `library` (store games) and `cloud_save`
 //! (`<root:steam>`, `<root:ubisoft>` save templates) both read them here, so
@@ -52,6 +53,18 @@ pub fn place_of(install_dir: &Path) -> Option<Place<'_>> {
     })
 }
 
+/// Which Steam app counts what is played in this copy: 0 = none, `None` = its
+/// app id is not known yet. `store` and `app` are the columns of `games`
+/// (Steam's own games have no `store` there).
+pub fn steam_mark(store: Option<&str>, app: Option<u32>, install_dir: &str) -> Option<u32> {
+    match (store, app) {
+        (Some(store), _) if store != "steam" => Some(0),
+        (_, Some(app)) => Some(app),
+        _ if place_of(Path::new(install_dir)).is_some() => None,
+        _ => Some(0),
+    }
+}
+
 /// `C:/Program Files (x86)/Steam/` → `C:\Program Files (x86)\Steam`.
 pub fn absolute(raw: &str) -> Option<PathBuf> {
     let cleaned = raw.trim().replace('/', "\\");
@@ -64,6 +77,16 @@ pub fn absolute(raw: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_says_which_steam_app_counts_it() {
+        let steam = r"D:\S\steamapps\common\Hades";
+        assert_eq!(steam_mark(None, Some(1_145_360), steam), Some(1_145_360));
+        assert_eq!(steam_mark(None, Some(1_145_360), r"D:\Hades"), Some(1_145_360), "the id says it, wherever the folder is");
+        assert_eq!(steam_mark(None, None, steam), None, "Steam's, but which one is not known yet");
+        assert_eq!(steam_mark(None, None, r"D:\Games\Hades"), Some(0));
+        assert_eq!(steam_mark(Some("epic"), Some(1_145_360), steam), Some(0), "another store's");
+    }
 
     #[test]
     fn registry_paths_become_plain_absolute_folders() {

@@ -605,7 +605,7 @@ mod tests {
     /// Two PCs, two folders: each used to know only the time played on itself.
     #[tokio::test]
     async fn playtime_in_another_pcs_folder_is_read_for_the_one_game_with_that_title() -> AppResult<()> {
-        let span = |start: i64| PlaySpan { started_at: start, ended_at: start + 60, duration_secs: 60 };
+        let span = |start: i64| PlaySpan { started_at: start, ended_at: start + 60, duration_secs: 60, steam_app: None };
         let file = |title: &str, starts: &[i64]| -> AppResult<(String, Vec<u8>)> {
             Ok((title.to_owned(), playtime::encode(title, &starts.iter().map(|s| span(*s)).collect::<Vec<_>>())?))
         };

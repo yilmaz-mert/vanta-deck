@@ -16,6 +16,7 @@ use super::discovery::{self, is_standalone};
 use super::model::{CloudSettings, GameRef, SaveConfig, SaveError, SavePath, Snapshot};
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::PlaySpan;
+use crate::core::store_roots::steam_mark;
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -535,14 +536,25 @@ pub fn folder_of_snapshot(c: &Connection, snapshot_id: &str) -> AppResult<Option
 // ── Playtime ──────────────────────────────────────────────────────────────
 
 /// The library's finished sessions of `game_id`, oldest first (read only:
-/// the library writes them, also the ones cloud save finds on Drive).
+/// the library writes them, also the ones cloud save finds on Drive). Each says
+/// which Steam app counted it: its own word, else what its copy is now; one
+/// from Drive knows only what it was told there.
 pub fn local_sessions(c: &Connection, game_id: &str) -> AppResult<Vec<PlaySpan>> {
     let mut stmt = c.prepare(
-        "SELECT started_at, ended_at, duration_secs FROM play_sessions
-         WHERE game_id = ?1 AND ended_at IS NOT NULL AND duration_secs IS NOT NULL ORDER BY started_at",
+        "SELECT s.started_at, s.ended_at, s.duration_secs, s.steam_app, s.source, g.store, g.steam_app_id, g.install_dir
+         FROM play_sessions s JOIN games g ON g.id = s.game_id
+         WHERE s.game_id = ?1 AND s.ended_at IS NOT NULL AND s.duration_secs IS NOT NULL ORDER BY s.started_at",
     )?;
     let rows = stmt
-        .query_map([game_id], |r| Ok(PlaySpan { started_at: r.get(0)?, ended_at: r.get(1)?, duration_secs: r.get(2)? }))?
+        .query_map([game_id], |r| {
+            let own: Option<u32> = r.get(3)?;
+            let steam_app = if own.is_some() || r.get::<_, String>(4)? == "cloud" {
+                own
+            } else {
+                steam_mark(r.get::<_, Option<String>>(5)?.as_deref(), r.get(6)?, &r.get::<_, String>(7)?)
+            };
+            Ok(PlaySpan { started_at: r.get(0)?, ended_at: r.get(1)?, duration_secs: r.get(2)?, steam_app })
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
