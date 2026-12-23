@@ -155,7 +155,9 @@ export const library = {
     failed: "Seçimin kaydedilemedi",
   },
   move: {
-    action: "Başka Diske Taşı",
+    action: "Başka diske taşı",
+    /** On the button of the row that already says `action`. */
+    short: "Taşı…",
     actionOf: (title: string) => `${title}: başka diske taşı`,
     hint: "Oyun dosyalarını başka bir sürücüye ya da klasöre taşır; kayıt, oynama süresi ve notlar korunur.",
     blocked: {
@@ -182,7 +184,7 @@ export const library = {
     free: (drive: string) => `${drive} boş alanı`,
     freeUnknown: "okunamadı; başlarken denetlenir",
     tight: (needed: string) => `Yetersiz: en az ${needed} gerekiyor (512 MB güvenlik payı dahil).`,
-    start: "Taşımayı Başlat",
+    start: "Taşımayı başlat",
     phases: {
       scanning: "Dosyalar listeleniyor",
       copying: "Kopyalanıyor",
@@ -193,7 +195,7 @@ export const library = {
     copied: "Kopyalanan",
     files: "Dosya",
     speed: "Hız",
-    cancel: "İptal Et",
+    cancel: "İptal et",
     cancelling: "İptal ediliyor…",
     cancelHint: "İptal edersen yarım kopya silinir, oyun eski yerinde kalır.",
     noCancel: "Bu adım kesilmez; birkaç saniye sürer.",
@@ -223,7 +225,9 @@ export const library = {
   },
   /** Removing a game: from the disk, or only its entry in the library. */
   uninstall: {
-    action: "Oyunu Kaldır",
+    action: "Oyunu kaldır",
+    /** On the button of the row that already says `action`. */
+    short: "Kaldır…",
     actionOf: (title: string) => `${title}: oyunu kaldır`,
     hint: "Diskten kaldırır ya da yalnızca kütüphaneden siler. Önce neyin silineceğini gösterir.",
     blocked: {
@@ -277,13 +281,13 @@ export const library = {
       unknown: "Bu oyunun kayıtları bulunamadı. Klasörün içinde olabilirler; emin değilsen önce klasöre bak.",
     },
     backUpFirst: "Önce yedekle",
-    openSteam: "Steam'de Kaldır",
-    openOwn: "Kaldırıcıyı Aç",
-    openWindows: "Yüklü Uygulamaları Aç",
-    deleteFolder: "Klasörü Sil…",
-    deleteRest: "Kalanları Sil…",
+    openSteam: "Steam'de kaldır",
+    openOwn: "Kaldırıcıyı aç",
+    openWindows: "Yüklü uygulamaları aç",
+    deleteFolder: "Klasörü sil…",
+    deleteRest: "Kalanları sil…",
     leave: "Kalsın",
-    leaveAndForget: "Kalsın, Kaydı Sil",
+    leaveAndForget: "Kalsın, kaydı sil",
     confirmTitle: "Klasör kalıcı olarak silinsin mi?",
     confirmBody: (files: string, size: string) =>
       `Aşağıdaki klasör, içindeki ${files} dosyayla (${size}) birlikte silinir. Geri Dönüşüm Kutusu'na gitmez, geri alınamaz.`,
@@ -292,7 +296,7 @@ export const library = {
     ownRunning: "Kaldırıcının kendi penceresinde devam et. Kapanınca klasöre yeniden bakılır.",
     deleting: "Dosyalar siliniyor…",
     leftoverTitle: (title: string) => `${title}: klasörde kalanlar var`,
-    leftoverLater: "Görmek ve silmek için Oyunu Kaldır'a yeniden bas.",
+    leftoverLater: "Görmek ve silmek için «Oyunu kaldır»a yeniden bas.",
     rest: "Kaldırıcı bitti ama klasörde dosya kaldı. İçlerinde kayıt ya da mod olabilir.",
     stuck: (n: number) => `${n} öğe silinemedi: başka bir program kullanıyor olabilir ya da bağlantı oldukları için yerinde bırakıldılar.`,
     denied: "Hiçbir dosya silinemedi; Windows izin vermedi. Oyunla ilgili programları kapatıp yeniden dene ya da klasörü Explorer'dan sil.",
@@ -445,9 +449,9 @@ export const library = {
   },
   /** "Not a game": a scan result or a library entry that should never have been one. */
   ignore: {
-    action: "Oyun değil (Yoksay)",
+    action: "Oyun değil (yoksay)",
     actionOf: (title: string) => `${title}: oyun değil, yoksay`,
-    actionHint: "Oyun değil (Yoksay): sonraki taramalarda da gösterilmez",
+    actionHint: "Oyun değil (yoksay): sonraki taramalarda da gösterilmez",
     failed: "Klasör yoksayılamadı",
     done: (title: string) => `${title} yoksayıldı`,
     undoHint: "Sonraki taramalarda gösterilmez. Geri almak için: Ayarlar → Kütüphane.",

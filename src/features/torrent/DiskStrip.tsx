@@ -68,10 +68,10 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
           </span>
           {drive ? (
             <span
-              className={cn("numeric shrink-0", low ? "text-warning" : "text-muted-foreground")}
+              className={cn("tabular-nums shrink-0", low ? "text-warning" : "text-muted-foreground")}
               title={low ? `${formatBytes(drive.freeBytes)} ${t.disk.free}${t.disk.almostFull}` : undefined}
             >
-              <span className="font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> {t.disk.free}
+              <span className="numeric mr-0.5 font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> {t.disk.free}
               {low ? <span className="@max-5xl:sr-only">{t.disk.almostFull}</span> : null}
             </span>
           ) : (

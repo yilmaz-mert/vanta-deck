@@ -499,7 +499,7 @@ function DataSection() {
       <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-8 px-5 pt-2 pb-5">
         <div className="min-w-0">
           <dt className="text-[12px] text-faint">{t.folder}</dt>
-          <dd className="numeric mt-1 min-w-0 text-[13px] text-foreground">
+          <dd className="mt-1 min-w-0 text-[13px] text-foreground">
             {ready ? <PathActions path={ready.info.dataDir} onOpen={openDataDir} /> : fallback}
           </dd>
         </div>

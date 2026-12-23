@@ -43,6 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import type { AutomationAction, AutomationLog, AutomationRule, AutomationTemplate, AutomationTrigger, DryRun } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
+import { Dot, Dotted } from "@/i18n/rich";
 import { powerPlanName } from "@/lib/power-plan";
 import { useHub } from "./hub-store";
 import { RuleDialog } from "./RuleDialog";
@@ -188,7 +189,7 @@ export function AutomationTab() {
 }
 
 /**
- * One line: `Motor Etkin · 2 Aktif Kural · Güç Planı: Dengeli · Torrent:
+ * One line: `Motor etkin · 2 aktif kural · Güç planı: Dengeli · Torrent:
  * boşta`, then (right) how many rules hold something now and the last thing
  * the engine did. The dot breathes (opacity only) while a rule is in force.
  */
@@ -203,17 +204,17 @@ function EngineBand() {
   return (
     <div role="status" className={cn(CARD, "flex min-w-0 items-center gap-3 px-5 py-3")}>
       {inForce > 0 ? <span aria-hidden className="live-dot size-2 shrink-0 rounded-full bg-brand" /> : <StatusDot tone={enabled > 0 ? "ok" : "idle"} />}
-      <p className="numeric min-w-0 shrink truncate text-[13px] text-foreground">
-        {engineBand({ activeRules: enabled, powerPlan: powerPlanName(status?.powerPlan), torrent: torrentStateText(rows) })}
+      <p className="tabular-nums min-w-0 shrink truncate text-[13px] text-foreground">
+        <Dotted text={engineBand({ activeRules: enabled, powerPlan: powerPlanName(status?.powerPlan), torrent: torrentStateText(rows) })} />
       </p>
       {inForce > 0 ? (
-        <Badge tone="live" className="numeric">{a.inForce(inForce)}</Badge>
+        <Badge tone="live" className="tabular-nums">{a.inForce(inForce)}</Badge>
       ) : null}
       {last ? (
         <p className="ml-auto hidden min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground @4xl:flex" title={last.message}>
           <span className="shrink-0 text-faint">{a.last}</span>
           <span className="min-w-0 truncate">{last.ruleName !== null ? ruleDisplayName(last.ruleName) : last.event}</span>
-          <span className="numeric shrink-0 text-faint">{formatAgo(last.at)}</span>
+          <span className="tabular-nums shrink-0 text-faint">{formatAgo(last.at)}</span>
         </p>
       ) : null}
     </div>
@@ -232,7 +233,7 @@ function FlowLine({ trigger, action }: { trigger: AutomationTrigger; action: Aut
         <ArrowRight className="mx-1.5 inline size-3.5 align-[-0.2em] text-faint" />
         {/* The step is a short chip: the line breaks at the arrow, never inside `Güç: Yüksek Performans`. */}
         <span className="font-medium whitespace-nowrap text-foreground">{flow.action}</span>
-        {flow.undo ? <span className="whitespace-nowrap text-faint"> · {flow.undo}</span> : null}
+        {flow.undo ? <span className="whitespace-nowrap text-faint"><Dot />{flow.undo}</span> : null}
       </span>
     </p>
   );
@@ -383,7 +384,7 @@ function LogRow({ log }: { log: AutomationLog }) {
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2 text-[13px]">
           <span className="min-w-0 truncate text-foreground">{log.event}</span>
-          <span className="numeric ml-auto shrink-0 text-[12px] text-faint">{formatAgo(log.at)}</span>
+          <span className="tabular-nums ml-auto shrink-0 text-[12px] text-faint">{formatAgo(log.at)}</span>
         </p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
           <span className="sr-only">{outcomes[log.outcome]}: </span>

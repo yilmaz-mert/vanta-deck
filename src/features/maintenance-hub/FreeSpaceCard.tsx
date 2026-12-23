@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MoveGameIconButton, UninstallIconButton } from "@/features/library";
 import { formatCount, useT } from "@/i18n";
+import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { playtimeOfPlayed } from "@/lib/copies";
 import { assetUrl, type CloudGame, type GameStorage } from "@/lib/tauri";
 import { freedBytes, freeSpaceSuggestion, IDLE_DAYS, type SpacePick, type SpaceSuggestion } from "./free-space";
@@ -47,8 +48,10 @@ export function FreeSpaceCard() {
         title={fs.title}
         aside={
           picks.length > 0 ? (
-            <span className="numeric text-[12px] text-muted-foreground">
-              {fs.games(formatCount(picks.length), picks.length)} · <span className="text-foreground">{formatBytes(freedBytes(picks))}</span>
+            <span className="tabular-nums text-[12px] text-muted-foreground">
+              {fs.games(formatCount(picks.length), picks.length)}
+              <Dot />
+              <span className="numeric text-foreground">{formatBytes(freedBytes(picks))}</span>
             </span>
           ) : undefined
         }
@@ -96,8 +99,8 @@ function Row({ pick, cloud }: { pick: SpacePick<GameStorage>; cloud: CloudGame |
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] text-foreground">{g.title}</p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted-foreground">
-          <span className="numeric">{pick.never ? fs.never(days) : fs.idle(days)}</span>
-          {playtime ? <span className="numeric text-faint">{fs.played(playtime)}</span> : null}
+          <span className="tabular-nums"><Dotted text={pick.never ? fs.never(days) : fs.idle(days)} /></span>
+          {playtime ? <span className="tabular-nums text-faint"><Rich text={fs.played("{time}")} values={{ time: <span className="numeric">{playtime}</span> }} /></span> : null}
           <SaveLine cloud={cloud} />
         </p>
       </div>

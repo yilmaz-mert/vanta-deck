@@ -15,6 +15,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { getT, useT } from "@/i18n";
+import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { dialogs, errorMessage, events, ipc, type TorrentRow } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
@@ -230,15 +231,15 @@ function LimitControl() {
       <Select
         id="torrent-quick-limit"
         aria-label={t.downloadLimit}
-        className="numeric h-8 w-[140px]"
+        className={cn("h-8 w-[140px]", limit !== null && "numeric")}
         value={String(limit ?? 0)}
         disabled={!settings}
         onValueChange={(v) => void updateTorrentSettings({ downloadLimitKbps: Number(v) || null })}
         options={presets.map((p) => ({ value: String(p ?? 0), label: formatLimit(p) }))}
       />
       {upload !== null ? (
-        <span className="numeric text-[12px] whitespace-nowrap text-faint @max-6xl:hidden" title={t.uploadLimitHint}>
-          {t.uploadValue(formatLimit(upload))}
+        <span className="text-[12px] whitespace-nowrap text-faint @max-6xl:hidden" title={t.uploadLimitHint}>
+          <Rich text={t.uploadValue("{limit}")} values={{ limit: <span className="numeric">{formatLimit(upload)}</span> }} />
         </span>
       ) : null}
     </div>
@@ -338,12 +339,16 @@ function TimeLeft({ row, className }: { row: TorrentRow; className?: string }) {
   const t = useT().torrent;
   if (row.waiting) {
     return (
-      <span className={cn("font-sans", className)} title={t.waitingHint[row.waiting]}>
+      <span className={className} title={t.waitingHint[row.waiting]}>
         {t.waitingFor[row.waiting]}
       </span>
     );
   }
-  return row.etaSecs !== null ? <span className={cn("numeric", className)}>{t.eta.left(formatEta(row.etaSecs))}</span> : null;
+  return row.etaSecs !== null ? (
+    <span className={className}>
+      <Rich text={t.eta.left("{eta}")} values={{ eta: <span className="numeric">{formatEta(row.etaSecs)}</span> }} />
+    </span>
+  ) : null;
 }
 
 function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
@@ -433,7 +438,7 @@ function Axis() {
   return (
     <div aria-hidden className="numeric mt-1.5 flex justify-between text-[11px] text-faint">
       <span>{filling ? t.seconds(0) : `−${t.seconds(HISTORY_SECONDS)}`}</span>
-      <span>{filling ? t.seconds(HISTORY_SECONDS) : t.now}</span>
+      <span className={filling ? undefined : "font-sans"}>{filling ? t.seconds(HISTORY_SECONDS) : t.now}</span>
     </div>
   );
 }
@@ -464,7 +469,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
           </div>
           <p className="mt-1.5 truncate text-[12px] text-muted-foreground">
             <Sizes row={row} />
-            {row.waiting || row.etaSecs !== null ? <span className="numeric"> · </span> : null}
+            {row.waiting || row.etaSecs !== null ? <Dot /> : null}
             <TimeLeft row={row} />
           </p>
         </div>
@@ -527,7 +532,7 @@ function AggregateCard() {
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 truncate text-[13px] tabular-nums whitespace-nowrap text-muted-foreground">
           <span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.title}</span>
-          {t.page.summary(active, paused, failed)}
+          <Dotted text={t.page.summary(active, paused, failed)} />
         </p>
         {/* Always both, side by side: the group never changes width; what cannot apply is disabled. */}
         <div className="flex shrink-0 items-center gap-2">
@@ -557,12 +562,12 @@ function AggregateCard() {
             <ArrowUp className="size-3.5 text-muted-foreground" aria-label={t.page.upload} />
             <span className={SPEED}>{formatSpeed(now.up)}</span>
           </span>
-          <span className="numeric text-[13px] whitespace-nowrap text-muted-foreground">
-            {t.page.peakInline} <span className="text-foreground">{formatSpeed(peak.down)}</span>
+          <span className="tabular-nums text-[13px] whitespace-nowrap text-muted-foreground">
+            {t.page.peakInline} <span className="numeric text-foreground">{formatSpeed(peak.down)}</span>
           </span>
         </div>
-        <span className="numeric text-[13px] whitespace-nowrap text-muted-foreground">
-          {t.page.sessionInline} <span className="text-foreground">{formatSize(session.bytes)}</span>
+        <span className="tabular-nums text-[13px] whitespace-nowrap text-muted-foreground">
+          {t.page.sessionInline} <span className="numeric text-foreground">{formatSize(session.bytes)}</span>
         </span>
       </div>
 
@@ -604,7 +609,7 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
       </div>
       {row.error ? <Failure row={row} className="mt-auto pt-2" /> : null}
       {row.installPlan ? <PlanMark plan={row.installPlan} className="mt-2" /> : null}
-      <p className={cn("numeric mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground", row.error && "hidden")}>
+      <p className={cn("tabular-nums mt-auto flex min-w-0 items-center gap-4 pt-2.5 text-[12px] whitespace-nowrap text-muted-foreground", row.error && "hidden")}>
         {live ? (
           <>
             <span className="inline-flex shrink-0 items-center gap-1" title={p.downloadSpeed}>
@@ -654,7 +659,7 @@ function EmptyDownloads() {
         </div>
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">{t.completedCount}</dt>
-          <dd className="numeric font-medium text-foreground">{session.completed}</dd>
+          <dd className="tabular-nums font-medium text-foreground">{session.completed}</dd>
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-hairline pt-3">
           <dt className="text-muted-foreground">{t.previewClipboard}</dt>

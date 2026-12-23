@@ -82,7 +82,7 @@ export function ScreenshotsSection({ game, running }: { game: Game; running: boo
         title={t.title}
         aside={
           <>
-            <span className="numeric mr-2 text-[12px] text-faint">{found.length}</span>
+            <span className="tabular-nums mr-2 text-[12px] text-faint">{found.length}</span>
             {again}
           </>
         }
@@ -170,7 +170,7 @@ function ShotCard({ gameId, shot, onOpen }: { gameId: string; shot: Screenshot; 
           {source}
         </span>
       </button>
-      <p className="numeric mt-1.5 truncate text-[12px] text-faint">{formatDate(shot.takenAt)}</p>
+      <p className="tabular-nums mt-1.5 truncate text-[12px] text-faint">{formatDate(shot.takenAt)}</p>
     </li>
   );
 }
@@ -213,8 +213,8 @@ function ShotViewer({
         description={
           <span className="flex flex-wrap gap-x-3">
             <span>{t.shots.sources[shot.source]}</span>
-            <span className="numeric">{formatMoment(shot.takenAt)}</span>
-            {count > 1 ? <span className="numeric">{t.media.counter(index + 1, count)}</span> : null}
+            <span className="tabular-nums">{formatMoment(shot.takenAt)}</span>
+            {count > 1 ? <span className="tabular-nums">{t.media.counter(index + 1, count)}</span> : null}
           </span>
         }
         className="h-[calc(100vh-48px)] max-h-none w-[calc(100vw-48px)]"

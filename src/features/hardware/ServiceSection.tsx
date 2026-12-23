@@ -74,8 +74,8 @@ export function HardwareServiceSection() {
         status={shown}
         problem={status.state === "error" ? describeError(status.message, { code: status.code, params: {} }, m) : null}
         facts={[
-          { term: s.version, value: state.updateAvailable ? s.outdated : state.serviceVersion },
-          { term: s.pawnio, value: state.pawnioVersion ?? s.noDriver, hint: s.pawnioHint },
+          { term: s.version, value: state.updateAvailable ? s.outdated : state.serviceVersion, words: state.updateAvailable },
+          { term: s.pawnio, value: state.pawnioVersion ?? s.noDriver, words: state.pawnioVersion === null, hint: s.pawnioHint },
         ]}
         actions={<Actions state={state} />}
       >

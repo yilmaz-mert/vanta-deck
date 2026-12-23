@@ -26,7 +26,7 @@ import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { getT, type Messages, useT } from "@/i18n";
-import { Rich } from "@/i18n/rich";
+import { Dot, Rich } from "@/i18n/rich";
 import {
   type CompletedDownload,
   type ComponentAudit,
@@ -75,7 +75,7 @@ import {
 } from "./install-options";
 
 /**
- * The install assistant. Nothing runs until "Kurulumu Başlat": Rust finds
+ * The install assistant. Nothing runs until "Kurulumu başlat": Rust finds
  * the download's own installer by id (the user picks one when there are
  * several), checks the install folder and builds the Inno Setup arguments
  * itself; another maker's installer gets none. The repack's own
@@ -228,7 +228,9 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
               warn: tight,
               content: (
                 <>
-                  <span className="tabular-nums">{i.freeSpace(freeBytes === null ? i.unknown : formatSize(freeBytes))}</span>
+                  <span>
+                    <Rich text={i.freeSpace("{free}")} values={{ free: freeBytes === null ? i.unknown : <span className="numeric">{formatSize(freeBytes)}</span> }} />
+                  </span>
                   <span className="text-faint">{exists ? i.folderExists : i.folderNew}</span>
                   {tight ? <span className="tabular-nums">{outputBytes === null ? i.tight(formatSize(item.totalBytes)) : i.tooTight(formatSize(outputBytes))}</span> : null}
                 </>
@@ -407,12 +409,15 @@ function VerifySection({
       </div>
       {verifying ? <ProgressBar className="mt-3" label={title} value={progress ? ratio : null} state="neutral" /> : null}
       {verifying && progress ? (
-        <p className="numeric mt-2 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
-          <span className="shrink-0 text-foreground">{formatPercent(ratio)}</span>
+        <p className="tabular-nums mt-2 flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground">
+          <span className="numeric shrink-0 text-foreground">{formatPercent(ratio)}</span>
           <span className="shrink-0">
-            {i.filesProgress(progress.filesDone, progress.filesTotal, formatSize(progress.bytesDone), formatSize(progress.bytesTotal))}
+            <Rich
+              text={i.filesProgress(progress.filesDone, progress.filesTotal, "{done}", "{total}")}
+              values={{ done: <span className="numeric">{formatSize(progress.bytesDone)}</span>, total: <span className="numeric">{formatSize(progress.bytesTotal)}</span> }}
+            />
           </span>
-          <span className="min-w-0 truncate text-faint" title={progress.current}>
+          <span className="numeric min-w-0 truncate text-faint" title={progress.current}>
             {progress.current}
           </span>
         </p>
@@ -428,7 +433,7 @@ function VerifyResult({ report }: { report: VerifyReport }) {
   const clean = report.corrupt === 0 && report.missing === 0 && report.rejected === 0;
   return (
     <div className="mt-3">
-      <dl className="numeric flex flex-wrap gap-2 text-[12px]">
+      <dl className="tabular-nums flex flex-wrap gap-2 text-[12px]">
         <Count label={i.ok} value={report.ok} />
         <Count label={i.corrupt} value={report.corrupt} bad />
         <Count label={i.missing} value={report.missing} bad />
@@ -457,7 +462,7 @@ function VerifyResult({ report }: { report: VerifyReport }) {
 function Count({ label, value, bad = false }: { label: string; value: number; bad?: boolean }) {
   return (
     <div className={badgeVariants({ tone: bad && value > 0 ? "warning" : "neutral" })}>
-      <dt className="font-sans">{label}</dt>
+      <dt>{label}</dt>
       <dd className="font-medium text-foreground">{value}</dd>
     </div>
   );
@@ -555,7 +560,7 @@ function RunningView({ install, onClose }: { install: InstallProgress; onClose: 
           <div className="mt-4 grid grid-cols-3 gap-4">
             <Stat label={i.written}>{formatSize(install.writtenBytes)}</Stat>
             <Stat label={i.duration}>{elapsed(i, install.startedAt, now)}</Stat>
-            <Stat label={i.process}>{install.elevated ? i.elevated : install.pid !== null ? `PID ${install.pid}` : "—"}</Stat>
+            <Stat label={i.process}>{install.elevated ? <span className="font-sans">{i.elevated}</span> : install.pid !== null ? `PID ${install.pid}` : "—"}</Stat>
           </div>
           <p className="numeric mt-4 truncate text-[12px] text-faint select-text" title={install.target}>
             {install.target}
@@ -709,11 +714,14 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
               </Badge>
             ) : null}
             {install.exitCode !== null && phase !== "completed" && !engineRun ? (
-              <span className="numeric ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
+              <span className="tabular-nums ml-auto text-[12px] font-normal text-faint">{i.exitCode(install.exitCode)}</span>
             ) : null}
           </p>
-          <p className="numeric mt-1 truncate text-[12px] text-muted-foreground select-text" title={install.target}>
-            {i.writtenTo(formatSize(install.writtenBytes), install.target)}
+          <p className="mt-1 truncate text-[12px] text-muted-foreground select-text" title={install.target}>
+            <Rich
+              text={i.writtenTo("{size}", "{target}")}
+              values={{ size: <span className="numeric">{formatSize(install.writtenBytes)}</span>, target: <span className="numeric">{install.target}</span> }}
+            />
           </p>
           {kind === "interrupted" ? (
             <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
@@ -749,7 +757,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           {engineRun && install.report ? (
             <>
               {phase === "completed" ? (
-                <p className="numeric mt-2 text-[12px] text-foreground">{e.completedSummary(install.report.filesOk, durationText(i, install.report.secs))}</p>
+                <p className="tabular-nums mt-2 text-[12px] text-foreground"><Rich text={e.completedSummary(install.report.filesOk, "{time}")} values={{ time: <span className="numeric">{durationText(i, install.report.secs)}</span> }} /></p>
               ) : null}
               <EngineLog report={install.report} />
             </>
@@ -806,7 +814,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
             <Rich
               text={i.cleanBody}
               values={{
-                files: <span className="numeric">{item.fileCount}</span>,
+                files: <span className="tabular-nums">{item.fileCount}</span>,
                 size: <span className="numeric">{formatSize(item.totalBytes)}</span>,
                 target: <span className="numeric">{install.target}</span>,
               }}
@@ -872,7 +880,12 @@ function ActionRow({ title, value, children }: { title: string; value: string | 
     <div className="flex items-center gap-2 rounded-xl border border-card-border px-4 py-3">
       <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
         {title}
-        {value !== null ? <span className="numeric font-normal text-muted-foreground"> · {value}</span> : null}
+        {value !== null ? (
+          <span className="font-normal text-muted-foreground">
+            <Dot />
+            <span className="numeric">{value}</span>
+          </span>
+        ) : null}
       </p>
       {children}
     </div>
@@ -886,7 +899,7 @@ function PartialQuestion({ partial, maybeFinished }: { partial: PartialInstall; 
     <div role="alert" className="rounded-xl border border-warning/40 bg-warning/10 px-5 py-4">
       <p className="text-[15px] font-medium text-foreground">{e.partialTitle}</p>
       <p className="numeric mt-2 text-[13px] leading-relaxed break-all text-foreground select-text">{partial.target}</p>
-      <p className="numeric mt-1 text-[13px] text-muted-foreground">{e.partialContents(partial.files, formatSize(partial.bytes))}</p>
+      <p className="tabular-nums mt-1 text-[13px] text-muted-foreground"><Rich text={e.partialContents(partial.files, "{size}")} values={{ size: <span className="numeric">{formatSize(partial.bytes)}</span> }} /></p>
       <p className="mt-2.5 text-[13px] leading-relaxed text-foreground">{e.partialWarning}</p>
       {maybeFinished ? (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-relaxed text-warning">
@@ -906,7 +919,7 @@ function ComponentLine({ audit }: { audit: ComponentAudit }) {
       <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-warning">
         <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
         <span>
-          <Rich text={i.redistSelected} values={{ names: <span className="numeric">{audit.redistSelected.join(", ")}</span> }} />
+          <Rich text={i.redistSelected} values={{ names: <span className="tabular-nums">{audit.redistSelected.join(", ")}</span> }} />
         </span>
       </p>
     );
@@ -920,7 +933,7 @@ function ComponentLine({ audit }: { audit: ComponentAudit }) {
         {audit.deselected.length > 0 ? (
           <>
             {" "}
-            <Rich text={i.skipped} values={{ names: <span className="numeric text-foreground">{audit.deselected.join(", ")}</span> }} />
+            <Rich text={i.skipped} values={{ names: <span className="tabular-nums text-foreground">{audit.deselected.join(", ")}</span> }} />
           </>
         ) : null}
       </span>

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
+import { Dotted } from "@/i18n/rich";
 import type { GameModeView } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { OnFor, PART_ICON } from "./OnFor";
@@ -73,7 +74,7 @@ function GameModePanel({ view, close }: { view: GameModeView; close: () => void 
       <header className="flex items-center gap-2 border-b border-hairline py-2.5 pr-3 pl-4">
         <PopoverTitle className="text-[13px] font-semibold text-foreground">{t.title}</PopoverTitle>
         <span className="text-[12px] text-faint">
-          {t.openFor("")}
+          <Dotted text={t.openFor("")} />
           <span className="numeric">
             <OnFor since={view.since} />
           </span>

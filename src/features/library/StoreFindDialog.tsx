@@ -17,7 +17,7 @@ export function StoreLine({ state }: { state: StoreState }) {
   const s = useT().library.stores;
   if (state.state !== "found") return <>{s.state[state.state]}</>;
   const fresh = state.found - state.inLibrary;
-  const num = (n: number) => <span className="numeric text-foreground">{formatCount(n)}</span>;
+  const num = (n: number) => <span className="tabular-nums text-foreground">{formatCount(n)}</span>;
   return (
     <>
       <Rich text={s.found(state.found)} values={{ count: num(state.found) }} />
@@ -100,8 +100,8 @@ export function StoreFindDialog({ onClose }: { onClose: (added: boolean) => void
                   <Rich
                     text={s.summary(find.games.length)}
                     values={{
-                      fresh: <span className="numeric text-foreground">{formatCount(find.games.length)}</span>,
-                      picked: <span className="numeric text-foreground">{formatCount(picked.size)}</span>,
+                      fresh: <span className="tabular-nums text-foreground">{formatCount(find.games.length)}</span>,
+                      picked: <span className="tabular-nums text-foreground">{formatCount(picked.size)}</span>,
                     }}
                   />
                 )}
@@ -114,7 +114,7 @@ export function StoreFindDialog({ onClose }: { onClose: (added: boolean) => void
                       {state && state.inLibrary > 0 ? (
                         <span className="text-faint">
                           {"· "}
-                          <Rich text={s.inLibrary(state.inLibrary)} values={{ count: <span className="numeric">{formatCount(state.inLibrary)}</span> }} />
+                          <Rich text={s.inLibrary(state.inLibrary)} values={{ count: <span className="tabular-nums">{formatCount(state.inLibrary)}</span> }} />
                         </span>
                       ) : null}
                     </p>

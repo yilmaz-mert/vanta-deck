@@ -37,7 +37,7 @@ export const overview: Messages["overview"] = {
   quiet: {
     drives: "Drives",
     free: (bytes: string) => `${bytes} free`,
-    driveLine: (mount: string, percent: string, drives: number) => `${mount} · ${percent}% used${drives > 1 ? ` · ${drives} drives` : ""}`,
+    driveLine: (mount: string, percent: string, drives: number) => `${mount} · ${percent} used${drives > 1 ? ` · ${drives} drives` : ""}`,
     care: "Maintenance",
     cleanable: "can be cleaned",
     cloud: "Cloud Save",

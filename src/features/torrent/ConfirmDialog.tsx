@@ -1,5 +1,5 @@
 import { CircleAlert, File, FolderInput, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { closeConfirm, confirmDownload, formatSize, useTorrents } from "@/app/torrents";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -103,7 +103,7 @@ function useRoom(destination: string | null): Room {
   return room;
 }
 
-function Figure({ label, title, children }: { label: string; title?: string; children: string }) {
+function Figure({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
   return (
     <div className="min-w-0" title={title}>
       <dt className="truncate text-[12px] text-faint">{label}</dt>
@@ -148,11 +148,11 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
     <DialogContent title={preview.name} size="md" resizes>
       <DialogBody className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
-          <p className="numeric text-[12px] text-muted-foreground" role="status">
+          <p className="tabular-nums text-[12px] text-muted-foreground" role="status">
             {selectable ? (
-              c.selected(selectedCount, preview.fileCount, formatSize(selectedBytes))
+              <Rich text={c.selected(selectedCount, preview.fileCount, "{size}")} values={{ size: <span className="numeric">{formatSize(selectedBytes)}</span> }} />
             ) : (
-              c.all(formatSize(preview.totalBytes))
+              <Rich text={c.all("{size}")} values={{ size: <span className="numeric">{formatSize(preview.totalBytes)}</span> }} />
             )}
           </p>
           {selectable ? (
@@ -186,7 +186,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
           ))}
           {more > 0 ? (
             <li className="px-3 py-2 text-[12px] text-faint">
-              <Rich text={c.more(more)} values={{ count: <span className="numeric">{more}</span> }} />
+              <Rich text={c.more(more)} values={{ count: <span className="tabular-nums">{more}</span> }} />
             </li>
           ) : null}
         </ul>
@@ -219,7 +219,7 @@ function ReadyContent({ preview }: { preview: TorrentPreview }) {
           )}
           <dl className="mt-3 grid grid-cols-3 gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3">
             <Figure label={c.freeSpace}>
-              {room.state === "reading" ? "…" : room.state === "refused" ? "—" : room.space.freeBytes === null ? c.freeUnknown : formatSize(room.space.freeBytes)}
+              {room.state === "reading" ? "…" : room.state === "refused" ? "—" : room.space.freeBytes === null ? <span className="font-sans">{c.freeUnknown}</span> : formatSize(room.space.freeBytes)}
             </Figure>
             <Figure label={c.toDownload}>{formatSize(needed)}</Figure>
             {space !== null && space.pendingBytes > 0 ? (

@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { attemptDone, formatPlaytime, useLibrary } from "@/app/library";
 import { Button } from "@/components/ui/button";
 import { getT, type Messages, useT } from "@/i18n";
+import { Dot } from "@/i18n/rich";
 import { type CopiesRow as Row, copiesRow } from "@/lib/copies";
 import { sourceName } from "@/lib/stores";
 import { type Game, ipc, type OtherCopy, type PlaytimePart } from "@/lib/tauri";
@@ -129,7 +130,7 @@ function Parts({ parts }: { parts: readonly PlaytimePart[] }) {
       {shown.map(({ name, time }, i) => (
         // Two copies may have one name and one time; their order is all they have.
         <span key={i}>
-          {i > 0 ? " · " : null}
+          {i > 0 ? <Dot /> : null}
           {name} <span className="numeric text-foreground">{time}</span>
         </span>
       ))}

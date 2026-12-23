@@ -16,7 +16,7 @@ export function FetchArtworkButton() {
       {progress ? (
         <span aria-live="polite">
           {t.progress}{" "}
-          <span className="numeric">
+          <span className="tabular-nums">
             {Math.min(progress.done + 1, progress.total)}/{progress.total}
           </span>
         </span>

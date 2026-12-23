@@ -140,6 +140,6 @@ function TargetLine({ check: now, note }: { check: TargetCheck; note: (target: I
     );
   const { warn, content } = note(check.target);
   return (
-    <p className={cn("numeric mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]", warn ? "text-warning" : "text-muted-foreground")}>{content}</p>
+    <p className={cn("tabular-nums mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]", warn ? "text-warning" : "text-muted-foreground")}>{content}</p>
   );
 }

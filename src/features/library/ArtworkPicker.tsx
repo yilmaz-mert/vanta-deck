@@ -94,7 +94,7 @@ function GameSearch({
                     <span className="min-w-0 flex-1 truncate">{g.name}</span>
                     {g.verified ? <BadgeCheck className="size-4 shrink-0 text-foreground" aria-label={a.verified} /> : null}
                     {g.releaseDate ? (
-                      <span className="numeric shrink-0 text-[12px] text-faint">{new Date(g.releaseDate * 1000).getFullYear()}</span>
+                      <span className="tabular-nums shrink-0 text-[12px] text-faint">{new Date(g.releaseDate * 1000).getFullYear()}</span>
                     ) : null}
                   </button>
                 </li>

@@ -51,7 +51,7 @@ export const shell: Messages["shell"] = {
     navigate: "navigate",
     run: "run",
     openAnywhere: "Open from anywhere",
-    groups: { navigation: "Navigation", window: "Window & System" },
+    groups: { navigation: "Navigation", window: "Window & system" },
     toggleWidget: "Open or close the mini widget",
     quit: "Quit Vanta Deck",
     keywords: {
@@ -67,7 +67,7 @@ export const shell: Messages["shell"] = {
     work: {
       install: { label: "Installation", effect: "The installation stops and its unfinished files stay on the disk. You can clean them up or install again later." },
       gameMove: { label: "Moving a game", effect: "The move is cancelled and the partial copy deleted. The game stays in its old folder." },
-      gameRemoval: { label: "Uninstalling a game", effect: "Deleting stops and part of the game stays on the disk. You can finish later with Uninstall Game." },
+      gameRemoval: { label: "Uninstalling a game", effect: "Deleting stops and part of the game stays on the disk. You can finish later with «Uninstall game»." },
       saveRestore: { label: "Restoring saves", effect: "The restore is cancelled and your saves stay as they are now." },
       other: { label: "Running", effect: "It is cut short." },
     },
@@ -94,7 +94,7 @@ export const shell: Messages["shell"] = {
         install: "The install stops and its partial files stay on disk. You can clean them up or install again later.",
         setupWizard: "The setup wizard stays open and goes on by itself.",
         gameMove: "The move is cancelled and the partial copy deleted. The game stays in its old folder.",
-        gameRemoval: "The deletion stops and part of the game stays on disk. Finish it later with Uninstall Game.",
+        gameRemoval: "The deletion stops and part of the game stays on disk. Finish it later with «Uninstall game».",
         uninstaller: "The uninstaller stays open and goes on by itself.",
         saveRestore: "The restore is cancelled; your saves stay as they are now.",
         saveBackup: "The backup may stop halfway; your save files are not touched.",

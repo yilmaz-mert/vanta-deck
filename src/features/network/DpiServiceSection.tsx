@@ -73,7 +73,7 @@ export function DpiServiceSection() {
         status={shown}
         problem={status.state === "error" ? describeError(status.message, { code: status.code, params: {} }, m) : warning === null ? null : describeError(warning.code, warning, m)}
         facts={[
-          { term: s.version, value: state.updateAvailable ? s.outdated : state.serviceVersion },
+          { term: s.version, value: state.updateAvailable ? s.outdated : state.serviceVersion, words: state.updateAvailable },
           { term: s.windivert, value: WINDIVERT_VERSION, hint: s.windivertHint },
         ]}
         actions={<Actions state={state} />}

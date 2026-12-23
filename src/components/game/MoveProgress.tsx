@@ -11,12 +11,12 @@ import { formatPercent, formatSpeed } from "@/lib/format";
 import type { GameMoveProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-/** A term and its value, in mono figures. */
-export function Fact({ term, className, children }: { term: string; className?: string; children: ReactNode }) {
+/** A term and its value: measured in mono, a `count` of things in the interface face. */
+export function Fact({ term, count = false, className, children }: { term: string; count?: boolean; className?: string; children: ReactNode }) {
   return (
     <div className={cn("min-w-0", className)}>
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 text-[13px] text-foreground">{children}</dd>
+      <dd className={cn("mt-1 text-[13px] text-foreground", count ? "tabular-nums" : "numeric")}>{children}</dd>
     </div>
   );
 }
@@ -59,7 +59,7 @@ export function MoveProgress({ progress, cancelling, onCancel }: { progress: Gam
           />
           <dl className="mt-4 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-4">
             <Fact term={m.copied}>{listed ? `${formatBytes(p.copiedBytes)} / ${formatBytes(p.totalBytes)}` : "—"}</Fact>
-            <Fact term={m.files}>{listed ? `${formatCount(p.copiedFiles)} / ${formatCount(p.totalFiles)}` : "—"}</Fact>
+            <Fact term={m.files} count>{listed ? `${formatCount(p.copiedFiles)} / ${formatCount(p.totalFiles)}` : "—"}</Fact>
             <Fact term={m.speed}>{p.bytesPerSec === null || cancelling ? "—" : formatSpeed(p.bytesPerSec)}</Fact>
           </dl>
           <p className="mt-4 text-[12px] leading-relaxed text-faint">{cancellable ? m.cancelHint : m.noCancel}</p>

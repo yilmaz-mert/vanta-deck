@@ -108,7 +108,7 @@ export function LaunchNotesPanel({ game }: { game: Game }) {
             ) : null}
           </p>
           {notes.length > MAX_NOTES_CHARS * 0.9 ? (
-            <p className="numeric ml-auto text-[12px] text-faint">
+            <p className="tabular-nums ml-auto text-[12px] text-faint">
               {formatCount(notes.length)} / {formatCount(MAX_NOTES_CHARS)}
             </p>
           ) : null}

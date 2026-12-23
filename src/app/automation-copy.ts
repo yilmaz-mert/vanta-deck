@@ -169,7 +169,7 @@ export function ruleFlow(trigger: AutomationTrigger, action: AutomationAction): 
   return { trigger: a.triggerChips[trigger], action: actionChip(action), undo };
 }
 
-/** `Motor Etkin · 3 Aktif Kural · Güç Planı: Dengeli · Torrent: 2 indiriyor`. */
+/** `Motor etkin · 3 aktif kural · Güç planı: Dengeli · Torrent: 2 indiriyor`. */
 export function engineBand(parts: { activeRules: number; powerPlan: string | null; torrent: string }): string {
   const b = getT().automation.band;
   return [b.engine, b.activeRules(parts.activeRules), b.powerPlan(parts.powerPlan ?? b.unreadable), b.torrent(parts.torrent)].join(" · ");

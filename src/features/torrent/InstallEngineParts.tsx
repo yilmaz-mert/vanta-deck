@@ -8,6 +8,7 @@ import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { type Messages, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import type { ComponentOption, EngineReport, InstallEngine, InstallPriority, InstallProgress, ProbeReport } from "@/lib/tauri";
 import { installBarState, installRatio } from "@/lib/torrent-summary";
@@ -137,7 +138,7 @@ export function ComponentList({
           </ul>
         </fieldset>
       ) : null}
-      {report.outputBytes !== null ? <p className="numeric mt-2 text-[12px] text-faint">{e.outputSize(formatSize(report.outputBytes))}</p> : null}
+      {report.outputBytes !== null ? <p className="tabular-nums mt-2 text-[12px] text-faint"><Rich text={e.outputSize("{size}")} values={{ size: <span className="numeric">{formatSize(report.outputBytes)}</span> }} /></p> : null}
     </div>
   );
 }
@@ -218,7 +219,7 @@ export function AdvancedDrawer({
               value={memoryMode}
               onChange={onMemoryMode}
             />
-            {memoryMode === "auto" && autoGb !== null ? <p className="numeric text-[12px] text-faint">{e.memoryAutoHint(autoGb)}</p> : null}
+            {memoryMode === "auto" && autoGb !== null ? <p className="tabular-nums text-[12px] text-faint"><Rich text={e.memoryAutoHint} values={{ size: <span className="numeric">{autoGb} GB</span> }} /></p> : null}
             {memoryMode === "custom" ? (
               <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
                 {e.memoryLimit}
@@ -279,10 +280,10 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
         <div className="min-w-0 text-right">
           <p className="text-[13px] font-medium text-foreground">{stopping ? e.stopping : stage}</p>
           {install.step ? (
-            <p className="numeric mt-0.5 flex min-w-0 justify-end gap-2 text-[12px] text-muted-foreground">
+            <p className="tabular-nums mt-0.5 flex min-w-0 justify-end gap-2 text-[12px] text-muted-foreground">
               <span className="shrink-0">{e.stepOf(install.step.index, install.step.total)}</span>
               {install.step.file ? (
-                <span className="min-w-0 truncate text-faint" title={install.step.file}>
+                <span className="numeric min-w-0 truncate text-faint" title={install.step.file}>
                   {install.step.file}
                 </span>
               ) : null}
@@ -294,7 +295,7 @@ export function EngineProgress({ install }: { install: InstallProgress }) {
       <div className="mt-4 grid grid-cols-3 gap-4">
         <Stat label={e.unpacked}>{formatSize(install.writtenBytes)}</Stat>
         <Stat label={e.speed}>{install.bytesPerSec === null || stopping ? "—" : formatSpeed(install.bytesPerSec)}</Stat>
-        <Stat label={e.eta}>{stopping ? "—" : install.etaSecs === null ? e.etaUnknown : formatEta(install.etaSecs)}</Stat>
+        <Stat label={e.eta}>{stopping ? "—" : install.etaSecs === null ? <span className="font-sans">{e.etaUnknown}</span> : formatEta(install.etaSecs)}</Stat>
       </div>
       <p className="numeric mt-4 truncate text-[12px] text-faint select-text" title={install.target}>
         {install.target}
@@ -334,7 +335,7 @@ export function EngineLog({ report }: { report: EngineReport }) {
       >
         <ChevronDown className={cn("size-3.5 transition-transform duration-150", open && "rotate-180")} aria-hidden />
         {e.logLabel}
-        <span className="numeric text-faint">· {e.logLines(lines.length)}</span>
+        <span className="tabular-nums text-faint">· {e.logLines(lines.length)}</span>
       </button>
       {open ? (
         <ul id={panel} ref={shown} aria-label={e.logLabel} className="reveal-in numeric mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-hairline bg-canvas p-2.5 text-[11px] select-text">

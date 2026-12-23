@@ -84,3 +84,7 @@ test("motion curves come from lib/motion.ts or the --ease-* tokens (docs/DESIGN.
   });
   assert.deepEqual(stray, []);
 });
+
+test("a date or an 'x ago' is words, not a measurement: never in mono", () => {
+  assert.deepEqual(strays(/\bnumeric\b[^\n]*\b(formatAgo|formatDate|formatDateTime|formatLastPlayed|formatRelative|formatMoment|dateFormat)\(/g, []), []);
+});

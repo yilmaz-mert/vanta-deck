@@ -142,7 +142,7 @@ export function SpeedSparkline({
             )}
             style={{ left: `${xPercent}%` }}
           >
-            <span className="block text-faint">{ago === 0 ? t.common.now : `−${t.common.seconds(ago)}`}</span>
+            <span className="block font-sans text-faint">{ago === 0 ? t.common.now : `−${t.common.seconds(ago)}`}</span>
             <span className="block text-foreground">↓ {formatSpeed(sample.down)}</span>
             <span className="block text-muted-foreground">↑ {formatSpeed(sample.up)}</span>
           </div>

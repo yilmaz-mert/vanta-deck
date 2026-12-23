@@ -334,7 +334,7 @@ test("program names are split by comma, semicolon or line and trimmed", () => {
 test("the engine band is one line of live facts", () => {
   assert.equal(
     engineBand({ activeRules: 2, powerPlan: "Dengeli", torrent: "boşta" }),
-    "Motor Etkin · 2 Aktif Kural · Güç Planı: Dengeli · Torrent: boşta",
+    "Motor etkin · 2 aktif kural · Güç planı: Dengeli · Torrent: boşta",
   );
   assert.match(engineBand({ activeRules: 0, powerPlan: null, torrent: "boşta" }), /okunamadı/);
 });

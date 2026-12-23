@@ -152,7 +152,7 @@ export function DiagnosticsSection() {
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-medium text-foreground">{d.info}</p>
               <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                <Rich text={d.infoHint} values={{ lines: <span className="numeric">{DIAGNOSTICS_LINES}</span> }} />
+                <Rich text={d.infoHint} values={{ lines: <span className="tabular-nums">{DIAGNOSTICS_LINES}</span> }} />
               </p>
             </div>
             <Button size="sm" variant="ghost" aria-expanded={preview} onClick={() => setPreview((p) => !p)}>
@@ -173,12 +173,12 @@ export function DiagnosticsSection() {
             <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
               <Rich
                 text={d.logHint}
-                values={{ days: <span className="numeric">{report?.keepDays ?? 7}</span>, cap: <span className="numeric">{LOG_FOLDER_CAP}</span> }}
+                values={{ days: <span className="tabular-nums">{report?.keepDays ?? 7}</span>, cap: <span className="numeric">{LOG_FOLDER_CAP}</span> }}
               />
             </p>
           </div>
-          <span className="numeric shrink-0 text-[12px] whitespace-nowrap text-muted-foreground">
-            {report ? <Rich text={d.files(report.logFiles)} values={{ count: report.logFiles, size: formatBytes(report.logBytes) }} /> : failed ? d.loadFailed : "…"}
+          <span className="tabular-nums shrink-0 text-[12px] whitespace-nowrap text-muted-foreground">
+            {report ? <Rich text={d.files(report.logFiles)} values={{ count: report.logFiles, size: <span className="numeric">{formatBytes(report.logBytes)}</span> }} /> : failed ? d.loadFailed : "…"}
           </span>
           <Button size="icon" variant="ghost" className="size-7" aria-label={d.openFolder} title={d.openFolder} onClick={openLogDir}>
             <FolderOpen aria-hidden />
@@ -259,7 +259,7 @@ export function CoreSection() {
             {ready ? (
               <>
                 {ready.core.eventBus.subscribers}
-                <span className="font-sans text-muted-foreground">{t.subscribersCapacity}</span>
+                <span className="text-muted-foreground">{t.subscribersCapacity}</span>
                 {ready.core.eventBus.capacity}
               </>
             ) : (
@@ -299,7 +299,7 @@ function StageCell({ stage, t }: { stage: Stage; t: CoreText }) {
       <p className={cn("mt-2.5 truncate text-[13px]", state === "next" ? "text-muted-foreground" : "font-medium text-foreground")}>
         {t.stages[stage.id]}
       </p>
-      <p className="numeric mt-0.5 truncate text-[11px] text-faint">
+      <p className="tabular-nums mt-0.5 truncate text-[11px] text-faint">
         {state === "current" ? t.steps(done, total) : dateRange(stage)}
       </p>
     </li>
@@ -334,7 +334,7 @@ function Stat({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 truncate text-[13px] text-foreground">
+      <dd className="tabular-nums mt-1 truncate text-[13px] text-foreground">
         {children}
       </dd>
     </div>

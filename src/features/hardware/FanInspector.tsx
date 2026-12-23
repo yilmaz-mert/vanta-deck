@@ -461,7 +461,7 @@ function SpeedPlot({ fan, settings, duty, floor }: { fan: FanRow; settings: FanS
           {now === null ? null : (
             <g className="transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translate(${x(Math.min(now.temp, 100))}px, ${y(now.duty)}px)` }}>
               <circle r="5" fill="var(--brand-alt)" stroke="var(--surface)" strokeWidth="2" />
-              <text x={now.temp > 80 ? -10 : 10} y={now.duty > 85 ? 20 : -10} textAnchor={now.temp > 80 ? "end" : "start"} stroke="var(--surface)" strokeWidth="3" paintOrder="stroke" className="numeric fill-foreground text-[11px]">
+              <text x={now.temp > 80 ? -10 : 10} y={now.duty > 85 ? 20 : -10} textAnchor={now.temp > 80 ? "end" : "start"} stroke="var(--surface)" strokeWidth="3" paintOrder="stroke" className="tabular-nums fill-foreground text-[11px]">
                 {t.now(formatTemp(now.temp), formatWholePercent(now.duty))}
               </text>
             </g>

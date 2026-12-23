@@ -151,7 +151,9 @@ export const library: Messages["library"] = {
     failed: "Couldn't save your choice",
   },
   move: {
-    action: "Move to Another Drive",
+    action: "Move to another drive",
+    /** On the button of the row that already says `action`. */
+    short: "Move…",
     actionOf: (title) => `${title}: move to another drive`,
     hint: "Moves the game files to another drive or folder; the record, playtime and notes are kept.",
     blocked: {
@@ -178,7 +180,7 @@ export const library: Messages["library"] = {
     free: (drive) => `Free on ${drive}`,
     freeUnknown: "couldn't be read; checked at the start",
     tight: (needed) => `Not enough: at least ${needed} needed (including a 512 MB safety margin).`,
-    start: "Start Moving",
+    start: "Start moving",
     phases: {
       scanning: "Listing the files",
       copying: "Copying",
@@ -215,7 +217,9 @@ export const library: Messages["library"] = {
     backHint: "With its playtime and notes.",
   },
   uninstall: {
-    action: "Uninstall Game",
+    action: "Uninstall game",
+    /** On the button of the row that already says `action`. */
+    short: "Uninstall…",
     actionOf: (title) => `${title}: uninstall`,
     hint: "Removes it from the disk, or only from the library. It first shows what would be deleted.",
     blocked: {
@@ -263,12 +267,12 @@ export const library: Messages["library"] = {
     },
     backUpFirst: "Back up first",
     openSteam: "Uninstall in Steam",
-    openOwn: "Open Uninstaller",
-    openWindows: "Open Installed Apps",
-    deleteFolder: "Delete Folder…",
-    deleteRest: "Delete the Rest…",
+    openOwn: "Open uninstaller",
+    openWindows: "Open installed apps",
+    deleteFolder: "Delete folder…",
+    deleteRest: "Delete the rest…",
     leave: "Leave it",
-    leaveAndForget: "Leave It, Delete Record",
+    leaveAndForget: "Leave it, delete record",
     confirmTitle: "Delete the folder permanently?",
     confirmBody: (files, size) =>
       `The folder below is deleted with everything in it (files: ${files}, ${size}). It doesn't go to the Recycle Bin and can't be undone.`,
@@ -277,7 +281,7 @@ export const library: Messages["library"] = {
     ownRunning: "Continue in the uninstaller's own window. The folder is read again when it closes.",
     deleting: "Deleting the files…",
     leftoverTitle: (title) => `${title}: some files are left`,
-    leftoverLater: "Press Uninstall Game again to see and delete them.",
+    leftoverLater: "Press «Uninstall game» again to see and delete them.",
     rest: "The uninstaller is done, but files are left in the folder. There may be saves or mods among them.",
     stuck: (n) =>
       n === 1
@@ -430,9 +434,9 @@ export const library: Messages["library"] = {
     },
   },
   ignore: {
-    action: "Not a game (Ignore)",
+    action: "Not a game (ignore)",
     actionOf: (title) => `${title}: not a game, ignore`,
-    actionHint: "Not a game (Ignore): later scans leave it out too",
+    actionHint: "Not a game (ignore): later scans leave it out too",
     failed: "Couldn't ignore the folder",
     done: (title) => `${title} ignored`,
     undoHint: "Later scans leave it out. Undo it in Settings → Library.",

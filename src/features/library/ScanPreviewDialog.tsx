@@ -164,12 +164,12 @@ export function ScanPreviewDialog({ path }: { path: string }) {
                   <Rich
                     text={s.found(rows.length)}
                     values={{
-                      found: <span className="numeric text-foreground">{rows.length}</span>,
-                      selected: <span className="numeric text-foreground">{selected.length}</span>,
+                      found: <span className="tabular-nums text-foreground">{rows.length}</span>,
+                      selected: <span className="tabular-nums text-foreground">{selected.length}</span>,
                     }}
                   />
                   {alreadyAdded > 0 ? (
-                    <Rich text={s.alreadyCount} values={{ count: <span className="numeric text-foreground">{alreadyAdded}</span> }} />
+                    <Rich text={s.alreadyCount} values={{ count: <span className="tabular-nums text-foreground">{alreadyAdded}</span> }} />
                   ) : null}
                 </label>
                 <span className="w-[42%] shrink-0 text-faint">{s.exeColumn}</span>
@@ -225,7 +225,7 @@ function EmptyScan({ stats, onAddSingle }: { stats: ScanStats; onAddSingle: () =
       <SearchX className="size-5 text-faint" aria-hidden />
       <p className="text-[15px] font-medium text-foreground">{s.noneFound}</p>
       <p className="max-w-[56ch] text-[13px] leading-relaxed text-muted-foreground">
-        <Rich text={s.checked(stats.foldersChecked)} values={{ count: <span className="numeric text-foreground">{stats.foldersChecked}</span> }} />{" "}
+        <Rich text={s.checked(stats.foldersChecked)} values={{ count: <span className="tabular-nums text-foreground">{stats.foldersChecked}</span> }} />{" "}
         {reason}
         {stats.limitReached ? s.limitShort : null}
       </p>

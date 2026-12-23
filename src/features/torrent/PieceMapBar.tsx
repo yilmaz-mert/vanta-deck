@@ -1,5 +1,6 @@
 import { type PointerEvent, useState } from "react";
 import { formatCount, type Messages, useT } from "@/i18n";
+import { Dot } from "@/i18n/rich";
 import { cn } from "@/lib/utils";
 
 /** Mirrors `torrent::pieces::BINS`. */
@@ -75,10 +76,12 @@ export function PieceMapBar({
       {hover !== null && hovered !== undefined ? (
         <span
           role="status"
-          className="numeric pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 rounded-md border border-card-border bg-surface px-1.5 py-0.5 text-[11px] whitespace-nowrap text-foreground shadow-[inset_0_1px_0_var(--card-rim)]"
+          className="tabular-nums pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 rounded-md border border-card-border bg-surface px-1.5 py-0.5 text-[11px] whitespace-nowrap text-foreground shadow-[inset_0_1px_0_var(--card-rim)]"
           style={{ left: `${Math.min(92, Math.max(8, ((hover + 0.5) / count) * 100))}%` }}
         >
-          {rangeText(t.torrent.pieces, hover, pieceCount)} · {t.common.percent(hovered)}
+          {rangeText(t.torrent.pieces, hover, pieceCount)}
+          <Dot />
+          <span className="numeric">{t.common.percent(hovered)}</span>
         </span>
       ) : null}
     </div>

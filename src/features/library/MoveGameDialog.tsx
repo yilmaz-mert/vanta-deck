@@ -113,7 +113,7 @@ function PickView({
             </span>
           </Fact>
           <Fact term={m.size} className="text-right">
-            {size === undefined ? <span className="text-muted-foreground">{m.measuring}</span> : size === null ? "—" : formatBytes(size)}
+            {size === undefined ? <span className="font-sans text-muted-foreground">{m.measuring}</span> : size === null ? "—" : formatBytes(size)}
           </Fact>
         </dl>
 

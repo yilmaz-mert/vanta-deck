@@ -11,7 +11,7 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { formatCount, getT, useT } from "@/i18n";
-import { Rich } from "@/i18n/rich";
+import { Dot, Rich } from "@/i18n/rich";
 import { describeError } from "@/lib/error-text";
 import { type CatalogSource, errorMessage, ipc, type SuggestedCatalog } from "@/lib/tauri";
 import { revealSoon } from "@/lib/reveal";
@@ -187,7 +187,7 @@ function Verifying({ step }: { step?: string }) {
     <span role="status" className="flex items-center gap-2 text-muted-foreground">
       <VantaLoader size={14} />
       {s.verifying}
-      {step ? <span className="numeric">{step}</span> : null}
+      {step ? <span className="tabular-nums">{step}</span> : null}
     </span>
   );
 }
@@ -310,8 +310,14 @@ function SourceRow({ source }: { source: CatalogSource }) {
             <Verifying />
           ) : (
             <>
-              <Rich text={s.items} values={{ count: <span className="numeric">{formatCount(source.itemCount)}</span> }} /> ·{" "}
-              {source.hasMagnets || source.itemCount === 0 ? null : <span title={s.linksOnlyHint}>{s.linksOnly} · </span>}
+              <Rich text={s.items} values={{ count: <span className="tabular-nums">{formatCount(source.itemCount)}</span> }} />
+              <Dot />
+              {source.hasMagnets || source.itemCount === 0 ? null : (
+                <span title={s.linksOnlyHint}>
+                  {s.linksOnly}
+                  <Dot />
+                </span>
+              )}
               {source.lastFetchedAt === null ? s.neverRefreshed : s.refreshedAgo(formatAgo(source.lastFetchedAt))}
             </>
           )}

@@ -73,7 +73,7 @@ export function PatchNotesSection({ gameId, title }: { gameId: string; title: st
         ) : null}
         {notes?.stale && notes.fetchedAt !== null ? (
           <p role="status" className="mb-3 text-[12px] text-muted-foreground">
-            <Rich text={p.stale} values={{ date: <span className="numeric">{formatDate(notes.fetchedAt)}</span> }} />
+            <Rich text={p.stale} values={{ date: <span className="tabular-nums">{formatDate(notes.fetchedAt)}</span> }} />
           </p>
         ) : null}
         {notes === null ? (
@@ -145,7 +145,7 @@ function NoteCard({ gameId, note }: { gameId: string; note: PatchNote }) {
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-faint">
         <span className="rounded-md bg-brand/12 px-1.5 py-0.5 font-medium text-brand">{p.kinds[kindOf(note.title)]}</span>
         <span>
-          {formatRelative(note.publishedAt)}, <span className="numeric">{formatDate(note.publishedAt)}</span>
+          {formatRelative(note.publishedAt)}, <span className="tabular-nums">{formatDate(note.publishedAt)}</span>
         </span>
       </p>
       <h3 className="mt-1.5 text-[13px] leading-snug font-medium text-pretty text-foreground select-text">{note.title}</h3>
@@ -260,7 +260,7 @@ function PreviewImage({ url, more, onOpen }: { url: string; more: number; onOpen
         className="size-full object-cover"
       />
       {more > 0 ? (
-        <span className="numeric absolute right-2 bottom-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[12px] text-white">+{more}</span>
+        <span className="tabular-nums absolute right-2 bottom-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[12px] text-white">+{more}</span>
       ) : null}
     </button>
   );

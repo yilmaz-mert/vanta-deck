@@ -67,7 +67,7 @@ export function NoticeHistoryChip() {
             t.quiet
           ) : (
             <>
-              <span className="numeric text-foreground">{shown.length}</span>
+              <span className="tabular-nums text-foreground">{shown.length}</span>
               {t.unit(shown.length)}
             </>
           )}
@@ -93,7 +93,7 @@ function NoticeList({ history, fresh, close }: { history: PastNotice[]; fresh: R
     <>
       <header className="flex items-center gap-2 border-b border-hairline py-2.5 pr-2 pl-4">
         <PopoverTitle className="text-[13px] font-semibold text-foreground">{t.title}</PopoverTitle>
-        <span className="numeric text-[12px] text-faint">{history.length}</span>
+        <span className="tabular-nums text-[12px] text-faint">{history.length}</span>
         <Button
           size="sm"
           variant="ghost"

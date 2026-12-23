@@ -145,7 +145,7 @@ export const automation: Messages["automation"] = {
       notify: "Show a notification",
       cloudBackup: "Back up with Cloud Save",
       systemSleep: "Sleep the PC (60 s countdown)",
-      closeProcesses: "Focus Mode: close programs",
+      closeProcesses: "Focus mode: close programs",
       fanProfile: "Switch the fan profile",
       networkDpiProfile: "Stop the DPI engine or switch its profile",
     },

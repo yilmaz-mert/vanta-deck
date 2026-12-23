@@ -36,7 +36,7 @@ export function RemoveCompletedDialog({ item, onClose }: { item: CompletedDownlo
             <Rich
               text={t.deleteBody}
               values={{
-                files: <span className="numeric">{item.fileCount}</span>,
+                files: <span className="tabular-nums">{item.fileCount}</span>,
                 size: <span className="numeric">{formatSize(item.totalBytes)}</span>,
               }}
             />

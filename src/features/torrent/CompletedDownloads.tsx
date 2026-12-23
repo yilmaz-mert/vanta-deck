@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { CARD } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { dateFormat, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { moveRatio } from "@/lib/folder-move";
 import { formatPercent } from "@/lib/format";
 import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
@@ -38,7 +39,7 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
     <section className="mt-6" aria-labelledby="completed-heading">
       <h2 id="completed-heading" className="flex items-baseline gap-2 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
         {t.heading}
-        <span className="numeric text-[12px] font-normal text-faint">{items.length}</span>
+        <span className="tabular-nums text-[12px] font-normal text-faint">{items.length}</span>
         <span className="ml-auto flex items-center gap-1.5 text-[12px] font-normal text-faint">
           <Unlock className="size-3.5" aria-hidden />
           {t.freed}
@@ -98,8 +99,8 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
           <h3 className="truncate text-[13px] font-medium text-foreground select-text" title={item.name}>
             {item.name}
           </h3>
-          <p className="numeric mt-1.5 flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
-            <Badge tone="strong" className={cn("font-sans", running && "border-work-install/35 bg-work-install/10")}>
+          <p className="tabular-nums mt-1.5 flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
+            <Badge tone="strong" className={cn(running && "border-work-install/35 bg-work-install/10")}>
               {chain ? (
                 <ChainBadge chain={chain} />
               ) : (
@@ -118,7 +119,7 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
               )}
             </Badge>
             <span className="truncate">
-              {t.completed.meta(formatSize(item.totalBytes), item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))}
+              <Rich text={t.completed.meta("{size}", item.fileCount, dateFormat(DATE).format(new Date(item.completedAt * 1000)))} values={{ size: <span className="numeric">{formatSize(item.totalBytes)}</span> }} />
             </span>
           </p>
         </div>
@@ -163,14 +164,14 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
             <span className="truncate">{t.completed.interrupted}</span>
           </span>
         ) : moving ? (
-          <span className="numeric min-w-0 truncate text-faint">{t.completed.movingBadge}… {moved}</span>
+          <span className="tabular-nums min-w-0 truncate text-faint">{t.completed.movingBadge}… <span className="numeric">{moved}</span></span>
         ) : item.inPlace ? (
           <span className="numeric min-w-0 truncate text-faint" title={item.folder}>
             {item.folder}
           </span>
         ) : installed ? (
           <span className="flex min-w-0 items-baseline gap-2 text-muted-foreground" title={installed.folder}>
-            <span className="numeric shrink-0">{t.completed.installedOn(dateFormat(DATE).format(new Date(installed.at * 1000)))}</span>
+            <span className="tabular-nums shrink-0">{t.completed.installedOn(dateFormat(DATE).format(new Date(installed.at * 1000)))}</span>
             <span className="numeric min-w-0 truncate text-faint">{installed.folder}</span>
           </span>
         ) : setup ? (

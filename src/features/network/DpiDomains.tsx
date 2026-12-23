@@ -26,7 +26,7 @@ export function DomainLists({ learned, include, exclude, autoLearn }: { learned:
 }
 
 function Count({ children }: { children: ReactNode }) {
-  return <span className="numeric text-[12px] text-faint">{children}</span>;
+  return <span className="tabular-nums text-[12px] text-faint">{children}</span>;
 }
 
 // ── Learned ───────────────────────────────────────────────────────────────
@@ -52,7 +52,7 @@ function LearnedPanel({ learned, autoLearn }: { learned: DpiLearnedDomain[]; aut
                 {entry.domain}
               </span>
               <Badge>{t.reasons[entry.reason]}</Badge>
-              <span className="numeric w-28 text-right text-[12px] text-faint">{formatAgo(entry.learnedAt)}</span>
+              <span className="tabular-nums w-28 text-right text-[12px] text-faint">{formatAgo(entry.learnedAt)}</span>
               <span className="flex items-center gap-1">
                 <Button size="sm" disabled={busy} aria-label={t.promoteOne(entry.domain)} onClick={() => void manageLearned(entry.domain, "promote")}>
                   {t.promote}

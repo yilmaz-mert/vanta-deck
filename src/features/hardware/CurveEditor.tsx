@@ -255,7 +255,7 @@ function Now({
         stroke="var(--surface)"
         strokeWidth="3"
         paintOrder="stroke"
-        className="numeric fill-foreground text-[11px]"
+        className="tabular-nums fill-foreground text-[11px]"
       >
         {t.now(formatTemp(Math.round(temp)), formatWholePercent(duty))}
       </text>

@@ -131,7 +131,7 @@ function OwnClientGuide({ className }: { className: string }) {
         <ol className="flex flex-col gap-4 px-5 pt-4 pb-5">
           {c.steps.map((step, i) => (
             <li key={step.title} className="flex gap-3.5">
-              <span className="numeric grid size-6 shrink-0 place-items-center rounded-md border border-hairline bg-elevated text-[12px] text-muted-foreground">
+              <span className="tabular-nums grid size-6 shrink-0 place-items-center rounded-md border border-hairline bg-elevated text-[12px] text-muted-foreground">
                 {i + 1}
               </span>
               <div className="min-w-0 pt-0.5">

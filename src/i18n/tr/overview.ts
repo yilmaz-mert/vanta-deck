@@ -34,7 +34,7 @@ export const overview = {
   quiet: {
     drives: "Sürücüler",
     free: (bytes: string) => `${bytes} boş`,
-    driveLine: (mount: string, percent: string, drives: number) => `${mount} · %${percent} dolu${drives > 1 ? ` · ${drives} sürücü` : ""}`,
+    driveLine: (mount: string, percent: string, drives: number) => `${mount} · ${percent} dolu${drives > 1 ? ` · ${drives} sürücü` : ""}`,
     care: "Bakım",
     cleanable: "temizlenebilir",
     cloud: "Cloud Save",

@@ -109,7 +109,7 @@ function LibraryGridView() {
                 text={l.count(games.length)}
                 values={{
                   count: (
-                    <span className="numeric text-muted-foreground">
+                    <span className="tabular-nums text-muted-foreground">
                       {visible.length === games.length ? "" : `${formatCount(visible.length)} / `}
                       {formatCount(games.length)}
                     </span>

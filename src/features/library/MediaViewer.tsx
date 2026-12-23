@@ -43,7 +43,7 @@ export function Lightbox({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="xl" title={title} description={many ? <span className="numeric">{m.counter(index + 1, images.length)}</span> : undefined}>
+      <DialogContent size="xl" title={title} description={many ? <span className="tabular-nums">{m.counter(index + 1, images.length)}</span> : undefined}>
         <DialogBody className="flex flex-col gap-3">
           {/* Zoomed: the picture at its own size, scrolled. */}
           <div className={cn("h-[min(520px,calc(100vh-260px))] rounded-lg bg-canvas", zoomed ? "overflow-auto" : "overflow-hidden")}>

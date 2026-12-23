@@ -33,7 +33,7 @@ export function RefreshPill() {
                 <span>{p.refreshing}</span>
                 {progress ? (
                   <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
-                    <span className="numeric">
+                    <span className="tabular-nums">
                       {progress.index}/{progress.total}
                     </span>
                     <span className="max-w-[180px] truncate">{progress.name}</span>

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { RemoveCompletedDialog } from "@/features/torrent";
 import { getT, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { type CompletedDownload, ipc } from "@/lib/tauri";
 import { leftoverSetups } from "./care";
 
@@ -37,7 +38,7 @@ export function SetupFilesPanel({ className }: { className?: string }) {
                   {item.name}
                 </p>
                 <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={item.installed?.folder}>
-                  {s.installedAt(item.installed?.folder ?? "")}
+                  <Rich text={s.installedAt("{folder}")} values={{ folder: <span className="numeric">{item.installed?.folder}</span> }} />
                 </p>
               </div>
               <span className="numeric w-[72px] shrink-0 text-right text-[13px] text-foreground">{formatBytes(item.totalBytes)}</span>

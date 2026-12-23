@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
+import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { formatPercent } from "@/lib/format";
 import { type AutoInstallView, dialogs, errorMessage, type InstallPlan, ipc, type TorrentRow } from "@/lib/tauri";
 import { installBarState, installRatio, neverLoaded } from "@/lib/torrent-summary";
@@ -435,8 +436,13 @@ export function ChainBody({ completedId, chain, onInstall }: { completedId: numb
         <span className={cn("flex min-w-0 items-start gap-1.5 leading-relaxed", warning ? "text-warning" : "text-muted-foreground")} title={chain.target}>
           <span className="mt-[2px] shrink-0">{sentence.icon}</span>
           <span className="min-w-0">
-            {sentence.text}
-            {eta !== null ? <span className="numeric text-faint"> · {t.eta.left(eta)}</span> : null}
+            <Dotted text={sentence.text} />
+            {eta !== null ? (
+              <span className="text-faint">
+                <Dot />
+                <Rich text={t.eta.left("{eta}")} values={{ eta: <span className="numeric">{eta}</span> }} />
+              </span>
+            ) : null}
           </span>
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">

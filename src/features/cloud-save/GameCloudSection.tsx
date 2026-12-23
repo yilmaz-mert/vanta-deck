@@ -206,8 +206,8 @@ function SummaryPanel({
             <Rich
               text={t.game.onDrive(Math.min(snapshots.length, keep))}
               values={{
-                count: <span className="numeric text-[15px] text-foreground">{Math.min(snapshots.length, keep)}</span>,
-                keep: <span className="numeric">{keep}</span>,
+                count: <span className="tabular-nums text-[15px] text-foreground">{Math.min(snapshots.length, keep)}</span>,
+                keep: <span className="tabular-nums">{keep}</span>,
               }}
             />
           </p>
@@ -220,7 +220,7 @@ function SummaryPanel({
               <Rich
                 text={t.game.lastBackup}
                 values={{
-                  ago: <span className="numeric text-foreground">{formatAgo(latest.createdAt)}</span>,
+                  ago: <span className="tabular-nums text-foreground">{formatAgo(latest.createdAt)}</span>,
                   size: <span className="numeric">{formatBytes(latest.sizeBytes)}</span>,
                 }}
               />
@@ -374,9 +374,9 @@ function LocationsPanel({
                 <li key={s.id} className="flex items-center gap-3 border-b border-hairline py-2 last:border-b-0">
                   <span aria-hidden className={cn("h-3.5 w-1.5 shrink-0 rounded-[3px]", i === 0 ? "bg-foreground/80" : "bg-muted-foreground/45")} />
                   <div className="min-w-0 flex-1">
-                    <p className="numeric text-[13px] text-foreground">{formatDateTime(s.createdAt)}</p>
-                    <p className="numeric mt-0.5 text-[12px] text-faint">
-                      {g.sizeFiles(formatBytes(s.sizeBytes), s.fileCount)}
+                    <p className="tabular-nums text-[13px] text-foreground">{formatDateTime(s.createdAt)}</p>
+                    <p className="tabular-nums mt-0.5 text-[12px] text-faint">
+                      <Rich text={g.sizeFiles("{size}", s.fileCount)} values={{ size: <span className="numeric">{formatBytes(s.sizeBytes)}</span> }} />
                     </p>
                   </div>
                   <Button

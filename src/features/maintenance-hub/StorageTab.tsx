@@ -16,7 +16,7 @@ import { formatPercent } from "@/lib/format";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { formatCount, useT } from "@/i18n";
-import { Rich } from "@/i18n/rich";
+import { Dot, Rich } from "@/i18n/rich";
 import { MoveGameIconButton, UninstallIconButton } from "@/features/library";
 import { cleanableBytes } from "./care";
 import { breadcrumbs, crowdedSystemDrive } from "./disk";
@@ -223,7 +223,7 @@ function GamesPanel({ className }: { className?: string }) {
                             {formatLastPlayed(g.lastPlayedAt)}
                             {playtime ? (
                               <>
-                                <span className="text-faint"> · </span>
+                                <Dot />
                                 <span className="numeric">{playtime}</span>
                               </>
                             ) : null}
@@ -366,7 +366,7 @@ function FolderPanel({ className }: { className?: string }) {
                 text={st.filesLine}
                 values={{
                   size: <span className="numeric text-foreground">{formatBytes(scan.totalBytes)}</span>,
-                  count: <span className="numeric">{formatCount(scan.totalFiles)}</span>,
+                  count: <span className="tabular-nums">{formatCount(scan.totalFiles)}</span>,
                 }}
               />
             </p>
@@ -448,7 +448,7 @@ function ScanProgressLine({ progress, onCancel }: { progress: StorageScanProgres
         <div className="flex items-baseline gap-2 text-[12px] text-muted-foreground">
           <span className="truncate">{progress ? progress.current : st.listing}</span>
           {progress ? (
-            <span className="numeric ml-auto shrink-0">
+            <span className="tabular-nums ml-auto shrink-0">
               {progress.done}/{progress.total}
             </span>
           ) : null}

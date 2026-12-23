@@ -138,16 +138,16 @@ export function GameDetailView({ id }: { id: string }) {
             <Stat term={d.totalTime} large>
               {formatPlaytime(game.totalPlaytimeSecs) ?? <span className="font-sans text-muted-foreground">{d.notYet}</span>}
             </Stat>
-            <Stat term={d.lastPlayed} large>
+            <Stat term={d.lastPlayed} large words>
               {playingSince !== undefined ? (
-                <span className="font-sans text-brand">{d.now}</span>
+                <span className="text-brand">{d.now}</span>
               ) : (
-                <span className={game.lastPlayedAt === null ? "font-sans text-muted-foreground" : undefined}>
+                <span className={game.lastPlayedAt === null ? "text-muted-foreground" : undefined}>
                   {formatLastPlayed(game.lastPlayedAt)}
                 </span>
               )}
             </Stat>
-            <Stat term={d.added}>{formatDate(game.addedAt)}</Stat>
+            <Stat term={d.added} words>{formatDate(game.addedAt)}</Stat>
             <Stat term={d.thisSession}>
               {playingSince !== undefined ? <SessionClock startedAt={playingSince} /> : <span className="text-faint">—</span>}
             </Stat>
@@ -353,11 +353,12 @@ function ViaStoreRow({ game }: { game: Game }) {
   );
 }
 
-function Stat({ term, large = false, children }: { term: string; large?: boolean; children: ReactNode }) {
+/** `words`: a date or a phrase, in the interface face; without it a measured value, in mono. */
+function Stat({ term, large = false, words = false, children }: { term: string; large?: boolean; words?: boolean; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className={cn("numeric mt-1 truncate text-foreground", large ? "text-[20px] tracking-[-0.02em]" : "text-[13px]")}>
+      <dd className={cn("mt-1 truncate text-foreground", words ? "tabular-nums" : "numeric", large ? "text-[20px] tracking-[-0.02em]" : "text-[13px]")}>
         {children}
       </dd>
     </div>

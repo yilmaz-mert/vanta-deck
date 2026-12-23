@@ -5,6 +5,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { SegmentedStorageBar, type StorageSegment, StorageLegend } from "@/components/ui/segmented-storage-bar";
+import { formatWholePercent } from "@/lib/format";
 import type { Drive } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { getT, useT } from "@/i18n";
@@ -50,9 +51,9 @@ export function DriveBar({ drive }: { drive: Drive }) {
         <span className="truncate text-[13px] font-medium text-foreground">{driveName(drive)}</span>
         {drive.isSystem ? <span className="text-[12px] text-faint">{d.system}</span> : null}
         {crowded ? (
-          <span className="numeric inline-flex items-center gap-1 text-[12px] text-warning">
+          <span className="tabular-nums inline-flex items-center gap-1 text-[12px] text-warning">
             <TriangleAlert className="size-3.5 self-center" aria-hidden />
-            {d.full(usedPercent(drive))}
+            <Full drive={drive} />
           </span>
         ) : null}
         <span className="ml-auto shrink-0 text-[12px] text-muted-foreground">
@@ -134,12 +135,12 @@ export function DriveCard({
           <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{driveName(drive)}</h3>
           {drive.isSystem ? <span className="shrink-0 text-[12px] text-faint">{d.system}</span> : null}
           {crowded ? (
-            <Badge tone="warning" className="numeric ml-auto">
+            <Badge tone="warning" className="tabular-nums ml-auto">
               <TriangleAlert aria-hidden />
-              {d.full(usedPercent(drive))}
+              <Full drive={drive} />
             </Badge>
           ) : (
-            <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">{d.full(usedPercent(drive))}</span>
+            <span className="tabular-nums ml-auto shrink-0 text-[12px] text-muted-foreground"><Full drive={drive} /></span>
           )}
         </header>
 
@@ -164,5 +165,15 @@ export function DriveCard({
       </div>
       {action ? <div className="px-5 pb-5">{action}</div> : null}
     </article>
+  );
+}
+
+/** "%91 dolu", only the figure in mono. One element: a flex parent puts no gap inside it. */
+function Full({ drive }: { drive: Drive }) {
+  const d = useT().maintenance.drive;
+  return (
+    <span>
+      <Rich text={d.full} values={{ percent: <span className="numeric">{formatWholePercent(usedPercent(drive))}</span> }} />
+    </span>
   );
 }

@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleRow } from "@/components/ui/toggle-row";
 import { openHub } from "@/features/maintenance-hub/hub-store";
 import { useT } from "@/i18n";
+import { Dot } from "@/i18n/rich";
 import { powerPlanName } from "@/lib/power-plan";
 import type { GameModeDpi, GameModeFan, GameModePart, GameModeSettings } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -86,8 +87,12 @@ export function GameModeSection() {
               <StatusDot tone={on ? "ok" : "idle"} />
               {on ? (
                 <>
-                  {t.on} · <span className="numeric">
-                    <OnFor since={view.since} />
+                  <span>
+                    {t.on}
+                    <Dot />
+                    <span className="numeric">
+                      <OnFor since={view.since} />
+                    </span>
                   </span>
                 </>
               ) : (

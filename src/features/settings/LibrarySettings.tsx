@@ -320,7 +320,7 @@ export function ScanRootsSection() {
                   {root.path}
                 </p>
                 <p className="mt-0.5 text-[12px] text-faint">
-                  {t.added} <span className="numeric">{formatDate(root.addedAt)}</span>
+                  {t.added} <span className="tabular-nums">{formatDate(root.addedAt)}</span>
                 </p>
               </div>
               <Button size="sm" onClick={() => requestScan(root.path)}>
@@ -398,7 +398,7 @@ export function IgnoredPathsSection() {
                     {entry.path}
                   </p>
                   <p className="mt-0.5 text-[12px] text-faint">
-                    {t.added} <span className="numeric">{formatDate(entry.addedAt)}</span>
+                    {t.added} <span className="tabular-nums">{formatDate(entry.addedAt)}</span>
                   </p>
                 </div>
                 <Button size="sm" disabled={restoring !== null} aria-label={t.unignoreOf(entry.path)} onClick={() => void restore(entry)}>

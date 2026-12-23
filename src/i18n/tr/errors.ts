@@ -105,7 +105,7 @@ export const errors = {
     listNotWritten: "Öğrenilen adresler dosyası güncellenemedi. Onar, klasörü ve izinlerini yeniler.",
     domainInvalid: "Geçerli bir alan adı gir (ör. ornek.com).",
     domainBuiltin: "Bu ad zaten hazır listede.",
-    domainProtected: "Bu ad Hariç Tutulanlar'daki bir kayıtla korunuyor; önce oradan çıkar.",
+    domainProtected: "Bu ad Hariç tutulanlar listesindeki bir kayıtla korunuyor; önce oradan çıkar.",
     domainLimit: (max: number) => `En fazla ${max} alan adı ekleyebilirsin.`,
     profileInvalid: "Bu profil bilinmiyor.",
     configInvalid: "Servis yeni ayarları geçersiz buldu ve öncekilerle çalışmaya devam ediyor.",

@@ -135,8 +135,8 @@ export function CloudSettingsSection() {
                 <Rich
                   text={s.manifestInfo}
                   values={{
-                    count: <span className="numeric">{formatCount(manifest.games)}</span>,
-                    ago: <span className="numeric">{formatAgo(manifest.fetchedAt)}</span>,
+                    count: <span className="tabular-nums">{formatCount(manifest.games)}</span>,
+                    ago: <span className="tabular-nums">{formatAgo(manifest.fetchedAt)}</span>,
                   }}
                 />
               ) : (

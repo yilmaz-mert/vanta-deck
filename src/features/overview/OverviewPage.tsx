@@ -6,7 +6,7 @@ import { loadHardware, useHardware } from "@/app/hardware";
 import { formatAgo, useCloud, useCloudGames } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
-import { formatPercent, formatSpeed } from "@/lib/format";
+import { formatPercent, formatSpeed, formatWholePercent } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
 import { InkWash } from "@/components/brand/InkArt";
@@ -25,7 +25,8 @@ import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { whenVisible } from "@/lib/visible-interval";
 import { HardwareStrip } from "./HardwareStrip";
-import { formatCount, getT, useT } from "@/i18n";
+import { formatCount, getT, lower, useT } from "@/i18n";
+import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { DUR, EASE_OUT } from "@/lib/motion";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -178,7 +179,7 @@ function Stage() {
       <div className="relative flex max-w-[560px] min-w-0 flex-1 flex-col justify-end gap-4 px-7 py-7">
         <div className="flex flex-wrap items-center gap-2">
           {isRunning ? <PlayingBadge game={game} /> : <Badge tone="strong">{played ? h.lastPlayed : h.featured}</Badge>}
-          <span className="numeric text-[12px] text-muted-foreground">{game.id in awaiting ? null : isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
+          <span className="tabular-nums text-[12px] text-muted-foreground">{game.id in awaiting ? null : isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
         </div>
         {/* Text, not the logo: most logos are white and vanish on a light theme. */}
         <h2 className="line-clamp-2 text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
@@ -186,13 +187,13 @@ function Stage() {
         <dl className="flex flex-wrap gap-x-8 gap-y-2">
           <div>
             <dt className="text-[12px] text-faint">{h.totalTime}</dt>
-            <dd className="numeric mt-0.5 text-[13px] text-foreground">{playtime ?? h.notPlayed}</dd>
+            <dd className={cn("mt-0.5 text-[13px] text-foreground", playtime && "numeric")}>{playtime ?? h.notPlayed}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-[12px] text-faint">{t.cloud.title}</dt>
             <dd className="mt-0.5 flex items-center gap-1.5 text-[13px] text-foreground">
               <StatusDot tone={cloud.tone === "ok" ? "ok" : "idle"} />
-              <span className={cn("numeric truncate", cloud.tone === "warn" && "text-warning")}>{cloud.text}</span>
+              <span className={cn("tabular-nums truncate", cloud.tone === "warn" && "text-warning")}>{cloud.text}</span>
             </dd>
           </div>
         </dl>
@@ -258,8 +259,8 @@ function CoverShelf() {
           title={played || loading ? r.played : r.added}
           aside={
             <span className="flex min-w-0 items-center gap-3">
-              <span className={cn("numeric truncate text-[12px] text-faint", loading && "invisible")}>
-                {r.count(formatCount(games.length), total === null ? null : formatBytes(total))}
+              <span className={cn("truncate text-[12px] text-faint tabular-nums", loading && "invisible")}>
+                <Rich text={r.count(formatCount(games.length), total === null ? null : "{size}")} values={{ size: total === null ? null : <span className="numeric">{formatBytes(total)}</span> }} />
               </span>
               <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
                 {r.library}
@@ -294,7 +295,7 @@ function CoverShelf() {
                   <p className="mt-2 truncate text-[13px] font-medium text-foreground" title={game.title}>
                     {game.title}
                   </p>
-                  <p className="numeric mt-0.5 truncate text-[12px] text-muted-foreground">
+                  <p className="tabular-nums mt-0.5 truncate text-[12px] text-muted-foreground">
                     {game.id in awaiting
                       ? t.library.awaiting(awaitedFrom(game))
                       : game.id in running
@@ -351,25 +352,28 @@ function QuietRow() {
               };
 
   const ratio = installRatio({ percent: installPercent });
-  const downloads: Pick<QuietProps, "value" | "sub" | "live"> = installName !== null
-    ? { value: ratio === null ? q.installing : `${q.installing} ${formatPercent(ratio)}`, sub: installName, live: true }
+  const downloads: Pick<QuietProps, "value" | "sub" | "title" | "live"> = installName !== null
+    ? { value: <Measured text={`{value} ${lower(q.installing)}`} value={ratio === null ? "—" : formatPercent(ratio)} />, sub: installName, title: installName, live: true }
     : unlisted
       ? { value: null, sub: null }
       : active > 0
-        ? { value: formatSpeed(speed), sub: q.downloading(formatCount(active)), live: true }
+        ? { value: <Measured text="{value}" value={formatSpeed(speed)} />, sub: q.downloading(formatCount(active)), live: true }
         : { value: q.idle, sub: q.noDownloads };
+
+  const driveLine = (percent: string) => (drive ? q.driveLine(drive.mount.replace(/\\$/, ""), percent, driveCount) : "");
+  const usedShare = drive ? formatWholePercent(usedPercent(drive)) : "";
 
   return (
     <Panel className="flex-1">
       <div className="grid grid-cols-2 @3xl:grid-cols-4">
         <Quiet
           term={q.drives}
-          value={drive ? q.free(formatBytes(drive.freeBytes)) : null}
-          sub={drive ? q.driveLine(drive.mount.replace(/\\$/, ""), formatCount(usedPercent(drive)), driveCount) : null}
-          warn={crowded.length > 0}
+          value={drive ? <Measured text={q.free("{value}")} value={formatBytes(drive.freeBytes)} warn={crowded.length > 0} /> : null}
+          sub={drive ? <Rich text={driveLine("{percent}")} values={{ percent: <span className="numeric">{usedShare}</span> }} /> : null}
+          title={driveLine(usedShare)}
           onOpen={() => openHub("storage")}
         />
-        <Quiet term={q.care} value={care ? formatBytes(cleanableBytes(care.caches)) : null} sub={care ? q.cleanable : null} onOpen={() => openHub("care")} />
+        <Quiet term={q.care} value={care ? <Measured text="{value}" value={formatBytes(cleanableBytes(care.caches))} /> : null} sub={care ? q.cleanable : null} onOpen={() => openHub("care")} />
         <Quiet term={q.cloud} {...cloud} onOpen={() => navigate("cloud-save")} />
         <Quiet term={q.downloads} {...downloads} onOpen={() => navigate("downloads")} />
       </div>
@@ -380,15 +384,26 @@ function QuietRow() {
 interface QuietProps {
   term: string;
   /** `null` until it is known: the room stays, empty. */
-  value: string | null;
-  sub: string | null;
+  value: ReactNode;
+  sub: ReactNode;
+  /** `sub` in full, when it may be cut short. */
+  title?: string;
   warn?: boolean;
   live?: boolean;
   onOpen: () => void;
 }
 
-/** One cell of the quiet row: what it is, one number, one line, and the way to its page. */
-function Quiet({ term, value, sub, warn = false, live = false, onOpen }: QuietProps) {
+/** A measured value at the cell's size, in mono; the words around it stay small and in the interface face. */
+function Measured({ text, value, warn = false }: { text: string; value: string; warn?: boolean }) {
+  return (
+    <span className="text-[13px] font-normal tracking-normal text-muted-foreground">
+      <Rich text={text} values={{ value: <span className={cn("numeric mr-0.5 text-[20px] font-semibold tracking-[-0.02em]", warn ? "text-warning" : "text-foreground")}>{value}</span> }} />
+    </span>
+  );
+}
+
+/** One cell of the quiet row: what it is, one value, one line, and the way to its page. */
+function Quiet({ term, value, sub, title, warn = false, live = false, onOpen }: QuietProps) {
   return (
     <button
       type="button"
@@ -406,15 +421,15 @@ function Quiet({ term, value, sub, warn = false, live = false, onOpen }: QuietPr
       </span>
       <span
         className={cn(
-          "numeric mt-1.5 block truncate text-[20px] leading-none font-semibold tracking-[-0.02em]",
+          "tabular-nums mt-1.5 block truncate text-[20px] leading-none font-semibold tracking-[-0.02em]",
           warn ? "text-warning" : "text-foreground",
           value === null && "invisible",
         )}
       >
         {value ?? "–"}
       </span>
-      <span className={cn("numeric mt-0.5 block truncate text-[12px] text-muted-foreground", sub === null && "invisible")} title={sub ?? undefined}>
-        {sub ?? "–"}
+      <span className={cn("tabular-nums mt-0.5 block truncate text-[12px] text-muted-foreground", sub === null && "invisible")} title={title ?? (typeof sub === "string" ? sub : undefined)}>
+        {typeof sub === "string" ? <Dotted text={sub} /> : (sub ?? "–")}
       </span>
     </button>
   );
@@ -500,7 +515,7 @@ function RepackLatestCard() {
               <RepackRow key={item.id} item={item} onOpen={openNewest} />
             ))}
           </ul>
-          <p className="numeric mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(total))}</p>
+          <p className="tabular-nums mt-auto px-2 pt-3 text-[12px] text-faint">{p.total(formatCount(total))}</p>
         </div>
       )}
     </Panel>
@@ -508,10 +523,21 @@ function RepackLatestCard() {
 }
 
 /** Size and upload time; without both, the source's name. */
-function repackDetails(item: CatalogItem): string {
+function repackDetails(item: CatalogItem): ReactNode {
   const size = item.fileSize ?? (item.fileSizeBytes !== null ? formatBytes(item.fileSizeBytes) : null);
   const age = item.uploadTs !== null ? formatAgo(item.uploadTs) : null;
-  return [size, age].filter((x) => x !== null).join(" · ") || item.sourceName;
+  if (size === null) return age ?? item.sourceName;
+  return (
+    <>
+      <span className="numeric">{size}</span>
+      {age === null ? null : (
+        <>
+          <Dot />
+          {age}
+        </>
+      )}
+    </>
+  );
 }
 
 /** One entry: 2:3 poster, the game's name, size and age, and an open button. */
@@ -535,7 +561,7 @@ function RepackRow({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) 
           <span className="line-clamp-2 text-[13px] leading-snug font-medium text-foreground" title={item.title}>
             {item.cleanTitle}
           </span>
-          <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">{details}</span>
+          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground tabular-nums">{details}</span>
         </span>
       </button>
       <Button size="icon" variant="ghost" aria-label={p.openIn(item.cleanTitle)} title={p.open} onClick={onOpen} className="opacity-70 group-hover:opacity-100 focus-visible:opacity-100">

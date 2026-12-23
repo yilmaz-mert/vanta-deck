@@ -9,6 +9,8 @@ export interface ServiceFact {
   value: string;
   /** On hover. */
   hint?: string;
+  /** The value is a phrase, not a version: in the interface face. */
+  words?: boolean;
 }
 
 /**
@@ -52,10 +54,10 @@ export function ServiceCard({
         )}
         {facts.length === 0 ? null : (
           <dl className="flex flex-wrap gap-x-10 gap-y-3">
-            {facts.map(({ term, value, hint }) => (
+            {facts.map(({ term, value, hint, words = false }) => (
               <div key={term} title={hint}>
                 <dt className="text-[12px] text-faint">{term}</dt>
-                <dd className="numeric mt-1 text-[13px] text-foreground">{value}</dd>
+                <dd className={cn("mt-1 text-[13px] text-foreground", !words && "numeric")}>{value}</dd>
               </div>
             ))}
           </dl>

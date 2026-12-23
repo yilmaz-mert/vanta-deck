@@ -51,7 +51,7 @@ export function NoticeHistoryList({
                 </p>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {isFresh ? <span aria-hidden className="size-1.5 rounded-full bg-foreground" /> : null}
-                  <time className="numeric text-[11px] text-faint" dateTime={new Date(item.at).toISOString()}>
+                  <time className="tabular-nums text-[11px] text-faint" dateTime={new Date(item.at).toISOString()}>
                     {clock.format(item.at)}
                   </time>
                 </span>

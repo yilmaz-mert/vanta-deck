@@ -89,7 +89,7 @@ export type ReadinessTone = "good" | "attention" | "unknown";
 
 export interface ReadinessLine {
   label: string;
-  /** For the one-line strip: "Game Mode", "HAGS", "Güç Planı". */
+  /** For the one-line strip: "Game Mode", "HAGS", "Güç planı". */
   short: string;
   value: string;
   tone: ReadinessTone;

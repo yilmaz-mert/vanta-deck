@@ -142,8 +142,8 @@ function BulkRun({ bulk }: { bulk: BulkProgress }) {
           <Rich
             text={p.bulkProgress(bulk.total)}
             values={{
-              done: <span className="numeric text-foreground">{bulk.done}</span>,
-              total: <span className="numeric">{bulk.total}</span>,
+              done: <span className="tabular-nums text-foreground">{bulk.done}</span>,
+              total: <span className="tabular-nums">{bulk.total}</span>,
             }}
           />
         </p>
@@ -176,11 +176,11 @@ function AccountStrip() {
           </span>
         </Fact>
         <Fact term={p.lastBackup}>
-          <span className="numeric">{formatAgo(status.lastSyncAt)}</span>
+          <span className="tabular-nums">{formatAgo(status.lastSyncAt)}</span>
         </Fact>
         <Fact term={p.onExit}>
           {settings.autoBackup ? (
-            <Rich text={p.backupAfter} values={{ secs: <span className="numeric">{settings.backupDelaySecs}</span> }} />
+            <Rich text={p.backupAfter} values={{ secs: <span className="tabular-nums">{settings.backupDelaySecs}</span> }} />
           ) : (
             p.autoOff
           )}
@@ -258,7 +258,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
           aside={
             <div className="flex items-center gap-4">
               <span className="hidden text-[12px] text-muted-foreground @2xl:inline">
-                <Rich text={p.located(located.length)} values={{ count: <span className="numeric text-foreground">{located.length}</span> }} />
+                <Rich text={p.located(located.length)} values={{ count: <span className="tabular-nums text-foreground">{located.length}</span> }} />
               </span>
               <div className="relative w-[220px]">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" aria-hidden />
@@ -339,7 +339,7 @@ function GameRow({ game }: { game: CloudGame }) {
               <Rich
                 text={p.filesSize(game.localFiles)}
                 values={{
-                  files: <span className="numeric">{game.localFiles}</span>,
+                  files: <span className="tabular-nums">{game.localFiles}</span>,
                   size: <span className="numeric">{formatBytes(game.localBytes)}</span>,
                 }}
               />
@@ -360,11 +360,11 @@ function GameRow({ game }: { game: CloudGame }) {
         {keep <= MAX_SLOTS ? (
           <SnapshotSlots count={game.snapshotCount} keep={keep} />
         ) : (
-          <span className="numeric text-[12px] text-muted-foreground">
+          <span className="tabular-nums text-[12px] text-muted-foreground">
             {p.versionsOf(Math.min(game.snapshotCount, keep), keep)}
           </span>
         )}
-        <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : p.noBackup}</span>
+        <span className="tabular-nums text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : p.noBackup}</span>
       </div>
       {isRestoreCut(game) && !active ? (
         <RestoreAgainButton game={game} />
@@ -407,7 +407,7 @@ function UnlocatedPanel({ games, searching, startsOpen }: { games: CloudGame[]; 
       title={
         <>
           {p.unlocatedTitle}
-          <span className="numeric ml-auto text-[12px] font-normal text-muted-foreground">{games.length}</span>
+          <span className="tabular-nums ml-auto text-[12px] font-normal text-muted-foreground">{games.length}</span>
         </>
       }
     >
@@ -457,7 +457,7 @@ function IgnoredPanel({ query }: { query: string }) {
       // One text, so the spaces around the number survive the row's flex layout.
       title={
         <span>
-          <Rich text={p.ignoredGames} values={{ count: <span className="numeric">{ignored.length}</span> }} />
+          <Rich text={p.ignoredGames} values={{ count: <span className="tabular-nums">{ignored.length}</span> }} />
         </span>
       }
     >
@@ -538,9 +538,9 @@ function UnmatchedRow({
           <Rich
             text={played ? `${p.unmatchedMeta(backup.snapshotCount)} · ${p.unmatchedPlayed}` : p.unmatchedMeta(backup.snapshotCount)}
             values={{
-              count: <span className="numeric">{backup.snapshotCount}</span>,
+              count: <span className="tabular-nums">{backup.snapshotCount}</span>,
               time: <span className="numeric">{played}</span>,
-              date: <span className="numeric">{formatDateTime(backup.latestAt)}</span>,
+              date: <span className="tabular-nums">{formatDateTime(backup.latestAt)}</span>,
               size: <span className="numeric">{formatBytes(backup.latestSizeBytes)}</span>,
             }}
           />

@@ -49,7 +49,7 @@ export function DeleteBackupDialog({ request, onClose }: { request: DeleteReques
             <dl className="grid grid-cols-2 gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3">
               <div>
                 <dt className="text-[12px] text-faint">{d.versions}</dt>
-                <dd className="numeric mt-1 text-[13px] text-foreground">{request.versions}</dd>
+                <dd className="tabular-nums mt-1 text-[13px] text-foreground">{request.versions}</dd>
               </div>
               <div>
                 <dt className="text-[12px] text-faint">{d.size}</dt>

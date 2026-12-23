@@ -72,7 +72,7 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
             <dl className="grid grid-cols-3 gap-3 rounded-xl border border-hairline bg-canvas px-4 py-3">
               <div className="min-w-0">
                 <dt className="text-[12px] text-faint">{r.date}</dt>
-                <dd className="numeric mt-1 truncate text-[13px] text-foreground">{formatDateTime(request.createdAt)}</dd>
+                <dd className="tabular-nums mt-1 truncate text-[13px] text-foreground">{formatDateTime(request.createdAt)}</dd>
               </div>
               <div>
                 <dt className="text-[12px] text-faint">{r.size}</dt>
@@ -80,7 +80,7 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
               </div>
               <div>
                 <dt className="text-[12px] text-faint">{r.files}</dt>
-                <dd className="numeric mt-1 text-[13px] text-foreground">{request.fileCount ?? "—"}</dd>
+                <dd className="tabular-nums mt-1 text-[13px] text-foreground">{request.fileCount ?? "—"}</dd>
               </div>
             </dl>
             {request.fromOtherRecord ? (

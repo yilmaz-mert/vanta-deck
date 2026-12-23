@@ -46,7 +46,7 @@ export const maintenance: Messages["maintenance"] = {
     hagsLabel: "Hardware-accelerated GPU scheduling",
     hagsHint: "Windows Settings › Display › Graphics › Default graphics settings",
     powerLabel: "Active power plan",
-    powerShort: "Power Plan",
+    powerShort: "Power plan",
     powerSaverHint: "Balanced or High Performance is recommended while gaming",
   },
   drive: {
@@ -59,7 +59,7 @@ export const maintenance: Messages["maintenance"] = {
     used: "Used",
     barLabel: (name, used, free) => `${name}: ${used} used, ${free} free`,
     system: "system",
-    full: (percent) => `${percent}% full`,
+    full: "{percent} full",
     freeOfTotal: "{free} free of {total}",
     showFolders: (name) => `Show the folders of drive ${name}`,
     freeSpace: "Free space",

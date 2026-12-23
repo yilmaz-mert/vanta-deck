@@ -183,13 +183,13 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
             <dt className="text-[12px] text-faint">{c.runtimes}</dt>
             <dd className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground">
               <span>
-                <span className="numeric">
+                <span className="tabular-nums">
                   {ready}/{total}
                 </span>{" "}
                 {lower(c.ready)}
               </span>
               {missing > 0 ? (
-                <Badge tone="warning" size="sm" className="numeric">
+                <Badge tone="warning" size="sm" className="tabular-nums">
                   <TriangleAlert aria-hidden />
                   {c.missingCount(missing)}
                 </Badge>
@@ -215,8 +215,8 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
                 <Rich
                   text={c.freedRuns}
                   values={{
-                    runs: <span className="numeric">{stats.cleanRuns}</span>,
-                    ago: <span className="numeric whitespace-nowrap">{formatAgo(stats.lastCleanedAt)}</span>,
+                    runs: <span className="tabular-nums">{stats.cleanRuns}</span>,
+                    ago: <span className="tabular-nums whitespace-nowrap">{formatAgo(stats.lastCleanedAt)}</span>,
                   }}
                 />
               ) : (
@@ -232,7 +232,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
           {runtimes.map((r) => (
             <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 leading-relaxed">
               <span className="min-w-0 flex-[1_1_120px] break-words text-foreground">{r.name}</span>
-              <span className="numeric min-w-0 flex-[1_1_170px] break-words text-muted-foreground">{r.detail}</span>
+              <span className={cn("min-w-0 flex-[1_1_170px] break-words text-muted-foreground", r.state === "installed" ? "numeric" : "tabular-nums")}>{r.detail}</span>
             </li>
           ))}
         </ul>
@@ -261,7 +261,8 @@ function RuntimeRow({ runtime }: { runtime: RuntimeStatus }) {
           <span className="font-medium text-foreground">{runtime.name}</span>
           <span className={cn("text-[12px]", state.tone)}>{m.care.states[runtime.state]}</span>
         </p>
-        <p className="numeric mt-0.5 text-[12px] break-words text-muted-foreground">{runtime.detail}</p>
+        {/* Installed, it is the version; else a sentence. */}
+        <p className={cn("mt-0.5 text-[12px] break-words text-muted-foreground", runtime.state === "installed" ? "numeric" : "tabular-nums")}>{runtime.detail}</p>
       </div>
       {runtime.state !== "installed" ? (
         <Button size="sm" variant="secondary" onClick={() => void openDownload()} title={m.care.downloadTitle}>
@@ -277,7 +278,7 @@ function RuntimeRow({ runtime }: { runtime: RuntimeStatus }) {
 
 const DOT_TONE: Record<ReadinessTone, StatusTone> = { good: "ok", attention: "warn", unknown: "idle" };
 
-/** One line: Game Mode · HAGS · Güç Planı, each with its state. Read-only. */
+/** One line: Game Mode · HAGS · Güç planı, each with its state. Read-only. */
 function ReadinessStrip() {
   const c = useT().maintenance.care;
   const readiness = useSystem((s) => s.readiness);
@@ -298,7 +299,7 @@ function ReadinessStrip() {
             <li key={line.short} className={cn("flex min-w-0 items-center gap-2 text-[13px]", i > 0 && "@3xl:border-l @3xl:border-card-border @3xl:pl-5")} title={`${line.label} — ${line.hint}`}>
               <StatusDot tone={DOT_TONE[line.tone]} />
               <span className="text-muted-foreground">{line.short}</span>
-              <span className={cn("numeric truncate font-medium", line.tone === "attention" ? "text-warning" : "text-foreground")}>{line.value}</span>
+              <span className={cn("tabular-nums truncate font-medium", line.tone === "attention" ? "text-warning" : "text-foreground")}>{line.value}</span>
             </li>
           ))}
         </ul>
@@ -322,7 +323,7 @@ function StartupPanel({ className }: { className?: string }) {
       <PanelHeader
         className="shrink-0"
         title={c.startup}
-        aside={<span className="numeric text-[12px] text-muted-foreground">{readiness === null ? "…" : items.length === 0 ? c.startupNone : c.startupCount(items.length)}</span>}
+        aside={<span className="tabular-nums text-[12px] text-muted-foreground">{readiness === null ? "…" : items.length === 0 ? c.startupNone : c.startupCount(items.length)}</span>}
       />
       {items.length > 0 ? (
         <ul className="mt-1 grid max-h-[320px] min-h-0 flex-1 grid-cols-1 content-start gap-x-6 overflow-y-auto px-2 pb-2 @3xl:grid-cols-2 @6xl:grid-cols-3">
@@ -469,7 +470,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
             <span>
               <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
               {report.total.skippedFiles > 0 ? (
-                <Rich text={c.skippedInUse} values={{ count: <span className="numeric">{formatCount(report.total.skippedFiles)}</span> }} />
+                <Rich text={c.skippedInUse} values={{ count: <span className="tabular-nums">{formatCount(report.total.skippedFiles)}</span> }} />
               ) : null}
             </span>
           </p>
@@ -604,11 +605,11 @@ function CacheRow({
           {scanning ? (
             <VantaLoader size={14} label={m.care.measuringShort} />
           ) : c.path === null ? (
-            <span className="text-faint">{m.care.absent}</span>
+            <span className="font-sans text-faint">{m.care.absent}</span>
           ) : c.bytes > 0 ? (
             formatBytes(c.bytes)
           ) : (
-            <span className="text-faint">{m.care.empty}</span>
+            <span className="font-sans text-faint">{m.care.empty}</span>
           )}
         </span>
         <span aria-hidden className={cn("h-1 w-[92px] shrink-0 overflow-hidden rounded-full bg-track transition-opacity", scanning && "opacity-40")}>

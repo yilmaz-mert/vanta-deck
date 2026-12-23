@@ -4,9 +4,11 @@ import { useUiStore } from "@/app/ui-store";
 import { MiniSparkline } from "@/components/ui/mini-sparkline";
 import { Panel } from "@/components/ui/panel";
 import { formatCount, useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { formatBytes, formatTemp, formatWholePercent } from "@/lib/format";
 import { type HardwareSample, memoryPercent } from "@/lib/hardware-telemetry";
 import type { GpuReading, HardwareTelemetry } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 import { useLive } from "./hardware-store";
 import { CRITICAL_TEMP } from "./hardware-view";
 
@@ -97,11 +99,11 @@ function MemoryCard({ details }: { details: boolean }) {
   const { temps, volumes } = useLive((telemetry) => ({ temps: telemetry === null ? 0 : warmest(telemetry).length, volumes: telemetry?.volumes.length ?? 0 }));
   const drive = (i: number) => <Value key={`t${i}`} wide term={(r) => warmest(r)[i]?.name ?? UNKNOWN} read={(r) => known(warmest(r)[i]?.tempC, formatTemp)} />;
   const volume = (i: number) => (
-    <Value key={`v${i}`} wide term={(r) => r.volumes[i]?.mount.replace(/\\$/, "") ?? UNKNOWN} read={(r) => known(r.volumes[i], (v) => t.freeShort(formatBytes(v.freeBytes)))} />
+    <Value key={`v${i}`} wide term={(r) => r.volumes[i]?.mount.replace(/\\$/, "") ?? UNKNOWN} read={(r) => known(r.volumes[i], (v) => formatBytes(v.freeBytes))} words={t.freeShort("{value}")} />
   );
   const rows = (from: number, to: number, row: (i: number) => ReactNode) => Array.from({ length: Math.max(0, to - from) }, (_, i) => row(from + i));
   return (
-    <Card title={t.memory} model={({ readings: { memory } }) => t.of(formatBytes(memory.usedBytes), formatBytes(memory.totalBytes))}>
+    <Card title={t.memory} measured model={({ readings: { memory } }) => t.of(formatBytes(memory.usedBytes), formatBytes(memory.totalBytes))}>
       <Headline what={t.used} temp={() => null} load={(r) => memoryPercent(r.readings.memory)} temps={null} loads="memory" />
       <Values>{temps > 0 ? rows(0, Math.min(3, temps), drive) : rows(0, Math.min(3, volumes), volume)}</Values>
       {details && (temps > 3 || (temps > 0 ? volumes : volumes - 3) > 0) ? (
@@ -119,13 +121,14 @@ function MemoryCard({ details }: { details: boolean }) {
 /** Old numbers look old (`data-stale` on the page). */
 const AGED = "transition-opacity duration-150 group-data-stale/hardware:opacity-45";
 
-function Card({ title, model, children }: { title: string; model: (telemetry: HardwareTelemetry) => string; children: ReactNode }) {
+/** `measured`: the line under the title is figures, not a name. */
+function Card({ title, model, measured = false, children }: { title: string; model: (telemetry: HardwareTelemetry) => string; measured?: boolean; children: ReactNode }) {
   const name = useLive((telemetry) => (telemetry === null ? "" : model(telemetry)));
   return (
     <Panel className="@container">
       <header className="flex flex-col gap-0.5 px-5 pt-4">
         <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
-        <p className="h-[18px] truncate text-[12px] leading-[18px] text-muted-foreground" title={name}>
+        <p className={cn("h-[18px] truncate text-[12px] leading-[18px] text-muted-foreground", measured && "numeric")} title={name}>
           {name}
         </p>
       </header>
@@ -164,14 +167,16 @@ function Values({ children }: { children: ReactNode }) {
   return <dl className="grid gap-x-4 gap-y-1.5 border-t border-hairline px-5 pt-3 pb-4 text-[12px] @[400px]:grid-cols-3 @[400px]:gap-y-3">{children}</dl>;
 }
 
-function Value({ term, read, wide = false }: { term: string | ((telemetry: HardwareTelemetry) => string); read: (telemetry: HardwareTelemetry) => string; /** The name is the long part. */ wide?: boolean }) {
+function Value({ term, read, words = "{value}", wide = false }: { term: string | ((telemetry: HardwareTelemetry) => string); read: (telemetry: HardwareTelemetry) => string; /** Said around the measured `{value}`. */ words?: string; /** The name is the long part. */ wide?: boolean }) {
   const { name, value } = useLive((telemetry) => ({ name: typeof term === "string" ? term : telemetry === null ? UNKNOWN : term(telemetry), value: telemetry === null ? UNKNOWN : read(telemetry) }));
   return (
     <div className="flex min-w-0 items-baseline justify-between gap-3 @[400px]:flex-col @[400px]:justify-start @[400px]:gap-0.5">
       <dt className={`min-w-0 truncate text-faint @[400px]:max-w-full ${wide ? "flex-1 @[400px]:flex-none" : ""}`} title={wide ? name : undefined}>
         {name}
       </dt>
-      <dd className={`numeric shrink-0 text-foreground @[400px]:text-[13px] ${AGED}`}>{value}</dd>
+      <dd className={`shrink-0 text-foreground @[400px]:text-[13px] ${AGED}`}>
+        <Rich text={value === UNKNOWN ? "{value}" : words} values={{ value: <span className="numeric">{value}</span> }} />
+      </dd>
     </div>
   );
 }

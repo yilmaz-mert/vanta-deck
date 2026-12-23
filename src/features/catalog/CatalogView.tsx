@@ -160,7 +160,7 @@ export function CatalogView() {
             aria-live="polite"
             className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12px] text-faint @2xl:block"
           >
-            {total === null ? null : <Rich text={p.total} values={{ count: <span className="numeric text-muted-foreground">{formatCount(total)}</span> }} />}
+            {total === null ? null : <Rich text={p.total} values={{ count: <span className="tabular-nums text-muted-foreground">{formatCount(total)}</span> }} />}
           </span>
         </div>
         <Select
@@ -323,8 +323,8 @@ function Pager({ page, pages, onGo }: { page: number; pages: number; onGo: (page
           aria-current={n === page ? "page" : undefined}
           aria-label={p.pageOf(n, pages)}
           onClick={() => n !== page && onGo(n)}
-          // The same frame, unseen: no number gets wider when it is the current one.
-          className={cn("numeric min-w-9", n !== page && "border border-transparent")}
+            // The same frame, unseen: no number gets wider when it is the current one.
+            className={cn("tabular-nums min-w-9", n !== page && "border border-transparent")}
         >
           {n}
         </Button>
@@ -333,7 +333,7 @@ function Pager({ page, pages, onGo }: { page: number; pages: number; onGo: (page
         {p.next}
         <ChevronRight aria-hidden />
       </Button>
-      <span className="numeric ml-2 text-[12px] text-faint">{p.pageOf(page, pages)}</span>
+      <span className="tabular-nums ml-2 text-[12px] text-faint">{p.pageOf(page, pages)}</span>
     </nav>
   );
 }
@@ -387,7 +387,7 @@ function CatalogCard({ item }: { item: CatalogItem }) {
             {item.sourceName}
           </span>
           {item.uploadTs !== null ? (
-            <span className="numeric shrink-0">{dateFormat({ dateStyle: "medium" }).format(new Date(item.uploadTs * 1000))}</span>
+            <span className="tabular-nums shrink-0">{dateFormat({ dateStyle: "medium" }).format(new Date(item.uploadTs * 1000))}</span>
           ) : null}
         </p>
         <h2 className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground select-text" title={item.title}>

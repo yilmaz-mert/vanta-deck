@@ -8,6 +8,7 @@ import { Fact, MoveProgress } from "@/components/game/MoveProgress";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
+import { Rich } from "@/i18n/rich";
 import { missingSpace } from "@/lib/folder-move";
 import type { CompletedDownload } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -85,9 +86,13 @@ function ReadyFlow({ item, moving, onClose }: { item: CompletedDownload; moving:
             warn: needed !== null,
             content: (
               <>
-                {sameDrive ? null : <span>{t.torrent.install.freeSpace(freeBytes === null ? t.torrent.install.unknown : formatSize(freeBytes))}</span>}
-                <span className="font-sans">{needed !== null ? t.library.move.tight(formatSize(needed)) : sameDrive ? r.sameDrive : r.otherDrive}</span>
-                {exists ? <span className="font-sans text-faint">{r.onlyEmpty}</span> : null}
+                {sameDrive ? null : (
+                  <span>
+                    <Rich text={t.torrent.install.freeSpace("{free}")} values={{ free: freeBytes === null ? t.torrent.install.unknown : <span className="numeric">{formatSize(freeBytes)}</span> }} />
+                  </span>
+                )}
+                <span>{needed !== null ? t.library.move.tight(formatSize(needed)) : sameDrive ? r.sameDrive : r.otherDrive}</span>
+                {exists ? <span className="text-faint">{r.onlyEmpty}</span> : null}
               </>
             ),
           })}

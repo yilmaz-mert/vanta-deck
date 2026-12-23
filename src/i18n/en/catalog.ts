@@ -28,7 +28,7 @@ export const catalog: Messages["catalog"] = {
     allOff: "Every catalog is switched off",
     allOffBody: "Turn at least one catalog on in Settings > Catalog Sources.",
     openSettings: "Open Settings",
-    sendToTorrent: "Send to Torrent",
+    sendToTorrent: "Send to torrent",
     openLink: "Open link",
     openLinkOn: (host: string) => `Open the ${host} link`,
     noLink: "No link",

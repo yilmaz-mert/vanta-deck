@@ -27,7 +27,7 @@ export const catalog = {
     allOff: "Bütün kataloglar kapalı",
     allOffBody: "Ayarlar > Katalog Kaynakları'ndan en az bir kataloğu aç.",
     openSettings: "Ayarları aç",
-    sendToTorrent: "Torrent'e Gönder",
+    sendToTorrent: "Torrent'e gönder",
     openLink: "Bağlantıyı aç",
     openLinkOn: (host: string) => `${host} bağlantısını aç`,
     noLink: "Bağlantı yok",

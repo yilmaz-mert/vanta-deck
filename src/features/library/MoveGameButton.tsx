@@ -26,7 +26,7 @@ function useMove(game: Pick<Game, "id" | "installDir" | "steamAppId" | "store">,
   };
 }
 
-/** "Başka Diske Taşı" in a table row: an icon; a disabled one says why on hover. */
+/** "Başka diske taşı" in a table row: an icon; a disabled one says why on hover. */
 export function MoveGameIconButton({ gameId, folderMissing }: { gameId: string; folderMissing: boolean }) {
   const game = useLibrary((s) => s.games.find((g) => g.id === gameId));
   return game ? <IconButton game={game} folderMissing={folderMissing} /> : null;
@@ -67,9 +67,9 @@ export function MoveGameRow({ game }: { game: Game }) {
           {reason ?? m.hint}
         </p>
       </div>
-      <Button size="sm" disabled={block !== null} title={reason ?? undefined} aria-describedby="move-game-desc" onClick={() => setOpen(true)}>
+      <Button size="sm" disabled={block !== null} title={reason ?? undefined} aria-label={status ?? m.actionOf(game.title)} aria-describedby="move-game-desc" onClick={() => setOpen(true)}>
         {moving ? <VantaLoader size={16} tone="mono" /> : <HardDriveUpload />}
-        <span className="tabular-nums">{status ?? m.action}</span>
+        <span className="tabular-nums">{status ?? m.short}</span>
       </Button>
       <Suspense fallback={null}>{open ? <MoveGameDialog game={game} onClose={() => setOpen(false)} /> : null}</Suspense>
     </div>

@@ -83,7 +83,7 @@ export function MiniSparkline({
               style={{ left: `${(point[0] / WIDTH) * 100}%` }}
             >
               <span className="text-foreground">{format(value)}</span>
-              <span className="ml-2 text-faint">{shown === last ? t.common.now : `−${t.common.seconds(last - shown)}`}</span>
+              <span className="ml-2 font-sans text-faint">{shown === last ? t.common.now : `−${t.common.seconds(last - shown)}`}</span>
             </span>
           ) : null}
         </div>

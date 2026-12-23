@@ -1,5 +1,5 @@
 /**
- * Step 16 F5: the text "Tanı Bilgisini Kopyala" puts on the clipboard, and
+ * Step 16 F5: the text "Tanı bilgisini kopyala" puts on the clipboard, and
  * the preview shows before it. English and the same in every language: it is
  * read by whoever helps. Rust has already masked the log lines; a service's
  * error message is left out (only its code), as on the service cards.

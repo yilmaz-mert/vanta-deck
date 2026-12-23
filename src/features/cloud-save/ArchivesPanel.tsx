@@ -106,7 +106,7 @@ function ArchiveRow({
               <Rich
                 text={t.page.filesSize(archive.localFiles)}
                 values={{
-                  files: <span className="numeric">{archive.localFiles}</span>,
+                  files: <span className="tabular-nums">{archive.localFiles}</span>,
                   size: <span className="numeric">{formatBytes(archive.localBytes)}</span>,
                 }}
               />
@@ -126,7 +126,7 @@ function ArchiveRow({
           {archive.snapshotCount > 0 ? (
             <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
               <History />
-              <Rich text={t.archives.versions(archive.snapshotCount)} values={{ count: <span className="numeric">{archive.snapshotCount}</span> }} />
+              <Rich text={t.archives.versions(archive.snapshotCount)} values={{ count: <span className="tabular-nums">{archive.snapshotCount}</span> }} />
               <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
             </Button>
           ) : null}
@@ -189,9 +189,9 @@ function Versions({
     <ul className="mt-2 flex flex-col gap-1 border-t border-hairline pt-2">
       {snapshots.map((s) => (
         <li key={s.id} className="flex items-center gap-3 text-[12px] text-muted-foreground">
-          <span className="numeric text-foreground">{formatDateTime(s.createdAt)}</span>
+          <span className="tabular-nums text-foreground">{formatDateTime(s.createdAt)}</span>
           <span className="numeric">{formatBytes(s.sizeBytes)}</span>
-          <span className="numeric flex-1 text-faint">{formatAgo(s.createdAt)}</span>
+          <span className="tabular-nums flex-1 text-faint">{formatAgo(s.createdAt)}</span>
           <Button
             size="sm"
             variant="ghost"

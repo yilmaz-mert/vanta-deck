@@ -40,7 +40,7 @@ function TabBadge({ id }: { id: HubTab }) {
   }
   if (id === "automation") {
     const active = rules?.filter((r) => r.enabled).length ?? 0;
-    return active > 0 ? <span className={cn(TAB_BADGE, "numeric border border-hairline bg-elevated text-foreground")}>{m.activeCount(active)}</span> : null;
+    return active > 0 ? <span className={cn(TAB_BADGE, "tabular-nums border border-hairline bg-elevated text-foreground")}>{m.activeCount(active)}</span> : null;
   }
   return null;
 }
@@ -67,7 +67,7 @@ function TabActions({ tab }: { tab: HubTab }) {
       <>
         {scannedAt !== null ? (
           <span className="mr-1 hidden text-[12px] whitespace-nowrap text-muted-foreground @4xl:inline">
-            {m.lastScan} <span className="numeric text-foreground">{formatAgo(scannedAt)}</span>
+            {m.lastScan} <span className="tabular-nums text-foreground">{formatAgo(scannedAt)}</span>
           </span>
         ) : null}
         <StripAction variant="ghost" disabled={scanning} onClick={() => void scanSystem()} label={m.rescan}>
