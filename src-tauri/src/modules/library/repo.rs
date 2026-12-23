@@ -759,14 +759,18 @@ pub fn steam_accounts(conn: &Connection) -> AppResult<Vec<u32>> {
     Ok(json.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
 }
 
-/// Stores the picked accounts, in the caller's transaction. Another choice
-/// starts from nothing: Steam's numbers so far were those of the accounts
-/// before. Returns whether it is another one.
+/// Stores the picked accounts, in the caller's transaction. Returns whether it
+/// is another choice.
+///
+/// Once an account is out, Steam's numbers so far say too much, and the next
+/// look starts from nothing. Accounts that only came on top raise them like any
+/// other rise ([`SteamTime::raised`]), so our time that Steam never counted stays.
 pub fn set_steam_accounts(tx: &Connection, accounts: &[u32]) -> AppResult<bool> {
     let mut accounts = accounts.to_vec();
     accounts.sort_unstable();
     accounts.dedup();
-    if accounts == steam_accounts(tx)? {
+    let before = steam_accounts(tx)?;
+    if accounts == before {
         return Ok(false);
     }
     let json = serde_json::to_string(&accounts).map_err(|e| AppError::InvalidInput(e.to_string()))?;
@@ -775,7 +779,9 @@ pub fn set_steam_accounts(tx: &Connection, accounts: &[u32]) -> AppResult<bool> 
          ON CONFLICT(id) DO UPDATE SET steam_accounts_json = excluded.steam_accounts_json",
         [json],
     )?;
-    tx.execute("DELETE FROM steam_playtime", [])?;
+    if before.is_empty() || before.iter().any(|id| !accounts.contains(id)) {
+        tx.execute("DELETE FROM steam_playtime", [])?;
+    }
     Ok(true)
 }
 
@@ -1775,6 +1781,32 @@ mod tests {
             assert_eq!(row_count(c, "steam_playtime")?, 0);
             c.execute("UPDATE library_settings SET steam_accounts_json = 'broken'", [])?;
             assert!(steam_accounts(c)?.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn one_more_account_takes_no_time_away() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_store_games(c, &[steam_hades()], 0)?;
+            let id = &ids[0];
+            set_steam_accounts(c, &[3])?;
+            steam_says(c, 100 * 60)?;
+            play(c, id, 200_000, 10 * H)?;
+            assert_eq!(shown(c, id)?, 110 * H, "ten hours with Steam closed");
+
+            assert!(set_steam_accounts(c, &[3, 7])?);
+            assert!(!steam_says(c, 100 * 60)?, "that account never played it");
+            assert_eq!(shown(c, id)?, 110 * H);
+            assert!(set_steam_accounts(c, &[3, 7, 9])?);
+            assert!(steam_says(c, 104 * 60)?);
+            assert_eq!(shown(c, id)?, 110 * H, "four of the ten may be the ones that account has: never twice");
+
+            assert!(set_steam_accounts(c, &[3, 7])?);
+            assert_eq!(shown(c, id)?, 10 * H, "one is out: only what we recorded, until the next look");
+            assert!(steam_says(c, 100 * 60)?);
+            assert_eq!(shown(c, id)?, 100 * H);
             Ok(())
         })
     }
