@@ -43,5 +43,6 @@ pub mod timing;
 pub mod title;
 pub mod toast;
 pub mod tray;
+pub mod tray_menu;
 mod tray_place;
 pub mod win_service;

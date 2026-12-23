@@ -36,7 +36,7 @@ use super::{autostart, away_log};
 use super::shell::MAIN_WINDOW;
 use super::splash::{self, SPLASH_WINDOW};
 use super::timing::Steps;
-use super::tray;
+use super::{tray, tray_menu};
 
 /// Payload: [`Appearance`]. Mirrored in `src/lib/tauri.ts`.
 pub const APPEARANCE_CHANGED_EVENT: &str = "vanta://appearance-changed";
@@ -518,7 +518,7 @@ pub async fn set_appearance(app: AppHandle, appearance: Appearance) -> AppResult
             tracing::warn!(error = %err, "could not repaint a window");
         }
     }
-    tray::relabel(&app, saved.locale(system_locale()));
+    tray_menu::relabel(&app, saved.locale(system_locale()));
     app.emit(APPEARANCE_CHANGED_EVENT, saved.clone())?;
     Ok(saved)
 }

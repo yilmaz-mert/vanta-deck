@@ -2,7 +2,7 @@
 //!
 //! # Interface
 //! - [`init`] — call once from `setup`: builds the tray icon, its context menu
-//!   and the widget state.
+//!   (`tray_menu`) and the widget state.
 //! - [`toggle_widget`] — hide the widget if visible; otherwise place it on the
 //!   monitor under the mouse cursor (the "active" monitor), in the corner of
 //!   the taskbar edge that holds the icon (`tray_place`), DPI-aware, then
@@ -20,7 +20,6 @@
 //!   the widget alone would hold the whole WebView2 group in memory for as long
 //!   as a download takes: then it is neither built ahead nor kept.
 //! - [`working`] — whether such work runs now (`main_sleep` waits for its end).
-//! - [`relabel`] — the context menu in another interface language.
 //! - Command `toggle_tray_widget` — the same, for the frontend.
 //! - [`on_window_event`] — route every window event here; only the widget's
 //!   are handled. The widget hides when it loses focus (including when `main`
@@ -38,23 +37,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window, WindowEvent};
 use tokio::sync::oneshot;
 
-use super::appearance::{self, AppearanceStore, Locale, system_locale};
+use super::appearance::{self, AppearanceStore, system_locale};
 use super::error::AppResult;
 use super::shell::{self, MAIN_WINDOW};
 use super::timing::{self, PageMarks};
+use super::tray_menu::{self, MENU_OPEN_MAIN, MENU_QUIT, MENU_TOGGLE_WIDGET, Ongoing, TRAY_ID};
 use super::tray_place::{self, PxRect, Screen, to_physical};
 
 pub const WIDGET_WINDOW: &str = "tray-widget";
-
-const TRAY_ID: &str = "vanta-tray";
-const MENU_OPEN_MAIN: &str = "open-main";
-const MENU_TOGGLE_WIDGET: &str = "toggle-widget";
-const MENU_QUIT: &str = "quit";
 
 /// Logical (DIP) size; must match `tray-widget` in `tauri.conf.json`.
 const WIDGET_SIZE: (f64, f64) = (360.0, 470.0);
@@ -171,49 +165,12 @@ fn press_closes(double: bool, visible: bool, hidden_for: Option<Duration>) -> bo
     double || visible || just_hidden(hidden_for)
 }
 
-/// The context menu's words (the frontend's dictionaries stay in the webview).
-struct MenuText {
-    open: &'static str,
-    widget: &'static str,
-    quit: &'static str,
-}
-
-fn menu_text(locale: Locale) -> MenuText {
-    match locale {
-        Locale::Tr => MenuText { open: "Vanta Deck'i Aç", widget: "Mini Widget", quit: "Çıkış" },
-        Locale::En => MenuText { open: "Open Vanta Deck", widget: "Mini Widget", quit: "Quit" },
-    }
-}
-
-/// The items [`relabel`] changes.
-struct TrayMenu {
-    open: MenuItem<Wry>,
-    widget: MenuItem<Wry>,
-    quit: MenuItem<Wry>,
-}
-
-/// Puts the context menu into `locale`.
-pub fn relabel(app: &AppHandle, locale: Locale) {
-    let Some(menu) = app.try_state::<TrayMenu>() else { return };
-    let text = menu_text(locale);
-    for (item, label) in [(&menu.open, text.open), (&menu.widget, text.widget), (&menu.quit, text.quit)] {
-        log_err("translate the tray menu", item.set_text(label));
-    }
-}
-
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     app.manage(WidgetState::default());
-    let text = menu_text(app.state::<AppearanceStore>().get().locale(system_locale()));
-
-    let open = MenuItem::with_id(app, MENU_OPEN_MAIN, text.open, true, None::<&str>)?;
-    let widget = MenuItem::with_id(app, MENU_TOGGLE_WIDGET, text.widget, true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, text.quit, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &widget, &separator, &quit])?;
-    app.manage(TrayMenu { open, widget, quit });
+    let locale = app.state::<AppearanceStore>().get().locale(system_locale());
+    let menu = tray_menu::build(app, locale)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Vanta Deck")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -240,6 +197,8 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    // The tooltip, and what the modules had to say before the icon was there.
+    tray_menu::relabel(app, locale);
     Ok(())
 }
 
@@ -336,10 +295,12 @@ fn hide_widget(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Whether a download or an install runs. Called as often as the caller likes;
-/// only a change does anything.
-pub fn work_goes_on(app: &AppHandle, working: bool) {
+/// The download or install that runs now, for the tooltip and for keeping the
+/// widget ready. Called as often as the caller likes; only a change does anything.
+pub fn work_goes_on(app: &AppHandle, work: Option<Ongoing>) {
+    tray_menu::work(app, work);
     let Some(state) = app.try_state::<WidgetState>() else { return };
+    let working = work.is_some();
     if state.working.swap(working, Ordering::Relaxed) == working {
         return;
     }
@@ -657,11 +618,5 @@ mod tests {
         assert!(just_hidden(Some(Duration::from_millis(30))), "a held Esc");
         assert!(!just_hidden(Some(REOPEN_GUARD)));
         assert!(!just_hidden(None), "never hidden yet");
-    }
-
-    #[test]
-    fn the_menu_speaks_the_interface_language() {
-        assert_eq!((menu_text(Locale::Tr).open, menu_text(Locale::Tr).quit), ("Vanta Deck'i Aç", "Çıkış"));
-        assert_eq!((menu_text(Locale::En).open, menu_text(Locale::En).quit), ("Open Vanta Deck", "Quit"));
     }
 }

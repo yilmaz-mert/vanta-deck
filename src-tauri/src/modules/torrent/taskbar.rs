@@ -1,5 +1,6 @@
 //! What the taskbar button shows of this module's work (`core::taskbar`), and
-//! whether the tray widget is to be kept ready for it (`core::tray`).
+//! what the tray hears of it (`core::tray`): the icon's tooltip says it, and the
+//! widget is kept ready for it.
 //!
 //! [`Feed`] keeps the two sources apart — the Vanta engine install and the
 //! downloads — and shows the install while one runs. The repack's own wizard
@@ -12,11 +13,23 @@ use tauri::AppHandle;
 use super::model::{DownloadFailure, InstallEngine, InstallPhase, InstallProgress, TorrentRow, TorrentStatus};
 use crate::core::taskbar::{self, Work};
 use crate::core::tray;
+use crate::core::tray_menu::{Job, Ongoing};
 
 #[derive(Default)]
 struct Parts {
     install: Option<Work>,
     downloads: Option<Work>,
+}
+
+impl Parts {
+    /// What runs now, the install before the downloads as on the button.
+    fn ongoing(&self) -> Option<Ongoing> {
+        let running = |work: Option<Work>, job| match work {
+            Some(Work::Running(percent)) => Some(Ongoing { job, percent }),
+            _ => None,
+        };
+        running(self.install, Job::Install).or(running(self.downloads, Job::Download))
+    }
 }
 
 pub struct Feed {
@@ -44,9 +57,8 @@ impl Feed {
     fn update(&self, change: impl FnOnce(&mut Parts)) {
         let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut parts);
-        let work = parts.install.or(parts.downloads);
-        taskbar::show(&self.app, work);
-        tray::work_goes_on(&self.app, matches!(work, Some(Work::Running(_))));
+        taskbar::show(&self.app, parts.install.or(parts.downloads));
+        tray::work_goes_on(&self.app, parts.ongoing());
     }
 }
 
@@ -121,6 +133,17 @@ mod tests {
         assert_eq!(of_downloads(&[]), None);
         let waiting = TorrentRow { error: Some(DownloadFailure::DriveMissing), progress_known: false, ..row(Error, 0, 0) };
         assert_eq!(of_downloads(&[waiting, row(Paused, 1, 4)]), Some(Work::Paused(25)), "its drive is away");
+    }
+
+    #[test]
+    fn the_tray_hears_only_of_what_runs_and_of_the_install_first() {
+        let running = |percent| Some(Work::Running(percent));
+        let said = |install, downloads| Parts { install, downloads }.ongoing();
+        assert_eq!(said(running(Some(7)), running(Some(90))), Some(Ongoing { job: Job::Install, percent: Some(7) }));
+        assert_eq!(said(None, running(None)), Some(Ongoing { job: Job::Download, percent: None }));
+        assert_eq!(said(None, Some(Work::Paused(40))), None);
+        assert_eq!(said(None, Some(Work::Failed(40))), None);
+        assert_eq!(said(None, None), None);
     }
 
     #[test]

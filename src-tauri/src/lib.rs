@@ -22,7 +22,7 @@ use crate::core::error::AppResult;
 use crate::core::event_bus::{self, EventBus};
 use crate::core::held_folders::HeldFolders;
 use crate::core::timing::{self, Steps};
-use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, retired, secrets, shell, splash, start_error, taskbar, tray};
+use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, retired, secrets, shell, splash, start_error, taskbar, tray, tray_menu};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -89,6 +89,7 @@ pub fn run() {
         .manage(bus)
         .manage(busy)
         .manage(taskbar::Taskbar::default())
+        .manage(tray_menu::TrayWords::default())
         .manage(shell::ShellState::default())
         .manage(AwayLog::default())
         .on_window_event(|window, event| {
