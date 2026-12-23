@@ -1001,11 +1001,13 @@ impl Torrents {
     /// many did not start.
     pub async fn resume_all(&self) -> AppResult<()> {
         self.let_go(None).await;
-        let waiting: Vec<usize> = lock(&self.inner.not_loaded).iter().map(|waiting| waiting.saved.id).collect();
+        let any_waiting = !lock(&self.inner.not_loaded).is_empty();
         // No session to give them to: it would not start for the next one either.
-        if !waiting.is_empty() {
+        if any_waiting {
             self.session().await?;
         }
+        // Read only now: a session that has just started took what it could by itself.
+        let waiting: Vec<usize> = lock(&self.inner.not_loaded).iter().map(|waiting| waiting.saved.id).collect();
         // By id: one that could not be loaded may be tried once more below.
         let mut failed = HashSet::new();
         for id in waiting {
@@ -2571,7 +2573,11 @@ async fn start(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) -> AppResul
     if handle.metadata.load().is_none() {
         return Err(AppError::Remote("İndirmenin bilgileri henüz okunmadı".into()));
     }
-    session.unpause(handle).await.map_err(fixed_error("İndirme sürdürülemedi"))
+    match session.unpause(handle).await {
+        // The engine refuses one that runs already, e.g. since a session that has just started: nothing failed.
+        Err(_) if matches!(handle.stats().state, TorrentStatsState::Live) => Ok(()),
+        result => result.map_err(fixed_error("İndirme sürdürülemedi")),
+    }
 }
 
 /// Deletes what `record` downloaded, but never from under an installer of it
@@ -3462,6 +3468,8 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "never finished: {row:?}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        assert!(getter.unpause(&handle).await.is_err(), "the engine refuses one that runs");
+        start(&getter, &handle).await?;
         getter.stop().await;
         seeder.stop().await;
         assert!(std::fs::read(get_dir.join("game.bin"))? == bytes, "every byte is there");
