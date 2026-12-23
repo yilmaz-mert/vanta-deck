@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use super::error::AppResult;
-use super::folder_move::resolved;
+use super::folder_move::resolved_or_gone;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hold {
@@ -36,10 +36,9 @@ pub struct Held {
     pub hold: Hold,
 }
 
-/// Lower-case parts of a path, links on the way resolved when it exists.
+/// Lower-case parts of a path, links and short names on the way resolved.
 fn parts(path: &Path) -> Vec<String> {
-    let real = resolved(path).unwrap_or_else(|_| path.to_path_buf());
-    real.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect()
+    resolved_or_gone(path).components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect()
 }
 
 impl Held {
@@ -102,6 +101,23 @@ mod tests {
             assert!(held(around, Hold::InUse).blocks(game), "{around}");
         }
         assert!(!held(r"Q:\Games\Hades II", Hold::InUse).blocks(game));
+    }
+
+    /// A library entry whose program is gone, in a folder reached through a link.
+    #[test]
+    fn a_place_that_is_gone_is_still_found_inside_its_folder() -> AppResult<()> {
+        let base = crate::core::test_support::scratch("held-gone")?;
+        let (real, link) = (base.join("real"), base.join("link"));
+        std::fs::create_dir_all(real.join("Hades"))?;
+        crate::core::test_support::junction(&link, &real)?;
+        let gone = |below: &str| Held { folder: link.join(below), hold: Hold::Shared };
+        for game in [link.join("Hades"), real.join("Hades")] {
+            assert!(gone(r"Hades\mods\tool.exe").blocks(&game));
+            assert!(!gone(r"Hades II\hades.exe").blocks(&game));
+        }
+        std::fs::remove_dir(&link)?;
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
     }
 
     #[test]

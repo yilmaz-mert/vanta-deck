@@ -39,7 +39,7 @@ use super::tracker::{is_under, normalize_path};
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::elevate::{self, StartPriority};
 use crate::core::error::{AppError, AppResult, ErrorCode};
-use crate::core::folder_move::resolved;
+use crate::core::folder_move::resolved_or_gone;
 use crate::core::folder_remove::{Removal, TreeSize, remove_tree, tree_size};
 use crate::core::held_folders::{Held, Hold};
 use crate::core::inno;
@@ -307,9 +307,9 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
     Ok(Route { plan, folder, uninstaller, steam_app_id: None })
 }
 
-/// A comparable spelling: resolved when it exists, lower case.
+/// A comparable spelling: links and short names resolved, lower case.
 fn key(path: &Path) -> String {
-    normalize_path(&resolved(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy())
+    normalize_path(&resolved_or_gone(path).to_string_lossy())
 }
 
 /// Nothing speaks against deleting the folder, but it may not be the game's alone.
@@ -412,6 +412,7 @@ mod tests {
 
     use super::*;
     use crate::core::db::Db;
+    use crate::core::folder_move::resolved;
     use crate::core::links::is_link;
     use crate::core::test_support::{junction, scratch};
     use crate::modules::library::model::NewGame;

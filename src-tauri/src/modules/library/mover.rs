@@ -31,7 +31,7 @@ use super::steam;
 use super::stores::Store;
 use super::tracker::{GameFingerprint, ProcessInfo, claimable_dir, is_under, normalize_path};
 pub use crate::core::folder_move::{MoveError, MoveProgress, Route, transfer};
-use crate::core::folder_move::{io_failed, is_free, resolved};
+use crate::core::folder_move::{io_failed, is_free, resolved, resolved_or_gone};
 use crate::core::held_folders::{Held, Hold};
 use crate::core::links::is_link;
 
@@ -186,9 +186,9 @@ impl Fence {
     }
 }
 
-/// A comparable spelling: resolved when it exists, lower case.
+/// A comparable spelling: links and short names resolved, lower case.
 fn key(path: &Path) -> String {
-    normalize_path(&resolved(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy())
+    normalize_path(&resolved_or_gone(path).to_string_lossy())
 }
 
 /// Whether `folder` lies in another record's game. A record of a loose exe
@@ -604,6 +604,20 @@ mod tests {
         let named = bench.base.join("Oyunlar");
         fs::create_dir_all(named.join("Hades"))?;
         assert!(own(&named.join("Hades"), &[text(&named), text(&named.join("a.exe"))]).is_ok());
+        bench.clean()
+    }
+
+    /// Another record's program is gone and was stored through a link.
+    #[test]
+    fn a_folder_around_another_game_is_known_when_that_game_is_gone() -> AppResult<()> {
+        let bench = Bench::new("move-gone")?;
+        let link = bench.base.join("link");
+        junction(&link, &bench.base.join("from"))?;
+        let game = bench.game.file_name().ok_or(MoveError::SourceMissing)?;
+        let others = [text(&link.join(game).join("mods").join("tool.exe"))];
+        assert!(own_folder(&text(&bench.game), &Fence::default(), &others).is_err());
+        assert!(own_folder(&text(&bench.game), &Fence::default(), &[text(&link.join("Gone II").join("g.exe"))]).is_ok());
+        fs::remove_dir(&link)?;
         bench.clean()
     }
 

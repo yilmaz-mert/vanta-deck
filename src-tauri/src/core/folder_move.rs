@@ -190,6 +190,19 @@ pub(crate) fn resolved(path: &Path) -> io::Result<PathBuf> {
     })
 }
 
+/// [`resolved`], also for a path that is gone (or cannot be opened): the part
+/// that is there is resolved, the rest stays as written. For comparing paths:
+/// without it, one place has two spellings as soon as its file is deleted.
+pub(crate) fn resolved_or_gone(path: &Path) -> PathBuf {
+    let there = path.ancestors().find_map(|at| resolved(at).ok().map(|real| (at, real)));
+    match there.and_then(|(at, real)| Some((real, path.strip_prefix(at).ok()?))) {
+        // Joining an empty rest would leave a separator at the end.
+        Some((real, rest)) if rest.as_os_str().is_empty() => real,
+        Some((real, rest)) => real.join(rest),
+        None => path.to_path_buf(),
+    }
+}
+
 /// Nothing there, or a real, empty folder.
 pub(crate) fn is_free(dest: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(dest) {
