@@ -3,9 +3,10 @@
 //! # Interface
 //! - [`init`] — call once from `setup`: builds the tray icon, its context menu
 //!   and the widget state.
-//! - [`toggle_widget`] — hide the widget if visible; otherwise place it in the
-//!   bottom-right corner of the work area of the monitor under the mouse
-//!   cursor (the "active" monitor), DPI-aware, then show + focus.
+//! - [`toggle_widget`] — hide the widget if visible; otherwise place it on the
+//!   monitor under the mouse cursor (the "active" monitor), in the corner of
+//!   the taskbar edge that holds the icon (`tray_place`), DPI-aware, then
+//!   show + focus.
 //! - The widget is only in memory while it is of use: the first click builds
 //!   its window, which is shown once the page has drawn (`tray_widget_ready`,
 //!   the widget's own command) or after [`READY_WAIT`]; hidden for
@@ -39,6 +40,7 @@ use super::appearance::{self, AppearanceStore, Locale, system_locale};
 use super::error::AppResult;
 use super::shell;
 use super::timing::{self, PageMarks};
+use super::tray_place::{self, PxRect, Screen, to_physical};
 
 pub const WIDGET_WINDOW: &str = "tray-widget";
 
@@ -61,11 +63,12 @@ const READY_AFTER: Duration = Duration::from_secs(10);
 /// A new widget whose page says nothing is shown as it is after this long.
 const READY_WAIT: Duration = Duration::from_secs(3);
 
-/// A click that waits for the window: where the tray icon is (if it was
-/// clicked) and where the user was.
+/// A click that waits for the window: on the tray icon itself or not, where
+/// the user was, and where the icon is.
 struct Asked {
     tray_click: Option<PhysicalPosition<f64>>,
     point: Option<PhysicalPosition<f64>>,
+    icon: Option<PxRect>,
 }
 
 #[derive(Default)]
@@ -288,7 +291,7 @@ fn show_widget(app: &AppHandle, tray_click: Option<PhysicalPosition<f64>>) -> ta
     state.uses.fetch_add(1, Ordering::Relaxed);
     // Where the user is now, not where the mouse went while the window was built.
     let point = tray_click.or_else(|| app.cursor_position().ok());
-    let asked = Asked { tray_click, point };
+    let asked = Asked { tray_click, point, icon: icon_rect(app) };
     if !state.building.load(Ordering::SeqCst)
         && let Some(widget) = app.get_webview_window(WIDGET_WINDOW)
     {
@@ -358,6 +361,19 @@ async fn build_hidden(app: &AppHandle) -> AppResult<WebviewWindow> {
     Ok(widget)
 }
 
+fn px_rect(position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> PxRect {
+    let px = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+    PxRect { x: position.x, y: position.y, width: px(size.width), height: px(size.height) }
+}
+
+/// Where the tray icon is; `None`: Windows does not say.
+fn icon_rect(app: &AppHandle) -> Option<PxRect> {
+    let rect = app.tray_by_id(TRAY_ID)?.rect().ok().flatten()?;
+    // Already in physical pixels: the scale changes nothing.
+    let rect = px_rect(rect.position.to_physical(1.0), rect.size.to_physical(1.0));
+    (rect.width > 0 && rect.height > 0).then_some(rect)
+}
+
 /// Places the widget on the monitor the user was on, then shows and focuses it.
 fn place_and_show(app: &AppHandle, widget: &WebviewWindow, asked: &Asked) -> tauri::Result<()> {
     let monitor = match asked.point {
@@ -367,21 +383,15 @@ fn place_and_show(app: &AppHandle, widget: &WebviewWindow, asked: &Asked) -> tau
     match monitor.or(app.primary_monitor()?) {
         Some(monitor) => {
             let scale = monitor.scale_factor();
-            let area = monitor.work_area();
-            let work_area = PxRect {
-                x: area.position.x,
-                y: area.position.y,
-                width: i32::try_from(area.size.width).unwrap_or(i32::MAX),
-                height: i32::try_from(area.size.height).unwrap_or(i32::MAX),
+            let screen = Screen {
+                bounds: px_rect(*monitor.position(), *monitor.size()),
+                work: px_rect(monitor.work_area().position, monitor.work_area().size),
+                taskbar: to_physical(tray_place::TASKBAR, scale),
             };
             let size = (to_physical(WIDGET_SIZE.0, scale), to_physical(WIDGET_SIZE.1, scale));
-            let (x, y) = flyout_position(
-                work_area,
-                size,
-                to_physical(EDGE_MARGIN, scale),
-                // Only a tray click says where the taskbar is; the cursor could be anywhere.
-                asked.tray_click.map(|p| p.y.round() as i32),
-            );
+            // Only a click on the icon says anything about the taskbar; the cursor could be anywhere.
+            let click_y = asked.tray_click.map(|p| p.y.round() as i32);
+            let (x, y) = tray_place::panel_position(screen, size, to_physical(EDGE_MARGIN, scale), asked.icon, click_y);
             // Position first so a DPI change on monitor switch happens before sizing,
             // then pin the physical size for the target monitor and re-assert the position.
             let position = PhysicalPosition::new(x, y);
@@ -417,41 +427,6 @@ fn log_err(action: &str, result: tauri::Result<()>) {
     if let Err(err) = result {
         tracing::warn!(error = %err, action, "tray action failed");
     }
-}
-
-fn to_physical(logical: f64, scale: f64) -> i32 {
-    (logical * scale).round() as i32
-}
-
-/// A rectangle in physical pixels (virtual-desktop coordinates; may be negative).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PxRect {
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-}
-
-/// Top-left corner for a `size` flyout inside `work_area`, `margin` away from
-/// the right edge and from the taskbar edge.
-///
-/// The taskbar edge is inferred from `anchor_y` (the tray click): a click in the
-/// upper half of the work area means a top taskbar, otherwise bottom. The result
-/// is clamped so the flyout stays inside the work area; if it cannot fit, it is
-/// pinned to the work area's top-left corner.
-fn flyout_position(work_area: PxRect, size: (i32, i32), margin: i32, anchor_y: Option<i32>) -> (i32, i32) {
-    let right = work_area.x + work_area.width;
-    let bottom = work_area.y + work_area.height;
-    let top_taskbar = anchor_y.is_some_and(|y| y < work_area.y + work_area.height / 2);
-
-    let x = right - size.0 - margin;
-    let y = if top_taskbar { work_area.y + margin } else { bottom - size.1 - margin };
-
-    // `max` keeps min <= max so `clamp` cannot panic.
-    (
-        x.clamp(work_area.x, (right - size.0).max(work_area.x)),
-        y.clamp(work_area.y, (bottom - size.1).max(work_area.y)),
-    )
 }
 
 #[cfg(test)]
@@ -500,45 +475,5 @@ mod tests {
     fn the_menu_speaks_the_interface_language() {
         assert_eq!((menu_text(Locale::Tr).open, menu_text(Locale::Tr).quit), ("Vanta Deck'i Aç", "Çıkış"));
         assert_eq!((menu_text(Locale::En).open, menu_text(Locale::En).quit), ("Open Vanta Deck", "Quit"));
-    }
-
-    const FHD: PxRect = PxRect { x: 0, y: 0, width: 1920, height: 1032 };
-
-    #[test]
-    fn bottom_right_above_taskbar_at_100_percent() {
-        assert_eq!(flyout_position(FHD, (360, 440), 12, Some(1060)), (1548, 580));
-    }
-
-    #[test]
-    fn scales_size_and_margin_at_150_percent() {
-        let area = PxRect { x: 0, y: 0, width: 2560, height: 1392 };
-        let size = (to_physical(360.0, 1.5), to_physical(440.0, 1.5));
-        assert_eq!(size, (540, 660));
-        assert_eq!(flyout_position(area, size, to_physical(12.0, 1.5), None), (2002, 714));
-    }
-
-    #[test]
-    fn top_taskbar_places_flyout_under_it() {
-        let area = PxRect { x: 0, y: 48, width: 1920, height: 1032 };
-        assert_eq!(flyout_position(area, (360, 440), 12, Some(20)), (1548, 60));
-    }
-
-    #[test]
-    fn secondary_monitor_left_of_primary() {
-        let area = PxRect { x: -1920, y: 0, width: 1920, height: 1040 };
-        assert_eq!(flyout_position(area, (360, 440), 12, Some(1060)), (-372, 588));
-    }
-
-    #[test]
-    fn clamps_to_work_area_when_flyout_does_not_fit() {
-        let tiny = PxRect { x: 100, y: 50, width: 300, height: 400 };
-        assert_eq!(flyout_position(tiny, (360, 440), 12, None), (100, 50));
-    }
-
-    #[test]
-    fn never_leaves_work_area_with_huge_margin() {
-        let (x, y) = flyout_position(FHD, (360, 440), 5000, None);
-        assert!((0..=1920 - 360).contains(&x));
-        assert!((0..=1032 - 440).contains(&y));
     }
 }
