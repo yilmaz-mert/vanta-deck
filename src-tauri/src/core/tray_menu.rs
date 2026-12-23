@@ -11,9 +11,13 @@
 //! - [`relabel`] — everything in another interface language.
 //!
 //! Windows is told only what changed, from the main thread, and nobody waits
-//! for it: a caller may hold a lock the main thread wants.
+//! for it: a caller may hold a lock the main thread wants. While there is no
+//! taskbar (Explorer starts, or starts again) it takes no tooltip, and the icon
+//! comes back with the last one it took: the text is offered again for a while
+//! ([`Words::tooltip_refused`]).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, Wry};
@@ -26,9 +30,14 @@ pub const MENU_OPEN_MAIN: &str = "open-main";
 pub const MENU_TOGGLE_WIDGET: &str = "toggle-widget";
 pub const MENU_QUIT: &str = "quit";
 
-const APP: &str = "Vanta Deck";
+/// The tooltip while nothing runs.
+pub const APP: &str = "Vanta Deck";
 /// A longer title would make the whole menu as wide as itself.
 const TITLE_CHARS: usize = 40;
+/// A tooltip Windows did not take is offered again after this long, each time
+/// after twice the wait: about two minutes for Explorer to come back.
+const OFFER_AGAIN: Duration = Duration::from_secs(2);
+const OFFERS: u32 = 6;
 
 /// The kind of work the tooltip names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +114,9 @@ struct Words {
     work: Option<Ongoing>,
     game: Option<LastGame>,
     told_tooltip: Option<String>,
+    /// How often in a row the tooltip was offered again, and whether the next time is set.
+    offers: u32,
+    offer_waits: bool,
     /// The text of the "Play: …" item; `None`: the menu has none.
     told_play: Option<String>,
 }
@@ -118,6 +130,18 @@ impl Words {
         }
         self.told_tooltip = Some(text.clone());
         Some(text)
+    }
+
+    /// Windows did not take the tooltip. When to offer it again; `None`: that is
+    /// set already, or was tried often enough and waits for the next change.
+    fn tooltip_refused(&mut self) -> Option<Duration> {
+        self.told_tooltip = None;
+        if self.offer_waits || self.offers >= OFFERS {
+            return None;
+        }
+        self.offer_waits = true;
+        self.offers += 1;
+        Some(OFFER_AGAIN * 2_u32.pow(self.offers - 1))
     }
 
     /// The text of the "Play: …" item (`None`: it goes), when the menu has another one.
@@ -244,17 +268,33 @@ fn tell(app: &AppHandle) {
         {
             tracing::warn!(error = %err, "could not put the last game into the tray menu");
         }
-        if let (Some(text), Some(icon)) = (tooltip, handle.tray_by_id(TRAY_ID))
-            && let Err(err) = icon.set_tooltip(Some(text))
-        {
-            tracing::warn!(error = %err, "could not set the tray icon's tooltip");
-            // The next change, however small, tries again.
-            handle.state::<TrayWords>().lock().told_tooltip = None;
+        if let (Some(text), Some(icon)) = (tooltip, handle.tray_by_id(TRAY_ID)) {
+            let taken = icon.set_tooltip(Some(text));
+            let words = handle.state::<TrayWords>();
+            match taken {
+                Ok(()) => words.lock().offers = 0,
+                Err(err) => {
+                    let again = words.lock().tooltip_refused();
+                    if let Some(wait) = again {
+                        tracing::warn!(error = %err, again_in_s = wait.as_secs(), "could not set the tray icon's tooltip");
+                        tell_later(&handle, wait);
+                    }
+                }
+            }
         }
     });
     if let Err(err) = asked {
         tracing::warn!(error = %err, "could not reach the tray icon");
     }
+}
+
+fn tell_later(app: &AppHandle, wait: Duration) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(wait).await;
+        app.state::<TrayWords>().lock().offer_waits = false;
+        tell(&app);
+    });
 }
 
 #[cfg(test)]
@@ -325,5 +365,31 @@ mod tests {
         assert_eq!(words.new_tooltip().as_deref(), Some("Vanta Deck, downloading 42%"), "another language");
         words.work = None;
         assert_eq!(words.new_tooltip().as_deref(), Some(APP));
+    }
+
+    #[test]
+    fn a_tooltip_windows_did_not_take_is_offered_again_for_a_while() {
+        let at = |percent| Some(Ongoing { job: Job::Download, percent: Some(percent) });
+        let mut words = Words { locale: Some(Locale::En), work: at(99), ..Words::default() };
+        assert!(words.new_tooltip().is_some());
+        // Explorer goes as the download ends.
+        words.work = None;
+        assert_eq!(words.new_tooltip().as_deref(), Some(APP));
+        assert_eq!(words.tooltip_refused(), Some(OFFER_AGAIN));
+        words.work = at(1);
+        assert!(words.new_tooltip().is_some(), "a change meanwhile is offered at once");
+        assert_eq!(words.tooltip_refused(), None, "one wait at a time");
+        words.work = None;
+        let mut waited = OFFER_AGAIN;
+        for _ in 1..OFFERS {
+            words.offer_waits = false;
+            assert_eq!(words.new_tooltip().as_deref(), Some(APP), "what is true by then");
+            waited += words.tooltip_refused().unwrap_or_default();
+        }
+        assert_eq!(waited, Duration::from_secs(126));
+        words.offer_waits = false;
+        assert!(words.new_tooltip().is_some());
+        assert_eq!(words.tooltip_refused(), None, "not for ever");
+        assert!(words.new_tooltip().is_some(), "but with the next change");
     }
 }
