@@ -100,7 +100,8 @@ mod tests {
         let real = fs::canonicalize(&base)?;
         assert!(real.to_string_lossy().starts_with(r"\\?\"));
         let_user_change(&real)?;
-        assert!(mine(&base)?.contains(&GIVEN.to_owned()), "all of it: {:?}", rights_of(&base)?);
+        // Where the temp folder gives the user everything already, "change" adds nothing to it.
+        assert!(mine(&base)?.iter().any(|right| [GIVEN, "A;OICI;FA"].contains(&right.as_str())), "all of it: {:?}", rights_of(&base)?);
         Ok(fs::remove_dir(&base)?)
     }
 

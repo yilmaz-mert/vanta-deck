@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::power::system_tool;
+use crate::core::win_service::UserSid;
 
 /// A new empty folder under the system temp folder.
 pub fn scratch(name: &str) -> AppResult<PathBuf> {
@@ -55,6 +56,10 @@ impl OldStyleDrive {
         // Every signed-in user: read; new folders everywhere, new files below the root.
         let rights = ["*S-1-5-11:(OI)(CI)(RX)", "*S-1-5-11:(CI)(AD)", "*S-1-5-11:(CI)(IO)(WD)"];
         let done = icacls(&drive.0, &["/inheritance:r", "/grant", rights[0], "/grant", rights[1], "/grant", rights[2]])?;
+        // Where the temp folder hands out rights by name (GitHub's build PC), those stay without this.
+        let user = UserSid::current().ok_or_else(|| AppError::NotFound("user".into()))?;
+        let named = [format!("*{}", user.as_str()), "*S-1-5-32-544".into(), "*S-1-5-18".into()];
+        let done = done && icacls(&drive.0, &["/remove:g", &named[0], &named[1], &named[2]])?;
         if done { Ok(drive) } else { Err(AppError::Io(std::io::Error::other("icacls /grant failed"))) }
     }
 
