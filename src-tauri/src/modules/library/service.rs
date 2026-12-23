@@ -18,6 +18,7 @@ use super::artwork::{
 use super::launcher::{self, Started, Target};
 use super::mover::{self, Fence, MoveError, Mover};
 use super::news::{self, NewsSubject, PatchNotes, SteamWeb};
+use super::origin;
 use super::model::{
     ArtworkBatchReport, ArtworkKind, ArtworkProgress, Game, GameDetails, GameMoveReport, GameName, GamePatch, GameStatus, IgnoredPath,
     ImportReport, LibrarySettings, MAX_NOTES_CHARS, NewGame, PlayState, PresenceChange, ScanRoot, SessionSource, missing_artwork,
@@ -537,8 +538,9 @@ impl Library {
     }
 
     /// Fills the missing app ids of Steam games from the local manifests, and
-    /// takes the newer last-played dates in them. Best effort: a failure only
-    /// means the game starts from its `.exe` and keeps the date it has.
+    /// takes the newer last-played dates in them; then looks who packed the
+    /// games of no store. Best effort: a failure only means the game starts
+    /// from its `.exe` and keeps the date it has.
     pub async fn discover_steam_ids(&self) {
         let _turn = self.discovery_turn.lock().await;
         if let Err(err) = self.try_discover_steam_ids().await {
@@ -548,8 +550,13 @@ impl Library {
             tracing::warn!(error = %err, "could not read the other stores' records");
         }
         match self.list().await {
-            Ok(games) => self.take_steam_dates(games).await,
-            Err(err) => tracing::warn!(error = %err, "could not list the games for Steam's dates"),
+            Ok(games) => {
+                if let Err(err) = self.find_origins(&games).await {
+                    tracing::warn!(error = %err, "could not look who packed the games");
+                }
+                self.take_steam_dates(games).await;
+            }
+            Err(err) => tracing::warn!(error = %err, "could not list the games"),
         }
     }
 
@@ -569,6 +576,34 @@ impl Library {
             .run(move |c| found.iter().try_for_each(|(id, app_id)| repo::set_steam_app_id(c, id, *app_id)))
             .await?;
         self.changed();
+        Ok(())
+    }
+
+    /// Who packed the ones of `games` that no store has and where it is not
+    /// known yet (`origin`).
+    async fn find_origins(&self, games: &[Game]) -> AppResult<()> {
+        let unknown: Vec<(String, String)> =
+            games.iter().filter(|g| g.store.is_none() && g.origin.is_none()).map(|g| (g.id.clone(), g.install_dir.clone())).collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let (installed, folders) = self.db.run(|c| Ok((repo::installed_downloads(c)?, repo::game_folders(c)?))).await?;
+        let found = blocking(move || {
+            let of = |dir: &str| origin::of_download(dir, &installed, &folders).or_else(|| origin::in_folder(dir));
+            Ok(unknown.into_iter().filter_map(|(id, dir)| of(&dir).map(|origin| (id, dir, origin))).collect::<Vec<_>>())
+        })
+        .await?;
+        if found.is_empty() {
+            return Ok(());
+        }
+        let stored = self
+            .db
+            .run(move |c| found.iter().try_fold(0u32, |stored, (id, dir, origin)| Ok(stored + u32::from(repo::set_origin(c, id, dir, *origin)?))))
+            .await?;
+        if stored > 0 {
+            tracing::info!(stored, "found who packed some games");
+            self.changed();
+        }
         Ok(())
     }
 

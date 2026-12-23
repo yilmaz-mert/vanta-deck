@@ -13,6 +13,7 @@ use super::model::{
 };
 use super::mover::MoveError;
 use super::news::PatchNote;
+use super::origin::Installed;
 use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
 use super::stores;
@@ -389,6 +390,35 @@ pub fn set_steam_app_id(conn: &Connection, id: &str, app_id: u32) -> AppResult<(
     conn.execute("UPDATE games SET steam_app_id = ?2 WHERE id = ?1", params![id, app_id])?;
     // A page looked up by name may have been missed or wrong; the id is certain.
     forget_pcgw(conn, id)
+}
+
+/// The finished downloads that were installed, the last one first. Read-only:
+/// the table is `torrent`'s (`docs/ARCHITECTURE.md` §3.4).
+pub fn installed_downloads(conn: &Connection) -> AppResult<Vec<Installed>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT name, install_dir FROM completed_torrents WHERE install_dir IS NOT NULL ORDER BY installed_at DESC, id DESC",
+    )?;
+    let installed = stmt.query_map([], |r| Ok(Installed { name: r.get(0)?, folder: r.get(1)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(installed)
+}
+
+/// Every game's folder. Games set aside are in it too: one of them may have
+/// been the reason that a folder is shared.
+pub fn game_folders(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare_cached("SELECT install_dir FROM games")?;
+    let folders = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(folders)
+}
+
+/// Who packed the game in `install_dir`, stored because the download that says
+/// so may go later. `false`: it has a store or an origin, or is in another
+/// folder by now.
+pub fn set_origin(conn: &Connection, id: &str, install_dir: &str, origin: Origin) -> AppResult<bool> {
+    let changed = conn.execute(
+        "UPDATE games SET origin = ?3 WHERE id = ?1 AND install_dir = ?2 AND origin IS NULL AND store IS NULL AND steam_app_id IS NULL",
+        params![id, install_dir, origin.as_str()],
+    )?;
+    Ok(changed > 0)
 }
 
 /// How [`set_artwork`] treats a slot that already holds an image.
@@ -1628,6 +1658,32 @@ mod tests {
             answer_copies(c, &steam, std::slice::from_ref(&repack), false, 8)?;
             assert_eq!((shown(c, &repack)?, shown(c, &steam)?), (2 * H, H));
             assert_eq!(row_count(c, "copy_answers")?, 1, "the last answer replaces the one before");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn an_origin_is_stored_once_and_only_without_a_store() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "D:\\Games\\Hades\\h.exe")], 0)?;
+            let (_, steam) = insert_store_games(c, &[steam_hades()], 0)?;
+            let (hades, folder) = (&ids[0], get_game(c, &ids[0])?.install_dir);
+            assert!(!set_origin(c, hades, "D:\\Games\\Other", Origin::Dodi)?, "it was edited into another folder meanwhile");
+            assert!(set_origin(c, hades, &folder, Origin::Fitgirl)?);
+            assert!(!set_origin(c, hades, &folder, Origin::Dodi)?);
+            assert_eq!(get_game(c, hades)?.origin, Some(Origin::Fitgirl));
+            assert!(!set_origin(c, &steam[0], &get_game(c, &steam[0])?.install_dir, Origin::Dodi)?);
+
+            for (hash, name, at) in [("aa", "Hades FitGirl", Some(5)), ("bb", "Hades DODI", Some(9)), ("cc", "Celeste", None)] {
+                c.execute(
+                    "INSERT INTO completed_torrents (info_hash, name, total_bytes, output_folder, completed_at, installed_at, install_dir)
+                     VALUES (?1, ?2, 1, 'D:\\T', 1, ?3, iif(?3 IS NULL, NULL, 'D:\\Games\\Hades'))",
+                    params![hash, name, at],
+                )?;
+            }
+            let names: Vec<String> = installed_downloads(c)?.into_iter().map(|d| d.name).collect();
+            assert_eq!(names, ["Hades DODI", "Hades FitGirl"], "the last installation first, no download that was not installed");
             Ok(())
         })
     }

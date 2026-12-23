@@ -9,6 +9,8 @@ import {
   initialPicks,
   shortSavePath,
   shownStoreId,
+  sourceName,
+  sourceShort,
   startsThroughStore,
   storeSaveOf,
   storeSaveOfPaths,
@@ -53,6 +55,12 @@ test("whom an awaited game is waited from", () => {
   assert.equal(awaitedFrom(game("xbox")), "Xbox");
   assert.equal(awaitedFrom(game("steam", { steamAppId: 620 })), null, "its exe, as administrator: not Steam");
   assert.equal(awaitedFrom(game(null)), null);
+});
+
+test("where a copy is from, as a name and as the mark under a card", () => {
+  const all = ["steam", "epic", "gog", "ubisoft", "xbox", "fitgirl", "dodi", "elamigos", "kaos", "other"];
+  assert.deepEqual(all.map((s) => sourceName(s, "Diğer")), ["Steam", "Epic Games", "GOG", "Ubisoft Connect", "Xbox", "FitGirl", "DODI", "ElAmigos", "KaOs", "Diğer"]);
+  assert.deepEqual(all.map((s) => sourceShort(s, "DİĞER")), ["STEAM", "EPIC", "GOG", "UBISOFT", "XBOX", "FITGIRL", "DODI", "ELAMIGOS", "KAOS", "DİĞER"]);
 });
 
 test("only numeric store ids are shown", () => {

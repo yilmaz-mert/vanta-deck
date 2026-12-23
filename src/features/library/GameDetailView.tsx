@@ -23,10 +23,12 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { GameCloudSection } from "@/features/cloud-save/GameCloudSection";
 import { getT, useT } from "@/i18n";
-import { hasStoreSwitch, isPackaged, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
+import { shownOrigin } from "@/lib/copies";
+import { hasStoreSwitch, isPackaged, ORIGIN_NAME, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
 import { assetUrl, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
+import { CopiesRow } from "./CopiesRow";
 import { flyToGrid } from "./cover-flight";
 import { LaunchNotesPanel } from "./LaunchNotesPanel";
 import { MoveGameRow } from "./MoveGameButton";
@@ -71,6 +73,7 @@ export function GameDetailView({ id }: { id: string }) {
   }
 
   const playingSince = awaited ? undefined : startedAt;
+  const origin = shownOrigin(game);
   const labelled = LABELLED[startedAt === undefined ? "idle" : "running"];
 
   return (
@@ -149,6 +152,7 @@ export function GameDetailView({ id }: { id: string }) {
               {playingSince !== undefined ? <SessionClock startedAt={playingSince} /> : <span className="text-faint">—</span>}
             </Stat>
           </dl>
+          <CopiesRow key={`copies-${game.id}`} game={game} />
         </Panel>
 
         <GameCloudSection gameId={game.id} running={startedAt !== undefined} />
@@ -157,9 +161,10 @@ export function GameDetailView({ id }: { id: string }) {
           <PanelHeader
             title={d.install}
             aside={
-              game.store ? (
+              game.store || origin ? (
                 <span className="text-[12px] text-faint">
-                  {d.store} <span className="text-muted-foreground">{STORE_NAME[game.store]}</span>
+                  {game.store ? d.store : d.origin}{" "}
+                  <span className="text-muted-foreground">{game.store ? STORE_NAME[game.store] : origin && ORIGIN_NAME[origin]}</span>
                 </span>
               ) : null
             }

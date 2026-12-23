@@ -2,6 +2,7 @@ import { Play, Star } from "lucide-react";
 import { memo } from "react";
 import { formatPlaytime, launchGame, mutateGame, useLibrary } from "@/app/library";
 import { getT, useT } from "@/i18n";
+import { cardSource } from "@/lib/copies";
 import { libraryGridTop } from "@/app/page-scroll";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
@@ -61,6 +62,7 @@ function GameCard({ game }: { game: Game }) {
   const running = useLibrary((s) => game.id in s.running);
   const l = useT().library;
   const playtime = formatPlaytime(game.totalPlaytimeSecs);
+  const source = cardSource(game);
 
   const toggleFavorite = () =>
     void mutateGame(getT().library.notices.favoriteFailed, () => ipc.library.setFavorite(game.id, !game.isFavorite));
@@ -134,9 +136,9 @@ function GameCard({ game }: { game: Game }) {
           {game.title}
         </h3>
         <p className="mt-0.5 flex items-baseline gap-2 text-[12px] text-faint">
-          <span className="min-w-0 flex-1 truncate">{playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}</span>
+          <span className="min-w-0 flex-1 truncate" title={playtime ?? undefined}>{playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}</span>
           {game.playState === "playing" ? <span className="shrink-0 text-muted-foreground">{l.playState.playing}</span> : null}
-          {game.store ? <StoreMark store={game.store} /> : null}
+          {source ? <StoreMark source={source} /> : null}
         </p>
       </div>
     </article>

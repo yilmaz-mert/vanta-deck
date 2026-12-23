@@ -3,7 +3,7 @@
  * React import, so `pnpm test` runs them under Node. Rust decides again
  * (`library::stores`, `cloud_save::paths`); these only show and word it.
  */
-import type { Game, Store, StoreFind, StoreGame, StoreState } from "./tauri.ts";
+import type { Game, Origin, Source, Store, StoreFind, StoreGame, StoreState } from "./tauri.ts";
 
 /** The order stores are listed in, everywhere. */
 export const STORE_ORDER: readonly Store[] = ["steam", "epic", "gog", "ubisoft", "xbox"];
@@ -25,6 +25,29 @@ export const STORE_SHORT: Record<Store, string> = {
   ubisoft: "UBISOFT",
   xbox: "XBOX",
 };
+
+/** Who packed a game of no store, as they write themselves. */
+export const ORIGIN_NAME: Record<Origin, string> = {
+  fitgirl: "FitGirl",
+  dodi: "DODI",
+  elamigos: "ElAmigos",
+  kaos: "KaOs",
+};
+
+const isOrigin = (source: Source): source is Origin => source in ORIGIN_NAME;
+
+/** Where a copy is from, by its own name; `other`: the word for it in the interface language. */
+export function sourceName(source: Source, other: string): string {
+  if (source === "other") return other;
+  return isOrigin(source) ? ORIGIN_NAME[source] : STORE_NAME[source];
+}
+
+/** The same as the short mark under a card; `other` as it is to stand there. */
+export function sourceShort(source: Source, other: string): string {
+  if (source === "other") return other;
+  // Latin names, the same in every language: not the interface's upper case.
+  return isOrigin(source) ? ORIGIN_NAME[source].toUpperCase() : STORE_SHORT[source];
+}
 
 /** Which games the grid shows: one store, those of none (`other`), or all. */
 export type StoreFilter = Store | "other" | "all";

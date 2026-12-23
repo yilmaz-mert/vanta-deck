@@ -34,7 +34,8 @@
 //!   by start, so the same session never counts twice.
 //! - The same game in several copies (Steam, a repack, one that was removed)
 //!   stays several records; the user joins their playtime once, and it is
-//!   added up only in `copies`. A deleted record leaves its hours.
+//!   added up only in `copies`. A deleted record leaves its hours. Who packed
+//!   a game of no store is told by its download or its folder (`origin`).
 //! - Looks at a game "Kur ve unut" installed (`DomainEvent::GameInstalled`):
 //!   adds it when one clear game is there (`scanner::clear_game`) and answers
 //!   with `DomainEvent::InstalledGameAdded` (`added | already | pick`).
@@ -53,6 +54,7 @@ mod launcher;
 mod model;
 mod mover;
 mod news;
+mod origin;
 mod patch_blocks;
 mod pcgw;
 mod presence;

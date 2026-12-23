@@ -127,6 +127,8 @@ export const library = {
       "Oyun her açılışta Windows'un kendi onay penceresiyle (UAC) yönetici olarak başlatılır; Vanta Deck yetki kazanmaz. Yönetici izni isteyen oyunlarda bu kapalıyken de onay penceresi kendiliğinden açılır.",
     runAsAdminStore: (store: string) => ` ${store} üzerinden başlatma açıkken uygulanmaz.`,
     store: "Mağaza",
+    /** Who packed a game of no store: "Kaynak FitGirl". */
+    origin: "Kaynak",
     viaStore: (store: string) => `${store} üzerinden başlat`,
     viaStoreHint: {
       steam: "Steam korumalı oyunlar böyle açılır. Açıkken başlatma parametreleri uygulanmaz; Steam'deki başlatma seçeneklerini kullan.",
@@ -136,6 +138,23 @@ export const library = {
     storeId: "Mağaza kimliği",
     removeFailed: "Oyun kaldırılamadı",
     removed: (title: string) => `${title} kütüphaneden kaldırıldı`,
+  },
+  /** The row about a game's other copies. `names`: "Hades (Steam), Hades (DODI)". */
+  copies: {
+    one: (names: string) => `Bu oyunun bir kopyası daha var: ${names}.`,
+    many: (names: string) => `Bu oyunun başka kopyaları da var: ${names}.`,
+    removed: (time: string, names: string) => `Kaldırdığın kopyada ${time} oynanmış: ${names}.`,
+    question: "Süreleri toplansın mı?",
+    addUp: "Topla",
+    keepApart: "Ayrı kalsın",
+    /** Beside a copy whose record is gone: "FitGirl (kaldırıldı)". */
+    gone: "kaldırıldı",
+    total: "Toplam süre bütün kopyaları kapsar.",
+    separate: "Ayır",
+    separateHint: "Bu kopyanın süresi yeniden ayrı sayılır",
+    apart: "Öteki kopyanın süresi ayrı sayılıyor.",
+    apartMany: "Öteki kopyaların süresi ayrı sayılıyor.",
+    failed: "Seçimin kaydedilemedi",
   },
   move: {
     action: "Başka Diske Taşı",
