@@ -30,10 +30,10 @@ const view = (patch = {}) => ({
 
 const strip = (patch) => chainSteps(view(patch)).map((s) => `${s.key}:${s.state}`);
 
-test("a plan says that it deletes the setup files and puts the PC to sleep", () => {
-  assert.deepEqual(planEffects({ wipeSetup: true, sleepAfter: true }), ["wipe", "sleep"]);
-  assert.deepEqual(planEffects({ wipeSetup: true, sleepAfter: false }), ["wipe"]);
-  assert.deepEqual(planEffects({ wipeSetup: false, sleepAfter: false }), []);
+test("a plan says that it deletes the setup files, puts a shortcut on the desktop and puts the PC to sleep", () => {
+  assert.deepEqual(planEffects({ wipeSetup: true, sleepAfter: true, shortcut: true }), ["wipe", "shortcut", "sleep"]);
+  assert.deepEqual(planEffects({ wipeSetup: true, sleepAfter: false, shortcut: false }), ["wipe"]);
+  assert.deepEqual(planEffects({ wipeSetup: false, sleepAfter: false, shortcut: false }), []);
 });
 
 test("the strip: Temizle only when wiping, Uyut only when sleeping", () => {

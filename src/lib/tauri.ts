@@ -943,6 +943,8 @@ export interface InstallPlan {
   installRoot: string;
   wipeSetup: boolean;
   sleepAfter: boolean;
+  /** A desktop shortcut once the game is in the library. */
+  shortcut: boolean;
 }
 
 /** `model::PlannedInstall` — a running download's plan; `target` = root + suggested name. */
@@ -950,6 +952,7 @@ export interface PlannedInstall {
   target: string;
   wipeSetup: boolean;
   sleepAfter: boolean;
+  shortcut: boolean;
 }
 
 /** `model::AutoInstallStage` — where a finished download's "Bitince kur" chain is. */
@@ -1243,7 +1246,24 @@ export interface InstallProgress {
   library: InstallLibraryOutcome | null;
   /** `added` / `already`: the game's id. */
   gameId: string | null;
+  /** What came of "Kurulunca indirilen dosyaları sil"; `null` = not asked for. */
+  setupFate: SetupFate | null;
+  /** `deleted`: the bytes that went. */
+  setupFreed: number | null;
 }
+
+/** `model::SetupFate` — the downloaded files stay in every state but `deleted`. */
+export type SetupFate =
+  /** The install has not ended well (yet). */
+  | "waiting"
+  /** The installed game is being checked (`VerifyUpdate`), then they go. */
+  | "checking"
+  | "deleted"
+  /** Some of the installed game's files are not whole. */
+  | "damaged"
+  /** Some installed files could not be checked by anything. */
+  | "unchecked"
+  | "failed";
 
 /** `model::ComponentOption` — a repack component, from the engine's probe. */
 export interface ComponentOption {
@@ -1305,6 +1325,10 @@ export interface InstallOptionsInput {
   priorityMode?: InstallPriority;
   /** Wizard: which installer to start (`SetupInfo.relativePath`); omit for the first. */
   setup?: string | null;
+  /** Engine: delete the downloaded files once the installed game checked out. */
+  wipeSetup?: boolean;
+  /** A desktop shortcut once the game is in the library. */
+  shortcut?: boolean;
 }
 
 /** `model::PriorityMode` — `balanced`: below normal priority, so the computer stays usable. */
@@ -2061,6 +2085,8 @@ interface Commands {
   library_set_play_state: { args: { id: string; state: PlayState | null }; result: Game };
   library_answer_copies: { args: { gameId: string; others: string[]; same: boolean }; result: null };
   set_run_as_admin: { args: { id: string; enabled: boolean }; result: Game };
+  library_shortcut: { args: { id: string }; result: boolean };
+  library_set_shortcut: { args: { id: string; on: boolean }; result: boolean };
   library_find_store_games: { args: NoArgs; result: StoreFind };
   library_import_store_games: { args: { keys: StoreKey[] }; result: ImportReport };
   library_set_launch_via_store: { args: { gameId: string; enabled: boolean }; result: Game };
@@ -2376,6 +2402,10 @@ export const ipc = {
     answerCopies: (gameId: string, others: string[], same: boolean) => call("library_answer_copies", { gameId, others, same }),
     /** Elevation goes through Windows' own UAC prompt; the app never runs as admin. */
     setRunAsAdmin: (id: string, enabled: boolean) => call("set_run_as_admin", { id, enabled }),
+    /** Whether the desktop shortcut Vanta made for the game is still there. */
+    hasShortcut: (id: string) => call("library_shortcut", { id }),
+    /** Puts one on the desktop or takes it away; answers whether there is one now. */
+    setShortcut: (id: string, on: boolean) => call("library_set_shortcut", { id, on }),
     /** "Mağazalardan bul": reads the stores' own records; writes nothing. */
     findStoreGames: () => call("library_find_store_games", {}),
     /** Only `(store, storeId)` goes; Rust reads the folder and the `.exe` itself. */
@@ -3069,6 +3099,7 @@ function isTorrentRow(p: unknown): p is TorrentRow {
       (isRecord(p.installPlan) &&
         typeof p.installPlan.target === "string" &&
         typeof p.installPlan.wipeSetup === "boolean" &&
+        typeof p.installPlan.shortcut === "boolean" &&
         typeof p.installPlan.sleepAfter === "boolean"))
   );
 }

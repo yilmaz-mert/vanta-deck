@@ -414,15 +414,16 @@ fn paint(window: &WebviewWindow, appearance: &Appearance) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn create_windows(app: &App, data_dir: &Path, steps: &mut Steps) -> AppResult<()> {
+/// `true` = a quiet start ([`autostart::launched_quietly`]): no window was built.
+pub fn create_windows(app: &App, data_dir: &Path, steps: &mut Steps) -> AppResult<bool> {
     let store = AppearanceStore::open(data_dir);
     let appearance = store.get();
     app.manage(store);
-    // Started by Windows at sign-in: nothing plays, and `main` is built only
+    // Started by Windows at sign-in or for a game: nothing plays, and `main` is built only
     // when somebody opens it (its WebView2 would sit in memory unseen).
     let quiet = autostart::launched_quietly(data_dir);
     if quiet {
-        tracing::info!("started with Windows: staying in the tray without the main window");
+        tracing::info!("a quiet start: staying in the tray without the main window");
         // What its page would say until then is kept for it, as while it sleeps.
         away_log::open(app.handle());
     }
@@ -445,7 +446,7 @@ pub fn create_windows(app: &App, data_dir: &Path, steps: &mut Steps) -> AppResul
             steps.done(if main { "main_window" } else { "splash_window" });
         }
     }
-    Ok(())
+    Ok(quiet)
 }
 
 /// Builds the tray widget's window, hidden. Never call it on the main thread:

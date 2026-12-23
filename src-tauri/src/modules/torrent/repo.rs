@@ -195,11 +195,11 @@ pub struct StoredPlan {
 /// A new plan for a download (or a changed one): back to `pending`.
 pub fn upsert_plan(c: &Connection, info_hash: &str, plan: &Plan) -> AppResult<()> {
     c.execute(
-        "INSERT INTO install_plans (info_hash, install_root, wipe_setup, sleep_after, created_at, state, stop)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'pending', NULL)
+        "INSERT INTO install_plans (info_hash, install_root, wipe_setup, sleep_after, created_at, shortcut, state, stop)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', NULL)
          ON CONFLICT(info_hash) DO UPDATE SET install_root = excluded.install_root, wipe_setup = excluded.wipe_setup,
-             sleep_after = excluded.sleep_after, created_at = excluded.created_at, state = 'pending', stop = NULL",
-        params![info_hash, plan.install_root, plan.wipe_setup, plan.sleep_after, plan.created_at],
+             sleep_after = excluded.sleep_after, created_at = excluded.created_at, shortcut = excluded.shortcut, state = 'pending', stop = NULL",
+        params![info_hash, plan.install_root, plan.wipe_setup, plan.sleep_after, plan.created_at, plan.shortcut],
     )?;
     Ok(())
 }
@@ -224,7 +224,7 @@ pub fn set_plan_row(c: &Connection, info_hash: &str, row: Option<RowState>) -> A
 /// stopped (it never starts an install by itself).
 pub fn list_plans(c: &Connection) -> AppResult<Vec<StoredPlan>> {
     let mut stmt = c.prepare_cached(
-        "SELECT info_hash, install_root, wipe_setup, sleep_after, created_at, state, stop FROM install_plans ORDER BY created_at, info_hash",
+        "SELECT info_hash, install_root, wipe_setup, sleep_after, created_at, state, stop, shortcut FROM install_plans ORDER BY created_at, info_hash",
     )?;
     let rows = stmt
         .query_map([], |r| {
@@ -232,7 +232,7 @@ pub fn list_plans(c: &Connection) -> AppResult<Vec<StoredPlan>> {
             let stop: Option<String> = r.get(6)?;
             Ok(StoredPlan {
                 info_hash: r.get(0)?,
-                plan: Plan { install_root: r.get(1)?, wipe_setup: r.get(2)?, sleep_after: r.get(3)?, created_at: r.get(4)? },
+                plan: Plan { install_root: r.get(1)?, wipe_setup: r.get(2)?, sleep_after: r.get(3)?, created_at: r.get(4)?, shortcut: r.get(7)? },
                 state: PlanState::parse(&state).unwrap_or(PlanState::Stopped),
                 stop: stop.as_deref().and_then(parse_stop),
             })
@@ -369,12 +369,13 @@ mod tests {
     fn a_plan_is_kept_by_torrent_moves_through_its_states_and_goes_when_over() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
-            let plan = |root: &str, at: i64| Plan { install_root: root.into(), wipe_setup: true, sleep_after: false, created_at: at };
+            let plan = |root: &str, at: i64| Plan { install_root: root.into(), wipe_setup: true, sleep_after: false, shortcut: at == 2, created_at: at };
             upsert_plan(c, "bb", &plan("E:\\Games", 2))?;
             upsert_plan(c, "aa", &plan("D:\\Games", 1))?;
             let listed = list_plans(c)?;
             assert_eq!(listed.iter().map(|p| p.info_hash.as_str()).collect::<Vec<_>>(), ["aa", "bb"], "oldest first");
             assert_eq!((listed[0].state, listed[0].stop), (PlanState::Pending, None));
+            assert_eq!((listed[0].plan.shortcut, listed[1].plan.shortcut), (false, true));
 
             set_plan_row(c, "aa", Some((PlanState::Stopped, Some(AutoInstallStop::VerifyFailed))))?;
             let stopped = list_plans(c)?.into_iter().find(|p| p.info_hash == "aa");

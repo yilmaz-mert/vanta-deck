@@ -79,7 +79,7 @@ mod tests {
             fs::create_dir(folder)?;
         }
         let_user_change(&game)?;
-        assert_eq!(mine(&game)?, [GIVEN]);
+        assert_eq!(mine(&game)?, [GIVEN], "all of it: {:?}", rights_of(&game)?);
         for folder in [&game, &without] {
             fs::create_dir_all(folder.join("x64").join("data"))?;
             fs::write(folder.join("x64").join("data").join("level0"), b"level")?;
@@ -100,7 +100,7 @@ mod tests {
         let real = fs::canonicalize(&base)?;
         assert!(real.to_string_lossy().starts_with(r"\\?\"));
         let_user_change(&real)?;
-        assert!(mine(&base)?.contains(&GIVEN.to_owned()));
+        assert!(mine(&base)?.contains(&GIVEN.to_owned()), "all of it: {:?}", rights_of(&base)?);
         Ok(fs::remove_dir(&base)?)
     }
 

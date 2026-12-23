@@ -39,11 +39,13 @@ import {
   ipc,
   type PartialInstall,
   type ProbeReport,
+  type SetupFate,
   type SetupInfo,
   type VerifyReport,
 } from "@/lib/tauri";
 import { formatPercent } from "@/lib/format";
 import { landedElsewhere, wizardFailure } from "@/lib/install-progress";
+import { cn } from "@/lib/utils";
 import { everyWhileVisible } from "@/lib/visible-interval";
 import {
   AdvancedDrawer,
@@ -85,25 +87,25 @@ import { useInstalledGame } from "./use-installed-game";
  * wizard stays visible: its component page is the one reliable place to
  * untick DirectX / Visual C++, and Vanta audits the result afterwards.
  */
-export function InstallDialog({ item, onClose }: { item: CompletedDownload | null; onClose: () => void }) {
+export function InstallDialog({ item, setupThere, onClose }: { item: CompletedDownload | null; /** Its installer is on the disk still. */ setupThere: boolean; onClose: () => void }) {
   const t = useT().torrent.install;
   const ready = item !== null && item.setups.length > 0;
   return (
     <Dialog open={ready} onOpenChange={(open) => (open ? undefined : onClose())}>
       {ready ? (
         <DialogContent title={t.title} description={item.name} size="md">
-          <InstallFlow key={item.id} item={item} onClose={onClose} />
+          <InstallFlow key={item.id} item={item} setupThere={setupThere} onClose={onClose} />
         </DialogContent>
       ) : null}
     </Dialog>
   );
 }
 
-function InstallFlow({ item, onClose }: { item: CompletedDownload; onClose: () => void }) {
+function InstallFlow({ item, setupThere, onClose }: { item: CompletedDownload; setupThere: boolean; onClose: () => void }) {
   const install = useTorrents((s) => (s.install?.completedId === item.id ? s.install : null));
   if (install?.phase === "running")
     return install.engine === "arc" ? <EngineRunningView install={install} onClose={onClose} /> : <RunningView install={install} onClose={onClose} />;
-  if (install) return <FinishedView item={item} install={install} onClose={onClose} />;
+  if (install) return <FinishedView item={item} install={install} setupThere={setupThere} onClose={onClose} />;
   return <SetupView item={item} onClose={onClose} />;
 }
 
@@ -144,6 +146,7 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
   const [memoryMode, setMemoryMode] = useState<MemoryMode>("auto");
   const [memoryGb, setMemoryGb] = useState(8);
   const [priority, setPriority] = useState<InstallPriority>(DEFAULT_PRIORITY);
+  const after = useUiStore((s) => s.prefs.autoInstall);
   const navigate = useUiStore((s) => s.navigate);
   const probedFor = useRef<string | null>(null);
 
@@ -196,7 +199,7 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
     if (check.state !== "ok" || starting) return;
     setStarting(true);
     try {
-      const options = buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }, priority);
+      const options = buildOptions(engine, probeReport, selected, { mode: memoryMode, limitGb: memoryGb }, priority, after);
       await startInstall(item.id, check.target.path, { ...options, setup: setup?.relativePath ?? null });
     } finally {
       setStarting(false);
@@ -244,6 +247,8 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
 
         {probe.state === "loading" && check.state === "ok" ? <ProbeSkeleton /> : null}
         {fallback !== null ? <FallbackStrip reason={fallback} /> : item.engineFailed && probeReport && engine === "wizard" ? <FallbackStrip reason="failedBefore" /> : null}
+        {/* Above the lists: a ticked box that deletes must be seen without scrolling. */}
+        {probe.state !== "loading" ? <AfterInstallBoxes wipes={engine === "arc"} setupBytes={item.totalBytes} disabled={starting} /> : null}
         {engine === "arc" && probeReport ? (
           <>
             <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
@@ -279,6 +284,7 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
             completedId={item.id}
             title={i.verifyTitle}
             hint={i.verifyHint}
+            disabled={starting}
             verifying={verifying}
             report={report}
             onVerify={() => void verify()}
@@ -302,6 +308,55 @@ function SetupView({ item, onClose }: { item: CompletedDownload; onClose: () => 
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+/** What follows a good install; the same remembered boxes as "Bitince kur" has. Nothing checks what a wizard installed: its download stays. */
+function AfterInstallBoxes({ wipes, setupBytes, disabled }: { wipes: boolean; setupBytes: number; disabled: boolean }) {
+  const t = useT().torrent;
+  const prefs = useUiStore((s) => s.prefs.autoInstall);
+  const setPrefs = useUiStore((s) => s.setAutoInstall);
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-card-border px-4 py-3.5">
+      {wipes ? (
+        <CheckRow
+          label={t.install.wipe}
+          hint={t.install.wipeHint}
+          value={formatSize(setupBytes)}
+          checked={prefs.wipeSetup}
+          onChange={(wipeSetup) => setPrefs({ wipeSetup })}
+          disabled={disabled}
+        />
+      ) : null}
+      <CheckRow label={t.auto.shortcut} hint={t.auto.shortcutHint} checked={prefs.shortcut} onChange={(shortcut) => setPrefs({ shortcut })} disabled={disabled} />
+    </div>
+  );
+}
+
+function CheckRow({
+  label,
+  hint,
+  value,
+  checked,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  hint: string;
+  value?: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3">
+      <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand" checked={checked} onChange={() => onChange(!checked)} disabled={disabled} />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] text-foreground">{label}</span>
+        <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{hint}</span>
+      </span>
+      {value !== undefined ? <span className="numeric mt-0.5 shrink-0 text-[12px] text-muted-foreground">{value}</span> : null}
+    </label>
   );
 }
 
@@ -385,6 +440,7 @@ function VerifySection({
   verifying,
   report,
   onVerify,
+  disabled = false,
 }: {
   completedId: number;
   title: string;
@@ -392,6 +448,7 @@ function VerifySection({
   verifying: boolean;
   report: VerifyReport | null;
   onVerify: () => void;
+  disabled?: boolean;
 }) {
   const t = useT();
   const i = t.torrent.install;
@@ -405,7 +462,7 @@ function VerifySection({
           <p className="text-[13px] font-medium text-foreground">{title}</p>
           <p className="mt-0.5 text-[12px] text-muted-foreground">{hint}</p>
         </div>
-        <Button size="sm" onClick={onVerify} disabled={verifying}>
+        <Button size="sm" onClick={onVerify} disabled={disabled || verifying}>
           {verifying ? <VantaLoader size={14} value={ratio} /> : <ShieldCheck />}
           {report ? i.reverify : i.verify}
         </Button>
@@ -602,7 +659,7 @@ function cancelText(i: Messages["torrent"]["install"], code: number | null): str
   return i.rolledBack;
 }
 
-function FinishedView({ item, install, onClose }: { item: CompletedDownload; install: InstallProgress; onClose: () => void }) {
+function FinishedView({ item, install, setupThere, onClose }: { item: CompletedDownload; install: InstallProgress; setupThere: boolean; onClose: () => void }) {
   const t = useT();
   const i = t.torrent.install;
   const [confirmClean, setConfirmClean] = useState(false);
@@ -630,6 +687,11 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
   const game = useInstalledGame(installed ? install.target : null, item.suggestedName, install.gameId ?? chain?.gameId);
   const line = libraryLine({ ...install, library: install.library ?? chain?.library ?? null }, game, askingLibrary, chain?.stop === "verifyFailed");
   const elsewhere = landedElsewhere(install);
+  // Files that failed the engine's own check were never going to be followed by the deletion.
+  const fate = phase === "completed" && line !== "damaged" && (install.setupFate !== "waiting" || askingLibrary) ? install.setupFate : null;
+  /** The game is about to be checked, or is: the record is not to be touched until the setup files are seen to. */
+  const settling = fate === "waiting" || fate === "checking";
+  const wiped = fate === "deleted";
 
   const addToLibrary = () => {
     onClose();
@@ -700,7 +762,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
     if (retrying) return;
     setRetrying(true);
     try {
-      if (!(await startInstall(item.id, install.target, { engine: "wizard" }))) setRetrying(false);
+      if (!(await startInstall(item.id, install.target, { engine: "wizard", shortcut: useUiStore.getState().prefs.autoInstall.shortcut }))) setRetrying(false);
     } catch {
       setRetrying(false);
     }
@@ -785,7 +847,8 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           ) : null}
           {installed && install.components ? <ComponentLine audit={install.components} /> : null}
         </div>
-        {installed && install.hasInstalledManifest ? (
+        {fate !== null ? <SetupFateRow completedId={item.id} fate={fate} freed={install.setupFreed} /> : null}
+        {installed && install.hasInstalledManifest && !settling && !wiped ? (
           <VerifySection
             completedId={item.id}
             title={i.verifyInstalledTitle}
@@ -814,7 +877,7 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
           />
         ) : null}
         {/* Not for a damaged game: installing it again needs them. */}
-        {!asking && installed && item.present && line !== "damaged" ? (
+        {!asking && installed && item.present && line !== "damaged" && fate !== "damaged" && !settling && !wiped ? (
           <ActionRow title={i.setupFiles} value={formatSize(item.totalBytes)}>
             <Button
               size="icon"
@@ -881,10 +944,12 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         ) : installed ? (
           <>
             {/* Not while the library is asked: its answer would bring this result back over the setup page. */}
-            <Button variant="ghost" className="mr-auto" onClick={retry} disabled={verifying || askingLibrary}>
-              <RotateCcw />
-              {i.reinstall}
-            </Button>
+            {wiped || !setupThere ? null : (
+              <Button variant="ghost" className="mr-auto" onClick={retry} disabled={verifying || askingLibrary || settling}>
+                <RotateCcw />
+                {i.reinstall}
+              </Button>
+            )}
             {typeof game === "string" ? (
               <Button
                 variant="primary"
@@ -929,6 +994,26 @@ function FinishedView({ item, install, onClose }: { item: CompletedDownload; ins
         )}
       </DialogFooter>
     </>
+  );
+}
+
+/** What becomes of the downloaded files that were to go after the install. */
+function SetupFateRow({ completedId, fate, freed }: { completedId: number; fate: SetupFate; freed: number | null }) {
+  const i = useT().torrent.install;
+  const progress = useTorrents((s) => (fate === "checking" && s.verify?.completedId === completedId ? s.verify : null));
+  const ratio = progress && progress.bytesTotal > 0 ? progress.bytesDone / progress.bytesTotal : null;
+  const settling = fate === "waiting" || fate === "checking";
+  const kept = !settling && fate !== "deleted";
+  return (
+    <div role="status" className="rounded-xl border border-card-border px-4 py-3">
+      <p className={cn("flex items-start gap-2 text-[12px] leading-relaxed", kept ? "text-warning" : "text-muted-foreground")}>
+        <span className="mt-[2px] shrink-0" aria-hidden>
+          {settling ? <VantaLoader size={14} /> : kept ? <CircleAlert className="size-3.5" /> : <CircleCheck className="size-3.5 text-foreground" />}
+        </span>
+        <span className="tabular-nums min-w-0">{fate === "deleted" ? i.fate.deleted(formatSize(freed ?? 0)) : i.fate[fate]}</span>
+      </p>
+      {fate === "checking" ? <ProgressBar className="mt-3" label={i.verifying} value={ratio} state="neutral" /> : null}
+    </div>
   );
 }
 

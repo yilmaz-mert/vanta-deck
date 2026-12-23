@@ -3,8 +3,9 @@
 //! from then on (Step 16, F10). Off until the user turns it on.
 //!
 //! # Interface
-//! - [`launched_quietly`] — this process was started by that entry (`--tray`):
-//!   `main` is built hidden and the opening animation does not play.
+//! - [`launched_quietly`] — this process was started by that entry (`--tray`),
+//!   or by a game's desktop shortcut (`core::play_request`): `main` is not
+//!   built and the opening animation does not play.
 //! - [`is_quiet`] — the same for the arguments of a second start: the running
 //!   app stays where it is.
 //! - [`show_next_start`] — the next start opens its window even with `--tray`
@@ -27,6 +28,7 @@ use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
 
 use super::error::AppResult;
+use super::play_request;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Task Manager marks a `Run` entry as turned off; same value name.
@@ -119,15 +121,16 @@ pub fn is_quiet<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> bool {
     args.into_iter().any(|arg| arg.as_ref() == TRAY_FLAG)
 }
 
-/// This process was started by Windows at sign-in, and nobody asked the
-/// window to open this time ([`show_next_start`]).
+/// This process was started by Windows at sign-in or by a game's shortcut, and
+/// nobody asked the window to open this time ([`show_next_start`]): a restart
+/// comes with the old arguments, and must not start that game again.
 pub fn launched_quietly(data_dir: &Path) -> bool {
     let shown = data_dir.join(SHOW_NEXT_START);
     let asked = shown.is_file();
     if asked && let Err(err) = std::fs::remove_file(&shown) {
         tracing::warn!(error = %err, "could not clear the request to show the window");
     }
-    !asked && is_quiet(std::env::args())
+    !asked && (is_quiet(std::env::args()) || play_request::game_to_play(std::env::args()).is_some())
 }
 
 /// Marks that the next start shows its window, `--tray` or not. Read and

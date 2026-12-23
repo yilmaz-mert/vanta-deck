@@ -308,6 +308,7 @@ impl Automation {
             | DomainEvent::GameFolderRemoved { .. }
             | DomainEvent::GameFolderMoved { .. }
             | DomainEvent::SleepRequested
+            | DomainEvent::GameShortcutOpened { .. }
             | DomainEvent::GameLaunchRequested { .. } => return None,
         })
     }

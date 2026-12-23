@@ -41,6 +41,7 @@ export interface AutoInstallChoice {
   check: RootCheck;
   wipeSetup: boolean;
   sleepAfter: boolean;
+  shortcut: boolean;
   /** What `torrent_add` gets; `null` = off. */
   plan: InstallPlan | null;
   /** On, but the folder is not accepted (yet): the download waits for it. */
@@ -48,6 +49,7 @@ export interface AutoInstallChoice {
   setOn: (on: boolean) => void;
   setWipeSetup: (on: boolean) => void;
   setSleepAfter: (on: boolean) => void;
+  setShortcut: (on: boolean) => void;
   pick: () => Promise<void>;
 }
 
@@ -105,11 +107,13 @@ export function useAutoInstallChoice(): AutoInstallChoice {
     check,
     wipeSetup: prefs.wipeSetup,
     sleepAfter: prefs.sleepAfter,
-    plan: on && root !== null ? { installRoot: root, wipeSetup: prefs.wipeSetup, sleepAfter: prefs.sleepAfter } : null,
+    shortcut: prefs.shortcut,
+    plan: on && root !== null ? { installRoot: root, wipeSetup: prefs.wipeSetup, sleepAfter: prefs.sleepAfter, shortcut: prefs.shortcut } : null,
     blocked: on && check.state !== "ok",
     setOn: (value) => setPrefs({ on: value }),
     setWipeSetup: (value) => setPrefs({ wipeSetup: value }),
     setSleepAfter: (value) => setPrefs({ sleepAfter: value }),
+    setShortcut: (value) => setPrefs({ shortcut: value }),
     pick,
   };
 }
@@ -176,6 +180,16 @@ export function AutoInstallSection({ choice, setupBytes, disabled }: { choice: A
             <span className="min-w-0 flex-1">{a.wipe}</span>
             <span className="numeric shrink-0 text-[12px] text-muted-foreground">{formatSize(setupBytes)}</span>
           </label>
+          <label className="flex cursor-pointer items-center gap-3 text-[13px] text-foreground" title={a.shortcutHint}>
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-brand"
+              checked={choice.shortcut}
+              onChange={() => choice.setShortcut(!choice.shortcut)}
+              disabled={disabled}
+            />
+            <span className="min-w-0 flex-1">{a.shortcut}</span>
+          </label>
           <label className="flex cursor-pointer items-center gap-3 text-[13px] text-foreground">
             <input
               type="checkbox"
@@ -235,8 +249,8 @@ export function PlanToggle({ row }: { row: TorrentRow }) {
       }
       const root = (await proposedInstallRoot()) ?? (await dialogs.pickFolder(a.pickTitle));
       if (!root) return;
-      const { wipeSetup, sleepAfter } = prefs;
-      await ipc.torrents.setInstallPlan(row.id, { installRoot: root, wipeSetup, sleepAfter });
+      const { wipeSetup, sleepAfter, shortcut } = prefs;
+      await ipc.torrents.setInstallPlan(row.id, { installRoot: root, wipeSetup, sleepAfter, shortcut });
     } catch (e) {
       fail(a.planFailed)(e);
     } finally {

@@ -1,5 +1,6 @@
-//! What a notification says when "Play: …" in the tray icon's menu could not
-//! start the game: no page asked for it, so none can tell. Pure.
+//! What a notification says when "Play: …" in the tray icon's menu or a game's
+//! desktop shortcut could not start the game, or that shortcut could not be
+//! made after an install: no page asked for it, so none can tell. Pure.
 
 use crate::core::appearance::Locale;
 use crate::core::error::AppError;
@@ -23,6 +24,23 @@ pub fn failure_text(locale: Locale, title: &str, err: &AppError, held: bool) -> 
         (Locale::En, _) => "Click to open the library.",
     };
     Some((head, why.to_owned()))
+}
+
+/// A shortcut whose game is not in the library any more.
+pub fn missing_text(locale: Locale) -> (String, String) {
+    let (head, why) = match locale {
+        Locale::Tr => ("Bu kısayolun oyunu kütüphanede yok", "Kısayolu silebilirsin. Kütüphaneyi açmak için tıkla."),
+        Locale::En => ("This shortcut's game is not in the library", "You can delete the shortcut. Click to open the library."),
+    };
+    (head.to_owned(), why.to_owned())
+}
+
+/// The shortcut asked for with an install could not be put on the desktop.
+pub fn no_shortcut_text(locale: Locale, title: &str) -> (String, String) {
+    match locale {
+        Locale::Tr => (format!("{title} için kısayol oluşturulamadı"), "Oyunun sayfasından yeniden deneyebilirsin. Kütüphaneyi açmak için tıkla.".to_owned()),
+        Locale::En => (format!("Couldn't make a shortcut for {title}"), "You can try again on the game's page. Click to open the library.".to_owned()),
+    }
 }
 
 #[cfg(test)]

@@ -17,8 +17,9 @@ import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
 import { getT, useT } from "@/i18n";
 import { Dot, Dotted, Rich } from "@/i18n/rich";
-import { dialogs, errorMessage, events, IpcCallError, ipc, type TorrentRow } from "@/lib/tauri";
+import { type CompletedDownload, dialogs, errorMessage, events, ipc, IpcCallError, type TorrentRow } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
+import { keepsResult } from "@/lib/install-progress";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { neverLoaded, rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
@@ -91,9 +92,12 @@ export function DownloadsPage() {
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
   const played = useLibrary((s) => removing !== null && holdsLibraryGame(s.games, removing.folder));
   const shared = useTorrents((s) => removing !== null && sharesFolder(removing.folder, s.rows ?? [], s.completed ?? []));
-  // By id: the dialog follows the list (and closes once the download is cleaned up).
-  const [installFor, setInstallFor] = useState<number | null>(null);
-  const installing = completed?.find((c) => c.id === installFor) ?? null;
+  // The dialog follows the list and closes once the download is cleaned up; but while the setup files go by
+  // themselves after the install, its result stays until it is closed: the row loses its installer, then leaves.
+  const [installFor, setInstallFor] = useState<CompletedDownload | null>(null);
+  const listed = completed?.find((c) => c.id === installFor?.id) ?? null;
+  const seenTo = useTorrents((s) => s.install !== null && s.install.completedId === installFor?.id && keepsResult(s.install));
+  const installing = seenTo && (listed === null || listed.setups.length === 0) ? installFor : listed;
   const dragging = useTorrentDrop();
   useDownloadShortcuts();
 
@@ -126,7 +130,7 @@ export function DownloadsPage() {
 
       <ActiveDownloads noCompleted={completed === null || completed.length === 0} onRemove={setRemoving} />
 
-      <CompletedDownloads items={completed ?? []} onInstall={(item) => setInstallFor(item.id)} />
+      <CompletedDownloads items={completed ?? []} onInstall={setInstallFor} />
 
       {firstAhead ? (
         <p className="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-faint">
@@ -147,7 +151,7 @@ export function DownloadsPage() {
         }
         onClose={() => setRemoving(null)}
       />
-      <InstallDialog item={installing?.kind === "ready" ? null : installing} onClose={() => setInstallFor(null)} />
+      <InstallDialog item={installing?.kind === "ready" ? null : installing} setupThere={listed !== null && listed.setups.length > 0} onClose={() => setInstallFor(null)} />
       <ReadyGameDialog item={installing?.kind === "ready" ? installing : null} onClose={() => setInstallFor(null)} />
     </div>
   );

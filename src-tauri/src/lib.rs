@@ -19,10 +19,10 @@ use crate::core::away_log::{self, AwayLog};
 use crate::core::busy::Busy;
 use crate::core::db::{self, Db};
 use crate::core::error::AppResult;
-use crate::core::event_bus::{self, EventBus};
+use crate::core::event_bus::{self, DomainEvent, EventBus};
 use crate::core::held_folders::HeldFolders;
 use crate::core::timing::{self, Steps};
-use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, retired, secrets, shell, splash, start_error, taskbar, tray, tray_menu};
+use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, play_request, retired, secrets, shell, splash, start_error, taskbar, tray, tray_menu};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
@@ -55,6 +55,11 @@ pub fn run() {
         // session of a running game, put the power plan back and open the
         // downloads a second time. The app already running comes forward.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A game's desktop shortcut: that game, not our window.
+            if let Some(game_id) = play_request::game_to_play(&args) {
+                app.state::<EventBus>().publish(DomainEvent::GameShortcutOpened { game_id });
+                return;
+            }
             // Windows starting us at sign-in while we already run: stay in the tray.
             if autostart::is_quiet(&args) {
                 tracing::info!("started again by Windows sign-in: staying in the tray");
@@ -132,6 +137,8 @@ pub fn run() {
             lib_cmd::library_set_play_state,
             lib_cmd::library_answer_copies,
             lib_cmd::set_run_as_admin,
+            lib_cmd::library_shortcut,
+            lib_cmd::library_set_shortcut,
             lib_cmd::library_find_store_games,
             lib_cmd::library_import_store_games,
             lib_cmd::library_set_launch_via_store,
@@ -362,7 +369,7 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("update");
     main_sleep::init(app.handle(), bus);
     // After every state a page may ask for, before anything that looks up a window.
-    appearance::create_windows(app, &data_dir, steps)?;
+    let quiet = appearance::create_windows(app, &data_dir, steps)?;
     tray::init(app.handle())?;
     shell::init(app.handle());
     shell::windows_built(app.handle());
@@ -370,6 +377,10 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     // A development build writes into the same log as the installed app.
     let build = if cfg!(debug_assertions) { "dev" } else { "release" };
     tracing::info!(version = %app.package_info().version, build, total_ms = timing::ms(steps.total()), %steps, "Vanta Deck ready");
+    // Last: every module that follows a game hears it start.
+    if quiet && let Some(game_id) = play_request::game_to_play(std::env::args()) {
+        bus.publish(DomainEvent::GameShortcutOpened { game_id });
+    }
     Ok(())
 }
 

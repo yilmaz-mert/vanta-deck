@@ -67,7 +67,7 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content test.log
           if ($code -ne 0) {
-            Select-String -Path test.log -Pattern "^test .* FAILED$|panicked at|^---- " | Select-Object -First 30 | ForEach-Object { Write-Output "::error title=cargo test::$($_.Line)" }
+            Select-String -Path test.log -Pattern "^test .* FAILED$|panicked at|^---- |^assertion |^\s+(left|right): |^all of it: " | Select-Object -First 30 | ForEach-Object { Write-Output "::error title=cargo test::$($_.Line)" }
             exit 1
           }
       # Every warning fails the job, as do the deny-level lints (unwrap_used,

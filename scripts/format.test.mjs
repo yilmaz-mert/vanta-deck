@@ -7,7 +7,7 @@ import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/main
 import { formatBytes, formatEta, formatPercent, formatSize, formatSpeed } from "../src/lib/format.ts";
 import { getT, resolveLocale, setLocale } from "../src/i18n/index.ts";
 import { decodeAlpha } from "./ink-png.mjs";
-import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgress, justEnded, landedElsewhere, mergeInstall } from "../src/lib/install-progress.ts";
+import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgress, justEnded, keepsResult, landedElsewhere, mergeInstall, runStillHolds, setupNews } from "../src/lib/install-progress.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
   assert.equal(formatBytes(0), "0 B");
@@ -517,6 +517,8 @@ const snap = (runId, seq, phase, extra = {}) => ({
   planned: false,
   library: null,
   gameId: null,
+  setupFate: null,
+  setupFreed: null,
   ...extra,
 });
 
@@ -571,6 +573,9 @@ test("engine snapshots (Step 4.6c) pass the guard; malformed engine fields do no
     ["planned", undefined],
     ["library", "unknown"],
     ["gameId", 7],
+    ["setupFate", "gone"],
+    ["setupFate", undefined],
+    ["setupFreed", -1],
   ]) {
     assert.equal(isInstallProgress({ ...running, [field]: bad }), false, `${field}: ${JSON.stringify(bad)}`);
   }
@@ -589,6 +594,29 @@ test("an older snapshot never replaces a newer one", () => {
   const next = snap(2, 4, "running");
   assert.equal(mergeInstall(cancelled, next), next);
   assert.equal(mergeInstall(next, snap(1, 10, "completed")), next);
+});
+
+test("what became of the setup files is told once, when it is settled", () => {
+  const at = (seq, setupFate, extra = {}) => snap(1, seq, "completed", { library: "added", setupFate, ...extra });
+  assert.ok(isInstallProgress(at(5, "deleted", { setupFreed: 64 })));
+  assert.equal(setupNews(at(3, "waiting"), at(4, "checking")), null);
+  assert.equal(setupNews(at(4, "checking"), at(5, "deleted")), "deleted");
+  assert.equal(setupNews(at(5, "deleted"), at(6, "deleted")), null, "told already");
+  assert.equal(setupNews(at(4, "checking"), at(5, "damaged")), "damaged");
+  assert.equal(setupNews(null, at(5, "unchecked")), "unchecked", "the window slept");
+  assert.equal(setupNews(null, at(5, null)), null, "not asked for");
+  assert.equal(setupNews(at(4, "checking"), snap(2, 5, "running", { setupFate: "waiting" })), null, "another run");
+});
+
+test("a result stays while its setup files go, until the game is downloaded again", () => {
+  const at = (setupFate) => snap(1, 5, "completed", { completedId: 4, library: "added", setupFate });
+  assert.deepEqual(["checking", "deleted", "failed"].map((fate) => keepsResult(at(fate))), [true, true, true]);
+  assert.deepEqual(["waiting", "damaged", "unchecked", null].map((fate) => keepsResult(at(fate))), [false, false, false, false]);
+  const run = (setupFate) => ({ ...at(setupFate), startedAt: 100 });
+  const row = (id, completedAt) => ({ id, completedAt });
+  assert.ok(runStillHolds(run("deleted"), []) && runStillHolds(run("deleted"), [row(4, 90), row(5, 200)]), "a late list too");
+  assert.ok(!runStillHolds(run("deleted"), [row(4, 101)]), "new files are there");
+  assert.ok(runStillHolds(run("failed"), [row(4, 101)]));
 });
 
 test("the end of a run is announced once", () => {

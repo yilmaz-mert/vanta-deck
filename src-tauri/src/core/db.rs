@@ -580,6 +580,14 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE games ADD COLUMN art_looked_at INTEGER;
      UPDATE games SET art_looked_at = updated_at
       WHERE steamgriddb_id IS NOT NULL OR cover_path IS NOT NULL OR hero_path IS NOT NULL OR logo_path IS NOT NULL;",
+    // 40 — The desktop shortcut Vanta made for a game (`library::shortcut`):
+    // where the file is, so that it goes with the game and its picture follows
+    // a move. And the same wish in a "Bitince kur" plan.
+    "CREATE TABLE game_shortcuts (
+        game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+        path    TEXT NOT NULL
+    );
+    ALTER TABLE install_plans ADD COLUMN shortcut INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Clone)]

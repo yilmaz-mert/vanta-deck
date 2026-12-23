@@ -28,7 +28,7 @@ import {
 import { getT } from "@/i18n";
 import { type ChainNotice, completedNews, retryOf, waitReason } from "@/lib/auto-install-notice";
 import { formatSize, formatSpeed } from "@/lib/format";
-import { announcesEnd, endedAway, endedUnanswered, installedAs, landedElsewhere, mergeInstall, wizardFailure } from "@/lib/install-progress";
+import { announcesEnd, endedAway, endedUnanswered, installedAs, landedElsewhere, mergeInstall, runStillHolds, type SetupEnd, setupNews, wizardFailure } from "@/lib/install-progress";
 import { finishedSince } from "@/lib/speed-history";
 import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
 import { pickAndScan, requestScan } from "./library";
@@ -164,9 +164,11 @@ export function ensureTorrents(): void {
 export function refreshCompleted(): void {
   ipc.torrents
     .completed()
-    .then((completed) => useTorrents.setState({ completed }))
+    .then((completed) => useTorrents.setState((s) => ({ completed, install: installFor(s.install, completed) })))
     .catch(() => {});
 }
+
+const installFor = (install: InstallProgress | null, items: CompletedDownload[]) => (install !== null && runStillHolds(install, items) ? install : null);
 
 /**
  * A finished download left the engine (or its "Bitince kur" chain moved): the
@@ -177,6 +179,7 @@ function applyCompleted(update: CompletedUpdate): void {
   for (const notice of completedNotices(useTorrents.getState().completed, update)) notify(notice);
   useTorrents.setState((s) => ({
     completed: update.items,
+    install: installFor(s.install, update.items),
     session: { ...s.session, completed: s.session.completed + update.justFinished.length },
   }));
 }
@@ -192,6 +195,8 @@ export function receiveInstall(progress: InstallProgress): void {
   if (kept === before) return;
   if (before && endedUnanswered(before, kept)) notify(installEnded(before));
   if (announcesEnd(before, kept) && !kept.dismissed) notify(installEnded(kept));
+  const setup = setupNews(before, kept);
+  if (setup !== null) notify(setupEnded(kept, setup));
   useTorrents.setState({ install: kept });
 }
 
@@ -246,6 +251,20 @@ export function installEndNotice(progress: InstallProgress): Omit<Notice, "id"> 
   return endedAway(progress) ? installEnded(progress) : null;
 }
 
+/** What a window that slept says of setup files that were to go and stayed; deleted ones are in `installEndNotice`. */
+export function setupKeptNotice(progress: InstallProgress): Omit<Notice, "id"> | null {
+  const setup = setupNews(null, progress);
+  return setup === null || setup === "deleted" ? null : setupEnded(progress, setup);
+}
+
+/** The notice for the downloaded files that were to go after an install. */
+function setupEnded(progress: InstallProgress, end: SetupEnd): Omit<Notice, "id"> {
+  const i = getT().torrent.install;
+  const base = { kind: "install" as const, subject: progress.name };
+  if (end === "deleted") return { ...base, tone: "success", title: i.fateNotices.deleted(formatSize(progress.setupFreed ?? 0)), message: i.gameUntouched };
+  return { ...base, tone: end === "unchecked" ? "info" : "error", title: (end === "failed" ? i.fateNotices.partly : i.fateNotices.kept)(gameName(progress.name)), message: end === "failed" ? i.fateNotices.partlyHint : i.fate[end], action: toDownloads() };
+}
+
 /** The notice for an installer run that just ended, by how it ended. */
 function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
   const t = getT().torrent;
@@ -256,7 +275,7 @@ function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
     case "completed":
       // Its result is in the downloads: what is wrong, and installing it again.
       if (installedAs(progress) === "damaged") return { ...base, tone: "error", title: t.auto.notices.damaged(name), message: t.install.library.damaged, action: toDownloads() };
-      return installedNotice(progress, name);
+      return installedNotice(progress, name, progress.setupFate === "deleted" ? formatSize(progress.setupFreed ?? 0) : null);
     case "cancelled":
       if (landedElsewhere(progress)) {
         return { ...base, tone: "info", title: n.installClosed, message: n.installElsewhere(name), action: { label: t.auto.pick, run: () => void pickAndScan() } };

@@ -37,6 +37,9 @@ pub enum DomainEvent {
     /// The user picked "Play: …" in the tray icon's menu. The library starts the
     /// game the way its own page does, or tells the user why it could not.
     GameLaunchRequested { game_id: String },
+    /// A game's desktop shortcut was opened (`core::play_request`). The library
+    /// starts the game, or tells the user why it could not.
+    GameShortcutOpened { game_id: String },
     /// Games came into the library: imported or added by hand (a game set
     /// aside that came back with an import counts too). Cloud save links the
     /// backups an earlier install left on Drive, when the match is plain.
@@ -85,7 +88,8 @@ pub enum DomainEvent {
     /// a ready game in its place. Said once for each. The library looks in
     /// `folder` (others may lie there too, the user chose it) and answers with
     /// [`DomainEvent::InstalledGameAdded`]; `title` is the name it gets.
-    GameInstalled { completed_id: i64, folder: String, title: String },
+    /// `shortcut`: the user wants one on the desktop, once it is in the library.
+    GameInstalled { completed_id: i64, folder: String, title: String, shortcut: bool },
     /// The library's answer to [`DomainEvent::GameInstalled`].
     InstalledGameAdded { completed_id: i64, outcome: InstallLibraryOutcome, game_id: Option<String> },
     /// The library removed a game and nothing is left of its `folder` (its

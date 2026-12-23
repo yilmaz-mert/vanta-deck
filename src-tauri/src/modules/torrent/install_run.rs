@@ -35,6 +35,8 @@
 //!   (`sidecar::RunDir::unfinished`) shown again, as `interrupted`.
 //! - [`Installs::answered`]: what the library said of the completed run on
 //!   screen, once; it never makes a run "running" again.
+//! - [`Installs::setup_fate`]: what became of the downloaded files the user
+//!   wanted gone after it.
 //! - [`Installs::status`], [`Installs::is_running_for`],
 //!   [`Installs::finished_target`], [`Installs::forget`]: what the service
 //!   needs to know about the run on screen.
@@ -53,7 +55,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::engine::{self, EngineState, LineBuffer};
 use super::installer::{self, Helper};
-use super::model::{ComponentAudit, InstallEngine, InstallPhase, InstallProgress};
+use super::model::{ComponentAudit, InstallEngine, InstallPhase, InstallProgress, SetupFate};
 use super::sidecar::{RunDir, RunMeta};
 use crate::core::elevate::{self, StartPriority};
 use crate::core::error::{AppError, AppResult};
@@ -149,6 +151,11 @@ impl Installs {
 
     /// Takes the install slot for a new run, or refuses while another holds it.
     pub fn claim(&self) -> AppResult<InstallSlot> {
+        // The next run takes this one's place on screen, and with it the news of its setup files.
+        let current = lock(&self.inner.current);
+        if current.as_ref().is_some_and(InstallProgress::is_settling) {
+            return Err(AppError::Conflict("Az önce kurulan oyun denetleniyor; bitince yeniden dene".into()));
+        }
         let mut busy = lock(&self.inner.busy);
         if busy.is_some() {
             return Err(AppError::Conflict("Başka bir kurulum sürüyor".into()));
@@ -159,9 +166,9 @@ impl Installs {
     }
 
     /// Whether a run holds the install slot, also before it shows (its prompt
-    /// is being answered) and until it lets go.
+    /// is being answered) and until it lets go, its setup files seen to.
     pub fn is_claimed(&self) -> bool {
-        lock(&self.inner.busy).is_some()
+        lock(&self.inner.current).as_ref().is_some_and(InstallProgress::is_settling) || lock(&self.inner.busy).is_some()
     }
 
     pub fn status(&self) -> Option<InstallProgress> {
@@ -185,7 +192,16 @@ impl Installs {
     /// Forgets the run of record `id` once it is over (its record is gone).
     pub fn forget(&self, id: i64) {
         let mut current = lock(&self.inner.current);
-        if current.as_ref().is_some_and(|p| p.completed_id == id && p.phase != InstallPhase::Running) {
+        if current.as_ref().is_some_and(|p| p.completed_id == id && p.phase != InstallPhase::Running && !p.is_settling()) {
+            *current = None;
+        }
+    }
+
+    /// Record `id` was downloaded once more: a run that ended with its files
+    /// deleted says nothing about the new ones.
+    pub fn downloaded_again(&self, id: i64) {
+        let mut current = lock(&self.inner.current);
+        if current.as_ref().is_some_and(|p| p.completed_id == id && p.setup_fate == Some(SetupFate::Deleted)) {
             *current = None;
         }
     }
@@ -282,6 +298,20 @@ impl Installs {
         let Some(progress) = current.as_mut().filter(waiting) else { return false };
         progress.library = Some(outcome);
         progress.game_id = game_id.filter(|_| outcome != InstallLibraryOutcome::Pick);
+        self.send(progress);
+        true
+    }
+
+    /// Where the downloaded files of completed run `run` stand, when they were
+    /// to go (`false`: another run is on screen, or nobody asked for it).
+    /// `freed`: with `Deleted`.
+    /// `None`: nothing will, the run ended in a way that keeps them.
+    pub fn setup_fate(&self, run: u64, fate: impl Into<Option<SetupFate>>, freed: Option<u64>) -> bool {
+        let mut current = lock(&self.inner.current);
+        let asked = |p: &&mut InstallProgress| p.run_id == run && p.phase == InstallPhase::Completed && p.setup_fate.is_some();
+        let Some(progress) = current.as_mut().filter(asked) else { return false };
+        progress.setup_fate = fate.into();
+        progress.setup_freed = freed;
         self.send(progress);
         true
     }
@@ -677,6 +707,9 @@ pub fn new_progress(
         planned: false,
         library: None,
         game_id: None,
+        setup_fate: None,
+        setup_freed: None,
+        shortcut: false,
     }
 }
 
@@ -1094,8 +1127,34 @@ mod tests {
         assert!(!installs.answered(run + 1, InstallLibraryOutcome::Added, game()), "another run");
         assert!(installs.answered(run, InstallLibraryOutcome::Added, game()));
         assert!(!installs.answered(run, InstallLibraryOutcome::Pick, None), "answered once");
+        assert!(!installs.setup_fate(run, SetupFate::Deleted, Some(1)), "nobody wanted the files gone");
         let now = installs.status().ok_or_else(|| AppError::NotFound("run".into()))?;
         assert!(now.phase == InstallPhase::Completed && now.library == Some(InstallLibraryOutcome::Added) && now.game_id == game());
+        Ok(())
+    }
+
+    #[test]
+    fn the_fate_of_the_setup_files_is_told_only_for_the_run_that_asked() -> AppResult<()> {
+        let (installs, sent) = recorder();
+        let slot = installs.claim()?;
+        let run = slot.run;
+        installs.publish_start(&slot, InstallProgress { setup_fate: Some(SetupFate::Waiting), ..progress(1) });
+        assert!(!installs.setup_fate(run, SetupFate::Checking, None), "it still runs");
+        assert!(installs.update(run, |p| p.phase = InstallPhase::Completed));
+        drop(slot);
+        assert!(installs.claim().is_err() && installs.is_claimed(), "its setup files are not seen to yet");
+        assert!(installs.setup_fate(run, SetupFate::Checking, None));
+        installs.forget(1);
+        assert!(installs.claim().is_err() && installs.status().is_some());
+        assert!(installs.setup_fate(run, SetupFate::Deleted, Some(64)));
+        assert!(!installs.is_claimed() && installs.claim().is_ok());
+        assert!(!installs.setup_fate(run + 1, SetupFate::Failed, None), "another run");
+        let last = lock(&sent).last().cloned();
+        assert_eq!(last.map(|p| (p.setup_fate, p.setup_freed)), Some((Some(SetupFate::Deleted), Some(64))));
+        installs.downloaded_again(2);
+        assert!(installs.status().is_some(), "another download");
+        installs.downloaded_again(1);
+        assert!(installs.status().is_none(), "new files: its result is over");
         Ok(())
     }
 }

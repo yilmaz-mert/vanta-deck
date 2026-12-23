@@ -10,6 +10,8 @@
  *   downloaded can never be chosen.
  * - `buildOptions`: everything handed to Rust; the priority mode goes along
  *   for both ways of installing.
+ *   Only the engine's install is followed by a check, so only it may delete
+ *   the downloaded files; the shortcut goes with both.
  * - `defaultInstallRoot`: the folder games go into, never one game's own.
  * - `isTight`: whether the drive is too full for the unpacked game.
  * - `runButtons`: a running engine only offers "cancel"; a running wizard
@@ -142,6 +144,12 @@ export type MemoryMode = "auto" | "custom";
 /** The computer stays usable during an install unless the user asks for full power. */
 export const DEFAULT_PRIORITY: InstallPriority = "balanced";
 
+/** The setup page's two boxes. */
+export interface AfterInstall {
+  wipeSetup: boolean;
+  shortcut: boolean;
+}
+
 /** Everything the dialog hands to `torrent_install_start`. */
 export function buildOptions(
   engine: InstallEngine,
@@ -149,13 +157,17 @@ export function buildOptions(
   selected: ReadonlySet<string>,
   memory: { mode: MemoryMode; limitGb: number },
   priorityMode: InstallPriority = DEFAULT_PRIORITY,
+  after: AfterInstall = { wipeSetup: false, shortcut: false },
 ): InstallOptionsInput {
-  if (engine === "wizard" || report === null) return { engine: "wizard", priorityMode };
+  const { shortcut } = after;
+  if (engine === "wizard" || report === null) return { engine: "wizard", priorityMode, shortcut };
   return {
     engine: "arc",
     components: isDefaultSelection(report, selected) ? null : [...selected],
     memoryLimitGb: memory.mode === "custom" ? Math.max(1, Math.floor(memory.limitGb)) : null,
     priorityMode,
+    wipeSetup: after.wipeSetup,
+    shortcut,
   };
 }
 

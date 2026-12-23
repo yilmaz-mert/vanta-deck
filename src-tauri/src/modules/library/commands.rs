@@ -195,6 +195,18 @@ pub async fn library_answer_copies(library: State<'_, Library>, game_id: String,
     library.answer_copies(game_id, others, same).await
 }
 
+/// Whether the game's own desktop shortcut is there.
+#[tauri::command]
+pub async fn library_shortcut(library: State<'_, Library>, id: String) -> AppResult<bool> {
+    library.has_shortcut(id).await
+}
+
+/// Puts a shortcut for the game on the desktop, or takes away the one Vanta made.
+#[tauri::command]
+pub async fn library_set_shortcut(library: State<'_, Library>, id: String, on: bool) -> AppResult<bool> {
+    library.set_shortcut(id, on).await
+}
+
 #[tauri::command]
 pub async fn remove_game(library: State<'_, Library>, id: String) -> AppResult<()> {
     library.remove(id).await

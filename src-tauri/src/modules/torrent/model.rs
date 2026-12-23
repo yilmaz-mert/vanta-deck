@@ -180,6 +180,9 @@ pub struct InstallPlan {
     pub wipe_setup: bool,
     /// Put the PC to sleep once every planned install is over.
     pub sleep_after: bool,
+    /// A shortcut on the desktop once the game is in the library.
+    #[serde(default)]
+    pub shortcut: bool,
 }
 
 /// A running download's plan, as its row shows it.
@@ -190,6 +193,7 @@ pub struct PlannedInstall {
     pub target: String,
     pub wipe_setup: bool,
     pub sleep_after: bool,
+    pub shortcut: bool,
 }
 
 /// Where a finished download's "Kur ve unut" chain stands (`autopilot`).
@@ -664,6 +668,40 @@ pub struct InstallProgress {
     pub library: Option<InstallLibraryOutcome>,
     /// `Added` / `Already`: the game's id.
     pub game_id: Option<String>,
+    /// The user wants the downloaded files gone once the installed game checked
+    /// out ("Kurulunca indirilen dosyaları sil"): what came of it. `None` = not
+    /// asked for.
+    pub setup_fate: Option<SetupFate>,
+    /// `Deleted`: the bytes that went.
+    pub setup_freed: Option<u64>,
+    /// A desktop shortcut is asked for. For the library, not for the page.
+    #[serde(skip)]
+    pub shortcut: bool,
+}
+
+impl InstallProgress {
+    /// It ended well, and what becomes of its setup files is still being seen
+    /// to: the game is asked about and checked, then they may go.
+    pub fn is_settling(&self) -> bool {
+        self.phase == InstallPhase::Completed && matches!(self.setup_fate, Some(SetupFate::Waiting | SetupFate::Checking))
+    }
+}
+
+/// `InstallProgress.setup_fate`. Everything but `Deleted` leaves the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SetupFate {
+    /// The install has not ended well (yet).
+    Waiting,
+    /// The installed game is being checked (`VerifyUpdate`), then they go.
+    Checking,
+    Deleted,
+    /// Some of the installed game's files are not whole.
+    Damaged,
+    /// Some installed files could not be checked by anything.
+    Unchecked,
+    /// They could not be deleted, or not all of them.
+    Failed,
 }
 
 /// One component of a repack, as the engine's `probe` reads its installer.
@@ -762,6 +800,12 @@ pub struct InstallOptionsInput {
     /// download has several. Checked against those found there.
     #[serde(default)]
     pub setup: Option<String>,
+    /// Engine: delete the downloaded files once the installed game checked out.
+    #[serde(default)]
+    pub wipe_setup: bool,
+    /// A shortcut on the desktop once the game is in the library.
+    #[serde(default)]
+    pub shortcut: bool,
 }
 
 /// `InstallOptionsInput.priorityMode`.

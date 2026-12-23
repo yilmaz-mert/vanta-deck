@@ -119,6 +119,9 @@ export const library: Messages["library"] = {
     install: "Installation",
     exe: "Launcher",
     folder: "Game folder",
+    shortcut: "Shortcut on the desktop",
+    shortcutHint: "Vanta Deck opens the game, so your playtime counts. The shortcut goes when the game is removed.",
+    shortcutFailed: "Couldn't change the shortcut",
     runAsAdmin: "Run as administrator",
     runAsAdminHint:
       "The game starts as administrator through Windows' own prompt (UAC) every time; Vanta Deck gains no rights. Games that require administrator rights open the prompt on their own even with this off.",

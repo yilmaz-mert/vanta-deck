@@ -17,7 +17,7 @@ interface Prefs {
   installRoot: string | null;
   /** The hardware page's cards show every value they have. */
   hardwareDetails: boolean;
-  /** "Bitince kur" as last chosen in the download confirmation (Step 16.17). */
+  /** "Bitince kur" as last chosen in the download confirmation (Step 16.17); its boxes are the install window's too. */
   autoInstall: AutoInstallPrefs;
   /** "Bunu önerme": games the free-space card leaves out until brought back (Step 16.18). */
   freeSpaceHidden: string[];
@@ -31,6 +31,8 @@ export interface AutoInstallPrefs {
   on: boolean;
   wipeSetup: boolean;
   sleepAfter: boolean;
+  /** A desktop shortcut for the installed game. */
+  shortcut: boolean;
 }
 
 interface UiState {
@@ -69,7 +71,7 @@ interface UiState {
 }
 
 /** First time: off; when turned on, the setup files go once verified and the PC stays awake. */
-const DEFAULT_AUTO_INSTALL: AutoInstallPrefs = { on: false, wipeSetup: true, sleepAfter: false };
+const DEFAULT_AUTO_INSTALL: AutoInstallPrefs = { on: false, wipeSetup: true, sleepAfter: false, shortcut: false };
 
 const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [], brushMenu: true, steamAccountRows: 1 };
 
@@ -80,6 +82,7 @@ function readAutoInstall(value: unknown): AutoInstallPrefs {
     on: flag("on" in value ? value.on : null, DEFAULT_AUTO_INSTALL.on),
     wipeSetup: flag("wipeSetup" in value ? value.wipeSetup : null, DEFAULT_AUTO_INSTALL.wipeSetup),
     sleepAfter: flag("sleepAfter" in value ? value.sleepAfter : null, DEFAULT_AUTO_INSTALL.sleepAfter),
+    shortcut: flag("shortcut" in value ? value.shortcut : null, DEFAULT_AUTO_INSTALL.shortcut),
   };
 }
 

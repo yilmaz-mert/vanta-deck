@@ -48,6 +48,7 @@ use serde::Serialize;
 
 use super::model::{CompletedFile, InstallPhase};
 use super::paths::{self, Forbidden};
+use super::played::parts;
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::folder_move::{MoveError, drive_is_there};
 use crate::core::folder_remove::{Removal, remove_file, remove_folder, remove_tree};
@@ -554,11 +555,10 @@ pub fn check_new_target(raw: &str, forbidden: &Forbidden) -> AppResult<PathBuf> 
 
 /// Whether one folder is the other or lies inside it (Windows: case is
 /// ignored). An install folder may not overlap the download it comes from,
-/// or cleaning the setup files could touch the game.
+/// or cleaning the setup files could touch the game. The places they really
+/// are count: a short name (`RUNNER~1`) or a link leads to the same folder.
+/// Blocking.
 pub fn overlaps(a: &Path, b: &Path) -> bool {
-    let parts = |p: &Path| -> Vec<String> {
-        p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect()
-    };
     let (a, b) = (parts(a), parts(b));
     let shared = a.len().min(b.len());
     a[..shared] == b[..shared]

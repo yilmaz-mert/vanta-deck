@@ -1,5 +1,5 @@
 import { ArrowLeft, FolderOpen, HardDrive, Pencil, Play, Star } from "lucide-react";
-import { type ReactNode, Suspense, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import {
   attemptDone,
   formatDate,
@@ -9,6 +9,7 @@ import {
   launchGame,
   useLibrary,
 } from "@/app/library";
+import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { InkWash } from "@/components/brand/InkArt";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -25,7 +26,7 @@ import { GameCloudSection } from "@/features/cloud-save/GameCloudSection";
 import { getT, useT } from "@/i18n";
 import { shownOrigin } from "@/lib/copies";
 import { hasStoreSwitch, isPackaged, ORIGIN_NAME, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
-import { assetUrl, type Game, ipc } from "@/lib/tauri";
+import { assetUrl, errorMessage, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 import { CopiesRow } from "./CopiesRow";
@@ -176,6 +177,7 @@ export function GameDetailView({ id }: { id: string }) {
           <ViaStoreRow game={game} />
           {/* An Xbox game opens through Windows (`shell:AppsFolder`): no UAC prompt of ours to ask for. */}
           {isPackaged(game) ? null : <RunAsAdminRow game={game} />}
+          <ShortcutRow key={`shortcut-${game.id}`} game={game} />
           <MoveGameRow key={`move-${game.id}`} game={game} />
           <UninstallRow game={game} />
         </Panel>
@@ -270,6 +272,61 @@ function FavoriteButton({ game }: { game: Game }) {
     >
       <Star fill={game.isFavorite ? "currentColor" : "none"} aria-hidden />
     </Button>
+  );
+}
+
+/** "Masaüstünde kısayol": the file may have been deleted or renamed outside, so its state is asked, also on coming back and when the library changed (`game` is new then). */
+function ShortcutRow({ game }: { game: Game }) {
+  const d = useT().library.detail;
+  const [on, setOn] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // A question asked before the switch was turned, or while it is being done, knows nothing of it.
+  const turns = useRef(0);
+  useEffect(() => {
+    let gone = false;
+    const ask = () => {
+      // Odd: it is being turned now, and its own answer comes.
+      if (turns.current % 2 === 1) return;
+      const asked = turns.current;
+      void ipc.library
+        .hasShortcut(game.id)
+        .then((there) => !gone && asked === turns.current && setOn(there))
+        .catch(() => {});
+    };
+    ask();
+    window.addEventListener("focus", ask);
+    return () => {
+      gone = true;
+      window.removeEventListener("focus", ask);
+    };
+  }, [game]);
+  const toggle = async (wanted: boolean) => {
+    turns.current += 1;
+    setSaving(true);
+    setOn(wanted);
+    try {
+      const there = await ipc.library.setShortcut(game.id, wanted);
+      turns.current += 1;
+      setOn(there);
+    } catch (e) {
+      turns.current += 1;
+      setOn(!wanted);
+      notify({ tone: "error", title: getT().library.detail.shortcutFailed, message: errorMessage(e) });
+    }
+    setSaving(false);
+  };
+  return (
+    <div className="flex items-start gap-6 border-t border-hairline px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <p id="shortcut-title" className="text-[13px] font-medium text-foreground">
+          {d.shortcut}
+        </p>
+        <p id="shortcut-desc" className="mt-0.5 max-w-[72ch] text-[12px] leading-relaxed text-faint">
+          {d.shortcutHint}
+        </p>
+      </div>
+      <Switch checked={on} disabled={saving} onCheckedChange={(wanted) => void toggle(wanted)} aria-labelledby="shortcut-title" aria-describedby="shortcut-desc" />
+    </div>
   );
 }
 

@@ -75,7 +75,9 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
   const chain = item.autoInstall;
   // A chain step under way (or Windows' prompt on screen) cannot be called off.
   const chainBusy = chain !== null && (isChainBusy(chain.stage) || chain.stage === "permission");
-  const busy = running || verifying || moving || chainBusy;
+  // Its installed game is being checked (or is about to be), then the setup files go.
+  const settling = install?.phase === "completed" && (install.setupFate === "checking" || (install.setupFate === "waiting" && install.library === null));
+  const busy = running || verifying || moving || chainBusy || settling;
   const working = running || moving;
   const setup = item.setups[0] ?? null;
   const openFolder = () => void ipc.torrents.openCompletedFolder(item.id).catch(fail(t.notices.folderOpenFailed));
@@ -173,6 +175,10 @@ function CompletedCard({ item, onInstall, onRemove }: { item: CompletedDownload;
           <span className="numeric min-w-0 truncate text-faint" title={item.folder}>
             {item.folder}
           </span>
+        ) : settling ? (
+          <Found icon={<VantaLoader size={14} />} title={t.completed.checkingInstalledHint}>
+            {t.completed.checkingInstalled}
+          </Found>
         ) : installed ? (
           <span className="numeric min-w-0 truncate text-muted-foreground" title={installed.folder}>
             {installed.folder}

@@ -88,16 +88,26 @@ test("archives not downloaded are disabled, also through missingArchives", () =>
 test("options: wizard sends no engine settings; default selection omits components", () => {
   const r = report();
   const sel = initialSelection(r);
-  assert.deepEqual(buildOptions("wizard", r, sel, { mode: "auto", limitGb: 4 }), { engine: "wizard", priorityMode: "balanced" });
+  assert.deepEqual(buildOptions("wizard", r, sel, { mode: "auto", limitGb: 4 }), { engine: "wizard", priorityMode: "balanced", shortcut: false });
   assert.deepEqual(buildOptions("arc", r, sel, { mode: "auto", limitGb: 4 }), {
     engine: "arc",
     components: null,
     memoryLimitGb: null,
     priorityMode: "balanced",
+    wipeSetup: false,
+    shortcut: false,
   });
   const custom = buildOptions("arc", r, toggleComponent(r, sel, "extras"), { mode: "custom", limitGb: 6.7 });
   assert.equal(custom.memoryLimitGb, 6);
   assert.ok(custom.components?.includes("extras"));
+});
+
+test("after the install: only the engine's may delete the setup files, a shortcut goes with both", () => {
+  const r = report();
+  const both = { wipeSetup: true, shortcut: true };
+  const options = (engine) => buildOptions(engine, r, initialSelection(r), { mode: "auto", limitGb: 4 }, "balanced", both);
+  assert.deepEqual([options("arc").wipeSetup, options("arc").shortcut], [true, true]);
+  assert.deepEqual([options("wizard").wipeSetup, options("wizard").shortcut], [undefined, true]);
 });
 
 test("priority: balanced unless full power was picked, for both ways of installing", () => {

@@ -32,6 +32,7 @@ use super::repo::{self, Hours, NewStoreGame, SlotOutcome, SlotWrite, ToneSource}
 use super::scan_evidence::Verdict;
 use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
+use super::shortcut::{self, Wanted};
 use super::steam;
 use super::steam_hours;
 use super::store_art::{ShopWeb, StoreArt};
@@ -41,7 +42,7 @@ use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, Uni
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
 use super::tray_play;
 use super::watcher::{self, Sighting, Watcher};
-use crate::core::appearance::{AppearanceStore, system_locale};
+use crate::core::appearance::{AppearanceStore, Locale, system_locale};
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
@@ -131,7 +132,7 @@ impl Capture {
 #[derive(Default)]
 struct Presence {
     /// One look at a time.
-    looking: AtomicBool,
+    looking: tokio::sync::Mutex<()>,
     /// Games Steam or Windows was asked to remove since the app started.
     handed_over: Mutex<HashSet<String>>,
     /// Games a follow loop (`follow_hand_over`) is looking after now.
@@ -251,6 +252,11 @@ pub struct Library {
     shots: Arc<Mutex<HashMap<String, Vec<Shot>>>>,
     thumb_turns: Arc<Semaphore>,
     viewer_turn: Arc<Semaphore>,
+    /// One desktop shortcut is made or taken away at a time.
+    shortcut_turn: Arc<tokio::sync::Mutex<()>>,
+    /// Folders whose install asked for a shortcut, and whose game the user is
+    /// still to pick.
+    shortcuts_owed: Arc<Mutex<Vec<String>>>,
 }
 
 /// Runs blocking work on the blocking pool.
@@ -357,6 +363,13 @@ fn hideable(path: &str, games: &[Game], but: Option<&str>) -> AppResult<String> 
     Ok(trimmed.to_owned())
 }
 
+/// The install among `folders` that `exe` lies in, taken off the list.
+fn take_owed(folders: &mut Vec<String>, exe: &str) -> bool {
+    let exe = scanner::path_key(exe);
+    let place = folders.iter().position(|folder| exe.strip_prefix(&scanner::path_key(folder)).is_some_and(|rest| rest.starts_with('\\')));
+    place.map(|at| folders.remove(at)).is_some()
+}
+
 fn clean_title(title: &str, exe: &Path) -> String {
     let title = title.trim();
     if title.is_empty() {
@@ -404,6 +417,8 @@ impl Library {
             shots: Arc::new(Mutex::new(HashMap::new())),
             thumb_turns: Arc::new(Semaphore::new(THUMBS_AT_ONCE)),
             viewer_turn: Arc::new(Semaphore::new(1)),
+            shortcut_turn: Arc::new(tokio::sync::Mutex::new(())),
+            shortcuts_owed: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -515,6 +530,7 @@ impl Library {
         self.changed();
         self.discover_in_background(ids.clone());
         self.fetch_artwork_in_background(ids.clone());
+        self.shortcut_for_picked(ids.clone());
         Ok((report, ids))
     }
 
@@ -522,14 +538,20 @@ impl Library {
     /// GameInstalled`): the one the library has already, one clear game that is
     /// added as `title`, or the user's to pick from the scan preview
     /// (`installed::judge`). Answers with `DomainEvent::InstalledGameAdded`.
-    /// Adds no scan root.
-    async fn installed_game(&self, completed_id: i64, folder: String, title: String) {
-        let (outcome, game_id) = self.add_installed(folder, title).await.unwrap_or_else(|err| {
+    /// Adds no scan root. `wants_shortcut`: the game gets one on the desktop,
+    /// also when the user picks it later.
+    async fn installed_game(&self, completed_id: i64, folder: String, title: String, wants_shortcut: bool) {
+        let (outcome, game_id) = self.add_installed(folder.clone(), title).await.unwrap_or_else(|err| {
             tracing::warn!(error = %err, completed_id, "could not look at an installed game");
             (InstallLibraryOutcome::Pick, None)
         });
         tracing::info!(completed_id, ?outcome, "an installed game was looked at");
-        self.bus.publish(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id });
+        self.bus.publish(DomainEvent::InstalledGameAdded { completed_id, outcome, game_id: game_id.clone() });
+        match game_id {
+            _ if !wants_shortcut => {}
+            Some(id) => self.shortcut_after_install(id).await,
+            None => self.shortcuts_owed().push(folder),
+        }
     }
 
     async fn add_installed(&self, folder: String, title: String) -> AppResult<(InstallLibraryOutcome, Option<String>)> {
@@ -562,6 +584,7 @@ impl Library {
         self.changed();
         self.discover_in_background(vec![id.clone()]);
         self.fetch_artwork_in_background(vec![id.clone()]);
+        self.shortcut_for_picked(vec![id.clone()]);
         self.game(&id).await
     }
 
@@ -594,6 +617,7 @@ impl Library {
         };
         let other_game = title != current.title || install_dir != current.install_dir;
         let renamed = title != current.title;
+        let other_exe = exe != Path::new(&current.exe_path);
         let details = GameDetails {
             title,
             exe_path: exe.to_string_lossy().into_owned(),
@@ -618,6 +642,9 @@ impl Library {
         if renamed {
             // The new name may be the one its pictures are found under.
             self.fetch_artwork_in_background(vec![game.id.clone()]);
+        }
+        if other_exe {
+            self.shortcut_follows(game.id.clone());
         }
         self.game(&game.id).await
     }
@@ -878,6 +905,8 @@ impl Library {
         tracing::info!(added = report.added, skipped = report.skipped, "store games added");
         self.changed();
         self.discover_in_background(ids.clone());
+        // Its store may have put a game that is back into another folder.
+        ids.iter().for_each(|id| self.shortcut_follows(id.clone()));
         self.fetch_artwork_in_background(ids);
         Ok(report)
     }
@@ -964,20 +993,35 @@ impl Library {
     /// Forgets the game: its record and cached artwork; its hours are kept
     /// (`repo::Hours`). The game's own files on disk are never touched.
     pub async fn remove(&self, id: String) -> AppResult<()> {
-        self.removable(&id)?;
-        let removed = self.forget_record(id).await?;
+        let removed = {
+            // Asked once the turn is there: the game may have started meanwhile.
+            let _turn = self.shortcut_turn.lock().await;
+            self.removable(&id)?;
+            self.forget_in_turn(id).await?
+        };
         self.forget_cached(removed).await
     }
 
     async fn forget_record(&self, id: String) -> AppResult<Game> {
-        self.db
+        // A shortcut being written meanwhile would stay without its record.
+        let _turn = self.shortcut_turn.lock().await;
+        self.forget_in_turn(id).await
+    }
+
+    /// The caller holds `shortcut_turn`.
+    async fn forget_in_turn(&self, id: String) -> AppResult<Game> {
+        let (removed, link) = self
+            .db
             .run(move |c| {
                 let tx = c.transaction()?;
+                let link = repo::shortcut_path(&tx, &id)?;
                 let removed = repo::remove_game(&tx, &id, Hours::Keep, unix_now())?;
                 tx.commit()?;
-                Ok(removed)
+                Ok((removed, link))
             })
-            .await
+            .await?;
+        self.drop_shortcut(link, removed.id.clone()).await;
+        Ok(removed)
     }
 
     fn removable(&self, id: &str) -> AppResult<()> {
@@ -1055,25 +1099,153 @@ impl Library {
     /// "Not a game" for a library entry: its record goes with its hours, and
     /// its folder is hidden from scans, both or neither.
     pub async fn ignore_game(&self, id: String) -> AppResult<Vec<IgnoredPath>> {
+        let _turn = self.shortcut_turn.lock().await;
         self.removable(&id)?;
-        let (removed, left) = self
+        let (removed, left, link) = self
             .db
             .run(move |c| {
                 let tx = c.transaction()?;
+                let link = repo::shortcut_path(&tx, &id)?;
                 let path = hideable(&repo::get_game(&tx, &id)?.install_dir, &repo::list_games(&tx)?, Some(&id))?;
                 repo::add_ignored_path(&tx, &path, unix_now())?;
                 let removed = repo::remove_game(&tx, &id, Hours::Forget, unix_now())?;
                 let left = repo::list_ignored_paths(&tx)?;
                 tx.commit()?;
-                Ok((removed, left))
+                Ok((removed, left, link))
             })
             .await?;
+        self.drop_shortcut(link, removed.id.clone()).await;
         self.forget_cached(removed).await?;
         Ok(left)
     }
 
     pub async fn unignore_path(&self, id: i64) -> AppResult<Vec<IgnoredPath>> {
         self.db.run(move |c| repo::remove_ignored_path(c, id)).await
+    }
+
+    // ── Desktop shortcut ─────────────────────────────────────────────────
+
+    /// Whether the shortcut Vanta made for game `id` is still where it was put,
+    /// and starts this copy of Vanta.
+    pub async fn has_shortcut(&self, id: String) -> AppResult<bool> {
+        let key = id.clone();
+        let Some(path) = self.db.run(move |c| repo::shortcut_path(c, &key)).await? else { return Ok(false) };
+        blocking(move || Ok(shortcut::starts_here(Path::new(&path), &std::env::current_exe()?, &id))).await
+    }
+
+    /// Puts a shortcut for game `id` on the desktop, or takes the one Vanta
+    /// made away. Returns whether there is one now.
+    pub async fn set_shortcut(&self, id: String, on: bool) -> AppResult<bool> {
+        let _turn = self.shortcut_turn.lock().await;
+        let game = self.game(&id).await?;
+        let key = id.clone();
+        if !on {
+            // Not there: the user deleted, renamed or moved it, or it goes now.
+            let Some(path) = self.db.run(move |c| repo::shortcut_path(c, &key)).await? else { return Ok(false) };
+            let game_id = id.clone();
+            blocking(move || Ok(shortcut::remove(Path::new(&path), &game_id)?)).await?;
+            self.db.run(move |c| repo::set_shortcut_path(c, &id, None)).await?;
+            tracing::info!(game_id = %game.id, "a desktop shortcut was taken away");
+            return Ok(false);
+        }
+        if self.has_shortcut(id.clone()).await? {
+            return Ok(true);
+        }
+        let desktop = self.app.path().desktop_dir()?;
+        let link = {
+            let key = key.clone();
+            self.db.run(move |c| repo::shortcut_path(c, &key)).await?.map(PathBuf::from)
+        };
+        let path = blocking(move || {
+            let wanted = Wanted { id: &game.id, title: &game.title, exe: Path::new(&game.exe_path) };
+            let program = std::env::current_exe()?;
+            match link {
+                Some(link) if shortcut::take_over(&link, &program, wanted)? => Ok(link),
+                _ => shortcut::create(&desktop, &program, wanted),
+            }
+        })
+        .await?;
+        let text = path.to_string_lossy().into_owned();
+        self.db.run(move |c| repo::set_shortcut_path(c, &key, Some(&text))).await?;
+        tracing::info!(game_id = %id, "a desktop shortcut was made");
+        Ok(true)
+    }
+
+    /// The shortcut asked for with an install: no page waits for it, so a
+    /// failure is told with a notification.
+    async fn shortcut_after_install(&self, id: String) {
+        let Err(err) = self.set_shortcut(id.clone(), true).await else {
+            // The game's page may be open already, and showed none.
+            return self.changed();
+        };
+        tracing::warn!(error = %err, game_id = %id, "could not make the shortcut asked for with an install");
+        if let Ok(game) = self.game(&id).await {
+            let (title, text) = tray_play::no_shortcut_text(self.locale(), &game.title);
+            toast::show(&self.app, title, text, shell::open_library);
+        }
+    }
+
+    fn shortcuts_owed(&self) -> MutexGuard<'_, Vec<String>> {
+        self.shortcuts_owed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Games just came into the library: one of them may be what the user was
+    /// to pick after an install that asked for a shortcut.
+    fn shortcut_for_picked(&self, ids: Vec<String>) {
+        if ids.is_empty() || self.shortcuts_owed().is_empty() {
+            return;
+        }
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            for id in ids {
+                let Ok(game) = library.game(&id).await else { continue };
+                let owed = take_owed(&mut library.shortcuts_owed(), &game.exe_path);
+                if owed {
+                    library.shortcut_after_install(id).await;
+                }
+            }
+        });
+    }
+
+    /// The game is not on this PC any more, its entry stays: its shortcut
+    /// goes. Best effort.
+    async fn shortcut_goes(&self, id: String) {
+        if let Err(err) = self.set_shortcut(id, false).await {
+            tracing::warn!(error = %err, "could not delete the desktop shortcut of a removed game");
+        }
+    }
+
+    /// Another program starts game `id` now (it moved, or was edited): its
+    /// shortcut shows that one's picture. Best effort.
+    fn shortcut_follows(&self, id: String) {
+        let library = self.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = library.renew_shortcut(id.clone()).await {
+                tracing::warn!(error = %err, game_id = %id, "could not renew a desktop shortcut");
+            }
+        });
+    }
+
+    async fn renew_shortcut(&self, id: String) -> AppResult<()> {
+        let _turn = self.shortcut_turn.lock().await;
+        let key = id.clone();
+        let Some(path) = self.db.run(move |c| repo::shortcut_path(c, &key)).await? else { return Ok(()) };
+        let game = self.game(&id).await?;
+        blocking(move || {
+            let wanted = Wanted { id: &game.id, title: &game.title, exe: Path::new(&game.exe_path) };
+            shortcut::rewrite(Path::new(&path), &std::env::current_exe()?, wanted)
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// The record of game `id` is gone: so is its shortcut (`link`).
+    async fn drop_shortcut(&self, link: Option<String>, id: String) {
+        let Some(path) = link else { return };
+        let gone = blocking(move || Ok(shortcut::remove(Path::new(&path), &id)?)).await;
+        if let Err(err) = gone {
+            tracing::warn!(error = %err, "could not delete the desktop shortcut of a removed game");
+        }
     }
 
     // ── Moving to another drive ──────────────────────────────────────────
@@ -1090,6 +1262,12 @@ impl Library {
     /// runs the game cannot be started, edited or removed: it holds the same
     /// reservation a launch takes, so it is not captured as running either.
     pub async fn move_game(&self, id: String, target_parent: String) -> AppResult<GameMoveReport> {
+        let report = self.moved_game(id, target_parent).await?;
+        self.shortcut_follows(report.game.id.clone());
+        Ok(report)
+    }
+
+    async fn moved_game(&self, id: String, target_parent: String) -> AppResult<GameMoveReport> {
         let game = self.game(&id).await?;
         if mover::is_steam_managed(&game) {
             return Err(MoveError::Steam.into());
@@ -1215,6 +1393,7 @@ impl Library {
         if route.plan.method != method || route.plan.folder != folder {
             return Err(UninstallError::Changed.into());
         }
+        let game_id = game.id.clone();
         let mut report = match method {
             Method::Steam => {
                 open_link(steam::uninstall_url(route.steam_app_id.ok_or(UninstallError::Steam)?)).await?;
@@ -1255,6 +1434,10 @@ impl Library {
             self.forget_cached(removed).await?;
             report.record_removed = true;
         } else {
+            // The entry stays, the game may not: its shortcut would start nothing.
+            if report.gone {
+                self.shortcut_goes(game_id).await;
+            }
             self.changed();
         }
         Ok(report)
@@ -1305,13 +1488,15 @@ impl Library {
     }
 
     async fn look_once(&self) {
-        if self.presence.looking.swap(true, Ordering::SeqCst) {
-            return;
-        }
+        let Ok(_looking) = self.presence.looking.try_lock() else { return };
+        self.look_in_turn().await;
+    }
+
+    /// The caller holds `presence.looking`.
+    async fn look_in_turn(&self) {
         if let Err(err) = self.settle_presence().await {
             tracing::warn!(error = %err, "could not look for removed games");
         }
-        self.presence.looking.store(false, Ordering::SeqCst);
     }
 
     async fn settle_presence(&self) -> AppResult<()> {
@@ -1326,7 +1511,13 @@ impl Library {
         if agreed.is_empty() {
             return Ok(());
         }
+        let moved: Vec<String> =
+            agreed.iter().filter(|found| matches!(found.finding, Finding::Moved { .. })).map(|found| found.game.id.clone()).collect();
         let change = self.db.run(move |c| Ok(Self::record_presence(c, agreed, unix_now()))).await?;
+        moved.into_iter().for_each(|id| self.shortcut_follows(id));
+        for game in &change.gone {
+            self.shortcut_goes(game.id.clone()).await;
+        }
         self.changed();
         if change != PresenceChange::default() {
             tracing::info!(gone = change.gone.len(), back = change.back.len(), "games left the library by themselves, or are back");
@@ -1491,15 +1682,56 @@ impl Library {
         if !self.tracker.is_idle() {
             return tray::open_widget(&self.app);
         }
-        let Err(err) = self.launch(id).await else { return };
+        self.play_or_tell(game).await;
+    }
+
+    /// A game's desktop shortcut was opened: that game starts, whatever else
+    /// runs. The user is told when it is not in the library any more.
+    async fn play_from_shortcut(&self, id: String) {
+        match self.game_here(id.clone()).await {
+            Ok(game) => self.play_or_tell(game).await,
+            Err(err) => {
+                tracing::warn!(error = %err, game_id = %id, "the game of a desktop shortcut was not found");
+                let (title, text) = tray_play::missing_text(self.locale());
+                toast::show(&self.app, title, text, shell::open_library);
+            }
+        }
+    }
+
+    /// The game, when it is in the library now: a record set aside (its store
+    /// removed the game) counts as gone, unless a look finds it back.
+    async fn game_here(&self, id: String) -> AppResult<Game> {
+        if !self.is_aside(id.clone()).await? {
+            return self.game(&id).await;
+        }
+        // One look at a time: the one going on may be finding it.
+        let _looking = self.presence.looking.lock().await;
+        if self.is_aside(id.clone()).await? {
+            self.look_in_turn().await;
+        }
+        if self.is_aside(id.clone()).await? { Err(AppError::NotFound("Oyun".into())) } else { self.game(&id).await }
+    }
+
+    async fn is_aside(&self, id: String) -> AppResult<bool> {
+        self.db.run(move |c| Ok(repo::games_aside(c)?.iter().any(|game| game.id == id))).await
+    }
+
+    /// The language of what Rust says itself.
+    fn locale(&self) -> Locale {
+        let store = self.app.try_state::<AppearanceStore>();
+        store.map_or_else(system_locale, |store| store.get().locale(system_locale()))
+    }
+
+    /// Starts `game`; one that runs already is shown in the tray widget, and
+    /// any other failure is told with a notification.
+    async fn play_or_tell(&self, game: Game) {
+        let Err(err) = self.launch(game.id.clone()).await else { return };
         let held = self.untouched(&game.id).is_err();
         if matches!(err, AppError::Conflict(_)) && !held {
             return tray::open_widget(&self.app);
         }
-        tracing::warn!(error = %err, game_id = %game.id, "could not start the game picked in the tray menu");
-        let store = self.app.try_state::<AppearanceStore>();
-        let locale = store.map_or_else(system_locale, |store| store.get().locale(system_locale()));
-        if let Some((title, text)) = tray_play::failure_text(locale, &game.title, &err, held) {
+        tracing::warn!(error = %err, game_id = %game.id, "could not start a game asked for outside the window");
+        if let Some((title, text)) = tray_play::failure_text(self.locale(), &game.title, &err, held) {
             toast::show(&self.app, title, text, shell::open_library);
         }
     }
@@ -1658,7 +1890,8 @@ impl Library {
     /// Adds the play sessions Cloud Save found on Drive (played on another
     /// PC, or before a clean install) to their game, looks at the games
     /// installed from a download (`DomainEvent::GameInstalled`), and starts the
-    /// one picked in the tray menu (`DomainEvent::GameLaunchRequested`).
+    /// one picked in the tray menu (`DomainEvent::GameLaunchRequested`) or
+    /// opened from the desktop (`DomainEvent::GameShortcutOpened`).
     pub fn spawn_session_listener(&self) {
         let library = self.clone();
         let mut rx = self.bus.subscribe();
@@ -1681,9 +1914,13 @@ impl Library {
                         let library = library.clone();
                         tauri::async_runtime::spawn(async move { library.play_from_tray(game_id).await });
                     }
-                    Ok(DomainEvent::GameInstalled { completed_id, folder, title }) => {
+                    Ok(DomainEvent::GameShortcutOpened { game_id }) => {
                         let library = library.clone();
-                        tauri::async_runtime::spawn(async move { library.installed_game(completed_id, folder, title).await });
+                        tauri::async_runtime::spawn(async move { library.play_from_shortcut(game_id).await });
+                    }
+                    Ok(DomainEvent::GameInstalled { completed_id, folder, title, shortcut }) => {
+                        let library = library.clone();
+                        tauri::async_runtime::spawn(async move { library.installed_game(completed_id, folder, title, shortcut).await });
                     }
                     Ok(_) => {}
                     // What was missed comes again with the next sync.
@@ -2398,5 +2635,14 @@ mod tests {
         let tool = games.iter().find(|g| g.title.ends_with("Tool")).map(|g| g.id.clone());
         assert_eq!(hideable("D:\\Games\\Tool", &games, tool.as_deref())?, "D:\\Games\\Tool");
         Ok(())
+    }
+
+    #[test]
+    fn a_shortcut_owed_to_an_install_goes_to_the_game_picked_there() {
+        let mut owed = vec![r"D:\Games\Hades".to_owned(), r"E:\X\".to_owned()];
+        assert!(!take_owed(&mut owed, r"D:\Games\Hades II\h.exe"), "another folder");
+        assert!(take_owed(&mut owed, r"d:\games\hades\x64\H.exe"));
+        assert!(!take_owed(&mut owed, r"D:\Games\Hades\h.exe"), "once");
+        assert!(take_owed(&mut owed, r"E:\X\x.exe") && owed.is_empty());
     }
 }

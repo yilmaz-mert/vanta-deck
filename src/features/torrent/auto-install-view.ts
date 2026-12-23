@@ -21,12 +21,13 @@
 import { retryOf, waitReason } from "../../lib/auto-install-notice.ts";
 import type { AutoInstallStage, AutoInstallStop, AutoInstallView, InstallPlan } from "../../lib/tauri.ts";
 
-export type PlanEffect = "wipe" | "sleep";
+export type PlanEffect = "wipe" | "shortcut" | "sleep";
 
 /** What a plan does besides installing, in order. */
-export function planEffects(plan: Pick<InstallPlan, "wipeSetup" | "sleepAfter">): PlanEffect[] {
+export function planEffects(plan: Pick<InstallPlan, "wipeSetup" | "sleepAfter" | "shortcut">): PlanEffect[] {
   const effects: PlanEffect[] = [];
   if (plan.wipeSetup) effects.push("wipe");
+  if (plan.shortcut) effects.push("shortcut");
   if (plan.sleepAfter) effects.push("sleep");
   return effects;
 }

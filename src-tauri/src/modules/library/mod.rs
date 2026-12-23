@@ -50,6 +50,9 @@
 //! - Tells the tray icon's menu which game was played last (`core::tray_menu`),
 //!   whenever that may have changed, and starts it when it is picked there
 //!   (`DomainEvent::GameLaunchRequested`).
+//! - A game's desktop shortcut (`shortcut`): made on the game's page or after
+//!   an install that asked for one, it starts the game through us
+//!   (`core::play_request`, `DomainEvent::GameShortcutOpened`) and goes with it.
 //! - Reports running games, a move and a removal to `core::busy`, so quitting asks first
 //!   and the PC is not put to sleep meanwhile.
 //! - A game whose exe demands admin rights (or that the user marked "run as
@@ -76,6 +79,7 @@ mod scan_evidence;
 mod scanner;
 mod screenshots;
 mod service;
+mod shortcut;
 mod steam;
 mod steam_hours;
 mod store_art;

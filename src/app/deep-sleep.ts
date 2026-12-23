@@ -26,7 +26,7 @@ import { quietLine } from "./play-quiet";
 import { useQuit } from "./quit";
 import { useReadyMove } from "./ready-move";
 import { useSleep } from "./sleep";
-import { completedNotices, installEndNotice, useTorrents } from "./torrents";
+import { completedNotices, installEndNotice, setupKeptNotice, useTorrents } from "./torrents";
 import { presenceNotices } from "./uninstall";
 import { useUiStore } from "./ui-store";
 import { leave, readWoke, type Woke } from "./woke";
@@ -99,7 +99,7 @@ function noticesOf(missed: readonly MissedEvent[]): Omit<Notice, "id">[] {
         return notices;
       }
       case "installProgress":
-        return [installEndNotice(m.payload)].filter((n) => n !== null);
+        return [installEndNotice(m.payload), setupKeptNotice(m.payload)].filter((n) => n !== null);
     }
   });
 }

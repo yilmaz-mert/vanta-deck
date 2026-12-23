@@ -40,6 +40,8 @@ pub struct Plan {
     pub install_root: String,
     pub wipe_setup: bool,
     pub sleep_after: bool,
+    /// A desktop shortcut for the game.
+    pub shortcut: bool,
     pub created_at: i64,
 }
 
@@ -137,6 +139,7 @@ pub struct Ticket {
     pub setup_bytes: u64,
     pub wipe_setup: bool,
     pub sleep_after: bool,
+    pub shortcut: bool,
 }
 
 impl Ticket {
@@ -149,6 +152,7 @@ impl Ticket {
             setup_bytes,
             wipe_setup: plan.wipe_setup,
             sleep_after: plan.sleep_after,
+            shortcut: plan.shortcut,
         }
     }
 }
@@ -299,6 +303,7 @@ impl Autopilot {
             target: plan.target(name),
             wipe_setup: plan.wipe_setup,
             sleep_after: plan.sleep_after,
+            shortcut: plan.shortcut,
         })
     }
 
@@ -325,6 +330,14 @@ impl Autopilot {
                 self.push(ticket, Stage::Queued, None);
                 AfterDownload::Install
             }
+        }
+    }
+
+    /// Record `completed_id` was downloaded once more: a chain that installs
+    /// from the old files must not delete the new ones.
+    pub fn downloaded_again(&mut self, completed_id: i64) {
+        if self.is_running(completed_id) {
+            self.entries.iter_mut().filter(|e| e.ticket.completed_id == completed_id).for_each(|e| e.ticket.wipe_setup = false);
         }
     }
 
@@ -669,7 +682,7 @@ mod tests {
     use super::*;
 
     fn plan(wipe: bool, sleep: bool) -> Plan {
-        Plan { install_root: r"D:\Games".into(), wipe_setup: wipe, sleep_after: sleep, created_at: 10 }
+        Plan { install_root: r"D:\Games".into(), wipe_setup: wipe, sleep_after: sleep, shortcut: false, created_at: 10 }
     }
 
     /// A finished download `id` (torrent `h<id>`, called `Game <id>`) in line.
@@ -701,7 +714,7 @@ mod tests {
         let mut pilot = Autopilot::default();
         pilot.set_plan("aa", plan(true, false));
         let shown = pilot.planned("aa", "Hades II v0.9 [FitGirl Repack]");
-        assert_eq!(shown, Some(PlannedInstall { target: r"D:\Games\Hades II".into(), wipe_setup: true, sleep_after: false }));
+        assert_eq!(shown, Some(PlannedInstall { target: r"D:\Games\Hades II".into(), wipe_setup: true, sleep_after: false, shortcut: false }));
         assert_eq!(pilot.planned("bb", "x"), None);
         assert_eq!(pilot.enqueue(1, "bb", "x", 1, None), AfterDownload::User, "no plan, no chain");
         assert_eq!(pilot.enqueue(1, "aa", "Hades II v0.9 [FitGirl Repack]", 1, None), AfterDownload::Install, "a folder nobody can read now is looked at before the start");
@@ -910,6 +923,14 @@ mod tests {
         queued(&mut clean, 1, true, false);
         through_library(&mut clean, 1);
         assert_eq!(clean.stage(1), Some(Stage::Cleaning));
+
+        let mut again = Autopilot::default();
+        queued(&mut again, 1, true, false);
+        again.pump(&free());
+        assert!(again.started(1) && again.install_ended(1, InstallEnd::Clean));
+        again.downloaded_again(1);
+        assert!(again.verified(1, Some(0), true) && again.library_done(1, None, None));
+        assert_eq!(view(&again, 1).map(|v| (v.stage, v.wiped)), Some((Stage::Done, false)), "the files there now are new ones");
         assert!(clean.cleaned(1, true));
         assert_eq!(view(&clean, 1).map(|v| (v.stage, v.wiped, v.game_id)), Some((Stage::Done, true, Some("g".into()))));
 

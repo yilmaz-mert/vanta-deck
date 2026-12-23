@@ -11,16 +11,20 @@
  *   never goes back to `running`.
  * - `announcesEnd` / `endedUnanswered` / `endedAway`: which snapshot tells the
  *   user how a run ended, once per run. A planned one is told by its chain.
+ * - `setupNews`: the moment to tell what became of the downloaded files that
+ *   were to go after the install.
+ * - `keepsResult`: its result window stays although the setup files went.
  * - `isDamaged` / `installedAs`: a completed run whose files did not check out.
  * - `landedElsewhere`: a wizard that closed well with nothing in its folder.
  * - `wizardFailure` words Inno Setup's exit code of a failed wizard run.
  */
 import type { Messages } from "@/i18n";
-import type { EngineReport, EngineStage, EngineStep, InstallLibraryOutcome, InstallPhase, InstallProgress, StepKind } from "./tauri";
+import type { CompletedDownload, EngineReport, EngineStage, EngineStep, InstallLibraryOutcome, InstallPhase, InstallProgress, SetupFate, StepKind } from "./tauri";
 
 const PHASES: readonly InstallPhase[] = ["running", "completed", "cancelled", "failed", "uncertain"];
 const STAGES: readonly EngineStage[] = ["scanning", "preparing", "verifying", "installing", "checking", "other"];
 const STEP_KINDS: readonly StepKind[] = ["extract", "run", "other"];
+const FATES: readonly SetupFate[] = ["waiting", "checking", "deleted", "damaged", "unchecked", "failed"];
 const LIBRARY: readonly InstallLibraryOutcome[] = ["added", "already", "pick"];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -93,7 +97,9 @@ export function isInstallProgress(p: unknown): p is InstallProgress {
     typeof p.interrupted === "boolean" &&
     typeof p.planned === "boolean" &&
     (p.library === null || oneOf(LIBRARY, p.library)) &&
-    (p.gameId === null || typeof p.gameId === "string")
+    (p.gameId === null || typeof p.gameId === "string") &&
+    (p.setupFate === null || oneOf(FATES, p.setupFate)) &&
+    isCountOrNull(p.setupFreed)
   );
 }
 
@@ -146,6 +152,29 @@ export function endedUnanswered(prev: InstallProgress | null, next: InstallProgr
 export function endedAway(p: InstallProgress): boolean {
   if (p.phase === "running" || p.dismissed || p.planned) return false;
   return p.phase !== "completed" || p.library !== null;
+}
+
+/** The states the downloaded files stay in for good. */
+export type SetupEnd = Exclude<SetupFate, "waiting" | "checking">;
+
+const setupEnd = (fate: SetupFate | null): SetupEnd | null => (fate === null || fate === "waiting" || fate === "checking" ? null : fate);
+
+/** `next` is the moment to tell what became of the downloaded files (`prev` = `null`: nothing was heard before); `null` = nothing new. */
+export function setupNews(prev: InstallProgress | null, next: InstallProgress): SetupEnd | null {
+  const end = setupEnd(next.setupFate);
+  return prev !== null && (prev.runId !== next.runId || setupEnd(prev.setupFate) !== null) ? null : end;
+}
+
+/** The setup files are going, went, or went in part by themselves: the result says so until it is closed. */
+export const keepsResult = (p: InstallProgress): boolean =>
+  p.phase === "completed" && (p.setupFate === "checking" || p.setupFate === "deleted" || p.setupFate === "failed");
+
+/**
+ * The run still speaks for its download in `items`: not when that one was
+ * downloaded once more after the run's setup files were deleted.
+ */
+export function runStillHolds(run: InstallProgress, items: readonly CompletedDownload[]): boolean {
+  return run.setupFate !== "deleted" || !items.some((item) => item.id === run.completedId && item.completedAt > run.startedAt);
 }
 
 /** Files of the installed game failed the engine's own check (Rust: `autopilot::install_end`). */

@@ -120,6 +120,9 @@ export const library = {
     install: "Kurulum",
     exe: "Başlatma dosyası",
     folder: "Oyun klasörü",
+    shortcut: "Masaüstünde kısayol",
+    shortcutHint: "Oyunu Vanta Deck açar, oynama süren de sayılır. Oyun kaldırılınca kısayol da silinir.",
+    shortcutFailed: "Kısayol değiştirilemedi",
     runAsAdmin: "Yönetici olarak başlat",
     runAsAdminHint:
       "Oyun her açılışta Windows'un kendi onay penceresiyle (UAC) yönetici olarak başlatılır; Vanta Deck yetki kazanmaz. Yönetici izni isteyen oyunlarda bu kapalıyken de onay penceresi kendiliğinden açılır.",

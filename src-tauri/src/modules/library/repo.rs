@@ -582,6 +582,24 @@ pub enum Hours {
     Forget,
 }
 
+/// The desktop shortcut made for a game: where its file was put.
+pub fn shortcut_path(conn: &Connection, id: &str) -> AppResult<Option<String>> {
+    let mut stmt = conn.prepare_cached("SELECT path FROM game_shortcuts WHERE game_id = ?1")?;
+    Ok(stmt.query_row([id], |r| r.get(0)).optional()?)
+}
+
+/// `None`: there is none any more.
+pub fn set_shortcut_path(conn: &Connection, id: &str, path: Option<&str>) -> AppResult<()> {
+    match path {
+        Some(path) => conn.execute(
+            "INSERT INTO game_shortcuts (game_id, path) VALUES (?1, ?2) ON CONFLICT(game_id) DO UPDATE SET path = excluded.path",
+            params![id, path],
+        )?,
+        None => conn.execute("DELETE FROM game_shortcuts WHERE game_id = ?1", [id])?,
+    };
+    Ok(())
+}
+
 /// Less than this is not worth asking about later.
 const KEPT_FROM_SECS: i64 = 60;
 
@@ -2279,6 +2297,26 @@ mod tests {
             let left = remove_ignored_path(c, all[1].id)?;
             assert_eq!(left.len(), 1);
             assert_eq!(left[0].path, "D:\\Games\\Vortex 2");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_shortcuts_place_is_kept_and_goes_with_its_game() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let game = NewGame { title: "Hades".into(), exe_path: r"D:\Hades\h.exe".into(), install_dir: r"D:\Hades".into() };
+            let (_, ids) = insert_games(c, &[game], 1)?;
+            let id = &ids[0];
+            assert_eq!(shortcut_path(c, id)?, None);
+            set_shortcut_path(c, id, Some(r"C:\D\Hades.lnk"))?;
+            set_shortcut_path(c, id, Some(r"C:\D\Hades (2).lnk"))?;
+            assert_eq!(shortcut_path(c, id)?.as_deref(), Some(r"C:\D\Hades (2).lnk"));
+            set_shortcut_path(c, id, None)?;
+            assert_eq!(shortcut_path(c, id)?, None);
+            set_shortcut_path(c, id, Some(r"C:\D\Hades.lnk"))?;
+            remove_game(c, id, Hours::Forget, 2)?;
+            assert_eq!(shortcut_path(c, id)?, None);
             Ok(())
         })
     }
