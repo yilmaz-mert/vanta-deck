@@ -627,8 +627,8 @@ impl Library {
     }
 
     /// Steam's own last-played date for the ones of `games` it has installed,
-    /// where it is newer than ours (played without Vanta Deck). The playtime
-    /// stays: only our own sessions count into it.
+    /// where it is newer than ours (played without Vanta Deck). Only the date:
+    /// the playtime is [`Self::take_steam_hours`].
     async fn take_steam_dates(&self, games: Vec<Game>) {
         let taken = async {
             let dates = blocking(move || Ok(steam::last_played(games.iter().map(|g| (g.id.as_str(), g.install_dir.as_str()))))).await?;
