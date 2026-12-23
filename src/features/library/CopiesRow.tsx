@@ -34,7 +34,7 @@ export function CopiesRow({ game }: { game: Game }) {
     <div data-copies={row.kind} className="mt-auto flex h-20 flex-col justify-center gap-0.5 border-t border-hairline px-5 text-[12px] leading-[18px] text-muted-foreground">
       {row.kind === "offer" ? (
         <>
-          {/* A line of its own: a long name takes neither the question nor the buttons away. */}
+          {/* A line of its own: a long name takes neither the question nor the buttons away. Of a name only the title is cut. */}
           <Offer row={row} />
           <div className="flex items-center gap-3">
             <p className="min-w-0 flex-1 truncate text-foreground">{c.question}</p>
@@ -65,13 +65,24 @@ export function CopiesRow({ game }: { game: Game }) {
 function Offer({ row }: { row: Extract<Row, { kind: "offer" }> }) {
   const c = useT().library.copies;
   const removed = row.removedSecs === null ? null : formatPlaytime(row.removedSecs);
+  const lead = removed !== null ? c.removed(removed) : row.copies.length > 1 ? c.many : c.one;
   // The title says what was taken for the same game; its source which copy that is.
-  const named = ({ title, source, removed: gone }: OtherCopy) => {
-    const about = [source === "other" ? null : sourceName(source, ""), gone && removed === null ? c.gone : null].filter((word) => word !== null);
-    return about.length > 0 ? `${title} (${about.join(", ")})` : title;
+  const about = ({ source, removed: gone }: OtherCopy, last: boolean) => {
+    const words = [source === "other" ? null : sourceName(source, ""), gone && removed === null ? c.gone : null].filter((word) => word !== null);
+    return `${words.length > 0 ? ` (${words.join(", ")})` : ""}${last ? "." : ", "}`;
   };
-  const names = row.copies.map(named).join(", ");
-  return <Line text={removed !== null ? c.removed(removed, names) : row.copies.length > 1 ? c.many(names) : c.one(names)} />;
+  const names = row.copies.map((copy, i) => ({ node: copy.node, title: copy.title, about: about(copy, i === row.copies.length - 1) }));
+  return (
+    <p className="flex overflow-hidden whitespace-pre tabular-nums" title={`${lead} ${names.map((name) => name.title + name.about).join("")}`}>
+      <span className="shrink-0">{lead} </span>
+      {names.map((name) => (
+        <span key={name.node} className="flex min-w-0">
+          <span className="truncate">{name.title}</span>
+          <span className="shrink-0">{name.about}</span>
+        </span>
+      ))}
+    </p>
+  );
 }
 
 /** One line whatever the names are; the rest of it in the hint. */

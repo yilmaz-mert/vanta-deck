@@ -139,11 +139,11 @@ export const library = {
     removeFailed: "Oyun kaldırılamadı",
     removed: (title: string) => `${title} kütüphaneden kaldırıldı`,
   },
-  /** The row about a game's other copies. `names`: "Hades (Steam), Hades (DODI)". */
+  /** The row about a game's other copies. After `one`, `many` and `removed` come their names: "Hades (Steam), Hades (DODI).". */
   copies: {
-    one: (names: string) => `Bu oyunun bir kopyası daha var: ${names}.`,
-    many: (names: string) => `Bu oyunun başka kopyaları da var: ${names}.`,
-    removed: (time: string, names: string) => `Kaldırdığın kopyada ${time} oynanmış: ${names}.`,
+    one: "Bu oyunun bir kopyası daha var:",
+    many: "Bu oyunun başka kopyaları da var:",
+    removed: (time: string) => `Kaldırdığın kopyada ${time} oynanmış:`,
     question: "Süreleri toplansın mı?",
     addUp: "Topla",
     keepApart: "Ayrı kalsın",

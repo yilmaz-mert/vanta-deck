@@ -138,9 +138,9 @@ export const library: Messages["library"] = {
     removed: (title) => `${title} removed from the library`,
   },
   copies: {
-    one: (names) => `There's another copy of this game: ${names}.`,
-    many: (names) => `There are other copies of this game: ${names}.`,
-    removed: (time, names) => `You played ${time} in a copy you removed: ${names}.`,
+    one: "There's another copy of this game:",
+    many: "There are other copies of this game:",
+    removed: (time) => `You played ${time} in a copy you removed:`,
     question: "Add their playtime together?",
     addUp: "Add up",
     keepApart: "Keep separate",
