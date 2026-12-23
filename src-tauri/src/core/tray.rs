@@ -23,9 +23,11 @@
 //!
 //! Re-open guard: clicking the tray icon while the widget is open blurs (and
 //! hides) the widget before the click completes. The left-button *press*
-//! therefore records whether the widget was open — visible, or blur-hidden
-//! within [`REOPEN_GUARD`] — and the *release* closes instead of reopening.
-//! Measuring at the press keeps this correct however long the button is held.
+//! therefore records whether the widget was open — visible, or hidden within
+//! [`REOPEN_GUARD`], whatever hid it — and the *release* closes instead of
+//! reopening. Measuring at the press keeps this correct however long the button
+//! is held. The second press of a double click always closes ([`press_closes`]):
+//! the first click opened the widget, or it was open and is to stay closed.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -73,9 +75,9 @@ struct Asked {
 
 #[derive(Default)]
 struct WidgetState {
-    last_blur_hide: Mutex<Option<Instant>>,
-    /// Set on left-button press: the widget was open when the click began.
-    press_found_open: AtomicBool,
+    hidden_at: Mutex<Option<Instant>>,
+    /// Set on left-button press: letting go closes the widget.
+    release_closes: AtomicBool,
     /// Its window is being built; when its page has drawn it is shown if
     /// somebody asked for it.
     building: AtomicBool,
@@ -99,16 +101,25 @@ impl WidgetState {
         self.uses.load(Ordering::Relaxed) == uses && !self.working.load(Ordering::Relaxed)
     }
 
-    fn mark_blur_hide(&self) {
-        *self.last_blur_hide.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    fn mark_hidden(&self) {
+        *self.hidden_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     }
 
-    fn hidden_by_blur_just_now(&self) -> bool {
-        self.last_blur_hide
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+    fn hidden_for(&self) -> Option<Duration> {
+        self.hidden_at.lock().unwrap_or_else(PoisonError::into_inner).map(|at| at.elapsed())
     }
+}
+
+/// Whether it was hidden only now: whoever asks for it means the widget they
+/// still saw.
+fn just_hidden(hidden_for: Option<Duration>) -> bool {
+    hidden_for.is_some_and(|time| time < REOPEN_GUARD)
+}
+
+/// Whether letting go of this press closes the widget instead of opening it.
+/// `double`: Windows calls it the second press of a double click.
+fn press_closes(double: bool, visible: bool, hidden_for: Option<Duration>) -> bool {
+    double || visible || just_hidden(hidden_for)
 }
 
 /// The context menu's words (the frontend's dictionaries stay in the webview).
@@ -163,13 +174,15 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            let TrayIconEvent::Click { button: MouseButton::Left, button_state, position, .. } = event else {
-                return;
-            };
             let app = tray.app_handle();
-            match button_state {
-                MouseButtonState::Down => remember_press(app),
-                MouseButtonState::Up => log_err("toggle tray widget", on_tray_release(app, position)),
+            match event {
+                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Down, .. } => remember_press(app, false),
+                // Windows sends this in place of the second press; its release is an ordinary one.
+                TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => remember_press(app, true),
+                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, position, .. } => {
+                    log_err("toggle tray widget", on_tray_release(app, position));
+                }
+                _ => {}
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -185,7 +198,8 @@ pub fn toggle_widget(app: &AppHandle) -> tauri::Result<()> {
     {
         return hide_widget(app);
     }
-    if app.state::<WidgetState>().hidden_by_blur_just_now() {
+    // A held Esc asks again after the first one has hidden it.
+    if just_hidden(app.state::<WidgetState>().hidden_for()) {
         return Ok(());
     }
     show_widget(app, None)
@@ -210,31 +224,35 @@ pub fn tray_widget_ready(app: AppHandle, marks: Option<PageMarks>) {
     }
 }
 
-fn remember_press(app: &AppHandle) {
+fn remember_press(app: &AppHandle, double: bool) {
     let state = app.state::<WidgetState>();
     let visible = app
         .get_webview_window(WIDGET_WINDOW)
         .is_some_and(|w| w.is_visible().unwrap_or(false));
-    state.press_found_open.store(visible || state.hidden_by_blur_just_now(), Ordering::Relaxed);
+    state.release_closes.store(press_closes(double, visible, state.hidden_for()), Ordering::Relaxed);
 }
 
 fn on_tray_release(app: &AppHandle, click: PhysicalPosition<f64>) -> tauri::Result<()> {
-    if app.state::<WidgetState>().press_found_open.swap(false, Ordering::Relaxed) {
-        // The click started on an open widget: it means "close". It may already be blur-hidden.
+    if app.state::<WidgetState>().release_closes.swap(false, Ordering::Relaxed) {
+        // It may already be hidden: the press itself took the focus from it.
         return hide_widget(app);
     }
     show_widget(app, Some(click))
 }
 
 fn hide_widget(app: &AppHandle) -> tauri::Result<()> {
-    match app.get_webview_window(WIDGET_WINDOW) {
-        Some(widget) => {
-            shell::set_shown(&widget, false)?;
-            close_when_unused(app);
-            Ok(())
-        }
-        None => Ok(()),
+    let state = app.state::<WidgetState>();
+    // One that is still being built is not wanted any more.
+    state.asked().take();
+    let Some(widget) = app.get_webview_window(WIDGET_WINDOW) else { return Ok(()) };
+    // Hidden already, or not drawn yet: putting that page to rest would keep it from drawing.
+    if !widget.is_visible().unwrap_or(true) {
+        return Ok(());
     }
+    state.mark_hidden();
+    shell::set_shown(&widget, false)?;
+    close_when_unused(app);
+    Ok(())
 }
 
 /// Whether a download or an install runs. Called as often as the caller likes;
@@ -413,7 +431,6 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     match event {
         WindowEvent::Focused(false) if window.is_visible().unwrap_or(false) => {
             log_err("hide tray widget on blur", hide_widget(window.app_handle()));
-            window.state::<WidgetState>().mark_blur_hide();
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -469,6 +486,77 @@ mod tests {
         state.working.store(false, Ordering::Relaxed);
         state.uses.fetch_add(1, Ordering::Relaxed);
         assert!(!state.unused_since(hidden), "opened again, or the work just ended: somebody else waits now");
+    }
+
+    /// The widget as clicks on the icon see it, on a clock of milliseconds.
+    #[derive(Default)]
+    struct Clicked {
+        open: bool,
+        hidden_at: Option<u64>,
+        closes: bool,
+    }
+
+    impl Clicked {
+        fn hide(&mut self, now: u64) {
+            if std::mem::take(&mut self.open) {
+                self.hidden_at = Some(now);
+            }
+        }
+
+        fn since_hidden(&self, now: u64) -> Option<Duration> {
+            self.hidden_at.map(|at| Duration::from_millis(now - at))
+        }
+
+        /// `blurs`: the press reaches the widget as a lost focus first.
+        fn press(&mut self, now: u64, double: bool, blurs: bool) {
+            if blurs {
+                self.hide(now);
+            }
+            self.closes = press_closes(double, self.open, self.since_hidden(now));
+        }
+
+        fn release(&mut self, now: u64) -> bool {
+            if std::mem::take(&mut self.closes) {
+                self.hide(now);
+            } else {
+                self.open = true;
+            }
+            self.open
+        }
+    }
+
+    #[test]
+    fn one_click_opens_the_next_closes_however_quick_it_is() {
+        for blurs in [false, true] {
+            let mut widget = Clicked::default();
+            widget.press(0, false, blurs);
+            assert!(widget.release(80));
+            // Within Windows' double-click time (500 ms) the second press is a double click.
+            widget.press(200, true, blurs);
+            assert!(!widget.release(280), "a quick second click");
+            widget.press(2_000, false, blurs);
+            assert!(widget.release(2_080));
+            widget.press(9_000, false, blurs);
+            assert!(!widget.release(11_000), "a slow one, held long");
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_an_open_widget_leaves_it_closed() {
+        for blurs in [false, true] {
+            let mut widget = Clicked { open: true, ..Clicked::default() };
+            widget.press(0, false, blurs);
+            assert!(!widget.release(60));
+            widget.press(450, true, blurs);
+            assert!(!widget.release(500), "even long after the guard");
+        }
+    }
+
+    #[test]
+    fn whatever_hid_it_only_now_it_is_not_opened_again_at_once() {
+        assert!(just_hidden(Some(Duration::from_millis(30))), "a held Esc");
+        assert!(!just_hidden(Some(REOPEN_GUARD)));
+        assert!(!just_hidden(None), "never hidden yet");
     }
 
     #[test]
