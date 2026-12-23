@@ -1,76 +1,64 @@
-import { AppWindow, ArrowDown, CloudUpload, Download, Library, Maximize2, PackageOpen, Pause, Play, Power } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
+import { LibraryBig, TriangleAlert } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { backupAll, ensureCloudStatus, formatAgo, useCloud } from "@/app/cloud";
-import { ensureCoreStatus, useCoreStatus } from "@/app/core-status";
+import { ensureGameMode, loadGameMode, setGameMode, useGameMode } from "@/app/game-mode";
+import { hasFailure } from "@/app/game-mode-view";
 import { ensureLibrary, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
-import { ensureGameMode, loadGameMode, useGameMode } from "@/app/game-mode";
-import { partLines } from "@/app/game-mode-view";
 import { loadServices, useServices } from "@/app/network-services";
-import { useNotices } from "@/app/notices";
-import { useUiStore } from "@/app/ui-store";
+import { notify, useNotices } from "@/app/notices";
+import { InkArt } from "@/components/brand/InkArt";
 import { LogoMark } from "@/components/brand/LogoMark";
-import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
-import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { SessionClock } from "@/components/game/SessionClock";
-import { DpiBadge } from "@/components/network/DpiBadge";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { NoticeStack } from "@/components/ui/notice-stack";
-import { type ProgressLook, ProgressBar } from "@/components/ui/progress-bar";
-import { GameModePill } from "@/features/game-mode/GameModePill";
-import { OnFor } from "@/features/game-mode/OnFor";
+import { ProgressBar, ShelfStroke } from "@/components/ui/progress-bar";
+import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { isActivePhase } from "@/lib/cloud-sync";
-import { formatEta, formatPercent, formatSpeed } from "@/lib/format";
+import { formatEta, formatPercent, formatSpeed, formatWholePercent } from "@/lib/format";
 import { mark, pageMarks } from "@/lib/page-marks";
-import { errorMessage, type Game, type GameModeView, type InstallProgress, ipc } from "@/lib/tauri";
-import { installBarState, installRatio, rowBarState, rowRatio } from "@/lib/torrent-summary";
+import { awaitedFrom } from "@/lib/stores";
+import { errorMessage, type Game, ipc, type LinkedPage } from "@/lib/tauri";
+import { isInstalling, summarizeDownloads } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
-import { fitRows, lastGame, librarySummary, listGames, nowCard, playingGame, type Work } from "./tray-view";
-import { type TorrentStatus, useTorrentStatus } from "./useTorrentStatus";
+import { ensureTorrents, loadTorrents, useTorrents } from "./torrents";
+import { bringForward, lastGame, modePausedDownloads, modeSentence, type PanelWork, panelWork, playingGame, shelfGames } from "./tray-view";
 
-function openMain() {
-  ipc.showMainWindow().catch((err: unknown) => console.error("show main failed", err));
+function openMain(page: LinkedPage | null = null) {
+  ipc.showMainWindow(page).catch((err: unknown) => console.error("show main failed", err));
 }
 
-function openDownloads() {
-  ipc.showMainWindow("downloads").catch((err: unknown) => console.error("show downloads failed", err));
-}
-
-function quit() {
-  ipc.quitApp().catch((err: unknown) => console.error("quit failed", err));
-}
-
-/** One row of the quiet list (`h-12`): a 28 px cover (2:3) and 3 px above and below. */
-const ROW_PX = 48;
+const COVER = "rounded-md border border-hairline";
+/** A quiet action in words, at the end of its line. */
+const WORD = "h-7 shrink-0 rounded-md px-1.5 text-[12px] font-medium text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
 
 /**
- * 360×470 Windows 11–style flyout ("Şimdi"): one card for what is happening,
- * a quiet list of games under it, a one-line status, a ghost footer. Fixed
- * layout: never scrolls; the list shows only the rows that fit whole. One
- * primary button at a time; ink only in the logo and the drawn progress.
- * Hides on blur (Rust) or Esc.
+ * 360×470 flyout, one sheet of paper: the last (or the running) game stands
+ * on a brush stroke, the ones before it on the shelf below. The same stroke
+ * is the progress of what downloads or installs. Every part has a fixed
+ * height, so nothing moves when the state changes. One primary button.
+ * Rust hides it on blur or Esc.
  */
 export function TrayWidget() {
-  const w = useT().tray;
-  const snapshotLoaded = useCoreStatus((s) => s.snapshot.state !== "loading");
-  // Only whether an install or a download stands, not the numbers: those change every second, in `NowCard` alone.
-  const [work, setWork] = useState<WorkReport>(NO_WORK);
   const games = useLibrary((s) => s.games);
   const running = useLibrary((s) => s.running);
-  const gamesLoaded = useLibrary((s) => s.load !== "loading");
+  const load = useLibrary((s) => s.load);
+  const runningRead = useLibrary((s) => s.runningRead);
   const cloudLoaded = useCloud((s) => s.load !== "loading");
   const gameModeRead = useGameMode((s) => s.read);
-  const complete = snapshotLoaded && gamesLoaded && cloudLoaded && work.loaded && gameModeRead;
+  const torrentsLoaded = useTorrents((s) => s.loaded);
+  const complete = load !== "loading" && runningRead && cloudLoaded && torrentsLoaded && gameModeRead;
+  /** The game brought to the front by a click, until the panel closes. */
+  const [picked, setPicked] = useState<string | null>(null);
 
   const playing = playingGame(games, running);
-  const idle = playing === null && !work.installing && !work.downloads ? lastGame(games) : null;
-  const [listRef, rowCount] = useFitRows();
-  const rows = listGames(games, running, playing?.game.id ?? idle?.id ?? null, rowCount);
+  const main = playing?.game ?? lastGame(games);
 
   useLayoutEffect(() => mark("commit"), []);
 
-  // Rust builds the window hidden and shows it once everything stands: no empty card, nothing that moves.
+  // Rust builds the window hidden and shows it once everything stands: no empty sheet, nothing that moves.
   useEffect(() => {
     if (!complete) return;
     mark("data");
@@ -81,533 +69,396 @@ export function TrayWidget() {
   }, [complete]);
 
   useEffect(() => {
-    ensureCoreStatus();
     ensureLibrary();
     ensureCloudStatus(false);
     ensureGameMode();
+    ensureTorrents();
     void loadServices();
-    // Hidden for half an hour (or while something downloads), the page is still there; refresh live numbers each time it is shown.
+    // The hidden page stays for a while and may sleep through an event: everything it shows is asked again.
     const onFocus = () => {
-      void useCoreStatus.getState().refresh();
+      void useLibrary.getState().refresh();
       void useCloud.getState().refreshStatus();
       void loadServices();
-      // Asked, not only followed: the page may have slept through the event.
       void loadGameMode();
+      void loadTorrents();
     };
+    const onBlur = () => setPicked(null);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") ipc.toggleTrayWidget().catch((err: unknown) => console.error("hide widget failed", err));
+      if (e.key === "Escape" && !e.repeat) ipc.toggleTrayWidget().catch((err: unknown) => console.error("hide widget failed", err));
     };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
 
+  let body: ReactNode = null;
+  if (main !== null) {
+    const { front, shelf } = bringForward(main, shelfGames(games, running, main), picked);
+    body = (
+      <>
+        <Front game={front} startedAt={running[front.id] ?? null} />
+        <Work live={playing !== null} />
+        <Shelf games={shelf} onPick={setPicked} />
+      </>
+    );
+  } else if (load !== "loading") {
+    body = (
+      <>
+        <Nothing unread={load === "offline"} />
+        <WorkAlone />
+      </>
+    );
+  }
+
   return (
-    <div className="relative flex h-full flex-col overflow-hidden border border-hairline bg-canvas">
-      <header className="flex h-12 shrink-0 items-center gap-2.5 pr-2 pl-4">
-        <LogoMark size={20} />
-        <p className="text-[13px] font-semibold text-foreground">Vanta Deck</p>
-        <GameModePill className="ml-auto" />
-        <Button variant="ghost" size="icon" aria-label={w.openMain} title={w.openMain} onClick={openMain}>
-          <Maximize2 />
-        </Button>
-      </header>
-
-      <NowCard playing={playing} idle={idle} games={games} onWork={setWork} />
-
-      <ul ref={listRef} className="min-h-0 flex-1 overflow-hidden px-2 pt-1.5">
-        {rows.map((game) => (
-          <GameRow key={game.id} game={game} startedAt={running[game.id]} />
-        ))}
-      </ul>
-
-      <StatusLine />
-
-      <footer className="flex shrink-0 items-center gap-1 border-t border-hairline px-3 pt-2 pb-3">
-        <Button variant="ghost" size="sm" onClick={openMain}>
-          <AppWindow />
-          {w.openMain}
-        </Button>
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={quit}>
-          <Power />
-          {w.quit}
-        </Button>
-      </footer>
+    <div className="paper-ground relative flex h-full flex-col overflow-hidden border border-hairline-strong">
+      <Header />
+      <WorkStatus />
+      {body}
+      <SavesLine />
       <WidgetNotices />
     </div>
   );
 }
 
-/** What runs, and whether Rust has answered (the panel is not shown before). */
-interface WorkReport extends Work {
-  loaded: boolean;
-}
-
-const NO_WORK: WorkReport = { installing: false, downloads: false, loaded: false };
-
-/** How many whole rows fit in the list: measured before the first paint and whenever the card above changes height. */
-function useFitRows(): [(el: HTMLUListElement | null) => void, number] {
-  const [el, setEl] = useState<HTMLUListElement | null>(null);
-  const [count, setCount] = useState(0);
-  useLayoutEffect(() => {
-    if (!el) return;
-    const measure = () => {
-      const top = Number.parseFloat(getComputedStyle(el).paddingTop) || 0;
-      setCount(fitRows(el.clientHeight - top, ROW_PX));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [el]);
-  return [setEl, count];
-}
-
-/**
- * What is happening now: a running game, an install, the downloads or the
- * last game, and one more thing under it. Every progress tick renders this
- * part only; the widget hears (before paint) just when an install or a
- * download comes or goes, or the first answer arrives.
- */
-function NowCard({
-  playing,
-  idle,
-  games,
-  onWork,
-}: {
-  playing: { game: Game; startedAt: number } | null;
-  idle: Game | null;
-  games: readonly Game[];
-  onWork: (work: WorkReport) => void;
-}) {
+function Header() {
   const t = useT();
-  const status = useTorrentStatus();
-  const gameMode = useGameMode((s) => s.view);
-  const look: ProgressLook = useUiStore((s) => s.prefs.brushMenu) ? "brush" : "flat";
-  const installing = status.install !== null;
-  const downloads = status.lead !== null;
-  const { loaded } = status;
-  useLayoutEffect(() => onWork({ installing, downloads, loaded }), [onWork, installing, downloads, loaded]);
-
-  const { top, below } = nowCard({ playing: playing !== null, hasGames: games.length > 0, work: { installing, downloads }, gameModeOn: gameMode?.on === true });
-
-  let head: ReactNode = null;
-  if (top === "playing" && playing) head = <PlayingNow game={playing.game} startedAt={playing.startedAt} />;
-  else if (top === "install" && status.install) head = <InstallNow install={status.install} look={look} />;
-  else if (top === "downloads") head = <DownloadsNow status={status} look={look} />;
-  else if (top === "idle" && idle) head = <IdleNow game={idle} />;
-  else if (top === "empty") head = <EmptyNow />;
-
-  let tail: ReactNode = null;
-  if (below === "install" && status.install) tail = <InstallBelow install={status.install} look={look} />;
-  else if (below === "downloads") tail = <DownloadsBelow status={status} look={look} />;
-  else if (below === "gameMode" && gameMode?.on) tail = <GameModeBelow view={gameMode} />;
-  else if (below === "summary") {
-    const summary = librarySummary(games, Date.now() / 1000);
-    // Nothing played yet: no week to tell.
-    if (summary.totalSecs >= 60) tail = <SummaryBelow totalSecs={summary.totalSecs} playedLastWeek={summary.playedLastWeek} />;
-  }
-
+  const view = useGameMode((s) => s.view);
+  const switching = useGameMode((s) => s.switching);
+  const failed = hasFailure(view);
   return (
-    <section className="card-edge mx-3 shrink-0 rounded-xl border border-card-border bg-surface p-3.5">
-      {/* Spoken when something starts or ends; the numbers change every second. */}
-      <p role="status" className="sr-only">
-        {t.overview.activity.status(status.active, status.install?.name ?? null)}
-      </p>
-      {head}
-      {tail === null ? null : (
-        <>
-          <div aria-hidden className="my-3 h-px bg-hairline" />
-          {tail}
-        </>
-      )}
+    <header className="flex h-12 shrink-0 items-center gap-2.5 pr-2 pl-4">
+      <LogoMark size={20} />
+      <p className="text-[13px] font-semibold text-foreground">Vanta Deck</p>
+      <label className={cn("mr-1.5 ml-auto flex items-center gap-2 text-[12px]", failed ? "text-warning" : "text-muted-foreground")}>
+        {t.gameMode.title}
+        <Switch
+          checked={view?.on === true}
+          pending={view === null}
+          aria-label={t.gameMode.title + (failed ? t.gameMode.stepFailed : "")}
+          aria-busy={switching}
+          className={switching ? "cursor-progress" : undefined}
+          onCheckedChange={(on) => void setGameMode(on)}
+        />
+      </label>
+      <Button variant="ghost" size="sm" className="h-7 rounded-sm px-2 text-[12px]" aria-label={t.tray.openMain} title={t.tray.openMain} onClick={() => openMain()}>
+        {t.tray.open}
+      </Button>
+    </header>
+  );
+}
+
+/** The game in front: its cover on the stroke, what it is and the one thing to do with it. */
+function Front({ game, startedAt }: { game: Game; startedAt: number | null }) {
+  return (
+    <section className="flex h-[194px] shrink-0 gap-4 px-4 pt-1">
+      {/* Over the stroke, so that it stands on it. */}
+      <GameCover key={game.id} game={game} eager className={cn(COVER, "z-10 h-full shrink-0 rounded-b-[3px]")} />
+      <div className="flex min-w-0 flex-1 flex-col justify-end pb-3.5">
+        <h1 aria-live="polite" className={cn("text-[20px] leading-tight font-semibold tracking-[-0.01em] text-foreground", startedAt === null ? "line-clamp-3" : "line-clamp-2")} title={game.title}>
+          {game.title}
+        </h1>
+        {startedAt === null ? (
+          <>
+            <WhenPlayed game={game} />
+            <PlayButton key={game.id} game={game} />
+          </>
+        ) : (
+          <>
+            <ModeSentence />
+            <Session game={game} startedAt={startedAt} />
+          </>
+        )}
+      </div>
     </section>
   );
 }
 
-const TITLE = "block max-w-full truncate text-left text-[15px] font-semibold tracking-[-0.01em] text-foreground";
-const TITLE_LINK = "rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
-const BIG = "numeric text-[28px] leading-none tracking-[-0.02em]";
+/** "Dün oynandı, toplam 32 dk": a sentence, so its numbers stay in its typeface. */
+function WhenPlayed({ game }: { game: Game }) {
+  const w = useT().tray;
+  const total = formatPlaytime(game.totalPlaytimeSecs);
+  return (
+    <p className="mt-1 text-[12px] text-muted-foreground">
+      {game.lastPlayedAt === null ? w.notPlayed : w.playedWhen(formatLastPlayed(game.lastPlayedAt))}
+      {total === null ? null : (
+        <>
+          , <span className="whitespace-nowrap tabular-nums">{w.inTotal(total)}</span>
+        </>
+      )}
+    </p>
+  );
+}
 
-function PlayingNow({ game, startedAt }: { game: Game; startedAt: number }) {
+function PlayButton({ game }: { game: Game }) {
+  const t = useT().library;
+  const [asked, setAsked] = useState(false);
+  const play = async () => {
+    setAsked(true);
+    await launchGame(game);
+    setAsked(false);
+  };
+  return (
+    <Button variant="primary" size="sm" className="mt-4 self-start rounded-sm px-4" disabled={asked} aria-label={t.playTitle(game.title)} onClick={() => void play()}>
+      {t.play}
+    </Button>
+  );
+}
+
+/** While it runs: the brush mark of "playing" and the clock. */
+function Session({ game, startedAt }: { game: Game; startedAt: number }) {
+  const t = useT().library;
   const awaited = useLibrary((s) => game.id in s.awaiting);
   return (
-    <div className="flex items-start gap-3.5">
-      <GameCover game={game} eager className="w-[52px] shrink-0 rounded-lg border border-hairline" />
-      <div className="min-w-0 flex-1">
-        <PlayingBadge game={game} />
-        <p className={cn(TITLE, "mt-1.5")} title={game.title}>
-          {game.title}
-        </p>
-        <p className={cn(BIG, "mt-2 text-brand")}>
-          {/* No clock before the game is there; its place is kept. */}
-          {awaited ? <span className="text-faint">—</span> : <SessionClock startedAt={startedAt} />}
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function InstallNow({ install, look }: { install: InstallProgress; look: ProgressLook }) {
-  const m = useT();
-  const w = m.tray;
-  const e = m.torrent.install.engine;
-  const ratio = installRatio(install);
-  // What it is doing, in the engine's words; the step only while the engine works.
-  const doing = install.cancelRequested ? e.stopping : install.engine === "wizard" ? m.torrent.install.wizardOpen : e.stages[install.stage ?? "preparing"];
-  const step = install.step && !install.cancelRequested && install.engine !== "wizard" ? e.stepOf(install.step.index, install.step.total) : null;
-  return (
-    <>
-      <p className="flex items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-foreground">
-        <PackageOpen className="size-3.5 shrink-0 text-work-install" aria-hidden />
-        <span className="min-w-0 truncate">{doing}</span>
-        {step === null ? null : <span className="numeric ml-auto shrink-0 text-faint">{step}</span>}
+    <div className="mt-3.5">
+      <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <InkArt name="statePlaying" width={16} className="text-brand" />
+        <span className="truncate">{awaited ? t.awaiting(awaitedFrom(game)) : t.playing}</span>
       </p>
-      <button
-        type="button"
-        onClick={openDownloads}
-        title={install.name}
-        aria-label={`${w.installing}: ${install.name}. ${w.openDownloads}`}
-        className={cn(TITLE, TITLE_LINK, "mt-1")}
-      >
-        {install.name}
-      </button>
-      <div className="mt-2.5 flex h-7 items-end gap-2 whitespace-nowrap">
-        {ratio !== null ? <span className={cn(BIG, "text-foreground")}>{formatPercent(ratio)}</span> : null}
-        {install.etaSecs !== null && !install.cancelRequested ? (
-          <span className="numeric ml-auto text-[12px] text-muted-foreground">{m.torrent.eta.left(formatEta(install.etaSecs))}</span>
-        ) : null}
-      </div>
-      <ProgressBar
-        className="mt-2.5"
-        look={look}
-        label={m.torrent.install.engine.progressOf(install.name)}
-        value={ratio}
-        state={installBarState(install)}
-        work="install"
-      />
-    </>
-  );
-}
-
-/** Under a running game: the install in one line. */
-function InstallBelow({ install, look }: { install: InstallProgress; look: ProgressLook }) {
-  const m = useT();
-  const w = m.tray;
-  const ratio = installRatio(install);
-  return (
-    <div className="flex items-center gap-2.5">
-      <PackageOpen className="size-3.5 shrink-0 text-work-install" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className="flex items-baseline gap-2 text-[12px] whitespace-nowrap">
-          <button
-            type="button"
-            onClick={openDownloads}
-            title={install.name}
-            aria-label={`${w.installing}: ${install.name}. ${w.openDownloads}`}
-            className={cn("min-w-0 truncate text-left text-foreground", TITLE_LINK)}
-          >
-            {install.name}
-          </button>
-          {ratio !== null ? <span className="numeric ml-auto shrink-0 text-muted-foreground">{formatPercent(ratio)}</span> : null}
-        </p>
-        <ProgressBar
-          className="mt-1.5"
-          size="sm"
-          look={look}
-          label={m.torrent.install.engine.progressOf(install.name)}
-          value={ratio}
-          state={installBarState(install)}
-          work="install"
-        />
-      </div>
+      <p className="numeric mt-1.5 text-[28px] leading-none tracking-[-0.02em] text-foreground">
+        {/* No clock before the game is there; its place is kept. */}
+        {awaited ? <span className="text-faint">—</span> : <SessionClock startedAt={startedAt} />}
+      </p>
     </div>
   );
 }
 
-/** Downloads standing besides the lead one. */
-const othersOf = ({ active, paused, failed }: TorrentStatus) => Math.max(0, active + paused + failed - 1);
+/** What game mode did, read only; what it could not do comes first. */
+function ModeSentence() {
+  const m = useT();
+  const view = useGameMode((s) => s.view);
+  const dpi = useServices((s) => s.services?.dpi.state ?? null);
+  const said = modeSentence(view, dpi, m);
+  if (said === null) return null;
+  return (
+    <p className="mt-1.5 line-clamp-2 text-[12px] text-muted-foreground" title={[said.failed, said.done].filter(Boolean).join(" ")}>
+      {said.failed ? <span className="text-warning">{said.failed} </span> : null}
+      {said.done}
+    </p>
+  );
+}
 
-function DownloadsNow({ status, look }: { status: TorrentStatus; look: ProgressLook }) {
+/** Every progress tick renders the parts that ask here, not the covers. */
+function usePanelWork(): PanelWork | null {
+  const rows = useTorrents((s) => s.rows);
+  const install = useTorrents((s) => s.install);
+  const byMode = useGameMode((s) => modePausedDownloads(s.view));
+  return panelWork(summarizeDownloads(rows), install, byMode);
+}
+
+/** Spoken when something starts or ends; the numbers change every second. */
+function WorkStatus() {
+  const t = useT();
+  const active = useTorrents((s) => summarizeDownloads(s.rows).active);
+  const installing = useTorrents((s) => (isInstalling(s.install) ? s.install.name : null));
+  return (
+    <p role="status" className="sr-only">
+      {t.overview.activity.status(active, installing)}
+    </p>
+  );
+}
+
+/** The stroke the cover stands on and the line under it. Paused work is not drawn: its share stays in the text. */
+function Work({ live }: { live: boolean }) {
   const w = useT().tray;
-  const { lead, active, paused, failed, speed } = status;
-  if (lead === null) return null;
-  const ratio = rowRatio(lead);
-  const others = othersOf(status);
-  const counts = [active > 0 ? w.activeCount(active) : "", failed > 0 ? w.failedCount(failed) : "", active + failed === 0 ? w.pausedCount(paused) : ""];
+  const work = usePanelWork();
   return (
     <>
-      <div className="flex h-4 items-center gap-2">
-        <p className="flex min-w-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-foreground">
-          <Download className={cn("size-3.5 shrink-0", active > 0 ? "text-work-download" : undefined)} aria-hidden />
-          {w.downloads}
-          <span className="min-w-0 truncate text-faint">{counts.filter(Boolean).join(" · ")}</span>
-        </p>
-        <PauseAllButton status={status} className="ml-auto" />
-      </div>
-      <button type="button" onClick={openDownloads} title={lead.name} aria-label={`${lead.name}. ${w.openDownloads}`} className={cn(TITLE, TITLE_LINK, "mt-1 max-w-[calc(100%-40px)]")}>
-        {lead.name}
-      </button>
-      <div className="mt-2.5 flex h-7 items-end gap-2 whitespace-nowrap">
-        {ratio !== null ? <span className={cn(BIG, "text-foreground")}>{formatPercent(ratio)}</span> : null}
-        {active > 0 ? (
-          <span className="numeric ml-auto inline-flex items-center gap-0.5 text-[12px] text-muted-foreground" title={w.totalSpeed}>
-            <ArrowDown className="size-3" aria-hidden />
-            {formatSpeed(speed)}
-          </span>
-        ) : null}
-      </div>
-      <ProgressBar className="mt-2.5" look={look} label={w.progress(lead.name)} value={ratio} state={rowBarState(lead)} work="download" />
-      {others > 0 ? <p className="mt-1.5 truncate text-[12px] text-faint">{w.moreDownloads(others)}</p> : null}
+      <div className="-mt-[2px] shrink-0 px-3">{work !== null && work.state !== "muted" ? <WorkStroke work={work} /> : <ShelfStroke live={live} />}</div>
+      <div className="flex h-12 shrink-0 items-center px-4 text-[12px] text-muted-foreground">{work ? <WorkText work={work} /> : w.shelf}</div>
     </>
   );
 }
 
-/** Under an install or a running game: the lead download in one line, one-tap pause or resume. */
-function DownloadsBelow({ status, look }: { status: TorrentStatus; look: ProgressLook }) {
-  const w = useT().tray;
-  const { lead, active, speed } = status;
-  if (lead === null) return null;
-  const others = othersOf(status);
+/** Without a game the work still shows, on a line of its own. */
+function WorkAlone() {
+  const work = usePanelWork();
+  if (work === null) return null;
   return (
-    <div className="flex items-center gap-2.5">
-      <Download className={cn("size-3.5 shrink-0", active > 0 ? "text-work-download" : "text-muted-foreground")} aria-hidden />
+    <div className="mx-4 flex h-[70px] shrink-0 flex-col justify-center gap-1 border-t border-hairline">
+      <WorkText work={work} />
+      <div className="-mx-1">{work.state === "muted" ? <ShelfStroke live={false} /> : <WorkStroke work={work} />}</div>
+    </div>
+  );
+}
+
+function WorkStroke({ work }: { work: PanelWork }) {
+  const w = useT().tray;
+  return <ProgressBar look="shelf" label={w.progress(work.name)} value={work.ratio} state={work.state} work={work.kind} />;
+}
+
+/** Two lines in every state: what and how far, then what is happening and how long still. */
+function WorkText({ work }: { work: PanelWork }) {
+  const m = useT();
+  const w = m.tray;
+  const left = work.etaSecs === null ? null : m.torrent.eta.left(formatEta(work.etaSecs));
+  return (
+    <div className="flex min-w-0 flex-1 items-end gap-3 text-[12px] leading-[18px]">
       <div className="min-w-0 flex-1">
-        <p className="flex items-baseline gap-2 text-[12px] whitespace-nowrap">
-          <button
-            type="button"
-            onClick={openDownloads}
-            title={lead.name}
-            aria-label={`${lead.name}. ${w.openDownloads}`}
-            className={cn("min-w-0 truncate text-left text-foreground", TITLE_LINK)}
-          >
-            {lead.name}
-          </button>
-          {active > 0 ? (
-            <span className="numeric ml-auto shrink-0 text-muted-foreground" title={w.totalSpeed}>
-              {formatSpeed(speed)}
+        <button
+          type="button"
+          title={work.name}
+          aria-label={`${work.name}. ${w.openDownloads}`}
+          onClick={() => openMain("downloads")}
+          className="block max-w-full truncate rounded text-left text-[13px] font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {work.name}
+        </button>
+        <p className="truncate text-muted-foreground tabular-nums">
+          {w.work[work.word]}
+          {left === null ? null : `, ${left}`}
+          {work.others > 0 ? (
+            <span className="text-faint" title={w.othersToo(work.others)}>
+              {" "}
+              +{work.others}
             </span>
           ) : null}
         </p>
-        <ProgressBar className="mt-1.5" size="sm" look={look} label={w.progress(lead.name)} value={rowRatio(lead)} state={rowBarState(lead)} work="download" />
-        {others > 0 ? <p className="mt-1 truncate text-[11px] text-faint">{w.moreDownloads(others)}</p> : null}
       </div>
-      <PauseAllButton status={status} />
+      <div className="numeric shrink-0 text-right">
+        <p className="text-[13px] text-foreground">{work.ratio === null ? "\u00a0" : formatWholePercent(Math.floor(work.ratio * 100 + 1e-6))}</p>
+        <p className="text-muted-foreground">{work.speed === null ? "\u00a0" : formatSpeed(work.speed)}</p>
+      </div>
+      {work.action === null ? null : <PauseAll action={work.action} />}
     </div>
   );
 }
 
-/** Pause everything that runs, else resume everything paused (the tray's only download commands). */
-function PauseAllButton({ status, className }: { status: TorrentStatus; className?: string }) {
+/** Pause everything that runs, else resume everything paused (the tray's only download commands). Both words share one place. */
+function PauseAll({ action }: { action: "pause" | "resume" }) {
   const w = useT().tray;
   const [busy, setBusy] = useState(false);
-  const pausing = status.active > 0;
+  const pausing = action === "pause";
   const toggle = async () => {
     setBusy(true);
     try {
       await (pausing ? ipc.torrents.pauseAll() : ipc.torrents.resumeAll());
-    } catch (err) {
-      console.error("downloads toggle failed", errorMessage(err));
+    } catch (e) {
+      notify({ tone: "error", title: pausing ? w.pauseFailed : w.resumeFailed, message: errorMessage(e) });
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Button
-      size="icon"
-      variant="secondary"
-      className={className}
+    <button
+      type="button"
       disabled={busy}
       aria-label={pausing ? w.pauseAll : w.resumeAll}
-      title={pausing ? w.pause : w.resume}
+      title={pausing ? w.pauseAll : w.resumeAll}
       onClick={() => void toggle()}
+      className={cn(WORD, "-mr-1.5 grid items-center text-right *:col-start-1 *:row-start-1")}
     >
-      {pausing ? <Pause /> : <Play />}
-    </Button>
+      <span className={pausing ? undefined : "invisible"}>{w.pause}</span>
+      <span className={pausing ? "invisible" : undefined}>{w.resume}</span>
+    </button>
   );
 }
 
-/** While a game runs with game mode on: what it changed, read-only (turning it off is the header's pill). */
-function GameModeBelow({ view }: { view: GameModeView }) {
-  const t = useT().gameMode;
-  const dpi = useServices((s) => s.services?.dpi.state ?? null);
-  // The tray does not read the hardware service: fans show what game mode asked for.
-  const lines = partLines({ ...view, parts: view.parts.filter((p) => p.outcome !== "untouched") }, { hardware: null, dpi }, t);
-  return (
-    <>
-      <p className="text-[12px] text-faint">
-        {t.title} {t.openFor("")}
-        <span className="numeric">
-          <OnFor since={view.since} />
-        </span>
-      </p>
-      <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-[3px] text-[12px]">
-        {lines.map((line) => (
-          <Fragment key={line.part}>
-            <dt className="text-muted-foreground">{t.parts[line.part]}</dt>
-            <dd className={cn("truncate", line.tone === "warn" ? "text-warning" : line.tone === "ok" ? "text-foreground" : "text-faint")}>{line.detail}</dd>
-          </Fragment>
-        ))}
-      </dl>
-    </>
-  );
-}
-
-function IdleNow({ game }: { game: Game }) {
-  const m = useT();
-  const w = m.tray;
-  const total = formatPlaytime(game.totalPlaytimeSecs);
-  return (
-    <div className="flex items-start gap-3.5">
-      <GameCover game={game} eager className="w-[52px] shrink-0 rounded-lg border border-hairline" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[12px] text-faint">{game.lastPlayedAt !== null ? w.playedWhen(formatLastPlayed(game.lastPlayedAt)) : w.lastAdded}</p>
-        <p className={cn(TITLE, "mt-1")} title={game.title}>
-          {game.title}
-        </p>
-        <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
-          {total === null ? (
-            m.library.neverPlayed
-          ) : (
-            <>
-              {w.total} <span className="numeric">{total}</span>
-            </>
-          )}
-        </p>
-        <Button variant="primary" size="sm" className="mt-2.5 h-7 gap-1.5 px-3 text-[12px]" aria-label={m.library.playTitle(game.title)} onClick={() => void launchGame(game)}>
-          <Play className="size-3.5 fill-primary-foreground stroke-primary-foreground" />
-          {m.library.play}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function SummaryBelow({ totalSecs, playedLastWeek }: { totalSecs: number; playedLastWeek: number }) {
+/** The games before it. A click only brings one to the front; "Oyna" starts it. */
+function Shelf({ games, onPick }: { games: readonly Game[]; onPick: (id: string) => void }) {
   const w = useT().tray;
   return (
-    <div className="flex items-end gap-3">
-      <div className="min-w-0 flex-1">
-        <p className="text-[12px] text-faint">{w.libraryTime}</p>
-        <p className="numeric mt-1.5 truncate text-[20px] leading-none text-foreground">{formatPlaytime(totalSecs)}</p>
-      </div>
-      <p className="shrink-0 text-[12px] text-muted-foreground">{w.playedLastWeek(playedLastWeek)}</p>
-    </div>
+    <ul aria-label={w.shelf} className="flex min-h-0 flex-1 gap-3 px-4">
+      {games.map((game, place) => (
+        // By place: the two that change places swap their pictures, and the keyboard stays where it is.
+        <li key={place} className="w-[73px]">
+          <button
+            type="button"
+            title={game.title}
+            aria-label={w.bringForward(game.title)}
+            onClick={() => onPick(game.id)}
+            className="block w-full rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {game.coverPath ? (
+              <GameCover key={game.id} game={game} eager className={COVER} />
+            ) : (
+              // Without a picture it carries its title, as a book does.
+              <span className={cn(COVER, "block aspect-[2/3] overflow-hidden bg-elevated p-1 pt-1.5 text-left text-[11px] leading-[1.35] tracking-[-0.02em] wrap-anywhere text-foreground")}>
+                <span className="line-clamp-5">{game.title}</span>
+              </span>
+            )}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function EmptyNow() {
+/** No game yet, or the library could not be read: two different things, each with its own way on. */
+function Nothing({ unread }: { unread: boolean }) {
   const w = useT().tray;
   return (
-    <div className="flex items-start gap-3">
-      <div aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-elevated text-muted-foreground [&_svg]:size-4">
-        <Library />
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{w.empty}</p>
-        <p className="mt-1 text-[12px] text-muted-foreground">{w.emptyHint}</p>
-        <Button variant="primary" size="sm" className="mt-3 h-7 px-3 text-[12px]" onClick={openMain}>
-          {w.addGames}
-        </Button>
-      </div>
-    </div>
+    <EmptyState
+      icon={unread ? TriangleAlert : LibraryBig}
+      art={unread ? "errorBlot" : "library"}
+      title={unread ? w.unread : w.empty}
+      description={unread ? w.unreadHint : w.emptyHint}
+      className="min-h-0 flex-1 rounded-none border-0 px-4 py-0 [&>p]:text-balance"
+    >
+      <Button variant="primary" size="sm" className="mt-4 rounded-sm px-4" onClick={() => (unread ? void useLibrary.getState().refresh() : openMain("library"))}>
+        {unread ? w.retry : w.addGames}
+      </Button>
+    </EmptyState>
   );
 }
 
-/** A game under the card: quiet, one ghost Play (a running one shows its clock instead, one still waited for says so). */
-function GameRow({ game, startedAt }: { game: Game; startedAt: number | undefined }) {
-  const t = useT();
-  const awaited = useLibrary((s) => game.id in s.awaiting);
-  return (
-    <li className="flex h-12 items-center gap-3 rounded-[11px] px-2 hover:bg-elevated">
-      <GameCover game={game} className="w-7 shrink-0 rounded-[6px] border border-hairline" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[13px] font-medium text-foreground" title={game.title}>
-          {game.title}
-        </p>
-        <p className="truncate text-[12px] text-muted-foreground">
-          {startedAt !== undefined && !awaited ? (
-            <span className="numeric text-brand">
-              <SessionClock startedAt={startedAt} />
-            </span>
-          ) : (
-            <span className="numeric">{formatLastPlayed(game.lastPlayedAt)}</span>
-          )}
-        </p>
-      </div>
-      {startedAt !== undefined ? (
-        <PlayingBadge game={game} />
-      ) : (
-        <Button size="icon" variant="ghost" aria-label={t.library.playTitle(game.title)} title={t.library.play} onClick={() => void launchGame(game)}>
-          <Play />
-        </Button>
-      )}
-    </li>
-  );
-}
-
-/** One line: the last backup (or the one in flight) with "Yedekle", and the DPI engine's dot. */
-function StatusLine() {
+/** One line: the last backup (or the one in flight), the DPI engine in words, and "Yedekle", which keeps its place. */
+function SavesLine() {
   const t = useT();
   const w = t.tray;
   const status = useCloud((s) => s.status);
-  const jobs = useCloud((s) => s.jobs);
-  const active = Object.values(jobs).find((j) => isActivePhase(j.phase));
+  const job = useCloud((s) => Object.values(s.jobs).find((j) => isActivePhase(j.phase)));
+  const [asked, setAsked] = useState(false);
   const connected = status?.connected ?? false;
-  const [uploading, setUploading] = useState(false);
-  const runBackupAll = async () => {
-    setUploading(true);
+  const busy = asked || job !== undefined || status?.backupAll != null;
+  const backup = async () => {
+    setAsked(true);
     await backupAll();
-    setUploading(false);
+    setAsked(false);
   };
 
-  let line: ReactNode;
-  if (active) {
-    line = (
-      <>
-        {t.cloud.phases[active.phase]}: {active.title}
-        {active.progress !== null ? <span className="numeric">, {formatPercent(active.progress)}</span> : null}
-      </>
-    );
-  } else if (connected) {
-    line = status?.lastSyncAt ? w.lastBackup(formatAgo(status.lastSyncAt)) : w.noBackupYet;
-  } else {
-    line = status === null ? "…" : status.connectionLost ? w.connectionLost : w.disconnected;
-  }
+  let line: string;
+  if (job) line = `${t.cloud.phases[job.phase]}: ${job.title}${job.progress === null ? "" : `, ${formatPercent(job.progress)}`}`;
+  else if (busy) line = w.backingUp;
+  else if (status === null) line = w.cloudUnread;
+  else if (connected) line = status.lastSyncAt ? w.lastBackup(formatAgo(status.lastSyncAt)) : w.noBackupYet;
+  else line = status.connectionLost ? w.connectionLost : w.disconnected;
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 px-4 text-[12px] text-muted-foreground">
-      <CloudUpload className="size-3.5 shrink-0" aria-hidden />
-      <span className={cn("min-w-0 truncate", active && "text-brand")} aria-live="polite">
+    <div className="mx-4 flex h-11 shrink-0 items-center gap-3 border-t border-hairline text-[12px] text-muted-foreground">
+      <span className="min-w-0 flex-1 truncate tabular-nums" title={line}>
         {line}
       </span>
-      {connected ? (
-        <Button
-          variant="ghost"
-          className="h-6 shrink-0 gap-1.5 rounded-md px-1.5 text-[12px] text-brand hover:text-brand"
-          title={w.backupAllTitle}
-          aria-label={w.backupAll}
-          onClick={() => void runBackupAll()}
-          disabled={uploading || active !== undefined}
-        >
-          {uploading ? <VantaLoader tone="mono" /> : null}
+      <DpiWord />
+      {status === null ? null : connected ? (
+        <button type="button" className={cn(WORD, "-mx-1.5")} disabled={busy} title={w.backupAll} aria-label={w.backupAll} onClick={() => void backup()}>
           {w.backup}
-        </Button>
-      ) : status === null ? null : (
-        <Button variant="ghost" className="h-6 shrink-0 rounded-md px-1.5 text-[12px] text-brand hover:text-brand" onClick={openMain}>
+        </button>
+      ) : (
+        <button type="button" className={cn(WORD, "-mx-1.5")} title={w.connectDrive} aria-label={w.connectDrive} onClick={() => openMain("cloud-save")}>
           {w.connect}
-        </Button>
+        </button>
       )}
-      <DpiBadge compact className="ml-auto border-transparent px-0" />
     </div>
   );
+}
+
+/** Read only, in words: a lone dot says neither on nor off. Nothing while the engine is not installed. */
+function DpiWord() {
+  const w = useT().tray.dpi;
+  const state = useServices((s) => s.services?.dpi.state ?? "notInstalled");
+  if (state === "notInstalled") return null;
+  const look = state === "error" || state === "needsElevation";
+  return <span className={cn("shrink-0", look ? "text-warning" : "text-faint")}>{look ? w.look : state === "running" ? w.on : w.off}</span>;
 }
 
 function WidgetNotices() {
   const notices = useNotices((s) => s.notices);
   const dismiss = useNotices((s) => s.dismiss);
-  return <NoticeStack notices={notices} onDismiss={dismiss} className="right-3 bottom-[72px] w-[calc(100vw-24px)]" />;
+  return <NoticeStack notices={notices} onDismiss={dismiss} className="right-3 bottom-14 w-[calc(100vw-24px)]" />;
 }

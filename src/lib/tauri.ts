@@ -2216,11 +2216,15 @@ async function call<K extends keyof Commands>(
 
 // ── Public surface ────────────────────────────────────────────────────────
 
+/** Pages another window may open in `main`; mirrors `core::shell::NAVIGABLE_PAGES`. */
+const LINKED_PAGES = ["downloads", "library", "cloud-save"] as const;
+export type LinkedPage = (typeof LINKED_PAGES)[number];
+
 export const ipc = {
   appInfo: () => call("app_info", {}),
   coreStatus: () => call("core_status", {}),
-  /** Shows `main`; `page` (only `"downloads"`) also opens that page in it. */
-  showMainWindow: (page: "downloads" | null = null) => call("show_main_window", { page }),
+  /** Shows `main`; `page` also opens that page in it. */
+  showMainWindow: (page: LinkedPage | null = null) => call("show_main_window", { page }),
   /** Hides `main` to the tray; the app keeps running. */
   hideMainWindow: () => call("hide_main_window", {}),
   /** Hides the widget if open, otherwise opens it bottom-right on the primary monitor. */
@@ -3116,10 +3120,11 @@ export const events = {
   onSplashOver: (handler: () => void): Promise<UnlistenFn> => (isTauri() ? listen(SPLASH_OVER_EVENT, () => handler()) : Promise.resolve(noopUnlisten)),
   onOpenCommandPalette: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? getCurrentWindow().listen(OPEN_PALETTE_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
-  onNavigateToDownloads: (handler: () => void): Promise<UnlistenFn> =>
+  onNavigate: (handler: (page: LinkedPage) => void): Promise<UnlistenFn> =>
     isTauri()
       ? getCurrentWindow().listen<unknown>(NAVIGATE_EVENT, (e) => {
-          if (e.payload === "downloads") handler();
+          const page = LINKED_PAGES.find((p) => p === e.payload);
+          if (page) handler(page);
         })
       : Promise.resolve(noopUnlisten),
   /** Rust asks whether `main` may go to deep sleep; answer with `ipc.mainSleepAnswer`. */

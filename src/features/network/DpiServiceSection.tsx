@@ -1,7 +1,7 @@
 import { ShieldCheck, Trash2 } from "lucide-react";
 import { useCoreStatus } from "@/app/core-status";
 import { notify } from "@/app/notices";
-import { SERVICE_TONES } from "@/components/network/DpiBadge";
+import { SERVICE_TONES } from "@/components/network/service-tones";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { CopyButton } from "@/components/ui/copy-button";

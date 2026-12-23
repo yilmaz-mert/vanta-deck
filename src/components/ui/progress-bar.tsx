@@ -13,8 +13,11 @@ export type ProgressState = "normal" | "neutral" | "muted" | "error";
 /** What kind of work runs; the app's two tones for it. Without one: the accent. */
 export type ProgressWork = "download" | "install";
 
-/** `flat`: a round bar. `brush`: the sidebar's drawn progress ("Fırçalı menü"): dry ink for an install, wet for a download. */
-export type ProgressLook = "flat" | "brush";
+/**
+ * `flat`: a round bar. `brush`: the sidebar's drawn progress ("Fırçalı menü"): dry ink for an install, wet for a download.
+ * `shelf`: the long stroke the tray panel's covers stand on (`ShelfStroke`).
+ */
+export type ProgressLook = "flat" | "brush" | "shelf";
 
 const WORK: Record<ProgressWork, string> = { download: "bg-work-download", install: "bg-work-install" };
 const FILL: Record<ProgressState, string> = {
@@ -25,6 +28,8 @@ const FILL: Record<ProgressState, string> = {
 };
 const HEIGHT = { md: "h-1.5", sm: "h-1" } as const;
 const BRUSH_HEIGHT = { md: "h-3", sm: "h-1.5" } as const;
+const SHELF_HEIGHT = "h-[17px]";
+const SHELF_PALE = "bg-foreground ink-awai";
 
 /**
  * The app's one progress bar: a filled share of a track that stays visible in
@@ -60,9 +65,10 @@ export function ProgressBar({
   const share = value === null || !Number.isFinite(value) ? null : Math.min(1, Math.max(0, value));
   const running = state === "normal" || state === "neutral";
   const fill = state === "normal" && work !== undefined ? WORK[work] : FILL[state];
-  const brush = look === "brush";
+  const shelf = look === "shelf";
+  const brush = look === "brush" || shelf;
   // Its own ink, the same in the track and the fill: the stroke keeps its brush ends.
-  const stroke = brush ? inkMask(work === "install" ? "strokeDry" : "strokeWet") : undefined;
+  const stroke = brush ? inkMask(shelf ? "shelfStroke" : work === "install" ? "strokeDry" : "strokeWet") : undefined;
   return (
     <span
       role="progressbar"
@@ -72,11 +78,11 @@ export function ProgressBar({
       aria-valuenow={share === null ? undefined : Math.floor(share * 1000) / 10}
       aria-valuetext={valueText}
       data-state={share === null && running ? "indeterminate" : state}
-      className={cn("relative block w-full overflow-hidden", brush ? BRUSH_HEIGHT[size] : ["rounded-full bg-track", HEIGHT[size]], className)}
+      className={cn("relative block w-full overflow-hidden", shelf ? SHELF_HEIGHT : brush ? BRUSH_HEIGHT[size] : ["rounded-full bg-track", HEIGHT[size]], className)}
     >
       {brush ? (
         <>
-          <span className="absolute inset-0 bg-track" style={stroke} />
+          <span className={cn("absolute inset-0", shelf ? SHELF_PALE : "bg-track")} style={stroke} />
           {share === null ? (
             running ? (
               <span className="absolute inset-0 overflow-hidden" style={stroke}>
@@ -106,6 +112,11 @@ export function ProgressBar({
       )}
     </span>
   );
+}
+
+/** The shelf's stroke while nothing is drawn over it: pale, or all in the accent while a game runs. */
+export function ShelfStroke({ live, className }: { live: boolean; className?: string }) {
+  return <span aria-hidden className={cn("block w-full", SHELF_HEIGHT, live ? "bg-brand" : SHELF_PALE, className)} style={inkMask("shelfStroke")} />;
 }
 
 const MOVE = "absolute inset-0 transition-transform duration-500 ease-out motion-reduce:transition-none";

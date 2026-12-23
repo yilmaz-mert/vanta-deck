@@ -1,6 +1,6 @@
 /**
  * Game mode (Step 16.16), as every window sees it: the main window (title bar
- * chip, Settings, palette, quiet notices) and the tray widget (its pill).
+ * chip, Settings, palette, quiet notices) and the tray panel (its switch).
  * Asked when the window opens (`ensureGameMode`) and again by the tray each
  * time it is shown, then followed through `vanta://game-mode`. Read with selectors.
  *

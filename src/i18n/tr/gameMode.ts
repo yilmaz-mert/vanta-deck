@@ -1,11 +1,9 @@
-/** Game mode (Step 16.16): the tray pill, the title bar chip and its list, Settings → Kütüphane, the palette. */
+/** Game mode (Step 16.16): the tray panel's switch, the title bar chip and its list, Settings → Kütüphane, the palette. */
 export const gameMode = {
   title: "Oyun modu",
   on: "Açık",
   off: "Kapalı",
-  /** The tray pill and the title bar chip, for screen readers. */
-  turnOn: "Oyun modunu aç",
-  onFor: (duration: string) => `Oyun modu açık, ${duration}. Kapatmak için tıkla.`,
+  /** The title bar chip, for screen readers. */
   stepFailed: ", bir adım yapılamadı",
   chipLabel: (duration: string) => `Oyun modu açık, ${duration}`,
   openFor: (duration: string) => `açık · ${duration}`,

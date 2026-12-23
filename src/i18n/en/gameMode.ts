@@ -4,8 +4,6 @@ export const gameMode: Messages["gameMode"] = {
   title: "Game mode",
   on: "On",
   off: "Off",
-  turnOn: "Turn game mode on",
-  onFor: (duration) => `Game mode on, ${duration}. Click to turn it off.`,
   stepFailed: ", one step could not be done",
   chipLabel: (duration) => `Game mode on, ${duration}`,
   openFor: (duration) => `on · ${duration}`,

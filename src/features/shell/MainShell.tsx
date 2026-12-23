@@ -7,7 +7,7 @@ import { ensureCoreStatus } from "@/app/core-status";
 import { ensureDeepSleep, replayMissed } from "@/app/deep-sleep";
 import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
-import { ensureLibrary } from "@/app/library";
+import { ensureLibrary, useLibrary } from "@/app/library";
 import { ensurePlayQuiet } from "@/app/play-quiet";
 import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
@@ -68,6 +68,7 @@ export function MainShell() {
     announceMain();
     ensureCoreStatus();
     ensureLibrary();
+    void useLibrary.getState().refreshKeyStatus();
     ensurePlayQuiet();
     ensurePresence();
     ensureCatalog();
@@ -83,7 +84,7 @@ export function MainShell() {
     // The tray widget's "İndirmeler'i aç".
     let off: (() => void) | undefined;
     let gone = false;
-    void events.onNavigateToDownloads(() => useUiStore.getState().navigate("downloads")).then((unlisten) => {
+    void events.onNavigate((page) => useUiStore.getState().navigate(page)).then((unlisten) => {
       if (gone) unlisten();
       else off = unlisten;
     });

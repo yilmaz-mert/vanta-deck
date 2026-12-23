@@ -30,6 +30,8 @@ type LoadState = "loading" | "ready" | "offline";
 
 interface LibraryState extends LiveGames {
   load: LoadState;
+  /** Asked once which games run (answered or failed): the tray panel may show. */
+  runningRead: boolean;
   games: Game[];
   /** `null` until known. */
   sgdbConfigured: boolean | null;
@@ -49,6 +51,7 @@ let latestRequest = 0;
 
 export const useLibrary = create<LibraryState>()((set) => ({
   load: "loading",
+  runningRead: false,
   games: [],
   running: {},
   awaiting: {},
@@ -88,17 +91,17 @@ function scheduleRefresh() {
   refreshTimer = window.setTimeout(() => void useLibrary.getState().refresh(), 150);
 }
 
-/** Idempotent: first call loads the library and subscribes to Rust events. */
+/** Idempotent: first call loads the library and subscribes to Rust events. The key status is the main window's (`refreshKeyStatus`). */
 export function ensureLibrary(): void {
   if (initialized) return;
   initialized = true;
-  const { refresh, refreshKeyStatus, applyStatus, upsert } = useLibrary.getState();
+  const { refresh, applyStatus, upsert } = useLibrary.getState();
   void refresh();
-  void refreshKeyStatus();
   ipc.library
     .running()
     .then((list) => list.forEach(applyStatus))
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => useLibrary.setState({ runningRead: true }));
   // Window-lifetime subscriptions: these webviews never unmount their root.
   void events.onLibraryChanged(scheduleRefresh);
   // One game changed (favourite, play state): merged in place, no refetch.

@@ -2,7 +2,7 @@ import { Check, CircleAlert, Download, Gauge, Play, Search, ServerCog, Square, X
 import { useId } from "react";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
-import { SERVICE_TONES } from "@/components/network/DpiBadge";
+import { SERVICE_TONES } from "@/components/network/service-tones";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";

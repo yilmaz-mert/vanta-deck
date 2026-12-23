@@ -697,9 +697,10 @@
 }
 
 /*
- * The app's ground (`MainShell`): the canvas, and on the light theme with
+ * The app's ground (`MainShell`, `TrayWidget`): the canvas, and on the light theme with
  * "paper texture" (`data-paper`) a still picture of cold-press paper on it
- * (`pnpm paper`; 512 px, so that it is never stretched). Only here: cards,
+ * (`pnpm paper`; 512 px, so that it is never stretched). Only here and under
+ * the tray panel, which is one sheet: cards,
  * fields and dialogs stay smooth.
  */
 @utility paper-ground {

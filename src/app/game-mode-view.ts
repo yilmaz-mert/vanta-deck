@@ -1,5 +1,5 @@
 /**
- * Game mode's words and states (Step 16.16): the tray pill, the title bar
+ * Game mode's words and states (Step 16.16): the tray panel, the title bar
  * chip and its list, which Settings rows can act, which rules touch the same
  * things. Pure: no Tauri or React import, so `scripts/game-mode.test.mjs`
  * loads it. Rust (`automation::game_mode`) decides; this only shows.
