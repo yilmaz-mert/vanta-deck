@@ -47,7 +47,7 @@ const INK = {
   strokeWet: { src: strokeWet, w: 440, h: 62 },
   strokeDry: { src: strokeDry, w: 440, h: 63 },
   // The long stroke the tray panel's covers stand on; what runs is drawn over the same stroke.
-  shelfStroke: { src: shelfStroke, w: 672, h: 37 },
+  shelfStroke: { src: shelfStroke, w: 672, h: 38 },
   // The pale wash under a page's selected tab (`TabStrip`): two shapes, so a change crossfades two stains.
   tabWashA: { src: tabWashA, w: 360, h: 104 },
   tabWashB: { src: tabWashB, w: 360, h: 104 },
