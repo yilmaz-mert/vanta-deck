@@ -1759,6 +1759,23 @@ mod tests {
         })
     }
 
+    /// Copied into Steam's folder by hand: no manifest, so no app id, ever.
+    #[test]
+    fn a_removed_game_steam_does_not_know_gives_its_hours_back() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let game = steam_hades().game;
+            let (_, old) = insert_games(c, std::slice::from_ref(&game), 0)?;
+            play(c, &old[0], 1_000, 20 * H)?;
+            remove_game(c, &old[0], Hours::Keep, 10)?;
+            let (_, again) = insert_games(c, &[game], 20)?;
+            assert_eq!(shown(c, &again[0])?, 0);
+            answer_copies(c, &again[0], &old, true, 30)?;
+            assert_eq!(shown(c, &again[0])?, 20 * H);
+            Ok(())
+        })
+    }
+
     #[test]
     fn hours_drive_took_from_another_copy_wait_for_an_answer_under_any_name() -> AppResult<()> {
         let db = Db::open_in_memory()?;

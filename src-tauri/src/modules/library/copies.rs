@@ -284,10 +284,6 @@ impl Shelf {
         let mut alike: Vec<(usize, usize)> = shared.iter().filter_map(|(a, b)| Some((*self.node_of.get(a)?, *self.node_of.get(b)?))).collect();
         for (at, node) in self.nodes.iter().enumerate() {
             for record in node.records.iter().map(|r| &self.records[*r]) {
-                // Which game it is, is not known yet; its id comes with the first look at Steam.
-                if record.is_steam() && record.app.is_none() {
-                    continue;
-                }
                 let key = key(&record.title);
                 if !key.is_empty() {
                     by_key.entry(key).or_default().insert(at);
@@ -297,7 +293,8 @@ impl Shelf {
             }
         }
         for same in by_key.into_values().filter(|same| same.len() > 1) {
-            alike.extend(same.iter().flat_map(|a| same.range(a + 1..).map(|b| (*a, *b))));
+            let pairs = same.iter().flat_map(|a| same.range(a + 1..).map(|b| (*a, *b)));
+            alike.extend(pairs.filter(|(a, b)| self.comparable(*a, *b)));
         }
         for (a, b) in alike {
             if a != b && (self.nodes[a].app.is_none() || self.nodes[b].app.is_none()) {
@@ -305,6 +302,15 @@ impl Shelf {
                 self.nodes[b].alike.insert(a);
             }
         }
+    }
+
+    /// Whether the titles of two nodes say anything. A Steam copy without an app
+    /// id gets it with the first look at Steam, and until then is nobody's twin.
+    /// A removed one never does: its title is all there is, also for a copy that
+    /// lies in Steam's folder again without Steam knowing it.
+    fn comparable(&self, one: usize, other: usize) -> bool {
+        let unknown = |n| Some(self.leading(n)).filter(|r| r.is_steam() && r.app.is_none()).map(|r| r.standing == Standing::Kept);
+        !matches!((unknown(one), unknown(other)), (Some(false), None | Some(false)) | (None, Some(false)))
     }
 
     fn sort_out(&mut self, answers: &[Answer], by_name: &HashMap<String, usize>) {
@@ -380,7 +386,9 @@ impl Shelf {
     fn tally(&self, groups: &[usize]) -> Tally {
         let nodes: Vec<usize> = groups.iter().flat_map(|g| self.groups[*g].iter().copied()).collect();
         let app = nodes.iter().find_map(|n| self.nodes[*n].app.map(|app| (*n, app)));
-        let steam_counts = |mark: Option<u32>| app.is_some_and(|(_, app)| mark == Some(app));
+        // Not known whether Steam counted it (a removed copy without an app id):
+        // taken as counted beside Steam's own copy, so nothing is there twice.
+        let steam_counts = |mark: Option<u32>| app.is_some_and(|(_, app)| mark.is_none_or(|mark| mark == app));
         let sessions_of = |n: usize| {
             let records = self.nodes[n].records.iter().map(|r| &self.records[*r]);
             records.flat_map(|r| self.sessions.get(&r.id).into_iter().flatten().map(|s| (*s, s.mark.or(r.mark()))))
@@ -926,6 +934,27 @@ mod tests {
         let mut unknown = World::default();
         unknown.copy("f", "Hades", FITGIRL, None).copy("s", "Hades", STEAM, None);
         assert_eq!((unknown.copies("f"), unknown.copies("s")), (None, None));
+    }
+
+    #[test]
+    fn a_removed_copy_steam_never_named_can_be_got_back() {
+        let mut world = World::default();
+        world.copy("old", "Hades", STEAM, None).played("old", 10, 20 * H).standing("old", Standing::Kept);
+        world.copy("again", "Hades", STEAM, None).copy("f", "Hades", FITGIRL, None);
+        assert_eq!((world.offered("again"), world.offered("f")), (vec!["old".to_owned()], vec!["old".to_owned()]));
+        assert!(world.answer("again", &["old"], true));
+        assert_eq!((world.total("again"), world.total("f")), (20 * H, 0));
+
+        // Beside a copy whose time Steam does count.
+        let mut known = World::pair();
+        known.copy("old", "Hades", STEAM, None).played("old", 10, 20 * H).standing("old", Standing::Kept);
+        assert_eq!(known.offered("s"), ["f", "old"]);
+        let mut counted = known.clone();
+        counted.steam_says(100 * H);
+        assert_eq!(counted.offered("s"), ["f"], "they may be in Steam's number");
+        assert!(known.answer("s", &["old"], true));
+        assert_eq!(known.total("s"), 20 * H);
+        assert_eq!(known.steam_says(100 * H).total("s"), 100 * H, "never twice");
     }
 
     #[test]
