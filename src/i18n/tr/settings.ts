@@ -350,10 +350,10 @@ export const settings = {
       "Kütüphanendeki bir oyunu Steam'den, Epic'ten ya da masaüstü kısayolundan açtığında Vanta Deck birkaç saniye içinde fark eder: oynama süresi, otomasyon kuralları, mini widget ve otomatik Cloud Save aynı şekilde çalışır. Steam, tarayıcılar ve çökme raporlayıcıları asla oyun sayılmaz.",
     steamHours: "Steam'de geçen süre",
     steamHoursBody:
-      "Süresi sayılacak Steam hesaplarını seç. Vanta Deck yalnızca kütüphanendeki oyunların süresini alır; bu bilgi bilgisayarından çıkmaz. Steam aynı dosyada arkadaş listeni ve oturum bilgilerini de tutar; Vanta Deck onları almaz ve saklamaz.",
+      "Süresi sayılacak Steam hesaplarını seç. Vanta Deck yalnızca kütüphanendeki ve oradan kaldırdığın oyunların süresini alır; bu bilgi bilgisayarından çıkmaz. Steam aynı dosyada arkadaş listeni ve oturum bilgilerini de tutar; Vanta Deck onları almaz ve saklamaz.",
     steamNoAccount: "Bu bilgisayarda Steam hesabı bulunamadı.",
     steamUnnamed: "Adı bilinmeyen hesap",
-    steamUnreadable: "Süreler şu an okunamadı. Vanta Deck yeniden deneyecek.",
+    steamUnreadable: "Steam'in dosyasında süre bulunamadı ya da okunamadı.",
     removeRootFailed: "Klasör kaldırılamadı",
     scannedFolders: "Taranan klasörler",
     addFolder: "Klasör ekle",
