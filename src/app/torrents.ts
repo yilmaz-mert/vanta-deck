@@ -55,6 +55,8 @@ interface TorrentsState {
   verify: VerifyUpdate | null;
   /** The finished download whose window the downloads page is to open (a notice's "Kur"). */
   installAsked: number | null;
+  /** The download whose install window is open. */
+  installShown: number | null;
   /** A ready game is being moved to its place (`ready-move.ts`): installs wait in line meanwhile. */
   placing: boolean;
 }
@@ -70,6 +72,7 @@ export const useTorrents = create<TorrentsState>()(() => ({
   install: null,
   verify: null,
   installAsked: null,
+  installShown: null,
   placing: false,
 }));
 
@@ -128,6 +131,9 @@ function showUpdate(update: TorrentInspectUpdate): void {
 /** Counts, speed and lead download — the same ones everywhere (`lib/torrent-summary`). */
 export const useDownloadSummary = (): DownloadSummary => useTorrents(useShallow((s) => summarizeDownloads(s.rows)));
 
+/** Its install window is in front of the user and says it; a notice would only repeat it, over the window's own buttons. */
+const isShown = (completedId: number): boolean => useTorrents.getState().installShown === completedId && document.hasFocus();
+
 let initialized = false;
 
 /** Idempotent: follows the Rust events, then loads the list. */
@@ -182,7 +188,7 @@ const installFor = (install: InstallProgress | null, items: CompletedDownload[])
  * stopped, need the user or were let go, are announced once.
  */
 function applyCompleted(update: CompletedUpdate): void {
-  for (const notice of completedNotices(useTorrents.getState().completed, update, true)) notify(notice);
+  for (const notice of completedNotices(useTorrents.getState().completed, update, true, isShown)) notify(notice);
   useTorrents.setState((s) => ({
     completed: update.items,
     install: installFor(s.install, update.items),
@@ -199,10 +205,11 @@ export function receiveInstall(progress: InstallProgress): void {
   const before = useTorrents.getState().install;
   const kept = mergeInstall(before, progress);
   if (kept === before) return;
+  const quiet = isShown(kept.completedId);
   if (before && endedUnanswered(before, kept)) notify(installEnded(before));
-  if (announcesEnd(before, kept) && !kept.dismissed) notify(installEnded(kept));
+  if (announcesEnd(before, kept) && !kept.dismissed && !quiet) notify(installEnded(kept));
   const setup = setupNews(before, kept);
-  if (setup !== null) notify(setupEnded(kept, setup));
+  if (setup !== null && !quiet) notify(setupEnded(kept, setup));
   useTorrents.setState({ install: kept });
 }
 
@@ -226,11 +233,13 @@ function failureNotice(progress: InstallProgress): { title: string; message: str
 /**
  * What a finished-downloads update says (`completedNews`): also used for what
  * happened while the window slept. `live`: it happens now, so a planned install
- * is still to come; told later, it is long under way or over.
+ * is still to come; told later, it is long under way or over. `shown`: its
+ * install window tells it already.
  */
-export function completedNotices(before: readonly CompletedDownload[] | null, update: CompletedUpdate, live: boolean): Omit<Notice, "id">[] {
+export function completedNotices(before: readonly CompletedDownload[] | null, update: CompletedUpdate, live: boolean, shown: (id: number) => boolean = () => false): Omit<Notice, "id">[] {
   const a = getT().torrent.auto;
-  return completedNews(before, update).map((news): Omit<Notice, "id"> => {
+  const all = completedNews(before, update).filter((n) => n.kind !== "chain" || !shown(n.item.id));
+  return all.map((news): Omit<Notice, "id"> => {
     switch (news.kind) {
       case "finished":
         return finished(news, update.items, live);
@@ -307,7 +316,7 @@ function installEnded(progress: InstallProgress): Omit<Notice, "id"> {
   switch (progress.phase) {
     case "completed":
       // Its result is in the downloads: what is wrong, and installing it again.
-      if (installedAs(progress) === "damaged") return { ...base, tone: "error", title: t.auto.notices.damaged(name), message: t.install.library.damaged, action: toDownloads() };
+      if (installedAs(progress) === "damaged") return { ...base, tone: "error", title: t.auto.notices.damaged(name), message: t.install.damagedHint, action: toDownloads() };
       return installedNotice(progress, name, progress.setupFate === "deleted" ? formatSize(progress.setupFreed ?? 0) : null);
     case "cancelled":
       if (landedElsewhere(progress)) {

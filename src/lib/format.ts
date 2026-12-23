@@ -32,6 +32,9 @@ export function formatSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : formatBytes(bytes);
 }
 
+/** A size inside a sentence: `914 GB`, not `914,0 GB`; `13,5 GB` stays. */
+export const plainSize = (bytes: number): string => formatSize(bytes).replace(/[.,]0(?= )/, "");
+
 /** A transfer rate in the interface language: `640 KB/sn` (tr), `640 KB/s` (en). */
 export function formatSpeed(bytesPerSec: number): string {
   return `${formatBytes(bytesPerSec)}/${getT().common.perSecond}`;

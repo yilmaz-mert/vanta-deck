@@ -112,6 +112,14 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.driveConnect.alreadyOpen;
     case "cloud.consentNotWaiting":
       return e.driveConnect.notWaiting;
+    case "sgdb.keyRefused":
+      return e.sgdb.keyRefused;
+    case "sgdb.unreachable":
+      return e.sgdb.unreachable;
+    case "sgdb.busy":
+      return e.sgdb.busy;
+    case "sgdb.keyNotStored":
+      return e.sgdb.keyNotStored;
     case "launchArgs.control":
       return e.launchArgsControl;
     case "launchArgs.unclosedQuote":

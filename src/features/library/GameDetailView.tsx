@@ -23,6 +23,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { GameCloudSection } from "@/features/cloud-save/GameCloudSection";
+import { ReinstallRow } from "@/features/torrent";
 import { getT, useT } from "@/i18n";
 import { shownOrigin } from "@/lib/copies";
 import { hasStoreSwitch, isPackaged, ORIGIN_NAME, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
@@ -179,6 +180,7 @@ export function GameDetailView({ id }: { id: string }) {
           {isPackaged(game) ? null : <RunAsAdminRow game={game} />}
           <ShortcutRow key={`shortcut-${game.id}`} game={game} />
           <MoveGameRow key={`move-${game.id}`} game={game} />
+          <ReinstallRow key={`reinstall-${game.id}`} game={game} />
           <UninstallRow game={game} />
         </Panel>
 

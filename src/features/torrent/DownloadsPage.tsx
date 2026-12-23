@@ -20,7 +20,6 @@ import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { type CompletedDownload, dialogs, errorMessage, events, ipc, IpcCallError, type TorrentRow } from "@/lib/tauri";
 import { formatPercent, formatSpeed } from "@/lib/format";
 import { wayOn } from "@/lib/auto-install-notice";
-import { keepsResult } from "@/lib/install-progress";
 import { HISTORY_SECONDS, peaks } from "@/lib/speed-history";
 import { neverLoaded, rowBarState, rowRatio } from "@/lib/torrent-summary";
 import { cn } from "@/lib/utils";
@@ -107,12 +106,9 @@ export function DownloadsPage() {
     if (cameThrough && !deleting.current) setRemoving(null);
   }, [cameThrough]);
   const shared = useTorrents((s) => removing !== null && sharesFolder(removing.folder, s.rows ?? [], s.completed ?? []));
-  // The dialog follows the list and closes once the download is cleaned up; but while the setup files go by
-  // themselves after the install, its result stays until it is closed: the row loses its installer, then leaves.
+  // The install window stays until it is closed, also once its row has left the list.
   const [installFor, setInstallFor] = useState<CompletedDownload | null>(null);
   const listed = completed?.find((c) => c.id === installFor?.id) ?? null;
-  const seenTo = useTorrents((s) => s.install !== null && s.install.completedId === installFor?.id && keepsResult(s.install));
-  const installing = seenTo && (listed === null || listed.setups.length === 0) ? installFor : listed;
   const dragging = useTorrentDrop();
   useDownloadShortcuts();
 
@@ -182,8 +178,8 @@ export function DownloadsPage() {
         }
         onClose={() => setRemoving(null)}
       />
-      <InstallDialog item={installing?.kind === "ready" ? null : installing} setupThere={listed !== null && listed.setups.length > 0} onClose={() => setInstallFor(null)} />
-      <ReadyGameDialog item={installing?.kind === "ready" ? installing : null} onClose={() => setInstallFor(null)} />
+      <InstallDialog item={installFor?.kind === "ready" ? null : installFor} onClose={() => setInstallFor(null)} />
+      <ReadyGameDialog item={installFor?.kind === "ready" && listed?.kind === "ready" ? listed : null} onClose={() => setInstallFor(null)} />
     </div>
   );
 }

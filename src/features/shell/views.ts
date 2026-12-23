@@ -8,6 +8,7 @@ export const SettingsDialog = warmView(() => import("@/features/settings/Setting
 export const CatalogPage = warmView(() => import("@/features/catalog/CatalogPage").then((m) => m.CatalogPage));
 export const DownloadsPage = warmView(() => import("@/features/torrent/DownloadsPage").then((m) => m.DownloadsPage));
 export const ConfirmDialog = warmView(() => import("@/features/torrent/ConfirmDialog").then((m) => m.ConfirmDialog));
+export const CoverKeyDialog = warmView(() => import("@/features/library/CoverKeyDialog").then((m) => m.CoverKeyDialog));
 export const UninstallDialog = warmView(() => import("@/features/library/UninstallDialog").then((m) => m.UninstallDialog));
 export const MaintenancePage = warmView(() => import("@/features/maintenance-hub/MaintenancePage").then((m) => m.MaintenancePage));
 export const NetworkPage = warmView(() => import("@/features/network/NetworkPage").then((m) => m.NetworkPage));
@@ -34,6 +35,7 @@ export const WARM_UP = [
   NetworkPage,
   ConfirmDialog,
   UninstallDialog,
+  CoverKeyDialog,
   EditGameDialog,
   MoveGameDialog,
 ];

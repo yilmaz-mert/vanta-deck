@@ -33,8 +33,11 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
         .catch(() => {});
     void read();
     const stop = everyWhileVisible(() => void read(), REFRESH_MS);
+    // Back from making room: this line and a card that waits for it say the same.
+    window.addEventListener("focus", read);
     return () => {
       gone = true;
+      window.removeEventListener("focus", read);
       stop();
     };
   }, [settings?.downloadDir]);

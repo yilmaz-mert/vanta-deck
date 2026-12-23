@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leftoverSetups } from "../src/features/maintenance-hub/care.ts";
-import { gameIn, holdsLibraryGame, libraryLine, setupsOf, sharesFolder } from "../src/features/torrent/library-game.ts";
+import { gameIn, holdsLibraryGame, setupsOf, sharesFolder } from "../src/features/torrent/library-game.ts";
 import { endAfter, endOf, planOnReturn, removalView, sameWait, saveAdvice, uninstallBlock, whatStayed } from "../src/lib/uninstall-rules.ts";
 
 test("what keeps a game from being removed", () => {
@@ -168,20 +168,4 @@ test("the setup files a game was installed from, and nobody else's", () => {
   assert.deepEqual(found([shared("Hades II")]), [], "also when the library does not know the sequel");
   assert.deepEqual(found([shared("HADES")], [], [hades, two]), [1]);
   assert.deepEqual(found([item()], [], []), [], "the game left the library meanwhile");
-});
-
-test("what the result window says of the library", () => {
-  const report = (problemCount, filesOk = 5) => ({ problemCount, filesOk, filesMd5: 5 });
-  const done = (library, extra = {}) => ({ phase: "completed", library, report: null, ...extra });
-  assert.equal(libraryLine(done(null), null, true), "asking");
-  assert.equal(libraryLine(done("added"), "g", false), "added");
-  assert.equal(libraryLine(done("already"), "g", false), "already");
-  assert.equal(libraryLine(done("pick"), null, false), "pick");
-  assert.equal(libraryLine(done("pick"), "g", false), "added", "the user picked it since");
-  assert.equal(libraryLine(done("pick", { report: report(2) }), null, false), "damaged");
-  assert.equal(libraryLine(done("pick", { report: report(0, 4) }), null, false), "damaged");
-  assert.equal(libraryLine(done(null), null, false, true), "damaged", "the chain's check failed");
-  assert.equal(libraryLine(done("added"), null, false), null, "taken out since");
-  assert.equal(libraryLine(done("pick"), undefined, false), null, "the library is not read yet");
-  assert.equal(libraryLine({ ...done(null), phase: "uncertain" }, null, false), null);
 });

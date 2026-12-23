@@ -25,6 +25,8 @@ interface Prefs {
   brushMenu: boolean;
   /** How many Steam accounts Settings listed last, so that their place is kept until they are read. */
   steamAccountRows: number;
+  /** The library's suggestion to complete the covers was closed: not made again. */
+  coverLineClosed: boolean;
 }
 
 export interface AutoInstallPrefs {
@@ -68,12 +70,13 @@ interface UiState {
   showFreeSpaceAgain: () => void;
   setBrushMenu: (on: boolean) => void;
   setSteamAccountRows: (rows: number) => void;
+  closeCoverLine: () => void;
 }
 
 /** First time: off; when turned on, the setup files go once verified and the PC stays awake. */
 const DEFAULT_AUTO_INSTALL: AutoInstallPrefs = { on: false, wipeSetup: true, sleepAfter: false, shortcut: false };
 
-const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [], brushMenu: true, steamAccountRows: 1 };
+const DEFAULT_PREFS: Prefs = { sidebarStartsCollapsed: false, installRoot: null, hardwareDetails: false, autoInstall: DEFAULT_AUTO_INSTALL, freeSpaceHidden: [], brushMenu: true, steamAccountRows: 1, coverLineClosed: false };
 
 function readAutoInstall(value: unknown): AutoInstallPrefs {
   if (typeof value !== "object" || value === null) return DEFAULT_AUTO_INSTALL;
@@ -109,6 +112,7 @@ function readPrefs(persisted: unknown): Prefs {
     freeSpaceHidden: readIds("freeSpaceHidden" in prefs ? prefs.freeSpaceHidden : null),
     brushMenu: !("brushMenu" in prefs && prefs.brushMenu === false),
     steamAccountRows: readRows("steamAccountRows" in prefs ? prefs.steamAccountRows : null),
+    coverLineClosed: "coverLineClosed" in prefs && prefs.coverLineClosed === true,
   };
 }
 
@@ -141,6 +145,7 @@ export const useUiStore = create<UiState>()(
         set((s) => (s.prefs.freeSpaceHidden.includes(gameId) ? s : { prefs: { ...s.prefs, freeSpaceHidden: [...s.prefs.freeSpaceHidden, gameId] } })),
       showFreeSpaceAgain: () => set((s) => ({ prefs: { ...s.prefs, freeSpaceHidden: [] } })),
       setBrushMenu: (brushMenu) => set((s) => ({ prefs: { ...s.prefs, brushMenu } })),
+      closeCoverLine: () => set((s) => ({ prefs: { ...s.prefs, coverLineClosed: true } })),
       setSteamAccountRows: (rows) => set((s) => (s.prefs.steamAccountRows === readRows(rows) ? s : { prefs: { ...s.prefs, steamAccountRows: readRows(rows) } })),
     }),
     {

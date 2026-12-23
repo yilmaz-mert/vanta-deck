@@ -601,6 +601,10 @@ impl Torrents {
                 let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 (Source::File(path), title)
             }
+            InspectSource::Completed { id } => {
+                let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
+                (Source::Magnet(same_torrent(&record.info_hash)?), record.name)
+            }
         };
         self.begin(source, title)
     }
@@ -1465,7 +1469,7 @@ impl Torrents {
         Ok(freed)
     }
 
-    /// "Temizle" in the result window: the downloaded files of record `id` go
+    /// "Sil" at the end of an install: the downloaded files of record `id` go
     /// under the rules of [`Self::remove_completed`], the installed game stays.
     /// The record goes with them once the library has the game; until then it
     /// stays: it is the only trace of where the game is.
@@ -1841,10 +1845,16 @@ impl Torrents {
             let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or_else(|| folder.clone());
             let started = match options.engine {
                 InstallEngine::Wizard => {
+                    let created = !target.exists();
                     make_target(&target, installer::is_fresh_target(&target))?;
                     // Another maker's installer gets no switches: they could mean anything to it.
                     let args = if setup.inno { installer::inno_args(&target)? } else { String::new() };
-                    Started::Wizard(install_run::start_setup(&setup.setup, &repack, &args, options.priority_mode.start_priority())?)
+                    let running = install_run::start_setup(&setup.setup, &repack, &args, options.priority_mode.start_priority());
+                    if running.is_err() && created {
+                        // Nothing ran (the prompt was refused): no folder of ours is left behind. Only an empty one goes.
+                        drop(std::fs::remove_dir(&target));
+                    }
+                    Started::Wizard(running?)
                 }
                 InstallEngine::Arc => {
                     let start = EngineStart { id, name, repack: &repack, target: &target, started_at, runs_root: &runs_root, games };
@@ -2886,8 +2896,9 @@ fn prepare_auto(record: &CompletedRecord, target: &str, forbidden: &Forbidden) -
 /// Whether a game of `needed` bytes fits into `free` ones, by the engine's own
 /// rule: it keeps [`ENGINE_MARGIN`] free and refuses after the prompt.
 fn room_for(needed: Option<u64>, free: Option<u64>) -> Result<(), Halt> {
+    let needed = needed.map(|bytes| bytes.saturating_add(ENGINE_MARGIN));
     match (needed, free) {
-        (Some(needed), Some(free)) if free <= needed.saturating_add(ENGINE_MARGIN) => Err(Halt::Stop(AutoInstallStop::NoSpace)),
+        (Some(needed), Some(free)) if free <= needed => Err(Halt::NoRoom(needed)),
         _ => Ok(()),
     }
 }
@@ -2902,6 +2913,12 @@ fn total_ram() -> u64 {
     let Ok(mut system) = sysinfo::System::new() else { return 0 };
     system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
     system.total_memory()
+}
+
+/// The torrent of a finished download once more. Only its hash was kept, so who
+/// has it is found without a tracker.
+fn same_torrent(info_hash: &str) -> AppResult<String> {
+    magnet::parse(&format!("magnet:?xt=urn:btih:{info_hash}"))
 }
 
 /// Whether a process with this id runs now.
@@ -3698,6 +3715,14 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_download_is_asked_for_again_by_its_hash() -> AppResult<()> {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        assert!(same_torrent(hash)?.contains(hash));
+        assert!(same_torrent("not a hash").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn nothing_is_deleted_under_an_installer_that_is_still_open() -> AppResult<()> {
         use std::process::{Command, Stdio};
         let dir = crate::core::test_support::scratch("delete-open-setup")?;
@@ -3926,8 +3951,8 @@ mod tests {
     #[test]
     fn a_planned_install_asks_for_the_room_the_engine_will_ask_for() {
         const GB: u64 = 1024 * 1024 * 1024;
-        assert_eq!(room_for(Some(80 * GB), Some(50 * GB)), Err(Halt::Stop(AutoInstallStop::NoSpace)));
-        assert_eq!(room_for(Some(80 * GB), Some(81 * GB)), Err(Halt::Stop(AutoInstallStop::NoSpace)), "the engine keeps 1 GB free");
+        assert_eq!(room_for(Some(80 * GB), Some(50 * GB)), Err(Halt::NoRoom(81 * GB)));
+        assert_eq!(room_for(Some(80 * GB), Some(81 * GB)), Err(Halt::NoRoom(81 * GB)), "the engine keeps 1 GB free");
         assert_eq!(room_for(Some(80 * GB), Some(82 * GB)), Ok(()));
         assert_eq!(room_for(None, Some(1)), Ok(()), "the size is not known");
         assert_eq!(room_for(Some(80 * GB), None), Ok(()), "Windows does not say");

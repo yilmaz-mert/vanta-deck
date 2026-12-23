@@ -3,6 +3,7 @@ import { announceMain } from "@/app/arrival";
 import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
+import { useCoverKey } from "@/app/cover-key";
 import { ensureCoreStatus } from "@/app/core-status";
 import { ensureDeepSleep, replayMissed } from "@/app/deep-sleep";
 import { ensureQuitQuestion } from "@/app/quit";
@@ -40,6 +41,7 @@ import {
   CloudSavePage,
   CommandPalette,
   ConfirmDialog,
+  CoverKeyDialog,
   DownloadsPage,
   HardwarePage,
   LibraryPage,
@@ -133,6 +135,7 @@ export function MainShell() {
       <PaletteHost />
       <ConfirmHost />
       <UninstallHost />
+      <CoverKeyHost />
       <SleepHost />
       <QuitHost />
       <UpdateQuestion />
@@ -190,6 +193,19 @@ function UninstallHost() {
   return mounted ? (
     <Suspense fallback={null}>
       <UninstallDialog />
+    </Suspense>
+  ) : null;
+}
+
+/** Here: the suggestion, a game's artwork and Settings open the same window. */
+function CoverKeyHost() {
+  const open = useCoverKey((s) => s.reason !== null);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  return mounted ? (
+    <Suspense fallback={null}>
+      <CoverKeyDialog />
     </Suspense>
   ) : null;
 }

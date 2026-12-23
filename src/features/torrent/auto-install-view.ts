@@ -4,17 +4,18 @@
  * a finished download's `AutoInstallView` looks:
  * - `planEffects`: what a plan does after the install, for the running
  *   download's mark and its button.
- * - `chainSteps`: the strip `Kur · Doğrula · Kütüphane · Temizle` (+ `Uyut`),
- *   each step done, running, waiting or where it stopped. `Temizle` shows only
- *   when the setup files are to be deleted, `Uyut` only when sleep was asked.
+ * - `chainSteps`: the strip `Kurulum · Denetim · Kütüphane · Temizlik`
+ *   (+ `Uyku`), each step done, running, waiting or where it stopped.
+ *   `Temizlik` shows only when the setup files are to be deleted, `Uyku` only
+ *   when sleep was asked.
  * - `chainActions`: the buttons, left to right (the last one is the main one).
  *   A missed permission and a full drive go on with the same chain; every
  *   other stop opens the install window. All of them need the download's files
- *   (`DownloadFiles`): without them only "Vazgeç" is left.
- *   A finished one goes by the library as it is now, not as it answered then.
+ *   (`DownloadFiles`): without them only "Vazgeç" is left. A finished chain
+ *   has none: its card is an installed game's (`completed-card.ts`).
  * - `chainTone`: only a chain that stopped, or whose files are gone, is a
  *   warning; one that waits for the user is not.
- * - `chainSentence` / `doneParts`: what the status line says.
+ * - `chainSentence`: what the status line says.
  * Which change of stage is announced lives in `lib/auto-install-notice.ts`
  * (the torrents store uses it).
  */
@@ -82,18 +83,13 @@ export type DownloadFiles = "ok" | "noFolder" | "noSetup";
 const lacks = (stage: AutoInstallStage, files: DownloadFiles): files is Exclude<DownloadFiles, "ok"> =>
   files !== "ok" && (stage === "needsWizard" || stage === "stopped");
 
-export type ChainAction = "cancel" | "allow" | "retry" | "install" | "details" | "watch" | "openGame" | "addToLibrary";
+export type ChainAction = "cancel" | "allow" | "retry" | "makeRoom" | "install" | "details" | "watch";
 
 /**
  * The card's buttons, left to right; the last one is the main one. `cancel` only where Rust takes it.
- * `game`: the library's game in the chain's folder now (`null` = none, `undefined` = not known: the chain's
- * own answer counts).
+ * `fits`: the room a full drive lacked is there by now.
  */
-export function chainActions(
-  chain: Pick<AutoInstallView, "stage" | "stop" | "library" | "gameId">,
-  files: DownloadFiles = "ok",
-  game?: string | null,
-): ChainAction[] {
+export function chainActions(chain: Pick<AutoInstallView, "stage" | "stop">, files: DownloadFiles = "ok", fits = false): ChainAction[] {
   if (lacks(chain.stage, files)) return ["cancel"];
   switch (chain.stage) {
     case "queued":
@@ -106,14 +102,13 @@ export function chainActions(
       return ["cancel", "install"];
     case "stopped": {
       const again = retryOf(chain.stop);
+      // Until there is room, making some is the next step.
+      if (again === "retry" && !fits) return ["cancel", "retry", "makeRoom"];
       if (again !== null) return ["cancel", again];
       return chain.stop === "verifyFailed" ? ["cancel", "details"] : ["cancel", "install"];
     }
-    case "done":
-      if (game === undefined ? chain.gameId !== null : game !== null) return ["openGame"];
-      return game === null || chain.library === "pick" ? ["addToLibrary"] : [];
     default:
-      // permission, library, cleaning: a step is under way and cannot be called off.
+      // Done; or permission, library, cleaning: a step is under way and cannot be called off.
       return [];
   }
 }
@@ -130,21 +125,4 @@ export function chainSentence(chain: Pick<AutoInstallView, "stage" | "stop">, fi
   if (chain.stage === "needsWizard") return waitReason(chain.stop);
   if (chain.stage !== "stopped") return chain.stage;
   return chain.stop ?? "installFailed";
-}
-
-export type DonePart = "added" | "already" | "pick" | "wiped" | "unchecked";
-
-/** What a finished chain did after the install, in order; `game` as in `chainActions`. */
-export function doneParts(chain: Pick<AutoInstallView, "library" | "wiped" | "wipeSetup" | "unchecked">, game?: string | null): DonePart[] {
-  const parts: DonePart[] = [];
-  if (game === undefined) {
-    if (chain.library !== null) parts.push(chain.library);
-  } else if (game === null) {
-    // Added then and taken out since: there is nothing unclear about it.
-    if (chain.library === null || chain.library === "pick") parts.push("pick");
-  } else parts.push(chain.library === "already" ? "already" : "added");
-  if (chain.wiped) parts.push("wiped");
-  // They were to go, but nothing proved the game whole.
-  else if (chain.wipeSetup && chain.unchecked) parts.push("unchecked");
-  return parts;
 }

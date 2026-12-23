@@ -10,7 +10,7 @@ export const tray = {
   /** What the one piece of work under the games is doing. */
   work: {
     installing: "Kuruluyor",
-    wizard: "Kurulum sihirbazı açık",
+    wizard: "Kurulum penceresi açık",
     stopping: "Durduruluyor",
     downloading: "İndiriliyor",
     checking: "Denetleniyor",

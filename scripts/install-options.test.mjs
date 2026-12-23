@@ -3,20 +3,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildOptions,
-  canCleanPartial,
   chooseEngine,
   DEFAULT_PRIORITY,
   defaultInstallRoot,
-  endKind,
-  fallbackReason,
+  extrasOf,
+  gameFolderIn,
   initialSelection,
   isMissing,
+  isRefused,
   isTight,
   joinPath,
+  languageName,
+  languagesOf,
+  languageTag,
+  leftOut,
+  memoryChoices,
+  ownOnly,
   parentFolder,
-  runButtons,
+  sameFolderOn,
+  startSelection,
   toggleComponent,
-  wizardStep,
 } from "../src/features/torrent/install-options.ts";
 
 const comp = (name, over = {}) => ({ name, description: "", defaultOn: true, archivePresent: true, base: false, exclusive: false, ...over });
@@ -46,11 +52,12 @@ test("probe supported starts with the engine; unsupported or failed falls back t
   assert.equal(chooseEngine({ state: "ready", report: report() }), "arc");
   assert.equal(chooseEngine({ state: "ready", report: report({ supported: false }) }), "wizard");
   assert.equal(chooseEngine({ state: "error", message: "x" }), "wizard");
-  assert.equal(chooseEngine({ state: "loading" }), "wizard");
+  assert.equal(chooseEngine({ state: "none" }), "wizard", "no repack");
+  assert.equal(chooseEngine({ state: "loading" }), "arc", "expected, so the window does not turn twice");
   assert.equal(chooseEngine({ state: "ready", report: report() }, true), "wizard", "the engine could not unpack it before");
-  assert.equal(fallbackReason({ state: "error", message: "x" }), "failed");
-  assert.equal(fallbackReason({ state: "ready", report: report({ supported: false }) }), "unsupported");
-  assert.equal(fallbackReason({ state: "ready", report: report() }), null);
+  assert.equal(ownOnly({ state: "ready", report: report() }), false);
+  assert.equal(ownOnly({ state: "loading" }), false);
+  assert.equal(ownOnly({ state: "error", message: "x" }), true);
 });
 
 test("initial selection: base + defaults, never a missing archive", () => {
@@ -121,25 +128,6 @@ test("priority: balanced unless full power was picked, for both ways of installi
   }
 });
 
-test("engine run: only cancel (disabled once requested); wizard run: only dismiss", () => {
-  assert.deepEqual(runButtons({ engine: "arc", cancelRequested: false }), { cancel: true, cancelDisabled: false, dismiss: false });
-  assert.deepEqual(runButtons({ engine: "arc", cancelRequested: true }), { cancel: true, cancelDisabled: true, dismiss: false });
-  assert.deepEqual(runButtons({ engine: "wizard", cancelRequested: false }), { cancel: false, cancelDisabled: false, dismiss: true });
-});
-
-test("uncertain, interrupted and partialCleanable views", () => {
-  assert.equal(endKind({ phase: "uncertain", interrupted: false }), "uncertain");
-  assert.equal(endKind({ phase: "failed", interrupted: true }), "interrupted");
-  assert.equal(endKind({ phase: "completed", interrupted: true }), "completed", "it had ended well before the app closed");
-  assert.equal(wizardStep({ engine: "arc", phase: "completed", interrupted: true }), null);
-  assert.equal(canCleanPartial({ partialCleanable: true, phase: "cancelled" }), true);
-  assert.equal(canCleanPartial({ partialCleanable: true, phase: "uncertain" }), true);
-  assert.equal(canCleanPartial({ partialCleanable: false, phase: "failed" }), false);
-  assert.equal(wizardStep({ engine: "arc", phase: "failed", interrupted: false }), "recommended");
-  assert.equal(wizardStep({ engine: "arc", phase: "failed", interrupted: true }), "offered");
-  assert.equal(wizardStep({ engine: "wizard", phase: "failed", interrupted: false }), null);
-});
-
 test("the next game is proposed beside the last one, never inside its folder", () => {
   const silksong = "D:\\Games\\Hollow Knight - Silksong";
   // Remembered when an install starts: the folder around the game's own.
@@ -168,4 +156,57 @@ test("the folder around a game on a drive's root is the drive", () => {
   assert.equal(parentFolder("D:\\Hades\\"), "D:\\");
   assert.equal(parentFolder("D:\\"), "D:\\");
   assert.equal(joinPath("D:\\", "Hades II"), "D:\\Hades II");
+});
+
+test("the first language is the app's own when the download has it", () => {
+  const r = report();
+  assert.deepEqual(languagesOf(r).map((c) => c.name), ["english", "turkish"]);
+  assert.deepEqual([...startSelection(r, "tr")].sort(), ["base", "turkish"]);
+  assert.deepEqual([...startSelection(r, "en")].sort(), ["base", "english"]);
+  assert.deepEqual([...startSelection(r, "de")].sort(), ["base", "english"], "not there: the installer's own");
+  const alone = report({ missingArchives: ["turkish"] });
+  assert.deepEqual(languagesOf(alone), [], "one is no choice");
+  assert.deepEqual([...startSelection(alone, "tr")].sort(), ["base", "english"], "its files are not there");
+});
+
+test("what can be added, and what would be installed but was not downloaded", () => {
+  const r = report();
+  assert.deepEqual(extrasOf(r).map((c) => c.name), ["extras", "voice"]);
+  assert.deepEqual(leftOut(r).map((c) => c.name), ["voice"]);
+  assert.deepEqual(leftOut(report({ missingArchives: ["base"] })).map((c) => c.name), ["base", "voice"]);
+});
+
+test("languages as the user calls them", () => {
+  assert.equal(languageTag("English"), "en");
+  assert.equal(languageTag("Turkish language pack"), "tr");
+  assert.equal(languageTag("Bonus content"), null);
+  assert.equal(languageName("English", "tr"), "\u0130ngilizce");
+  assert.equal(languageName("Turkish", "en"), "Turkish");
+  assert.equal(languageName("Klingon", "tr"), "Klingon");
+});
+
+test("the same folder on another drive, and the game's folder in a picked one", () => {
+  assert.equal(sameFolderOn("E:\\", "D:\\Oyunlar\\Hades II"), "E:\\Oyunlar\\Hades II");
+  assert.equal(sameFolderOn("E:\\", "\\\\nas\\games\\Hades II"), "E:\\Hades II");
+  assert.equal(gameFolderIn("E:\\Games", "Hades II"), "E:\\Games\\Hades II");
+  assert.equal(gameFolderIn("E:\\Games\\hades ii\\", "Hades II"), "E:\\Games\\hades ii", "it is that folder already");
+});
+
+test("only what the engine is sure to refuse is not offered", () => {
+  const gb = 1024 ** 3;
+  const r = report({ outputBytes: 80 * gb, components: [comp("base", { base: true }), comp("bonus")] });
+  const all = initialSelection(r);
+  assert.equal(isRefused(r, all, 80.5 * gb, false), true, "it keeps 1 GB free");
+  assert.equal(isRefused(r, all, 82 * gb, false), false);
+  assert.equal(isRefused(r, all, null, false), false, "the free space is not known");
+  assert.equal(isRefused(r, new Set(["base"]), 60 * gb, false), false, "less than the size that was read");
+  assert.equal(isRefused(r, all, 60 * gb, true), false, "files that are there are written over");
+  assert.equal(isRefused(report({ outputBytes: null }), all, 1, false), false, "only a guess");
+});
+
+test("memory limits never above what the computer has", () => {
+  const gb = 1024 ** 3;
+  assert.deepEqual(memoryChoices(16 * gb), [2, 4, 8, 16]);
+  assert.deepEqual(memoryChoices(0), [2, 4, 8, 16], "not known");
+  assert.deepEqual(memoryChoices(64 * gb), [2, 4, 8, 16, 32]);
 });

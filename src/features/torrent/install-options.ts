@@ -1,10 +1,12 @@
 /**
  * Pure rules of the install dialog (no Tauri/React import, so `pnpm test`
  * runs them under Node).
- * - `chooseEngine`: the probe decides the starting engine; a probe that
- *   fails or says `supported: false` means the repack's own wizard, and so
- *   does a download this engine could not unpack before.
- * - `wizardStep`: whether the wizard is the way on after an engine run.
+ * - `ownOnly` / `chooseEngine`: the probe decides what installs it; a probe
+ *   that fails or says `supported: false` means the game's own setup window,
+ *   and so does, at first, a download this engine could not unpack before.
+ * - `startSelection`: what is chosen at first: the defaults, in the app's own
+ *   language when the download has it. `languagesOf` / `extrasOf`: what there
+ *   is to choose; `leftOut`: what would be installed but was not downloaded.
  * - `initialSelection` / `toggleComponent`: base components are locked,
  *   `exclusive` ones behave like radios, a component whose archive was not
  *   downloaded can never be chosen.
@@ -13,11 +15,13 @@
  *   Only the engine's install is followed by a check, so only it may delete
  *   the downloaded files; the shortcut goes with both.
  * - `defaultInstallRoot`: the folder games go into, never one game's own.
- * - `isTight`: whether the drive is too full for the unpacked game.
- * - `runButtons`: a running engine only offers "cancel"; a running wizard
- *   only offers "stop following".
+ * - `isTight`: whether the drive is too full for the unpacked game;
+ *   `isRefused`: whether the engine would then not even begin.
+ * - `sameFolderOn`: the game's folder on another drive.
+ * - `languageName`: a language as the user calls it, not as the installer does.
+ * What the window shows is decided in `install-view.ts`.
  */
-import type { ComponentOption, InstallEngine, InstallOptionsInput, InstallPriority, InstallProgress, ProbeReport } from "../../lib/tauri.ts";
+import type { ComponentOption, InstallEngine, InstallOptionsInput, InstallPriority, ProbeReport } from "../../lib/tauri.ts";
 
 export type ProbeState =
   /** No repack: only its own wizard can install it, nothing to ask the engine. */
@@ -26,19 +30,11 @@ export type ProbeState =
   | { state: "ready"; report: ProbeReport }
   | { state: "error"; message: string };
 
-/** Why the wizard is used instead of the engine (`null` = the engine is available). */
-export type FallbackReason = "unsupported" | "failed" | null;
+/** Only the game's own setup window can install it. */
+export const ownOnly = (probe: ProbeState): boolean => probe.state === "none" || probe.state === "error" || (probe.state === "ready" && !probe.report.supported);
 
-export function fallbackReason(probe: ProbeState): FallbackReason {
-  if (probe.state === "error") return "failed";
-  if (probe.state === "ready" && !probe.report.supported) return "unsupported";
-  return null;
-}
-
-/** The engine a dialog starts with once the probe answered. */
-export function chooseEngine(probe: ProbeState, engineFailed = false): InstallEngine {
-  return probe.state === "ready" && probe.report.supported && !engineFailed ? "arc" : "wizard";
-}
+/** What installs it unless the user says otherwise. While the probe runs the engine is expected, so the window does not turn twice. */
+export const chooseEngine = (probe: ProbeState, engineFailed = false): InstallEngine => (ownOnly(probe) || engineFailed ? "wizard" : "arc");
 
 /** Not selectable: its archive was not downloaded. */
 export const isMissing = (c: ComponentOption, missingArchives: readonly string[]): boolean =>
@@ -63,6 +59,25 @@ export function initialSelection(report: ProbeReport): Set<string> {
     }
   }
   return picked;
+}
+
+/** The languages there are to choose from; one is no choice. */
+export const languagesOf = (report: ProbeReport): ComponentOption[] => {
+  const there = report.components.filter((c) => c.exclusive && !isMissing(c, report.missingArchives));
+  return there.length > 1 ? there : [];
+};
+
+/** What can be left out or added besides the language; without its files it cannot be added. */
+export const extrasOf = (report: ProbeReport): ComponentOption[] => report.components.filter((c) => !c.exclusive && !isLocked(c));
+
+/** Would be installed by itself, but its files were not downloaded. */
+export const leftOut = (report: ProbeReport): ComponentOption[] => report.components.filter((c) => (c.defaultOn || isLocked(c)) && !c.exclusive && isMissing(c, report.missingArchives));
+
+/** `initialSelection`, in the language `tag` when the download has it. */
+export function startSelection(report: ProbeReport, tag: string): Set<string> {
+  const spoken = languagesOf(report).find((c) => languageTag(c.description || c.name) === tag);
+  const first = initialSelection(report);
+  return spoken ? toggleComponent(report, first, spoken.name) : first;
 }
 
 /**
@@ -103,6 +118,16 @@ export function isTight(freeBytes: number | null, totalBytes: number, outputByte
   return outputBytes === null ? freeBytes < totalBytes : freeBytes <= outputBytes + ENGINE_MARGIN;
 }
 
+/**
+ * The engine asks Windows first and then refuses to begin on such a drive, so
+ * "install anyway" would only cost a prompt. Not said of less than the default
+ * selection, nor of a folder that is there: what is in it is written over.
+ */
+export function isRefused(report: ProbeReport, selected: ReadonlySet<string>, freeBytes: number | null, folderExists: boolean): boolean {
+  if (report.outputBytes === null || folderExists || !isTight(freeBytes, 0, report.outputBytes)) return false;
+  return extrasOf(report).every((c) => !c.defaultOn || isMissing(c, report.missingArchives) || selected.has(c.name));
+}
+
 // ── Where the next game goes ──────────────────────────────────────────────
 
 const trimEnd = (path: string) => path.replace(/[\\/]+$/, "");
@@ -117,6 +142,15 @@ export function parentFolder(path: string): string {
   if (parent === "") return path;
   return /^[a-z]:$/i.test(parent) ? `${parent}\\` : parent;
 }
+
+/** The same folder on another drive: `D:\Oyunlar\X` on `E:\` → `E:\Oyunlar\X`. A folder on no drive (a network share) keeps only its last part. */
+export function sameFolderOn(mount: string, path: string): string {
+  const drive = mount.slice(0, 2);
+  return /^[a-z]:/i.test(path) ? `${drive}${path.slice(2)}` : joinPath(drive, trimEnd(path).split(/[\\/]/).pop() ?? "");
+}
+
+/** The game's folder inside `picked`; the folder picked itself when it is already called that. */
+export const gameFolderIn = (picked: string, name: string): string => (trimEnd(picked).toLowerCase().endsWith(`\\${name.toLowerCase()}`) ? trimEnd(picked) : joinPath(picked, name));
 
 const STEAM_GAMES = /[\\/]steamapps[\\/]common([\\/]|$)/i;
 
@@ -141,10 +175,15 @@ export function defaultInstallRoot(
 
 export type MemoryMode = "auto" | "custom";
 
+const GB = 1024 ** 3;
+
+/** Limits worth offering on a computer with this much memory (`0` = not known). */
+export const memoryChoices = (totalBytes: number): number[] => [2, 4, 8, 16, 32].filter((gb) => gb * GB <= (totalBytes || 16 * GB));
+
 /** The computer stays usable during an install unless the user asks for full power. */
 export const DEFAULT_PRIORITY: InstallPriority = "balanced";
 
-/** The setup page's two boxes. */
+/** The two boxes of the window. */
 export interface AfterInstall {
   wipeSetup: boolean;
   shortcut: boolean;
@@ -174,38 +213,22 @@ export function buildOptions(
 /** Runtimes the repack would install that this computer lacks. */
 export const missingRuntimes = (report: ProbeReport) => report.runtimes.filter((r) => !r.installed);
 
-export interface RunButtons {
-  /** "İptal Et" (`torrent_install_cancel`). */
-  cancel: boolean;
-  /** Disabled and shown as "Durduruluyor…". */
-  cancelDisabled: boolean;
-  /** "İzlemeyi Kapat" (`torrent_install_dismiss`). */
-  dismiss: boolean;
+// ── Languages ─────────────────────────────────────────────────────────────
+
+/** Languages as installers name them. */
+const TAGS: Record<string, string> = {
+  turkish: "tr", english: "en", german: "de", french: "fr", spanish: "es", italian: "it", russian: "ru", polish: "pl", japanese: "ja", korean: "ko", portuguese: "pt",
+};
+
+/** `English`, `English language pack` → `en`; anything else is not taken for a language. */
+export function languageTag(name: string): string | null {
+  const word = name.trim().toLowerCase().replace(/\s+(language|text|files|pack)(\s+(files|pack))?$/, "");
+  return TAGS[word] ?? null;
 }
 
-/** The 4.6c contract: an engine run is cancelled, a wizard run is only dismissed. */
-export function runButtons(install: Pick<InstallProgress, "engine" | "cancelRequested">): RunButtons {
-  if (install.engine === "arc") return { cancel: true, cancelDisabled: install.cancelRequested, dismiss: false };
-  return { cancel: false, cancelDisabled: false, dismiss: true };
+export function languageName(name: string, locale: string): string {
+  const tag = languageTag(name);
+  if (tag === null) return name;
+  const text = new Intl.DisplayNames([locale], { type: "language" }).of(tag) ?? name;
+  return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
 }
-
-export type EndKind = "completed" | "cancelled" | "failed" | "uncertain" | "interrupted";
-
-/** How the finished view names a run; an `interrupted` run is its own state, unless it had ended well before the app closed. */
-export function endKind(install: Pick<InstallProgress, "phase" | "interrupted">): EndKind {
-  if (install.interrupted && install.phase !== "completed") return "interrupted";
-  return install.phase === "running" ? "uncertain" : install.phase;
-}
-
-/**
- * The wizard after an engine run that did not finish: `recommended` once the
- * engine failed on its own, `offered` when the run was only cut off.
- */
-export function wizardStep(install: Pick<InstallProgress, "engine" | "phase" | "interrupted">): "recommended" | "offered" | null {
-  if (install.engine !== "arc" || install.phase === "completed") return null;
-  if (install.interrupted) return "offered";
-  return install.phase === "failed" ? "recommended" : null;
-}
-
-export const canCleanPartial = (install: Pick<InstallProgress, "partialCleanable" | "phase">): boolean =>
-  install.partialCleanable && install.phase !== "running";

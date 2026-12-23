@@ -43,6 +43,13 @@ export const errors = {
     alreadyOpen: "Google onayı zaten bekleniyor.",
     notWaiting: "Şu an beklenen bir Google onayı yok.",
   },
+  /** SteamGridDB (`library::artwork`). Only the first blames the key. */
+  sgdb: {
+    keyRefused: "SteamGridDB anahtarını tanımadı. Ayarlar > Kütüphane'den değiştirebilirsin.",
+    unreachable: "SteamGridDB'ye ulaşılamadı. İnternet bağlantını denetleyip yeniden dene.",
+    busy: "SteamGridDB şu an yanıt vermiyor. Biraz sonra yeniden dene.",
+    keyNotStored: "Anahtar bu bilgisayara kaydedilemedi. Yeniden dene.",
+  },
   launchArgsControl: "Başlatma argümanları satır sonu ya da denetim karakteri içeremez",
   launchArgsQuote: "Başlatma argümanlarında kapanmamış tırnak var",
   launchArgsTooLong: (max: number) => `Başlatma argümanları en fazla ${max} karakter olabilir`,

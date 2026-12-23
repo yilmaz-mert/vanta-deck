@@ -34,6 +34,9 @@ pub struct Game {
     /// `#rrggbb` derived from the cover (or hero) for the ambient glow.
     pub accent_color: Option<String>,
     pub steamgriddb_id: Option<i64>,
+    /// Every source of pictures answered for this title: a slot that is still
+    /// empty was looked for, not merely not reached yet.
+    pub art_looked: bool,
     /// With the time of the copies the user joined, and Steam's own where it
     /// is counted (`library::copies`). The column of that name holds only what
     /// this record was played.
@@ -403,7 +406,10 @@ pub struct ArtworkBatchReport {
     pub games: u32,
     /// Games that got at least one new image.
     pub updated: u32,
+    /// Games that got none because something could not be asked.
     pub failed: u32,
+    /// SteamGridDB does not know the stored key.
+    pub key_refused: bool,
 }
 
 #[cfg(test)]
@@ -423,6 +429,7 @@ mod tests {
             logo_path: None,
             accent_color: None,
             steamgriddb_id: None,
+            art_looked: false,
             total_playtime_secs: 0,
             last_played_at: None,
             is_favorite: false,

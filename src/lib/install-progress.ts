@@ -13,7 +13,6 @@
  *   user how a run ended, once per run. A planned one is told by its chain.
  * - `setupNews`: the moment to tell what became of the downloaded files that
  *   were to go after the install.
- * - `keepsResult`: its result window stays although the setup files went.
  * - `isDamaged` / `installedAs`: a completed run whose files did not check out.
  * - `landedElsewhere`: a wizard that closed well with nothing in its folder.
  * - `wizardFailure` words Inno Setup's exit code of a failed wizard run.
@@ -164,10 +163,6 @@ export function setupNews(prev: InstallProgress | null, next: InstallProgress): 
   const end = setupEnd(next.setupFate);
   return prev !== null && (prev.runId !== next.runId || setupEnd(prev.setupFate) !== null) ? null : end;
 }
-
-/** The setup files are going, went, or went in part by themselves: the result says so until it is closed. */
-export const keepsResult = (p: InstallProgress): boolean =>
-  p.phase === "completed" && (p.setupFate === "checking" || p.setupFate === "deleted" || p.setupFate === "failed");
 
 /**
  * The run still speaks for its download in `items`: not when that one was

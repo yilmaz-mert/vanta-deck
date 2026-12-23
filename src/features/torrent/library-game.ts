@@ -6,10 +6,8 @@
  * - `holdsLibraryGame`: whether any game lives there.
  * - `sharesFolder`: whether another download of the list has the same folder.
  * - `setupsOf`: the finished downloads whose files only a game's reinstall needs.
- * - `libraryLine`: what an install's result window says of the library.
  */
-import { isDamaged } from "../../lib/install-progress.ts";
-import type { CompletedDownload, InstallProgress } from "../../lib/tauri.ts";
+import type { CompletedDownload } from "../../lib/tauri.ts";
 
 type Place = { installDir: string; exePath: string };
 
@@ -107,25 +105,4 @@ export function setupsOf<C extends Pick<CompletedDownload, "folder" | "present" 
       gameIn(games, item.installed.folder, item.suggestedName)?.id === game.id &&
       surelyIts(own, item.installed.folder, item.suggestedName),
   );
-}
-
-export type LibraryLine = "asking" | "added" | "already" | "pick" | "damaged";
-
-/**
- * What the result window of a completed install says of the library. `game` =
- * the library's game there (`undefined` = not read yet), `asking` = its answer
- * is still to come, `checkFailed` = the check after the install found problems.
- */
-export function libraryLine(
-  install: Pick<InstallProgress, "phase" | "library" | "report">,
-  game: string | null | undefined,
-  asking: boolean,
-  checkFailed = false,
-): LibraryLine | null {
-  if (install.phase !== "completed" || game === undefined) return null;
-  if (game !== null) return install.library === "already" ? "already" : "added";
-  if (asking) return "asking";
-  // It was in the library, and was taken out since.
-  if (install.library === "added" || install.library === "already") return null;
-  return checkFailed || isDamaged(install.report) ? "damaged" : "pick";
 }

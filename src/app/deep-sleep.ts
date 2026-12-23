@@ -21,6 +21,7 @@ import { useCatalog } from "./catalog";
 import { backupNotice, linkedNotice, useCloud } from "./cloud";
 import { saveNotes, useExtrasDrafts } from "./extras-drafts";
 import { useGameMove } from "./game-move";
+import { coversWaiting } from "./library";
 import { ALL_NAV_ITEMS, type PageId } from "./navigation";
 import { keepUnseen, type Notice, notify, restoreHistory, showSummary, summarize, useNotices } from "./notices";
 import { quietLine } from "./play-quiet";
@@ -75,6 +76,8 @@ function busyHere(): boolean {
     useQuit.getState().items !== null ||
     useGameMove.getState().movingId !== null ||
     useReadyMove.getState().movingId !== null ||
+    // The run with the key saved a moment ago starts from here, after the one going on.
+    coversWaiting() ||
     // One after the other, from this page: the rest would never be added.
     useCatalog.getState().adding ||
     // The setup files of a deleted game go from here too, and its outcome is told here.

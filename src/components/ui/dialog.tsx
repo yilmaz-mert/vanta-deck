@@ -42,6 +42,7 @@ export function DialogContent({
   size = "md",
   className,
   resizes = false,
+  pinned = false,
   children,
 }: {
   /** A small picture before the title: which game this is about. */
@@ -51,6 +52,8 @@ export function DialogContent({
   size?: keyof typeof SIZES;
   className?: string;
   resizes?: boolean;
+  /** A click beside it does not close it: the user comes back to it from another window, often with a click. */
+  pinned?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
@@ -62,7 +65,7 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-50 bg-scrim" />
       <DialogPrimitive.Content
         asChild
-        onInteractOutside={staysForNotices}
+        onInteractOutside={pinned ? (e) => e.preventDefault() : staysForNotices}
         {...(description ? {} : { "aria-describedby": undefined })}
       >
         <Box

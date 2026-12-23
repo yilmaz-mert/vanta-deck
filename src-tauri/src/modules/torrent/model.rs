@@ -9,12 +9,14 @@ use crate::core::event_bus::InstallLibraryOutcome;
 /// Files listed in a preview; the rest is only counted.
 pub const PREVIEW_FILES: usize = 500;
 
-/// What the user asked to preview: a pasted magnet or a picked `.torrent` file.
+/// What the user asked to preview: a pasted magnet, a picked `.torrent` file, or
+/// a finished download once more (its files turned out damaged).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum InspectSource {
     Magnet { value: String },
     File { path: String },
+    Completed { id: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -283,6 +285,9 @@ pub struct AutoInstallView {
     /// Only when `stage` is `stopped` or `needsWizard` (there `None` = a plan
     /// of an older version, before the reason was kept).
     pub stop: Option<AutoInstallStop>,
+    /// `noSpace`: what the game's drive has to have free (`None` after a
+    /// restart: only the reason is kept).
+    pub needed_bytes: Option<u64>,
     /// The game's folder.
     pub target: String,
     /// What wiping deletes: the downloaded files.

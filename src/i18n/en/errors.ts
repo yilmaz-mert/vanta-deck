@@ -37,6 +37,12 @@ export const errors: Messages["errors"] = {
     alreadyOpen: "Google's approval is already being waited for.",
     notWaiting: "No Google approval is being waited for right now.",
   },
+  sgdb: {
+    keyRefused: "SteamGridDB doesn't know your key. You can change it in Settings > Library.",
+    unreachable: "SteamGridDB could not be reached. Check your internet connection and try again.",
+    busy: "SteamGridDB isn't answering right now. Try again in a little while.",
+    keyNotStored: "The key could not be saved on this PC. Try again.",
+  },
   launchArgsControl: "Launch arguments can't contain line breaks or control characters",
   launchArgsQuote: "A quote in the launch arguments is never closed",
   launchArgsTooLong: (max) => `Launch arguments can be at most ${max} characters`,

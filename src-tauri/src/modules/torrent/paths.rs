@@ -79,7 +79,8 @@ fn plain(path: PathBuf) -> PathBuf {
     }
 }
 
-fn is_forbidden(path: &Path, forbidden: &Forbidden, resolve: impl Fn(&Path) -> PathBuf) -> bool {
+/// Whether `path`, as written, is one of the `forbidden` folders (each looked at as `resolve` gives it).
+pub fn is_forbidden(path: &Path, forbidden: &Forbidden, resolve: impl Fn(&Path) -> PathBuf) -> bool {
     let wanted = parts(path);
     let inside = forbidden.trees.iter().any(|root| {
         let root = parts(&resolve(root));

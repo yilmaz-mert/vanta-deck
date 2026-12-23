@@ -7,7 +7,6 @@ import {
   chainSentence,
   chainSteps,
   chainTone,
-  doneParts,
   isChainBusy,
   planEffects,
 } from "../src/features/torrent/auto-install-view.ts";
@@ -21,6 +20,7 @@ const view = (patch = {}) => ({
   sleepAfter: false,
   waitingFor: null,
   problems: null,
+  neededBytes: null,
   library: null,
   gameId: null,
   wiped: false,
@@ -84,9 +84,11 @@ test("the way on: Kur for the wizard and failed installs, Ayrıntı for a failed
   assert.deepEqual(chainActions(view({ stage: "permission" })), []);
 });
 
-test("a missed permission and a full drive go on with the same chain", () => {
+test("a missed permission and a full drive go on with the same chain; on a full drive making room comes first", () => {
   assert.deepEqual(chainActions(view({ stage: "stopped", stop: "permissionDenied" })), ["cancel", "allow"]);
-  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "noSpace" })), ["cancel", "retry"]);
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "noSpace" })), ["cancel", "retry", "makeRoom"]);
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "noSpace" }), "ok", true), ["cancel", "retry"], "there is room by now");
+  assert.deepEqual(chainActions(view({ stage: "stopped", stop: "notEmpty" }), "ok", true), ["cancel", "install"], "room changes nothing else");
   for (const stop of [null, "installFailed", "verifyFailed", "noTarget", "notEmpty", "ownSetup", "missingFiles", "unsupported"]) assert.equal(retryOf(stop), null, String(stop));
 });
 
@@ -107,26 +109,8 @@ test("without the download's files the card says so, and names or shows no butto
   }
 });
 
-test("done: go to the game, or let the user pick the library entry", () => {
-  assert.deepEqual(chainActions(view({ stage: "done", library: "added", gameId: "g1" })), ["openGame"]);
-  assert.deepEqual(chainActions(view({ stage: "done", library: "already", gameId: "g1" })), ["openGame"]);
-  assert.deepEqual(chainActions(view({ stage: "done", library: "pick" })), ["addToLibrary"]);
-  assert.deepEqual(chainActions(view({ stage: "done" })), []);
-});
-
-test("done: the library as it is now counts, not as it answered then", () => {
-  const added = view({ stage: "done", library: "added", gameId: "g1" });
-  const pick = view({ stage: "done", library: "pick" });
-  assert.deepEqual(chainActions(pick, "ok", "g2"), ["openGame"], "added by the user since");
-  assert.deepEqual(doneParts(pick, "g2"), ["added"]);
-  assert.deepEqual(chainActions(added, "ok", null), ["addToLibrary"], "taken out since");
-  assert.deepEqual(doneParts(added, null), [], "nothing is unclear about which file starts it");
-  assert.deepEqual(doneParts(pick, null), ["pick"]);
-  assert.deepEqual(doneParts(view({ stage: "done" }), null), ["pick"]);
-  assert.deepEqual(chainActions(view({ stage: "done" }), "ok", null), ["addToLibrary"], "it never answered");
-  assert.deepEqual(chainActions(added, "ok", undefined), ["openGame"], "the library is not read yet");
-  assert.deepEqual(doneParts(view({ library: "already", gameId: "g1" }), "g1"), ["already"]);
-  assert.deepEqual(chainActions(view({ stage: "queued" }), "ok", "g1"), ["cancel"]);
+test("a chain that is through leaves the card to the game", () => {
+  for (const patch of [{ library: "added", gameId: "g1" }, { library: "pick" }, {}]) assert.deepEqual(chainActions(view({ stage: "done", ...patch })), []);
 });
 
 test("only a stopped chain is a warning; the wizard case is not", () => {
@@ -143,11 +127,6 @@ test("sentences follow the stage, a stop names its reason", () => {
   assert.equal(chainSentence(view({ stage: "stopped", stop: "notEmpty" })), "notEmpty");
   for (const stop of ["ownSetup", "missingFiles", "unsupported"]) assert.equal(chainSentence(view({ stage: "needsWizard", stop })), stop);
   assert.equal(chainSentence(view({ stage: "needsWizard" })), "unsupported", "a plan of an older version did not say");
-  assert.deepEqual(doneParts(view({ library: "added", wiped: true })), ["added", "wiped"]);
-  assert.deepEqual(doneParts(view({ library: "pick", wiped: false })), ["pick"]);
-  assert.deepEqual(doneParts(view()), []);
-  assert.deepEqual(doneParts(view({ library: "added", unchecked: true })), ["added", "unchecked"], "says why the setup files stayed");
-  assert.deepEqual(doneParts(view({ library: "added", unchecked: true, wipeSetup: false })), ["added"], "they were to stay");
 });
 
 test("busy stages show a loader", () => {

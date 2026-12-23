@@ -157,6 +157,8 @@ export interface Game {
   /** `#rrggbb` derived from the cover, for the ambient glow. */
   accentColor: string | null;
   steamgriddbId: number | null;
+  /** Every source of pictures answered for this title: an empty slot was looked for. */
+  artLooked: boolean;
   /** With the time of joined copies: add games up with `lib/copies.ts`, never with a plain sum. */
   totalPlaytimeSecs: number;
   lastPlayedAt: number | null;
@@ -512,7 +514,10 @@ export interface ArtworkProgress {
 export interface ArtworkBatchReport {
   games: number;
   updated: number;
+  /** Games that got none because something could not be asked. */
   failed: number;
+  /** SteamGridDB does not know the stored key. */
+  keyRefused: boolean;
 }
 
 // ── Appearance (mirror `core::appearance`) ─────────────────────────────────
@@ -847,7 +852,11 @@ export interface CatalogCover {
 // ── Torrent (Step 3.6) ────────────────────────────────────────────────────
 
 /** `model::InspectSource` — what to preview: a pasted magnet or a picked `.torrent`. */
-export type TorrentInspectSource = { kind: "magnet"; value: string } | { kind: "file"; path: string };
+export type TorrentInspectSource =
+  | { kind: "magnet"; value: string }
+  | { kind: "file"; path: string }
+  /** A finished download once more, by its record. */
+  | { kind: "completed"; id: number };
 
 export interface TorrentPreviewFile {
   /** Path inside the torrent, parts joined with `/`. */
@@ -1001,6 +1010,8 @@ export interface AutoInstallView {
   stage: AutoInstallStage;
   /** Set only when `stage` is `stopped` or `needsWizard` (there `null` = a plan of an older version). */
   stop: AutoInstallStop | null;
+  /** `noSpace`: what the game's drive has to have free; `null` after a restart. */
+  neededBytes: number | null;
   /** The game's folder. */
   target: string;
   /** Size of the downloaded files (what wiping deletes). */
@@ -2120,6 +2131,7 @@ interface Commands {
   steamgriddb_key_status: { args: NoArgs; result: boolean };
   set_steamgriddb_key: { args: { key: string }; result: void };
   delete_steamgriddb_key: { args: NoArgs; result: void };
+  open_steamgriddb_key_page: { args: NoArgs; result: null };
   fetch_missing_artwork: { args: NoArgs; result: ArtworkBatchReport };
   get_game_patch_notes: { args: { gameId: string; forceRefresh: boolean }; result: PatchNotes };
   open_patch_note: { args: { gameId: string; itemId: string }; result: null };
@@ -2492,6 +2504,8 @@ export const ipc = {
     keyStatus: () => call("steamgriddb_key_status", {}),
     setKey: (key: string) => call("set_steamgriddb_key", { key }),
     deleteKey: () => call("delete_steamgriddb_key", {}),
+    /** The site's key page in the browser; the address is fixed in Rust. */
+    openKeyPage: () => call("open_steamgriddb_key_page", {}),
   },
 
   /** Google Drive cloud save. Tokens and the client secret never come back from Rust. */
@@ -2587,7 +2601,7 @@ export const ipc = {
     completed: () => call("torrent_completed_list", {}),
     /** Bytes freed; files are deleted only with `deleteFiles` (only the torrent's own). */
     removeCompleted: (id: number, deleteFiles: boolean) => call("torrent_completed_remove", { id, deleteFiles }),
-    /** "Temizle" after an install: only the downloaded files go; the download stays listed while its game is not in the library. */
+    /** "Sil" at the end of an install: only the downloaded files go; the download stays listed while its game is not in the library. */
     deleteSetup: (id: number) => call("torrent_delete_setup", { id }),
     openCompletedFolder: (id: number) => call("torrent_completed_open_folder", { id }),
     /** Checks an install folder in Rust and reads its drive's free space. */
@@ -2954,6 +2968,7 @@ function isGame(p: unknown): p is Game {
     textOrNull(p.logoPath) &&
     textOrNull(p.accentColor) &&
     numOrNull(p.steamgriddbId) &&
+    bool(p.artLooked) &&
     num(p.totalPlaytimeSecs) &&
     numOrNull(p.lastPlayedAt) &&
     bool(p.isFavorite) &&
@@ -3167,6 +3182,7 @@ function isAutoInstallView(p: unknown): p is AutoInstallView {
     isRecord(p) &&
     AUTO_INSTALL_STAGES.some((stage) => stage === p.stage) &&
     (p.stop === null || AUTO_INSTALL_STOPS.some((stop) => stop === p.stop)) &&
+    (p.neededBytes === null || typeof p.neededBytes === "number") &&
     typeof p.target === "string" &&
     typeof p.setupBytes === "number" &&
     typeof p.wipeSetup === "boolean" &&

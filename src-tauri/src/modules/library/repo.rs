@@ -25,7 +25,8 @@ use crate::core::title::normalize_title;
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store, play_state, play_state_at, origin";
+     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store, play_state, play_state_at, origin, \
+     art_looked_at IS NOT NULL";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     let steam_app_id: Option<u32> = row.get(15)?;
@@ -43,6 +44,7 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         logo_path: row.get(7)?,
         accent_color: row.get(8)?,
         steamgriddb_id: row.get(9)?,
+        art_looked: row.get(25)?,
         total_playtime_secs: row.get(10)?,
         last_played_at: row.get(11)?,
         is_favorite: row.get(12)?,
@@ -1615,7 +1617,7 @@ mod tests {
             assert!(!match_steamgriddb_id(c, &ids[0], "Hdaes", 9)?);
             set_art_looked(c, &ids[0], "Hdaes", 1)?;
             let game = get_game(c, &ids[0])?;
-            assert_eq!((game.logo_path, game.steamgriddb_id), (None, None));
+            assert_eq!((game.logo_path, game.steamgriddb_id, game.art_looked), (None, None, false));
             assert_eq!(never_looked_up(c)?, ids, "the new name has not been asked for");
             assert!(match_steamgriddb_id(c, &ids[0], "Hades", 9)?);
             Ok(())
@@ -1657,6 +1659,7 @@ mod tests {
             assert_eq!(never_looked_up(c)?, [ids[2].clone(), ids[0].clone()]);
             set_art_looked(c, &ids[2], "Control", 5)?;
             assert_eq!(never_looked_up(c)?, [ids[0].clone()]);
+            assert!(get_game(c, &ids[2])?.art_looked && !get_game(c, &ids[0])?.art_looked);
 
             // Filled while another source gave no answer, then removed by the user.
             set_artwork(c, &ids[0], ArtworkKind::Cover, Some("auto.png"), SlotWrite::FillEmpty { title: "Hades".into() }, 6)?;

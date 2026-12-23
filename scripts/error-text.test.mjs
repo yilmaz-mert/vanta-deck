@@ -24,6 +24,14 @@ test("connection failure", () => {
   assert.equal(describeError("Sunucuya bağlanılamadı", coded, en), "Could not connect to the server");
 });
 
+test("a SteamGridDB that cannot be reached is not a wrong key", () => {
+  for (const code of ["sgdb.unreachable", "sgdb.busy", "sgdb.keyNotStored"]) {
+    assert.doesNotMatch(codedText({ code, params: {} }, tr), /tanımadı/);
+    assert.doesNotMatch(codedText({ code, params: {} }, en), /know your key/);
+  }
+  assert.match(codedText({ code: "sgdb.keyRefused", params: {} }, tr), /anahtarını tanımadı/);
+});
+
 test("torrent metadata timeout keeps its seconds", () => {
   const update = { state: "failed", message: "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir", code: "torrent.metadataTimeout", params: { secs: 25 } };
   assert.equal(describeError(update.message, readErrorCode(update), tr), "Meta veri 25 saniyede alınamadı; şu an paylaşan kimse olmayabilir");

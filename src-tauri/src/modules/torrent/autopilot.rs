@@ -164,6 +164,8 @@ struct Entry {
     seq: u64,
     stage: Stage,
     stop: Option<Stop>,
+    /// `NoSpace`: the bytes its drive has to have free.
+    needed: Option<u64>,
     waiting_for: Option<String>,
     problems: Option<u32>,
     library: Option<InstallLibraryOutcome>,
@@ -202,6 +204,8 @@ pub enum Halt {
     Later,
     /// It stopped, or needs the user (the reason says which).
     Stop(Stop),
+    /// The game does not fit: its drive has to have this many bytes free.
+    NoRoom(u64),
     /// Nothing in the download installs: its chain and plan go.
     Drop(PlanDrop),
 }
@@ -326,7 +330,7 @@ impl Autopilot {
                 self.push(ticket, stage_of(stop), Some(stop));
                 AfterDownload::OwnSetup
             }
-            Some(Halt::Later) | None => {
+            Some(Halt::Later | Halt::NoRoom(_)) | None => {
                 self.push(ticket, Stage::Queued, None);
                 AfterDownload::Install
             }
@@ -349,6 +353,7 @@ impl Autopilot {
             seq: self.next_seq,
             stage,
             stop,
+            needed: None,
             waiting_for: None,
             problems: None,
             library: None,
@@ -424,6 +429,10 @@ impl Autopilot {
         match halt {
             Halt::Later => entry.stage = Stage::Queued,
             Halt::Stop(stop) => entry.halt(stop),
+            Halt::NoRoom(needed) => {
+                entry.halt(Stop::NoSpace);
+                entry.needed = Some(needed);
+            }
             Halt::Drop(_) => self.entries.retain(|e| e.ticket.completed_id != completed_id),
         }
         true
@@ -558,6 +567,7 @@ impl Autopilot {
                 let view = AutoInstallView {
                     stage: e.stage,
                     stop: e.stop.filter(|_| matches!(e.stage, Stage::Stopped | Stage::NeedsWizard)),
+                    needed_bytes: e.needed.filter(|_| e.stop == Some(Stop::NoSpace)),
                     target: e.ticket.target.clone(),
                     setup_bytes: e.ticket.setup_bytes,
                     wipe_setup: e.ticket.wipe_setup,
@@ -661,7 +671,7 @@ pub fn restore(autopilot: &mut Autopilot, rows: Vec<super::repo::StoredPlan>, re
                     continue;
                 }
                 Some(Err(Halt::Stop(stop))) => (Stage::NeedsWizard, Some(stop)),
-                Some(Ok(()) | Err(Halt::Later)) => (Stage::NeedsWizard, Some(Stop::Unsupported)),
+                Some(Ok(()) | Err(Halt::Later | Halt::NoRoom(_))) => (Stage::NeedsWizard, Some(Stop::Unsupported)),
                 None => (Stage::NeedsWizard, None),
             },
             PlanState::Stopped => (Stage::Stopped, Some(row.stop.filter(|stop| stage_of(*stop) == Stage::Stopped).unwrap_or(Stop::InstallFailed))),
@@ -882,6 +892,20 @@ mod tests {
             assert!(!pilot.retry(1), "{stop:?} is for the install window");
         }
         assert!(!Autopilot::default().retry(1), "nothing there");
+    }
+
+    #[test]
+    fn a_full_drive_is_told_with_the_room_the_game_needs() {
+        let mut pilot = Autopilot::default();
+        queued(&mut pilot, 1, true, false);
+        pilot.pump(&free());
+        assert!(pilot.not_started(1, Halt::NoRoom(81)));
+        assert_eq!(view(&pilot, 1).map(|v| (v.stage, v.stop, v.needed_bytes)), Some((Stage::Stopped, Some(Stop::NoSpace), Some(81))));
+        assert!(pilot.retry(1));
+        assert_eq!(view(&pilot, 1).map(|v| v.needed_bytes), Some(None), "it is looked at again");
+        pilot.pump(&free());
+        pilot.not_started(1, Halt::Stop(Stop::PermissionDenied));
+        assert_eq!(view(&pilot, 1).map(|v| v.needed_bytes), Some(None));
     }
 
     #[test]

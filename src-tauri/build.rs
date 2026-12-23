@@ -80,6 +80,7 @@ const COMMANDS: &[&str] = &[
     "steamgriddb_key_status",
     "set_steamgriddb_key",
     "delete_steamgriddb_key",
+    "open_steamgriddb_key_page",
     "fetch_missing_artwork",
     "get_game_patch_notes",
     "open_patch_note",

@@ -1,5 +1,7 @@
+import { AnimatePresence, motion } from "framer-motion";
 import { CircleDashed, FilePlus2, FolderSearch, Gamepad2, Search, SearchX, Star, Store as StoreIcon } from "lucide-react";
 import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
+import { useCoverKey } from "@/app/cover-key";
 import { isStateSort, LIBRARY_SORTS, type LibrarySort, pickAndScan, selectGames, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
@@ -9,7 +11,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
+import { suggestedCovers } from "@/lib/cover-key";
+import { DUR, EASE_OUT } from "@/lib/motion";
 import { effectiveFilter, filterByStore, STORE_NAME, type StoreFilter, storeSources } from "@/lib/stores";
+import { CoverKeyLine } from "./CoverKeyLine";
 import { GameGrid } from "./GameGrid";
 import { useLibraryView } from "./library-view";
 import { StartChoices } from "./StartChoices";
@@ -64,6 +69,12 @@ function LibraryGridView() {
   // the old deferred query, so it neither filters and sorts again nor redraws
   // the grid; only the deferred render does, once.
   const visible = useMemo(() => filterByStore(selectGames(games, deferredQuery, sort), store), [games, deferredQuery, sort, store]);
+  // The suggestion stays under its own window, so the page behind does not move until that is closed.
+  const closed = useUiStore((s) => s.prefs.coverLineClosed);
+  const suggested = useLibrary((s) => suggestedCovers(s.games, { keyStored: s.sgdbConfigured, looking: s.artwork !== null, closed }));
+  const asking = useCoverKey((s) => s.reason === "covers");
+  const [line, setLine] = useState(suggested);
+  if (line !== suggested && !asking) setLine(suggested);
   const desktop = load !== "offline";
   // Known to be empty: only the first step stands on the page. Its buttons, the search and the sorting come with the first game.
   const empty = load !== "loading" && games.length === 0;
@@ -179,7 +190,19 @@ function LibraryGridView() {
           ) : null}
         </EmptyState>
       ) : (
-        <GameGrid games={visible} />
+        <>
+          <AnimatePresence initial={false} mode="popLayout">
+            {line > 0 ? (
+              <motion.div key="covers" exit={{ opacity: 0 }} transition={{ duration: DUR.fast }} className="mb-5">
+                <CoverKeyLine missing={line} />
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+          {/* The covers move up as the line goes. Measured only then: not on every scroll. */}
+          <motion.div layout="position" layoutDependency={line > 0} transition={{ duration: DUR.base, ease: EASE_OUT }}>
+            <GameGrid games={visible} />
+          </motion.div>
+        </>
       )}
       {finding ? <StoreFindDialog onClose={() => setFinding(false)} /> : null}
     </>

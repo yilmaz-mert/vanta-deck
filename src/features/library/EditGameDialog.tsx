@@ -1,8 +1,8 @@
-import { Ban, FileSearch, FolderOpen, ImageUp, ListX, RotateCcw, ScanSearch, TimerOff, X } from "lucide-react";
+import { Ban, FileSearch, FolderOpen, ImageUp, KeyRound, ListX, RotateCcw, ScanSearch, TimerOff, X } from "lucide-react";
 import { type FormEvent, lazy, type ReactNode, Suspense, useState } from "react";
+import { openCoverKey } from "@/app/cover-key";
 import { mutateGame, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
-import { useUiStore } from "@/app/ui-store";
 import { ignoreGame } from "@/app/uninstall";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
@@ -217,7 +217,8 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
   const t = useT();
   const e = t.library.edit;
   const sgdbConfigured = useLibrary((s) => s.sgdbConfigured);
-  const openSettings = useUiStore((s) => s.openSettings);
+  /** Without a key the small window comes first and then goes on to the pictures. */
+  const pick = (kind: ArtworkKind) => (sgdbConfigured === true ? onPick(kind) : openCoverKey("pick", () => onPick(kind)));
 
   const run = async (title: string, action: () => Promise<Game>) => {
     setBusy(true);
@@ -234,17 +235,9 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
     <div id="edit-panel-artwork" role="tabpanel" aria-labelledby="edit-tab-artwork" className="contents">
       <DialogBody className="pt-5">
         {sgdbConfigured === false ? (
-          <p className="mb-4 rounded-lg border border-hairline bg-canvas px-3.5 py-2.5 text-[12px] leading-relaxed text-muted-foreground">
-            <Rich
-              text={e.needKey}
-              values={{
-                settings: (
-                  <button type="button" className="text-brand underline-offset-2 hover:underline focus-visible:underline" onClick={() => openSettings("library")}>
-                    {e.settings}
-                  </button>
-                ),
-              }}
-            />
+          <p className="mb-5 flex items-start gap-2 text-[12px] leading-[18px] text-muted-foreground">
+            <KeyRound className="mt-[2px] size-3.5 shrink-0" aria-hidden />
+            {e.needKey}
           </p>
         ) : null}
         <div className="flex flex-col gap-6">
@@ -253,8 +246,8 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
             preview={<GameCover game={game} className="w-[132px] rounded-[10px] border border-hairline" />}
             game={game}
             busy={busy}
-            canSearch={sgdbConfigured === true}
-            onPick={onPick}
+            canSearch={sgdbConfigured !== null}
+            onPick={pick}
             onLocal={pickLocal}
             onClear={(kind) => run(e.imageRemoveFailed, () => ipc.artwork.clear(game.id, kind))}
           />
@@ -263,8 +256,8 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
             preview={<WidePreview path={game.heroPath} />}
             game={game}
             busy={busy}
-            canSearch={sgdbConfigured === true}
-            onPick={onPick}
+            canSearch={sgdbConfigured !== null}
+            onPick={pick}
             onLocal={pickLocal}
             onClear={(kind) => run(e.imageRemoveFailed, () => ipc.artwork.clear(game.id, kind))}
           />
@@ -273,8 +266,8 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
             preview={<WidePreview path={game.logoPath} contain />}
             game={game}
             busy={busy}
-            canSearch={sgdbConfigured === true}
-            onPick={onPick}
+            canSearch={sgdbConfigured !== null}
+            onPick={pick}
             onLocal={pickLocal}
             onClear={(kind) => run(e.imageRemoveFailed, () => ipc.artwork.clear(game.id, kind))}
           />

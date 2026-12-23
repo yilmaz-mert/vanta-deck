@@ -1,20 +1,18 @@
-import { FolderPlus, RefreshCw, ShieldCheck, Store as StoreIcon, Trash2, Undo2 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { FolderPlus, KeyRound, RefreshCw, Store as StoreIcon, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
   attempt,
   attemptDone,
-  fetchMissingArtwork,
   formatDate,
-  hasMissingArtwork,
   pickAndScan,
   requestScan,
   useLibrary,
 } from "@/app/library";
+import { openCoverKey } from "@/app/cover-key";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
@@ -32,32 +30,8 @@ import { accountLabels, pickedAfter } from "./steam-accounts";
 export function SteamGridDbSection() {
   const configured = useLibrary((s) => s.sgdbConfigured);
   const refreshKeyStatus = useLibrary((s) => s.refreshKeyStatus);
-  const [editing, setEditing] = useState(false);
-  const [key, setKey] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const t = useT().settings.library;
-  const showForm = configured === false || editing;
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const firstKey = configured === false;
-      await ipc.steamGridDb.setKey(key);
-      setKey("");
-      setEditing(false);
-      await refreshKeyStatus();
-      notify({ tone: "success", title: getT().settings.library.sgdbSaved, message: getT().settings.library.sgdbSavedHint });
-      // The first key: fill what is empty right away. Chosen images stay.
-      if (firstKey && useLibrary.getState().games.some(hasMissingArtwork)) void fetchMissingArtwork(true);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const remove = async () => {
     setBusy(true);
@@ -82,53 +56,26 @@ export function SteamGridDbSection() {
         }
       />
       <div className="px-5 pt-2 pb-5">
-        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.sgdbBody}</p>
-
-        {showForm ? (
-          <form onSubmit={(e) => void save(e)} className="mt-4 flex max-w-[560px] items-end gap-2">
-            <Field id="sgdb-key" label={t.apiKey} error={error} className="flex-1">
-              <Input
-                id="sgdb-key"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                placeholder={t.keyPlaceholder}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? "sgdb-key-error" : undefined}
-                className="numeric"
-              />
-            </Field>
-            <Button type="submit" variant="primary" disabled={busy || key.trim() === ""} className={error ? "mb-[22px]" : undefined}>
-              {busy ? <VantaLoader tone="mono" /> : <ShieldCheck />}
-              {t.verifyAndSave}
+        <p className="max-w-[68ch] text-[13px] leading-relaxed text-pretty text-muted-foreground">{configured === false ? t.sgdbNoKey : t.sgdbBody}</p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {configured === false ? (
+            <Button onClick={() => openCoverKey("settings")}>
+              <KeyRound />
+              {t.addKey}
             </Button>
-            {editing ? (
-              <Button onClick={() => setEditing(false)} disabled={busy} className={error ? "mb-[22px]" : undefined}>
-                {getT().common.cancel}
-              </Button>
-            ) : null}
-          </form>
-        ) : configured ? (
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <span
-              aria-label={t.keyHidden}
-              className="numeric inline-flex h-9 items-center rounded-lg border border-hairline bg-canvas px-3 text-[13px] tracking-[0.2em] text-muted-foreground"
-            >
-              ••••••••••••••••
-            </span>
-            <Button onClick={() => setEditing(true)} disabled={busy}>
+          ) : (
+            <Button disabled={configured === null || busy} onClick={() => openCoverKey("change")}>
+              <KeyRound />
               {t.change}
             </Button>
-            <Button variant="ghost" onClick={() => void remove()} disabled={busy} className="hover:text-destructive">
+          )}
+          <FetchArtworkButton />
+          {configured ? (
+            <Button variant="ghost" onClick={() => void remove()} disabled={busy} className="ml-auto hover:text-destructive">
               <Trash2 />
               {t.delete}
             </Button>
-          </div>
-        ) : null}
-        <div className="mt-4">
-          <FetchArtworkButton />
+          ) : null}
         </div>
       </div>
     </Panel>

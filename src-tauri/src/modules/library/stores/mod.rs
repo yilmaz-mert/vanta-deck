@@ -364,6 +364,7 @@ mod tests {
             logo_path: None,
             accent_color: None,
             steamgriddb_id: None,
+            art_looked: false,
             total_playtime_secs: 0,
             last_played_at: None,
             is_favorite: false,

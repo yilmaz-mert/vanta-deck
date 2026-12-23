@@ -7,7 +7,7 @@ import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/main
 import { formatBytes, formatEta, formatPercent, formatSize, formatSpeed } from "../src/lib/format.ts";
 import { getT, resolveLocale, setLocale } from "../src/i18n/index.ts";
 import { decodeAlpha } from "./ink-png.mjs";
-import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgress, justEnded, keepsResult, landedElsewhere, mergeInstall, runStillHolds, setupNews } from "../src/lib/install-progress.ts";
+import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgress, justEnded, landedElsewhere, mergeInstall, runStillHolds, setupNews } from "../src/lib/install-progress.ts";
 
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
   assert.equal(formatBytes(0), "0 B");
@@ -611,10 +611,8 @@ test("what became of the setup files is told once, when it is settled", () => {
   assert.equal(setupNews(at(4, "checking"), snap(2, 5, "running", { setupFate: "waiting" })), null, "another run");
 });
 
-test("a result stays while its setup files go, until the game is downloaded again", () => {
+test("a result speaks for its download until the game is downloaded again", () => {
   const at = (setupFate) => snap(1, 5, "completed", { completedId: 4, library: "added", setupFate });
-  assert.deepEqual(["checking", "deleted", "failed"].map((fate) => keepsResult(at(fate))), [true, true, true]);
-  assert.deepEqual(["waiting", "damaged", "unchecked", null].map((fate) => keepsResult(at(fate))), [false, false, false, false]);
   const run = (setupFate) => ({ ...at(setupFate), startedAt: 100 });
   const row = (id, completedAt) => ({ id, completedAt });
   assert.ok(runStillHolds(run("deleted"), []) && runStillHolds(run("deleted"), [row(4, 90), row(5, 200)]), "a late list too");

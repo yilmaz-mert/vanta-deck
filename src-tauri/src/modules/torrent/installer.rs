@@ -511,7 +511,8 @@ pub fn redist_components(names: &[String]) -> Vec<String> {
 
 /// Where a game may be installed: an absolute folder (it may not exist
 /// yet; its nearest existing parent is resolved and checked like a
-/// download folder), never a drive root or a system folder.
+/// download folder), never a drive root or a system folder. A new folder on
+/// the system drive is fine (`C:\Oyunlar\Oyun`): only the root itself is not.
 pub fn check_target(raw: &str, forbidden: &Forbidden) -> AppResult<PathBuf> {
     let refused = |why: &str| AppError::InvalidInput(format!("Kurulum klasörü kullanılamaz: {why}"));
     let path = PathBuf::from(raw.trim());
@@ -535,9 +536,14 @@ pub fn check_target(raw: &str, forbidden: &Forbidden) -> AppResult<PathBuf> {
     if is_link(&meta) || !meta.is_dir() {
         return Err(refused("bir klasör değil ya da bağlantı"));
     }
-    let base = paths::check_destination(&existing.to_string_lossy(), forbidden)
-        .map_err(|_| refused("sistem klasörlerine (Windows, Program Files, ProgramData) kurulamaz"))?;
+    let system = || refused("sistem klasörlerine (Windows, Program Files, ProgramData) kurulamaz");
+    let around = Forbidden { exactly: if missing.is_empty() { forbidden.exactly.clone() } else { Vec::new() }, trees: forbidden.trees.clone() };
+    let base = paths::check_destination(&existing.to_string_lossy(), &around).map_err(|_| system())?;
     let target = missing.iter().rev().fold(base, |path, part| path.join(part));
+    // Also a system folder that is not there yet.
+    if paths::is_forbidden(&target, forbidden, Path::to_path_buf) {
+        return Err(system());
+    }
     if !target.components().any(|c| matches!(c, Component::Normal(_))) {
         return Err(refused("sürücünün köküne kurulamaz; bir klasör seç"));
     }
@@ -1024,6 +1030,19 @@ mod tests {
         assert!(check_target(&format!("{drive}\\"), &forbidden).is_err(), "never a drive root");
         write(&base.join("file.txt"), b"x")?;
         assert!(check_target(&base.join("file.txt").to_string_lossy(), &forbidden).is_err());
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_folder_on_the_system_drive_takes_games_its_root_does_not() -> AppResult<()> {
+        // `base` stands for the system drive; its Program Files (x86) is not there.
+        let base = scratch("target-system-drive")?;
+        let forbidden = Forbidden { trees: vec![base.join("Program Files (x86)")], exactly: vec![base.clone()] };
+        let games = check_target(&base.join("Oyunlar").join("Balatro").to_string_lossy(), &forbidden)?;
+        assert!(games.ends_with(r"Oyunlar\Balatro"));
+        assert!(check_target(&base.to_string_lossy(), &forbidden).is_err(), "loose in the root");
+        assert!(check_target(&base.join("Program Files (x86)").join("Balatro").to_string_lossy(), &forbidden).is_err(), "a system folder that is not there yet");
         fs::remove_dir_all(base)?;
         Ok(())
     }

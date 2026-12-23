@@ -310,6 +310,12 @@ pub async fn set_steamgriddb_key(library: State<'_, Library>, key: String) -> Ap
     library.set_api_key(key).await
 }
 
+/// Opens SteamGridDB's key page in the browser; the address is fixed here.
+#[tauri::command]
+pub async fn open_steamgriddb_key_page(library: State<'_, Library>) -> AppResult<()> {
+    library.open_key_page().await
+}
+
 #[tauri::command]
 pub async fn delete_steamgriddb_key(library: State<'_, Library>) -> AppResult<()> {
     library.delete_api_key().await

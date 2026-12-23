@@ -10,6 +10,7 @@
  */
 import { create } from "zustand";
 import {
+  type ArtworkBatchReport,
   type ArtworkProgress,
   dialogs,
   errorMessage,
@@ -169,34 +170,75 @@ export async function pickAndScan(): Promise<void> {
 
 export const hasMissingArtwork = (g: Game) => g.coverPath === null || g.heroPath === null || g.logoPath === null;
 
+/** This page's run, for whoever asks during it. */
+let artworkRun: Promise<ArtworkBatchReport | null> | null = null;
 /** Another run was asked for during one. */
 let artworkAgain = false;
+/** Whether a window on screen says the result itself; a notice does otherwise. */
+let artworkTold: (() => boolean) | null = null;
 
 /**
  * Fills empty image slots of every game; images already set are never replaced.
  * `again`: during a run, start another after it (a run asks what it knew at its
- * start: a key saved meanwhile is only used by the next one).
+ * start: a key saved meanwhile is only used by the next one). `told`: asked at
+ * the end, whether the caller's window says the result, so that no notice does.
+ * Answers with the last run's report once its pictures are in the store; `null`:
+ * it broke off.
  */
-export async function fetchMissingArtwork(again = false): Promise<void> {
-  if (useLibrary.getState().artwork) {
+export function fetchMissingArtwork(again = false, told: (() => boolean) | null = null): Promise<ArtworkBatchReport | null> {
+  artworkTold = told ?? artworkTold;
+  if (artworkRun) {
     artworkAgain ||= again;
-    return;
+    return artworkRun;
   }
-  // Claim the slot at once so a second click cannot start another run.
-  useLibrary.setState({ artwork: { done: 0, total: useLibrary.getState().games.filter(hasMissingArtwork).length, title: "", finished: false } });
-  const t = getT().library.notices;
-  const report = await attempt(t.artworkFailed, () => ipc.artwork.fetchMissing());
-  useLibrary.setState({ artwork: null });
-  if (artworkAgain) {
-    artworkAgain = false;
-    return fetchMissingArtwork();
-  }
-  if (!report) return;
-  notify({
-    tone: report.failed > 0 ? "error" : "success",
-    title: report.updated > 0 ? t.artworkUpdated(report.updated) : t.noNewArtwork,
-    message: report.failed > 0 ? t.artworkSomeFailed(report.failed) : undefined,
+  artworkRun = runArtwork().finally(() => {
+    artworkRun = null;
+    artworkTold = null;
   });
+  return artworkRun;
+}
+
+/** A run is still to be started from this page. */
+export const coversWaiting = (): boolean => artworkAgain;
+
+async function runArtwork(): Promise<ArtworkBatchReport | null> {
+  // Started by this window before it slept: its end is heard from Rust.
+  if (useLibrary.getState().artwork) {
+    artworkAgain = true;
+    await new Promise<void>((resolve) => {
+      const off = useLibrary.subscribe((s) => {
+        if (s.artwork !== null) return;
+        off();
+        resolve();
+      });
+    });
+  }
+  const t = getT().library.notices;
+  let report: ArtworkBatchReport | null = null;
+  let failure: unknown = null;
+  do {
+    artworkAgain = false;
+    // Shown at once: a second click cannot start another run.
+    useLibrary.setState({ artwork: { done: 0, total: useLibrary.getState().games.filter(hasMissingArtwork).length, title: "", finished: false } });
+    try {
+      report = await ipc.artwork.fetchMissing();
+    } catch (e) {
+      report = null;
+      failure = e;
+    }
+    useLibrary.setState({ artwork: null });
+  } while (artworkAgain);
+  // The change events are still being collected: the pictures first, then the result.
+  await useLibrary.getState().refresh();
+  if (artworkTold?.()) return report;
+  if (!report) notify({ tone: "error", title: t.artworkFailed, message: errorMessage(failure) });
+  else
+    notify({
+      tone: report.failed > 0 ? "error" : "success",
+      title: report.updated > 0 ? t.artworkUpdated(report.updated) : t.noNewArtwork,
+      message: report.keyRefused ? getT().errors.sgdb.keyRefused : report.failed > 0 ? t.artworkSomeFailed(report.failed) : undefined,
+    });
+  return report;
 }
 
 // ── Derived views ─────────────────────────────────────────────────────────

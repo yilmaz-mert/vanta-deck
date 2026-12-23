@@ -55,7 +55,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
           title: m.gameMode.title,
           more: [m.gameMode.section.auto, ...Object.values(m.gameMode.parts), m.gameMode.choices.highPerformance, "DPI", "game mode", "oyun modu"],
         },
-        { id: "steamgriddb", title: "SteamGridDB", more: [l.apiKey, l.sgdbBody] },
+        { id: "steamgriddb", title: "SteamGridDB", more: [l.sgdbNoKey, l.sgdbBody] },
         { id: "stores", title: m.library.stores.settingsTitle, more: [m.library.findStores, "Steam", "Epic Games", "GOG", "Ubisoft Connect", "Xbox"] },
         { id: "scan-roots", title: l.scannedFolders, more: [l.addFolder, l.rescan, l.ignoredFolders] },
       ];

@@ -10,7 +10,7 @@ export const tray: Messages["tray"] = {
   bringForward: (title) => `Bring ${title} to the front`,
   work: {
     installing: "Installing",
-    wizard: "The setup wizard is open",
+    wizard: "The setup window is open",
     stopping: "Stopping",
     downloading: "Downloading",
     checking: "Checking",

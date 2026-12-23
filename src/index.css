@@ -866,6 +866,15 @@
   }
 }
 
+/*
+ * SteamGridDB's own button, as its sign-in page shows it: only inside the small
+ * drawing of that page, so the user knows the real one when it appears.
+ */
+:root {
+  --site-sgdb-button: #5fb2ee;
+  --site-sgdb-button-text: #0b0f14;
+}
+
 /* ── 01-A card language ─────────────────────────────────────────────────
  * Flat surfaces, a 1 px `--card-border` (a step above the inner `--hairline`
  * dividers), a 1 px top inner light (`--card-rim`) on dark palettes and a

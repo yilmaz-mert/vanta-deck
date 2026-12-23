@@ -4,7 +4,9 @@
 //! # Interface
 //! - [`SteamGridDb`] talks to the SteamGridDB v2 API with a caller-supplied
 //!   key (the key lives in Credential Manager; this type never stores it).
-//!   Without a key nobody calls it.
+//!   Without a key nobody calls it. A refused key, a site that cannot be
+//!   reached and one that is busy are told apart (`sgdb.*` codes): only the
+//!   first says anything about the key ([`is_key_refused`]).
 //! - [`SteamGridDb::download`] only fetches from SteamGridDB's CDN over HTTPS
 //!   (redirects may not leave SteamGridDB), streaming with a size cap.
 //! - [`ArtworkStore`] owns `$APPDATA/covers/{game_id}/`: it validates image
@@ -24,14 +26,16 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Rgba};
-use reqwest::Url;
+use reqwest::{StatusCode, Url, header};
 use serde::{Deserialize, Serialize};
 
 use super::model::ArtworkKind;
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::title::match_score;
 
 const API_BASE: &str = "https://www.steamgriddb.com/api/v2";
+/// Where a signed-in user makes and copies a key.
+pub const KEY_PAGE: &str = "https://www.steamgriddb.com/profile/preferences/api";
 /// Hosts images may be downloaded from. Must match the CSP `img-src` in
 /// `tauri.conf.json` (thumbnails load from here in the picker).
 const CDN_HOSTS: &[&str] = &["cdn2.steamgriddb.com"];
@@ -65,6 +69,41 @@ pub fn is_over_size_limit(err: &AppError) -> bool {
         AppError::Image(image::ImageError::Limits(_)) => true,
         AppError::InvalidInput(message) => message == TOO_BIG,
         _ => false,
+    }
+}
+
+const KEY_REFUSED: &str = "sgdb.keyRefused";
+
+fn key_refused() -> AppError {
+    AppError::InvalidCoded { message: "SteamGridDB bu anahtarı tanımadı.".into(), code: ErrorCode::new(KEY_REFUSED) }
+}
+
+fn busy() -> AppError {
+    AppError::RemoteCoded { message: "SteamGridDB şu an yanıt vermiyor.".into(), code: ErrorCode::new("sgdb.busy") }
+}
+
+/// SteamGridDB does not know the key: asking again with it is pointless.
+pub fn is_key_refused(err: &AppError) -> bool {
+    matches!(err, AppError::InvalidCoded { code, .. } if code.code == KEY_REFUSED)
+}
+
+/// The request got no whole answer. Without the address: it holds the game's name.
+fn no_answer(err: reqwest::Error) -> AppError {
+    let unreadable = err.is_decode();
+    tracing::warn!(error = %err.without_url(), "no answer from SteamGridDB");
+    if unreadable {
+        return busy();
+    }
+    AppError::RemoteCoded { message: "SteamGridDB'ye ulaşılamadı.".into(), code: ErrorCode::new("sgdb.unreachable") }
+}
+
+/// What a status other than success or 404 means; `json`: the API itself
+/// answered, not a firewall in front of it (its 403 says nothing about the key).
+fn refusal(status: StatusCode, json: bool) -> AppError {
+    match status {
+        StatusCode::UNAUTHORIZED => key_refused(),
+        StatusCode::FORBIDDEN if json => key_refused(),
+        _ => busy(),
     }
 }
 
@@ -182,48 +221,48 @@ impl SteamGridDb {
         Ok(url)
     }
 
-    async fn get<T: serde::de::DeserializeOwned>(&self, key: &str, url: Url) -> AppResult<Vec<T>> {
+    /// `retries`: how often it asks again when SteamGridDB says "too many requests".
+    async fn get<T: serde::de::DeserializeOwned>(&self, key: &str, url: Url, retries: u32) -> AppResult<Vec<T>> {
         let mut attempt = 0;
         let response = loop {
-            let response = self.http.get(url.clone()).bearer_auth(key).send().await?;
-            if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let response = self.http.get(url.clone()).bearer_auth(key).send().await.map_err(no_answer)?;
+            if response.status() != StatusCode::TOO_MANY_REQUESTS {
                 break response;
             }
             attempt += 1;
             let retry_after = response
                 .headers()
-                .get(reqwest::header::RETRY_AFTER)
+                .get(header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse().ok());
-            let Some(wait) = retry_delay(attempt, retry_after) else {
-                return Err(AppError::Remote("SteamGridDB istek sınırı aşıldı; biraz sonra yeniden dene".into()));
+            let Some(wait) = retry_delay(attempt, retry_after).filter(|_| attempt <= retries) else {
+                return Err(busy());
             };
             tracing::warn!(wait_secs = wait.as_secs(), "SteamGridDB rate limit");
             tokio::time::sleep(wait).await;
         };
         let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(AppError::Remote("SteamGridDB API anahtarı geçersiz".into()));
-        }
-        if status == reqwest::StatusCode::NOT_FOUND {
+        if status == StatusCode::NOT_FOUND {
             return Ok(Vec::new());
         }
-        let body: Envelope<T> = response.error_for_status()?.json().await?;
+        if !status.is_success() {
+            let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+            tracing::warn!(status = status.as_u16(), "SteamGridDB refused a request");
+            return Err(refusal(status, kind.starts_with("application/json")));
+        }
+        let body: Envelope<T> = response.json().await.map_err(no_answer)?;
         if !body.success {
-            let detail = body.errors.join(", ");
-            return Err(AppError::Remote(format!("SteamGridDB isteği başarısız: {detail}")));
+            tracing::warn!(detail = %body.errors.join(", "), "SteamGridDB could not answer a request");
+            return Err(busy());
         }
         Ok(body.data)
     }
 
-    /// `true` if SteamGridDB accepts `key`; `false` if it rejects it.
-    /// Network failures are errors, not a verdict.
-    pub async fn validate_key(&self, key: &str) -> AppResult<bool> {
-        match self.search(key, "portal").await {
-            Ok(_) => Ok(true),
-            Err(AppError::Remote(_)) => Ok(false),
-            Err(other) => Err(other),
-        }
+    /// Asks SteamGridDB whether it knows `key`. Somebody waits for the answer,
+    /// so a busy site is reported at once instead of asked again.
+    pub async fn check_key(&self, key: &str) -> AppResult<()> {
+        self.get::<RawGame>(key, Self::url(&["search", "autocomplete", "portal"], &[])?, 0).await?;
+        Ok(())
     }
 
     pub async fn search(&self, key: &str, term: &str) -> AppResult<Vec<SgdbGame>> {
@@ -231,7 +270,7 @@ impl SteamGridDb {
         if term.is_empty() {
             return Ok(Vec::new());
         }
-        let raw: Vec<RawGame> = self.get(key, Self::url(&["search", "autocomplete", term], &[])?).await?;
+        let raw: Vec<RawGame> = self.get(key, Self::url(&["search", "autocomplete", term], &[])?, MAX_RATE_LIMIT_RETRIES).await?;
         let games = raw
             .into_iter()
             .map(|g| SgdbGame { id: g.id, name: g.name, release_date: g.release_date, verified: g.verified })
@@ -254,7 +293,7 @@ impl SteamGridDb {
                 &[("types", "static"), ("mimes", "image/png,image/webp"), ("nsfw", "false")],
             )?,
         };
-        let mut raw: Vec<RawImage> = self.get(key, url).await?;
+        let mut raw: Vec<RawImage> = self.get(key, url, MAX_RATE_LIMIT_RETRIES).await?;
         raw.sort_by_key(|i| std::cmp::Reverse(image_rank(i)));
         Ok(raw
             .into_iter()
@@ -268,7 +307,7 @@ impl SteamGridDb {
         if !is_cdn_url(url) {
             return Err(AppError::InvalidInput("Yalnızca SteamGridDB görselleri indirilebilir".into()));
         }
-        let mut response = self.http.get(url).send().await?;
+        let mut response = self.http.get(url).send().await.map_err(no_answer)?;
         // A stopped redirect arrives as a 3xx: treat anything but 2xx as failure.
         if !response.status().is_success() {
             return Err(AppError::Remote(format!("Görsel indirilemedi (HTTP {})", response.status().as_u16())));
@@ -279,7 +318,7 @@ impl SteamGridDb {
         }
         // Stream so a missing/lying Content-Length cannot make us buffer more than the cap.
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await.map_err(no_answer)? {
             if (bytes.len() + chunk.len()) as u64 > MAX_DOWNLOAD_BYTES {
                 return Err(too_big());
             }
@@ -665,6 +704,28 @@ mod tests {
         assert_eq!([secs(1, None), secs(2, None), secs(3, None), secs(4, None)], [Some(2), Some(4), Some(8), None]);
         assert_eq!(secs(1, Some(5)), Some(5));
         assert_eq!(secs(1, Some(3600)), Some(30));
+    }
+
+    #[test]
+    fn only_the_sites_own_refusal_blames_the_key() {
+        assert!(is_key_refused(&refusal(StatusCode::UNAUTHORIZED, false)));
+        assert!(is_key_refused(&refusal(StatusCode::FORBIDDEN, true)));
+        assert!(!is_key_refused(&refusal(StatusCode::FORBIDDEN, false)), "a firewall's page");
+        for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::SERVICE_UNAVAILABLE] {
+            assert_eq!(refusal(status, true).code().map(|c| c.code).as_deref(), Some("sgdb.busy"));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_site_does_not_blame_the_key() -> AppResult<()> {
+        // A port nobody listens on: bound, then let go.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build()?;
+        let failed = http.get(format!("http://127.0.0.1:{port}/Hades")).send().await;
+        let err = failed.map_err(no_answer).err().ok_or_else(|| AppError::NotFound("failure".into()))?;
+        assert_eq!(err.code().map(|c| c.code).as_deref(), Some("sgdb.unreachable"));
+        assert!(!is_key_refused(&err));
+        Ok(())
     }
 
     #[test]

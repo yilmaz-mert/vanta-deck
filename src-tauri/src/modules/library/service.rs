@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Notify, Semaphore};
 
 use super::artwork::{
-    ArtworkOption, ArtworkStore, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, TONE_VERSION, is_over_size_limit,
+    ArtworkOption, ArtworkStore, KEY_PAGE, MAX_CANDIDATES, SgdbGame, SteamGridDb, StoredImage, TONE_VERSION, is_key_refused, is_over_size_limit,
 };
 use super::installed;
 use super::launcher::{self, Started, Target};
@@ -175,6 +175,8 @@ struct ArtSources {
     sgdb_failures: u32,
     /// There is (or may be) a key, but SteamGridDB is not asked any more.
     sgdb_left_out: bool,
+    /// …because it does not know the key.
+    key_refused: bool,
 }
 
 /// How the lookup of one game went.
@@ -196,11 +198,12 @@ impl ArtLookup {
 }
 
 impl ArtSources {
-    /// SteamGridDB answered, or did not.
-    fn note(&mut self, answered: bool) {
-        self.sgdb_failures = if answered { 0 } else { self.sgdb_failures + 1 };
-        if self.sgdb_failures >= ARTWORK_GIVE_UP_AFTER {
-            tracing::warn!("SteamGridDB keeps failing: the rest of this run goes to the stores");
+    /// SteamGridDB answered, or did not. A refused key is not asked with again.
+    fn note(&mut self, answer: &AppResult<()>) {
+        self.sgdb_failures = if answer.is_ok() { 0 } else { self.sgdb_failures + 1 };
+        self.key_refused = answer.as_ref().is_err_and(is_key_refused);
+        if self.key_refused || self.sgdb_failures >= ARTWORK_GIVE_UP_AFTER {
+            tracing::warn!(key_refused = self.key_refused, "SteamGridDB is left out: the rest of this run goes to the stores");
             self.sgdb_key = None;
             self.sgdb_left_out = true;
         }
@@ -2301,15 +2304,21 @@ impl Library {
         }
         let mut sources = self.art_sources().await;
         let mut failures_in_a_row = 0;
+        let mut found_nothing = false;
         for id in ids {
             let lookup = self.auto_artwork(&mut sources, &id).await.unwrap_or_else(|err| ArtLookup { failure: Some(err), ..ArtLookup::default() });
             if let Some(err) = &lookup.failure {
                 tracing::warn!(error = %err, game_id = %id, "automatic artwork lookup failed");
             }
             failures_in_a_row = if lookup.failed() && lookup.stores_failed { failures_in_a_row + 1 } else { 0 };
+            found_nothing |= !lookup.changed && lookup.failure.is_none();
             if failures_in_a_row >= ARTWORK_GIVE_UP_AFTER {
-                return; // offline: the next start looks again
+                break; // offline: the next start looks again
             }
+        }
+        // A picture announces itself; that there is none (`Game::art_looked`) would go unseen.
+        if found_nothing {
+            self.changed();
         }
     }
 
@@ -2318,7 +2327,7 @@ impl Library {
         if let Err(err) = &key {
             tracing::warn!(error = %err, "could not read the SteamGridDB key");
         }
-        ArtSources { sgdb_left_out: key.is_err(), sgdb_key: key.ok().flatten(), sgdb_failures: 0 }
+        ArtSources { sgdb_left_out: key.is_err(), sgdb_key: key.ok().flatten(), sgdb_failures: 0, key_refused: false }
     }
 
     /// Fills the empty slots of one game: from SteamGridDB when there is a
@@ -2339,7 +2348,7 @@ impl Library {
         let mut stores_failed = false;
         if let Some(key) = sources.sgdb_key.clone() {
             let answered = self.fill_from_sgdb(&key, &game, &mut missing, &mut changed).await;
-            sources.note(answered.is_ok());
+            sources.note(&answered);
             failure = answered.err();
         }
         if !missing.is_empty()
@@ -2381,6 +2390,10 @@ impl Library {
         };
         let mut failure = None;
         for kind in std::mem::take(missing) {
+            if failure.as_ref().is_some_and(is_key_refused) {
+                missing.push(kind);
+                continue;
+            }
             tokio::time::sleep(ARTWORK_PACE).await;
             match self.auto_fill_slot(key, game, kind, sgdb_id).await {
                 Ok(Some(filled)) => *changed |= filled,
@@ -2444,7 +2457,9 @@ impl Library {
             self.emit(ARTWORK_PROGRESS_EVENT, progress);
             let lookup = self.auto_artwork(&mut sources, &game.id).await?;
             report.updated += u32::from(lookup.changed);
-            report.failed += u32::from(lookup.failed());
+            // A game SteamGridDB was not asked about any more is not one it does not have.
+            report.failed += u32::from(lookup.failed() || (sources.sgdb_left_out && !lookup.changed));
+            report.key_refused = sources.key_refused;
             failures_in_a_row = if lookup.failed() && lookup.stores_failed { failures_in_a_row + 1 } else { 0 };
             if let Some(err) = lookup.failure {
                 tracing::warn!(error = %err, game_id = %game.id, "artwork lookup failed");
@@ -2577,17 +2592,23 @@ impl Library {
         Ok(self.api_key().await?.is_some())
     }
 
-    /// Validates `key` against SteamGridDB, then stores it. Invalid keys are
-    /// rejected and never stored.
+    /// The page that shows the user their key, in the browser.
+    pub async fn open_key_page(&self) -> AppResult<()> {
+        open_link(KEY_PAGE.to_owned()).await
+    }
+
+    /// Asks SteamGridDB about `key`, then stores it. Only a key it accepted is
+    /// stored; until then the one before stays.
     pub async fn set_api_key(&self, key: String) -> AppResult<()> {
         let key = key.trim().to_owned();
         if key.is_empty() || key.len() > 256 || key.chars().any(char::is_whitespace) {
             return Err(AppError::InvalidInput("API anahtarı biçimi geçersiz".into()));
         }
-        if !self.sgdb.validate_key(&key).await? {
-            return Err(AppError::InvalidInput("SteamGridDB bu API anahtarını kabul etmedi".into()));
-        }
-        blocking(move || secrets::set(SecretKey::SteamGridDbApiKey, &key)).await
+        self.sgdb.check_key(&key).await?;
+        blocking(move || secrets::set(SecretKey::SteamGridDbApiKey, &key)).await.map_err(|err| {
+            tracing::warn!(error = %err, "the SteamGridDB key could not be stored");
+            AppError::RemoteCoded { message: "Anahtar bu bilgisayara kaydedilemedi.".into(), code: ErrorCode::new("sgdb.keyNotStored") }
+        })
     }
 
     pub async fn delete_api_key(&self) -> AppResult<()> {
