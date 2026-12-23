@@ -33,6 +33,9 @@ pub enum SaveError {
     RestoreCut {
         /// Where the files it was about to overwrite were saved first.
         safety: Option<String>,
+        /// The id the backup carries, when it is not the game's own: it is
+        /// still among the unmatched ones then.
+        from: Option<String>,
     },
 }
 
@@ -41,6 +44,7 @@ pub enum SaveError {
 struct StoredCut {
     code: String,
     safety: Option<String>,
+    from: Option<String>,
 }
 
 impl SaveError {
@@ -48,11 +52,11 @@ impl SaveError {
     const RESTORE_CUT: &str = "cloud.restoreCut";
 
     /// The column holds a sentence, or for a cut-off restore the JSON
-    /// `{"code":"cloud.restoreCut","safety":"C:\\…"}`. Whatever is not that
-    /// JSON is a sentence, so a row an older version wrote still shows.
+    /// `{"code":"cloud.restoreCut","safety":"C:\\…","from":null}`. Whatever is
+    /// not that JSON is a sentence, so a row an older version wrote still shows.
     pub fn from_column(text: String) -> Self {
         match serde_json::from_str::<StoredCut>(&text) {
-            Ok(StoredCut { code, safety }) if code == Self::RESTORE_CUT => Self::RestoreCut { safety },
+            Ok(StoredCut { code, safety, from }) if code == Self::RESTORE_CUT => Self::RestoreCut { safety, from },
             _ => Self::Text(text),
         }
     }
@@ -60,8 +64,8 @@ impl SaveError {
     pub fn to_column(&self) -> AppResult<String> {
         match self {
             Self::Text(text) => Ok(text.clone()),
-            Self::RestoreCut { safety } => {
-                let stored = StoredCut { code: Self::RESTORE_CUT.into(), safety: safety.clone() };
+            Self::RestoreCut { safety, from } => {
+                let stored = StoredCut { code: Self::RESTORE_CUT.into(), safety: safety.clone(), from: from.clone() };
                 serde_json::to_string(&stored).map_err(|e| AppError::InvalidInput(e.to_string()))
             }
         }
@@ -85,7 +89,14 @@ impl SaveError {
     pub fn safety(&self) -> Option<&str> {
         match self {
             Self::Text(_) => None,
-            Self::RestoreCut { safety } => safety.as_deref(),
+            Self::RestoreCut { safety, .. } => safety.as_deref(),
+        }
+    }
+
+    pub fn from(&self) -> Option<&str> {
+        match self {
+            Self::Text(_) => None,
+            Self::RestoreCut { from, .. } => from.as_deref(),
         }
     }
 }
@@ -176,6 +187,8 @@ pub struct CloudGame {
     pub last_error_code: Option<ErrorCode>,
     /// …and for a cut-off restore, where the overwritten files were saved.
     pub last_error_safety: Option<String>,
+    /// The unmatched backup it was restoring, when it was not one of the game's own.
+    pub last_error_from: Option<String>,
     pub snapshot_count: u32,
     pub busy: bool,
     pub ignored: bool,
@@ -375,13 +388,16 @@ mod tests {
 
     #[test]
     fn a_cut_off_restore_is_a_code_in_the_error_column_and_a_sentence_stays_one() -> AppResult<()> {
-        for safety in [Some(r"C:\safe.tar.zst".to_owned()), None] {
-            let cut = SaveError::RestoreCut { safety: safety.clone() };
+        for (safety, from) in [(Some(r"C:\safe.tar.zst".to_owned()), None), (None, Some("old".to_owned()))] {
+            let cut = SaveError::RestoreCut { safety: safety.clone(), from: from.clone() };
             let column = cut.to_column()?;
             assert!(column.starts_with(r#"{"code":"cloud.restoreCut""#), "shipped rows hold this: {column}");
             assert_eq!(SaveError::from_column(column), cut);
             assert_eq!((cut.code(), cut.safety()), (Some(ErrorCode::new("cloud.restoreCut")), safety.as_deref()));
+            assert_eq!(cut.from(), from.as_deref());
         }
+        let short = SaveError::from_column(r#"{"code":"cloud.restoreCut","safety":null}"#.into());
+        assert_eq!(short, SaveError::RestoreCut { safety: None, from: None });
         // What an older version wrote, a failure of today and JSON of someone else.
         for text in ["Geri yükleme yarım kaldı; eski ve yeni kayıtlar karışmış olabilir.", "Ağ yok", r#"{"code":"other"}"#] {
             let read = SaveError::from_column(text.into());

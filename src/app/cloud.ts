@@ -241,11 +241,12 @@ export function showCloudGame(gameId: string): void {
 
 /**
  * Goes where one of the game's versions can be restored, and shows them: on the
- * game's own page, or for saves without a game under their row on Cloud Save.
+ * game's own page, for saves without a game under their row on Cloud Save, or
+ * there at the unmatched backup a cut-off restore was about.
  */
 export function showCloudVersions(gameId: string): void {
-  const { games, status } = useCloud.getState();
-  const place = versionsPlace(gameId, { games, connected: status?.connected ?? false });
+  const { games, unmatched, status } = useCloud.getState();
+  const place = versionsPlace(gameId, { games, unmatched, connected: status?.connected ?? false });
   if (place.on === "cloudSave") return showCloudGame(place.id);
   askFor(place.id);
   useUiStore.getState().openGame(place.id);

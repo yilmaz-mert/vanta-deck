@@ -105,8 +105,8 @@ export const cloud = {
     backup: "Yedekle",
     /** The row of a game whose restore was cut off: what to do, and its button. */
     restoreAgain: "Yeniden geri yükle",
-    restoreAgainOf: (title: string) => `${title}: sürümleri göster`,
-    restoreAgainHint: "Drive'daki sürümlerini açar; hangisine döneceğini orada seçersin.",
+    restoreAgainOf: (title: string) => `${title}: Drive'daki yedeğini göster`,
+    restoreAgainHint: "Drive'daki yedeğini gösterir; oradan yeniden geri yüklersin.",
     notLocated: (title: string) => `${title} için kayıt konumu bulunamadı`,
     onlineIgnored: (title: string) => `${title}: çevrimiçi oyun, yedekleme dışı bırakıldı`,
     unlocatedTitle: "Kayıt konumu bilinmeyen oyunlar",

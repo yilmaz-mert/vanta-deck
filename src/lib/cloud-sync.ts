@@ -2,7 +2,7 @@
  * What a cloud-save job's phase means, and which jobs on screen are really
  * over. Pure (no Tauri or React import): `pnpm test` runs it under Node.
  */
-import type { CloudGame, CloudStatus, SyncPhase, SyncProgress } from "./tauri";
+import type { CloudGame, CloudStatus, SyncPhase, SyncProgress, UnmatchedBackup } from "./tauri";
 
 /**
  * Every phase Rust can report. A `Record`, so that a phase missing here does
@@ -47,10 +47,21 @@ export interface VersionsPlace {
 /**
  * The game page only for a game that is known to be in the library, and while
  * Drive can be read: Cloud Save has every other row, and the way to connect.
+ * A cut-off restore of an unmatched backup leads to that backup: it is not
+ * among the game's own versions as long as it is unmatched.
  */
-export function versionsPlace(gameId: string, cloud: { connected: boolean; games: readonly Pick<CloudGame, "gameId">[] | null }): VersionsPlace {
-  const listed = cloud.games?.some((g) => g.gameId === gameId) ?? false;
-  return { on: listed && cloud.connected ? "game" : "cloudSave", id: gameId };
+export function versionsPlace(
+  gameId: string,
+  cloud: {
+    connected: boolean;
+    games: readonly Pick<CloudGame, "gameId" | "lastErrorFrom">[] | null;
+    unmatched: readonly Pick<UnmatchedBackup, "gameId">[];
+  },
+): VersionsPlace {
+  const game = cloud.games?.find((g) => g.gameId === gameId);
+  const from = cloud.unmatched.find((u) => u.gameId === game?.lastErrorFrom);
+  if (from) return { on: "cloudSave", id: from.gameId };
+  return { on: game && cloud.connected ? "game" : "cloudSave", id: gameId };
 }
 
 export type SyncJobs = Record<string, SyncProgress>;

@@ -514,6 +514,8 @@ export interface CloudGame {
   lastError: string | null;
   lastErrorCode: ErrorCode | null;
   lastErrorSafety: string | null;
+  /** For a cut-off restore of an unmatched backup: its `UnmatchedBackup.gameId`. */
+  lastErrorFrom: string | null;
   snapshotCount: number;
   busy: boolean;
   ignored: boolean;

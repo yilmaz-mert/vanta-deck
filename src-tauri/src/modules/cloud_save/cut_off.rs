@@ -26,6 +26,8 @@ pub struct CutOff {
     pub title: String,
     /// Where the files it was about to overwrite were saved first.
     pub safety: Option<PathBuf>,
+    /// The id the backup carries, when it is not this game's own (an unmatched one).
+    pub from: Option<String>,
 }
 
 #[derive(Debug)]
@@ -87,7 +89,7 @@ mod tests {
         let base = scratch("cut-off")?;
         let folder = base.join("marks");
         assert_eq!(left_behind(&folder)?, [], "no restore ever ran");
-        let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: Some(base.join("1.tar.zst")) };
+        let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: Some(base.join("1.tar.zst")), from: Some("old".into()) };
         let file = folder.join("Hades [g].json");
         drop(Mark::leave(&file, &restore)?);
         assert_eq!(left_behind(&folder)?, [], "it ended");

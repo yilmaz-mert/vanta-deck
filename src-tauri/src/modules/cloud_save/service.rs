@@ -1493,7 +1493,7 @@ impl CloudSave {
         let work = self.tmp_dir.join(format!("restore-{}", uuid::Uuid::new_v4()));
         let work_dir = work.clone();
         blocking(move || Ok(std::fs::create_dir_all(&work_dir)?)).await?;
-        let outcome = self.download_and_put_back(&game.id, snapshot_id, &expected_sha, &work).await;
+        let outcome = self.download_and_put_back(&game.id, snapshot_id, &expected_sha, &owner, &work).await;
         let _ = blocking(move || {
             let _ = std::fs::remove_dir_all(&work);
             Ok(())
@@ -1521,6 +1521,7 @@ impl CloudSave {
         game_id: &str,
         snapshot_id: &str,
         expected_sha: &str,
+        owner: &str,
         work: &Path,
     ) -> AppResult<(GameRef, Restored)> {
         let archive = work.join("snapshot.tar.zst");
@@ -1539,6 +1540,7 @@ impl CloudSave {
             staging: work.join("staging"),
             safety: self.backups_dir.join(&folder_name).join(safety_name),
             mark: self.marks_dir.join(format!("{folder_name}.json")),
+            from: (owner != game.id).then(|| owner.to_owned()),
             game: game.clone(),
         };
         let writing = Writing::begin(&self.writing);
@@ -1757,6 +1759,8 @@ struct PutBack {
     safety: PathBuf,
     /// The note that says a restore is changing files (`cut_off`).
     mark: PathBuf,
+    /// Whose backup it is, when it is not the game's own.
+    from: Option<String>,
 }
 
 #[derive(Debug)]
@@ -1784,7 +1788,7 @@ fn put_back(job: &PutBack, may_write: &dyn Fn() -> bool) -> AppResult<Restored> 
     let files = targets.iter().map(|t| (t.staged.as_path(), t.target.as_path()));
     let swap = Swap::prepare(files).map_err(|err| stopped(&err.into(), &[], safe))?;
     // Gone again when this ends, well or not; a power cut leaves it.
-    let restore = CutOff { game_id: job.game.id.clone(), title: job.game.title.clone(), safety: safety.clone() };
+    let restore = CutOff { game_id: job.game.id.clone(), title: job.game.title.clone(), safety: safety.clone(), from: job.from.clone() };
     let _mark = Mark::leave(&job.mark, &restore).map_err(|err| stopped(&err, &[], safe))?;
     if !may_write() {
         return Err(stopped(&AppError::Conflict(STARTED_MEANWHILE.into()), &[], safe));
@@ -1837,7 +1841,8 @@ fn stopped(cause: &AppError, stuck: &[PathBuf], safety: Option<&Path>) -> AppErr
 /// the very one the user is about to restore. An exit since then owes one, also
 /// while the note waits for a main window over several starts.
 fn note_cut_off(c: &rusqlite::Connection, restore: &CutOff, at: i64, now: i64) -> AppResult<()> {
-    let cut = SaveError::RestoreCut { safety: restore.safety.as_deref().map(|path| path.display().to_string()) };
+    let safety = restore.safety.as_deref().map(|path| path.display().to_string());
+    let cut = SaveError::RestoreCut { safety, from: restore.from.clone() };
     repo::settle_backup(c, &restore.game_id, at)?;
     repo::update_config(c, &restore.game_id, now, |cfg| cfg.last_error = Some(cut))?;
     Ok(())
@@ -2062,6 +2067,7 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
         last_error: cfg.last_error.as_ref().map(|error| error.message().to_owned()),
         last_error_code: cfg.last_error.as_ref().and_then(SaveError::code),
         last_error_safety: cfg.last_error.as_ref().and_then(SaveError::safety).map(str::to_owned),
+        last_error_from: cfg.last_error.as_ref().and_then(SaveError::from).map(str::to_owned),
         snapshot_count,
         busy,
         ignored: cfg.ignored,
@@ -2122,6 +2128,7 @@ mod tests {
                 staging: base.join("staging"),
                 safety: base.join("restore-backups").join("Hades [g]").join("1.tar.zst"),
                 mark: base.join("restore-marks").join("Hades [g].json"),
+                from: Some("old".into()),
             };
             Ok(Self { base, job })
         }
@@ -2169,7 +2176,9 @@ mod tests {
         let scene = Scene::new("restore-noted")?;
         let noted = || cut_off::left_behind(&scene.base.join("restore-marks"));
         let last_moment = || {
-            noted().is_ok_and(|found| found.first().is_some_and(|(_, r)| r.game_id == "g" && r.safety.as_ref() == Some(&scene.job.safety)))
+            noted().is_ok_and(|found| {
+                found.first().is_some_and(|(_, r)| r.game_id == "g" && r.safety.as_ref() == Some(&scene.job.safety) && r.from == scene.job.from)
+            })
         };
         assert!(put_back(&scene.job, &|| !last_moment()).is_err(), "refused, so the note was there");
         assert_eq!(noted()?, [], "nothing changed, nothing to tell");
@@ -2392,14 +2401,14 @@ mod tests {
         let db = database_with_game("g", "Hades")?;
         db.run_blocking(|c| {
             repo::owe_backup(c, "g", false, 10)?;
-            let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: Some(PathBuf::from(r"C:\safe.tar.zst")) };
+            let restore = CutOff { game_id: "g".into(), title: "Hades".into(), safety: Some(PathBuf::from(r"C:\safe.tar.zst")), from: Some("old".into()) };
             note_cut_off(c, &restore, 15, 20)?;
             assert_eq!(repo::owed_backups(c)?, []);
             // Played since, and the note still waits at the next start.
             repo::owe_backup(c, "g", false, 30)?;
             note_cut_off(c, &restore, 15, 40)?;
             assert_eq!(repo::owed_backups(c)?.len(), 1);
-            let cut = Some(SaveError::RestoreCut { safety: Some(r"C:\safe.tar.zst".into()) });
+            let cut = Some(SaveError::RestoreCut { safety: Some(r"C:\safe.tar.zst".into()), from: Some("old".into()) });
             assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error), cut);
             // A backup that fails does not unmix the saves; one that goes through is the user's answer.
             repo::set_backup_error(c, "g", "Ağ yok", 50)?;

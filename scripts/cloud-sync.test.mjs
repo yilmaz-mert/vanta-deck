@@ -27,12 +27,19 @@ test("a cancelled backup is over; a restore is at work but cannot be stopped", (
 });
 
 test("the versions open on the game page only for a game the library holds, while Drive is connected", () => {
-  const games = [{ gameId: "hades" }];
-  assert.deepEqual(versionsPlace("hades", { games, connected: true }), { on: "game", id: "hades" });
+  const games = [{ gameId: "hades", lastErrorFrom: null }];
+  const unmatched = [{ gameId: "old" }];
+  assert.deepEqual(versionsPlace("hades", { games, unmatched, connected: true }), { on: "game", id: "hades" });
   // Saves without a game, a game that left the library, and a list that was not read yet.
-  assert.deepEqual(versionsPlace("gone", { games, connected: true }), { on: "cloudSave", id: "gone" });
-  assert.equal(versionsPlace("hades", { games: null, connected: true }).on, "cloudSave");
-  assert.equal(versionsPlace("hades", { games, connected: false }).on, "cloudSave");
+  assert.deepEqual(versionsPlace("gone", { games, unmatched, connected: true }), { on: "cloudSave", id: "gone" });
+  assert.equal(versionsPlace("hades", { games: null, unmatched, connected: true }).on, "cloudSave");
+  assert.equal(versionsPlace("hades", { games, unmatched, connected: false }).on, "cloudSave");
+});
+
+test("a cut-off restore of an unmatched backup leads to that backup until it is the game's own", () => {
+  const cut = { connected: true, games: [{ gameId: "hades", lastErrorFrom: "old" }] };
+  assert.deepEqual(versionsPlace("hades", { ...cut, unmatched: [{ gameId: "other" }, { gameId: "old" }] }), { on: "cloudSave", id: "old" });
+  assert.deepEqual(versionsPlace("hades", { ...cut, unmatched: [{ gameId: "other" }] }), { on: "game", id: "hades" });
 });
 
 test("a job Rust no longer knows leaves the screen, a waiting one does not", () => {

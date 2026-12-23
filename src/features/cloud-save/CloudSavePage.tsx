@@ -516,9 +516,14 @@ function UnmatchedRow({
 }) {
   const p = useT().cloud.page;
   const games = useLibrary((s) => s.games);
-  const [target, setTarget] = useState(backup.suggestedGameId ?? "");
+  // The game a restore of this backup was cut off in, before one of the same name.
+  const cutOffIn = useCloud((s) => s.games?.find((g) => g.lastErrorFrom === backup.gameId)?.gameId);
+  const [picked, setPicked] = useState<string | null>(null);
+  const target = picked ?? cutOffIn ?? backup.suggestedGameId ?? "";
   const [linking, setLinking] = useState(false);
   const targetGame = games.find((g) => g.id === target);
+  const row = useRef<HTMLLIElement>(null);
+  const focus = useAskedFor(backup.gameId, row);
   const link = async () => {
     if (!targetGame) return;
     setLinking(true);
@@ -529,7 +534,8 @@ function UnmatchedRow({
   const selectId = `unmatched-${backup.gameId}`;
   const played = backup.playtimeSecs ? formatPlaytime(backup.playtimeSecs) : null;
   return (
-    <li className="flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
+    <li ref={row} className="relative flex flex-wrap items-center gap-3 border-b border-hairline py-3 last:border-b-0">
+      <Glow focus={focus} className="-inset-x-3" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] font-medium text-foreground">{backup.title}</p>
         <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
@@ -550,7 +556,7 @@ function UnmatchedRow({
       <Select
         id={selectId}
         value={target}
-        onValueChange={setTarget}
+        onValueChange={setPicked}
         className="w-[220px]"
         options={[{ value: "", label: p.pickGame }, ...games.map((g) => ({ value: g.id, label: g.title }))]}
       />
