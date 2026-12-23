@@ -85,9 +85,10 @@ export const hardware: Messages["hardware"] = {
       "It reaches the motherboard through the official, signed PawnIO driver. No downloaded file is installed unless its SHA-256 and size match.",
       "The files go to %ProgramFiles%\\Vanta Deck\\hardware\\, where only administrators can write.",
       "Failsafe: at a critical temperature the fans go to full speed; if the service stops or crashes, the motherboard takes them back.",
-      "If you use another fan program such as FanControl, close it and restart the computer first; otherwise its speed is taken for the motherboard's setting.",
       "0 RAM / 0 CPU while off: it runs only when you start it; later you can choose to start it with Windows.",
     ],
+    otherProgram:
+      "If you use another fan program such as FanControl, close it and restart the computer first; otherwise its speed is taken for the motherboard's setting.",
     install: "Install Hardware Service",
     installing: "Downloading and installing…",
     note: "Windows asks for administrator approval once. After that, starting and stopping needs none; installing does not start the service.",

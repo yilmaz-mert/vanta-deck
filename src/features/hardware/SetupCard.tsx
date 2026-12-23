@@ -1,4 +1,4 @@
-import { Check, Download } from "lucide-react";
+import { Check, Download, Info } from "lucide-react";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { useT } from "@/i18n";
@@ -22,11 +22,17 @@ export function SetupCard({ pawnioVersion }: { pawnioVersion: string | null }) {
             </li>
           ))}
         </ul>
-        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-hairline pt-4">
-          <BusyButton busy={installing} icon={<Download aria-hidden />} variant="primary" disabled={busy !== null} onClick={() => void installHardware()}>
-            {t.install}
-          </BusyButton>
-          <p className="max-w-[52ch] text-[12px] leading-relaxed text-faint">{t.note}</p>
+        <div className="mt-5 border-t border-hairline pt-4">
+          <p className="flex max-w-[72ch] gap-2.5 text-[13px] leading-relaxed text-foreground">
+            <Info className="mt-[3px] size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+            {t.otherProgram}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2.5">
+            <BusyButton busy={installing} icon={<Download aria-hidden />} variant="primary" disabled={busy !== null} onClick={() => void installHardware()}>
+              {t.install}
+            </BusyButton>
+            <p className="max-w-[52ch] text-[12px] leading-relaxed text-faint">{t.note}</p>
+          </div>
         </div>
       </div>
     </Panel>

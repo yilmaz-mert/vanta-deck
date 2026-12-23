@@ -89,9 +89,11 @@ export const hardware = {
       "Anakarta resmi, imzalı PawnIO sürücüsü üzerinden erişir. İndirilen dosyalar SHA-256 özeti ve boyutu tutmadan kurulmaz.",
       "Dosyalar %ProgramFiles%\\Vanta Deck\\hardware\\ klasörüne konur; oraya yalnızca yöneticiler yazabilir.",
       "Güvenlik ağı: kritik sıcaklıkta fanlar tam hıza çıkar; servis durursa ya da çökerse anakart yönetimi geri alır.",
-      "FanControl gibi başka bir fan programı kullanıyorsan önce onu kapat ve bilgisayarı yeniden başlat; yoksa onun hızı anakartın ayarı sanılır.",
       "Kapalıyken 0 RAM / 0 CPU: sen başlatmadıkça çalışmaz; istersen sonra Windows açılışında başlatmayı seçebilirsin.",
     ],
+    /** The one thing to do before pressing Install: its own line above the button. */
+    otherProgram:
+      "FanControl gibi başka bir fan programı kullanıyorsan önce onu kapat ve bilgisayarı yeniden başlat; yoksa onun hızı anakartın ayarı sanılır.",
     install: "Donanım Servisini Kur",
     installing: "İndiriliyor ve kuruluyor…",
     note: "Windows bir kez yönetici onayı ister. Sonra başlatmak ve durdurmak onay istemez; kurulum servisi kendiliğinden başlatmaz.",
