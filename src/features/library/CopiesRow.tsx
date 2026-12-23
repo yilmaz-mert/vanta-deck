@@ -1,7 +1,7 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { attemptDone, formatPlaytime, useLibrary } from "@/app/library";
 import { Button } from "@/components/ui/button";
-import { getT, useT } from "@/i18n";
+import { getT, type Messages, useT } from "@/i18n";
 import { type CopiesRow as Row, copiesRow } from "@/lib/copies";
 import { sourceName } from "@/lib/stores";
 import { type Game, ipc, type OtherCopy, type PlaytimePart } from "@/lib/tauri";
@@ -14,14 +14,28 @@ import { type Game, ipc, type OtherCopy, type PlaytimePart } from "@/lib/tauri";
 export function CopiesRow({ game }: { game: Game }) {
   const c = useT().library.copies;
   const [saving, setSaving] = useState(false);
+  const [answered, setAnswered] = useState(false);
+  const whole = useRef<HTMLDivElement>(null);
+  /** The button of the answer that is being stored, while it had the focus. */
+  const pressed = useRef<HTMLElement | null>(null);
+  // It lost the focus when it went quiet, and may be gone since: the row keeps it.
+  useEffect(() => {
+    if (saving || pressed.current === null) return;
+    const button = pressed.current.isConnected ? pressed.current : whole.current?.querySelector("button");
+    pressed.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) button?.focus();
+  }, [saving]);
   const row = copiesRow(game.copies);
   if (row === null) return null;
 
   const answer = async (same: boolean) => {
+    const focused = document.activeElement;
+    pressed.current = focused instanceof HTMLElement && whole.current?.contains(focused) ? focused : null;
     setSaving(true);
     const stored = await attemptDone(getT().library.copies.failed, () => ipc.library.answerCopies(game.id, row.others, same));
     // The buttons stay quiet until the page shows the answer.
     if (stored) await useLibrary.getState().refresh();
+    setAnswered(stored);
     setSaving(false);
   };
   const button = (label: string, same: boolean, variant: "secondary" | "ghost", title?: string) => (
@@ -31,7 +45,11 @@ export function CopiesRow({ game }: { game: Game }) {
   );
 
   return (
-    <div data-copies={row.kind} className="mt-auto flex h-20 flex-col justify-center gap-0.5 border-t border-hairline px-5 text-[12px] leading-[18px] text-muted-foreground">
+    <div ref={whole} data-copies={row.kind} className="relative mt-auto flex h-20 flex-col justify-center gap-0.5 border-t border-hairline px-5 text-[12px] leading-[18px] text-muted-foreground">
+      {/* What an answer changed, for a screen reader; nothing before there was one. */}
+      <p role="status" className="sr-only">
+        {answered && !saving ? spoken(row, c) : null}
+      </p>
       {row.kind === "offer" ? (
         <>
           {/* A line of its own: a long name takes neither the question nor the buttons away. Of a name only the title is cut. */}
@@ -61,6 +79,10 @@ export function CopiesRow({ game }: { game: Game }) {
     </div>
   );
 }
+
+type Texts = Messages["library"]["copies"];
+
+const spoken = (row: Row, c: Texts): string => (row.kind === "offer" ? c.question : row.kind === "joined" ? c.total : row.others.length > 1 ? c.apartMany : c.apart);
 
 function Offer({ row }: { row: Extract<Row, { kind: "offer" }> }) {
   const c = useT().library.copies;
