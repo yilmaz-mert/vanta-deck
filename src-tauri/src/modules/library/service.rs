@@ -1508,8 +1508,8 @@ impl Library {
                         let id = game_id.clone();
                         match library.db.run(move |c| repo::import_sessions(c, &id, &sessions)).await {
                             Ok(0) => {}
-                            Ok(added) => {
-                                tracing::info!(%game_id, added, "play sessions from Drive added");
+                            Ok(changed) => {
+                                tracing::info!(%game_id, changed, "play sessions from Drive added or completed");
                                 library.changed();
                             }
                             Err(err) => tracing::warn!(error = %err, %game_id, "could not add play sessions from Drive"),

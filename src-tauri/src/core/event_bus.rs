@@ -72,7 +72,8 @@ pub enum DomainEvent {
     HardwareFanAutomation { command: FanCommand },
     /// Cloud save found play sessions of a library game on Drive that this PC
     /// does not have (played on another PC, or before a clean install). The
-    /// library adds the ones it lacks, by start, and their time to the total.
+    /// library adds the ones it lacks, by start, and their time to the total;
+    /// of one it has from Drive it takes [`PlaySpan::steam_app`] when that was unknown.
     /// Larger than other payloads on purpose: the receiver has no other way
     /// to read them, and it is rare (after a backup that found new ones).
     PlaySessionsFound { game_id: String, sessions: Vec<PlaySpan> },

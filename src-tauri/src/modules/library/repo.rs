@@ -796,22 +796,30 @@ pub fn start_session(conn: &Connection, game_id: &str, started_at: i64, source: 
 
 /// Adds finished sessions played elsewhere (Cloud Save found them on Drive)
 /// that this game lacks, by start, and their time to its total, in one
-/// transaction; returns how many. A start the game has already is skipped,
-/// so the same sessions delivered twice add nothing.
+/// transaction; returns how many rows changed. Of a start the game has already
+/// only the word about Steam is taken, when the session came from Drive without
+/// one: the same sessions delivered twice add nothing.
 pub fn import_sessions(conn: &mut Connection, game_id: &str, sessions: &[PlaySpan]) -> AppResult<usize> {
     let tx = conn.transaction()?;
     let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM games WHERE id = ?1)", [game_id], |r| r.get(0))?;
     if !exists {
         return Ok(0);
     }
-    let (mut added, mut secs, mut last) = (0usize, 0i64, 0i64);
+    let (mut added, mut learned, mut secs, mut last) = (0usize, 0usize, 0i64, 0i64);
     {
         let mut has = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM play_sessions WHERE game_id = ?1 AND started_at = ?2)")?;
         let mut insert = tx.prepare_cached(
             "INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source, steam_app) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
+        let mut learn = tx.prepare_cached(
+            "UPDATE play_sessions SET steam_app = ?3 WHERE game_id = ?1 AND started_at = ?2 AND source = 'cloud' AND steam_app IS NULL AND ?3 IS NOT NULL",
+        )?;
         for s in sessions {
-            if s.duration_secs < 0 || s.ended_at < s.started_at || has.query_row(params![game_id, s.started_at], |r| r.get::<_, bool>(0))? {
+            if s.duration_secs < 0 || s.ended_at < s.started_at {
+                continue;
+            }
+            if has.query_row(params![game_id, s.started_at], |r| r.get::<_, bool>(0))? {
+                learned += learn.execute(params![game_id, s.started_at, s.steam_app])?;
                 continue;
             }
             insert.execute(params![game_id, s.started_at, s.ended_at, s.duration_secs, SessionSource::Cloud.as_str(), s.steam_app])?;
@@ -827,7 +835,7 @@ pub fn import_sessions(conn: &mut Connection, game_id: &str, sessions: &[PlaySpa
         )?;
     }
     tx.commit()?;
-    Ok(added)
+    Ok(added + learned)
 }
 
 /// Takes a last-played date another program knows, when it is newer than ours
@@ -1176,11 +1184,20 @@ mod tests {
             assert_eq!(import_sessions(c, id, &found)?, 0, "delivered twice, counted once");
             assert_eq!(get_game(c, id)?.total_playtime_secs, 960);
             assert_eq!(import_sessions(c, "no-such-game", &found)?, 0);
-            let said = |start: i64| -> AppResult<(String, Option<u32>)> {
+            let said = |c: &Connection, start: i64| -> AppResult<(String, Option<u32>)> {
                 Ok(c.query_row("SELECT source, steam_app FROM play_sessions WHERE started_at = ?1", [start], |r| Ok((r.get(0)?, r.get(1)?)))?)
             };
-            assert_eq!(said(1_000)?, ("cloud".into(), Some(0)), "with what Drive knew about Steam");
-            assert_eq!(said(5_000)?, ("cloud".into(), None));
+            assert_eq!(said(c, 1_000)?, ("cloud".into(), Some(0)), "with what Drive knew about Steam");
+            assert_eq!(said(c, 5_000)?, ("cloud".into(), None));
+
+            // Drive learned it since: the time is not added a second time.
+            let marked = |start: i64, app: u32| PlaySpan { steam_app: Some(app), ..span(start, 600) };
+            assert_eq!(import_sessions(c, id, &[marked(100, 7), marked(1_000, 7), marked(5_000, 0)])?, 1);
+            assert_eq!(said(c, 5_000)?, ("cloud".into(), Some(0)));
+            assert_eq!(said(c, 1_000)?, ("cloud".into(), Some(0)), "what was known stays");
+            assert_eq!(said(c, 100)?, ("app".into(), None), "one this PC recorded goes by its copy");
+            assert_eq!(import_sessions(c, id, &[marked(5_000, 0)])?, 0);
+            assert_eq!(get_game(c, id)?.total_playtime_secs, 960);
             Ok(())
         })
     }

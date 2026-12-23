@@ -7,8 +7,9 @@
 //! - [`union`] merges session lists by their start: a session is the same
 //!   one when it started in the same second. Totals are never added: two PCs
 //!   (or one PC before and after a clean install) add up exactly once.
-//! - [`missing`] is what this PC lacks of a merged list (handed to the
-//!   library as `DomainEvent::PlaySessionsFound`).
+//! - [`missing`] is what this PC lacks of a merged list: whole sessions, and
+//!   what another PC knows about Steam (handed to the library as
+//!   `DomainEvent::PlaySessionsFound`).
 //! - [`encode`] / [`decode`] are the file. Decoding drops sessions that
 //!   cannot be (negative, ending before they start, longer than their span)
 //!   and refuses a file that is too big or of an unknown format.
@@ -17,7 +18,7 @@
 //! save must not upload the saves again, and a folder taken over after a
 //! clean install gives the playtime back without downloading an archive.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -70,10 +71,12 @@ pub fn union(a: &[PlaySpan], b: &[PlaySpan]) -> Vec<PlaySpan> {
     by_start.into_values().collect()
 }
 
-/// The sessions of `merged` that `local` does not have (by start).
+/// The sessions of `merged` that `local` does not have (by start), and those of
+/// which it does not know whether Steam counted them while `merged` does.
 pub fn missing(local: &[PlaySpan], merged: &[PlaySpan]) -> Vec<PlaySpan> {
-    let have: std::collections::HashSet<i64> = local.iter().map(|s| s.started_at).collect();
-    merged.iter().filter(|s| !have.contains(&s.started_at)).copied().collect()
+    let have: HashMap<i64, Option<u32>> = local.iter().map(|s| (s.started_at, s.steam_app)).collect();
+    let lacks = |s: &PlaySpan| have.get(&s.started_at).is_none_or(|mark| mark.is_none() && s.steam_app.is_some());
+    merged.iter().filter(|s| lacks(s)).copied().collect()
 }
 
 pub fn total_secs(sessions: &[PlaySpan]) -> u64 {
@@ -170,6 +173,15 @@ mod tests {
         let steam = PlaySpan { steam_app: Some(7), ..longer };
         assert_eq!(union(&[known], &[steam]), vec![steam]);
         assert_eq!(union(&[steam], &[PlaySpan { steam_app: Some(0), ..longer }]), vec![steam]);
+    }
+
+    #[test]
+    fn a_mark_another_pc_learned_is_handed_on() {
+        let known = |start| PlaySpan { steam_app: Some(0), ..span(start, 60) };
+        let local = [span(100, 60), known(500), span(900, 60)];
+        let merged = union(&[known(100), PlaySpan { steam_app: Some(7), ..span(500, 60) }], &local);
+        assert_eq!(missing(&local, &merged), [known(100)], "only what is not known here yet");
+        assert_eq!(missing(&merged, &merged), []);
     }
 
     /// Steam's own number is only for this PC; the marks say what the copy is now.
