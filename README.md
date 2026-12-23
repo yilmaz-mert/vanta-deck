@@ -1,3 +1,5 @@
+**English** · [Türkçe](README.tr.md)
+
 # Vanta Deck
 
 A gaming and power-user command center for Windows. Your game library, cloud save backups, downloads, system maintenance, network tools and fan control live in one fast, keyboard-friendly app.
