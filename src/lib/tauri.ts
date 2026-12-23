@@ -510,7 +510,10 @@ export interface CloudGame {
   localFiles: number;
   localBytes: number;
   lastBackupAt: number | null;
+  /** What went wrong last (Rust's Turkish text), its code when it has one, and for a cut-off restore where the overwritten files were saved: show `saveErrorText`. */
   lastError: string | null;
+  lastErrorCode: ErrorCode | null;
+  lastErrorSafety: string | null;
   snapshotCount: number;
   busy: boolean;
   ignored: boolean;

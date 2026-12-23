@@ -24,7 +24,8 @@ export const cloud = {
     downloading: "İndiriliyor",
     restoring: "Geri yükleniyor",
     restored: "Geri yüklendi",
-    restoreCut: "Geri yükleme yarım kaldı",
+    /** Also what the row goes on saying afterwards; short, it has 136 px. */
+    restoreCut: "Yarım kaldı",
   },
   notices: {
     savesBackedUp: (title: string) => `${title} kayıtları yedeklendi`,
@@ -102,6 +103,10 @@ export const cloud = {
     noBackup: "Yedek yok",
     backupOf: (title: string) => `${title} yedekle`,
     backup: "Yedekle",
+    /** The row of a game whose restore was cut off: what to do, and its button. */
+    restoreAgain: "Yeniden geri yükle",
+    restoreAgainOf: (title: string) => `${title}: sürümleri göster`,
+    restoreAgainHint: "Drive'daki sürümlerini açar; hangisine döneceğini orada seçersin.",
     notLocated: (title: string) => `${title} için kayıt konumu bulunamadı`,
     onlineIgnored: (title: string) => `${title}: çevrimiçi oyun, yedekleme dışı bırakıldı`,
     unlocatedTitle: "Kayıt konumu bilinmeyen oyunlar",

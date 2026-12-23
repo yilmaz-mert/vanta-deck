@@ -38,7 +38,7 @@ use super::jobs::{BulkRun, Jobs};
 use super::manifest::{self, ManifestStore};
 use super::model::{
     BackupAllReport, BackupResult, CloudGame, CloudGameDetail, CloudSettings, CloudStatus, GameRef, LinkedBackup, ManifestRefresh, ManifestStatus,
-    PathSource, RemoteScanReport, RestoreReport, SaveConfig, SavePath, SavePathView, SaveState, Snapshot, SyncPhase,
+    PathSource, RemoteScanReport, RestoreReport, SaveConfig, SaveError, SavePath, SavePathView, SaveState, Snapshot, SyncPhase,
     SyncProgress, UnmatchedBackup,
 };
 use super::oauth::{self, ClientCredentials, GoogleAuth, Pkce};
@@ -1002,7 +1002,7 @@ impl CloudSave {
                 let message = err.to_string();
                 tracing::warn!(error = %message, game_id = %game.id, "backup failed");
                 let (id, stored) = (game.id.clone(), message.clone());
-                if let Err(db_err) = self.db.run(move |c| repo::set_error(c, &id, Some(&stored), unix_now())).await {
+                if let Err(db_err) = self.db.run(move |c| repo::set_backup_error(c, &id, &stored, unix_now())).await {
                     tracing::warn!(error = %db_err, "could not record the backup error");
                 }
                 // A quiet try only repeats a failure that was told. A lost
@@ -1832,20 +1832,14 @@ fn stopped(cause: &AppError, stuck: &[PathBuf], safety: Option<&Path>) -> AppErr
     AppError::RestoreFailed(format!("{}. {saves}.{backup}", cause.trim_end_matches('.')))
 }
 
-/// What the row of a game says whose restore an earlier run did not finish.
-fn cut_off_text(safety: Option<&Path>) -> String {
-    let backup = safety.map(|path| format!(" Üzerine yazılan dosyaların yedeği: {}", path.display())).unwrap_or_default();
-    format!("Geri yükleme yarım kaldı; eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.{backup}")
-}
-
 /// The game's row says that its restore was cut off, at `at`. A backup owed
 /// from before is dropped: the mixed saves would go up as the newest version,
 /// the very one the user is about to restore. An exit since then owes one, also
 /// while the note waits for a main window over several starts.
 fn note_cut_off(c: &rusqlite::Connection, restore: &CutOff, at: i64, now: i64) -> AppResult<()> {
-    let text = cut_off_text(restore.safety.as_deref());
+    let cut = SaveError::RestoreCut { safety: restore.safety.as_deref().map(|path| path.display().to_string()) };
     repo::settle_backup(c, &restore.game_id, at)?;
-    repo::update_config(c, &restore.game_id, now, |cfg| cfg.last_error = Some(text))?;
+    repo::update_config(c, &restore.game_id, now, |cfg| cfg.last_error = Some(cut))?;
     Ok(())
 }
 
@@ -2065,7 +2059,9 @@ fn view(game: &GameRef, cfg: Option<&SaveConfig>, folders: &KnownFolders, snapsh
         local_files,
         local_bytes,
         last_backup_at: cfg.last_backup_at,
-        last_error: cfg.last_error.clone(),
+        last_error: cfg.last_error.as_ref().map(|error| error.message().to_owned()),
+        last_error_code: cfg.last_error.as_ref().and_then(SaveError::code),
+        last_error_safety: cfg.last_error.as_ref().and_then(SaveError::safety).map(str::to_owned),
         snapshot_count,
         busy,
         ignored: cfg.ignored,
@@ -2403,7 +2399,14 @@ mod tests {
             repo::owe_backup(c, "g", false, 30)?;
             note_cut_off(c, &restore, 15, 40)?;
             assert_eq!(repo::owed_backups(c)?.len(), 1);
-            assert!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error).is_some_and(|text| text.contains(r"C:\safe.tar.zst")));
+            let cut = Some(SaveError::RestoreCut { safety: Some(r"C:\safe.tar.zst".into()) });
+            assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error), cut);
+            // A backup that fails does not unmix the saves; one that goes through is the user's answer.
+            repo::set_backup_error(c, "g", "Ağ yok", 50)?;
+            assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error), cut);
+            repo::record_unchanged(c, "g", "f", 60)?;
+            repo::set_backup_error(c, "g", "Ağ yok", 70)?;
+            assert_eq!(repo::config(c, "g")?.and_then(|cfg| cfg.last_error), Some(SaveError::Text("Ağ yok".into())));
             Ok(())
         })
     }

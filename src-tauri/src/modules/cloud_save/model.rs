@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::error::{AppError, AppResult, ErrorCode};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PathSource {
@@ -21,6 +23,73 @@ pub struct SavePath {
     pub source: PathSource,
 }
 
+/// What a game's row says went wrong last (column `last_error`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveError {
+    /// Why a backup failed: Rust's Turkish text.
+    Text(String),
+    /// An earlier run ended in the middle of a restore: old and new saves may
+    /// be mixed. The frontend words it.
+    RestoreCut {
+        /// Where the files it was about to overwrite were saved first.
+        safety: Option<String>,
+    },
+}
+
+/// [`SaveError::RestoreCut`] in the column.
+#[derive(Serialize, Deserialize)]
+struct StoredCut {
+    code: String,
+    safety: Option<String>,
+}
+
+impl SaveError {
+    /// An identity (`src/lib/error-text.ts`), also in the database: never rename it.
+    const RESTORE_CUT: &str = "cloud.restoreCut";
+
+    /// The column holds a sentence, or for a cut-off restore the JSON
+    /// `{"code":"cloud.restoreCut","safety":"C:\\…"}`. Whatever is not that
+    /// JSON is a sentence, so a row an older version wrote still shows.
+    pub fn from_column(text: String) -> Self {
+        match serde_json::from_str::<StoredCut>(&text) {
+            Ok(StoredCut { code, safety }) if code == Self::RESTORE_CUT => Self::RestoreCut { safety },
+            _ => Self::Text(text),
+        }
+    }
+
+    pub fn to_column(&self) -> AppResult<String> {
+        match self {
+            Self::Text(text) => Ok(text.clone()),
+            Self::RestoreCut { safety } => {
+                let stored = StoredCut { code: Self::RESTORE_CUT.into(), safety: safety.clone() };
+                serde_json::to_string(&stored).map_err(|e| AppError::InvalidInput(e.to_string()))
+            }
+        }
+    }
+
+    /// The Turkish text; the fallback of a coded one.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::RestoreCut { .. } => "Geri yükleme yarım kaldı. Eski ve yeni kayıtlar karışmış olabilir. Oyunu açmadan önce yedeği yeniden geri yükle.",
+        }
+    }
+
+    pub fn code(&self) -> Option<ErrorCode> {
+        match self {
+            Self::Text(_) => None,
+            Self::RestoreCut { .. } => Some(ErrorCode::new(Self::RESTORE_CUT)),
+        }
+    }
+
+    pub fn safety(&self) -> Option<&str> {
+        match self {
+            Self::Text(_) => None,
+            Self::RestoreCut { safety } => safety.as_deref(),
+        }
+    }
+}
+
 /// A row of `game_save_configs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveConfig {
@@ -32,7 +101,7 @@ pub struct SaveConfig {
     pub last_local_hash: Option<String>,
     pub last_fingerprint: Option<String>,
     pub last_backup_at: Option<i64>,
-    pub last_error: Option<String>,
+    pub last_error: Option<SaveError>,
     /// The user excluded this game (online, keeps no local saves).
     pub ignored: bool,
 }
@@ -101,7 +170,12 @@ pub struct CloudGame {
     pub local_files: u32,
     pub local_bytes: u64,
     pub last_backup_at: Option<i64>,
+    /// What went wrong last (Turkish fallback text)…
     pub last_error: Option<String>,
+    /// …its code, when it has one: the frontend words that instead…
+    pub last_error_code: Option<ErrorCode>,
+    /// …and for a cut-off restore, where the overwritten files were saved.
+    pub last_error_safety: Option<String>,
     pub snapshot_count: u32,
     pub busy: bool,
     pub ignored: bool,
@@ -293,4 +367,27 @@ pub struct SyncProgress {
     /// 0–1 while uploading/downloading.
     pub progress: Option<f64>,
     pub message: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_off_restore_is_a_code_in_the_error_column_and_a_sentence_stays_one() -> AppResult<()> {
+        for safety in [Some(r"C:\safe.tar.zst".to_owned()), None] {
+            let cut = SaveError::RestoreCut { safety: safety.clone() };
+            let column = cut.to_column()?;
+            assert!(column.starts_with(r#"{"code":"cloud.restoreCut""#), "shipped rows hold this: {column}");
+            assert_eq!(SaveError::from_column(column), cut);
+            assert_eq!((cut.code(), cut.safety()), (Some(ErrorCode::new("cloud.restoreCut")), safety.as_deref()));
+        }
+        // What an older version wrote, a failure of today and JSON of someone else.
+        for text in ["Geri yükleme yarım kaldı; eski ve yeni kayıtlar karışmış olabilir.", "Ağ yok", r#"{"code":"other"}"#] {
+            let read = SaveError::from_column(text.into());
+            assert_eq!((read.message(), read.code(), read.safety()), (text, None, None));
+            assert_eq!(read.to_column()?, text);
+        }
+        Ok(())
+    }
 }

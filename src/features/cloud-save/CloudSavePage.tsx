@@ -1,12 +1,12 @@
-import { motion } from "framer-motion";
 import { ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import {
   backupAll,
   backupGame,
   cancelAllBackups,
   formatAgo,
   formatDateTime,
+  isRestoreCut,
   linkBackup,
   mutateCloudGame,
   scanRemote,
@@ -37,9 +37,8 @@ import { cn } from "@/lib/utils";
 import { ArchivesPanel } from "./ArchivesPanel";
 import { ConnectGuide } from "./ConnectGuide";
 import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
-import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel, SnapshotSlots } from "./parts";
+import { BackupButton, CELL, Glow, JobBar, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, SnapshotSlots, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
-import { EASE_OUT } from "@/lib/motion";
 
 export function CloudSavePage() {
   const t = useT().cloud;
@@ -218,7 +217,7 @@ function matching(games: CloudGame[], query: string): CloudGame[] {
   return needle === "" ? games : games.filter((g) => lower(g.title).includes(needle));
 }
 
-const isPending = (game: CloudGame) => game.state === "changed" || game.state === "neverBackedUp";
+const isPending = (game: CloudGame) => game.state === "changed" || game.state === "neverBackedUp" || isRestoreCut(game);
 
 function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
   const p = useT().cloud.page;
@@ -227,7 +226,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
   // Until the library is read, "no games" would be a guess.
   const libraryRead = useLibrary((s) => s.load !== "loading");
   const navigate = useUiStore((s) => s.navigate);
-  // What waited for a backup when the page opened comes first, and stays there:
+  // What waited for the user when the page opened comes first, and stays there:
   // a row does not move away while its backup runs.
   const [first, setFirst] = useState<ReadonlySet<string> | null>(null);
   if (games !== null && first === null) setFirst(new Set(games.filter(isPending).map((g) => g.gameId)));
@@ -327,32 +326,12 @@ function GameRow({ game }: { game: CloudGame }) {
   const openGame = useUiStore((s) => s.openGame);
   const active = job ? isActivePhase(job.phase) : game.busy;
   const steady = useSteady(active);
-  const focus = useCloud((s) => (s.focus?.gameId === game.gameId ? s.focus : null));
   const row = useRef<HTMLLIElement>(null);
-
-  useEffect(() => {
-    if (focus === null) return;
-    // After the page's own scroll to the top, and once the list is laid out.
-    const frame = window.requestAnimationFrame(() => {
-      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      row.current?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [focus]);
+  const focus = useAskedFor(game.gameId, row);
 
   return (
     <li ref={row} className={cn(ROW_GRID, "relative rounded-xl px-2 py-2.5 hover:bg-elevated")}>
-      {/* Lights up once over the row: no size or place changes. */}
-      {focus ? (
-        <motion.span
-          key={focus.at}
-          aria-hidden
-          className="pointer-events-none absolute inset-0 rounded-xl border border-brand bg-brand/10"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: [0, 1, 1, 0] }}
-          transition={{ duration: 1.8, times: [0, 0.12, 0.6, 1], ease: EASE_OUT }}
-        />
-      ) : null}
+      <Glow focus={focus} />
       <button
         type="button"
         onClick={() => openGame(game.gameId)}
@@ -378,13 +357,9 @@ function GameRow({ game }: { game: CloudGame }) {
       </button>
       {/* In two rows (narrow pages) the state stands under the title, not under the cover. */}
       <div className={cn(CELL.status, cover && "pl-12 @2xl:pl-0")}>
-        <SaveStateLabel state={game.state} job={steady || !active ? job : undefined} />
+        <SaveStateLabel game={game} job={steady || !active ? job : undefined} />
         {steady ? <JobBar job={job} /> : null}
-        {!steady && game.lastError ? (
-          <span className="truncate text-[12px] text-destructive" title={game.lastError}>
-            {game.lastError}
-          </span>
-        ) : null}
+        {steady ? null : <SaveErrorLine game={game} />}
       </div>
       <div className={CELL.versions}>
         {/* Past a dozen the slots no longer fit the column. */}
@@ -397,19 +372,23 @@ function GameRow({ game }: { game: CloudGame }) {
         )}
         <span className="numeric text-[12px] text-faint">{game.lastBackupAt ? formatAgo(game.lastBackupAt) : p.noBackup}</span>
       </div>
-      <BackupButton
-        gameId={game.gameId}
-        title={game.title}
-        job={job}
-        active={active}
-        size="sm"
-        className={CELL.action}
-        disabled={game.state === "noFiles"}
-        aria-label={p.backupOf(game.title)}
-        onBackup={() => void backupGame({ gameId: game.gameId, title: game.title })}
-      >
-        {p.backup}
-      </BackupButton>
+      {isRestoreCut(game) && !active ? (
+        <RestoreAgainButton game={game} />
+      ) : (
+        <BackupButton
+          gameId={game.gameId}
+          title={game.title}
+          job={job}
+          active={active}
+          size="sm"
+          className={CELL.action}
+          disabled={game.state === "noFiles"}
+          aria-label={p.backupOf(game.title)}
+          onBackup={() => void backupGame({ gameId: game.gameId, title: game.title })}
+        >
+          {p.backup}
+        </BackupButton>
+      )}
     </li>
   );
 }

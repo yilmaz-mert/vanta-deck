@@ -1,14 +1,16 @@
 /** Small cloud-save visuals shared by the page, the game panel and the overview. */
-import { CircleStop, CloudUpload } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { cancelBackup, STATE_TONE } from "@/app/cloud";
+import { motion } from "framer-motion";
+import { CircleStop, CloudUpload, HardDriveDownload } from "lucide-react";
+import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import { cancelBackup, type CloudFocus, isRestoreCut, saveErrorText, showCloudVersions, STATE_TONE, useCloud } from "@/app/cloud";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useT } from "@/i18n";
 import { isActivePhase, isCancellablePhase } from "@/lib/cloud-sync";
-import type { SaveState, SyncProgress } from "@/lib/tauri";
+import { EASE_OUT } from "@/lib/motion";
+import type { CloudGame, SyncProgress } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 
@@ -143,8 +145,61 @@ function CancelButton({ gameId, title, ...props }: { gameId: string; title: stri
   );
 }
 
-/** A live job wins over the stored state. */
-export function SaveStateLabel({ state, job, className }: { state: SaveState; job?: SyncProgress | undefined; className?: string }) {
+/** Brings what was asked for (`showCloudGame`, `showCloudVersions`) into view. */
+export function useAskedFor(gameId: string, place: RefObject<HTMLElement | null>): CloudFocus | null {
+  const focus = useCloud((s) => (s.focus?.gameId === gameId ? s.focus : null));
+  useEffect(() => {
+    if (focus === null) return;
+    // After the page's own scroll to the top, and once the list is laid out.
+    const frame = window.requestAnimationFrame(() => {
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      place.current?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focus, place]);
+  return focus;
+}
+
+/** Lights up once over it (a `relative` box): no size or place changes. */
+export function Glow({ focus, className }: { focus: CloudFocus | null; className?: string }) {
+  if (focus === null) return null;
+  return (
+    <motion.span
+      key={focus.at}
+      aria-hidden
+      className={cn("pointer-events-none absolute inset-0 rounded-xl border border-brand bg-brand/10", className)}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: [0, 1, 1, 0] }}
+      transition={{ duration: 1.8, times: [0, 0.12, 0.6, 1], ease: EASE_OUT }}
+    />
+  );
+}
+
+/** One line under a row's state: what went wrong last. For a cut-off restore what to do; the tooltip and the game's page have the sentence. */
+export function SaveErrorLine({ game }: { game: CloudGame }) {
+  const t = useT();
+  const text = saveErrorText(game, t);
+  if (text === null) return null;
+  return (
+    <span className="truncate text-[12px] text-destructive" title={text}>
+      {isRestoreCut(game) ? t.cloud.page.restoreAgain : text}
+    </span>
+  );
+}
+
+/** In the place of the backup button while a restore was cut off: a backup now would keep the mixed saves as the newest version. */
+export function RestoreAgainButton({ game }: { game: CloudGame }) {
+  const p = useT().cloud.page;
+  return (
+    <Button size="sm" className={CELL.action} aria-label={p.restoreAgainOf(game.title)} title={p.restoreAgainHint} onClick={() => showCloudVersions(game.gameId)}>
+      <HardDriveDownload />
+      {p.restore}
+    </Button>
+  );
+}
+
+/** A live job wins over the stored state, and a cut-off restore over what the files look like. */
+export function SaveStateLabel({ game, job, className }: { game: Pick<CloudGame, "state" | "lastErrorCode">; job?: SyncProgress | undefined; className?: string }) {
   const t = useT();
   if (job) {
     const active = isActivePhase(job.phase);
@@ -159,10 +214,11 @@ export function SaveStateLabel({ state, job, className }: { state: SaveState; jo
       </span>
     );
   }
+  const cut = isRestoreCut(game);
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-[12px] text-muted-foreground", className)}>
-      <StatusDot tone={STATE_TONE[state]} />
-      {t.cloud.states[state]}
+      <StatusDot tone={cut ? "warn" : STATE_TONE[game.state]} />
+      {cut ? t.cloud.phases.restoreCut : t.cloud.states[game.state]}
     </span>
   );
 }

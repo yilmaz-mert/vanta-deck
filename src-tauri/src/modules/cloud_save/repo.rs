@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::discovery::{self, is_standalone};
-use super::model::{CloudSettings, GameRef, SaveConfig, SavePath, Snapshot};
+use super::model::{CloudSettings, GameRef, SaveConfig, SaveError, SavePath, Snapshot};
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::PlaySpan;
 
@@ -117,7 +117,7 @@ fn config_from_row(r: &Row<'_>) -> rusqlite::Result<(SaveConfig, String)> {
             last_local_hash: r.get(5)?,
             last_fingerprint: r.get(6)?,
             last_backup_at: r.get(7)?,
-            last_error: r.get(8)?,
+            last_error: r.get::<_, Option<String>>(8)?.map(SaveError::from_column),
             ignored: r.get::<_, i64>(9)? != 0,
         },
         r.get(2)?,
@@ -162,6 +162,7 @@ pub fn update_config(c: &Connection, game_id: &str, now: i64, change: impl FnOnc
 /// The whole row. Only for a config read in the same turn ([`update_config`]).
 pub(super) fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResult<()> {
     let paths = serde_json::to_string(&cfg.paths).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    let last_error = cfg.last_error.as_ref().map(SaveError::to_column).transpose()?;
     if is_standalone(&cfg.game_id) {
         // The row (with its title) is created by `upsert_standalone`.
         c.execute(
@@ -174,7 +175,7 @@ pub(super) fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResu
                 cfg.last_local_hash,
                 cfg.last_fingerprint,
                 cfg.last_backup_at,
-                cfg.last_error,
+                last_error,
                 now
             ],
         )?;
@@ -197,7 +198,7 @@ pub(super) fn save_config(c: &Connection, cfg: &SaveConfig, now: i64) -> AppResu
             cfg.last_local_hash,
             cfg.last_fingerprint,
             cfg.last_backup_at,
-            cfg.last_error,
+            last_error,
             now,
             i64::from(cfg.ignored)
         ],
@@ -240,13 +241,15 @@ pub fn steam_app_id(c: &Connection, game_id: &str) -> AppResult<Option<u32>> {
     Ok(id.flatten())
 }
 
-pub fn set_error(c: &Connection, game_id: &str, error: Option<&str>, now: i64) -> AppResult<()> {
-    let sql = if is_standalone(game_id) {
-        "UPDATE standalone_saves SET last_error = ?2, updated_at = ?3 WHERE id = ?1"
-    } else {
-        "UPDATE game_save_configs SET last_error = ?2, updated_at = ?3 WHERE game_id = ?1"
-    };
-    c.execute(sql, params![game_id, error, now])?;
+/// Why a backup failed. A restore that was cut off stays the thing to say: the
+/// saves are still mixed, whatever became of a backup of them.
+pub fn set_backup_error(c: &Connection, game_id: &str, error: &str, now: i64) -> AppResult<()> {
+    let Some(cfg) = config(c, game_id)? else { return Ok(()) };
+    if matches!(cfg.last_error, Some(SaveError::RestoreCut { .. })) {
+        return Ok(());
+    }
+    let (table, key) = config_table(game_id);
+    c.execute(&format!("UPDATE {table} SET last_error = ?2, updated_at = ?3 WHERE {key} = ?1"), params![game_id, error, now])?;
     Ok(())
 }
 
@@ -787,7 +790,7 @@ mod tests {
         let path = |t: &str| SavePath { template: t.into(), source: PathSource::Manual };
         db.run_blocking(|c| {
             update_config(c, "g1", 1, |cfg| cfg.paths = vec![path("%APPDATA%/Old")])?;
-            set_error(c, "g1", Some("earlier"), 1)?;
+            set_backup_error(c, "g1", "earlier", 1)?;
 
             // While it uploads: another location, automatic backup off.
             update_config(c, "g1", 2, |cfg| {

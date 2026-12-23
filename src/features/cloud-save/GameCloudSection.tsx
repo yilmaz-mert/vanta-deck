@@ -1,6 +1,6 @@
 import { CloudUpload, EyeOff, FilePlus2, FolderPlus, FolderSearch, HardDriveDownload, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
-import { backupGame, formatAgo, formatDateTime, mutateCloudGame, useCloud } from "@/app/cloud";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { backupGame, formatAgo, formatDateTime, isRestoreCut, mutateCloudGame, saveErrorText, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
@@ -18,7 +18,7 @@ import { shortSavePath, storeSaveOfPaths } from "@/lib/stores";
 import { type CloudGame, type CloudGameDetail, dialogs, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
-import { BackupButton, JobBar, SaveStateLabel, SnapshotSlots } from "./parts";
+import { BackupButton, Glow, JobBar, SaveStateLabel, SnapshotSlots, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /**
@@ -183,11 +183,13 @@ function SummaryPanel({
   keep: number;
   onChange: (g: CloudGame) => void;
 }) {
-  const t = useT().cloud;
+  const m = useT();
+  const t = m.cloud;
   const job = useCloud((s) => s.jobs[game.gameId]);
   const active = job ? isActivePhase(job.phase) : game.busy;
   const steady = useSteady(active);
   const latest = snapshots[0];
+  const error = saveErrorText(game, m);
 
   const toggleAuto = async (enabled: boolean) => {
     const updated = await mutateCloudGame(getT().cloud.notices.settingFailed, () => ipc.cloud.setGameAuto(game.gameId, enabled));
@@ -196,7 +198,7 @@ function SummaryPanel({
 
   return (
     <Panel className="col-span-12 @3xl:col-span-5">
-      <PanelHeader title={t.title} aside={<SaveStateLabel state={game.state} job={steady || !active ? job : undefined} />} />
+      <PanelHeader title={t.title} aside={<SaveStateLabel game={game} job={steady || !active ? job : undefined} />} />
       <div className="flex flex-1 flex-col gap-4 px-5 pt-3 pb-5">
         <div className="flex items-end gap-4">
           <SnapshotSlots count={snapshots.length} keep={keep} size="lg" />
@@ -227,9 +229,9 @@ function SummaryPanel({
             )}
           </p>
         </div>
-        {game.lastError ? (
-          <p role="alert" className={cn("text-[12px] leading-relaxed text-destructive", steady && "invisible")}>
-            {game.lastError}
+        {error !== null ? (
+          <p role="alert" className={cn("text-[12px] leading-relaxed break-words text-destructive", steady && "invisible")}>
+            {error}
           </p>
         ) : null}
         <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -238,7 +240,8 @@ function SummaryPanel({
             title={game.title}
             job={job}
             active={active}
-            variant="primary"
+            // Mixed saves are not to become the newest version by habit: the versions below come first.
+            variant={isRestoreCut(game) ? "secondary" : "primary"}
             size="sm"
             disabled={game.paths.length === 0}
             onBackup={() => void backupGame({ gameId: game.gameId, title: game.title })}
@@ -272,6 +275,8 @@ function LocationsPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [restore, setRestore] = useState<RestoreRequest | null>(null);
+  const versions = useRef<HTMLElement>(null);
+  const focus = useAskedFor(game.gameId, versions);
 
   const mutate = async (key: string, failure: string, action: () => Promise<CloudGame>) => {
     setBusy(key);
@@ -358,7 +363,8 @@ function LocationsPanel({
           </div>
         </section>
 
-        <section aria-label={g.driveVersions} className="min-w-0">
+        <section ref={versions} aria-label={g.driveVersions} className="relative min-w-0">
+          <Glow focus={focus} className="-inset-x-3 -inset-y-2" />
           <p className="text-[12px] text-faint">{g.driveVersionsHeading}</p>
           {snapshots.length === 0 ? (
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">

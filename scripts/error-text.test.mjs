@@ -56,6 +56,7 @@ test("every code Rust sends has a text in both languages", () => {
     ["torrent.setupOpen", {}],
     ["torrent.partialOccupied", {}],
     ["cloud.clientMissing", {}],
+    ["cloud.restoreCut", {}],
     ["library.ignoreInvalid", {}],
     ["library.ignoreHoldsGames", {}],
     ...["running", "busy", "inProgress", "steam", "xbox", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "insideOtherGame", "inUse", "targetInvalid"].map((c) => [`move.${c}`, {}]),

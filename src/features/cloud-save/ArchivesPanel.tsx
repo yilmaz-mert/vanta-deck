@@ -1,6 +1,6 @@
 import { ChevronDown, HardDriveDownload, History, ScanSearch, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { backupGame, formatAgo, formatDateTime, scanDisk, useCloud } from "@/app/cloud";
+import { useEffect, useRef, useState } from "react";
+import { backupGame, formatAgo, formatDateTime, isRestoreCut, scanDisk, useCloud } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { type CloudGame, errorMessage, ipc, type Snapshot } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
 import { type DeleteRequest, DeleteBackupDialog } from "./DeleteBackupDialog";
-import { BackupButton, CELL, JobBar, ROW_GRID, SaveStateLabel } from "./parts";
+import { BackupButton, CELL, Glow, JobBar, RestoreAgainButton, ROW_GRID, SaveErrorLine, SaveStateLabel, useAskedFor } from "./parts";
 import { type RestoreRequest, RestoreDialog } from "./RestoreDialog";
 
 /** Save folders of games that are not in the library: find, back up, restore, delete from Drive. */
@@ -75,13 +75,22 @@ function ArchiveRow({
   const [open, setOpen] = useState(false);
   const active = job ? isActivePhase(job.phase) : archive.busy;
   const steady = useSteady(active);
+  const row = useRef<HTMLLIElement>(null);
+  // Asked for = its versions are: they open under it.
+  const focus = useAskedFor(archive.gameId, row);
+  const [seenFocus, setSeenFocus] = useState<number | null>(null);
+  if (focus !== null && focus.at !== seenFocus) {
+    setSeenFocus(focus.at);
+    setOpen(true);
+  }
   const folder = archive.paths[0]?.resolved ?? archive.paths[0]?.template;
   // A store's own save folder is named short, store first; the full path is its tooltip.
   const shown = (archive.paths[0] && shortSavePath(archive.paths[0].template)) ?? folder;
   const storeSave = storeSaveOfPaths(archive.paths);
 
   return (
-    <li className="rounded-xl px-2 py-2.5 hover:bg-elevated">
+    <li ref={row} className="relative rounded-xl px-2 py-2.5 hover:bg-elevated">
+      <Glow focus={focus} />
       <div className={ROW_GRID}>
         <div className={CELL.name}>
           <p className="flex min-w-0 items-center gap-2">
@@ -108,13 +117,9 @@ function ArchiveRow({
           </p>
         </div>
         <div className={CELL.status}>
-          <SaveStateLabel state={archive.state} job={steady || !active ? job : undefined} />
+          <SaveStateLabel game={archive} job={steady || !active ? job : undefined} />
           {steady ? <JobBar job={job} /> : null}
-          {!steady && archive.lastError ? (
-            <span className="truncate text-[12px] text-destructive" title={archive.lastError}>
-              {archive.lastError}
-            </span>
-          ) : null}
+          {steady ? null : <SaveErrorLine game={archive} />}
         </div>
         {/* Kept when empty: it holds the column. */}
         <div className={CELL.versions}>
@@ -126,20 +131,24 @@ function ArchiveRow({
             </Button>
           ) : null}
         </div>
-        <BackupButton
-          gameId={archive.gameId}
-          title={archive.title}
-          job={job}
-          active={active}
-          size="sm"
-          className={CELL.action}
-          disabled={!connected || archive.localFiles === 0}
-          hint={connected ? undefined : t.archives.connectToBackup}
-          aria-label={t.page.backupOf(archive.title)}
-          onBackup={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
-        >
-          {t.page.backup}
-        </BackupButton>
+        {isRestoreCut(archive) && !active ? (
+          <RestoreAgainButton game={archive} />
+        ) : (
+          <BackupButton
+            gameId={archive.gameId}
+            title={archive.title}
+            job={job}
+            active={active}
+            size="sm"
+            className={CELL.action}
+            disabled={!connected || archive.localFiles === 0}
+            hint={connected ? undefined : t.archives.connectToBackup}
+            aria-label={t.page.backupOf(archive.title)}
+            onBackup={() => void backupGame({ gameId: archive.gameId, title: archive.title })}
+          >
+            {t.page.backup}
+          </BackupButton>
+        )}
       </div>
       {open ? <Versions archive={archive} disabled={!connected || active} onRestore={onRestore} onDelete={onDelete} /> : null}
     </li>

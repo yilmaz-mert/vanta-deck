@@ -26,7 +26,8 @@ import {
   type UnmatchedBackup,
 } from "@/lib/tauri";
 import { isActivePhase, type SyncJobs, withoutLostJobs } from "@/lib/cloud-sync";
-import { dateFormat, getT, relativeFormat } from "@/i18n";
+import { describeError } from "@/lib/error-text";
+import { dateFormat, getT, type Messages, relativeFormat } from "@/i18n";
 import { type Notice, notify } from "./notices";
 import { useUiStore } from "./ui-store";
 
@@ -215,7 +216,7 @@ export function backupNotice(progress: SyncProgress): Omit<Notice, "id"> | null 
       tone: "error",
       title: t.restoreCut(progress.title),
       message: t.restoreCutHint + (progress.message ? t.safetyBackup(progress.message) : ""),
-      action: { label: t.show, run: () => showCloudGame(progress.gameId) },
+      action: { label: t.show, run: () => showCloudVersions(progress.gameId) },
     };
   }
   return null;
@@ -224,14 +225,37 @@ export function backupNotice(progress: SyncProgress): Omit<Notice, "id"> | null 
 /** How long a row asked for stays asked for: its list may still be on its way. */
 const FOCUS_MS = 3000;
 
-/** Goes to Cloud Save, where the game's row comes into view and lights up once. */
-export function showCloudGame(gameId: string): void {
+function askFor(gameId: string): void {
   const at = Date.now();
   useCloud.setState({ focus: { gameId, at } });
-  if (useUiStore.getState().page !== "cloud-save") useUiStore.getState().navigate("cloud-save");
   window.setTimeout(() => {
     if (useCloud.getState().focus?.at === at) useCloud.setState({ focus: null });
   }, FOCUS_MS);
+}
+
+/** Goes to Cloud Save, where the game's row comes into view and lights up once. */
+export function showCloudGame(gameId: string): void {
+  askFor(gameId);
+  if (useUiStore.getState().page !== "cloud-save") useUiStore.getState().navigate("cloud-save");
+}
+
+/**
+ * Goes where one of the game's versions can be restored, and shows them: on the
+ * game's own page, or for saves without a game under their row on Cloud Save.
+ */
+export function showCloudVersions(gameId: string): void {
+  if (useCloud.getState().archives.some((a) => a.gameId === gameId)) return showCloudGame(gameId);
+  askFor(gameId);
+  useUiStore.getState().openGame(gameId);
+}
+
+/** An earlier run ended in the middle of a restore of this game. */
+export const isRestoreCut = (game: Pick<CloudGame, "lastErrorCode">): boolean => game.lastErrorCode?.code === "cloud.restoreCut";
+
+/** What went wrong with the game's saves last, in the interface language. */
+export function saveErrorText(game: Pick<CloudGame, "lastError" | "lastErrorCode" | "lastErrorSafety">, t: Messages): string | null {
+  if (game.lastError === null) return null;
+  return describeError(game.lastError, game.lastErrorCode, t) + (game.lastErrorSafety === null ? "" : t.cloud.notices.safetyBackup(game.lastErrorSafety));
 }
 
 /** Rust linked earlier backups by itself: say so, and show the game when asked (or at once on the page). */
