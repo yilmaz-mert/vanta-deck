@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowRight, ArrowUp, Check, FileDown, FolderOpen, Gauge, Magnet, Pause, Play, RotateCcw, ShieldCheck, Trash2, Unlock } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
@@ -34,9 +34,12 @@ import { PieceMapBar } from "./PieceMapBar";
 import { ReadyGameDialog } from "./ReadyGameDialog";
 import { RemoveFilesDialog } from "./RemoveFilesDialog";
 
+const isUnfinished = (row: TorrentRow) => row.status === "downloading" || row.status === "paused";
+
 /** Takes a running download off the list, with or without its files. */
 async function removeTorrent(row: TorrentRow, deleteFiles: boolean): Promise<boolean> {
-  const n = getT().torrent.notices;
+  const { remove: r, torrent } = getT();
+  const n = torrent.notices;
   try {
     await ipc.torrents.remove(row.id, deleteFiles);
     notify({ tone: "success", title: deleteFiles ? n.removedWithFiles : n.removed, message: row.name });
@@ -44,7 +47,7 @@ async function removeTorrent(row: TorrentRow, deleteFiles: boolean): Promise<boo
   } catch (e) {
     // It is not a running download any more, only some of its files are still there.
     const left = e instanceof IpcCallError && (e.coded?.code === "torrent.filesLeft" || e.coded?.code === "torrent.filesKept");
-    notify({ tone: "error", title: left ? n.filesLeft : n.removeFailed, message: errorMessage(e) });
+    notify({ tone: "error", title: left ? n.filesLeft : deleteFiles ? r.download.failed : r.list.failed, message: errorMessage(e) });
     return left;
   }
 }
@@ -92,6 +95,17 @@ export function DownloadsPage() {
   const firstAhead = useTorrents((s) => s.completed?.length === 0 && s.session.completed === 0);
   const [removing, setRemoving] = useState<TorrentRow | null>(null);
   const played = useLibrary((s) => removing !== null && holdsLibraryGame(s.games, removing.folder));
+  const unfinished = removing !== null && isUnfinished(removing);
+  // Its files are going: the row leaves the list before the last of them is gone.
+  const deleting = useRef(false);
+  const cameThrough = useTorrents((s) => {
+    const row = s.rows?.find((r) => r.id === removing?.id);
+    return unfinished && (row === undefined || row.status === "seeding" || row.status === "completed");
+  });
+  // It finished while the question was open: size and words are not true any more, and it may be another list's by now.
+  useEffect(() => {
+    if (cameThrough && !deleting.current) setRemoving(null);
+  }, [cameThrough]);
   const shared = useTorrents((s) => removing !== null && sharesFolder(removing.folder, s.rows ?? [], s.completed ?? []));
   // The dialog follows the list and closes once the download is cleaned up; but while the setup files go by
   // themselves after the install, its result stays until it is closed: the row loses its installer, then leaves.
@@ -150,13 +164,20 @@ export function DownloadsPage() {
       ) : null}
 
       <RemoveFilesDialog
+        key={removing?.id}
         subject={
           removing && {
             name: removing.name,
-            title: t.page.removeTitle,
-            warning: neverLoaded(removing) || played || shared ? null : t.page.deleteBody,
+            // While it is checked the figure counts what was looked at, not what is there.
+            files: neverLoaded(removing) || played || shared ? null : { bytes: removing.progressKnown && removing.status !== "checking" ? removing.progressBytes : null, path: removing.folder },
+            unfinished,
             note: neverLoaded(removing) ? t.page.removeNotLoaded : played ? t.completed.playedRemove : t.completed.sharedRemove,
-            remove: (deleteFiles) => removeTorrent(removing, deleteFiles),
+            remove: async (deleteFiles) => {
+              deleting.current = true;
+              const done = await removeTorrent(removing, deleteFiles);
+              deleting.current = false;
+              return done;
+            },
           }
         }
         onClose={() => setRemoving(null)}

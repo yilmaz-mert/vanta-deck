@@ -49,7 +49,7 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
           <CompletedCard key={item.id} item={item} onInstall={() => onInstall(item)} onRemove={() => setRemoving(item)} />
         ))}
       </ul>
-      <RemoveCompletedDialog item={removing} onClose={() => setRemoving(null)} />
+      <RemoveCompletedDialog canKeep item={removing} onClose={() => setRemoving(null)} />
     </section>
   );
 }

@@ -127,8 +127,8 @@ pub fn known_exe_paths(conn: &Connection) -> AppResult<Vec<String>> {
 }
 
 /// Inserts every game whose exe is not in the library yet, in one transaction;
-/// one that was set aside comes back as it was. Returns the ids of both
-/// alongside the counts.
+/// one that was set aside or removed comes back as it was ([`come_back`]).
+/// Returns the ids of all of them alongside the counts.
 pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppResult<(ImportReport, Vec<String>)> {
     let tx = conn.transaction()?;
     let mut ids = Vec::with_capacity(games.len());
@@ -140,11 +140,14 @@ pub fn insert_games(conn: &mut Connection, games: &[NewGame], now: i64) -> AppRe
              RETURNING id",
         )?;
         for game in games {
-            let id = uuid::Uuid::new_v4().to_string();
+            let id = id_for(&tx, &game.exe_path, None, None)?;
             let via_steam = steam::in_steam_library(&game.install_dir);
             let row = params![id, game.title, game.exe_path, game.install_dir, now, via_steam];
-            if let Some(id) = stmt.query_row(row, |r| r.get(0)).optional()? {
-                ids.push(id);
+            if let Some(added) = stmt.query_row(row, |r| r.get::<_, String>(0)).optional()? {
+                if added == id {
+                    come_back(&tx, &id)?;
+                }
+                ids.push(added);
             }
         }
     }
@@ -210,8 +213,9 @@ pub fn insert_store_games(conn: &mut Connection, games: &[NewStoreGame], now: i6
             let via_steam = new.store == Store::Steam && new.via_store;
             let via_store = new.store != Store::Steam && new.via_store;
             let store_id = store.map(|_| new.store_id.as_str());
+            let id = id_for(&tx, &new.game.exe_path, steam_id, store.zip(store_id))?;
             let row = params![
-                uuid::Uuid::new_v4().to_string(),
+                id,
                 new.game.title,
                 new.game.exe_path,
                 new.game.install_dir,
@@ -222,14 +226,92 @@ pub fn insert_store_games(conn: &mut Connection, games: &[NewStoreGame], now: i6
                 store_id,
                 via_store
             ];
-            if let Some(id) = insert.query_row(row, |r| r.get(0)).optional()? {
-                ids.push(id);
+            if let Some(added) = insert.query_row(row, |r| r.get::<_, String>(0)).optional()? {
+                if added == id {
+                    come_back(&tx, &id)?;
+                }
+                ids.push(added);
             }
         }
     }
     tx.commit()?;
     let report = ImportReport { added: ids.len(), skipped: games.len() - ids.len() };
     Ok((report, ids))
+}
+
+/// The id a game about to be added gets: the one it had when it was removed
+/// (the same `.exe`, Steam app or store game), else a new one.
+fn id_for(tx: &Connection, exe_path: &str, steam_app: Option<u32>, store: Option<(&str, &str)>) -> AppResult<String> {
+    let (store, store_id) = store.unzip();
+    let kept = tx
+        .prepare_cached(
+            "SELECT id FROM kept_copies WHERE exe_path = ?1 OR steam_app_id = ?2 OR (source = ?3 AND store_id = ?4)
+             ORDER BY coalesce(exe_path = ?1, 0) DESC, removed_at DESC, id LIMIT 1",
+        )?
+        .query_row(params![exe_path, steam_app, store, store_id], |r| r.get(0))
+        .optional()?;
+    Ok(kept.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()))
+}
+
+/// The record just added under `id` takes back what was kept of the removed one
+/// with that id: its hours, its notes and what else the user said about it.
+/// When there was none, another copy with the same title that was removed, or
+/// set aside because Windows uninstalled it, still gives its notes, its state
+/// and its star; its hours wait for the user's answer (`copies`).
+fn come_back(tx: &Connection, id: &str) -> AppResult<()> {
+    let kept: Option<(Option<String>, Option<u32>)> =
+        tx.query_row("SELECT source, steam_app_id FROM kept_copies WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((source, app)) = kept else { return said_of_another(tx, id) };
+    tx.execute(
+        "UPDATE games SET notes = k.notes, launch_args = k.launch_args, play_state = k.play_state, play_state_at = k.play_state_at,
+            is_favorite = k.is_favorite, run_as_admin = k.run_as_admin
+         FROM kept_copies k WHERE games.id = ?1 AND k.id = ?1",
+        [id],
+    )?;
+    // The copy it was then may be another one now: its sessions take that along.
+    // One of Steam's without an app id says nothing yet.
+    let mark = steam_mark(source.as_deref(), app, "").filter(|_| app.is_some() || source.as_deref() != Some("steam"));
+    tx.execute(
+        "INSERT INTO play_sessions (game_id, started_at, ended_at, duration_secs, source, steam_app)
+         SELECT copy_id, started_at, ended_at, duration_secs, source, coalesce(steam_app, ?2) FROM kept_sessions WHERE copy_id = ?1",
+        params![id, mark],
+    )?;
+    tx.execute(
+        "UPDATE games SET (total_playtime_secs, last_played_at) =
+            (SELECT coalesce(sum(duration_secs), 0), max(ended_at) FROM play_sessions WHERE game_id = ?1) WHERE id = ?1",
+        [id],
+    )?;
+    tx.execute("DELETE FROM kept_copies WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+fn said_of_another(tx: &Connection, id: &str) -> AppResult<()> {
+    let (title, app): (String, Option<u32>) = tx.query_row("SELECT title, steam_app_id FROM games WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let key = copies::key(&title);
+    if key.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = tx.prepare_cached(
+        "SELECT id, title, steam_app_id, notes, play_state, play_state_at, is_favorite, removed_at AS left_at FROM kept_copies
+            WHERE notes <> '' OR play_state IS NOT NULL OR is_favorite
+         UNION ALL
+         SELECT id, title, steam_app_id, notes, play_state, play_state_at, is_favorite, gone_at FROM games
+            WHERE gone_at IS NOT NULL AND id <> ?1 AND (notes <> '' OR play_state IS NOT NULL OR is_favorite)
+         ORDER BY left_at DESC, id",
+    )?;
+    let kept = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<(String, String, Option<u32>)>>>()?;
+    // Two different Steam apps are two games, whatever they are called.
+    let same = kept.into_iter().find(|(_, title, other)| copies::key(title) == key && !matches!((app, other), (Some(a), Some(b)) if a != *b));
+    if let Some((kept, ..)) = same {
+        tx.execute(
+            "UPDATE games SET notes = k.notes, play_state = k.play_state, play_state_at = k.play_state_at, is_favorite = k.is_favorite
+             FROM (SELECT id, notes, play_state, play_state_at, is_favorite FROM kept_copies
+                   UNION ALL SELECT id, notes, play_state, play_state_at, is_favorite FROM games WHERE gone_at IS NOT NULL) k
+             WHERE games.id = ?1 AND k.id = ?2",
+            [id, kept.as_str()],
+        )?;
+    }
+    Ok(())
 }
 
 /// A game the library has from a folder scan turned out to be a store's:
@@ -572,11 +654,11 @@ pub fn never_looked_up(conn: &Connection) -> AppResult<Vec<String>> {
     Ok(ids)
 }
 
-/// What happens to the time played in a record that is deleted.
+/// What happens to the time played and the user's own words in a record that is deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hours {
-    /// The game was removed: another copy, or the same one added again, may
-    /// get its hours back.
+    /// The game was removed: the same one added again gets all of it back
+    /// (`come_back`), another copy may get its hours.
     Keep,
     /// It never was a game.
     Forget,
@@ -604,16 +686,19 @@ pub fn set_shortcut_path(conn: &Connection, id: &str, path: Option<&str>) -> App
 const KEPT_FROM_SECS: i64 = 60;
 
 /// Deletes the record (sessions cascade), in the caller's transaction, and
-/// keeps its hours or not. Never touches the game's files.
+/// keeps its hours, notes and settings or not. Never touches the game's files.
 pub fn remove_game(tx: &Connection, id: &str, hours: Hours, now: i64) -> AppResult<Game> {
     let game = get_game(tx, id)?;
     let copy = copy_of(tx, id)?.ok_or_else(|| AppError::NotFound("Oyun".into()))?;
     let steam_app = if game.store == Some(Store::Steam) { copy.steam_app_id } else { None };
-    if hours == Hours::Keep && worth_keeping(tx, id, steam_app)? {
+    if hours == Hours::Keep && (has_own_words(tx, id)? || worth_keeping(tx, id, steam_app)?) {
         let source = game.store.map(|s| s.as_str().to_owned()).or(copy.origin);
         tx.execute(
-            "INSERT INTO kept_copies (id, title, source, steam_app_id, removed_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, game.title, source, steam_app, now],
+            "INSERT INTO kept_copies (id, title, source, steam_app_id, removed_at, exe_path, store_id, notes, launch_args,
+                play_state, play_state_at, is_favorite, run_as_admin)
+             SELECT id, title, ?2, ?3, ?4, exe_path, store_id, notes, launch_args, play_state, play_state_at, is_favorite, run_as_admin
+             FROM games WHERE id = ?1",
+            params![id, source, steam_app, now],
         )?;
         tx.execute(&format!("INSERT INTO kept_sessions (copy_id, started_at, ended_at, duration_secs, source, steam_app) {ENDED_SESSIONS}"), [id])?;
     }
@@ -627,6 +712,12 @@ pub fn remove_game(tx: &Connection, id: &str, hours: Hours, now: i64) -> AppResu
 const ENDED_SESSIONS: &str = "SELECT game_id, started_at, coalesce(ended_at, last_seen_at), \
      coalesce(duration_secs, coalesce(ended_at, last_seen_at) - started_at), source, steam_app \
      FROM play_sessions WHERE game_id = ?1 AND coalesce(ended_at, last_seen_at) IS NOT NULL";
+
+/// The user wrote or chose something for this game.
+fn has_own_words(tx: &Connection, id: &str) -> AppResult<bool> {
+    let sql = "SELECT notes <> '' OR launch_args <> '' OR play_state IS NOT NULL OR is_favorite OR run_as_admin FROM games WHERE id = ?1";
+    Ok(tx.query_row(sql, [id], |r| r.get(0))?)
+}
 
 fn worth_keeping(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult<bool> {
     let counted_by_steam: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM steam_playtime WHERE app_id = ?1)", [steam_app], |r| r.get(0))?;
@@ -1801,6 +1892,75 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_game_added_again_is_as_it_was() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let hades = new_game("Hades", "D:\\G\\Hades\\H.exe");
+            let (_, ids) = insert_games(c, std::slice::from_ref(&hades), 0)?;
+            let id = &ids[0];
+            c.execute(
+                "UPDATE games SET notes = 'Yama 1.2', launch_args = '-dx11', play_state = 'finished', play_state_at = 7, is_favorite = 1, run_as_admin = 1",
+                [],
+            )?;
+            let session = start_session(c, id, 100, SessionSource::App)?;
+            finish_session(c, session, 9_100, 9_000)?;
+            let before = get_game(c, id)?;
+            remove_game(c, id, Hours::Keep, 10_000)?;
+
+            // Another folder: another copy. The user's words come along, the hours are asked about.
+            let (_, other) = insert_games(c, &[new_game("HADES", "E:\\Hades\\h.exe"), new_game("Hades II", "E:\\H2\\h.exe")], 11_000)?;
+            let copy = get_game(c, &other[0])?;
+            assert_eq!((copy.notes.as_str(), copy.play_state, copy.is_favorite), ("Yama 1.2", before.play_state, true));
+            assert_eq!((copy.launch_args.as_str(), copy.run_as_admin, copy.total_playtime_secs), ("", false, 0), "those belong to the folder");
+            assert_eq!(get_game(c, &other[1])?.notes, "", "another game");
+            for id in &other {
+                remove_game(c, id, Hours::Forget, 12_000)?;
+            }
+
+            let (_, back) = insert_games(c, &[NewGame { exe_path: hades.exe_path.to_lowercase(), ..hades }], 20_000)?;
+            assert_eq!(&back, &ids);
+            let now = get_game(c, id)?;
+            assert_eq!(now, Game { added_at: now.added_at, updated_at: now.updated_at, exe_path: now.exe_path.clone(), ..before });
+            assert_eq!(row_count(c, "kept_copies")? + row_count(c, "kept_sessions")?, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn the_notes_of_a_game_windows_uninstalled_come_to_its_next_copy() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "D:\\G\\Hades\\H.exe")], 0)?;
+            c.execute("UPDATE games SET notes = 'Yama', is_favorite = 1", [])?;
+            let session = start_session(c, &ids[0], 100, SessionSource::App)?;
+            finish_session(c, session, 9_100, 9_000)?;
+            // Still in the library: it is another copy the user has, and keeps its words.
+            let (_, beside) = insert_games(c, &[new_game("Hades", "E:\\Hades\\H.exe")], 10)?;
+            assert_eq!(get_game(c, &beside[0])?.notes, "");
+            remove_game(c, &beside[0], Hours::Forget, 11)?;
+            set_gone(c, &ids[0], Some(12))?;
+            let (_, again) = insert_games(c, &[new_game("Hades", "E:\\Hades\\H.exe")], 20)?;
+            let game = get_game(c, &again[0])?;
+            assert_eq!((game.notes.as_str(), game.is_favorite, game.total_playtime_secs), ("Yama", true, 0), "the hours are asked about");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn notes_are_kept_of_a_game_nobody_played() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_store_games(c, &[store_game(Store::Epic, "ns:item:app", "D:\\E\\Alan\\a.exe")], 0)?;
+            set_extras(c, &ids[0], None, Some("Yama"), 1)?;
+            remove_game(c, &ids[0], Hours::Keep, 2)?;
+            let (_, moved) = insert_store_games(c, &[store_game(Store::Epic, "ns:item:app", "F:\\Alan\\a.exe")], 3)?;
+            assert_eq!(moved, ids, "its store knows it, wherever it lies");
+            assert_eq!(get_game(c, &ids[0])?.notes, "Yama");
+            Ok(())
+        })
+    }
+
+    #[test]
     fn not_a_game_leaves_nothing() -> AppResult<()> {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
@@ -1924,10 +2084,10 @@ mod tests {
             remove_game(c, &steam, Hours::Keep, 10)?;
             assert_eq!(shown(c, &repack)?, 102 * H, "the hours of the removed copy still count");
             let (_, again) = insert_store_games(c, &[steam_hades()], 20)?;
-            assert_ne!(again[0], steam);
-            // What Drive gives back is the same session.
+            assert_eq!(again[0], steam, "the same record again");
+            // What Drive gives back is the same session, and it is there already.
             let span = PlaySpan { started_at: 100_000, ended_at: 100_000 + H, duration_secs: H, steam_app: Some(HADES) };
-            assert_eq!(import_sessions(c, &again[0], &[span])?, 1);
+            assert_eq!(import_sessions(c, &again[0], &[span])?, 0);
             assert_eq!((shown(c, &repack)?, shown(c, &again[0])?), (102 * H, 102 * H));
             let copies = get_game(c, &again[0])?.copies;
             assert_eq!(copies.map(|g| (g.joined, g.offered)), Some((vec![repack], vec![])), "nobody is asked again");
@@ -1945,13 +2105,12 @@ mod tests {
             play(c, &old[0], 1_000, 20 * H)?;
             remove_game(c, &old[0], Hours::Keep, 10)?;
             let (_, again) = insert_games(c, &[game], 20)?;
-            assert_eq!(shown(c, &again[0])?, 0);
-            answer_copies(c, &again[0], &old, true, 30)?;
+            assert_eq!(again, old, "the same `.exe`: nobody has to be asked");
             assert_eq!(shown(c, &again[0])?, 20 * H);
             // Installed through Steam into the same folder later.
             set_steam_app_id(c, &again[0], 1_145_360)?;
-            assert_eq!(shown(c, &again[0])?, 20 * H, "still joined");
-            assert_eq!(row_count(c, "copy_answers")?, 1);
+            assert_eq!(shown(c, &again[0])?, 20 * H);
+            assert_eq!(row_count(c, "kept_copies")? + row_count(c, "kept_sessions")?, 0, "nothing is counted twice");
             Ok(())
         })
     }

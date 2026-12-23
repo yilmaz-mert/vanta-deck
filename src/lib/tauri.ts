@@ -388,6 +388,9 @@ export interface GameMoveReport {
 /** `uninstall::Method` — who removes the game: Steam, its own uninstaller, Windows' list, Vanta (the folder), or nobody (only the entry is left). */
 export type UninstallMethod = "steam" | "own" | "windows" | "folder" | "record";
 
+/** `uninstall::Wait` — what keeps the game's files for now; it ends by itself or the user ends it. */
+export type UninstallWait = { kind: "download" | "sharing" | "install" | "saves" } | { kind: "program"; name: string };
+
 /** `uninstall::UninstallPlan` */
 export interface UninstallPlan {
   method: UninstallMethod;
@@ -403,6 +406,8 @@ export interface UninstallPlan {
   unsure: boolean;
   /** File name of the game's own uninstaller. */
   uninstaller: string | null;
+  /** The dialog waits for this to end, and asks again by itself. */
+  waitsFor: UninstallWait | null;
 }
 
 /** `uninstall::UninstallReport` */
@@ -2128,8 +2133,8 @@ interface Commands {
   library_open_screenshot_folder: { args: { gameId: string; screenshotId: string }; result: null };
   library_move_game: { args: { gameId: string; targetParentDir: string }; result: GameMoveReport };
   library_cancel_game_move: { args: { gameId: string }; result: null };
-  library_uninstall_plan: { args: { gameId: string }; result: UninstallPlan };
-  library_uninstall: { args: { gameId: string; folder: string; method: UninstallMethod; keepRecord: boolean }; result: UninstallReport };
+  library_uninstall_plan: { args: { gameId: string; measured: boolean }; result: UninstallPlan };
+  library_uninstall: { args: { gameId: string; folder: string; method: UninstallMethod }; result: UninstallReport };
   library_reveal_folder: { args: { gameId: string }; result: null };
   // cloud save
   cloud_status: { args: NoArgs; result: CloudStatus };
@@ -2458,14 +2463,14 @@ export const ipc = {
      */
     moveGame: (gameId: string, targetParentDir: string) => call("library_move_game", { gameId, targetParentDir }),
     cancelMove: (gameId: string) => call("library_cancel_game_move", { gameId }),
-    /** How the game would be removed from the disk and what is in its folder; read-only. Rejects with an `uninstall.*` code. */
-    uninstallPlan: (gameId: string) => call("library_uninstall_plan", { gameId }),
+    /** How the game would be removed from the disk and what is in its folder; read-only. Not `measured`: without its numbers and names, which is quick. Rejects with an `uninstall.*` code. */
+    uninstallPlan: (gameId: string, measured = true) => call("library_uninstall_plan", { gameId, measured }),
     /**
      * Removes it the way the plan said; `folder` and `method` only confirm what
      * was shown. Resolves when its own uninstaller closed or the folder is gone.
      */
-    uninstall: (gameId: string, folder: string, method: UninstallMethod, keepRecord: boolean) =>
-      call("library_uninstall", { gameId, folder, method, keepRecord }),
+    uninstall: (gameId: string, folder: string, method: UninstallMethod) =>
+      call("library_uninstall", { gameId, folder, method }),
     /** Shows the game's folder selected in Explorer, in the folder around it. */
     revealFolder: (gameId: string) => call("library_reveal_folder", { gameId }),
   },

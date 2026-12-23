@@ -1,11 +1,13 @@
-import { FileSearch, ImageUp, ScanSearch, X } from "lucide-react";
+import { Ban, FileSearch, FolderOpen, ImageUp, ListX, RotateCcw, ScanSearch, TimerOff, X } from "lucide-react";
 import { type FormEvent, lazy, type ReactNode, Suspense, useState } from "react";
 import { mutateGame, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
+import { ignoreGame } from "@/app/uninstall";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
+import { DeleteList, DeleteRow } from "@/components/ui/delete-parts";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { getT, useT } from "@/i18n";
@@ -24,9 +26,11 @@ export function EditGameDialog({ game, onClose }: { game: Game; onClose: () => v
   const [tab, setTab] = useState<Tab>("details");
   const [picker, setPicker] = useState<ArtworkKind | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notGame, setNotGame] = useState(false);
   // Held here: the form goes away with its tab and behind the picture picker.
   const [details, setDetails] = useState<Details>({ title: game.title, exePath: game.exePath, launchArgs: game.launchArgs });
 
+  if (notGame) return <NotGame game={game} onBack={() => setNotGame(false)} onClose={onClose} />;
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent
@@ -67,12 +71,51 @@ export function EditGameDialog({ game, onClose }: { game: Game; onClose: () => v
                 details={details}
                 onEdit={(change) => setDetails((d) => ({ ...d, ...change }))}
                 onClose={onClose}
+                onNotGame={() => setNotGame(true)}
               />
             ) : (
               <ArtworkSlots game={game} busy={busy} setBusy={setBusy} onPick={setPicker} />
             )}
           </>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * "Bu bir oyun değil": the only way out of the library that forgets the hours
+ * and the notes too, so it is asked. "Vazgeç" covers the place of the first click.
+ */
+function NotGame({ game, onBack, onClose }: { game: Game; onBack: () => void; onClose: () => void }) {
+  const t = useT();
+  const n = t.remove.notGame;
+  const [busy, setBusy] = useState(false);
+  const leave = async () => {
+    setBusy(true);
+    const left = await ignoreGame(game);
+    setBusy(false);
+    if (left) onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent art={<GameCover game={game} eager className="w-14 shrink-0 rounded-lg border border-card-border" />} title={n.title} description={n.text(game.title)}>
+        <DialogBody>
+          <DeleteList label={n.title}>
+            <DeleteRow icon={FolderOpen} title={n.files} path={game.installDir} />
+            <DeleteRow icon={TimerOff} title={n.hours} />
+            <DeleteRow icon={RotateCcw} title={n.undo} />
+          </DeleteList>
+        </DialogBody>
+        <DialogFooter>
+          <Button className="flex-1" autoFocus disabled={busy} onClick={onBack}>
+            {t.common.cancel}
+          </Button>
+          <Button variant="danger" disabled={busy} onClick={() => void leave()}>
+            {busy ? <VantaLoader size={16} tone="mono" /> : <ListX />}
+            {n.yes}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -88,9 +131,10 @@ interface DetailsProps extends PanelProps {
   details: Details;
   onEdit: (change: Partial<Details>) => void;
   onClose: () => void;
+  onNotGame: () => void;
 }
 
-function DetailsForm({ game, busy, setBusy, details, onEdit, onClose }: DetailsProps) {
+function DetailsForm({ game, busy, setBusy, details, onEdit, onClose, onNotGame }: DetailsProps) {
   const t = useT();
   const e = t.library.edit;
   const { title, exePath, launchArgs } = details;
@@ -153,6 +197,10 @@ function DetailsForm({ game, busy, setBusy, details, onEdit, onClose }: DetailsP
         )}
       </DialogBody>
       <DialogFooter className="justify-end">
+        <Button variant="ghost" className="mr-auto" onClick={onNotGame} disabled={busy}>
+          <Ban />
+          {t.remove.notGame.open}
+        </Button>
         <Button variant="ghost" onClick={onClose} disabled={busy}>
           {t.common.cancel}
         </Button>

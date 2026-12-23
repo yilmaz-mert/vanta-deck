@@ -19,7 +19,7 @@ function useRemoval(gameId: string) {
   return { removing: removingId === gameId, reason: block === null ? null : u.blocked[block] };
 }
 
-/** "Oyunu kaldır" as an icon (table rows, the top of the game's page); a disabled one says why on hover. */
+/** "Oyunu sil" as an icon (table rows, the top of the game's page); a disabled one says why on hover. */
 export function UninstallIconButton({ gameId, className }: { gameId: string; className?: string }) {
   const u = useT().library.uninstall;
   const game = useLibrary((s) => s.games.find((g) => g.id === gameId));

@@ -203,7 +203,7 @@ export const maintenance: Messages["maintenance"] = {
       title: "Free up space",
       games: (count: string, n: number) => `${count} ${n === 1 ? "game" : "games"}`,
       intro: (days: string) =>
-        `Big games you have not opened for over ${days} days. Favourites and games marked Playing are never suggested, and nothing is deleted on its own; check that their saves are backed up before you uninstall.`,
+        `Big games you have not opened for over ${days} days. Favourites and games marked Playing are never suggested, and nothing is deleted on its own; check that their saves are backed up before you delete one.`,
       idle: (days: string) => `Not opened for ${days} days`,
       never: (days: string) => `Never opened in Vanta · installed ${days} days ago`,
       played: (time: string) => `${time} played`,

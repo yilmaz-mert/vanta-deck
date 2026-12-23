@@ -5,10 +5,11 @@
  * - `gameIn`: the game installed in a folder.
  * - `holdsLibraryGame`: whether any game lives there.
  * - `sharesFolder`: whether another download of the list has the same folder.
+ * - `setupsOf`: the finished downloads whose files only a game's reinstall needs.
  * - `libraryLine`: what an install's result window says of the library.
  */
 import { isDamaged } from "../../lib/install-progress.ts";
-import type { InstallProgress } from "../../lib/tauri.ts";
+import type { CompletedDownload, InstallProgress } from "../../lib/tauri.ts";
 
 type Place = { installDir: string; exePath: string };
 
@@ -69,6 +70,43 @@ export function gameIn<T extends Place & { title: string }>(games: readonly T[],
   const last = folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
   const ownFolder = alike(last, name);
   return games.filter(within(folder)).find((g) => ownFolder || alike(g.title, name)) ?? null;
+}
+
+/**
+ * Whether a download called `name`, installed into `folder`, is surely this
+ * game's: its files may be deleted for it. `gameIn` only says what a page
+ * shows: in a folder other games live in too it may answer with a sequel.
+ */
+function surelyIts(game: Place & { title: string }, folder: string, name: string): boolean {
+  const last = folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  return pathKey(game.installDir) === pathKey(folder) || words(game.title) === words(name) || words(last) === words(name) || words(last) === words(game.title);
+}
+
+/**
+ * The finished downloads `game` was installed from, while their files are
+ * there and are nobody else's: not the game itself, not another game's, not
+ * another download's.
+ */
+export function setupsOf<C extends Pick<CompletedDownload, "folder" | "present" | "inPlace" | "setupWiped" | "holdsGame" | "installed" | "suggestedName">>(
+  game: { id: string },
+  completed: readonly C[],
+  rows: readonly { folder: string }[],
+  games: readonly (Place & { id: string; title: string })[],
+): C[] {
+  const own = games.find((g) => g.id === game.id);
+  if (own === undefined) return [];
+  return completed.filter(
+    (item) =>
+      item.present &&
+      !item.inPlace &&
+      !item.setupWiped &&
+      !item.holdsGame &&
+      item.installed !== null &&
+      !holdsLibraryGame(games, item.folder) &&
+      !sharesFolder(item.folder, rows, completed) &&
+      gameIn(games, item.installed.folder, item.suggestedName)?.id === game.id &&
+      surelyIts(own, item.installed.folder, item.suggestedName),
+  );
 }
 
 export type LibraryLine = "asking" | "added" | "already" | "pick" | "damaged";

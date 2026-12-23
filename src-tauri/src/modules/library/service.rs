@@ -38,7 +38,7 @@ use super::steam_hours;
 use super::store_art::{ShopWeb, StoreArt};
 use super::stores::records::ThisPc;
 use super::stores::{self, LaunchTarget, Shelf, Store, StoreFind, StoreKey};
-use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport};
+use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport, Wait};
 use super::tracker::{self, Appeared, FinishedSession, Launch, ProcessInfo, Start, Tracker};
 use super::tray_play;
 use super::watcher::{self, Sighting, Watcher};
@@ -991,7 +991,7 @@ impl Library {
     }
 
     /// Forgets the game: its record and cached artwork; its hours are kept
-    /// (`repo::Hours`). The game's own files on disk are never touched.
+    /// (`repo::Hours`), and so are its notes. The game's own files on disk are never touched.
     pub async fn remove(&self, id: String) -> AppResult<()> {
         let removed = {
             // Asked once the turn is there: the game may have started meanwhile.
@@ -1028,7 +1028,7 @@ impl Library {
         self.untouched(id)?;
         // Its exit must still be recorded and announced (cloud save listens).
         if self.tracker.is_busy(id) {
-            return Err(AppError::Conflict("Oyun çalışırken kütüphaneden kaldırılamaz".into()));
+            return Err(AppError::Conflict("Oyun çalışırken listeden çıkarılamaz".into()));
         }
         Ok(())
     }
@@ -1348,25 +1348,45 @@ impl Library {
 
     // ── Removing from the disk ───────────────────────────────────────────
 
-    /// How this game would be removed and what goes with it (see `uninstall`).
-    pub async fn uninstall_plan(&self, id: String) -> AppResult<UninstallPlan> {
+    /// How this game would be removed, what goes with it and what has to end
+    /// first (see `uninstall`). `measured`: the folder is walked too; a dialog
+    /// that only waits asks without.
+    pub async fn uninstall_plan(&self, id: String, measured: bool) -> AppResult<UninstallPlan> {
         let game = self.game(&id).await?;
         let planned = match self.untouched(&id) {
-            Ok(()) => self.uninstall_route(game, true).await,
+            Ok(()) => self.uninstall_plan_of(game, measured).await,
             Err(err) => Err(err),
         };
-        Ok(planned.inspect_err(|err| log_refusal(&id, err))?.plan)
+        let plan = planned.inspect_err(|err| log_refusal(&id, err))?;
+        if let Some(wait) = plan.waits_for.as_ref().filter(|_| measured) {
+            // A name is logged under a key the diagnostics mask (`core::redact`).
+            let file = if let Wait::Program { name } = wait { name.as_str() } else { "" };
+            tracing::info!(game_id = %id, program = !file.is_empty(), %file, "a removal waits for something to end");
+        }
+        Ok(plan)
     }
 
-    /// `measured`: the dialog's plan, with the folder walked; otherwise only
-    /// its gates (`uninstall::check`).
-    async fn uninstall_route(&self, game: Game, measured: bool) -> AppResult<uninstall::Route> {
+    async fn uninstall_plan_of(&self, game: Game, measured: bool) -> AppResult<UninstallPlan> {
+        let look = if measured { uninstall::plan } else { uninstall::peek };
+        let route = self.uninstall_route(game.clone(), look).await?;
+        if route.plan.waits_for.is_some() || !matches!(route.plan.method, Method::Own | Method::Folder) {
+            return Ok(route.plan);
+        }
+        blocking(move || {
+            // Unknown here is no obstacle yet: the removal itself looks again and refuses then.
+            let running = sysinfo::System::new().ok().and_then(|mut system| uninstall::running_program(&tracker::snapshot(&mut system), &game, &route.folder));
+            Ok(UninstallPlan { waits_for: running, ..route.plan })
+        })
+        .await
+    }
+
+    async fn uninstall_route(&self, game: Game, look: uninstall::LookAt) -> AppResult<uninstall::Route> {
         let others = self.paths_of_others(&game.id).await?;
         let scan_roots = self.scan_roots().await?.into_iter().map(|root| root.path).collect();
         let holders = self.holders.clone();
         blocking(move || {
             let around = Surroundings { fence: Fence::of_this_pc(), others, scan_roots, held: holders.current()? };
-            if measured { uninstall::plan(&game, &around, &inno::is_listed) } else { uninstall::check(&game, &around, &inno::is_listed) }
+            look(&game, &around, &inno::is_listed)
         })
         .await
     }
@@ -1375,12 +1395,12 @@ impl Library {
     /// and `method` are what it showed and must still be true. While it runs
     /// the game cannot be started, edited, moved or forgotten (the same
     /// reservation a launch takes). Its entry leaves the library once no file
-    /// and no link is left in the folder, unless the user keeps it.
-    pub async fn uninstall(&self, id: String, folder: String, method: Method, keep_record: bool) -> AppResult<UninstallReport> {
-        self.uninstall_checked(id.clone(), folder, method, keep_record).await.inspect_err(|err| log_refusal(&id, err))
+    /// and no link is left in the folder; its hours and notes are kept.
+    pub async fn uninstall(&self, id: String, folder: String, method: Method) -> AppResult<UninstallReport> {
+        self.uninstall_checked(id.clone(), folder, method).await.inspect_err(|err| log_refusal(&id, err))
     }
 
-    async fn uninstall_checked(&self, id: String, folder: String, method: Method, keep_record: bool) -> AppResult<UninstallReport> {
+    async fn uninstall_checked(&self, id: String, folder: String, method: Method) -> AppResult<UninstallReport> {
         let game = self.game(&id).await?;
         self.untouched(&id)?;
         let slot = self.removals.begin(&game, method)?;
@@ -1389,7 +1409,7 @@ impl Library {
         }
         let reservation = Reservation { tracker: self.tracker.clone(), game_id: game.id.clone() };
         // Every gate again; the folder is not walked a second time.
-        let route = self.uninstall_route(game.clone(), false).await?;
+        let route = self.uninstall_route(game.clone(), uninstall::check).await?;
         if route.plan.method != method || route.plan.folder != folder {
             return Err(UninstallError::Changed.into());
         }
@@ -1429,7 +1449,7 @@ impl Library {
         if report.gone {
             self.bus.publish(DomainEvent::GameFolderRemoved { folder: folder.clone() });
         }
-        if report.nothing_left() && !keep_record {
+        if report.nothing_left() {
             let removed = self.forget_record(id).await?;
             self.forget_cached(removed).await?;
             report.record_removed = true;

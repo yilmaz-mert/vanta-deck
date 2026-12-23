@@ -28,7 +28,7 @@ import { useQuit } from "./quit";
 import { useReadyMove } from "./ready-move";
 import { useSleep } from "./sleep";
 import { completedNotices, installEndNotice, setupKeptNotice, useTorrents } from "./torrents";
-import { presenceNotices } from "./uninstall";
+import { presenceNotices, useUninstall } from "./uninstall";
 import { useUiStore } from "./ui-store";
 import { leave, readWoke, type Woke } from "./woke";
 
@@ -77,6 +77,9 @@ function busyHere(): boolean {
     useReadyMove.getState().movingId !== null ||
     // One after the other, from this page: the rest would never be added.
     useCatalog.getState().adding ||
+    // The setup files of a deleted game go from here too, and its outcome is told here.
+    useUninstall.getState().working !== null ||
+    useUninstall.getState().wiping !== null ||
     // The user is at Google's page in the browser; the outcome is told here.
     useCloud.getState().connectBusy
   );

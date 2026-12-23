@@ -73,10 +73,11 @@ pub fn library_cancel_game_move(library: State<'_, Library>, game_id: String) ->
     library.cancel_move(&game_id)
 }
 
-/// How this game would be removed from the disk, and what goes with it (read-only).
+/// How this game would be removed from the disk, and what goes with it
+/// (read-only). `measured`: with the size of its folder.
 #[tauri::command]
-pub async fn library_uninstall_plan(library: State<'_, Library>, game_id: String) -> AppResult<UninstallPlan> {
-    library.uninstall_plan(game_id).await
+pub async fn library_uninstall_plan(library: State<'_, Library>, game_id: String, measured: bool) -> AppResult<UninstallPlan> {
+    library.uninstall_plan(game_id, measured).await
 }
 
 /// Removes the game the way the user was shown: `folder` and `method` must
@@ -87,9 +88,8 @@ pub async fn library_uninstall(
     game_id: String,
     folder: String,
     method: Method,
-    keep_record: bool,
 ) -> AppResult<UninstallReport> {
-    library.uninstall(game_id, folder, method, keep_record).await
+    library.uninstall(game_id, folder, method).await
 }
 
 /// Shows the game's folder (from its record) selected in Explorer: what Vanta

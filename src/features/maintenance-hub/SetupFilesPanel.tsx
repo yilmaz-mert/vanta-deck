@@ -69,7 +69,7 @@ export function SetupFilesPanel({ className }: { className?: string }) {
           {s.openApps}
         </Button>
       </div>
-      <RemoveCompletedDialog setupFiles item={removing} onClose={() => setRemoving(null)} />
+      <RemoveCompletedDialog item={removing} onClose={() => setRemoving(null)} />
     </Panel>
   );
 }

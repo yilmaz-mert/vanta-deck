@@ -3,7 +3,7 @@
  * `pnpm test` runs them under Node). Rust checks everything again
  * (`library::uninstall`); these only word and disable what it would refuse.
  */
-import type { CloudGame, UninstallMethod, UninstallPlan, UninstallReport } from "./tauri.ts";
+import type { CloudGame, UninstallMethod, UninstallPlan, UninstallReport, UninstallWait } from "./tauri.ts";
 
 /** Why a game cannot be removed right now. */
 export type UninstallBlock = "running" | "moving" | "busy";
@@ -20,24 +20,6 @@ export function uninstallBlock(
   if (state.running) return "running";
   if (state.movingId === gameId) return "moving";
   return state.removingId !== null ? "busy" : null;
-}
-
-/** What "remove" means: from the disk, or only from the library. */
-export type RemovalChoice = "disk" | "library";
-
-/**
- * The answer that is picked. `chosen`: the user's own click, if any.
- * Not on the disk, or refused by Rust: only the library can let go of the
- * game. A folder that may hold other things starts with the library too;
- * what an uninstaller left (`leftover`) has buttons of its own.
- */
-export function removalChoice(
-  chosen: RemovalChoice | null,
-  plan: Pick<UninstallPlan, "method" | "unsure"> | null,
-  state: { refused: boolean; leftover: boolean },
-): RemovalChoice {
-  if (state.refused || plan?.method === "record") return "library";
-  return chosen ?? (plan?.unsure && !state.leftover ? "library" : "disk");
 }
 
 const key = (path: string) => `${path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()}\\`;
@@ -86,32 +68,53 @@ export function endOf(method: UninstallMethod, report: Pick<UninstallReport, "go
   return report.files === 0 && report.left > 0 ? "untouched" : "stuck";
 }
 
+/** What a try left to decide. */
+type Ended = { end: UninstallEnd; report: Pick<UninstallReport, "left" | "links"> };
+
 /**
- * What is left to do by hand after Vanta could not delete every file.
- * - `explorer`: Windows can (its own admin prompt, the Recycle Bin): show the folder there.
- * - `gone`: the folder is not there any more; only the library's entry is left.
- * `now`: the plan as last read (none for a drive that is away, that is an error
- * of its own). The entry is still never forgotten without asking. Links that
- * stayed are no failure.
+ * How a try ended, after one that had already deleted a part of the game
+ * (`before`): that no file went this time does not make the game whole again.
  */
-export type ByHand = "explorer" | "gone";
+export const endAfter = (before: UninstallEnd | null, end: UninstallEnd): UninstallEnd =>
+  end === "untouched" && (before === "stuck" || before === "rest") ? "stuck" : end;
 
-export function byHand(ended: { end: UninstallEnd; report: Pick<UninstallReport, "left"> } | null, now: Pick<UninstallPlan, "method"> | null): ByHand | null {
-  if (ended === null || (ended.end !== "stuck" && ended.end !== "untouched") || ended.report.left === 0) return null;
-  return now?.method === "record" ? "gone" : "explorer";
+/**
+ * What the dialog is about.
+ * - `ask`: Vanta deletes the folder (also while the way is read, and when Rust refuses).
+ * - `others`: Steam, its own uninstaller or Windows does it.
+ * - `stuck`: some files could not be deleted; `rest`: its own uninstaller left some.
+ * - `links`: only links are left. No deletion takes them, so none is offered.
+ * - `missing`: the folder is not there any more; only the entry is left.
+ */
+export type RemovalView = "ask" | "others" | "stuck" | "rest" | "links" | "missing";
+
+/** `method`: of the plan as last read; `null` while it is read again after a try, or was refused. */
+export function removalView(method: UninstallMethod | null, ended: Ended | null): RemovalView {
+  if (method === "record") return "missing";
+  if (ended?.end === "rest" || ended?.end === "stuck") {
+    if (ended.report.left === 0 && ended.report.links > 0) return "links";
+    // Another uninstaller may still know what is left (`own`, `windows`).
+    if (method === null || method === "folder") return ended.end;
+  }
+  if (method === null) return ended?.end === "kept" ? "others" : "ask";
+  return method === "folder" ? "ask" : "others";
 }
-
-/** Only links stayed. No deletion takes them (`core::folder_remove`), so none is offered; the user can remove them in Explorer. */
-export const onlyLinksLeft = (ended: { report: Pick<UninstallReport, "left" | "links"> } | null): boolean =>
-  ended !== null && ended.report.left === 0 && ended.report.links > 0;
 
 /**
  * The plan to show when it was read again under an open dialog: the new one
  * (its numbers), unless another way or warning would move what is on the
- * screen. Rust looks at the way again before anything is deleted.
+ * screen: then only what it waits for is new. Rust looks at the way again
+ * before anything is deleted. A folder that is gone always counts.
  */
-export function planOnReturn<P extends Pick<UninstallPlan, "method" | "unsure">>(shown: P | null, next: P): P {
-  return shown === null || (shown.method === next.method && shown.unsure === next.unsure) ? next : shown;
+export function planOnReturn<P extends Pick<UninstallPlan, "method" | "unsure" | "waitsFor">>(shown: P | null, next: P): P {
+  if (shown === null || next.method === "record" || (shown.method === next.method && shown.unsure === next.unsure)) return next;
+  return { ...shown, waitsFor: next.waitsFor };
+}
+
+/** Whether the dialog still waits for the same thing. */
+export function sameWait(a: UninstallWait | null, b: UninstallWait | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.kind === b.kind && (a.kind !== "program" || (b.kind === "program" && a.name === b.name));
 }
 
 /** Why something stayed after Vanta deleted, with how much of it: only what Windows said, never a guess. */

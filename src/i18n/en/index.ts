@@ -11,9 +11,10 @@ import { library } from "./library.ts";
 import { maintenance } from "./maintenance.ts";
 import { network } from "./network.ts";
 import { overview } from "./overview.ts";
+import { remove } from "./remove.ts";
 import { settings } from "./settings.ts";
 import { shell } from "./shell.ts";
 import { torrent } from "./torrent.ts";
 import { tray } from "./tray.ts";
 
-export const en: Messages = { common, settings, shell, torrent, library, catalog, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };
+export const en: Messages = { common, settings, shell, torrent, library, remove, catalog, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };

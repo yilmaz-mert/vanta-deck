@@ -2,8 +2,10 @@
 //!
 //! # Interface
 //! - [`plan`]: how this game goes, or why it does not. Reads only.
-//! - [`check`]: [`plan`]'s gates again, without measuring the folder: the
-//!   confirmed dialog's second look.
+//!   What only has to end first (a backup, a program still open) is no
+//!   refusal there: [`UninstallPlan::waits_for`] names it.
+//! - [`peek`]: [`plan`] without measuring the folder: whether that is over.
+//! - [`check`]: every gate again, also those: the confirmed dialog's second look.
 //!   - [`Method::Steam`]: Steam removes it and asks the user itself.
 //!   - [`Method::Own`]: the game's own Inno uninstaller does, in its own window.
 //!   - [`Method::Windows`]: another installer registered the folder; only
@@ -57,16 +59,16 @@ const SETTLE_TICK: Duration = Duration::from_millis(250);
 /// (`DriveMissing` alone can also come in the middle of it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UninstallError {
-    #[error("Oyun çalışırken kaldırılamaz; önce oyunu kapat")]
+    #[error("Oyun çalışırken silinemez; önce oyunu kapat")]
     Running,
     /// Not the session the library follows: any program of the game's folder,
     /// a crash reporter it left behind for example.
     #[error("Oyunun klasöründeki bir program hâlâ çalışıyor; kapatıp yeniden dene")]
     RunningInside,
-    #[error("Başka bir oyun kaldırılıyor; bitmesini bekle")]
+    #[error("Başka bir oyun siliniyor; bitmesini bekle")]
     Busy,
     /// Another action on a game that is being removed.
-    #[error("Oyun kaldırılıyor; bitince yeniden dene")]
+    #[error("Oyun siliniyor; bitince yeniden dene")]
     InProgress,
     #[error("Oyun Steam kütüphanesinde ama Steam kimliği bulunamadı; Steam'den kaldır")]
     Steam,
@@ -74,13 +76,13 @@ pub enum UninstallError {
     Link,
     #[error("Oyun klasörü ortak bir klasör, sistem klasörü ya da sürücünün kendisi; silinmez")]
     Shared,
-    #[error("Bu klasörde kütüphanedeki başka bir oyun da var; önce onu kütüphaneden kaldır")]
+    #[error("Bu klasörde kütüphanedeki başka bir oyun da var; önce onu listeden çıkar")]
     SharedWithGame,
     #[error("Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; silinseydi o oyun eksik kalırdı")]
     InsideOtherGame,
     #[error("Bu klasörün içinde indirmeler de var; silinmez")]
     HoldsDownload,
-    #[error("Bu klasörü İndirmeler'deki bir indirme kullanıyor; bitmesini bekle ya da onu listeden kaldır")]
+    #[error("Bu klasörü İndirmeler'deki bir indirme kullanıyor; bitmesini bekle ya da onu listeden çıkar")]
     InUseDownload,
     #[error("Bu klasördeki indirme hâlâ paylaşılıyor; İndirmeler'de paylaşımı durdur, sonra yeniden dene")]
     InUseSharing,
@@ -89,7 +91,7 @@ pub enum UninstallError {
     #[error("Bu oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; kendiliğinden biter, birazdan yeniden dene")]
     InUseSaves,
     /// The record or the folder is not what the user was shown.
-    #[error("Oyunun klasörü ya da kaldırma yolu değişti; pencereyi kapatıp yeniden aç")]
+    #[error("Oyunun klasörü ya da silinme yolu değişti; pencereyi kapatıp yeniden aç")]
     Changed,
     /// Nobody can tell what is still on it: the entry stays.
     #[error("Oyunun bulunduğu sürücü bağlı değil; oyun kütüphanede kalıyor. Sürücüyü bağlayıp yeniden dene")]
@@ -209,6 +211,30 @@ pub enum Method {
     Record,
 }
 
+/// What keeps the game's files for now; it ends by itself or the user ends it.
+/// Mirrored by `UninstallWait`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Wait {
+    Download,
+    Sharing,
+    Install,
+    Saves,
+    /// A program of the game's folder still runs.
+    Program { name: String },
+}
+
+impl From<Holder> for Wait {
+    fn from(holder: Holder) -> Self {
+        match holder {
+            Holder::Download => Self::Download,
+            Holder::Sharing => Self::Sharing,
+            Holder::Install => Self::Install,
+            Holder::Saves => Self::Saves,
+        }
+    }
+}
+
 /// What the dialog shows before anything happens. Mirrored by `UninstallPlan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +254,8 @@ pub struct UninstallPlan {
     pub unsure: bool,
     /// File name of the game's own uninstaller.
     pub uninstaller: Option<String>,
+    /// The dialog waits for this to end, and asks again by itself.
+    pub waits_for: Option<Wait>,
 }
 
 /// Outcome of a removal. Mirrored by `UninstallReport`.
@@ -294,16 +322,32 @@ fn from_gate(err: MoveError) -> AppError {
 /// `listed`: whether another installer registered a folder with Windows
 /// (`inno::is_listed`; tests pass their own answer).
 pub fn plan(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) -> AppResult<Route> {
-    route(game, around, listed, true)
+    route(game, around, listed, Look::Plan)
 }
 
-/// Every gate of [`plan`], without walking the folder: `files`, `bytes`,
-/// `links` and `contents` stay empty. No gate depends on that walk.
+/// [`plan`] without walking the folder: `files`, `bytes`, `links` and
+/// `contents` stay empty. No gate depends on that walk.
+pub fn peek(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) -> AppResult<Route> {
+    route(game, around, listed, Look::Peek)
+}
+
+/// Every gate of [`plan`], and what it would wait for is a refusal. The folder
+/// is not walked.
 pub fn check(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool) -> AppResult<Route> {
-    route(game, around, listed, false)
+    route(game, around, listed, Look::Check)
 }
 
-fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, measure: bool) -> AppResult<Route> {
+/// [`plan`], [`peek`] or [`check`].
+pub type LookAt = fn(&Game, &Surroundings, &dyn Fn(&Path) -> bool) -> AppResult<Route>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plan,
+    Peek,
+    Check,
+}
+
+fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, look: Look) -> AppResult<Route> {
     let stored = PathBuf::from(game.install_dir.trim());
     let bare = |method: Method| UninstallPlan {
         method,
@@ -315,6 +359,7 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
         more_contents: 0,
         unsure: false,
         uninstaller: None,
+        waits_for: None,
     };
     // Not `exists`: a folder that cannot be looked at is not a missing one.
     let missing = std::fs::symlink_metadata(&stored).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
@@ -339,16 +384,20 @@ fn route(game: &Game, around: &Surroundings, listed: &dyn Fn(&Path) -> bool, mea
         None if listed(&stored) || listed(&folder) => Method::Windows,
         None => Method::Folder,
     };
+    // What never goes away is said before what only has to end.
     if method == Method::Folder {
         deletable(game, &folder, around)?;
-    } else if let Some(holder) = around.held.iter().filter(|held| held.blocks(&folder)).find_map(in_use_by) {
+    }
+    let holder = around.held.iter().filter(|held| held.blocks(&folder)).find_map(in_use_by);
+    if let Some(holder) = holder.filter(|_| look == Look::Check) {
         return Err(UninstallError::from(holder).into());
     }
     let mut plan = UninstallPlan {
         uninstaller: uninstaller.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()),
+        waits_for: holder.map(Wait::from),
         ..bare(method)
     };
-    if measure {
+    if look == Look::Plan {
         let TreeSize { files, bytes, links } = tree_size(&folder);
         let unsure = method == Method::Folder && unsure(game, &stored, around);
         let (contents, more_contents) = contents_of(&folder, if unsure { usize::MAX } else { SHOWN_CONTENTS });
@@ -382,10 +431,10 @@ fn deletable(game: &Game, folder: &Path, around: &Surroundings) -> Result<(), Un
     if around.scan_roots.iter().any(|root| is_under(&key(Path::new(root)), &own)) {
         return Err(UninstallError::Shared);
     }
-    match around.held.iter().find(|held| held.blocks(folder)) {
-        Some(held) => Err(in_use_by(held).map_or(UninstallError::HoldsDownload, UninstallError::from)),
-        None => Ok(()),
+    if around.held.iter().any(|held| held.blocks(folder) && in_use_by(held).is_none()) {
+        return Err(UninstallError::HoldsDownload);
     }
+    Ok(())
 }
 
 fn in_use_by(held: &Held) -> Option<Holder> {
@@ -404,6 +453,11 @@ fn contents_of(folder: &Path, shown: usize) -> (Vec<String>, u64) {
     names.sort_by_key(|(is_file, name)| (*is_file, name.to_lowercase()));
     let more = names.len().saturating_sub(shown) as u64;
     (names.into_iter().take(shown).map(|(_, name)| name).collect(), more)
+}
+
+/// The program of the game's folder a dialog has to wait for.
+pub fn running_program(procs: &[ProcessInfo], game: &Game, folder: &Path) -> Option<Wait> {
+    mover::running_inside(procs, game, folder).map(|process| Wait::Program { name: process.name.clone() })
 }
 
 /// Refuses while a program of the game's folder runs: its files could not go.
@@ -640,6 +694,9 @@ mod tests {
         };
         let refused = |exe: &Path| ensure_nothing_runs(&[process(exe)], &game, &bench.dir).map_err(AppError::from);
         assert_eq!(code_of(refused(&bench.dir.join("data").join("crash_reporter.exe"))), "uninstall.runningInside");
+        let named = running_program(&[process(&bench.dir.join("data").join("crash_reporter.exe"))], &game, &bench.dir);
+        let json = serde_json::to_value(&named).map_err(|err| AppError::InvalidInput(err.to_string()))?;
+        assert_eq!(json, serde_json::json!({ "kind": "program", "name": "crash_reporter.exe" }));
         assert_eq!(code_of(refused(&bench.base.join("Oyunlar").join("Hades II").join("h.exe"))), "", "a longer name is another folder");
         assert_eq!(code_of::<()>(Err(UninstallError::Running.into())), "uninstall.running", "the followed session keeps its own");
         bench.clean()
@@ -725,7 +782,7 @@ mod tests {
         let with = |change: &dyn Fn(&mut Surroundings)| {
             let mut around = alone();
             change(&mut around);
-            code_of(bench.plan(&around))
+            code_of(record(&bench.dir, None).and_then(|game| check(&game, &around, UNLISTED)))
         };
         let below = bench.dir.join("data");
         assert_eq!(with(&|s| s.fence.personal = vec![below.clone()]), "uninstall.shared", "holds a personal folder");
@@ -751,8 +808,14 @@ mod tests {
         for (holder, code) in uses {
             for folder in [&bench.dir, &below, &bench.base] {
                 assert_eq!(with(&|s| s.held = vec![held(folder, Hold::InUse(holder))]), code, "{}", folder.display());
+                let around = Surroundings { held: vec![held(folder, Hold::InUse(holder))], ..alone() };
+                let (shown, peeked) = (bench.plan(&around)?.plan, peek(&record(&bench.dir, None)?, &around, UNLISTED)?.plan);
+                assert_eq!((shown.waits_for, shown.files), (Some(Wait::from(holder)), 2), "the dialog shows the game and waits");
+                assert_eq!((peeked.waits_for, peeked.files), (Some(Wait::from(holder)), 0));
             }
         }
+        let around = Surroundings { held: vec![held(&bench.dir, Hold::InUse(Holder::Saves)), held(&below, Hold::Own)], ..alone() };
+        assert_eq!(code_of(bench.plan(&around)), "uninstall.holdsDownload", "nothing to wait for: that stays");
         // Its own uninstaller is stopped by what is in use, not by a finished download beside it.
         let own = [bench.dir.join("unins000.exe"), bench.dir.join("unins000.dat")];
         for file in &own {

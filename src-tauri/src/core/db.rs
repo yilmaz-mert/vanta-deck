@@ -588,6 +588,18 @@ const MIGRATIONS: &[&str] = &[
         path    TEXT NOT NULL
     );
     ALTER TABLE install_plans ADD COLUMN shortcut INTEGER NOT NULL DEFAULT 0;",
+    // 41 — A game taken out of the library keeps more than its hours: its
+    // notes and what else the user said about it (`library::repo::remove_game`),
+    // and which copy it was (`exe_path`, a store's `store_id`), so that the
+    // same one added again is that record again. NULL: kept before this.
+    "ALTER TABLE kept_copies ADD COLUMN exe_path TEXT COLLATE NOCASE;
+    ALTER TABLE kept_copies ADD COLUMN store_id TEXT;
+    ALTER TABLE kept_copies ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+    ALTER TABLE kept_copies ADD COLUMN launch_args TEXT NOT NULL DEFAULT '';
+    ALTER TABLE kept_copies ADD COLUMN play_state TEXT;
+    ALTER TABLE kept_copies ADD COLUMN play_state_at INTEGER;
+    ALTER TABLE kept_copies ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE kept_copies ADD COLUMN run_as_admin INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Clone)]

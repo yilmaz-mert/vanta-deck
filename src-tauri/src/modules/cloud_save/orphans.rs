@@ -112,6 +112,26 @@ pub fn plan_links(
         .collect()
 }
 
+/// Of the games the library just got (`added`), those that came back as the
+/// record they were before they were deleted: the cached versions are theirs
+/// already, only the folder is not known any more. Ignored games are left out.
+pub fn back_again(added: &[String], games: &[GameRef], configs: &HashMap<String, SaveConfig>, counts: &HashMap<String, u32>) -> Vec<GameRef> {
+    games
+        .iter()
+        .filter(|g| added.contains(&g.id) && counts.contains_key(&g.id))
+        .filter(|g| !configs.get(&g.id).is_some_and(|cfg| cfg.ignored || cfg.drive_folder_id.is_some()))
+        .cloned()
+        .collect()
+}
+
+/// Gives such a game its folder back; `None` when Drive has none for it any more.
+pub async fn relink<R: BackupFolders>(db: &Db, remote: &R, root: &str, game: &GameRef) -> AppResult<Option<String>> {
+    let Some(folder) = remote.labelled_folder(root, &game.id).await? else { return Ok(None) };
+    let (id, linked) = (game.id.clone(), folder.clone());
+    db.run(move |c| repo::update_config(c, &id, unix_now(), |cfg| cfg.drive_folder_id = Some(linked))).await?;
+    Ok(Some(folder))
+}
+
 /// The game's own folder on Drive: the one this PC knows, as long as Drive
 /// labels it for the game, else the one Drive does. Another PC on the same
 /// account may have taken the known one over: its versions are not rotated
@@ -457,6 +477,24 @@ mod tests {
         // A folder known for the game (its first backup chose one) also counts as its own.
         db.run_blocking(|c| repo::update_config(c, "hades", 2, |cfg| cfg.drive_folder_id = Some("f-new".into())).map(|_| ()))?;
         assert!(plan(&db)?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_game_added_again_under_its_old_id_gets_its_folder_back_once() -> AppResult<()> {
+        let db = library(&[("hades", "Hades"), ("ori", "Ori"), ("gw", "Gwent")])?;
+        scanned(&db, &[(snap("a", "hades", "Hades", 1), "f-hades"), (snap("b", "ori", "Ori", 2), "f-ori"), (snap("c", "gw", "Gwent", 3), "f-gw")])?;
+        db.run_blocking(|c| repo::set_ignored(c, "gw", true, 1))?;
+        let back = |added: &[&str]| {
+            let added: Vec<String> = added.iter().map(|id| (*id).to_owned()).collect();
+            db.run_blocking(|c| Ok(back_again(&added, &repo::games(c)?, &repo::configs(c)?, &repo::snapshot_counts(c)?)))
+        };
+        assert!(back(&[])?.is_empty(), "a scan alone announces nothing");
+        assert_eq!(back(&["hades", "gw"])?.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["hades"]);
+        let drive = FakeDrive::with(&[("f-hades", "hades")]);
+        assert_eq!(relink(&db, &drive, "root", &game("hades", "Hades")).await?.as_deref(), Some("f-hades"));
+        assert!(back(&["hades"])?.is_empty());
+        assert_eq!(relink(&db, &drive, "root", &game("ori", "Ori")).await?, None, "its folder is gone from Drive");
         Ok(())
     }
 

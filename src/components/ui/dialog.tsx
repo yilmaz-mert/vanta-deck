@@ -36,6 +36,7 @@ export const staysForNotices: NonNullable<ComponentProps<typeof DialogPrimitive.
 };
 
 export function DialogContent({
+  art,
   title,
   description,
   size = "md",
@@ -43,6 +44,8 @@ export function DialogContent({
   resizes = false,
   children,
 }: {
+  /** A small picture before the title: which game this is about. */
+  art?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   size?: keyof typeof SIZES;
@@ -71,8 +74,9 @@ export function DialogContent({
             className,
           )}
         >
-          <Head {...(resizes ? { layout: "position" as const, transition: RESIZE } : {})} className="flex shrink-0 items-start gap-4 px-6 pt-5 pb-4">
-            <div className="min-w-0 flex-1">
+          <Head {...(resizes ? { layout: "position" as const, transition: RESIZE } : {})} className={cn("flex shrink-0 items-start px-6 pt-5 pb-4", art ? "gap-[17px]" : "gap-4")}>
+            {art}
+            <div className={cn("min-w-0 flex-1", art && "self-center")}>
               <DialogPrimitive.Title className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
                 {title}
               </DialogPrimitive.Title>

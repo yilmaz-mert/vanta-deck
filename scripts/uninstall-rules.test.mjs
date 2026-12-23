@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leftoverSetups } from "../src/features/maintenance-hub/care.ts";
-import { gameIn, holdsLibraryGame, libraryLine, sharesFolder } from "../src/features/torrent/library-game.ts";
-import { byHand, endOf, onlyLinksLeft, planOnReturn, removalChoice, saveAdvice, uninstallBlock, whatStayed } from "../src/lib/uninstall-rules.ts";
+import { gameIn, holdsLibraryGame, libraryLine, setupsOf, sharesFolder } from "../src/features/torrent/library-game.ts";
+import { endAfter, endOf, planOnReturn, removalView, sameWait, saveAdvice, uninstallBlock, whatStayed } from "../src/lib/uninstall-rules.ts";
 
 test("what keeps a game from being removed", () => {
   const idle = { running: false, movingId: null, removingId: null };
@@ -13,18 +13,6 @@ test("what keeps a game from being removed", () => {
   assert.equal(uninstallBlock("g", { ...idle, movingId: "other" }), null, "another game's move is no obstacle");
   assert.equal(uninstallBlock("g", { ...idle, removingId: "other" }), "busy", "one removal at a time");
   assert.equal(uninstallBlock("g", { ...idle, removingId: "g", running: true }), null, "its own button reopens the dialog");
-});
-
-test("a folder that may hold other things starts with the library, not the disk", () => {
-  const plan = (method, unsure = false) => ({ method, unsure });
-  const open = { refused: false, leftover: false };
-  assert.equal(removalChoice(null, null, open), "disk", "while the folder is read");
-  assert.equal(removalChoice(null, plan("folder"), open), "disk");
-  assert.equal(removalChoice(null, plan("folder", true), open), "library");
-  assert.equal(removalChoice("disk", plan("folder", true), open), "disk", "the user's own click counts");
-  assert.equal(removalChoice(null, plan("folder", true), { ...open, leftover: true }), "disk", "what is left can still be deleted");
-  assert.equal(removalChoice("disk", plan("record"), open), "library");
-  assert.equal(removalChoice("disk", null, { ...open, refused: true }), "library");
 });
 
 test("the saves: in the folder, elsewhere or not found", () => {
@@ -58,35 +46,49 @@ test("how a removal ended", () => {
   assert.equal(endOf("own", report(true, 10, 0, 1)), "rest");
 });
 
-test("what is left to do by hand after files stayed", () => {
-  const ended = (end, left) => ({ end, report: { left } });
-  const [folder, record] = [{ method: "folder" }, { method: "record" }];
-  assert.equal(byHand(ended("stuck", 2), null), "explorer", "from the start, while the folder is read");
-  assert.equal(byHand(ended("stuck", 2), folder), "explorer");
-  assert.equal(byHand(ended("stuck", 2), record), "gone");
-  assert.equal(byHand(ended("untouched", 5), folder), "explorer");
-  assert.equal(byHand(ended("untouched", 5), record), "gone");
-  assert.equal(byHand(ended("stuck", 0), folder), null, "links only: nothing failed");
-  assert.equal(byHand(ended("stuck", 0), record), null);
-  assert.equal(byHand(ended("rest", 3), folder), null, "what the uninstaller left is Vanta's to delete");
-  assert.equal(byHand(null, record), null, "gone before anything was tried: the ordinary dialog says it");
+test("a second try that deletes nothing does not make the game whole again", () => {
+  assert.equal(endAfter(null, "untouched"), "untouched");
+  assert.equal(endAfter("untouched", "untouched"), "untouched");
+  assert.equal(endAfter("stuck", "untouched"), "stuck");
+  assert.equal(endAfter("rest", "untouched"), "stuck");
+  assert.equal(endAfter("stuck", "done"), "done");
 });
 
-test("links are never deleted: with nothing else left no deletion is offered", () => {
-  const ended = (left, links) => ({ report: { left, links } });
-  assert.equal(onlyLinksLeft(ended(0, 1)), true);
-  assert.equal(onlyLinksLeft(ended(3, 1)), false, "files stayed too");
-  assert.equal(onlyLinksLeft(ended(3, 0)), false);
-  assert.equal(onlyLinksLeft(ended(0, 0)), false);
-  assert.equal(onlyLinksLeft(null), false);
+test("what the dialog is about", () => {
+  const ended = (end, left = 2, links = 0) => ({ end, report: { left, links } });
+  assert.equal(removalView(null, null), "ask", "refused by Rust: only the list is left to choose");
+  assert.equal(removalView("folder", null), "ask");
+  for (const method of ["steam", "own", "windows"]) assert.equal(removalView(method, null), "others");
+  assert.equal(removalView("folder", ended("untouched")), "ask", "nothing was deleted: the same question, with the reason");
+  assert.equal(removalView(null, ended("stuck")), "stuck", "from the start, while the folder is read");
+  assert.equal(removalView("folder", ended("stuck")), "stuck");
+  assert.equal(removalView("folder", ended("rest")), "rest");
+  assert.equal(removalView("windows", ended("rest")), "others", "somebody else still knows what is left");
+  assert.equal(removalView(null, ended("kept")), "others", "its uninstaller was closed: it can be opened again");
+  assert.equal(removalView("folder", ended("stuck", 0, 1)), "links", "no deletion takes a link, so none is offered");
+  assert.equal(removalView("folder", ended("rest", 3, 1)), "rest", "files stayed too");
+  for (const end of [null, ended("stuck"), ended("untouched"), ended("rest")]) assert.equal(removalView("record", end), "missing", "the folder went by hand");
 });
 
 test("a plan read again under the open dialog brings new numbers and moves nothing", () => {
-  const plan = (files, over = {}) => ({ method: "folder", unsure: false, files, ...over });
+  const plan = (files, over = {}) => ({ method: "folder", unsure: false, files, waitsFor: null, ...over });
   assert.equal(planOnReturn(null, plan(3)).files, 3);
   assert.equal(planOnReturn(plan(9), plan(3)).files, 3, "a part was deleted by hand");
   assert.equal(planOnReturn(plan(9), plan(3, { unsure: true })).files, 9, "a new warning would push the rest down");
   assert.equal(planOnReturn(plan(9), plan(3, { method: "windows" })).files, 9);
+  assert.equal(planOnReturn(plan(9), plan(0, { method: "record" })).method, "record", "a folder that is gone always counts");
+  const waits = { waitsFor: { kind: "saves" } };
+  assert.equal(planOnReturn(plan(9, waits), plan(3, { method: "own" })).waitsFor, null, "what it waited for is over all the same");
+});
+
+test("whether a dialog still waits for the same thing", () => {
+  const program = (name) => ({ kind: "program", name });
+  assert.equal(sameWait(null, null), true);
+  assert.equal(sameWait({ kind: "saves" }, { kind: "saves" }), true);
+  assert.equal(sameWait({ kind: "saves" }, null), false);
+  assert.equal(sameWait({ kind: "download" }, { kind: "sharing" }), false);
+  assert.equal(sameWait(program("h.exe"), program("h.exe")), true);
+  assert.equal(sameWait(program("h.exe"), program("crash.exe")), false);
 });
 
 test("why something stayed: open elsewhere, refused by Windows, or a link", () => {
@@ -146,6 +148,26 @@ test("the game installed in a folder: its own, one further down, never another o
     assert.equal(found([game("s", title, "D:\\Games\\Other")], "D:\\Games", name), "s", `${title}: written like Rust's rule`);
   }
   assert.equal(found([], "D:\\Games\\Hades", "Hades"), null);
+});
+
+test("the setup files a game was installed from, and nobody else's", () => {
+  const hades = { id: "h", title: "Hades", installDir: "D:\\Games\\Hades", exePath: "D:\\Games\\Hades\\h.exe" };
+  const item = (over = {}) => ({ id: 1, folder: "D:\\Downloads\\Hades [FitGirl]", present: true, inPlace: false, setupWiped: false, holdsGame: false, suggestedName: "Hades", installed: { at: 1, folder: "D:\\Games\\Hades" }, ...over });
+  const found = (items, rows = [], games = [hades]) => setupsOf(hades, items, rows, games).map((x) => x.id);
+  assert.deepEqual(found([item()]), [1]);
+  assert.deepEqual(found([item(), item({ id: 2, folder: "E:\\Hades" })]), [1, 2], "downloaded twice");
+  assert.deepEqual(found([item({ installed: null })]), [], "not installed from here");
+  assert.deepEqual(found([item({ installed: { at: 1, folder: "D:\\Games\\Celeste" }, suggestedName: "Celeste" })]), [], "another game's");
+  for (const over of [{ present: false }, { inPlace: true }, { setupWiped: true }, { holdsGame: true }]) assert.deepEqual(found([item(over)]), [], JSON.stringify(over));
+  assert.deepEqual(found([item()], [{ folder: "d:/downloads/hades [fitgirl]" }]), [], "a running download has them too");
+  const other = { id: "c", title: "Celeste", installDir: "D:\\Downloads\\Hades [FitGirl]\\Celeste", exePath: "D:\\Downloads\\Hades [FitGirl]\\Celeste\\c.exe" };
+  assert.deepEqual(found([item()], [], [hades, other]), [], "a game is played from that folder");
+  const two = { id: "h2", title: "Hades II", installDir: "D:\\Games\\Hades II", exePath: "D:\\Games\\Hades II\\h.exe" };
+  const shared = (suggestedName) => item({ installed: { at: 1, folder: "D:\\Games" }, suggestedName });
+  assert.deepEqual(found([shared("Hades II")], [], [hades, two]), [], "its sequel's, installed into the folder both live in");
+  assert.deepEqual(found([shared("Hades II")]), [], "also when the library does not know the sequel");
+  assert.deepEqual(found([shared("HADES")], [], [hades, two]), [1]);
+  assert.deepEqual(found([item()], [], []), [], "the game left the library meanwhile");
 });
 
 test("what the result window says of the library", () => {

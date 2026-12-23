@@ -305,7 +305,7 @@ impl CloudSave {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(CATCH_UP_AFTER).await;
                 later.tell_cut_off().await;
-                later.scan_once().await;
+                later.scan_once(&[]).await;
                 later.catch_up().await;
                 later.retry_owed().await;
             });
@@ -378,9 +378,9 @@ impl CloudSave {
                     // An automation rule asked for this backup: it does not need the global "auto backup" switch.
                     Ok(DomainEvent::CloudBackupRequested { game_id }) => service.schedule_auto_backup(game_id, true),
                     // A game back after a clean install takes the backups Drive keeps for it.
-                    Ok(DomainEvent::GamesAdded { .. }) => {
+                    Ok(DomainEvent::GamesAdded { game_ids }) => {
                         let linking = service.clone();
-                        tauri::async_runtime::spawn(async move { linking.scan_once().await });
+                        tauri::async_runtime::spawn(async move { linking.scan_once(&game_ids).await });
                     }
                     Ok(_) => {}
                     Err(RecvError::Lagged(skipped)) => tracing::warn!(skipped, "cloud save listener lagged"),
@@ -669,7 +669,7 @@ impl CloudSave {
                     tracing::warn!(error = %err, "could not prepare the Drive folder yet");
                 }
             }
-            service.scan_once().await;
+            service.scan_once(&[]).await;
             service.catch_up().await;
         });
         Ok(())
@@ -1263,7 +1263,7 @@ impl CloudSave {
             let _turn = self.scanning.lock().await;
             match self.scan_remote_inner().await {
                 Ok(mut report) => {
-                    if !self.link_found().await.is_empty() {
+                    if !self.link_found(&[]).await.is_empty() {
                         report.unmatched = self.unmatched().await?;
                     }
                     Ok(report)
@@ -1292,8 +1292,9 @@ impl CloudSave {
 
     /// `ensure_scanned` at start-up, after connecting and when the library
     /// gains games, then the plain links (`link_found`): what a failure
-    /// leaves undone, the next backup that needs a folder does.
-    async fn scan_once(&self) {
+    /// leaves undone, the next backup that needs a folder does. `added`: the
+    /// games the library just got.
+    async fn scan_once(&self, added: &[String]) {
         if !self.is_connected().await.unwrap_or(false) {
             return;
         }
@@ -1303,17 +1304,18 @@ impl CloudSave {
             return;
         }
         let _turn = self.scanning.lock().await;
-        self.link_found().await;
+        self.link_found(added).await;
     }
 
-    /// Links every orphan whose game is plain to see (`orphans::plan_links`)
+    /// Links every orphan whose game is plain to see (`orphans::plan_links`),
+    /// and a game in `added` that was deleted before (`orphans::back_again`),
     /// without touching a save on this PC, and tells the windows which games
     /// got their backups (`vanta://cloud-linked`). A game at work is skipped:
     /// its backup takes the orphan itself (`game_folder`). The caller holds
     /// the scan turn. Never fails: what it could not do waits for the next
     /// scan.
-    async fn link_found(&self) -> Vec<LinkedBackup> {
-        let linked = match self.try_link_found().await {
+    async fn link_found(&self, added: &[String]) -> Vec<LinkedBackup> {
+        let linked = match self.try_link_found(added).await {
             Ok(linked) => linked,
             Err(err) => {
                 tracing::warn!(error = %err, "could not link earlier backups to their games");
@@ -1329,12 +1331,15 @@ impl CloudSave {
         linked
     }
 
-    async fn try_link_found(&self) -> AppResult<Vec<LinkedBackup>> {
-        let plan = self
+    async fn try_link_found(&self, added: &[String]) -> AppResult<Vec<LinkedBackup>> {
+        let added = added.to_vec();
+        let plan: Vec<(GameRef, Option<String>)> = self
             .db
-            .run(|c| {
-                let unmatched = unmatched_in(c)?;
-                Ok(orphans::plan_links(&unmatched, &repo::games(c)?, &repo::configs(c)?, &repo::snapshot_counts(c)?))
+            .run(move |c| {
+                let (games, configs, counts) = (repo::games(c)?, repo::configs(c)?, repo::snapshot_counts(c)?);
+                let links = orphans::plan_links(&unmatched_in(c)?, &games, &configs, &counts);
+                let back = orphans::back_again(&added, &games, &configs, &counts);
+                Ok(links.into_iter().map(|(g, orphan)| (g, Some(orphan))).chain(back.into_iter().map(|g| (g, None))).collect())
             })
             .await?;
         if plan.is_empty() {
@@ -1344,7 +1349,10 @@ impl CloudSave {
         let mut linked = Vec::new();
         for (game, orphan) in plan {
             let Ok(job) = self.jobs.begin_restore(&game) else { continue };
-            let result = orphans::link_alone(&self.db, &self.drive, &root, &game, &orphan).await;
+            let result = match orphan {
+                Some(orphan) => orphans::link_alone(&self.db, &self.drive, &root, &game, &orphan).await,
+                None => orphans::relink(&self.db, &self.drive, &root, &game).await,
+            };
             match result {
                 Ok(Some(folder)) => {
                     tracing::info!(game_id = %game.id, "an earlier install's backups linked themselves to the game");

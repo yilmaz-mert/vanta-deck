@@ -205,7 +205,7 @@ export const maintenance = {
       title: "Yer açma önerisi",
       games: (count: string, _n: number) => `${count} oyun`,
       intro: (days: string) =>
-        `${days} günden uzun süredir açmadığın büyük oyunlar. Favorilerin ve "Oynuyorum" dediğin oyunlar önerilmez, hiçbir şey kendiliğinden silinmez; kaldırmadan önce kayıtların yedeğine bak.`,
+        `${days} günden uzun süredir açmadığın büyük oyunlar. Favorilerin ve "Oynuyorum" dediğin oyunlar önerilmez, hiçbir şey kendiliğinden silinmez; silmeden önce kayıtların yedeğine bak.`,
       idle: (days: string) => `${days} gündür açılmadı`,
       never: (days: string) => `Vanta'da hiç açılmadı · ${days} gündür kurulu`,
       played: (time: string) => `${time} oynandı`,
