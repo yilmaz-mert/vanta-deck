@@ -540,8 +540,9 @@ pub fn check_target(raw: &str, forbidden: &Forbidden) -> AppResult<PathBuf> {
     let around = Forbidden { exactly: if missing.is_empty() { forbidden.exactly.clone() } else { Vec::new() }, trees: forbidden.trees.clone() };
     let base = paths::check_destination(&existing.to_string_lossy(), &around).map_err(|_| system())?;
     let target = missing.iter().rev().fold(base, |path, part| path.join(part));
-    // Also a system folder that is not there yet.
-    if paths::is_forbidden(&target, forbidden, Path::to_path_buf) {
+    // Also a system folder that is not there yet: as written, then as the
+    // folder it really is (a short name, `RUNNER~1`, would hide it from one).
+    if [&path, &target].into_iter().any(|at| paths::is_forbidden(at, forbidden, Path::to_path_buf)) {
         return Err(system());
     }
     if !target.components().any(|c| matches!(c, Component::Normal(_))) {
