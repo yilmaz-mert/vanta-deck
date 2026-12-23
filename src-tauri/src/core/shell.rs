@@ -15,7 +15,7 @@
 //!   (it says `main_ready`), events wait here, in order: one sent just after
 //!   [`show_main`] is not lost while the window is still being built.
 //! - [`on_window_event`] — closing `main` hides it to the tray instead of
-//!   exiting; real exit is only [`request_quit`] (tray menu, palette, widget).
+//!   exiting; real exit is only [`request_quit`] (tray menu, palette).
 //!   Minimizing it puts its page to rest.
 //! - [`set_shown`] — the only way a window is shown or hidden: its page has to
 //!   know too.
@@ -55,8 +55,9 @@ pub const NAVIGATE_EVENT: &str = "vanta://navigate";
 /// Asks `main` to confirm quitting; payload: the [`BusyItem`](super::busy::BusyItem)s
 /// it would cut short.
 pub const QUIT_BLOCKED_EVENT: &str = "vanta://quit-blocked";
-/// Pages another window may ask `main` to open.
-const NAVIGABLE_PAGES: [&str; 1] = ["downloads"];
+/// Pages another window may ask `main` to open: the ones the tray widget's own
+/// buttons lead to, each a click away in `main`. Opening one starts nothing.
+const NAVIGABLE_PAGES: [&str; 3] = ["downloads", "library", "cloud-save"];
 pub const PALETTE_SHORTCUT_LABEL: &str = "Alt+Shift+V";
 /// A new `main` whose page says nothing is shown as it is after this long.
 const READY_WAIT: Duration = Duration::from_secs(3);
@@ -555,9 +556,11 @@ mod tests {
     }
 
     #[test]
-    fn another_window_may_only_ask_main_for_the_downloads_page() {
-        assert_eq!(navigable("downloads").ok(), Some("downloads"));
-        for refused in ["", "settings", "library", "Downloads", "downloads ", "../downloads"] {
+    fn another_window_may_only_ask_main_for_the_pages_its_buttons_lead_to() {
+        for page in ["downloads", "library", "cloud-save"] {
+            assert_eq!(navigable(page).ok(), Some(page));
+        }
+        for refused in ["", "settings", "network", "cloud", "Downloads", "downloads ", "../downloads"] {
             assert!(navigable(refused).is_err(), "{refused:?}");
         }
     }
