@@ -92,7 +92,7 @@ export const library: Messages["library"] = {
   },
   add: {
     title: "Add game",
-    description: "Add a single game by its launcher. Cover art arrives automatically if you have a SteamGridDB key.",
+    description: "Add a single game by its launcher. Its artwork arrives automatically when it can be found.",
     pickExe: "Choose the game's launcher",
     failed: "Couldn't add the game",
     added: (title) => `${title} added to the library`,

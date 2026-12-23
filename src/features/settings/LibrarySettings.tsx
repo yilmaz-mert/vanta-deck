@@ -51,7 +51,7 @@ export function SteamGridDbSection() {
       await refreshKeyStatus();
       notify({ tone: "success", title: getT().settings.library.sgdbSaved, message: getT().settings.library.sgdbSavedHint });
       // The first key: fill what is empty right away. Chosen images stay.
-      if (firstKey && useLibrary.getState().games.some(hasMissingArtwork)) void fetchMissingArtwork();
+      if (firstKey && useLibrary.getState().games.some(hasMissingArtwork)) void fetchMissingArtwork(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -125,9 +125,11 @@ export function SteamGridDbSection() {
               <Trash2 />
               {t.delete}
             </Button>
-            <FetchArtworkButton />
           </div>
         ) : null}
+        <div className="mt-4">
+          <FetchArtworkButton />
+        </div>
       </div>
     </Panel>
   );

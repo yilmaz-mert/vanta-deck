@@ -1,9 +1,10 @@
 //! Cover / hero / logo images: SteamGridDB lookups and the local cache.
+//! Pictures without a key come from `store_art`.
 //!
 //! # Interface
 //! - [`SteamGridDb`] talks to the SteamGridDB v2 API with a caller-supplied
 //!   key (the key lives in Credential Manager; this type never stores it).
-//!   Without a key nobody calls it: the library works fine with no artwork.
+//!   Without a key nobody calls it.
 //! - [`SteamGridDb::download`] only fetches from SteamGridDB's CDN over HTTPS
 //!   (redirects may not leave SteamGridDB), streaming with a size cap.
 //! - [`ArtworkStore`] owns `$APPDATA/covers/{game_id}/`: it validates image
@@ -304,6 +305,36 @@ fn format_of(bytes: &[u8]) -> AppResult<ImageFormat> {
         format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) => Ok(format),
         _ => Err(AppError::InvalidInput("Desteklenen biçimler: PNG, JPEG, WebP".into())),
     }
+}
+
+/// Whether `bytes` begin like a picture the cache takes.
+pub fn is_picture(bytes: &[u8]) -> bool {
+    format_of(bytes).is_ok()
+}
+
+/// Alpha below which a pixel of a logo's surroundings counts as clear.
+const CLEAR_BELOW: u8 = 8;
+
+/// A store's logo without the clear space around it: Steam centres logos on a
+/// 16:9 canvas, which would leave a wide one tiny in the page's logo line.
+/// `None`: nothing to see, or a solid box (it would cover the hero). Blocking.
+pub fn trim_logo(bytes: &[u8]) -> AppResult<Option<Vec<u8>>> {
+    let picture = decode(bytes, format_of(bytes)?)?.to_rgba8();
+    let seen = picture.enumerate_pixels().filter(|(_, _, p)| p.0[3] >= CLEAR_BELOW);
+    let bounds = seen.fold(None, |bounds: Option<(u32, u32, u32, u32)>, (x, y, _)| {
+        let (left, top, right, bottom) = bounds.unwrap_or((x, y, x, y));
+        Some((left.min(x), top.min(y), right.max(x), bottom.max(y)))
+    });
+    let Some((left, top, right, bottom)) = bounds else { return Ok(None) };
+    let logo = imageops::crop_imm(&picture, left, top, right - left + 1, bottom - top + 1).to_image();
+    // Judged without the space around it: some logos are a box between clear bars.
+    let clear = logo.pixels().filter(|p| p.0[3] < CLEAR_BELOW).count();
+    if clear * 100 < logo.pixels().len() {
+        return Ok(None);
+    }
+    let mut out = Cursor::new(Vec::new());
+    logo.write_to(&mut out, ImageFormat::Png)?;
+    Ok(Some(out.into_inner()))
 }
 
 /// Decodes within the limits, the way up the file says (a photo's EXIF note).
@@ -875,6 +906,27 @@ mod tests {
         assert_eq!(small.get_pixel(450, 25).0, [220, 0, 0, 255]);
         let partly: Vec<[u8; 4]> = small.pixels().map(|p| p.0).filter(|p| (1..255).contains(&p[3])).collect();
         assert!(!partly.is_empty() && partly.iter().all(|[_, g, b, a]| *a < 8 || (*g < 8 && *b < 8)), "{partly:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_stores_logo_loses_the_clear_space_around_it() -> AppResult<()> {
+        let mut canvas = image::RgbaImage::new(640, 360);
+        for (x, y, p) in canvas.enumerate_pixels_mut() {
+            // Letters: every other column.
+            if (20..=620).contains(&x) && x % 20 < 10 && (150..210).contains(&y) {
+                *p = Rgba([200, 160, 60, 255]);
+            }
+        }
+        let trim = |picture: DynamicImage| trim_logo(&file_of(&picture, ImageFormat::Png)?);
+        let trimmed = trim(DynamicImage::ImageRgba8(canvas))?.unwrap_or_default();
+        let small = decode(&trimmed, ImageFormat::Png)?;
+        assert_eq!((small.width(), small.height()), (601, 60));
+
+        assert!(trim(DynamicImage::ImageRgba8(image::RgbaImage::new(8, 8)))?.is_none(), "nothing to see");
+        assert!(trim(DynamicImage::ImageRgb8(image::RgbImage::new(8, 8)))?.is_none(), "a box, not a logo");
+        let between_bars = image::RgbaImage::from_fn(64, 36, |_, y| Rgba([0, 0, 0, if (9..27).contains(&y) { 255 } else { 0 }]));
+        assert!(trim(DynamicImage::ImageRgba8(between_bars))?.is_none(), "still a box");
         Ok(())
     }
 

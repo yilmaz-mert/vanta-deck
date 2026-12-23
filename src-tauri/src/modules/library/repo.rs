@@ -260,8 +260,13 @@ pub fn update_details(tx: &Connection, id: &str, details: &GameDetails, now: i64
     }
     let changed = tx
         .execute(
+            // A game that moved may be another Steam app or store game (or none);
+            // one with another name may be another SteamGridDB entry, and nobody
+            // was asked for its pictures yet.
             "UPDATE games SET title = ?2, exe_path = ?3, install_dir = ?4, launch_args = ?5, updated_at = ?6,
                 launch_via_steam = ?7, steam_app_id = CASE WHEN install_dir = ?4 THEN steam_app_id END,
+                steamgriddb_id = CASE WHEN title = ?2 THEN steamgriddb_id END,
+                art_looked_at = CASE WHEN title = ?2 THEN art_looked_at END,
                 store = CASE WHEN install_dir = ?4 THEN store END, store_id = CASE WHEN install_dir = ?4 THEN store_id END,
                 origin = CASE WHEN install_dir = ?4 THEN origin END
              WHERE id = ?1",
@@ -432,12 +437,13 @@ pub fn set_origin(conn: &Connection, id: &str, install_dir: &str, origin: Origin
 }
 
 /// How [`set_artwork`] treats a slot that already holds an image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotWrite {
     /// The user chose this image: replace whatever is there.
     Replace,
-    /// Automatic lookup: never overwrite an image that is already set.
-    FillEmpty,
+    /// Automatic lookup of the game called `title`: never overwrite an image
+    /// that is already set, nor give one to a game that has another name by now.
+    FillEmpty { title: String },
 }
 
 /// Result of [`set_artwork`].
@@ -445,7 +451,8 @@ pub enum SlotWrite {
 pub enum SlotOutcome {
     /// Written; carries the path it replaced (to delete the old file).
     Written { previous: Option<String> },
-    /// `FillEmpty` found the slot taken; nothing changed.
+    /// `FillEmpty` found the slot taken, or the game renamed or removed;
+    /// nothing changed.
     Kept,
 }
 
@@ -461,14 +468,20 @@ pub fn set_artwork(
 ) -> AppResult<SlotOutcome> {
     let tx = conn.transaction()?;
     let column = kind.column();
-    let previous: Option<String> = tx
-        .query_row(&format!("SELECT {column} FROM games WHERE id = ?1"), [id], |r| r.get(0))
-        .optional()?
-        .ok_or_else(|| AppError::NotFound("Oyun".into()))?;
-    if mode == SlotWrite::FillEmpty && previous.is_some() {
-        return Ok(SlotOutcome::Kept);
-    }
+    let found: Option<(Option<String>, String)> = tx
+        .query_row(&format!("SELECT {column}, title FROM games WHERE id = ?1"), [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let previous = match (found, &mode) {
+        (Some((None, now_called)), SlotWrite::FillEmpty { title }) if now_called == *title => None,
+        (_, SlotWrite::FillEmpty { .. }) => return Ok(SlotOutcome::Kept),
+        (Some((previous, _)), SlotWrite::Replace) => previous,
+        (None, SlotWrite::Replace) => return Err(AppError::NotFound("Oyun".into())),
+    };
     tx.execute(&format!("UPDATE games SET {column} = ?2, updated_at = ?3 WHERE id = ?1"), params![id, path, now])?;
+    if mode == SlotWrite::Replace {
+        // The user decided about this game's pictures: no lookup by itself later.
+        tx.execute("UPDATE games SET art_looked_at = coalesce(art_looked_at, ?2) WHERE id = ?1", params![id, now])?;
+    }
     tx.commit()?;
     Ok(SlotOutcome::Written { previous })
 }
@@ -521,6 +534,31 @@ pub fn set_tone(conn: &Connection, source: &ToneSource, tone: Option<&str>, vers
 pub fn set_steamgriddb_id(conn: &Connection, id: &str, sgdb_id: i64) -> AppResult<()> {
     conn.execute("UPDATE games SET steamgriddb_id = ?2 WHERE id = ?1", params![id, sgdb_id])?;
     Ok(())
+}
+
+/// The entry a lookup matched the game with, unless it has another name than
+/// `title` by now (`false`).
+pub fn match_steamgriddb_id(conn: &Connection, id: &str, title: &str, sgdb_id: i64) -> AppResult<bool> {
+    let changed = conn.execute("UPDATE games SET steamgriddb_id = ?3 WHERE id = ?1 AND title = ?2", params![id, title, sgdb_id])?;
+    Ok(changed > 0)
+}
+
+/// Every source of pictures has answered for the game called `title` (with or
+/// without one). Not noted when it has another name by now: that one was not asked for.
+pub fn set_art_looked(conn: &Connection, id: &str, title: &str, now: i64) -> AppResult<()> {
+    conn.execute("UPDATE games SET art_looked_at = ?3 WHERE id = ?1 AND title = ?2", params![id, title, now])?;
+    Ok(())
+}
+
+/// Games without any picture that no lookup has got an answer for yet.
+pub fn never_looked_up(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM games WHERE gone_at IS NULL AND art_looked_at IS NULL
+           AND cover_path IS NULL AND hero_path IS NULL AND logo_path IS NULL
+         ORDER BY title COLLATE NOCASE",
+    )?;
+    let ids = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
 }
 
 /// What happens to the time played in a record that is deleted.
@@ -1376,16 +1414,16 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
-            let replace = SlotWrite::Replace;
-            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Cover, Some("a.png"), replace, 1)?, SlotOutcome::Written {
+            let replace = || SlotWrite::Replace;
+            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Cover, Some("a.png"), replace(), 1)?, SlotOutcome::Written {
                 previous: None
             });
-            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Cover, Some("b.png"), replace, 2)?, SlotOutcome::Written {
+            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Cover, Some("b.png"), replace(), 2)?, SlotOutcome::Written {
                 previous: Some("a.png".into())
             });
             assert_eq!(get_game(c, &ids[0])?.cover_path.as_deref(), Some("b.png"));
             assert!(matches!(
-                set_artwork(c, "missing", ArtworkKind::Hero, None, replace, 3),
+                set_artwork(c, "missing", ArtworkKind::Hero, None, replace(), 3),
                 Err(AppError::NotFound(_))
             ));
             Ok(())
@@ -1398,11 +1436,75 @@ mod tests {
         db.run_blocking(|c| {
             let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
             set_artwork(c, &ids[0], ArtworkKind::Cover, Some("mine.png"), SlotWrite::Replace, 1)?;
-            let auto = set_artwork(c, &ids[0], ArtworkKind::Cover, Some("auto.png"), SlotWrite::FillEmpty, 2)?;
+            let fill = |title: &str| SlotWrite::FillEmpty { title: title.into() };
+            let auto = set_artwork(c, &ids[0], ArtworkKind::Cover, Some("auto.png"), fill("Hades"), 2)?;
             assert_eq!(auto, SlotOutcome::Kept);
             assert_eq!(get_game(c, &ids[0])?.cover_path.as_deref(), Some("mine.png"));
-            let hero = set_artwork(c, &ids[0], ArtworkKind::Hero, Some("hero.png"), SlotWrite::FillEmpty, 3)?;
+            let hero = set_artwork(c, &ids[0], ArtworkKind::Hero, Some("hero.png"), fill("Hades"), 3)?;
             assert_eq!(hero, SlotOutcome::Written { previous: None });
+            Ok(())
+        })
+    }
+
+    /// The lookup takes seconds; the user may rename or remove the game meanwhile.
+    #[test]
+    fn a_lookup_by_an_old_name_writes_nothing() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hades", "C:\\H.exe")], 0)?;
+            let old = SlotWrite::FillEmpty { title: "Hdaes".into() };
+            assert_eq!(set_artwork(c, &ids[0], ArtworkKind::Logo, Some("old.png"), old.clone(), 1)?, SlotOutcome::Kept);
+            assert_eq!(set_artwork(c, "removed", ArtworkKind::Logo, Some("old.png"), old, 1)?, SlotOutcome::Kept);
+            assert!(!match_steamgriddb_id(c, &ids[0], "Hdaes", 9)?);
+            set_art_looked(c, &ids[0], "Hdaes", 1)?;
+            let game = get_game(c, &ids[0])?;
+            assert_eq!((game.logo_path, game.steamgriddb_id), (None, None));
+            assert_eq!(never_looked_up(c)?, ids, "the new name has not been asked for");
+            assert!(match_steamgriddb_id(c, &ids[0], "Hades", 9)?);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_renamed_game_forgets_the_entry_its_old_name_was_matched_with() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (_, ids) = insert_games(c, &[new_game("Hdaes", "C:\\H.exe")], 0)?;
+            set_steamgriddb_id(c, &ids[0], 9)?;
+            set_art_looked(c, &ids[0], "Hdaes", 1)?;
+            let game = get_game(c, &ids[0])?;
+            let mut details = GameDetails {
+                title: game.title,
+                exe_path: game.exe_path,
+                install_dir: game.install_dir,
+                launch_args: String::new(),
+                launch_via_steam: false,
+            };
+            assert_eq!(update_details(c, &ids[0], &details, 1)?.steamgriddb_id, Some(9));
+            assert!(never_looked_up(c)?.is_empty());
+            details.title = "Hades".into();
+            assert_eq!(update_details(c, &ids[0], &details, 2)?.steamgriddb_id, None);
+            assert_eq!(never_looked_up(c)?, ids, "looked up at the next start if this lookup fails");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn only_a_game_without_pictures_that_nobody_answered_for_is_looked_up_at_the_start() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let games = ["Hades", "Celeste", "Control", "Gone"].map(|t| new_game(t, &format!("C:\\{t}.exe")));
+            let (_, ids) = insert_games(c, &games, 0)?;
+            c.execute("UPDATE games SET gone_at = 1 WHERE title = 'Gone'", [])?;
+            set_artwork(c, &ids[1], ArtworkKind::Logo, Some("mine.png"), SlotWrite::Replace, 1)?;
+            assert_eq!(never_looked_up(c)?, [ids[2].clone(), ids[0].clone()]);
+            set_art_looked(c, &ids[2], "Control", 5)?;
+            assert_eq!(never_looked_up(c)?, [ids[0].clone()]);
+
+            // Filled while another source gave no answer, then removed by the user.
+            set_artwork(c, &ids[0], ArtworkKind::Cover, Some("auto.png"), SlotWrite::FillEmpty { title: "Hades".into() }, 6)?;
+            set_artwork(c, &ids[0], ArtworkKind::Cover, None, SlotWrite::Replace, 7)?;
+            assert!(never_looked_up(c)?.is_empty(), "a removed picture stays away");
             Ok(())
         })
     }

@@ -16,7 +16,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 ## Features
 
 **Games**
-- **Library:** scans your game folders and finds Steam, Epic, GOG and Xbox games. Covers come from SteamGridDB, with a free key of your own. Tracks playtime; mark games as Playing, Finished or Dropped.
+- **Library:** scans your game folders and finds Steam, Epic, GOG and Xbox games. Covers come from Steam and the Xbox store, or from SteamGridDB with a free key of your own. Tracks playtime; mark games as Playing, Finished or Dropped.
 - **Game pages:** patch notes, PCGamingWiki details, screenshots, and a tone taken from the game's own artwork.
 - **Cloud Save:** backs up your saves to **your own Google Drive** when a game closes, compressed and versioned. Restore any version. Save locations come from the Ludusavi manifest, and you can add your own.
 - **Catalog and downloads:** browse game catalogs in the Hydra source format that you add yourself, or pick from a suggested list. A built-in BitTorrent client handles downloads; every download starts only after you confirm it. Vanta Deck ships no content, and what you download is your responsibility.
@@ -43,7 +43,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 
 ## Privacy and security
 
-- No account and no analytics. The app only goes online for what a feature needs: Google Drive, SteamGridDB, Steam, PCGamingWiki, your catalogs and GitHub (updates).
+- No account and no analytics. The app only goes online for what a feature needs: Google Drive, SteamGridDB, Steam, the Xbox store, PCGamingWiki, your catalogs and GitHub (updates).
 - Cloud Save uses Google's `drive.file` permission: Vanta Deck can only see the files it created, not the rest of your Drive.
 - Keys and sign-in tokens are kept in Windows Credential Manager, never in plain files.
 - The app itself never runs as administrator. Changes that need admin rights (DNS settings, the optional services) ask once through Windows' UAC prompt.

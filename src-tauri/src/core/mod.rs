@@ -34,6 +34,7 @@ pub mod shell;
 pub mod sidecar;
 pub mod splash;
 pub mod start_error;
+pub mod steam_pictures;
 pub mod store_roots;
 pub mod taskbar;
 #[cfg(test)]

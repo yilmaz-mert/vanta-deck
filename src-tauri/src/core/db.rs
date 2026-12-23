@@ -571,6 +571,15 @@ const MIGRATIONS: &[&str] = &[
         own_secs INTEGER NOT NULL
     );
     ALTER TABLE library_settings ADD COLUMN steam_accounts_json TEXT NOT NULL DEFAULT '[]';",
+    // 39 — When the automatic picture lookup last got every source's answer
+    // for a game (`library::store_art`). NULL: it never did — added before
+    // pictures came without a key, or while offline — so a game without any
+    // picture is looked up once at the next start. A picture the user removed
+    // does not come back by itself: setting or removing one counts as an
+    // answer (`repo::set_artwork`), and so does what a game already had.
+    "ALTER TABLE games ADD COLUMN art_looked_at INTEGER;
+     UPDATE games SET art_looked_at = updated_at
+      WHERE steamgriddb_id IS NOT NULL OR cover_path IS NOT NULL OR hero_path IS NOT NULL OR logo_path IS NOT NULL;",
 ];
 
 #[derive(Clone)]
@@ -1181,6 +1190,28 @@ mod tests {
             let (tone, version): (String, i64) =
                 c.query_row("SELECT accent_color, tone_version FROM games WHERE id = 'g'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!((tone.as_str(), version), ("#c4647a", 0));
+            Ok(())
+        })
+    }
+
+    /// Pictures removed before the update stay away: only a game nobody ever
+    /// found or gave anything for is looked up.
+    #[test]
+    fn migration_39_looks_up_only_games_that_never_had_a_picture_or_a_match() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        for sql in &MIGRATIONS[..38] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 38)?;
+        for id in ["bare", "matched", "own"] {
+            insert_game(&conn, id, &format!("C:\\G\\{id}.exe"))?;
+        }
+        conn.execute("UPDATE games SET steamgriddb_id = 5 WHERE id = 'matched'", [])?;
+        conn.execute("UPDATE games SET logo_path = 'l.png' WHERE id = 'own'", [])?;
+        Db::configure(conn)?.run_blocking(|c| {
+            let waiting: String = c.query_row("SELECT group_concat(id) FROM games WHERE art_looked_at IS NULL", [], |r| r.get(0))?;
+            assert_eq!(waiting, "bare");
             Ok(())
         })
     }

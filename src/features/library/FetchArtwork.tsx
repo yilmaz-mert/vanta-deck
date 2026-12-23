@@ -4,13 +4,11 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 
-/** "Fetch missing artwork", with progress while it runs. Hidden without a key. */
+/** "Fetch missing artwork", with progress while it runs. Works without a key too (Steam, Xbox). */
 export function FetchArtworkButton() {
   const t = useT().library.fetchArtwork;
-  const configured = useLibrary((s) => s.sgdbConfigured);
   const missing = useLibrary((s) => s.games.some(hasMissingArtwork));
   const progress = useLibrary((s) => s.artwork);
-  if (!configured) return null;
 
   return (
     <Button onClick={() => void fetchMissingArtwork()} disabled={progress !== null || !missing}>

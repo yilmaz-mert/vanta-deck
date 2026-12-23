@@ -31,6 +31,7 @@ use super::scanner::{self, ScanReport};
 use super::screenshots::{self, PreviewStore, Roots, Screenshot, Shot};
 use super::steam;
 use super::steam_hours;
+use super::store_art::{ShopWeb, StoreArt};
 use super::stores::records::ThisPc;
 use super::stores::{self, LaunchTarget, Shelf, Store, StoreFind, StoreKey};
 use super::uninstall::{self, Method, Removals, Surroundings, UninstallError, UninstallPlan, UninstallReport};
@@ -72,7 +73,9 @@ const FOLLOW_LOOKS: u32 = 120;
 const MOVE_STOP_WAIT: Duration = Duration::from_secs(5);
 /// Pause between games and images so a batch stays well under SteamGridDB's limits.
 const ARTWORK_PACE: Duration = Duration::from_millis(300);
-/// A batch stops after this many failures in a row (bad key, no network).
+/// A run stops after this many games in a row no store answered for (no
+/// network), and stops asking SteamGridDB after as many failures of its own
+/// (bad key, its limit).
 const ARTWORK_GIVE_UP_AFTER: u32 = 3;
 /// After the start, before the tones of an earlier tone finder are worked out again.
 const RETONE_AFTER: Duration = Duration::from_secs(5);
@@ -155,6 +158,45 @@ struct Reservation {
     game_id: String,
 }
 
+/// What one run of automatic lookups may ask.
+struct ArtSources {
+    /// `None`: no key, or SteamGridDB kept failing in this run.
+    sgdb_key: Option<String>,
+    sgdb_failures: u32,
+    /// There is (or may be) a key, but SteamGridDB is not asked any more.
+    sgdb_left_out: bool,
+}
+
+/// How the lookup of one game went.
+#[derive(Default)]
+struct ArtLookup {
+    /// A slot was filled.
+    changed: bool,
+    /// Something could not be asked or stored.
+    failure: Option<AppError>,
+    /// …and it was a store: without a key and with one, the last to ask.
+    stores_failed: bool,
+}
+
+impl ArtLookup {
+    /// Nothing came of it because of a failure.
+    fn failed(&self) -> bool {
+        !self.changed && self.failure.is_some()
+    }
+}
+
+impl ArtSources {
+    /// SteamGridDB answered, or did not.
+    fn note(&mut self, answered: bool) {
+        self.sgdb_failures = if answered { 0 } else { self.sgdb_failures + 1 };
+        if self.sgdb_failures >= ARTWORK_GIVE_UP_AFTER {
+            tracing::warn!("SteamGridDB keeps failing: the rest of this run goes to the stores");
+            self.sgdb_key = None;
+            self.sgdb_left_out = true;
+        }
+    }
+}
+
 impl Drop for Reservation {
     fn drop(&mut self) {
         self.tracker.release(&self.game_id);
@@ -175,10 +217,11 @@ pub struct Library {
     capture: Arc<Capture>,
     presence: Arc<Presence>,
     sgdb: SteamGridDb,
+    shops: ShopWeb,
     store: ArtworkStore,
     steam: SteamWeb,
     manifest_index: Arc<PathBuf>,
-    /// One automatic lookup talks to SteamGridDB at a time.
+    /// One game's automatic lookup at a time.
     artwork_queue: Arc<tokio::sync::Mutex<()>>,
     batch_running: Arc<AtomicBool>,
     /// One look in the Steam manifests and the stores' records at a time.
@@ -200,6 +243,15 @@ pub struct Library {
 }
 
 /// Runs blocking work on the blocking pool.
+/// The game's Steam id from its record or Steam's own files next to its folder.
+async fn steam_app_id_of(game: &Game) -> AppResult<Option<u32>> {
+    if game.steam_app_id.is_some() {
+        return Ok(game.steam_app_id);
+    }
+    let dir = PathBuf::from(&game.install_dir);
+    blocking(move || Ok(steam::app_id_for(&dir))).await
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
 }
@@ -319,6 +371,7 @@ impl Library {
             capture: Arc::new(Capture::default()),
             presence: Arc::new(Presence::default()),
             sgdb: SteamGridDb::new()?,
+            shops: ShopWeb::new()?,
             store: ArtworkStore::new(covers_dir),
             steam: SteamWeb::new()?,
             manifest_index: Arc::new(manifest_index),
@@ -502,6 +555,7 @@ impl Library {
             folder_after(&current, &exe, found)
         };
         let other_game = title != current.title || install_dir != current.install_dir;
+        let renamed = title != current.title;
         let details = GameDetails {
             title,
             exe_path: exe.to_string_lossy().into_owned(),
@@ -523,6 +577,10 @@ impl Library {
             .await?;
         self.changed();
         self.discover_in_background(Vec::new());
+        if renamed {
+            // The new name may be the one its pictures are found under.
+            self.fetch_artwork_in_background(vec![game.id.clone()]);
+        }
         self.game(&game.id).await
     }
 
@@ -1694,20 +1752,14 @@ impl Library {
 
     /// Writes a stored image into a slot, works out the game's tone again
     /// when its cover or hero changed, and deletes the file it replaced (or,
-    /// if `FillEmpty` kept the slot, the new file). Emits nothing: callers
+    /// if the slot was not written, the new file). Emits nothing: callers
     /// announce the change once.
-    async fn assign(
-        &self,
-        game_id: &str,
-        kind: ArtworkKind,
-        stored: Option<StoredImage>,
-        mode: SlotWrite,
-    ) -> AppResult<(Game, SlotOutcome)> {
+    async fn assign(&self, game_id: &str, kind: ArtworkKind, stored: Option<StoredImage>, mode: SlotWrite) -> AppResult<SlotOutcome> {
         let id = game_id.to_owned();
         let new_path = stored.map(|s| s.path);
         let path = new_path.clone();
-        let outcome = self.db.run(move |c| repo::set_artwork(c, &id, kind, path.as_deref(), mode, unix_now())).await?;
-        if kind != ArtworkKind::Logo && matches!(outcome, SlotOutcome::Written { .. }) {
+        let outcome = self.db.run(move |c| repo::set_artwork(c, &id, kind, path.as_deref(), mode, unix_now())).await;
+        if kind != ArtworkKind::Logo && matches!(outcome, Ok(SlotOutcome::Written { .. })) {
             let id = game_id.to_owned();
             let retoned = async { self.retone(self.db.run(move |c| repo::tone_source(c, &id)).await?).await }.await;
             // The picture is in place either way; the game keeps its last tone.
@@ -1715,10 +1767,9 @@ impl Library {
                 tracing::warn!(error = %err, game_id, "could not work out the game's tone");
             }
         }
-        let game = self.game(game_id).await?;
         let orphan = match &outcome {
-            SlotOutcome::Written { previous } => previous.clone(),
-            SlotOutcome::Kept => new_path,
+            Ok(SlotOutcome::Written { previous }) => previous.clone(),
+            Ok(SlotOutcome::Kept) | Err(_) => new_path,
         };
         if let Some(orphan) = orphan {
             let store = self.store.clone();
@@ -1728,14 +1779,14 @@ impl Library {
             })
             .await?;
         }
-        Ok((game, outcome))
+        outcome
     }
 
     /// The user's own choice for a slot: replaces, then announces.
     async fn assign_chosen(&self, game_id: &str, kind: ArtworkKind, stored: Option<StoredImage>) -> AppResult<Game> {
-        let (game, _) = self.assign(game_id, kind, stored, SlotWrite::Replace).await?;
+        self.assign(game_id, kind, stored, SlotWrite::Replace).await?;
         self.changed();
-        Ok(game)
+        self.game(game_id).await
     }
 
     /// Downloads a SteamGridDB image and validates/stores it in the cache.
@@ -1860,40 +1911,91 @@ impl Library {
         self.assign_chosen(&game_id, kind, None).await
     }
 
-    /// Best-effort cover/hero/logo for freshly added games. Silent without
-    /// an API key; failures are logged, never surfaced.
+    /// Best-effort cover/hero/logo for freshly added games. Failures are
+    /// logged, never surfaced.
     fn fetch_artwork_in_background(&self, ids: Vec<String>) {
         if ids.is_empty() {
             return;
         }
         let library = self.clone();
-        tauri::async_runtime::spawn(async move {
-            let key = match library.api_key().await {
-                Ok(Some(key)) => key,
-                Ok(None) => return,
-                Err(err) => {
-                    tracing::warn!(error = %err, "could not read the SteamGridDB key");
-                    return;
-                }
-            };
-            for id in ids {
-                if let Err(err) = library.auto_artwork(&key, &id).await {
-                    tracing::warn!(error = %err, game_id = %id, "automatic artwork lookup failed");
-                }
-            }
-        });
+        tauri::async_runtime::spawn(async move { library.fetch_artwork_of(ids).await });
     }
 
-    /// Fills the empty slots of one game; a failing slot does not stop the
-    /// others. Announces one change per game, not per image. `true` if any
-    /// slot was filled.
-    async fn auto_artwork(&self, key: &str, game_id: &str) -> AppResult<bool> {
-        let _turn = self.artwork_queue.lock().await;
-        let game = self.game(game_id).await?;
-        let missing = missing_artwork(&game);
-        if missing.is_empty() {
-            return Ok(false);
+    /// Once after the start: games without any picture that no lookup has got
+    /// an answer for (from before pictures came without a key, or added offline).
+    pub async fn fetch_first_artwork(&self) {
+        match self.db.run(|c| repo::never_looked_up(c)).await {
+            Ok(ids) => self.fetch_artwork_of(ids).await,
+            Err(err) => tracing::warn!(error = %err, "could not look for games without pictures"),
         }
+    }
+
+    async fn fetch_artwork_of(&self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut sources = self.art_sources().await;
+        let mut failures_in_a_row = 0;
+        for id in ids {
+            let lookup = self.auto_artwork(&mut sources, &id).await.unwrap_or_else(|err| ArtLookup { failure: Some(err), ..ArtLookup::default() });
+            if let Some(err) = &lookup.failure {
+                tracing::warn!(error = %err, game_id = %id, "automatic artwork lookup failed");
+            }
+            failures_in_a_row = if lookup.failed() && lookup.stores_failed { failures_in_a_row + 1 } else { 0 };
+            if failures_in_a_row >= ARTWORK_GIVE_UP_AFTER {
+                return; // offline: the next start looks again
+            }
+        }
+    }
+
+    async fn art_sources(&self) -> ArtSources {
+        let key = self.api_key().await;
+        if let Err(err) = &key {
+            tracing::warn!(error = %err, "could not read the SteamGridDB key");
+        }
+        ArtSources { sgdb_left_out: key.is_err(), sgdb_key: key.ok().flatten(), sgdb_failures: 0 }
+    }
+
+    /// Fills the empty slots of one game: from SteamGridDB when there is a
+    /// key, then — each slot it left empty — from the stores. A failing slot
+    /// does not stop the others. Announces one change per game, not per image.
+    async fn auto_artwork(&self, sources: &mut ArtSources, game_id: &str) -> AppResult<ArtLookup> {
+        let _turn = self.artwork_queue.lock().await;
+        let game = match self.game(game_id).await {
+            Err(AppError::NotFound(_)) => return Ok(ArtLookup::default()), // removed while it waited
+            game => game?,
+        };
+        let mut missing = missing_artwork(&game);
+        if missing.is_empty() {
+            return Ok(ArtLookup::default());
+        }
+        let mut changed = false;
+        let mut failure = None;
+        let mut stores_failed = false;
+        if let Some(key) = sources.sgdb_key.clone() {
+            let answered = self.fill_from_sgdb(&key, &game, &mut missing, &mut changed).await;
+            sources.note(answered.is_ok());
+            failure = answered.err();
+        }
+        if !missing.is_empty()
+            && let Err(err) = self.fill_from_stores(&game, missing, &mut changed).await
+        {
+            failure = Some(err);
+            stores_failed = true;
+        }
+        if changed {
+            self.changed();
+        }
+        if failure.is_none() && !sources.sgdb_left_out {
+            let (id, title) = (game.id.clone(), game.title.clone());
+            self.db.run(move |c| repo::set_art_looked(c, &id, &title, unix_now())).await?;
+        }
+        Ok(ArtLookup { changed, failure, stores_failed })
+    }
+
+    /// Takes the slots it fills out of `missing`. An error: SteamGridDB could
+    /// not be asked for (some of) them.
+    async fn fill_from_sgdb(&self, key: &str, game: &Game, missing: &mut Vec<ArtworkKind>, changed: &mut bool) -> AppResult<()> {
         // A SteamGridDB entry matched before wins over a title search, unless
         // the game has no image at all (a wrong match the user cleared).
         let has_an_image = game.cover_path.is_some() || game.hero_path.is_some() || game.logo_path.is_some();
@@ -1902,49 +2004,72 @@ impl Library {
             None => {
                 let found = self.sgdb.search(key, &game.title).await?;
                 let Some(found) = found.into_iter().find(|g| match_score(&game.title, &g.name).is_some()) else {
-                    return Ok(false);
+                    return Ok(());
                 };
-                let id = game.id.clone();
-                self.db.run(move |c| repo::set_steamgriddb_id(c, &id, found.id)).await?;
+                let (id, title) = (game.id.clone(), game.title.clone());
+                if !self.db.run(move |c| repo::match_steamgriddb_id(c, &id, &title, found.id)).await? {
+                    missing.clear(); // renamed or removed meanwhile: nothing to fill by this name
+                    return Ok(());
+                }
                 found.id
             }
         };
-        let mut changed = false;
         let mut failure = None;
-        for kind in missing {
+        for kind in std::mem::take(missing) {
             tokio::time::sleep(ARTWORK_PACE).await;
-            match self.auto_fill_slot(key, &game.id, kind, sgdb_id).await {
-                Ok(filled) => changed |= filled,
+            match self.auto_fill_slot(key, game, kind, sgdb_id).await {
+                Ok(Some(filled)) => *changed |= filled,
+                Ok(None) => missing.push(kind),
                 Err(err) => {
                     tracing::warn!(error = %err, game_id = %game.id, ?kind, "automatic artwork slot failed");
+                    missing.push(kind);
                     failure = Some(err);
                 }
             }
         }
-        if changed {
-            self.changed();
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Fills `missing` with what Steam or the Xbox store shows (`store_art`).
+    /// An error: a store could not be asked for (some of) them.
+    async fn fill_from_stores(&self, game: &Game, missing: Vec<ArtworkKind>, changed: &mut bool) -> AppResult<()> {
+        let app_id = steam_app_id_of(game).await?;
+        let mut art = StoreArt::new(&self.shops, &game.title, app_id, &self.manifest_index);
+        let mut failure = None;
+        for kind in missing {
+            let filled = async {
+                let Some(bytes) = art.picture(kind).await? else { return Ok(false) };
+                let (store, id) = (self.store.clone(), game.id.clone());
+                let stored = blocking(move || store.save(&id, kind, &bytes)).await?;
+                let outcome = self.assign(&game.id, kind, Some(stored), SlotWrite::FillEmpty { title: game.title.clone() }).await?;
+                AppResult::Ok(matches!(outcome, SlotOutcome::Written { .. }))
+            };
+            match filled.await {
+                Ok(filled) => *changed |= filled,
+                Err(err) => {
+                    tracing::warn!(error = %err, game_id = %game.id, ?kind, "no picture from the stores");
+                    failure = Some(err);
+                }
+            }
         }
-        match failure {
-            Some(err) if !changed => Err(err),
-            _ => Ok(changed),
-        }
+        failure.map_or(Ok(()), Err)
     }
 
     /// Looks up artwork for every game with an empty slot, one at a time.
     /// Never replaces an image that is already set.
     pub async fn fetch_missing_artwork(&self) -> AppResult<ArtworkBatchReport> {
-        let key = self.require_api_key().await?;
         if self.batch_running.swap(true, Ordering::SeqCst) {
             return Err(AppError::Conflict("Görseller zaten indiriliyor".into()));
         }
-        let result = self.run_artwork_batch(&key).await;
+        let result = self.run_artwork_batch().await;
         self.batch_running.store(false, Ordering::SeqCst);
         // Always settle the progress bar, also when the run failed.
         self.emit(ARTWORK_PROGRESS_EVENT, ArtworkProgress { done: 0, total: 0, title: String::new(), finished: true });
         result
     }
 
-    async fn run_artwork_batch(&self, key: &str) -> AppResult<ArtworkBatchReport> {
+    async fn run_artwork_batch(&self) -> AppResult<ArtworkBatchReport> {
+        let mut sources = self.art_sources().await;
         let games: Vec<Game> = self.list().await?.into_iter().filter(|g| !missing_artwork(g).is_empty()).collect();
         let total = u32::try_from(games.len()).unwrap_or(u32::MAX);
         let mut report = ArtworkBatchReport { games: total, ..ArtworkBatchReport::default() };
@@ -1952,18 +2077,14 @@ impl Library {
         for (done, game) in (0..).zip(games) {
             let progress = ArtworkProgress { done, total, title: game.title.clone(), finished: false };
             self.emit(ARTWORK_PROGRESS_EVENT, progress);
-            match self.auto_artwork(key, &game.id).await {
-                Ok(updated) => {
-                    report.updated += u32::from(updated);
-                    failures_in_a_row = 0;
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, game_id = %game.id, "artwork lookup failed");
-                    report.failed += 1;
-                    failures_in_a_row += 1;
-                    if failures_in_a_row >= ARTWORK_GIVE_UP_AFTER {
-                        return Err(err);
-                    }
+            let lookup = self.auto_artwork(&mut sources, &game.id).await?;
+            report.updated += u32::from(lookup.changed);
+            report.failed += u32::from(lookup.failed());
+            failures_in_a_row = if lookup.failed() && lookup.stores_failed { failures_in_a_row + 1 } else { 0 };
+            if let Some(err) = lookup.failure {
+                tracing::warn!(error = %err, game_id = %game.id, "artwork lookup failed");
+                if failures_in_a_row >= ARTWORK_GIVE_UP_AFTER {
+                    return Err(err);
                 }
             }
             tokio::time::sleep(ARTWORK_PACE).await;
@@ -1971,8 +2092,10 @@ impl Library {
         Ok(report)
     }
 
-    /// `true` if the slot was empty and is now filled.
-    async fn auto_fill_slot(&self, key: &str, game_id: &str, kind: ArtworkKind, sgdb_id: i64) -> AppResult<bool> {
+    /// One slot from SteamGridDB. `None`: it has no (small enough) picture;
+    /// `false`: the slot was filled by the user meanwhile.
+    async fn auto_fill_slot(&self, key: &str, game: &Game, kind: ArtworkKind, sgdb_id: i64) -> AppResult<Option<bool>> {
+        let game_id = game.id.as_str();
         for option in self.sgdb.images(key, kind, sgdb_id).await?.into_iter().take(MAX_CANDIDATES) {
             let stored = match self.download_into_cache(game_id, kind, &option.url).await {
                 Ok(stored) => stored,
@@ -1982,11 +2105,10 @@ impl Library {
                 }
                 Err(err) => return Err(err),
             };
-            let (_, outcome) = self.assign(game_id, kind, Some(stored), SlotWrite::FillEmpty).await?;
-            return Ok(matches!(outcome, SlotOutcome::Written { .. }));
+            let outcome = self.assign(game_id, kind, Some(stored), SlotWrite::FillEmpty { title: game.title.clone() }).await?;
+            return Ok(Some(matches!(outcome, SlotOutcome::Written { .. })));
         }
-        // Every candidate was too big: leave the slot empty without failing.
-        Ok(false)
+        Ok(None)
     }
 
     // ── Patch notes ──────────────────────────────────────────────────────

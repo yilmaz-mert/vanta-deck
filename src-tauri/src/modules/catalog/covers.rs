@@ -38,7 +38,6 @@ use std::time::{Duration, Instant};
 
 use image::ImageReader;
 use image::codecs::jpeg::JpegEncoder;
-use serde::Deserialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
 
@@ -49,20 +48,16 @@ use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::net::{self, NetError, Validators};
+use crate::core::steam_pictures::{STORE_ITEMS, STORE_SEARCH, assets_query, classic, hashed, parse_assets, parse_search};
 use crate::core::title::match_score;
 
 /// Pushed for every finished lookup: `{ key, imagePath | null }`.
 pub const COVERS_UPDATED_EVENT: &str = "vanta://catalog-covers-updated";
 
-const STORE_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
-const CDN: &str = "https://cdn.akamai.steamstatic.com/steam/apps";
 /// The 2:3 library poster at its classic address: large, then normal.
 const POSTERS: [&str; 2] = ["library_600x900_2x.jpg", "library_600x900.jpg"];
 /// The wide store picture: better than nothing.
 const HEADER: &str = "header.jpg";
-/// Names an app's pictures (keyless); the hashed paths are relative to [`ASSETS`].
-const STORE_ITEMS: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
-const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
 const LOOKUPS_AT_ONCE: usize = 3;
 /// Least time between two Steam API requests.
 const REQUEST_SPACING: Duration = Duration::from_millis(350);
@@ -217,10 +212,10 @@ impl Covers {
         let Some(app_id) = find_app(title, |term| self.search(term)).await? else {
             return Ok(Outcome::NotFound { app_id: None });
         };
-        let mut path = self.store_first(key, POSTERS.map(|file| format!("{CDN}/{app_id}/{file}")).into()).await?;
+        let mut path = self.store_first(key, POSTERS.map(|file| classic(app_id, file)).into()).await?;
         if path.is_none() {
             let mut others = self.hashed_pictures(app_id).await?;
-            others.push(format!("{CDN}/{app_id}/{HEADER}"));
+            others.push(classic(app_id, HEADER));
             path = self.store_first(key, others).await?;
         }
         Ok(match path {
@@ -253,13 +248,10 @@ impl Covers {
 
     /// Addresses of the app's pictures that live under a hashed path.
     async fn hashed_pictures(&self, app_id: u32) -> AppResult<Vec<String>> {
-        let input = serde_json::json!({
-            "ids": [{ "appid": app_id }],
-            "context": { "language": "english", "country_code": "US" },
-            "data_request": { "include_assets": true },
-        });
-        let body = self.ask(STORE_ITEMS, &[("input_json", &input.to_string())]).await?;
-        Ok(parse_assets(&body)?.into_iter().map(|file| format!("{ASSETS}/{app_id}/{file}")).collect())
+        let body = self.ask(STORE_ITEMS, &[("input_json", &assets_query(app_id))]).await?;
+        let found = parse_assets(&body)?;
+        let best_first = [found.library_capsule_2x, found.library_capsule, found.header];
+        Ok(best_first.into_iter().flatten().map(|file| hashed(app_id, &file)).collect())
     }
 
     /// The body of one spaced-out Steam API request.
@@ -313,75 +305,6 @@ where
         }
     }
     Ok(None)
-}
-
-#[derive(Deserialize)]
-struct SearchAnswer {
-    items: Vec<SearchItem>,
-}
-
-#[derive(Deserialize)]
-struct SearchItem {
-    #[serde(rename = "type", default)]
-    kind: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    id: Option<u32>,
-}
-
-/// `(app id, name)` of the games in a store search answer. Anything but such
-/// an answer (a busy page, `null`) is an error, not "no results".
-pub fn parse_search(body: &[u8]) -> AppResult<Vec<(u32, String)>> {
-    let answer: SearchAnswer = serde_json::from_slice(body).map_err(|_| unreadable())?;
-    Ok(answer.items.into_iter().filter(|i| i.kind == "app").filter_map(|i| Some((i.id?, i.name))).collect())
-}
-
-fn unreadable() -> AppError {
-    AppError::Remote("Steam yanıtı okunamadı".into())
-}
-
-#[derive(Deserialize)]
-struct ItemsAnswer {
-    response: ItemsResponse,
-}
-
-#[derive(Deserialize)]
-struct ItemsResponse {
-    #[serde(default)]
-    store_items: Vec<StoreItem>,
-}
-
-#[derive(Deserialize)]
-struct StoreItem {
-    #[serde(default)]
-    assets: Option<Assets>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Assets {
-    library_capsule_2x: Option<String>,
-    library_capsule: Option<String>,
-    header: Option<String>,
-}
-
-/// The app's picture files (`<hash>/library_capsule.jpg`), best first.
-pub fn parse_assets(body: &[u8]) -> AppResult<Vec<String>> {
-    let answer: ItemsAnswer = serde_json::from_slice(body).map_err(|_| unreadable())?;
-    let assets = answer.response.store_items.into_iter().next().and_then(|item| item.assets).unwrap_or_default();
-    let files = [assets.library_capsule_2x, assets.library_capsule, assets.header];
-    Ok(files.into_iter().flatten().filter(|file| is_asset_file(file)).collect())
-}
-
-/// `<hex hash>/<name>.jpg`, or just the name: nothing that could lead the
-/// address out of the app's folder.
-fn is_asset_file(file: &str) -> bool {
-    let (hash, name) = file.split_once('/').unwrap_or(("0", file));
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    !hash.is_empty()
-        && hash.chars().all(|c| c.is_ascii_hexdigit())
-        && name.strip_suffix(".jpg").is_some_and(|stem| !stem.is_empty() && stem.chars().all(plain))
 }
 
 /// The best-named result, or `None` when none shares every word of `title`
@@ -519,23 +442,6 @@ mod tests {
         assert_eq!(stored(&db, "k")?.as_deref(), Some("not_found"), "Steam answered: no such game");
         let path = record(&db, "k", Ok(Outcome::Found { app_id: 1, path: "C:\\c.jpg".into() })).await;
         assert_eq!((path.as_deref(), stored(&db, "k")?.as_deref()), (Some("C:\\c.jpg"), Some("found")));
-        Ok(())
-    }
-
-    #[test]
-    fn newer_apps_name_their_pictures_and_only_safe_paths_pass() -> AppResult<()> {
-        let body = br#"{"response":{"store_items":[{"appid":4231820,"assets":{
-            "asset_url_format":"steam/apps/4231820/${FILENAME}?t=1","header":"6b65ae/header.jpg",
-            "library_capsule":"a29647/library_capsule.jpg","library_capsule_2x":"a29647/library_capsule_2x.jpg"}}]}}"#;
-        assert_eq!(parse_assets(body)?, ["a29647/library_capsule_2x.jpg", "a29647/library_capsule.jpg", "6b65ae/header.jpg"]);
-        let odd = br#"{"response":{"store_items":[{"assets":{"library_capsule_2x":"../../x.jpg","library_capsule":"a/b/c.jpg","header":"header.jpg"}}]}}"#;
-        assert_eq!(parse_assets(odd)?, ["header.jpg"]);
-        for bad in ["//evil.test/a.jpg", "ab/..jpg", "ab/a.jpg?x=.jpg", "ab/a.png", "/a.jpg", "zz/a.jpg", ".jpg", "ab\\a.jpg"] {
-            assert!(!is_asset_file(bad), "{bad}");
-        }
-        assert!(parse_assets(br#"{"response":{"store_items":[{"appid":1}]}}"#)?.is_empty(), "an app without pictures");
-        assert!(parse_assets(br#"{"response":{}}"#)?.is_empty());
-        assert!(parse_assets(b"<html>busy</html>").is_err());
         Ok(())
     }
 

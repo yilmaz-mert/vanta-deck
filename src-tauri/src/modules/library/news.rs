@@ -22,7 +22,7 @@ use super::repo::{self, NewsCache};
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::markup::decode_entities;
-use crate::core::title::{match_score, normalize_title};
+use crate::core::title::{match_score, match_words, normalize_title};
 
 /// A cached answer (including "no feed") is reused for this long.
 const TTL_SECS: i64 = 6 * 3600;
@@ -197,7 +197,7 @@ struct IndexGame {
 }
 
 /// Steam id of the manifest entry named like the game, or like its folder.
-fn manifest_app_id(index: &Path, title: &str, install_dir: &Path) -> Option<u32> {
+pub(super) fn manifest_app_id(index: &Path, title: &str, install_dir: &Path) -> Option<u32> {
     let index: Index = serde_json::from_slice(&std::fs::read(index).ok()?).ok()?;
     let folder = install_dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     [normalize_title(title), normalize_title(&folder)].into_iter().filter(|k| !k.is_empty()).find_map(|key| {
@@ -210,26 +210,65 @@ fn manifest_app_id(index: &Path, title: &str, install_dir: &Path) -> Option<u32>
     })
 }
 
-/// Words a store may append to a game's name without it becoming another
-/// product ("10" is a normalized "X", as in Siege X).
-const EDITION_SUFFIXES: &[&str] = &[
-    "10", "edition", "definitive", "enhanced", "remastered", "complete", "goty", "game", "of", "the", "year", "deluxe",
+/// Words a store may append to a game's name without it becoming another product.
+pub(super) const EDITION_SUFFIXES: &[&str] = &[
+    "edition", "definitive", "enhanced", "remastered", "complete", "goty", "game", "of", "the", "year", "deluxe",
     "ultimate", "special", "anniversary", "directors", "cut",
 ];
 
 /// The store result that is this game: the same name, or the name plus edition
 /// words — never a sequel, a spin-off, a soundtrack or a demo.
 fn pick_store_app(title: &str, apps: Vec<StoreApp>) -> Option<u32> {
-    let wanted = normalize_title(title);
-    let exact = apps.iter().find(|a| match_score(title, &a.name) == Some(1000));
-    let edition = || {
-        apps.iter().find(|a| {
-            normalize_title(&a.name)
-                .strip_prefix(&format!("{wanted} "))
-                .is_some_and(|rest| rest.split(' ').all(|w| EDITION_SUFFIXES.contains(&w)))
-        })
+    // "Siege X" is still Siege; "Mortal Kombat X" is another game.
+    pick_named(title, apps.iter().map(|a| (a.id, a.name.as_str())), |previous, word| previous == "siege" && word == "x")
+}
+
+/// [`pick_store_app`]'s rule for any list of `(what, name)`. `also(previous,
+/// word)`: whether that store appends `word`, as written, after `previous`.
+pub(super) fn pick_named<'a, T>(
+    title: &str,
+    found: impl Iterator<Item = (T, &'a str)> + Clone,
+    also: impl Fn(&str, &str) -> bool,
+) -> Option<T> {
+    pick_exact(title, found.clone()).or_else(|| pick_edition(title, found, also))
+}
+
+/// The one with the same name. "2" and "II" are the same number, but the name
+/// written like the title goes first: "Modern Warfare 2" is not the later
+/// "Modern Warfare II" when the store also has "Modern Warfare 2 (2009)".
+pub(super) fn pick_exact<'a, T>(title: &str, found: impl Iterator<Item = (T, &'a str)> + Clone) -> Option<T> {
+    let written = |name: &str| match_words(name).into_iter().map(|(_, word)| word).collect::<String>();
+    let wanted = written(title);
+    let mut same = found.clone().filter(|(_, name)| match_score(title, name) == Some(1000));
+    if let Some((what, _)) = same.clone().find(|(_, name)| written(name) == wanted) {
+        return Some(what);
+    }
+    let (first, _) = same.next()?;
+    let is_dated = |name: &str| {
+        let name = written(name);
+        name.strip_prefix(&wanted).is_some_and(|year| year.len() == 4 && year.chars().all(|c| c.is_ascii_digit()))
     };
-    exact.or_else(edition).map(|a| a.id)
+    Some(found.clone().find(|(_, name)| is_dated(name)).map_or(first, |(what, _)| what))
+}
+
+/// The one named like the title plus edition words.
+pub(super) fn pick_edition<'a, T>(
+    title: &str,
+    mut found: impl Iterator<Item = (T, &'a str)>,
+    also: impl Fn(&str, &str) -> bool,
+) -> Option<T> {
+    let wanted = match_words(title);
+    let is_edition = |name: &str| {
+        let words = match_words(name);
+        words.len() > wanted.len()
+            && !wanted.is_empty()
+            && words.iter().zip(&wanted).all(|((word, _), (wanted, _))| word == wanted)
+            && (wanted.len()..words.len()).all(|i| {
+                let written = words[i].1.as_str();
+                EDITION_SUFFIXES.contains(&written) || also(&words[i - 1].1, written)
+            })
+    };
+    found.find(|(_, name)| is_edition(name)).map(|(what, _)| what)
 }
 
 pub(super) fn https_url(raw: &str) -> Option<String> {
@@ -362,6 +401,7 @@ mod tests {
         assert_eq!(pick_store_app("Hades", vec![app(1, "Hades II"), app(2, "Hades Demo")]), None);
         let siege = vec![app(9, "Tom Clancy's Rainbow Six® Siege X")];
         assert_eq!(pick_store_app("Tom Clancy's Rainbow Six Siege", siege), Some(9));
+        assert_eq!(pick_store_app("Mortal Kombat", vec![app(9, "Mortal Kombat 10")]), None, "a sequel's number");
         assert_eq!(pick_store_app("League of Legends", vec![app(4, "League of Maidens")]), None);
         // A game that is not on Steam must not borrow a spin-off's feed.
         assert_eq!(pick_store_app("Minecraft", vec![app(5, "Minecraft Dungeons"), app(6, "Minecraft Legends")]), None);
@@ -486,6 +526,24 @@ mod tests {
     async fn offline_without_a_cache_is_an_error() -> AppResult<()> {
         assert!(ask(&library()?, &FakeSteam::new(false), "Hades", false, 100).await.is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_number_written_like_the_title_goes_first() {
+        let pick = |title: &str, names: &[&'static str]| pick_exact(title, names.iter().map(|name| (*name, *name)));
+        let duty = ["Call of Duty: Modern Warfare II", "Call of Duty: Modern Warfare 2 (2009)", "Call of Duty: Modern Warfare 2 Bundle"];
+        assert_eq!(pick("Call of Duty Modern Warfare 2", &duty), Some(duty[1]));
+        assert_eq!(pick("Call of Duty Modern Warfare II", &duty), Some(duty[0]));
+        assert_eq!(pick("Star Wars Battlefront 2", &["STAR WARS: Battlefront II"]), Some("STAR WARS: Battlefront II"));
+        assert_eq!(pick("Dead Space", &["Dead Space (2008)", "Dead Space"]), Some("Dead Space"));
+        assert_eq!(pick("Dead Space", &["Dead Space (2008)"]), None);
+    }
+
+    #[test]
+    fn an_x_is_only_siege_s() {
+        let pick = |title: &str, name: &str| pick_store_app(title, vec![StoreApp { id: 1, name: name.into() }]);
+        assert_eq!(pick("Rainbow Six Siege", "Rainbow Six Siege X"), Some(1));
+        assert_eq!(pick("Mortal Kombat", "Mortal Kombat X"), None);
     }
 
     #[test]

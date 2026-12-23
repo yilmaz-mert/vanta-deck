@@ -16,6 +16,9 @@
 //! - A game removed in Steam leaves the library by itself (`presence`), looked
 //!   for when `main` gets the focus ([`on_window_event`]) and after Steam or
 //!   Windows was asked to remove it. Its record is set aside, not deleted.
+//! - A game's pictures come from SteamGridDB when a key is stored, else (and
+//!   for what it has not) from Steam and the Xbox store, without any key
+//!   (`store_art`).
 //! - Patch notes come from Steam's public endpoints (`news`), cached per game.
 //! - Games of other stores (Epic, GOG, Ubisoft Connect, Xbox; Step 16 F1) are
 //!   read from the stores' own records (`stores`, read-only) and added only
@@ -66,6 +69,7 @@ mod screenshots;
 mod service;
 mod steam;
 mod steam_hours;
+mod store_art;
 mod stores;
 mod tracker;
 mod uninstall;
@@ -112,6 +116,7 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_DISCOVERY_AFTER).await;
         discovery.discover_steam_ids().await;
+        discovery.fetch_first_artwork().await;
     });
     app.manage(library);
     // Games Steam removed or put back while `main` slept.

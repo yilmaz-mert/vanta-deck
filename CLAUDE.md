@@ -80,7 +80,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 
 ## Güvenlik — pazarlık yok
 - Gizli anahtar, client secret, token **asla** koda, config'e, `.env`'e veya store JSON'una gömülmez/commit edilmez.
-  - Tek istisna (Adım 16.26): Vanta Deck'in Google **masaüstü** OAuth istemcisi. Yayın derlemesinde GitHub Repository secrets'tan (`VANTA_GOOGLE_CLIENT_ID`, `VANTA_GOOGLE_CLIENT_SECRET`) `option_env!` ile programa girer; depoya, log'a ve frontend'e girmez, ajan değerini istemez. Google masaüstü istemcisinin secret'ını gizli saymaz; koruma PKCE + `state` + `drive.file`'dır. Başka hiçbir anahtar bu yoldan gömülmez. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.
+  - İstisna (Adım 16.26): Vanta Deck'in Google **masaüstü** OAuth istemcisi. Yayın derlemesinde GitHub Repository secrets'tan (`VANTA_GOOGLE_CLIENT_ID`, `VANTA_GOOGLE_CLIENT_SECRET`) `option_env!` ile programa girer; depoya, log'a ve frontend'e girmez, ajan değerini istemez. Google masaüstü istemcisinin secret'ını gizli saymaz; koruma PKCE + `state` + `drive.file`'dır. Ayrıntı: `docs/ARCHITECTURE.md` §3.5.
 - Kullanıcı kimlik bilgileri **Windows Credential Manager**'da tutulur; yalnızca Rust okur, frontend'e gönderilmez.
 - UI süreci asla Admin yetkisi istemez. Sürekli ayrıcalıklı iş = Faz 3 servis/sidecar + Named Pipe; tek seferlik Windows ayarı = `run_elevated_script` (tek UAC onayı), yeni kullanım önce `docs/ARCHITECTURE.md`'de karara bağlanır.
 - Capability'ler en az yetki: izin, onu kullanan özellikle birlikte ve gerekçesiyle eklenir. CSP gevşetmek bilinçli karardır.

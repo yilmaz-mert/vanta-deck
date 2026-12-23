@@ -17,7 +17,7 @@ export const settings = {
       sidebar: ["kenar çubuğu", "menü"],
       tracking: ["süre", "epic"],
       "steam-hours": ["oynama süresi", "hesap"],
-      steamgriddb: ["kapak", "görsel"],
+      steamgriddb: ["kapak", "görsel", "steam", "xbox"],
       "scan-roots": ["oyun klasörü"],
       "cloud-auto": ["yedekleme"],
       "catalog-sources": ["repack", "hydra", "json"],
@@ -336,7 +336,7 @@ export const settings = {
     keyStored: "Anahtar kayıtlı",
     noKey: "Anahtar yok",
     sgdbBody:
-      "Kapak, hero ve logo görselleri için isteğe bağlı. Anahtarı SteamGridDB hesabının Preferences → API sayfasından alabilirsin. Anahtar Windows Kimlik Bilgisi Yöneticisi'nde saklanır; uygulama dosyalarına ya da arayüze yazılmaz.",
+      "Kapak, hero ve logo görselleri anahtar olmadan Steam'den gelir; oyun orada yoksa kapak ve hero Xbox mağazasından alınır. SteamGridDB anahtarı eklersen önce oraya bakılır ve görselleri oradan kendin de seçebilirsin. Anahtarı SteamGridDB hesabının Preferences → API sayfasından alabilirsin. Anahtar Windows Kimlik Bilgisi Yöneticisi'nde saklanır; uygulama dosyalarına ya da arayüze yazılmaz.",
     apiKey: "API anahtarı",
     keyPlaceholder: "32 karakterlik anahtar",
     verifyAndSave: "Doğrula ve kaydet",

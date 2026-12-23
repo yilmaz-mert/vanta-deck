@@ -160,14 +160,28 @@ export async function pickAndScan(): Promise<void> {
 
 export const hasMissingArtwork = (g: Game) => g.coverPath === null || g.heroPath === null || g.logoPath === null;
 
-/** Fills empty image slots of every game; images already set are never replaced. */
-export async function fetchMissingArtwork(): Promise<void> {
-  if (useLibrary.getState().artwork) return;
+/** Another run was asked for during one. */
+let artworkAgain = false;
+
+/**
+ * Fills empty image slots of every game; images already set are never replaced.
+ * `again`: during a run, start another after it (a run asks what it knew at its
+ * start: a key saved meanwhile is only used by the next one).
+ */
+export async function fetchMissingArtwork(again = false): Promise<void> {
+  if (useLibrary.getState().artwork) {
+    artworkAgain ||= again;
+    return;
+  }
   // Claim the slot at once so a second click cannot start another run.
   useLibrary.setState({ artwork: { done: 0, total: useLibrary.getState().games.filter(hasMissingArtwork).length, title: "", finished: false } });
   const t = getT().library.notices;
   const report = await attempt(t.artworkFailed, () => ipc.artwork.fetchMissing());
   useLibrary.setState({ artwork: null });
+  if (artworkAgain) {
+    artworkAgain = false;
+    return fetchMissingArtwork();
+  }
   if (!report) return;
   notify({
     tone: report.failed > 0 ? "error" : "success",

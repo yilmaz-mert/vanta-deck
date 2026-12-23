@@ -93,7 +93,7 @@ export const library = {
   },
   add: {
     title: "Oyun ekle",
-    description: "Tek bir oyunu başlatma dosyasıyla ekle. Kapak görseli SteamGridDB anahtarın varsa otomatik gelir.",
+    description: "Tek bir oyunu başlatma dosyasıyla ekle. Görselleri bulunursa otomatik gelir.",
     pickExe: "Oyunun başlatma dosyasını seç",
     failed: "Oyun eklenemedi",
     added: (title: string) => `${title} kütüphaneye eklendi`,

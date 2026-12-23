@@ -16,7 +16,7 @@ export const settings: Messages["settings"] = {
       sidebar: ["menu"],
       tracking: ["playtime", "epic"],
       "steam-hours": ["account", "hours"],
-      steamgriddb: ["cover", "artwork", "image"],
+      steamgriddb: ["cover", "artwork", "image", "steam", "xbox"],
       "scan-roots": ["game folder"],
       "cloud-auto": ["backup"],
       "catalog-sources": ["repack", "hydra", "json"],
@@ -333,7 +333,7 @@ export const settings: Messages["settings"] = {
     keyStored: "Key stored",
     noKey: "No key",
     sgdbBody:
-      "Optional, for cover, hero and logo artwork. Get a key from your SteamGridDB account's Preferences → API page. The key is kept in Windows Credential Manager; it is never written to app files or shown in the interface.",
+      "Without a key, cover, hero and logo artwork comes from Steam; when Steam doesn't have the game, its cover and hero come from the Xbox store. With a SteamGridDB key that is asked first, and you can pick images from it yourself. Get a key from your SteamGridDB account's Preferences → API page. The key is kept in Windows Credential Manager; it is never written to app files or shown in the interface.",
     apiKey: "API key",
     keyPlaceholder: "32-character key",
     verifyAndSave: "Verify and save",
