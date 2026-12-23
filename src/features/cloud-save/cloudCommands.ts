@@ -36,6 +36,7 @@ registerCommandProvider("cloud-save", () => {
       group: GROUP,
       icon: HardDriveUpload,
       keywords: c.backupKeywords,
+      whenEmpty: "hidden" as const,
       perform: () => backupGame({ gameId: g.gameId, title: g.title }),
     }));
 

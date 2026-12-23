@@ -32,6 +32,7 @@ export const shell = {
   preview: "önizleme",
   appVersion: "Uygulama sürümü",
   openPalette: "Komut paletini aç",
+  /** In the title bar and in the palette it opens. */
   searchHint: "Komut veya oyun ara…",
   windowControls: "Pencere kontrolleri",
   /** Something could not be drawn: one page, or the whole window. */
@@ -48,7 +49,6 @@ export const shell = {
   hideToTray: "Tepsiye gizle",
   palette: {
     label: "Komut paleti",
-    placeholder: "Komut veya sayfa ara…",
     empty: "Eşleşen komut yok. Başka bir kelimeyle dene.",
     navigate: "gezin",
     run: "çalıştır",

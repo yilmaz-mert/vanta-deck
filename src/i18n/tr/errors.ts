@@ -40,7 +40,7 @@ export const errors = {
     link: "Oyun klasörü bir bağlantı (symlink/junction); silinmez.",
     shared: "Klasör yalnızca bu oyunun değil: başka oyunların da durduğu bir klasör, sistem klasörü ya da sürücünün kendisi. Silinseydi başka dosyalar da giderdi.",
     sharedWithGame: "Bu klasörde kütüphanedeki başka bir oyun da var; önce onu kütüphaneden kaldır.",
-    insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; silinseydi o oyun eksik kalırdı. Yalnızca kütüphaneden silebilirsin.",
+    insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; silinseydi o oyun eksik kalırdı. Yalnızca kütüphaneden kaldırabilirsin.",
     holdsDownload: "Bu klasörün içinde indirmelerin de var; silinmez.",
     inUse: "Bu klasör şu an kullanılıyor (indirme, kurulum ya da kayıt yedekleme). Bitmesini bekle ya da İndirmeler'de durdur veya listeden kaldır, sonra yeniden dene.",
     changed: "Oyunun klasörü ya da kaldırma yolu değişti. Gösterileni gözden geçirip yeniden dene.",

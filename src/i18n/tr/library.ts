@@ -229,7 +229,7 @@ export const library = {
     /** On the button of the row that already says `action`. */
     short: "Kaldır…",
     actionOf: (title: string) => `${title}: oyunu kaldır`,
-    hint: "Diskten kaldırır ya da yalnızca kütüphaneden siler. Önce neyin silineceğini gösterir.",
+    hint: "Oyunu diskten ya da yalnızca kütüphaneden kaldırır. Önce neyin silineceğini gösterir.",
     blocked: {
       running: "Oyun çalışırken kaldırılamaz.",
       moving: "Oyun taşınırken kaldırılamaz.",
@@ -247,7 +247,7 @@ export const library = {
     /** The store is known before the way is: said from the start. No longer than `how.folderStore`. */
     diskReadingStore: (store: string) =>
       `Nasıl kaldırılacağına bakılıyor… Klasör silinirse ${store} oyunu kurulu göstermeye devam eder; önce oradan kaldırmayı dene.`,
-    library: "Yalnızca kütüphaneden sil",
+    library: "Yalnızca kütüphaneden kaldır",
     libraryHint: "Dosyalara dokunulmaz. Kayıt ve notlar silinir, oynama süresi saklanır. Oyunu yeniden eklersen süresini geri alabilirsin.",
     notGame: "Bu bir oyun değil",
     notGameHint: "Oynama süresi kalıcı olarak silinir. Klasör sonraki taramalarda da gösterilmez; bunu Ayarlar → Kütüphane'den geri alabilirsin.",

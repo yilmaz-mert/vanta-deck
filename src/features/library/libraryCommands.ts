@@ -10,6 +10,9 @@ import { getT } from "@/i18n";
 import { ipc, type PlayState } from "@/lib/tauri";
 import { useLibraryView } from "./library-view";
 
+/** How many games the palette starts with. */
+const RECENT = 4;
+
 registerCommandProvider("library", () => {
   const { games, running, load } = useLibrary.getState();
   if (load === "offline") return [];
@@ -38,8 +41,9 @@ registerCommandProvider("library", () => {
     },
   ];
 
-  // Recently played first so the likeliest targets top the unfiltered list.
   const ordered = [...games].sort(byRecent());
+  // Before anything is typed the palette starts with these; the other rows of games are found by searching.
+  const recent = new Set(ordered.filter((g) => !(g.id in running)).slice(0, RECENT).map((g) => g.id));
   const gameCommands = ordered.flatMap((game) => [
     ...(game.id in running
       ? []
@@ -50,6 +54,7 @@ registerCommandProvider("library", () => {
             group: c.games,
             icon: Play,
             keywords: c.playKeywords,
+            whenEmpty: recent.has(game.id) ? ("top" as const) : ("hidden" as const),
             perform: () => launchGame(game),
           },
         ]),
@@ -59,6 +64,7 @@ registerCommandProvider("library", () => {
       group: c.games,
       icon: Gamepad2,
       keywords: c.detailKeywords,
+      whenEmpty: "hidden" as const,
       perform: () => useUiStore.getState().openGame(game.id),
     },
   ]);
@@ -92,5 +98,6 @@ registerCommandProvider("library", () => {
         }))
     : [];
 
-  return [...marks, ...gameCommands, ...actions, ...lists];
+  // The marks stand under the recent games, so the first row means the same on every page.
+  return [...gameCommands, ...marks, ...actions, ...lists];
 });

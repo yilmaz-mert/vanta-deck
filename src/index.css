@@ -417,6 +417,9 @@
  * `--shade`: the shadow under menus and dialogs. `--ink-*`: the logo's and
  * the loader's stroke and dot; `--ink-text*` the same inside a button, where
  * the stroke is the label's colour (filled buttons set the dot to it too).
+ * `--row-selected`: the highlighted row of the palette, a menu or a list, on
+ * `--popover`: `--elevated` is too close to it on the dark palettes,
+ * `--highlight` on the light ones.
  * `--work-install`, `--work-download`: what is being unpacked and what is
  * coming in, right now; nothing else wears them.
  */
@@ -430,6 +433,7 @@
   --ink-dot: var(--brand);
   --ink-text: currentColor;
   --ink-text-dot: var(--brand);
+  --row-selected: light-dark(var(--elevated), var(--highlight));
   --work-install: var(--brand);
   --work-download: var(--brand-alt);
 }
@@ -615,6 +619,7 @@
   --color-hairline: var(--hairline);
   --color-hairline-strong: var(--hairline-strong);
   --color-highlight: var(--highlight);
+  --color-row-selected: var(--row-selected);
   --color-scrim: var(--scrim);
   --color-faint: var(--faint);
   --color-brand: var(--brand);

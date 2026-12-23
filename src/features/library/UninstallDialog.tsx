@@ -108,7 +108,7 @@ function Removal({ game }: { game: UninstallTarget }) {
           <SavesNote game={game} folder={folder} method={likely} alarmed={picked === "disk"} />
           {/* Both answers' own options share one place: choosing moves nothing. */}
           {leftover ? null : (
-            <div className="grid">
+            <div className={cn("grid", INSET)}>
               <div className={cn("col-start-1 row-start-1 min-w-0", picked !== "disk" && "invisible")}>
                 {likely === "steam" || likely === "windows" ? (
                   <Line tone="info">{u.leavesBySelf}</Line>
@@ -123,7 +123,7 @@ function Removal({ game }: { game: UninstallTarget }) {
           )}
           <PlanFacts folder={folder} plan={plan} measured={measured} />
           {inner !== null && error === null ? (
-            <div className={cn(picked !== "disk" && "invisible")}>
+            <div className={cn(INSET, picked !== "disk" && "invisible")}>
               <Line tone="warning">{t.library.innerFolder(inner)}</Line>
             </div>
           ) : null}
@@ -175,6 +175,9 @@ function Removal({ game }: { game: UninstallTarget }) {
     </DialogContent>
   );
 }
+
+/** What stands under the answers starts where their insides do: their border and padding. Only the answers wear a border. */
+const INSET = "px-[17px]";
 
 /** One width for the last button, whatever it says. */
 const ACTION = "min-w-48";
@@ -339,7 +342,7 @@ function DiskAction({ plan, leftover, onStart, onAsk }: { plan: UninstallPlan | 
 function PlanFacts({ folder, plan, measured }: { folder: string; plan: UninstallPlan | null; measured: boolean }) {
   const u = useT().library.uninstall;
   return (
-    <dl className={cn("grid gap-x-6 gap-y-3 rounded-xl border border-card-border px-4 py-3.5", measured && "grid-cols-[minmax(0,1fr)_auto]")}>
+    <dl className={cn("grid gap-x-6 gap-y-3", INSET, measured && "grid-cols-[minmax(0,1fr)_auto]")}>
       <Fact term={u.folder}>
         <span className="block break-all select-text">{folder}</span>
       </Fact>
@@ -363,8 +366,9 @@ function PlanFacts({ folder, plan, measured }: { folder: string; plan: Uninstall
 
 /**
  * Where the saves are and whether they are backed up, whatever is picked: a
- * game that leaves the library is not backed up any more either. Always two
- * lines high, so a backup made here moves nothing.
+ * game that leaves the library is not backed up any more either. A plain line;
+ * where it can warn or offer a backup it has the room of that box from the
+ * start, so neither the answer picked nor a backup made here moves anything.
  */
 function SavesNote({ game, folder, method, alarmed }: { game: UninstallTarget; folder: string; method: UninstallMethod; alarmed: boolean }) {
   const u = useT().library.uninstall;
@@ -378,12 +382,14 @@ function SavesNote({ game, folder, method, alarmed }: { game: UninstallTarget; f
 
   // Not read yet: a game nothing is known of says the same, and holds the place.
   const advice = saveAdvice(saves, folder, method);
+  const canBackUp = connected && saves !== null && !saves.ignored && (advice === "insideUnsaved" || advice === "unsaved");
+  // Decided once, when the dialog opens.
+  const [boxed] = useState(!known || advice === "insideUnsaved" || canBackUp);
   if (advice === null) return null;
   const warns = alarmed && advice === "insideUnsaved";
   const backingUp = job !== undefined && isActivePhase(job.phase);
-  const canBackUp = connected && saves !== null && !saves.ignored && (advice === "insideUnsaved" || advice === "unsaved");
   return (
-    <div className={cn("flex min-h-[66px] items-center gap-4 rounded-xl border px-4 py-3", warns ? "border-warning/40 bg-warning/10" : "border-card-border", !known && "invisible")}>
+    <div className={cn("flex items-center gap-4 rounded-xl border px-4", boxed ? "min-h-[66px] py-3" : "min-h-10", warns ? "border-warning/40 bg-warning/10" : "border-transparent", !known && "invisible")}>
       <p className={cn("min-w-0 flex-1 text-[12px] leading-relaxed", warns ? "text-foreground" : "text-muted-foreground")}>{u.saves[advice]}</p>
       {canBackUp ? (
         <Button size="sm" disabled={backingUp} onClick={() => void backupGame({ gameId: game.id, title: game.title })}>

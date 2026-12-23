@@ -11,24 +11,24 @@
  * ```
  */
 import type { LucideIcon } from "lucide-react";
-import { getT } from "@/i18n";
 
 export interface PaletteCommand {
   /** Unique across all providers, e.g. `nav:library`. */
   id: string;
   title: string;
-  /** Group heading; groups appear in `GROUP_ORDER`, unknown groups after them. */
+  /** Group heading. The order of the groups: `palette-order.ts`. */
   group: string;
   icon: LucideIcon;
   /** Extra search terms. */
   keywords?: readonly string[];
   /** Display-only key hint, e.g. `["Ctrl", "K"]`. */
   shortcut?: readonly string[];
+  /** While nothing is typed: above the pages (`top`), or found only by searching (`hidden`). */
+  whenEmpty?: "top" | "hidden";
   perform: () => void | Promise<void>;
 }
 
 export type CommandProvider = () => readonly PaletteCommand[];
-
 
 const providers = new Map<string, CommandProvider>();
 
@@ -37,23 +37,7 @@ export function registerCommandProvider(id: string, provider: CommandProvider): 
   providers.set(id, provider);
 }
 
-/** Current commands grouped and ordered for display (navigation and window groups first). */
-export function collectCommandGroups(): Array<{ group: string; commands: PaletteCommand[] }> {
-  const byGroup = new Map<string, PaletteCommand[]>();
-  for (const provider of providers.values()) {
-    for (const command of provider()) {
-      const list = byGroup.get(command.group);
-      if (list) list.push(command);
-      else byGroup.set(command.group, [command]);
-    }
-  }
-  const { groups } = getT().shell.palette;
-  const order: readonly string[] = [groups.navigation, groups.window];
-  const rank = (group: string) => {
-    const i = order.indexOf(group);
-    return i === -1 ? order.length : i;
-  };
-  return [...byGroup.entries()]
-    .map(([group, commands]) => ({ group, commands }))
-    .sort((a, b) => rank(a.group) - rank(b.group));
+/** Every provider's commands as they are now. */
+export function collectCommands(): PaletteCommand[] {
+  return [...providers.values()].flatMap((provider) => provider());
 }

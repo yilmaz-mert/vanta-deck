@@ -46,7 +46,6 @@ export const shell: Messages["shell"] = {
   hideToTray: "Hide to tray",
   palette: {
     label: "Command palette",
-    placeholder: "Search commands or pages…",
     empty: "No matching command. Try another word.",
     navigate: "navigate",
     run: "run",
