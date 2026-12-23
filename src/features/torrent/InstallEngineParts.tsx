@@ -260,7 +260,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <p className="text-[12px] text-faint">{label}</p>
-      <p className="numeric mt-1 truncate text-[15px] leading-none font-medium text-foreground">{children}</p>
+      <p className="numeric -mb-1 mt-1 truncate pb-1 text-[15px] leading-none font-medium text-foreground">{children}</p>
     </div>
   );
 }

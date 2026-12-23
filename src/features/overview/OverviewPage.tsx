@@ -183,7 +183,7 @@ function Stage() {
           <span className="tabular-nums text-[12px] text-muted-foreground">{game.id in awaiting ? null : isRunning ? h.runningNow : formatLastPlayed(game.lastPlayedAt)}</span>
         </div>
         {/* Text, not the logo: most logos are white and vanish on a light theme. */}
-        <h2 className="line-clamp-2 text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
+        <h2 className="-mb-[0.1em] line-clamp-2 pb-[0.1em] text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-foreground">{game.title}</h2>
 
         <dl className="flex flex-wrap gap-x-8 gap-y-2">
           <div>
@@ -423,7 +423,7 @@ function Quiet({ term, value, sub, title, warn = false, live = false, onOpen }: 
       </span>
       <span
         className={cn(
-          "tabular-nums mt-1.5 block truncate text-[20px] leading-none font-semibold tracking-[-0.02em]",
+          "tabular-nums -mb-1 mt-1.5 block truncate pb-1 text-[20px] leading-none font-semibold tracking-[-0.02em]",
           warn ? "text-warning" : "text-foreground",
           value === null && "invisible",
         )}

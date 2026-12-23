@@ -181,7 +181,7 @@ function Counter({ term, hint, value }: { term: string; hint: string; value: num
   return (
     <div className="min-w-0" title={hint}>
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="tabular-nums mt-1 truncate text-[20px] leading-none font-semibold tracking-[-0.02em] text-foreground">{value === null ? "—" : formatCount(value)}</dd>
+      <dd className="tabular-nums -mb-1 mt-1 truncate pb-1 text-[20px] leading-none font-semibold tracking-[-0.02em] text-foreground">{value === null ? "—" : formatCount(value)}</dd>
     </div>
   );
 }
