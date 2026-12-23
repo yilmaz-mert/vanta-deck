@@ -32,6 +32,9 @@
 //!   new games (Cloud Save then links the backups an earlier install left).
 //! - Adds play sessions Cloud Save found on Drive (`DomainEvent::PlaySessionsFound`),
 //!   by start, so the same session never counts twice.
+//! - The same game in several copies (Steam, a repack, one that was removed)
+//!   stays several records; the user joins their playtime once, and it is
+//!   added up only in `copies`. A deleted record leaves its hours.
 //! - Looks at a game "Kur ve unut" installed (`DomainEvent::GameInstalled`):
 //!   adds it when one clear game is there (`scanner::clear_game`) and answers
 //!   with `DomainEvent::InstalledGameAdded` (`added | already | pick`).
@@ -45,6 +48,7 @@
 
 mod artwork;
 pub mod commands;
+mod copies;
 mod launcher;
 mod model;
 mod mover;

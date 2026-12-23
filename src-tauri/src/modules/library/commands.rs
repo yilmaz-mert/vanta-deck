@@ -168,6 +168,14 @@ pub async fn set_library_settings(library: State<'_, Library>, settings: Library
     library.set_settings(settings).await
 }
 
+/// "Topla" / "Ayrı kalsın" / "Ayır" on a game's page: whether its copies
+/// named in `others` are the same game. Rust takes only the names it lists for
+/// that game itself, and never two Steam games as one.
+#[tauri::command]
+pub async fn library_answer_copies(library: State<'_, Library>, game_id: String, others: Vec<String>, same: bool) -> AppResult<()> {
+    library.answer_copies(game_id, others, same).await
+}
+
 #[tauri::command]
 pub async fn remove_game(library: State<'_, Library>, id: String) -> AppResult<()> {
     library.remove(id).await

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fitRows, lastGame, librarySummary, listGames, nowCard, playingGame } from "../src/features/tray/tray-view.ts";
 
-const game = (id, lastPlayedAt, addedAt = 0, totalPlaytimeSecs = 0) => ({ id, title: id, lastPlayedAt, addedAt, totalPlaytimeSecs });
+const game = (id, lastPlayedAt, addedAt = 0, totalPlaytimeSecs = 0) => ({ id, title: id, lastPlayedAt, addedAt, totalPlaytimeSecs, copies: null });
 const idle = { installing: false, downloads: false };
 
 test("a running game takes the card; under it an install, else what game mode changed, else the downloads", () => {
@@ -40,6 +40,10 @@ test("the library's playtime and the games played in the last 7 days", () => {
   const now = 100 * 86_400;
   const games = [game("a", now - 3600, 0, 7200), game("b", now - 6 * 86_400, 0, 60), game("c", now - 8 * 86_400, 0, 600), game("d", null, 0, 0)];
   assert.deepEqual(librarySummary(games, now), { totalSecs: 7860, playedLastWeek: 2 });
+  // Two joined copies both show the sum and are one game; the week asks each copy when it was played.
+  const joined = [game("s", now - 9 * 86_400, 0, 9000), game("f", now - 60, 0, 9000)].map((g) => ({ ...g, copies: { group: "f" } }));
+  assert.deepEqual(librarySummary([...games, ...joined], now), { totalSecs: 16_860, playedLastWeek: 3 });
+  assert.deepEqual(librarySummary(joined.map((g) => ({ ...g, lastPlayedAt: now })), now), { totalSecs: 9000, playedLastWeek: 1 });
 });
 
 test("only whole rows fit", () => {

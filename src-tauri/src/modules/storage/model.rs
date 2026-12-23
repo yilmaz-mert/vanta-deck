@@ -39,7 +39,6 @@ pub struct GameStorage {
     /// `None` = the folder is missing.
     pub size_bytes: Option<u64>,
     pub last_played_at: Option<i64>,
-    pub total_playtime_secs: i64,
     pub cover_path: Option<String>,
 }
 

@@ -123,7 +123,6 @@ impl Storage {
                     drive,
                     size_bytes: size,
                     last_played_at: g.last_played_at,
-                    total_playtime_secs: g.total_playtime_secs,
                     cover_path: g.cover_path,
                 })
             })

@@ -34,6 +34,9 @@ pub struct Game {
     /// `#rrggbb` derived from the cover (or hero) for the ambient glow.
     pub accent_color: Option<String>,
     pub steamgriddb_id: Option<i64>,
+    /// With the time of the copies the user joined, and Steam's own where it
+    /// is counted (`library::copies`). The column of that name holds only what
+    /// this record was played.
     pub total_playtime_secs: i64,
     pub last_played_at: Option<i64>,
     pub is_favorite: bool,
@@ -56,6 +59,10 @@ pub struct Game {
     pub store_id: Option<String>,
     /// Ask Epic or Ubisoft Connect to start it (Steam: `launch_via_steam`).
     pub launch_via_store: bool,
+    /// Who packed a game without a store; `None`: not known.
+    pub origin: Option<Origin>,
+    /// Its other copies; `None` for an ordinary game.
+    pub copies: Option<GameCopies>,
     /// Start the exe through the Windows UAC prompt (Step 4.4).
     pub run_as_admin: bool,
     /// The user's own notes: plain text, at most [`MAX_NOTES_CHARS`].
@@ -63,6 +70,108 @@ pub struct Game {
 }
 
 pub const MAX_NOTES_CHARS: usize = 10_000;
+
+/// Who packed a game that came from no store (`games.origin`). Mirrored in
+/// `src/lib/tauri.ts`; the stored names are identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Fitgirl,
+    Dodi,
+    Elamigos,
+    Kaos,
+}
+
+impl Origin {
+    pub const ALL: [Origin; 4] = [Origin::Fitgirl, Origin::Dodi, Origin::Elamigos, Origin::Kaos];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fitgirl => "fitgirl",
+            Self::Dodi => "dodi",
+            Self::Elamigos => "elamigos",
+            Self::Kaos => "kaos",
+        }
+    }
+
+    /// An unknown stored name reads as not known.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| o.as_str() == name)
+    }
+}
+
+/// Where a copy is from, as one word: its store, who packed it, or `other`.
+/// Mirrored by `Source` in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Store(Store),
+    Origin(Origin),
+    Other,
+}
+
+impl Source {
+    pub fn of(store: Option<Store>, origin: Option<Origin>) -> Self {
+        store.map(Self::Store).or(origin.map(Self::Origin)).unwrap_or(Self::Other)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Store(store) => store.as_str(),
+            Self::Origin(origin) => origin.as_str(),
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(name: &str) -> Self {
+        Self::of(Store::parse(name), Origin::parse(name))
+    }
+}
+
+impl Serialize for Source {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+/// What there is to say about the other copies of a game. A copy goes by its
+/// node (`library::copies`): an opaque name the page only sends back.
+/// Mirrored by `GameCopies` in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameCopies {
+    /// The same for all copies that are joined: their time is one time.
+    pub group: String,
+    /// Another record of this game is in the library now.
+    pub twin: bool,
+    /// What the shown time is made of, largest first; only when joined.
+    pub parts: Vec<PlaytimePart>,
+    /// The copies this one is joined with.
+    pub joined: Vec<String>,
+    /// Copies the user has not been asked about.
+    pub offered: Vec<OtherCopy>,
+    /// Copies the user keeps apart.
+    pub apart: Vec<String>,
+}
+
+/// `removed`: no record of that copy is in the library now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaytimePart {
+    pub source: Source,
+    pub removed: bool,
+    pub secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherCopy {
+    pub node: String,
+    pub title: String,
+    pub source: Source,
+    pub removed: bool,
+    /// Its own time.
+    pub secs: i64,
+}
 
 /// "Oynuyorum / Bitirdim / Bıraktım" (Step 16.19). Set only by the user,
 /// never by the tracker. Mirrored by `PlayState` in `src/lib/tauri.ts`; the
@@ -308,6 +417,8 @@ mod tests {
             store: None,
             store_id: None,
             launch_via_store: false,
+            origin: None,
+            copies: None,
             run_as_admin: false,
             notes: String::new(),
         };

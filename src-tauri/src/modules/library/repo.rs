@@ -4,8 +4,12 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use std::collections::{HashMap, HashSet};
+
+use super::copies::{self, Answer, Record, Session, Shelf, Standing, SteamTime};
 use super::model::{
-    ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, PlayState, ScanRoot, SessionSource, Store,
+    ArtworkKind, Game, GameDetails, IgnoredPath, ImportReport, LibrarySettings, NewGame, Origin, PlayState, ScanRoot, SessionSource, Source,
+    Store,
 };
 use super::mover::MoveError;
 use super::news::PatchNote;
@@ -16,21 +20,17 @@ use super::tracker::Heartbeat;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::PlaySpan;
 use crate::core::store_roots::steam_mark;
+use crate::core::title::normalize_title;
 
 const GAME_COLUMNS: &str = "id, title, exe_path, install_dir, launch_args, cover_path, hero_path, \
      logo_path, accent_color, steamgriddb_id, total_playtime_secs, last_played_at, is_favorite, \
-     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store, play_state, play_state_at";
+     added_at, updated_at, steam_app_id, launch_via_steam, run_as_admin, notes, store, store_id, launch_via_store, play_state, play_state_at, origin";
 
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
     let steam_app_id: Option<u32> = row.get(15)?;
     let install_dir: String = row.get(3)?;
-    let stored = row.get::<_, Option<String>>(19)?.as_deref().and_then(Store::parse);
-    // Steam keeps its own columns: its games say so here too, one badge for every store.
-    let (store, store_id) = match stored {
-        Some(store) => (Some(store), row.get(20)?),
-        None if steam_app_id.is_some() || steam::in_steam_library(&install_dir) => (Some(Store::Steam), steam_app_id.map(|id| id.to_string())),
-        None => (None, None),
-    };
+    let store = store_of(row.get::<_, Option<String>>(19)?.as_deref(), steam_app_id, &install_dir);
+    let store_id = if store == Some(Store::Steam) { steam_app_id.map(|id| id.to_string()) } else { store.and(row.get(20)?) };
     Ok(Game {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -54,9 +54,18 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<Game> {
         store,
         store_id,
         launch_via_store: row.get(21)?,
+        origin: row.get::<_, Option<String>>(24)?.as_deref().and_then(Origin::parse),
+        copies: None,
         run_as_admin: row.get(17)?,
         notes: row.get(18)?,
     })
+}
+
+/// A record's store. Steam keeps its own columns: its games say so here too,
+/// one badge for every store.
+fn store_of(stored: Option<&str>, steam_app_id: Option<u32>, install_dir: &str) -> Option<Store> {
+    let steam = || (steam_app_id.is_some() || steam::in_steam_library(install_dir)).then_some(Store::Steam);
+    stored.and_then(Store::parse).or_else(steam)
 }
 
 /// The library as it is shown: games set aside ([`set_gone`]) are not in it.
@@ -71,7 +80,11 @@ pub fn games_aside(conn: &Connection) -> AppResult<Vec<Game>> {
 
 fn games_where(conn: &Connection, filter: &str) -> AppResult<Vec<Game>> {
     let mut stmt = conn.prepare_cached(&format!("SELECT {GAME_COLUMNS} FROM games WHERE {filter} ORDER BY title COLLATE NOCASE"))?;
-    let games = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut games = stmt.query_map([], game_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if !games.is_empty() {
+        let shelf = copies_shelf(conn, None)?;
+        games.iter_mut().for_each(|game| shelf.fill(game));
+    }
     Ok(games)
 }
 
@@ -84,7 +97,9 @@ pub fn set_gone(conn: &Connection, id: &str, at: Option<i64>) -> AppResult<bool>
 
 pub fn find_game(conn: &Connection, id: &str) -> AppResult<Option<Game>> {
     let mut stmt = conn.prepare_cached(&format!("SELECT {GAME_COLUMNS} FROM games WHERE id = ?1"))?;
-    Ok(stmt.query_row([id], game_from_row).optional()?)
+    let Some(mut game) = stmt.query_row([id], game_from_row).optional()? else { return Ok(None) };
+    copies_shelf(conn, Some(id))?.fill(&mut game);
+    Ok(Some(game))
 }
 
 /// Like [`find_game`] but a missing id is an error.
@@ -520,7 +535,7 @@ fn worth_keeping(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult
 fn forget_copy(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult<()> {
     let (node, left): (String, bool) = match steam_app {
         Some(app) => (
-            format!("steam:{app}"),
+            copies::steam_node(app),
             tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM games WHERE store IS NULL AND steam_app_id = ?1)
                      OR EXISTS(SELECT 1 FROM kept_copies WHERE steam_app_id = ?1)",
@@ -535,6 +550,205 @@ fn forget_copy(tx: &Connection, id: &str, steam_app: Option<u32>) -> AppResult<(
         tx.execute("DELETE FROM steam_playtime WHERE app_id = ?1", [steam_app])?;
     }
     Ok(())
+}
+
+// ── Copies of one game (`library::copies`) ───────────────────────────────
+
+/// Every copy with the user's answers and Steam's numbers, ready to fill any
+/// game, or only the one with the id `only`. Sessions are read just for copies
+/// that may have another one or that Steam counts.
+pub fn copies_shelf(conn: &Connection, only: Option<&str>) -> AppResult<Shelf> {
+    let mut shelf = Shelf::new(copy_records(conn)?, &copy_answers(conn)?, steam_shown(conn)?);
+    for (id, standing) in shelf.wanted(only) {
+        let sessions = sessions_of(conn, &id, standing)?;
+        shelf.add_sessions(id, sessions);
+    }
+    Ok(shelf)
+}
+
+/// Listed games, games set aside and removed ones: the hours of all of them count.
+fn copy_records(conn: &Connection) -> AppResult<Vec<Record>> {
+    let mut games = conn.prepare_cached(
+        "SELECT g.id, g.title, g.store, g.steam_app_id, g.install_dir, g.origin, g.gone_at IS NOT NULL, n.title_key, n.steam_app_id
+         FROM games g LEFT JOIN game_news_cache n ON n.game_id = g.id ORDER BY g.title COLLATE NOCASE, g.id",
+    )?;
+    let mut records = games
+        .query_map([], |r| {
+            let title: String = r.get(1)?;
+            let app: Option<u32> = r.get(3)?;
+            let store = store_of(r.get::<_, Option<String>>(2)?.as_deref(), app, &r.get::<_, String>(4)?);
+            let origin = r.get::<_, Option<String>>(5)?.as_deref().and_then(Origin::parse);
+            // Looked up for this title, not for an earlier one.
+            let hint = r.get::<_, Option<String>>(7)?.filter(|key| *key == normalize_title(&title)).and(r.get(8)?);
+            Ok(Record {
+                id: r.get(0)?,
+                title,
+                source: Source::of(store, origin),
+                app: app.filter(|_| store == Some(Store::Steam)),
+                hint,
+                standing: if r.get(6)? { Standing::Aside } else { Standing::Listed },
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut kept = conn.prepare_cached("SELECT id, title, source, steam_app_id FROM kept_copies ORDER BY removed_at DESC, id")?;
+    let kept = kept.query_map([], |r| {
+        let source = r.get::<_, Option<String>>(2)?.map_or(Source::Other, |s| Source::parse(&s));
+        Ok(Record { id: r.get(0)?, title: r.get(1)?, source, app: r.get(3)?, hint: None, standing: Standing::Kept })
+    })?;
+    for record in kept {
+        records.push(record?);
+    }
+    Ok(records)
+}
+
+fn copy_answers(conn: &Connection) -> AppResult<Vec<Answer>> {
+    let mut stmt = conn.prepare_cached("SELECT a, b, same FROM copy_answers ORDER BY a, b")?;
+    let answers = stmt.query_map([], |r| Ok(Answer { a: r.get(0)?, b: r.get(1)?, same: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(answers)
+}
+
+/// The user's answer on a game's page, in the caller's transaction: are the
+/// copies in `others` (nodes its [`GameCopies`](super::model::GameCopies)
+/// listed) the same game? The last answer about two copies counts.
+pub fn answer_copies(tx: &Connection, id: &str, others: &[String], same: bool, now: i64) -> AppResult<()> {
+    get_game(tx, id)?;
+    let answers = copies_shelf(tx, Some(id))?
+        .answer(id, others, same)
+        .ok_or_else(|| AppError::Conflict("Bu oyunun kopyaları bu arada değişti".into()))?;
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO copy_answers (a, b, same, answered_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(a, b) DO UPDATE SET same = excluded.same, answered_at = excluded.answered_at",
+    )?;
+    for answer in &answers {
+        stmt.execute(params![answer.a, answer.b, answer.same, now])?;
+    }
+    Ok(())
+}
+
+fn sessions_of(conn: &Connection, id: &str, standing: Standing) -> AppResult<Vec<Session>> {
+    let mut stmt = conn.prepare_cached(match standing {
+        Standing::Kept => "SELECT started_at, duration_secs, 0, source = 'cloud', steam_app FROM kept_sessions WHERE copy_id = ?1",
+        Standing::Listed | Standing::Aside => {
+            "SELECT started_at, coalesce(duration_secs, 0), ended_at IS NULL, source = 'cloud', steam_app FROM play_sessions WHERE game_id = ?1"
+        }
+    })?;
+    let sessions = stmt
+        .query_map([id], |r| Ok(Session { started_at: r.get(0)?, secs: r.get(1)?, open: r.get(2)?, cloud: r.get(3)?, mark: r.get(4)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(sessions)
+}
+
+// ── Steam's own playtime (`steam_playtime`) ──────────────────────────────
+
+fn steam_times(conn: &Connection) -> AppResult<HashMap<u32, SteamTime>> {
+    let mut stmt = conn.prepare_cached("SELECT app_id, secs, own_secs FROM steam_playtime")?;
+    let times = stmt
+        .query_map([], |r| Ok((r.get(0)?, SteamTime { secs: r.get(1)?, own_secs: r.get(2)? })))?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    Ok(times)
+}
+
+/// Per app, Steam's number with what we recorded since on top.
+fn steam_shown(conn: &Connection) -> AppResult<HashMap<u32, i64>> {
+    let times = steam_times(conn)?;
+    if times.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ours = recorded_while_steam_counted(conn, false)?;
+    Ok(times.into_iter().map(|(app, time)| (app, time.shown(ours.get(&app).copied().unwrap_or(0)))).collect())
+}
+
+/// Per Steam app, the time this PC recorded itself while that app counted it
+/// too, over every copy there is or was. `running`: with the sessions that
+/// still run, as far as their last heartbeat.
+fn recorded_while_steam_counted(conn: &Connection, running: bool) -> AppResult<HashMap<u32, i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT s.steam_app, g.store, g.steam_app_id, g.install_dir, SUM(coalesce(s.duration_secs, s.last_seen_at - s.started_at, 0))
+             FROM play_sessions s JOIN games g ON g.id = s.game_id
+             WHERE s.source <> 'cloud' AND (?1 OR s.ended_at IS NOT NULL) GROUP BY s.game_id, s.steam_app
+         UNION ALL
+         SELECT s.steam_app, k.source, k.steam_app_id, '', SUM(s.duration_secs)
+             FROM kept_sessions s JOIN kept_copies k ON k.id = s.copy_id
+             WHERE s.source <> 'cloud' GROUP BY s.copy_id, s.steam_app",
+    )?;
+    let mut sums: HashMap<u32, i64> = HashMap::new();
+    let rows = stmt.query_map([running], |r| {
+        let own: Option<u32> = r.get(0)?;
+        let mark = match own {
+            Some(mark) => Some(mark),
+            None => steam_mark(r.get::<_, Option<String>>(1)?.as_deref(), r.get(2)?, &r.get::<_, String>(3)?),
+        };
+        Ok((mark, r.get::<_, i64>(4)?))
+    })?;
+    for row in rows {
+        if let (Some(app @ 1..), secs) = row? {
+            let sum = sums.entry(app).or_default();
+            *sum = sum.saturating_add(secs);
+        }
+    }
+    Ok(sums)
+}
+
+/// The Steam apps some copy has: listed, set aside or removed with its hours kept.
+pub fn steam_apps(conn: &Connection) -> AppResult<HashSet<u32>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT steam_app_id FROM games WHERE store IS NULL AND steam_app_id IS NOT NULL
+         UNION SELECT steam_app_id FROM kept_copies WHERE steam_app_id IS NOT NULL",
+    )?;
+    let apps = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
+    Ok(apps)
+}
+
+/// Takes what Steam's own files say, in minutes per app, in the caller's
+/// transaction. A number only rises: after Steam is installed anew its files
+/// are nearly empty for a while. Returns whether one did.
+#[cfg_attr(not(test), expect(dead_code, reason = "the reader of Steam's files calls it"))]
+pub fn set_steam_minutes(tx: &Connection, minutes: &HashMap<u32, u64>) -> AppResult<bool> {
+    let (apps, before, ours) = (steam_apps(tx)?, steam_times(tx)?, recorded_while_steam_counted(tx, true)?);
+    let mut changed = false;
+    for app in &apps {
+        let secs = minutes.get(app).map_or(0, |m| i64::try_from(m.saturating_mul(60)).unwrap_or(i64::MAX));
+        if let Some(now) = SteamTime::raised(before.get(app).copied(), secs, ours.get(app).copied().unwrap_or(0)) {
+            tx.execute(
+                "INSERT INTO steam_playtime (app_id, secs, own_secs) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(app_id) DO UPDATE SET secs = excluded.secs, own_secs = excluded.own_secs",
+                params![app, now.secs, now.own_secs],
+            )?;
+            changed = true;
+        }
+    }
+    for app in before.keys().filter(|app| !apps.contains(app)) {
+        tx.execute("DELETE FROM steam_playtime WHERE app_id = ?1", [app])?;
+    }
+    Ok(changed)
+}
+
+/// The Steam accounts whose time the user wants to count; none at first.
+pub fn steam_accounts(conn: &Connection) -> AppResult<Vec<u32>> {
+    let json: Option<String> = conn.query_row("SELECT steam_accounts_json FROM library_settings WHERE id = 1", [], |r| r.get(0)).optional()?;
+    // An unreadable choice is none: nothing is counted that was not picked.
+    Ok(json.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+}
+
+/// Stores the picked accounts, in the caller's transaction. Another choice
+/// starts from nothing: Steam's numbers so far were those of the accounts
+/// before. Returns whether it is another one.
+#[cfg_attr(not(test), expect(dead_code, reason = "the Settings section calls it"))]
+pub fn set_steam_accounts(tx: &Connection, accounts: &[u32]) -> AppResult<bool> {
+    let mut accounts = accounts.to_vec();
+    accounts.sort_unstable();
+    accounts.dedup();
+    if accounts == steam_accounts(tx)? {
+        return Ok(false);
+    }
+    let json = serde_json::to_string(&accounts).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO library_settings (id, steam_accounts_json) VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET steam_accounts_json = excluded.steam_accounts_json",
+        [json],
+    )?;
+    tx.execute("DELETE FROM steam_playtime", [])?;
+    Ok(true)
 }
 
 /// Opens a session row; returns its id.
@@ -1350,6 +1564,218 @@ mod tests {
                 assert_eq!(row_count(c, table)?, 0, "{table}");
             }
             assert!(matches!(remove_game(c, &ids[0], Hours::Keep, 1), Err(AppError::NotFound(_))));
+            Ok(())
+        })
+    }
+
+    const H: i64 = 3_600;
+    const HADES: u32 = 1_145_360;
+
+    fn steam_hades() -> NewStoreGame {
+        let mut new = store_game(Store::Steam, "1145360", "D:\\S\\steamapps\\common\\Hades\\h.exe");
+        new.game.title = "Hades".into();
+        new
+    }
+
+    /// A repack with 2 h and Steam's own copy with 1 h: their ids.
+    fn two_copies(c: &mut Connection) -> AppResult<(String, String)> {
+        let (_, repack) = insert_games(c, &[new_game("Hades", "D:\\Games\\Hades\\h.exe")], 0)?;
+        let (_, steam) = insert_store_games(c, &[steam_hades()], 0)?;
+        c.execute("UPDATE games SET origin = 'fitgirl' WHERE id = ?1", [&repack[0]])?;
+        play(c, &repack[0], 1_000, 2 * H)?;
+        play(c, &steam[0], 100_000, H)?;
+        Ok((repack[0].clone(), steam[0].clone()))
+    }
+
+    fn play(c: &mut Connection, id: &str, started_at: i64, secs: i64) -> AppResult<()> {
+        let session = start_session(c, id, started_at, SessionSource::App)?;
+        finish_session(c, session, started_at + secs, u64::try_from(secs).unwrap_or(0))
+    }
+
+    fn steam_says(c: &Connection, minutes: u64) -> AppResult<bool> {
+        set_steam_minutes(c, &HashMap::from([(HADES, minutes)]))
+    }
+
+    fn shown(c: &Connection, id: &str) -> AppResult<i64> {
+        Ok(get_game(c, id)?.total_playtime_secs)
+    }
+
+    #[test]
+    fn every_returned_game_carries_the_sum() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (repack, steam) = two_copies(c)?;
+            let (_, plain) = insert_games(c, &[new_game("Celeste", "C:\\C.exe")], 0)?;
+            play(c, &plain[0], 10, 60)?;
+            let node = copies::steam_node(HADES);
+            assert_eq!((shown(c, &repack)?, shown(c, &steam)?), (2 * H, H), "nothing is added up unasked");
+
+            assert!(matches!(answer_copies(c, "gone", std::slice::from_ref(&node), true, 5), Err(AppError::NotFound(_))));
+            assert!(matches!(answer_copies(c, &repack, &plain, true, 5), Err(AppError::Conflict(_))));
+            answer_copies(c, &repack, std::slice::from_ref(&node), true, 5)?;
+
+            let listed = list_games(c)?;
+            let of = |id: &str| listed.iter().find(|g| g.id == id).map(|g| (g.total_playtime_secs, g.copies.is_some()));
+            assert_eq!((of(&repack), of(&steam), of(&plain[0])), (Some((3 * H, true)), Some((3 * H, true)), Some((60, false))));
+            let game = get_game(c, &repack)?;
+            assert_eq!((game.total_playtime_secs, game.origin, game.store), (3 * H, Some(Origin::Fitgirl), None));
+            assert_eq!(game.copies.map(|g| g.joined), Some(vec![node.clone()]));
+            assert_eq!(set_favorite(c, &steam, true, 6)?.total_playtime_secs, 3 * H);
+            assert_eq!(set_play_state(c, &steam, Some(PlayState::Playing), 7)?.total_playtime_secs, 3 * H);
+            let own: i64 = c.query_row("SELECT total_playtime_secs FROM games WHERE id = ?1", [&steam], |r| r.get(0))?;
+            assert_eq!(own, H, "the record keeps its own count");
+
+            answer_copies(c, &steam, std::slice::from_ref(&repack), false, 8)?;
+            assert_eq!((shown(c, &repack)?, shown(c, &steam)?), (2 * H, H));
+            assert_eq!(row_count(c, "copy_answers")?, 1, "the last answer replaces the one before");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_steam_game_added_again_is_joined_as_before() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (repack, steam) = two_copies(c)?;
+            steam_says(c, 100 * 60)?;
+            answer_copies(c, &repack, &[copies::steam_node(HADES)], true, 5)?;
+            remove_game(c, &steam, Hours::Keep, 10)?;
+            assert_eq!(shown(c, &repack)?, 102 * H, "the hours of the removed copy still count");
+            let (_, again) = insert_store_games(c, &[steam_hades()], 20)?;
+            assert_ne!(again[0], steam);
+            // What Drive gives back is the same session.
+            let span = PlaySpan { started_at: 100_000, ended_at: 100_000 + H, duration_secs: H, steam_app: Some(HADES) };
+            assert_eq!(import_sessions(c, &again[0], &[span])?, 1);
+            assert_eq!((shown(c, &repack)?, shown(c, &again[0])?), (102 * H, 102 * H));
+            let copies = get_game(c, &again[0])?.copies;
+            assert_eq!(copies.map(|g| (g.joined, g.offered)), Some((vec![repack], vec![])), "nobody is asked again");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_game_set_aside_still_counts_and_comes_back_joined() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (repack, steam) = two_copies(c)?;
+            answer_copies(c, &repack, &[copies::steam_node(HADES)], true, 5)?;
+            set_gone(c, &steam, Some(10))?;
+            let game = get_game(c, &repack)?;
+            assert_eq!(game.total_playtime_secs, 3 * H);
+            let removed: Vec<(Source, bool)> = game.copies.iter().flat_map(|g| &g.parts).map(|p| (p.source, p.removed)).collect();
+            assert_eq!(removed, [(Source::Origin(Origin::Fitgirl), false), (Source::Store(Store::Steam), true)]);
+            assert_eq!(game.copies.map(|g| g.twin), Some(false));
+            set_gone(c, &steam, None)?;
+            assert_eq!(shown(c, &steam)?, 3 * H);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_copy_is_known_by_the_app_its_patch_notes_come_from() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let (repack, _) = two_copies(c)?;
+            c.execute("UPDATE games SET title = 'Hds' WHERE id = ?1", [&repack])?;
+            let offered = |c: &Connection| -> AppResult<usize> { Ok(get_game(c, &repack)?.copies.map_or(0, |g| g.offered.len())) };
+            assert_eq!(offered(c)?, 0);
+            let mut cache = NewsCache { title_key: "hds".into(), app_id: Some(HADES), items: Vec::new(), fetched_at: 1 };
+            save_news_cache(c, &repack, &cache)?;
+            assert_eq!(offered(c)?, 1);
+            cache.title_key = "an earlier title".into();
+            save_news_cache(c, &repack, &cache)?;
+            assert_eq!(offered(c)?, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn steam_minutes_only_rise_until_the_accounts_change() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            assert!(steam_accounts(c)?.is_empty(), "nothing is counted that was not picked");
+            assert!(set_steam_accounts(c, &[7, 3, 7])?);
+            assert_eq!(steam_accounts(c)?, [3, 7]);
+            assert!(library_settings(c)?.capture_external, "the other setting stays");
+
+            let (repack, steam) = two_copies(c)?;
+            c.execute("UPDATE games SET steam_app_id = 620, store = 'epic', store_id = 'e' WHERE id = ?1", [&repack])?;
+            assert_eq!(steam_apps(c)?, HashSet::from([HADES]), "another store's game is not Steam's to count");
+            assert!(!steam_says(c, 0)?, "never played");
+            assert!(set_steam_minutes(c, &HashMap::from([(HADES, 6_000), (620, 60), (440, 60)]))?);
+            assert_eq!((row_count(c, "steam_playtime")?, shown(c, &steam)?), (1, 100 * H), "only games of the library");
+            assert!(!steam_says(c, 5)?, "Steam was installed anew");
+            assert!(!steam_says(c, 6_000)?);
+            assert_eq!(shown(c, &steam)?, 100 * H);
+
+            assert!(!set_steam_accounts(c, &[7, 3])?, "the same choice");
+            assert_eq!(shown(c, &steam)?, 100 * H);
+            assert!(set_steam_accounts(c, &[3])?);
+            assert_eq!(shown(c, &steam)?, H, "without the other account's time");
+            assert!(steam_says(c, 5 * 60)?);
+            assert_eq!(shown(c, &steam)?, 5 * H);
+
+            // No copy of it is left.
+            c.execute("DELETE FROM games WHERE id = ?1", [&steam])?;
+            assert!(!set_steam_minutes(c, &HashMap::new())?);
+            assert_eq!(row_count(c, "steam_playtime")?, 0);
+            c.execute("UPDATE library_settings SET steam_accounts_json = 'broken'", [])?;
+            assert!(steam_accounts(c)?.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_rise_uses_up_only_its_own_time() -> AppResult<()> {
+        // Steam's copy with 3 h of ours when Steam first said 100 h.
+        let first_read = |case: fn(&mut Connection, &str) -> AppResult<()>| -> AppResult<()> {
+            Db::open_in_memory()?.run_blocking(|c| {
+                let (_, ids) = insert_store_games(c, &[steam_hades()], 0)?;
+                play(c, &ids[0], 100_000, 3 * H)?;
+                steam_says(c, 100 * 60)?;
+                assert_eq!(shown(c, &ids[0])?, 100 * H);
+                case(c, &ids[0])
+            })
+        };
+        // Two sessions; Steam writes the first, then the second.
+        first_read(|c, id| {
+            play(c, id, 200_000, H)?;
+            play(c, id, 300_000, H)?;
+            assert_eq!(shown(c, id)?, 102 * H);
+            steam_says(c, 101 * 60)?;
+            assert_eq!(shown(c, id)?, 102 * H);
+            steam_says(c, 102 * 60)?;
+            assert_eq!(shown(c, id)?, 102 * H);
+            Ok(())
+        })?;
+        // An hour while Steam was closed, then one it counted.
+        first_read(|c, id| {
+            play(c, id, 200_000, H)?;
+            steam_says(c, 100 * 60)?;
+            play(c, id, 300_000, H)?;
+            steam_says(c, 101 * 60)?;
+            assert_eq!(shown(c, id)?, 102 * H);
+            Ok(())
+        })?;
+        // Steam writes while a session runs; a removed copy's hours are ours too.
+        first_read(|c, id| {
+            play(c, id, 200_000, H)?;
+            steam_says(c, 101 * 60)?;
+            let running = start_session(c, id, 300_000, SessionSource::App)?;
+            touch_sessions(c, &[beat(running, 301_800, 1_800)])?;
+            steam_says(c, 101 * 60 + 30)?;
+            finish_session(c, running, 303_600, 3_600)?;
+            assert_eq!(shown(c, id)?, 102 * H);
+            remove_game(c, id, Hours::Keep, 400_000)?;
+            let (_, again) = insert_store_games(c, &[steam_hades()], 500_000)?;
+            assert_eq!(shown(c, &again[0])?, 102 * H);
+            Ok(())
+        })?;
+        // 60 minutes for our 3 700 s.
+        first_read(|c, id| {
+            play(c, id, 200_000, 3_700)?;
+            steam_says(c, 101 * 60)?;
+            assert_eq!(shown(c, id)?, 101 * H);
             Ok(())
         })
     }

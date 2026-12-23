@@ -376,6 +376,8 @@ mod tests {
             store,
             store_id: store_id.map(str::to_owned),
             launch_via_store: false,
+            origin: None,
+            copies: None,
             run_as_admin: false,
             notes: String::new(),
         }

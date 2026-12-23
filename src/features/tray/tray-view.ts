@@ -3,6 +3,7 @@
  * under it names. Pure (no Tauri or React import): `scripts/tray-view.test.mjs`
  * loads it.
  */
+import { oncePerGame } from "../../lib/copies.ts";
 import type { Game } from "@/lib/tauri";
 
 /** What runs, as far as the card needs it. */
@@ -66,12 +67,12 @@ export function lastGame(games: readonly Game[]): Game | null {
   return [...games].sort(byRecent)[0] ?? null;
 }
 
-/** The whole library's playtime, and how many games were played in the last 7 days. */
+/** The whole library's playtime, and how many games were played in the last 7 days. Joined copies are one game. */
 export function librarySummary(games: readonly Game[], nowSecs: number): { totalSecs: number; playedLastWeek: number } {
   const since = nowSecs - 7 * 86_400;
   return {
-    totalSecs: games.reduce((sum, g) => sum + g.totalPlaytimeSecs, 0),
-    playedLastWeek: games.filter((g) => g.lastPlayedAt !== null && g.lastPlayedAt >= since).length,
+    totalSecs: oncePerGame(games).reduce((sum, g) => sum + g.totalPlaytimeSecs, 0),
+    playedLastWeek: oncePerGame(games.filter((g) => g.lastPlayedAt !== null && g.lastPlayedAt >= since)).length,
   };
 }
 

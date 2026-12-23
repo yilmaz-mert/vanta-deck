@@ -1,7 +1,7 @@
 import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, CloudCheck, FolderOpen, Gamepad2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCloud, useCloudGames } from "@/app/cloud";
-import { formatBytes, formatLastPlayed, formatPlaytime } from "@/app/library";
+import { formatBytes, formatLastPlayed, formatPlaytime, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { Segmented } from "@/components/ui/segmented";
 import { assetUrl, dialogs, errorMessage, type GameStorage, ipc, type StorageScanProgress } from "@/lib/tauri";
+import { playtimeOfPlayed } from "@/lib/copies";
 import { formatPercent } from "@/lib/format";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
@@ -165,12 +166,14 @@ function GamesPanel({ className }: { className?: string }) {
   const t = useT();
   const st = t.maintenance.storage;
   const games = useSystem((s) => s.games);
+  const library = useLibrary((s) => s.games);
   const cloudGames = useCloud((s) => s.games);
   useCloudGames();
   const [sort, setSort] = useState<GameSort>("smart");
   const [all, setAll] = useState(false);
 
   const backedUp = new Set((cloudGames ?? []).filter((g) => g.lastBackupAt !== null || g.snapshotCount > 0).map((g) => g.gameId));
+  const inLibrary = new Map(library.map((g) => [g.id, g]));
   const sorted = games ? sortGames(games, sort) : [];
   const shown = all ? sorted : sorted.slice(0, SHOWN_AT_FIRST);
   const largest = Math.max(1, ...sorted.map((g) => g.sizeBytes ?? 0));
@@ -200,7 +203,7 @@ function GamesPanel({ className }: { className?: string }) {
             </thead>
             <tbody>
               {shown.map((g) => {
-                const playtime = formatPlaytime(g.totalPlaytimeSecs);
+                const playtime = formatPlaytime(playtimeOfPlayed(inLibrary.get(g.gameId)));
                 return (
                   <tr key={g.gameId} className="border-t border-hairline">
                     <td className="px-3 py-2" title={g.installDir}>

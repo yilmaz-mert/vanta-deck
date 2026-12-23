@@ -11,14 +11,13 @@ pub struct GameRow {
     pub title: String,
     pub install_dir: String,
     pub last_played_at: Option<i64>,
-    pub total_playtime_secs: i64,
     pub added_at: i64,
     pub cover_path: Option<String>,
 }
 
 pub fn games(c: &Connection) -> AppResult<Vec<GameRow>> {
     let mut stmt = c.prepare(
-        "SELECT id, title, install_dir, last_played_at, total_playtime_secs, added_at, cover_path FROM games WHERE gone_at IS NULL ORDER BY title COLLATE NOCASE",
+        "SELECT id, title, install_dir, last_played_at, added_at, cover_path FROM games WHERE gone_at IS NULL ORDER BY title COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(GameRow {
@@ -26,9 +25,8 @@ pub fn games(c: &Connection) -> AppResult<Vec<GameRow>> {
             title: r.get(1)?,
             install_dir: r.get(2)?,
             last_played_at: r.get(3)?,
-            total_playtime_secs: r.get(4)?,
-            added_at: r.get(5)?,
-            cover_path: r.get(6)?,
+            added_at: r.get(4)?,
+            cover_path: r.get(5)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -49,12 +47,12 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             c.execute(
-                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, total_playtime_secs, last_played_at)
-                 VALUES ('g', 'Hades', 'C:\\H\\h.exe', 'C:\\H', 5, 5, 3600, 99)",
+                "INSERT INTO games (id, title, exe_path, install_dir, added_at, updated_at, last_played_at)
+                 VALUES ('g', 'Hades', 'C:\\H\\h.exe', 'C:\\H', 5, 5, 99)",
                 [],
             )?;
             let games = games(c)?;
-            assert_eq!((games[0].install_dir.as_str(), games[0].total_playtime_secs, games[0].last_played_at), ("C:\\H", 3600, Some(99)));
+            assert_eq!((games[0].install_dir.as_str(), games[0].added_at, games[0].last_played_at), ("C:\\H", 5, Some(99)));
             assert_eq!(download_dir(c)?, None, "default folder");
             c.execute("UPDATE torrent_settings SET download_dir = 'D:\\T'", [])?;
             assert_eq!(download_dir(c)?.as_deref(), Some("D:\\T"));

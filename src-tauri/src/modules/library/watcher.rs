@@ -171,6 +171,8 @@ mod tests {
             store: None,
             store_id: None,
             launch_via_store: false,
+            origin: None,
+            copies: None,
             run_as_admin: false,
             notes: String::new(),
         }

@@ -157,6 +157,7 @@ export interface Game {
   /** `#rrggbb` derived from the cover, for the ambient glow. */
   accentColor: string | null;
   steamgriddbId: number | null;
+  /** With the time of joined copies: add games up with `lib/copies.ts`, never with a plain sum. */
   totalPlaytimeSecs: number;
   lastPlayedAt: number | null;
   isFavorite: boolean;
@@ -175,6 +176,10 @@ export interface Game {
   storeId: string | null;
   /** Epic and Ubisoft Connect start it (Steam: `launchViaSteam`; Xbox: always Windows). */
   launchViaStore: boolean;
+  /** Who packed a game without a store; `null` = not known. */
+  origin: Origin | null;
+  /** Its other copies; `null` for an ordinary game. */
+  copies: GameCopies | null;
   /** Start through the Windows UAC prompt ("Yönetici olarak başlat"). */
   runAsAdmin: boolean;
   /** The user's own notes: plain text, at most 10 000 characters. */
@@ -239,6 +244,47 @@ export interface GamePatch {
 
 /** `stores::Store` — the names are identities. */
 export type Store = "steam" | "epic" | "gog" | "ubisoft" | "xbox";
+
+/** `library::model::Origin`: who packed a game without a store. */
+export type Origin = "fitgirl" | "dodi" | "elamigos" | "kaos";
+
+/** `library::model::Source`: where a copy is from, as one word. */
+export type Source = Store | Origin | "other";
+
+/** `library::model::PlaytimePart` */
+export interface PlaytimePart {
+  source: Source;
+  /** No record of that copy is in the library now. */
+  removed: boolean;
+  secs: number;
+}
+
+/** `library::model::OtherCopy` */
+export interface OtherCopy {
+  /** Opaque: only sent back with `answerCopies`. */
+  node: string;
+  title: string;
+  source: Source;
+  removed: boolean;
+  /** Its own time. */
+  secs: number;
+}
+
+/** `library::model::GameCopies` */
+export interface GameCopies {
+  /** The same for all copies that are joined: their time is one time. */
+  group: string;
+  /** Another record of this game is in the library now. */
+  twin: boolean;
+  /** What the shown time is made of, largest first; only when joined. */
+  parts: PlaytimePart[];
+  /** The copies this one is joined with (nodes). */
+  joined: string[];
+  /** Copies the user has not been asked about. */
+  offered: OtherCopy[];
+  /** Copies the user keeps apart (nodes). */
+  apart: string[];
+}
 
 /** `stores::StoreState`: one store's line in "Mağazalardan bul". */
 export interface StoreState {
@@ -1256,7 +1302,6 @@ export interface GameStorage {
   /** `null` = the folder is missing. */
   sizeBytes: number | null;
   lastPlayedAt: number | null;
-  totalPlaytimeSecs: number;
   coverPath: string | null;
 }
 
@@ -1929,6 +1974,7 @@ interface Commands {
   update_game: { args: { id: string; patch: GamePatch }; result: Game };
   set_favorite: { args: { id: string; favorite: boolean }; result: Game };
   library_set_play_state: { args: { id: string; state: PlayState | null }; result: Game };
+  library_answer_copies: { args: { gameId: string; others: string[]; same: boolean }; result: null };
   set_run_as_admin: { args: { id: string; enabled: boolean }; result: Game };
   library_find_store_games: { args: NoArgs; result: StoreFind };
   library_import_store_games: { args: { keys: StoreKey[] }; result: ImportReport };
@@ -2231,6 +2277,8 @@ export const ipc = {
     update: (id: string, patch: GamePatch) => call("update_game", { id, patch }),
     setFavorite: (id: string, favorite: boolean) => call("set_favorite", { id, favorite }),
     setPlayState: (id: string, state: PlayState | null) => call("library_set_play_state", { id, state }),
+    /** Are these copies (nodes of its `copies`) the same game? `library-changed` brings the new times. */
+    answerCopies: (gameId: string, others: string[], same: boolean) => call("library_answer_copies", { gameId, others, same }),
     /** Elevation goes through Windows' own UAC prompt; the app never runs as admin. */
     setRunAsAdmin: (id: string, enabled: boolean) => call("set_run_as_admin", { id, enabled }),
     /** "Mağazalardan bul": reads the stores' own records; writes nothing. */
@@ -2726,6 +2774,24 @@ function isLinkedBackup(p: unknown): p is LinkedBackup {
 
 const isPlayState = oneOf<PlayState>({ playing: true, finished: true, dropped: true });
 const isStore = oneOf<Store>({ steam: true, epic: true, gog: true, ubisoft: true, xbox: true });
+const isOrigin = oneOf<Origin>({ fitgirl: true, dodi: true, elamigos: true, kaos: true });
+const isSource = (v: unknown): v is Source => v === "other" || isStore(v) || isOrigin(v);
+
+function isGameCopies(p: unknown): p is GameCopies {
+  const texts = (list: unknown) => Array.isArray(list) && list.every((v) => typeof v === "string");
+  const part = (v: unknown) => isRecord(v) && isSource(v.source) && typeof v.removed === "boolean" && typeof v.secs === "number";
+  return (
+    isRecord(p) &&
+    typeof p.group === "string" &&
+    typeof p.twin === "boolean" &&
+    Array.isArray(p.parts) &&
+    p.parts.every(part) &&
+    texts(p.joined) &&
+    Array.isArray(p.offered) &&
+    p.offered.every((o) => part(o) && isRecord(o) && typeof o.node === "string" && typeof o.title === "string") &&
+    texts(p.apart)
+  );
+}
 
 function isGame(p: unknown): p is Game {
   const text = (v: unknown) => typeof v === "string";
@@ -2757,6 +2823,8 @@ function isGame(p: unknown): p is Game {
     (p.store === null || isStore(p.store)) &&
     textOrNull(p.storeId) &&
     bool(p.launchViaStore) &&
+    (p.origin === null || isOrigin(p.origin)) &&
+    (p.copies === null || isGameCopies(p.copies)) &&
     bool(p.runAsAdmin) &&
     text(p.notes)
   );

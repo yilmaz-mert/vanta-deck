@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MoveGameIconButton, UninstallIconButton } from "@/features/library";
 import { formatCount, useT } from "@/i18n";
+import { playtimeOfPlayed } from "@/lib/copies";
 import { assetUrl, type CloudGame, type GameStorage } from "@/lib/tauri";
 import { freedBytes, freeSpaceSuggestion, IDLE_DAYS, type SpacePick, type SpaceSuggestion } from "./free-space";
 import { useSystem } from "./system-store";
@@ -88,7 +89,7 @@ function Row({ pick, cloud }: { pick: SpacePick<GameStorage>; cloud: CloudGame |
   const hide = useUiStore((s) => s.hideFreeSpace);
   const g = pick.game;
   const days = formatCount(pick.idleDays);
-  const playtime = formatPlaytime(g.totalPlaytimeSecs);
+  const playtime = formatPlaytime(useLibrary((s) => playtimeOfPlayed(s.games.find((l) => l.id === g.gameId))));
   return (
     <li className="flex items-center gap-3 border-t border-hairline px-5 py-2.5 first:border-t-0">
       <Cover path={g.coverPath} />

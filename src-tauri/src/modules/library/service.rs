@@ -714,6 +714,21 @@ impl Library {
         Ok(game)
     }
 
+    /// Are these the same game? Joined copies show one playtime (`copies`).
+    pub async fn answer_copies(&self, id: String, others: Vec<String>, same: bool) -> AppResult<()> {
+        self.db
+            .run(move |c| {
+                let tx = c.transaction()?;
+                repo::answer_copies(&tx, &id, &others, same, unix_now())?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        // Every joined copy shows another time now.
+        self.changed();
+        Ok(())
+    }
+
     /// Forgets the game: its record and cached artwork; its hours are kept
     /// (`repo::Hours`). The game's own files on disk are never touched.
     pub async fn remove(&self, id: String) -> AppResult<()> {
