@@ -88,6 +88,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.library.ignoreInvalid;
     case "library.ignoreHoldsGames":
       return e.library.ignoreHoldsGames;
+    case "library.copiesChanged":
+      return e.library.copiesChanged;
     case "move.running":
       return e.move.running;
     case "move.busy":

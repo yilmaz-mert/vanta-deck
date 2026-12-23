@@ -18,7 +18,7 @@ use super::pcgw::{Controller, PcgwSummary, Support};
 use super::steam;
 use super::stores;
 use super::tracker::Heartbeat;
-use crate::core::error::{AppError, AppResult};
+use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::PlaySpan;
 use crate::core::store_roots::steam_mark;
 use crate::core::title::normalize_title;
@@ -673,7 +673,7 @@ pub fn answer_copies(tx: &Connection, id: &str, others: &[String], same: bool, n
     get_game(tx, id)?;
     let answers = copies_shelf(tx, Some(id))?
         .answer(id, others, same)
-        .ok_or_else(|| AppError::Conflict("Bu oyunun kopyaları bu arada değişti".into()))?;
+        .ok_or_else(|| AppError::InvalidCoded { message: "Bu oyunun kopyaları bu arada değişti".into(), code: ErrorCode::new("library.copiesChanged") })?;
     let mut stmt = tx.prepare_cached(
         "INSERT INTO copy_answers (a, b, same, answered_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(a, b) DO UPDATE SET same = excluded.same, answered_at = excluded.answered_at",
@@ -1691,7 +1691,8 @@ mod tests {
             assert_eq!((shown(c, &repack)?, shown(c, &steam)?), (2 * H, H), "nothing is added up unasked");
 
             assert!(matches!(answer_copies(c, "gone", std::slice::from_ref(&node), true, 5), Err(AppError::NotFound(_))));
-            assert!(matches!(answer_copies(c, &repack, &plain, true, 5), Err(AppError::Conflict(_))));
+            let refused = answer_copies(c, &repack, &plain, true, 5);
+            assert!(matches!(refused, Err(AppError::InvalidCoded { ref code, .. }) if code.code == "library.copiesChanged"), "{refused:?}");
             answer_copies(c, &repack, std::slice::from_ref(&node), true, 5)?;
 
             let listed = list_games(c)?;

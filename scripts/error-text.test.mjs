@@ -59,6 +59,7 @@ test("every code Rust sends has a text in both languages", () => {
     ["cloud.restoreCut", {}],
     ["library.ignoreInvalid", {}],
     ["library.ignoreHoldsGames", {}],
+    ["library.copiesChanged", {}],
     ...["running", "busy", "inProgress", "steam", "xbox", "sourceMissing", "sourceLink", "sourceShared", "sharedWithGame", "insideOtherGame", "inUse", "targetInvalid"].map((c) => [`move.${c}`, {}]),
     ...["targetSystem", "targetSteam", "sameFolder", "overlap", "targetExists", "spaceUnknown", "cancelled", "verifyFailed", "recordChanged"].map((c) => [`move.${c}`, {}]),
     ["move.noSpace", { needed: 10, free: 5 }],

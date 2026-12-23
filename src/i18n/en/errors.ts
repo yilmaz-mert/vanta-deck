@@ -22,6 +22,7 @@ export const errors: Messages["errors"] = {
   library: {
     ignoreInvalid: "The folder to ignore must be a full folder path; a whole drive can't be ignored.",
     ignoreHoldsGames: "Another game of the library is in this folder; ignoring it would hide that game from scans too.",
+    copiesChanged: "This game's copies changed in the meantime. Look at the row and try again.",
   },
   uninstall: {
     running: "A running game can't be uninstalled; close the game first.",
