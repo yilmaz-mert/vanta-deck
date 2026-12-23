@@ -1,15 +1,12 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, FolderOpen } from "lucide-react";
-import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
+import { openDataDir, useCoreStatus } from "@/app/core-status";
 import { notify } from "@/app/notices";
-import { useUiStore } from "@/app/ui-store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { KeyCombo } from "@/components/ui/kbd";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { PathActions } from "@/components/ui/path-actions";
-import { StatusDot } from "@/components/ui/status-dot";
 import { dateFormat, type Messages, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { formatBytes } from "@/lib/format";
@@ -17,74 +14,6 @@ import { cn } from "@/lib/utils";
 import { DIAGNOSTICS_LINES, diagnosticsText, maskParts } from "./diagnostics";
 import { current, isStep, progress, ROADMAP, type Stage, type Step, stageState } from "./roadmap";
 import { type DiagnosticsReport, errorMessage, ipc } from "@/lib/tauri";
-
-/** "Komut ve tepsi" and "Çekirdek ve yol haritası": developer/diagnostic cards that used to sit on the overview. */
-
-// ── Command & tray controls ───────────────────────────────────────────────
-
-export function ControlsSection() {
-  const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
-  const snapshot = useCoreStatus((s) => s.snapshot);
-  const t = useT().settings.controls;
-  const shortcut = describeGlobalShortcut(snapshot);
-
-  return (
-    <Panel data-setting="controls">
-      <PanelHeader title={t.title} />
-      <ul className="flex flex-col px-5 pb-2">
-        <ControlRow
-          title={t.palette}
-          description={t.paletteHint}
-          control={
-            <Button size="sm" onClick={() => setPaletteOpen(true)}>
-              {t.open}
-              <KeyCombo keys={["Ctrl", "K"]} />
-            </Button>
-          }
-        />
-        <ControlRow
-          title={t.widget}
-          description={t.widgetHint}
-          control={
-            <Button
-              size="sm"
-              onClick={() => {
-                ipc.toggleTrayWidget().catch((err: unknown) => console.error("toggle widget failed", err));
-              }}
-            >
-              {t.show}
-            </Button>
-          }
-        />
-        <ControlRow
-          title={t.globalShortcut}
-          description={shortcut.description}
-          control={
-            <span className="flex flex-col items-end gap-1.5">
-              <KeyCombo keys={PALETTE_GLOBAL_KEYS} />
-              <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                <StatusDot tone={shortcut.tone} />
-                {shortcut.label}
-              </span>
-            </span>
-          }
-        />
-      </ul>
-    </Panel>
-  );
-}
-
-function ControlRow({ title, description, control }: { title: string; description: string; control: ReactNode }) {
-  return (
-    <li className="flex items-center gap-4 border-b border-hairline py-3.5 last:border-b-0">
-      <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium text-foreground">{title}</p>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{description}</p>
-      </div>
-      {control}
-    </li>
-  );
-}
 
 // ── Diagnostics (Step 16 F5) ─────────────────────────────────────────────
 
@@ -104,10 +33,11 @@ async function collectDiagnostics(): Promise<{ report: DiagnosticsReport; text: 
   return { report, text: diagnosticsText(report, hardware, dpi) };
 }
 
-/** "Tanı": what the copy holds, seen before it leaves, and where the log lies. */
+/** "Veri ve tanı": where the app's data lies; what the copy holds, seen before it leaves; where the log lies. */
 export function DiagnosticsSection() {
   const t = useT().settings;
   const d = t.diagnostics;
+  const snapshot = useCoreStatus((s) => s.snapshot);
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
@@ -147,6 +77,12 @@ export function DiagnosticsSection() {
     <Panel data-setting="diagnostics">
       <PanelHeader title={d.title} />
       <ul className="flex flex-col px-5 pb-2">
+        <li data-setting="data" className="border-b border-hairline py-3.5 text-[13px]">
+          <p className="font-medium text-foreground">{t.data.folder}</p>
+          <div className="mt-0.5 min-w-0 text-[12px] text-muted-foreground">
+            {snapshot.state === "ready" ? <PathActions path={snapshot.info.dataDir} onOpen={openDataDir} /> : snapshot.state === "offline" ? t.data.desktopOnly : "…"}
+          </div>
+        </li>
         <li className="border-b border-hairline py-3.5">
           <div className="flex items-center gap-4">
             <div className="min-w-0 flex-1">
@@ -228,8 +164,7 @@ export function CoreSection() {
   const snapshot = useCoreStatus((s) => s.snapshot);
   const ready = snapshot.state === "ready" ? snapshot : null;
   const placeholder = snapshot.state === "loading" ? "…" : "—";
-  const m = useT();
-  const t = m.settings.core;
+  const t = useT().settings.core;
   const installed = ready?.info.version ?? null;
   const here = current();
 
@@ -253,29 +188,11 @@ export function CoreSection() {
       </ol>
       {here ? <NowRow stage={here.stage} step={here.step} t={t} /> : null}
       <div className="border-t border-hairline px-5 pt-3 pb-4">
-        <p className="text-[12px] font-medium text-muted-foreground">{t.coreTitle}</p>
-        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-8">
-          <Stat term={t.eventBus}>
-            {ready ? (
-              <>
-                {ready.core.eventBus.subscribers}
-                <span className="text-muted-foreground">{t.subscribersCapacity}</span>
-                {ready.core.eventBus.capacity}
-              </>
-            ) : (
-              placeholder
-            )}
-          </Stat>
-          <Stat term={t.dataFolder}>
-            {ready ? (
-              <PathActions path={ready.info.dataDir} onOpen={openDataDir} />
-            ) : snapshot.state === "offline" ? (
-              m.settings.data.desktopOnly
-            ) : (
-              placeholder
-            )}
-          </Stat>
-        </dl>
+        <p className="tabular-nums text-[12px] text-muted-foreground">
+          {t.eventBus}
+          {": "}
+          {ready ? `${ready.core.eventBus.subscribers}${t.subscribersCapacity}${ready.core.eventBus.capacity}` : placeholder}
+        </p>
       </div>
     </Panel>
   );
@@ -326,17 +243,6 @@ function NowRow({ stage, step, t }: { stage: Stage; step: Step; t: CoreText }) {
         ) : null}
       </p>
       {hint ? <p className="col-start-2 mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{hint}</p> : null}
-    </div>
-  );
-}
-
-function Stat({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="tabular-nums mt-1 truncate text-[13px] text-foreground">
-        {children}
-      </dd>
     </div>
   );
 }

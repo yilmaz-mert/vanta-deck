@@ -44,7 +44,8 @@ export const useCoreStatus = create<CoreStatusState>()((set) => ({
 export interface StatusCopy {
   tone: StatusTone;
   label: string;
-  description: string;
+  /** What to do about it, when it does not work. */
+  help?: string;
 }
 
 /** User-facing state of the global `Alt+Shift+V` shortcut. */
@@ -53,12 +54,12 @@ export function describeGlobalShortcut(snapshot: CoreSnapshot): StatusCopy {
   switch (snapshot.state) {
     case "ready":
       return snapshot.core.globalShortcut.registered
-        ? { tone: "ok", label: t.active, description: t.activeHint }
-        : { tone: "warn", label: t.unavailable, description: t.unavailableHint };
+        ? { tone: "ok", label: t.active }
+        : { tone: "warn", label: t.unavailable, help: t.unavailableHint };
     case "loading":
-      return { tone: "idle", label: t.checking, description: t.checkingHint };
+      return { tone: "idle", label: t.checking };
     case "offline":
-      return { tone: "idle", label: t.preview, description: t.previewHint };
+      return { tone: "idle", label: t.preview };
   }
 }
 

@@ -1,5 +1,5 @@
 import { FolderInput, Gauge, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -123,6 +123,8 @@ function LimitField({
   const saved = split(kbps);
   const [amount, setAmount] = useState(saved.amount);
   const [unit, setUnit] = useState<LimitUnit>(saved.unit);
+  /** Something that is no number: the field gives it out as empty, which would mean "no limit". */
+  const [junk, setJunk] = useState(false);
 
   // A save (or the other settings page) can change the stored value.
   useEffect(() => {
@@ -132,18 +134,20 @@ function LimitField({
   }, [kbps]);
 
   const parsed = amount.trim() === "" ? 0 : Number(amount);
-  const valid = Number.isFinite(parsed) && parsed >= 0;
-  const next = valid && parsed > 0 ? Math.round(parsed * (unit === "MB" ? 1024 : 1)) : null;
-  const changed = valid && next !== (kbps === 0 ? null : kbps);
+  const valid = !junk && Number.isFinite(parsed) && parsed >= 0;
+  /** As the other settings, without a button: when the field is left, with Enter, and with the unit. */
+  const save = (as: LimitUnit = unit) => {
+    if (disabled || !valid) return;
+    const next = Math.round(parsed * (as === "MB" ? 1024 : 1)) || null;
+    if (next !== (kbps || null)) void onSave(next);
+  };
+  const leave = useRef(save);
+  leave.current = save;
+  // Closing Settings with the cursor in the field takes it away without a blur.
+  useEffect(() => () => leave.current(), []);
 
   return (
-    <form
-      className="flex items-end gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (changed) void onSave(next);
-      }}
-    >
+    <div className="flex items-end gap-2">
       <Field id={id} label={label} error={valid ? null : t.torrent.settings.invalidNumber} className="w-[130px]">
         <Input
           id={id}
@@ -153,7 +157,12 @@ function LimitField({
           step="any"
           placeholder={t.torrent.unlimited}
           value={amount}
+          onInput={(e) => setJunk(e.currentTarget.validity.badInput)}
           onChange={(e) => setAmount(e.target.value)}
+          onBlur={() => save()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+          }}
           disabled={disabled}
           className="numeric"
         />
@@ -161,7 +170,10 @@ function LimitField({
       <Select
         aria-label={t.torrent.settings.unitOf(label)}
         value={unit}
-        onValueChange={(v) => setUnit(v as LimitUnit)}
+        onValueChange={(v) => {
+          setUnit(v as LimitUnit);
+          save(v as LimitUnit);
+        }}
         disabled={disabled}
         className="w-[104px]"
         options={[
@@ -169,9 +181,6 @@ function LimitField({
           { value: "KB", label: `KB/${t.common.perSecond}` },
         ]}
       />
-      <Button type="submit" size="sm" disabled={disabled || !changed}>
-        {t.common.apply}
-      </Button>
-    </form>
+    </div>
   );
 }

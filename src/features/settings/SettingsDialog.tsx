@@ -1,14 +1,13 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { EyeOff, Keyboard, Search, X } from "lucide-react";
+import { EyeOff, Keyboard, PanelBottomOpen, Search, X } from "lucide-react";
 import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { describeGlobalShortcut, openDataDir, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
+import { describeGlobalShortcut, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
 import { notify } from "@/app/notices";
 import { getT, lower, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { staysForNotices } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { PathActions } from "@/components/ui/path-actions";
 import { KeyCombo } from "@/components/ui/kbd";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { SlidePill } from "@/components/ui/slide-pill";
@@ -27,7 +26,7 @@ import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection, SteamHoursSection, StoresSection } from "./LibrarySettings";
 import { searchSettings, TABS } from "./settings-index";
-import { ControlsSection, CoreSection, DiagnosticsSection } from "./SystemAboutSection";
+import { CoreSection, DiagnosticsSection } from "./SystemAboutSection";
 import { CSS_EASE } from "@/lib/motion";
 
 /**
@@ -293,12 +292,9 @@ function TabContent({ tab }: { tab: SettingsTab }) {
     case "system":
       return (
         <>
-          <ShortcutsSection />
-          <ControlsSection />
-          <StartupSection />
           <UpdateSection />
-          <WindowSection />
-          <DataSection />
+          <StartupSection />
+          <ShortcutsSection />
           <DiagnosticsSection />
           <CoreSection />
         </>
@@ -407,13 +403,15 @@ function ShortcutsSection() {
           ))}
         </tbody>
       </table>
+      {global.help ? <p className="mx-5 mb-4 text-[12px] leading-relaxed text-muted-foreground">{global.help}</p> : null}
     </Panel>
   );
 }
 
-/** Start with Windows: the truth is the registry, read each time the section opens. */
+/** How it starts, how it stays, and the tray panel. The start with Windows: the truth is the registry, read each time the section opens. */
 function StartupSection() {
-  const t = useT().settings.startup;
+  const s = useT().settings;
+  const t = s.startup;
   // `null` until the registry has answered; the switch stays where it is meanwhile.
   const [state, setState] = useState<StartWithWindows | null>(null);
   const [busy, setBusy] = useState(false);
@@ -461,53 +459,36 @@ function StartupSection() {
           onCheckedChange={(on) => void change(on)}
         />
       </div>
-    </Panel>
-  );
-}
-
-function WindowSection() {
-  const t = useT().settings.window;
-  return (
-    <Panel data-setting="window">
-      <PanelHeader title={t.title} />
-      <div className="px-5 pt-2 pb-5">
-        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.body}</p>
+      <div data-setting="window" className="mx-5 flex items-center gap-4 border-t border-hairline py-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium text-foreground">{s.window.title}</p>
+          <p className="mt-0.5 max-w-[68ch] text-[12px] leading-relaxed text-muted-foreground">{s.window.body}</p>
+        </div>
         <Button
           size="sm"
-          className="mt-4"
           onClick={() => {
             ipc.hideMainWindow().catch((err: unknown) => console.error("hide failed", err));
           }}
         >
           <EyeOff />
-          {t.hideNow}
+          {s.window.hideNow}
         </Button>
       </div>
-    </Panel>
-  );
-}
-
-function DataSection() {
-  const snapshot = useCoreStatus((s) => s.snapshot);
-  const ready = snapshot.state === "ready" ? snapshot : null;
-  const t = useT().settings.data;
-  const fallback = snapshot.state === "offline" ? t.desktopOnly : "…";
-
-  return (
-    <Panel data-setting="data">
-      <PanelHeader title={t.title} />
-      <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-8 px-5 pt-2 pb-5">
-        <div className="min-w-0">
-          <dt className="text-[12px] text-faint">{t.folder}</dt>
-          <dd className="mt-1 min-w-0 text-[13px] text-foreground">
-            {ready ? <PathActions path={ready.info.dataDir} onOpen={openDataDir} /> : fallback}
-          </dd>
+      <div data-setting="widget" className="mx-5 flex items-center gap-4 border-t border-hairline py-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium text-foreground">{s.widget.title}</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{s.widget.hint}</p>
         </div>
-        <div>
-          <dt className="text-[12px] text-faint">{t.version}</dt>
-          <dd className="numeric mt-1 text-[13px] text-foreground">{ready ? `v${ready.info.version}` : "—"}</dd>
-        </div>
-      </dl>
+        <Button
+          size="sm"
+          onClick={() => {
+            ipc.toggleTrayWidget().catch((err: unknown) => console.error("toggle widget failed", err));
+          }}
+        >
+          <PanelBottomOpen />
+          {s.widget.show}
+        </Button>
+      </div>
     </Panel>
   );
 }

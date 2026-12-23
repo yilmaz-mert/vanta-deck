@@ -29,7 +29,10 @@ test("units step up at their boundaries", () => {
   assert.equal(formatBytes(1024 ** 2 - 100), "1,0 MB", "no `1024 KB`");
   assert.equal(formatBytes(1024 ** 3 - 100), "1,0 GB", "no `1024,0 MB`");
   assert.equal(formatBytes(1.5 * 1024 ** 3), "1,5 GB");
-  assert.equal(formatBytes(2 * 1024 ** 4), "2048,0 GB", "terabytes stay in GB, without a thousands separator");
+  assert.equal(formatBytes(931.5 * 1024 ** 3), "931,5 GB");
+  assert.equal(formatBytes(2210 * 1024 ** 3), "2,16 TB");
+  assert.equal(formatBytes(1024 ** 4 - 100), "1,00 TB", "no `1024,0 GB`");
+  assert.equal(formatBytes(2 * 1024 ** 4), "2,00 TB");
   assert.equal(formatSize(1023), "1023 B");
 });
 
@@ -43,7 +46,7 @@ test("decimals follow the interface language: a comma in Turkish, a point in Eng
     assert.equal(formatBytes(value), "12.4 MB");
     assert.equal(formatSpeed(value), "12.4 MB/s");
     assert.equal(formatPercent(0.4239), "42.3%");
-    assert.equal(formatBytes(2 * 1024 ** 4), "2048.0 GB");
+    assert.equal(formatBytes(2 * 1024 ** 4), "2.00 TB");
     assert.equal(formatEta(3900), "1 h 5 min");
   } finally {
     setLocale("tr");

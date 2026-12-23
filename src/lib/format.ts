@@ -5,9 +5,9 @@
  */
 import { formatDecimal, getT } from "../i18n/index.ts";
 
-const UNITS = ["B", "KB", "MB", "GB"] as const;
+const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
-/** `0 B`, `512 B`, `3 KB`, `12,4 MB`, `1,5 GB`. Zero (or junk) is `0 B`, never `1 KB`. */
+/** `0 B`, `512 B`, `3 KB`, `12,4 MB`, `1,5 GB`, `2,16 TB`. Zero (or junk) is `0 B`, never `1 KB`. */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   let unit = 0;
@@ -16,12 +16,13 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  const digits = () => (unit >= 2 ? 1 : 0);
+  // A tenth of a terabyte is a whole game: two decimals there.
+  const digits = () => (unit === 4 ? 2 : unit >= 2 ? 1 : 0);
   // Rounding must not print `1024 KB` / `1024,0 MB`: that is the next unit's `1`.
   if (unit < UNITS.length - 1 && Number(value.toFixed(digits())) >= 1024) {
     value = 1;
     unit += 1;
-    return `${formatDecimal(value, 1)} ${UNITS[unit]}`;
+    return `${formatDecimal(value, Math.max(1, digits()))} ${UNITS[unit]}`;
   }
   return `${formatDecimal(value, digits())} ${UNITS[unit]}`;
 }

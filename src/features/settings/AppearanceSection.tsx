@@ -69,7 +69,7 @@ export function AppearanceSection() {
           </Row>
         )}
         <Row id="accent" label={t.accent} hint={t.accentHint}>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(290px,1fr))] gap-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(290px,1fr))] gap-x-6 gap-y-5">
             {a.mode === "light" ? null : (
               <AccentCard theme="dark" palette={a.darkPalette} accent={a.accentDark} onChange={(accentDark) => void changeAppearance({ accentDark })} />
             )}
@@ -194,7 +194,7 @@ interface AccentProps {
 function AccentCard({ theme, palette, accent, onChange }: AccentProps & { palette: DarkPalette | LightPalette }) {
   const t = useT().settings.appearance;
   return (
-    <div role="group" aria-label={t.accentFor[theme]} className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline p-3">
+    <div role="group" aria-label={t.accentFor[theme]} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[12px] font-medium text-muted-foreground">{t.accentFor[theme]}</span>
         <AccentPreview theme={theme} palette={palette} accent={accent} />
