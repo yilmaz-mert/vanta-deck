@@ -18,7 +18,7 @@ export const errors = {
   partialLeft: (count: number) => `${count} dosya silinemedi; başka bir programda açık olabilir. Biraz sonra yeniden dene.`,
   partialOccupied: "Bu klasörde artık bir indirme ya da kütüphanendeki bir oyun var; hiçbir şey silinmedi.",
   holdsGame:
-    "Bu indirmenin dosyaları kütüphanendeki bir oyunun kendisi; hiçbir şey silinmedi. Oyunu silmek istersen önce indirmeyi listeden çıkar, sonra oyunun sayfasında «Oyunu sil»e bas.",
+    "Kütüphanendeki bir oyun bu indirmenin klasöründen çalışıyor; hiçbir şey silinmedi. Oyunu silmek istersen önce indirmeyi listeden çıkar, sonra oyunun sayfasında «Oyunu sil»e bas.",
   sharedFolder:
     "Listedeki başka bir indirme de bu klasörü kullanıyor; hiçbir şey silinmedi. Artık istemediğini dosyalarını silmeden listeden çıkar, sonra yeniden dene.",
   driveMissing: "Dosyaların bulunduğu sürücü bağlı değil. Sürücüyü bağlayıp yeniden dene.",

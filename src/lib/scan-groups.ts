@@ -50,6 +50,18 @@ export function withGames<R extends Placed>(rows: readonly R[], include: boolean
   return rows.map((row) => (!row.candidate.alreadyAdded && row.group === "games" ? { ...row, include } : row));
 }
 
+/**
+ * `rows` after games were added while the preview is open; `exes`: the library's
+ * programs, lower-case. By the folder: the user may have picked an exe that the row does not offer.
+ */
+export function markAdded<R extends Placed>(rows: readonly R[], exes: ReadonlySet<string>): R[] {
+  const paths = [...exes];
+  return rows.map((row) => {
+    const folder = `${row.candidate.installDir.toLowerCase()}\\`;
+    return row.candidate.alreadyAdded || !paths.some((path) => path.startsWith(folder)) ? row : { ...row, include: false, candidate: { ...row.candidate, alreadyAdded: true } };
+  });
+}
+
 /** The names of the first few loose exes (`ScanReport.looseExes`), and how many more there are. */
 export function nameSome(paths: readonly string[], most = 3): { names: string; more: number } {
   const names = paths.slice(0, most).map((path) => path.slice(path.lastIndexOf("\\") + 1));

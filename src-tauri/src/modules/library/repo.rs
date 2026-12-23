@@ -121,9 +121,10 @@ pub fn get_game(conn: &Connection, id: &str) -> AppResult<Game> {
 
 /// Lower-cased exe paths already in the library (for scan previews).
 pub fn known_exe_paths(conn: &Connection) -> AppResult<Vec<String>> {
-    let mut stmt = conn.prepare_cached("SELECT lower(exe_path) FROM games WHERE gone_at IS NULL")?;
-    let paths = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(paths)
+    let mut stmt = conn.prepare_cached("SELECT exe_path FROM games WHERE gone_at IS NULL")?;
+    let paths = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    // Not SQLite's `lower`: it knows ASCII only, and the scan compares with Rust's.
+    Ok(paths.into_iter().map(|path| path.to_lowercase()).collect())
 }
 
 /// Inserts every game whose exe is not in the library yet, in one transaction;
@@ -1385,6 +1386,9 @@ mod tests {
             assert_eq!(list_games(c)?.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["Celeste"]);
             assert_eq!(games_aside(c)?, std::slice::from_ref(&before));
             assert_eq!(known_exe_paths(c)?, ["c:\\celeste.exe"], "a scan offers it again");
+            insert_games(c, &[new_game("Çöl", "D:\\ÇÖL Şehri\\Çöl.exe")], 22)?;
+            assert!(known_exe_paths(c)?.contains(&"D:\\ÇÖL Şehri\\Çöl.exe".to_lowercase()), "as a scan writes it, not only in ASCII");
+            c.execute("DELETE FROM games WHERE title = 'Çöl'", [])?;
             assert!(set_gone(c, &ids[0], None)? && !set_gone(c, &ids[0], None)?);
             assert_eq!(get_game(c, &ids[0])?, before);
 

@@ -126,7 +126,7 @@ impl LibraryGames {
             return Ok(());
         }
         Err(AppError::InvalidCoded {
-            message: "Bu indirmenin dosyaları kütüphanedeki bir oyunun kendisi; hiçbir şey silinmedi. Oyun kütüphanedeki sayfasından silinir".into(),
+            message: "Kütüphanedeki bir oyun bu indirmenin klasöründen çalışıyor; hiçbir şey silinmedi. Oyun kütüphanedeki sayfasından silinir".into(),
             code: ErrorCode::new("torrent.holdsGame"),
         })
     }

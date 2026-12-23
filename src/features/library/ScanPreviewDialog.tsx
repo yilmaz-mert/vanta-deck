@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { revealSoon } from "@/lib/reveal";
-import { groupRows, nameSome, type Placed, place, type ScanLayout, startLayout, withGames } from "@/lib/scan-groups";
+import { groupRows, markAdded, nameSome, type Placed, place, type ScanLayout, startLayout, withGames } from "@/lib/scan-groups";
 import { errorMessage, ipc, type ScanCandidate, type ScanReport } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useLibraryView } from "./library-view";
@@ -52,7 +52,9 @@ export function ScanPreviewDialog({ path, installed }: { path: string; installed
   const closeScan = useLibrary((s) => s.closeScan);
   const setAddOpen = useLibraryView((s) => s.setAddOpen);
   const [state, setState] = useState<ScanState>({ phase: "scanning" });
-  const [importing, setImporting] = useState(false);
+  /** During the import: what the library had when it began, so that no row changes under it. */
+  const [importedOver, setImportedOver] = useState<ReadonlySet<string> | null>(null);
+  const importing = importedOver !== null;
   /** The folder being hidden right now. */
   const [ignoring, setIgnoring] = useState<string | null>(null);
 
@@ -73,7 +75,11 @@ export function ScanPreviewDialog({ path, installed }: { path: string; installed
     };
   }, [path, installed]);
 
-  const rows = state.phase === "ready" ? state.rows : [];
+  // What "add a single game" put into the library meanwhile.
+  const library = useLibrary((s) => s.games);
+  const added = importedOver ?? new Set(library.map((g) => g.exePath.toLowerCase()));
+  const rows = state.phase === "ready" ? markAdded(state.rows, added) : [];
+  const looseExes = state.phase === "ready" ? state.stats.looseExes.filter((exe) => !added.has(exe.toLowerCase())) : [];
   const { games, unsure, not } = groupRows(rows);
   const selected = chosen(rows);
   const selectable = games.filter((r) => !r.candidate.alreadyAdded);
@@ -113,20 +119,21 @@ export function ScanPreviewDialog({ path, installed }: { path: string; installed
     notify({ tone: "info", title: n.done(title.trim() || candidate.title), message: n.undoHint });
   };
 
+  /** With games ticked the list stays behind the window for one game: nothing the user chose is lost. */
   const addSingleGame = () => {
-    closeScan();
+    if (selected.length === 0) closeScan();
     setAddOpen(true);
   };
 
   const confirm = async () => {
-    setImporting(true);
+    setImportedOver(added);
     const n = getT().library.scan;
     const report = await attempt(n.importFailed, () =>
       ipc.library.import(
         selected.map((r) => ({ title: r.title.trim(), exePath: r.exePath, installDir: r.candidate.installDir })),
       ),
     );
-    setImporting(false);
+    setImportedOver(null);
     if (!report) return;
     notify({
       tone: "success",
@@ -220,10 +227,10 @@ export function ScanPreviewDialog({ path, installed }: { path: string; installed
               {s.failed(state.message)}
             </p>
           ) : rows.length === 0 ? (
-            <EmptyScan stats={state.stats} onAddSingle={addSingleGame} />
+            <EmptyScan stats={{ ...state.stats, looseExes }} onAddSingle={addSingleGame} />
           ) : noGame ? (
             <>
-              <EmptyScan stats={state.stats} seeBelow={unsure.length > 0 ? "unsure" : "programs"} onAddSingle={addSingleGame} />
+              <EmptyScan stats={{ ...state.stats, looseExes }} seeBelow={unsure.length > 0 ? "unsure" : "programs"} chosen={selected.length > 0} locked={importing} onAddSingle={addSingleGame} />
               <div className="divide-y divide-hairline border-t border-hairline">{[unsurePart, notPart]}</div>
             </>
           ) : (
@@ -266,10 +273,16 @@ export function ScanPreviewDialog({ path, installed }: { path: string; installed
                 </p>
               ) : null}
               <div className="divide-y divide-hairline">{unsureFirst ? [unsurePart, gamesPart, notPart] : [gamesPart, unsurePart, notPart]}</div>
-              {state.stats.looseExes.length > 0 ? (
-                <p className="border-t border-hairline px-6 py-3 text-[12px] leading-relaxed text-muted-foreground">
-                  <LooseExes paths={state.stats.looseExes} /> {s.looseHint(state.stats.looseExes.length)}
-                </p>
+              {looseExes.length > 0 ? (
+                <div className="flex items-center gap-4 border-t border-hairline px-6 py-3">
+                  <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-muted-foreground">
+                    <LooseExes paths={looseExes} />
+                  </p>
+                  <Button size="sm" className="shrink-0" disabled={importing} onClick={addSingleGame}>
+                    <FilePlus2 aria-hidden />
+                    {s.addSingle}
+                  </Button>
+                </div>
               ) : null}
             </>
           )}
@@ -371,8 +384,23 @@ function LooseExes({ paths }: { paths: string[] }) {
   );
 }
 
-/** Why nothing was found, and the two ways forward. `seeBelow`: what was found instead stands below and says why. */
-function EmptyScan({ stats, seeBelow, onAddSingle }: { stats: ScanStats; seeBelow?: "unsure" | "programs"; onAddSingle: () => void }) {
+/**
+ * Why nothing was found, and the two ways forward. `seeBelow`: what was found instead stands below and says why.
+ * `chosen`: the user ticked some of it, so the filled button is the footer's.
+ */
+function EmptyScan({
+  stats,
+  seeBelow,
+  chosen = false,
+  locked = false,
+  onAddSingle,
+}: {
+  stats: ScanStats;
+  seeBelow?: "unsure" | "programs";
+  chosen?: boolean;
+  locked?: boolean;
+  onAddSingle: () => void;
+}) {
   const t = useT().library;
   const s = t.scan;
   const reason = stats.looseExes.length > 0 ? <LooseExes paths={stats.looseExes} /> : seeBelow ? null : stats.exesIgnored > 0 ? s.ignored(stats.exesIgnored) : s.noExe;
@@ -391,11 +419,12 @@ function EmptyScan({ stats, seeBelow, onAddSingle }: { stats: ScanStats; seeBelo
         <Rich text={s.advice} values={{ example: <span className="numeric">D:\Games</span> }} />
       </p>
       <div className="mt-3 flex gap-2">
-        <Button onClick={() => void pickAndScan()}>
+        <Button disabled={locked} onClick={() => void pickAndScan()}>
           <FolderSearch aria-hidden />
           {s.otherFolder}
         </Button>
-        <Button variant="primary" onClick={onAddSingle}>
+        {/* As wide with a border as without one: ticking a row moves nothing. */}
+        <Button variant={chosen ? "secondary" : "primary"} className={chosen ? undefined : "border border-transparent"} disabled={locked} onClick={onAddSingle}>
           <FilePlus2 aria-hidden />
           {s.addSingle}
         </Button>

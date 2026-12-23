@@ -15,7 +15,7 @@ export const errors: Messages["errors"] = {
   partialLeft: (count: number) => `${count} ${count === 1 ? "file" : "files"} couldn't be deleted; another program may have ${count === 1 ? "it" : "them"} open. Try again in a moment.`,
   partialOccupied: "This folder now holds a download or a game of your library; nothing was deleted.",
   holdsGame:
-    "This download's files are a game in your library; nothing was deleted. To delete the game, first take the download off the list, then press «Delete game» on the game's page.",
+    "A game in your library runs from this download's folder; nothing was deleted. To delete the game, first take the download off the list, then press «Delete game» on the game's page.",
   sharedFolder:
     "Another download in the list uses this folder too; nothing was deleted. Take the one you no longer want off the list without deleting its files, then try again.",
   driveMissing: "The drive these files are on is not connected. Connect it and try again.",

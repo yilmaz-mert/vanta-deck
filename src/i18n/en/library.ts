@@ -418,7 +418,6 @@ export const library: Messages["library"] = {
     noExe: "The folders checked contain no .exe that could be added as a game.",
     loose: (n, names, more) =>
       `${n} .exe ${n === 1 ? "file has no folder of its own and is" : "files have no folder of their own and are"} not listed: ${names}${more > 0 ? ` and ${more} more` : ""}.`,
-    looseHint: (n) => `If ${n === 1 ? "it" : "one"} is a game, add it with “Add game”.`,
     noneFound: "No games found in this folder",
     checked: (n) => `{count} ${n === 1 ? "folder" : "folders"} checked.`,
     limitShort: " The folder is too large, so part of it was not scanned; pick a deeper folder.",

@@ -417,6 +417,11 @@ fn is_launcher_dir(dir: &Path) -> bool {
     LAUNCHER_DIRS.contains(&name.as_str()) || NESTED_LAUNCHER_DIRS.iter().any(|(p, n)| *p == parent && *n == name)
 }
 
+/// The one folder of a launcher ([`is_launcher_dir`]) that is entered.
+fn is_launcher_games_dir(dir: &Path) -> bool {
+    name_of(dir).eq_ignore_ascii_case("games")
+}
+
 pub(super) fn is_engine_dir(name: &str) -> bool {
     let name = name.to_lowercase();
     ENGINE_DIRS.contains(&name.as_str()) || (name.len() > "_data".len() && name.ends_with("_data"))
@@ -844,11 +849,41 @@ impl<'a> Walk<'a> {
         self.list(child).is_some_and(|listing| self.has_game_exe(&listing))
     }
 
+    /// Whether [`Self::discover`] may find a game in the folder of a launcher
+    /// that lies `depth` below the root: it goes on to the folders in `games`,
+    /// and to a Steam library. What is in those is not asked here.
+    fn may_lead_to_a_game(&mut self, launcher: &Path, depth: usize) -> bool {
+        if steam_common(launcher).is_some() {
+            return true;
+        }
+        let games = self.list(launcher).and_then(|l| l.dirs.into_iter().find(|d| is_launcher_games_dir(d)));
+        depth + 2 <= MAX_GAME_DEPTH && games.and_then(|dir| self.list(&dir)).is_some_and(|listing| !listing.dirs.is_empty())
+    }
+
+    /// Whether [`Self::discover`] gets to `dir`, or to a game in it, from `top`,
+    /// a folder `depth` below the root.
+    fn is_reached(&mut self, top: &Path, dir: &Path, depth: usize) -> bool {
+        let depth = depth + folders_between(top, dir).len();
+        if depth > MAX_GAME_DEPTH || dir.ancestors().take_while(|at| *at != top).any(is_not_entered) {
+            return false;
+        }
+        let mut below = dir;
+        for above in dir.ancestors().skip(1).take_while(|at| *at != top) {
+            if is_launcher_dir(above) && !is_launcher_games_dir(below) && !is_steamapps(below) {
+                return false;
+            }
+            below = above;
+        }
+        !is_launcher_dir(dir) || self.may_lead_to_a_game(dir, depth)
+    }
+
     /// A folder that looks like a game but really holds games: two or more
     /// game-like sub-folders, or — when only a stray direct exe made it look
     /// like a game — one self-named game below it. Never when its own exe is
-    /// named after it or it is an Unreal root (`Engine` sub-folder).
-    fn holds_several_games(&mut self, dir: &Path, listing: &Listing) -> bool {
+    /// named after it or it is an Unreal root (`Engine` sub-folder). `scanned_at`:
+    /// how deep `dir` lies in a scan that would enter it for them: a launcher's
+    /// folder is no reason to then, when the scan goes no further in it.
+    fn holds_several_games(&mut self, dir: &Path, listing: &Listing, scanned_at: Option<usize>) -> bool {
         let folder = name_of(dir);
         if listing.exes.iter().any(|(p, _)| !is_noise(&stem_of(p)) && name_score(&stem_of(p), &folder) >= SELF_NAMED) {
             return false;
@@ -857,16 +892,17 @@ impl<'a> Walk<'a> {
             return false;
         }
         let stray = listing.exes.iter().any(|(p, _)| !is_noise(&stem_of(p))) && !listing.dirs.iter().any(|d| is_engine_dir(&name_of(d)));
-        let (mut games, mut self_named) = (0, 0);
+        let (mut games, mut reached, mut self_named) = (0, 0, 0);
         for child in &listing.dirs {
             if !self.is_game_beside(child) {
                 continue;
             }
             games += 1;
-            if self.is_self_named_game(child) {
-                self_named += 1;
+            if scanned_at.is_none_or(|depth| !is_launcher_dir(child) || self.may_lead_to_a_game(child, depth + 1)) {
+                reached += 1;
+                self_named += usize::from(self.is_self_named_game(child));
             }
-            if games >= 2 || (stray && self_named >= 1) {
+            if (games >= 2 && reached >= 1) || (stray && self_named >= 1) {
                 return true;
             }
         }
@@ -902,12 +938,12 @@ impl<'a> Walk<'a> {
             let Some(mut listing) = self.list(&dir) else { continue };
             listing.dirs.retain(|d| !(is_not_entered(d) || beside_steamapps && is_steamapps(d)));
             if is_launcher_dir(&dir) {
-                let games = listing.dirs.into_iter().filter(|d| name_of(d).eq_ignore_ascii_case("games"));
+                let games = listing.dirs.into_iter().filter(|d| is_launcher_games_dir(d));
                 queue.extend(games.map(|d| (d, depth + 1, true)));
                 continue;
             }
             let mut steam_client = container && is_steam_client(&dir, &listing);
-            if !container && self.has_game_exe(&listing) && !self.holds_several_games(&dir, &listing) {
+            if !container && self.has_game_exe(&listing) && !self.holds_several_games(&dir, &listing, Some(depth)) {
                 match self.look_at(&dir, root, &listing, depth) {
                     Look::Game(candidate) => {
                         self.found.push(candidate);
@@ -1056,10 +1092,6 @@ impl<'a> Walk<'a> {
             return Look::SteamClient;
         }
         let (own_verdict, own_ask) = own.first().map_or((Verdict::Unsure, false), |exe| Self::weigh_on(&parts.own, game_dir, root, &exe.path));
-        // What discovery would not reach again is no reason to enter.
-        let within = |dir: &Path| {
-            folders_between(game_dir, dir).len() + depth <= MAX_GAME_DEPTH && !dir.ancestors().take_while(|a| *a != game_dir).any(is_not_entered)
-        };
         let (mut verdict, mut ask_name) = (own_verdict, own_ask);
         if let Some((_, game)) = parts.games.iter().find(|(dir, _)| best.path.starts_with(dir)) {
             // The folder is started by an exe further down: its marks count.
@@ -1067,7 +1099,8 @@ impl<'a> Walk<'a> {
             whole.absorb(game);
             (verdict, ask_name) = Self::weigh_on(&whole, game_dir, root, &best.path);
         }
-        parts.games.retain(|(dir, _)| within(dir));
+        // What discovery would not reach again is no reason to enter.
+        parts.games.retain(|(dir, _)| self.is_reached(game_dir, dir, depth));
         if !named && Self::gives_way(&parts, own_verdict, game_dir, root, &ranked) {
             return Look::Several;
         }
@@ -1169,7 +1202,7 @@ pub fn holds_several_games(dir: &Path, exe: Option<&Path>) -> bool {
         return false;
     }
     let mut walk = Walk::plain();
-    list(dir).is_some_and(|listing| walk.holds_several_games(dir, &listing))
+    list(dir).is_some_and(|listing| walk.holds_several_games(dir, &listing, None))
 }
 
 /// Whether a game lies in `dir`, a folder above the `bin` or `x64` of another
@@ -1870,6 +1903,39 @@ mod tests {
         ])?;
         let titles: Vec<String> = tree.scan(&HashSet::new()).candidates.into_iter().map(|c| c.title).collect();
         assert_eq!(titles, ["Anno 1800"]);
+        Ok(())
+    }
+
+    /// What a launcher's folder holds outside `games` is never found: no folder
+    /// may give way to it.
+    #[test]
+    fn a_folder_does_not_give_way_to_what_is_never_entered() -> std::io::Result<()> {
+        let titles = |files: &[(&str, usize)]| -> std::io::Result<Vec<String>> {
+            Ok(TempTree::new(files)?.scan(&NO_PATHS).candidates.into_iter().map(|c| c.title).collect())
+        };
+        // Its own exe is loose; the sure game lies in a launcher's folder.
+        assert_eq!(titles(&[("Karma/play.exe", 9), ("Karma/x/Origin/Hades/Hades.exe", 9), ("Karma/x/Origin/Hades/steam_api64.dll", 1)])?, ["Karma"]);
+        assert_eq!(titles(&[("Karma/play.exe", 9), ("Karma/x/Origin/games/Hades/Hades.exe", 9), ("Karma/x/Origin/games/Hades/steam_api64.dll", 1)])?, ["Hades"]);
+        // The launcher itself lies beside the exe.
+        assert_eq!(titles(&[("Karma/play.exe", 9), ("Karma/Origin/Origin Client.exe", 9)])?, ["Karma"]);
+        // With a game in the folder of it that is entered, whatever else the launcher holds.
+        for at in ["Karma/Ubisoft Game Launcher", "Karma/x/Ubisoft Game Launcher"] {
+            let (launcher, game, mark) = (format!("{at}/UbisoftGameLauncher64.exe"), format!("{at}/games/Hades/Hades.exe"), format!("{at}/games/Hades/steam_api64.dll"));
+            assert_eq!(titles(&[("Karma/rufus.exe", 9), (&launcher, 9), (&game, 9), (&mark, 1)])?, ["Hades"], "{at}");
+        }
+        // Also one that is not called like its folder, or whose exe lies in a folder of its own.
+        let launcher = ("Karma/x/Ubisoft Game Launcher/UbisoftGameLauncher64.exe", 9);
+        let forge = "Karma/x/Ubisoft Game Launcher/games/Assassin's Creed IV";
+        assert_eq!(titles(&[("Karma/play.exe", 9), launcher, (&format!("{forge}/AC4BFSP.exe"), 9), (&format!("{forge}/uplay_r1_loader64.dll"), 1), (&format!("{forge}/steam_api64.dll"), 1)])?, ["Assassin's Creed IV"]);
+        let deeper = [("Karma/play.exe", 9), ("Karma/GOG Galaxy/GOG Galaxy Renderer.exe", 9), ("Karma/GOG Galaxy/Games/Deus Ex/System/DeusEx.exe", 9)];
+        assert!(!titles(&deeper)?.contains(&"Karma".to_owned()));
+        let steam = [("Karma/play.exe", 9), ("Karma/Origin/Origin Client.exe", 9), ("Karma/Origin/steamapps/common/Hades/Hades.exe", 9)];
+        assert_eq!(titles(&steam)?, ["Hades"]);
+        // Too deep to be found there: the folder itself stays in the list.
+        let far = [("a/b/Karma/play.exe", 9), ("a/b/Karma/Origin/Origin Client.exe", 9), ("a/b/Karma/Origin/games/Hades/Hades.exe", 9)];
+        assert_eq!(titles(&far)?, ["Karma"]);
+        // Beside a game it still says that the folder is a collection.
+        assert_eq!(titles(&[("Karma/play.exe", 9), ("Karma/Origin/Origin Client.exe", 9), ("Karma/Moon/orbit.exe", 9)])?, ["Moon"]);
         Ok(())
     }
 

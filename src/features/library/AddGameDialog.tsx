@@ -1,6 +1,6 @@
 import { FileSearch } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { mutateGame } from "@/app/library";
+import { mutateGame, useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -42,7 +42,8 @@ export function AddGameDialog() {
     if (!game) return;
     notify({ tone: "success", title: getT().library.add.added(game.title) });
     setAddOpen(false);
-    useUiStore.getState().openGame(game.id);
+    // Opened over a scan with games ticked: back to that list, not away from it.
+    if (useLibrary.getState().scanPath === null) useUiStore.getState().openGame(game.id);
   };
 
   return (

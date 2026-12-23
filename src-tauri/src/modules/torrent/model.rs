@@ -685,6 +685,12 @@ impl InstallProgress {
     pub fn is_settling(&self) -> bool {
         self.phase == InstallPhase::Completed && matches!(self.setup_fate, Some(SetupFate::Waiting | SetupFate::Checking))
     }
+
+    /// It ended well, and the library is still to say what it did with the
+    /// game. Never a planned one: its chain gets the answer.
+    pub fn is_unanswered(&self) -> bool {
+        self.phase == InstallPhase::Completed && !self.planned && self.library.is_none()
+    }
 }
 
 /// `InstallProgress.setup_fate`. Everything but `Deleted` leaves the files.

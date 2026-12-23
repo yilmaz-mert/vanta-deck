@@ -1510,8 +1510,11 @@ impl Torrents {
             if self.ensure_idle(id).is_err() {
                 continue;
             }
-            self.inner.installs.forget(id);
             let done = self.inner.db.run(move |c| repo::delete_completed(c, id)).await;
+            // After the record: a run that is answered in between looks for it (`tell_library`).
+            if done.is_ok() {
+                self.inner.installs.forget(id);
+            }
             match done.and(self.drop_auto(id).await.map(|_| ())) {
                 Ok(()) => gone.push(id),
                 Err(err) => tracing::warn!(completed_id = id, error = %err, "could not forget a finished download that is over"),
@@ -1545,8 +1548,11 @@ impl Torrents {
             let Ok(Some(effect)) = effect else { continue };
             let done = match effect {
                 GameGone::Forget => {
-                    self.inner.installs.forget(id);
-                    self.inner.db.run(move |c| repo::delete_completed(c, id)).await
+                    let done = self.inner.db.run(move |c| repo::delete_completed(c, id)).await;
+                    if done.is_ok() {
+                        self.inner.installs.forget(id);
+                    }
+                    done
                 }
                 GameGone::Unmark => self.inner.db.run(move |c| repo::clear_installed(c, id)).await,
             };
@@ -1922,8 +1928,13 @@ impl Torrents {
         .await?;
         tracing::info!(id, files = removal.files, freed = removal.freed_bytes, left = removal.left, "removed an unfinished install");
         // Links stay on purpose; files do not, and the user can try again.
-        if removal.left > 0 {
+        if removal.left > 0 || removal.drive_gone {
             self.inner.installs.partly_removed(run);
+        }
+        if removal.drive_gone {
+            return Err(installer::drive_missing());
+        }
+        if removal.left > 0 {
             return Err(AppError::InvalidCoded {
                 message: "Yarım kalan dosyaların bir kısmı silinemedi; başka bir programda açık olabilirler".into(),
                 code: ErrorCode::with("torrent.partialLeft", "count", removal.left),
@@ -2375,6 +2386,10 @@ impl Torrents {
             AfterRun::Pick | AfterRun::Nothing => (InstallLibraryOutcome::Pick, None),
         };
         self.inner.installs.answered(progress.run_id, outcome, game_id);
+        // "Temizle" took the record away meanwhile: with the answer told, the run goes after it.
+        if !wipes && matches!(self.inner.db.run(move |c| repo::get_completed(c, id)).await, Err(AppError::NotFound(_))) {
+            self.inner.installs.forget(id);
+        }
         self.announce(vec![match after {
             AfterRun::Pick => News::Damaged { name: progress.name.clone() },
             AfterRun::Ask | AfterRun::Nothing => News::Installed { name: progress.name.clone(), library: Some(outcome) },

@@ -759,7 +759,9 @@ pub fn drive_missing() -> AppError {
 /// folder was fresh ([`is_fresh_target`] at its start): anything else is
 /// refused. Links are never followed or removed (a folder holding one
 /// stays). A file that cannot be removed is left, counted and logged
-/// (`core::folder_remove`). Blocking.
+/// (`core::folder_remove`). A drive that is away from the start is an error;
+/// one that goes away in the middle is told by [`Removal::drive_gone`], because
+/// some of the files are gone by then. Blocking.
 pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<Removal> {
     if !fresh_target {
         return Err(AppError::Conflict("Klasör kurulumdan önce boş değildi; yarım dosyalar elle silinmeli".into()));
@@ -776,8 +778,7 @@ pub fn remove_partial(target: &Path, fresh_target: bool) -> AppResult<Removal> {
     if !meta.is_dir() || is_link(&meta) {
         return Err(AppError::InvalidInput("Kurulum klasörü bir klasör değil ya da bağlantı".into()));
     }
-    let removal = remove_tree(target);
-    if removal.drive_gone { Err(drive_missing()) } else { Ok(removal) }
+    Ok(remove_tree(target))
 }
 
 #[cfg(test)]

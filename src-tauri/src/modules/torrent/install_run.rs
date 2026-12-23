@@ -190,9 +190,11 @@ impl Installs {
     }
 
     /// Forgets the run of record `id` once it is over (its record is gone).
+    /// One the library is still asked about stays: its answer is how the user
+    /// hears that the game was installed.
     pub fn forget(&self, id: i64) {
         let mut current = lock(&self.inner.current);
-        if current.as_ref().is_some_and(|p| p.completed_id == id && p.phase != InstallPhase::Running && !p.is_settling()) {
+        if current.as_ref().is_some_and(|p| p.completed_id == id && p.phase != InstallPhase::Running && !p.is_settling() && !p.is_unanswered()) {
             *current = None;
         }
     }
@@ -270,7 +272,8 @@ impl Installs {
         lock(&self.inner.engine_run).as_ref().filter(|info| info.run == run).map(|info| info.kept.clone()).unwrap_or_default()
     }
 
-    /// Some of run `run`'s unfinished files could not be deleted. Deleting the
+    /// Some of run `run`'s unfinished files could not be deleted, or the drive
+    /// went away in the middle of it. Deleting the
     /// others changed the folders: that is nothing new in there, so the next try
     /// is not refused for it.
     pub fn partly_removed(&self, run: u64) {
@@ -991,6 +994,9 @@ mod tests {
         assert_eq!(installs.finished_target(1), Some(PathBuf::from(r"D:\Games\Game")));
         installs.forget(2);
         assert!(installs.status().is_some(), "another record's run stays");
+        installs.forget(1);
+        assert!(installs.status().is_some(), "the library has not answered");
+        assert!(installs.answered(slot.run, InstallLibraryOutcome::Already, Some("g".into())));
         installs.forget(1);
         assert!(installs.status().is_none());
         Ok(())

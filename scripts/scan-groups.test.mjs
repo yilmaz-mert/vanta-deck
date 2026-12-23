@@ -1,7 +1,7 @@
 // Run with `pnpm test`: how the scan preview groups and ticks what a scan found.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupRows, nameSome, place, startLayout, withGames } from "../src/lib/scan-groups.ts";
+import { groupRows, markAdded, nameSome, place, startLayout, withGames } from "../src/lib/scan-groups.ts";
 
 const c = (installDir, verdict, alreadyAdded = false) => ({ installDir, verdict, alreadyAdded });
 const names = (rows) => rows.map((r) => r.candidate.installDir);
@@ -73,6 +73,16 @@ test("the ones that look like programs open only when an installed game's folder
   assert.equal(layout([c("game", "no"), c("editor", "no")]).open.not, false);
   assert.equal(layout([c("game", "no"), c("editor", "no")], true).open.not, true);
   assert.equal(layout([c("game", "unsure"), c("editor", "no")], true).open.not, false);
+});
+
+test("a game added while the list is open is one of the library's there, and no longer ticked", () => {
+  const [hades, second] = ["D:\\Hades", "D:\\Hades II"];
+  const rows = place([c(hades, "sure"), c(second, "sure")], false);
+  assert.deepEqual(ticked(markAdded(rows, new Set())), [hades, second]);
+  const after = markAdded(rows, new Set(["d:\\hades\\x64\\server.exe"]));
+  assert.deepEqual(ticked(after), [second], "any exe in its folder, and only there");
+  assert.deepEqual(grouped(after)[0], [second, hades]);
+  assert.deepEqual(ticked(rows), [hades, second], "the list itself is not changed");
 });
 
 test("the loose exes are named, the first three", () => {

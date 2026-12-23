@@ -36,8 +36,9 @@ export function LibraryPage() {
       )}
       <Suspense fallback={null}>
         {scanPath ? <ScanPreviewDialog key={scanPath} path={scanPath} installed={scanInstalled} /> : null}
-        {addOpen ? <AddGameDialog /> : null}
       </Suspense>
+      {/* Its own boundary: loading it must not hide the scan that stays open behind it. */}
+      <Suspense fallback={null}>{addOpen ? <AddGameDialog /> : null}</Suspense>
     </>
   );
 }
