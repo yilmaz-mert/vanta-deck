@@ -600,6 +600,19 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE kept_copies ADD COLUMN play_state_at INTEGER;
     ALTER TABLE kept_copies ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE kept_copies ADD COLUMN run_as_admin INTEGER NOT NULL DEFAULT 0;",
+    // 42 — The optional ClawdStage module (`modules::clawdstage`): switched on
+    // or off, the user's consent to its hooks and whether it was told, the
+    // pause while a game runs, and whether it ended properly the last time.
+    // The card's settings and the names of projects are never stored here.
+    "CREATE TABLE clawdstage_settings (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled        INTEGER NOT NULL DEFAULT 0,
+        agreed         INTEGER NOT NULL DEFAULT 0,
+        told           INTEGER NOT NULL DEFAULT 0,
+        pause_in_games INTEGER NOT NULL DEFAULT 1,
+        unclean        INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO clawdstage_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]

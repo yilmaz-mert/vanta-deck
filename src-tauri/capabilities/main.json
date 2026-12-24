@@ -211,6 +211,16 @@
     "allow-hardware-set-start-on-boot",
     "allow-hardware-boost",
     "allow-hardware-identify-fan",
-    "allow-hardware-calibrate"
+    "allow-hardware-calibrate",
+    "allow-clawdstage-state",
+    "allow-clawdstage-install",
+    "allow-clawdstage-uninstall",
+    "allow-clawdstage-switch",
+    "allow-clawdstage-pause",
+    "allow-clawdstage-set-pause-in-games",
+    "allow-clawdstage-change",
+    "allow-clawdstage-hide",
+    "allow-clawdstage-set-hooks",
+    "allow-clawdstage-clean-hooks"
   ]
 }

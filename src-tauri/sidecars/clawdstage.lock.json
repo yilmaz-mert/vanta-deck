@@ -1,0 +1,25 @@
+{
+  "comment": "The optional ClawdStage module (github.com/yilmaz-mert/clawdstage). Nothing of it is in the installer: Settings > Dev Mode > ClawdStage downloads these files and runs the program only while it is the one pinned here. `assets` is the folder of the card's pictures and stands in the CSP too (tauri.conf.json).",
+  "version": "0.0.3",
+  "assets": "https://cdn.jsdelivr.net/gh/yilmaz-mert/clawdstage@assets-v0.1.0/assets/v1/",
+  "program": {
+    "name": "clawdstage-cli.exe",
+    "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.3/clawdstage-cli-x86_64-pc-windows-msvc.exe",
+    "sha256": "93d281df4049e2757578ccffa23f3ac0b833d49cb8f40faf3ce8cba1a2407856",
+    "size": 3382272
+  },
+  "licences": [
+    {
+      "name": "THIRD-PARTY-LICENSES.txt",
+      "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.3/THIRD-PARTY-LICENSES.txt",
+      "sha256": "4df578976e945033202a3b4f6afd24228b5f5d874138e062accd6cf20e9da0a6",
+      "size": 130618
+    },
+    {
+      "name": "RUST-STANDARD-LIBRARY-LICENSES.html",
+      "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.3/RUST-STANDARD-LIBRARY-LICENSES.html",
+      "sha256": "78c163fcec50e64bfd85fedb850c273595602fafa2b41f30f75d4e410b80ee83",
+      "size": 425651
+    }
+  ]
+}

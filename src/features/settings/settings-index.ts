@@ -3,7 +3,7 @@
  * setting's `id` is the `data-setting` of the element it scrolls to. Pure data
  * and matching, no components.
  */
-import { Boxes, CloudUpload, Download, Gamepad2, Keyboard, type LucideIcon, Palette, ServerCog } from "lucide-react";
+import { Boxes, CloudUpload, Download, Gamepad2, Keyboard, type LucideIcon, Palette, ServerCog, SquareTerminal } from "lucide-react";
 import { DARK_PALETTES, LIGHT_PALETTES } from "@/app/appearance";
 import type { SettingsTab } from "@/app/ui-store";
 import type { Messages } from "@/i18n";
@@ -15,6 +15,7 @@ export const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
   { id: "catalog", icon: Boxes },
   { id: "downloads", icon: Download },
   { id: "services", icon: ServerCog },
+  { id: "dev", icon: SquareTerminal },
   { id: "system", icon: Keyboard },
 ];
 
@@ -92,6 +93,16 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       return [
         { id: "hardware-service", title: m.hardware.service, more: [...each, v.pawnio] },
         { id: "dpi-service", title: m.network.dpi.title, more: [...each, v.windivert] },
+      ];
+    }
+    case "dev": {
+      const c = m.clawdstage;
+      return [
+        { id: "clawdstage", title: c.title, more: [c.toggle, c.setup.install, c.pause] },
+        { id: "clawdstage-card", title: c.card.title, more: [...Object.values(c.card.parts).map((part) => part.title), c.card.type, c.card.report, c.card.appId] },
+        { id: "clawdstage-projects", title: c.projects.title, more: [c.projects.hide] },
+        { id: "clawdstage-connection", title: c.connection.title, more: ["hook"] },
+        { id: "clawdstage-when", title: c.when.title, more: [c.when.games] },
       ];
     }
     case "system":

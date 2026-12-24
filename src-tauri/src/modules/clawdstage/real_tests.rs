@@ -1,0 +1,161 @@
+//! The engine with the real, pinned ClawdStage: what a fake cannot show.
+//!
+//! Ignored unless asked for: `VANTA_TEST_CLAWDSTAGE` names a folder with the
+//! three files of its release (CI downloads them), then
+//! `cargo test -p vanta-deck --lib clawdstage::real_tests -- --ignored`.
+//!
+//! Nothing of the user's is touched: every folder the program knows is a
+//! temporary one, its hook port is any free one, and as no event is ever
+//! reported to it, it never looks for Discord. `hooks uninstall` is NOT run:
+//! it deletes ClawdStage's start with Windows from the registry, which no
+//! environment variable keeps apart from the user's real one.
+
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use super::lock::{Download, Lock};
+use super::model::{CardChanges, ClawdstageState, Phase};
+use super::package::Package;
+use super::service::{Engine, LIMITS, Machine};
+use crate::core::busy::Busy;
+use crate::core::db::Db;
+use crate::core::error::{AppError, AppResult};
+use crate::core::test_support::{scratch, shell};
+
+/// With a hook of the user's own, and a layout nobody would write twice the same way.
+const CLAUDE: &str = "{\n   \"model\": \"opus\",\n   \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\",\n      \"hooks\": [{\"type\": \"command\", \"command\": \"mine\"}]}]}\n}\n";
+
+struct Apart {
+    root: PathBuf,
+    release: PathBuf,
+}
+
+impl Machine for Apart {
+    async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
+        let name = download.url.rsplit('/').next().unwrap_or_default();
+        Ok(std::fs::read(self.release.join(name))?)
+    }
+
+    fn command(&self, program: &Path, args: &[&str]) -> Command {
+        if args.first() != Some(&"managed") {
+            // Never the real one, see above.
+            let mut command = Command::new(shell());
+            command.args(["/D", "/C", "exit 1"]);
+            return command;
+        }
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .env("APPDATA", self.root.join("roaming"))
+            .env("LOCALAPPDATA", self.root.join("local"))
+            .env("USERPROFILE", self.root.join("user"))
+            .env("CLAUDE_CONFIG_DIR", self.root.join("claude"))
+            // Without the user's PATH there is no Claude Code to ask for its version.
+            .env("PATH", shell().parent().map_or_else(PathBuf::new, Path::to_path_buf))
+            .env_remove("RUST_LOG");
+        command
+    }
+}
+
+struct Home {
+    root: PathBuf,
+    engine: Arc<Engine<Apart>>,
+}
+
+impl Home {
+    /// Installed and switched on, with these settings of ClawdStage's own.
+    async fn on(ours: &str) -> AppResult<Self> {
+        let release = std::env::var_os("VANTA_TEST_CLAWDSTAGE").map(PathBuf::from).ok_or_else(|| AppError::Io(std::io::Error::other("VANTA_TEST_CLAWDSTAGE is not set")))?;
+        let root = scratch("clawd-real")?;
+        let settings = root.join("roaming").join("ClawdStage");
+        for folder in [settings.clone(), root.join("claude"), root.join("local"), root.join("user")] {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(settings.join("settings.json"), ours)?;
+        std::fs::write(root.join("claude").join("settings.json"), CLAUDE)?;
+        let package = Package { dir: root.join("VantaDeck").join("modules").join("clawdstage"), lock: Lock::load()? };
+        let machine = Apart { root: root.clone(), release };
+        let engine = Arc::new(Engine::new(Db::open_in_memory()?, Busy::default(), package, settings, machine, LIMITS));
+        engine.install().await?;
+        engine.switch(true, true).await?;
+        Ok(Self { root, engine })
+    }
+
+    fn claude(&self) -> AppResult<String> {
+        Ok(std::fs::read_to_string(self.root.join("claude").join("settings.json"))?)
+    }
+
+    async fn running(&self) -> AppResult<ClawdstageState> {
+        let state = self.engine.state().await?;
+        assert_eq!((state.phase, &state.problem), (Phase::Running, &None));
+        Ok(state)
+    }
+
+    async fn done(self) -> AppResult<()> {
+        self.engine.shutdown().await;
+        assert_eq!(self.claude()?, CLAUDE, "Claude Code's settings are as they were, to the byte");
+        Ok(std::fs::remove_dir_all(&self.root)?)
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn it_runs_adds_its_hooks_and_takes_them_out_when_its_input_closes() -> AppResult<()> {
+    let home = Home::on(r#"{"port":0}"#).await?;
+    let live = home.running().await?.live;
+    assert!(live.as_ref().is_some_and(|live| live.hooks_agreed && live.hooks_installed && live.card.is_none() && live.problems.is_empty()));
+    assert!(home.claude()?.contains("/clawdstage/hook"));
+
+    home.engine.pause(true).await?;
+    home.engine.change(&CardChanges { show_file: Some(true), report_seconds: Some(60), ..CardChanges::default() }).await?;
+    home.engine.hide(r"C:\work\client", true).await?;
+    let live = home.running().await?.live;
+    assert!(live.as_ref().is_some_and(|live| live.paused && live.card_settings.show_file && live.card_settings.report_seconds == 60));
+    assert_eq!(live.map(|live| live.hidden), Some(vec![r"C:\work\client".to_owned()]));
+    home.engine.hide(r"C:\work\client", false).await?;
+    assert!(home.running().await?.live.is_some_and(|live| live.hidden.is_empty()));
+
+    let refused = |result: AppResult<()>| result.err().and_then(|err| err.code()).map(|code| code.code);
+    assert_eq!(refused(home.engine.hide("src/app", true).await).as_deref(), Some("clawdstage.nothingToHide"));
+    let wrong = CardChanges { discord_client_id: Some("12".into()), ..CardChanges::default() };
+    assert_eq!(refused(home.engine.change(&wrong).await).as_deref(), Some("clawdstage.badApplicationId"));
+
+    // All we do when the app ends; the same happens when it crashes.
+    home.engine.close_input();
+    home.engine.shutdown().await;
+    assert_eq!(home.claude()?, CLAUDE);
+    let state = home.engine.state().await?;
+    assert_eq!((state.phase, state.hooks_may_remain), (Phase::Off, false));
+    home.done().await
+}
+
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn a_taken_port_and_settings_it_does_not_know_are_told_apart() -> AppResult<()> {
+    let taken = TcpListener::bind(("127.0.0.1", 0))?;
+    let home = Home::on(&format!(r#"{{"port":{}}}"#, taken.local_addr()?.port())).await?;
+    let state = home.engine.state().await?;
+    assert_eq!((state.phase, state.problem.map(|problem| problem.code.code).as_deref()), (Phase::Failed, Some("clawdstage.portTaken")));
+    home.done().await?;
+
+    let home = Home::on(r#"{"port":0,"fromTheFuture":1}"#).await?;
+    let problem = home.engine.state().await?.problem;
+    assert_eq!(problem.as_ref().map(|problem| problem.code.code.as_str()), Some("clawdstage.startFailed"));
+    assert!(problem.and_then(|problem| problem.detail).is_some_and(|said| !said.is_empty()));
+    home.done().await
+}
+
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn removing_it_leaves_nothing_but_its_settings() -> AppResult<()> {
+    let home = Home::on(r#"{"port":0}"#).await?;
+    home.running().await?;
+    home.engine.remove(false).await?;
+    assert_eq!(home.claude()?, CLAUDE);
+    assert!(!home.root.join("VantaDeck").exists());
+    let ours = std::fs::read_to_string(home.root.join("roaming").join("ClawdStage").join("settings.json"))?;
+    assert!(ours.contains("\"manageHooks\": false") || !ours.contains("manageHooks"), "the consent is taken back: {ours}");
+    home.done().await
+}

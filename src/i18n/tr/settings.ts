@@ -26,6 +26,7 @@ export const settings = {
       "download-limit": ["bant genişliği", "torrent"],
       "hardware-service": ["fan", "sıcaklık"],
       "dpi-service": ["ağ"],
+      clawdstage: ["claude code", "discord", "durum", "geliştirici", "yazılım"],
       shortcuts: ["klavye", "tuş", "ctrl k"],
       window: ["kapat", "tepsi", "çıkış"],
       startup: ["otomatik", "açılış", "oturum", "başlangıç"],
@@ -41,6 +42,7 @@ export const settings = {
     catalog: "Katalog Kaynakları",
     downloads: "İndirmeler",
     services: "Sistem Servisleri",
+    dev: "Dev Mode",
     system: "Kısayollar & Sistem",
   },
   /** The two Windows services of ours; also where a page offers to start its own with Windows. */
@@ -289,6 +291,7 @@ export const settings = {
       catalogList: "Tek tuşla katalog listesi",
       driveConnect: "Google ile tek tuşla bağlan",
       updateAsk: "Güncelleme önce sorar, yeni simge, Ai mavisi",
+      clawdstage: "Claude Code Discord profilinde: ClawdStage",
       consentBrand: "Google onay ekranında Vanta Deck",
     },
     hints: {
@@ -311,6 +314,7 @@ export const settings = {
       roadmapView: "Yol haritası kısalır: aşamalar tek sırada, şimdiki adım tek satırda.",
       catalogList: "Önerilen kataloglar GitHub'daki listeden tek tuşla eklenir; liste değişince uygulama güncellemesi gerekmez.",
       driveConnect: "Cloud Save için Google Cloud'da kimlik oluşturmak gerekmez: Google hesabıyla giriş, yedekler kullanıcının kendi Drive'ına.",
+      clawdstage: "Ayarlar → Dev Mode'dan isteğe bağlı kurulur; oyun açıkken kendiliğinden duraklar.",
       consentBrand: "Doğrulanmış bir alan adıyla Google'ın izin ekranı uygulamanın adını ve simgesini gösterir.",
     },
   },

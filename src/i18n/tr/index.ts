@@ -4,6 +4,7 @@
  */
 import { automation } from "./automation.ts";
 import { catalog } from "./catalog.ts";
+import { clawdstage } from "./clawdstage.ts";
 import { cloud } from "./cloud.ts";
 import { common } from "./common.ts";
 import { errors } from "./errors.ts";
@@ -19,6 +20,6 @@ import { shell } from "./shell.ts";
 import { torrent } from "./torrent.ts";
 import { tray } from "./tray.ts";
 
-export const tr = { common, settings, shell, torrent, library, remove, catalog, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };
+export const tr = { common, settings, shell, torrent, library, remove, catalog, clawdstage, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };
 
 export type Messages = typeof tr;

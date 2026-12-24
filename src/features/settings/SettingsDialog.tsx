@@ -1,10 +1,10 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { EyeOff, Keyboard, PanelBottomOpen, Search, X } from "lucide-react";
-import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { describeGlobalShortcut, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
-import { notify } from "@/app/notices";
-import { getT, lower, useT } from "@/i18n";
+import { useStartWithWindows } from "@/app/start-with-windows";
+import { lower, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { staysForNotices } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
+import { ClawdstageSection } from "@/features/clawdstage";
 import { CloudSettingsSection } from "@/features/cloud-save";
 import { CatalogSourcesPanel } from "@/features/catalog";
 import { HardwareServiceSection } from "@/features/hardware";
@@ -21,7 +22,7 @@ import { GameModeSection } from "@/features/game-mode";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { UpdateSection } from "@/features/update";
 import { RADIUS } from "@/lib/radius";
-import { errorMessage, ipc, type StartWithWindows } from "@/lib/tauri";
+import { ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { ExternalCaptureSection, IgnoredPathsSection, ScanRootsSection, SteamGridDbSection, SteamHoursSection, StoresSection } from "./LibrarySettings";
@@ -240,15 +241,28 @@ function Pane({ tab, target }: { tab: SettingsTab; target: Target | null }) {
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return;
-    const found = target && box.querySelector<HTMLElement>(`[data-setting="${target.id}"]`);
-    if (!found) {
-      box.scrollTop = 0;
-      return;
-    }
-    box.scrollTop += found.getBoundingClientRect().top - box.getBoundingClientRect().top - 16;
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      found.animate({ opacity: [0.35, 1] }, { duration: 450, easing: CSS_EASE.out });
-    }
+    const goTo = () => {
+      const found = target && box.querySelector<HTMLElement>(`[data-setting="${target.id}"]`);
+      if (!found) return false;
+      box.scrollTop += found.getBoundingClientRect().top - box.getBoundingClientRect().top - 16;
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        found.animate({ opacity: [0.35, 1] }, { duration: 450, easing: CSS_EASE.out });
+      }
+      return true;
+    };
+    if (goTo()) return;
+    box.scrollTop = 0;
+    if (!target) return;
+    // A section that asks Rust first draws its settings a moment later: gone
+    // to once, unless the user has started to do something else.
+    const stop = new AbortController();
+    const late = new MutationObserver(() => {
+      if (goTo()) stop.abort();
+    });
+    stop.signal.addEventListener("abort", () => late.disconnect());
+    late.observe(box, { childList: true, subtree: true });
+    for (const event of ["wheel", "pointerdown", "keydown"]) box.addEventListener(event, () => stop.abort(), { signal: stop.signal, passive: true });
+    return () => stop.abort();
   }, [tab, target]);
 
   return (
@@ -289,6 +303,8 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       return <DownloadsSettingsSection />;
     case "services":
       return <ServicesTab />;
+    case "dev":
+      return <ClawdstageSection />;
     case "system":
       return (
         <>
@@ -408,38 +424,11 @@ function ShortcutsSection() {
   );
 }
 
-/** How it starts, how it stays, and the tray panel. The start with Windows: the truth is the registry, read each time the section opens. */
+/** How it starts, how it stays, and the tray panel. */
 function StartupSection() {
   const s = useT().settings;
   const t = s.startup;
-  // `null` until the registry has answered; the switch stays where it is meanwhile.
-  const [state, setState] = useState<StartWithWindows | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    ipc
-      .startWithWindows()
-      .then((now) => live && setState(now))
-      .catch((err: unknown) => console.error("start with Windows: read failed", err));
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const change = async (on: boolean) => {
-    const before = state;
-    setState(on ? "on" : "off");
-    setBusy(true);
-    try {
-      setState(await ipc.setStartWithWindows(on));
-    } catch (err) {
-      setState(before);
-      notify({ tone: "error", title: getT().settings.startup.failed, message: errorMessage(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { state, busy, change } = useStartWithWindows();
 
   return (
     <Panel data-setting="startup">

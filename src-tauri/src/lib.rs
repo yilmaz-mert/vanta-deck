@@ -25,6 +25,7 @@ use crate::core::timing::{self, Steps};
 use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, play_request, retired, secrets, shell, splash, start_error, taskbar, tray, tray_menu};
 use crate::modules::automation::{self, commands as auto_cmd};
 use crate::modules::catalog::{self, commands as catalog_cmd};
+use crate::modules::clawdstage::{self, commands as clawd_cmd};
 use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::hardware::{self, commands as hw_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
@@ -304,6 +305,16 @@ pub fn run() {
             hw_cmd::hardware_boost,
             hw_cmd::hardware_identify_fan,
             hw_cmd::hardware_calibrate,
+            clawd_cmd::clawdstage_state,
+            clawd_cmd::clawdstage_install,
+            clawd_cmd::clawdstage_uninstall,
+            clawd_cmd::clawdstage_switch,
+            clawd_cmd::clawdstage_pause,
+            clawd_cmd::clawdstage_set_pause_in_games,
+            clawd_cmd::clawdstage_change,
+            clawd_cmd::clawdstage_hide,
+            clawd_cmd::clawdstage_set_hooks,
+            clawd_cmd::clawdstage_clean_hooks,
             update_cmd::update_status,
             update_cmd::update_check,
             update_cmd::update_install,
@@ -366,6 +377,8 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("automation");
     cloud_save::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
     steps.done("cloud_save");
+    clawdstage::init(app.handle(), db.clone(), bus, busy)?;
+    steps.done("clawdstage");
     update::init(app.handle(), db, busy, &data_dir, wind_down)?;
     steps.done("update");
     main_sleep::init(app.handle(), bus);
@@ -425,7 +438,10 @@ fn wind_down(app: &tauri::AppHandle) {
     if DONE.swap(true, Ordering::SeqCst) {
         return;
     }
-    // A power plan a running game switched goes back first.
+    // First, and only told: it needs a moment to take its hooks out of Claude
+    // Code's settings, and Windows gives a closing app five seconds in all.
+    clawdstage::close_input(app);
+    // A power plan a running game switched goes back next.
     automation::shutdown(app);
     // So does a DPI service a rule stopped or switched (asked only, not waited for).
     network::shutdown(app);
@@ -436,8 +452,9 @@ fn wind_down(app: &tauri::AppHandle) {
     // - Saves being put back are finished, never left half replaced.
     // - A game being moved keeps its original; the partial copy goes.
     // - Resumes what automation paused, writes the downloads' resume data.
+    // - ClawdStage has ended: an update's installer finds it gone.
     tauri::async_runtime::block_on(async {
-        tokio::join!(cloud_save::shutdown(app), library::shutdown(app), torrent::shutdown(app));
+        tokio::join!(cloud_save::shutdown(app), library::shutdown(app), torrent::shutdown(app), clawdstage::shutdown(app));
     });
     // Last: what the modules wrote while shutting down counts too.
     // It says itself in the log how it went; the exit does not depend on it.

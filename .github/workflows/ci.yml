@@ -70,6 +70,24 @@ jobs:
             Select-String -Path test.log -Pattern "^test .* FAILED$|panicked at|^---- |^assertion |^\s+(left|right): |^all of it: " | Select-Object -First 30 | ForEach-Object { Write-Output "::error title=cargo test::$($_.Line)" }
             exit 1
           }
+      # The optional module with the real program: the pinned files, whose
+      # SHA-256 the test itself checks before it runs anything.
+      - name: ClawdStage, the real one
+        working-directory: src-tauri
+        run: |
+          $lock = Get-Content sidecars/clawdstage.lock.json -Raw | ConvertFrom-Json
+          $dir = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP clawdstage)
+          foreach ($file in @($lock.program) + $lock.licences) {
+            Invoke-WebRequest -Uri $file.url -OutFile (Join-Path $dir ($file.url -split '/')[-1]) -MaximumRetryCount 3 -RetryIntervalSec 5
+          }
+          $env:VANTA_TEST_CLAWDSTAGE = $dir
+          cmd /c "cargo test -p vanta-deck --lib clawdstage::real_tests -- --ignored > clawdstage.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content clawdstage.log
+          if ($code -ne 0) {
+            Select-String -Path clawdstage.log -Pattern "^test .* FAILED$|panicked at|^\s+(left|right): " | Select-Object -First 20 | ForEach-Object { Write-Output "::error title=ClawdStage::$($_.Line)" }
+            exit 1
+          }
       # Every warning fails the job, as do the deny-level lints (unwrap_used,
       # expect_used, panic, print_stdout, unsafe_code).
       - name: cargo clippy

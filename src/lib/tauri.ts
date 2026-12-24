@@ -2039,6 +2039,81 @@ export interface DpiProfileSearch {
   best: DpiProfileId | null;
 }
 
+// ── ClawdStage (`modules::clawdstage::model`) ─────────────────────────────
+
+export type ClawdstagePhase = "off" | "installing" | "starting" | "running" | "stopping" | "removing" | "failed";
+
+/** Everything the section in the settings shows. Never holds the API's port or token. */
+export interface ClawdstageState {
+  installed: boolean;
+  /** What this Vanta Deck installs. */
+  version: string;
+  downloadBytes: number;
+  phase: ClawdstagePhase;
+  problem: ClawdstageProblem | null;
+  enabled: boolean;
+  /** To the hooks in Claude Code's settings. */
+  agreed: boolean;
+  pauseInGames: boolean;
+  pausedByUser: boolean;
+  pausedByGame: boolean;
+  /** Not running, and the last end was no proper one. */
+  hooksMayRemain: boolean;
+  /** What the running program says. */
+  live: ClawdstageLive | null;
+}
+
+export interface ClawdstageProblem extends ErrorCode {
+  message: string;
+  /** Its own last words, in English. */
+  detail: string | null;
+}
+
+export interface ClawdstageLive {
+  cardSettings: ClawdstageCardSettings;
+  /** Entries that hide projects: names or full paths, as `hide(entry, false)` wants them. */
+  hidden: string[];
+  hooksAgreed: boolean;
+  hooksInstalled: boolean;
+  paused: boolean;
+  delivery: "offline" | "unknownApplication" | "onItsWay" | "done" | "refused" | "unknown";
+  card: ClawdstageCard | null;
+  projects: ClawdstageProject[];
+  problems: Array<"allHooksOff" | "addressNotAllowed" | "unreadable" | "unknown">;
+}
+
+export interface ClawdstageCardSettings {
+  showProject: boolean;
+  showFolder: boolean;
+  showFile: boolean;
+  showAgents: boolean;
+  showVerb: boolean;
+  showTimer: boolean;
+  activityType: "playing" | "watching";
+  reportSeconds: number;
+  discordClientId: string | null;
+}
+
+/** `discordClientId: ""` is ClawdStage's own application again. */
+export type ClawdstageCardChanges = Partial<Omit<ClawdstageCardSettings, "discordClientId"> & { discordClientId: string }>;
+
+export interface ClawdstageCard {
+  activityType: "playing" | "watching";
+  details: string | null;
+  state: string | null;
+  /** Unix milliseconds. */
+  startedAt: number | null;
+  /** From the one folder the CSP allows. */
+  image: string | null;
+  imageText: string | null;
+}
+
+export interface ClawdstageProject {
+  path: string;
+  name: string;
+  hidden: boolean;
+}
+
 export type IpcErrorKind =
   | "io"
   | "tauri"
@@ -2258,6 +2333,17 @@ interface Commands {
   network_manage_auto_learned: { args: { domain: string; action: DpiLearnedAction }; result: DpiState };
   network_test_dpi_access: { args: NoArgs; result: DpiAccessReport };
   network_find_best_dpi_profile: { args: NoArgs; result: DpiProfileSearch };
+  // clawdstage
+  clawdstage_state: { args: NoArgs; result: ClawdstageState };
+  clawdstage_install: { args: NoArgs; result: ClawdstageState };
+  clawdstage_uninstall: { args: { deleteSettings: boolean }; result: ClawdstageState };
+  clawdstage_switch: { args: { on: boolean; agree: boolean }; result: ClawdstageState };
+  clawdstage_pause: { args: { on: boolean }; result: ClawdstageState };
+  clawdstage_set_pause_in_games: { args: { on: boolean }; result: ClawdstageState };
+  clawdstage_change: { args: { changes: ClawdstageCardChanges }; result: ClawdstageState };
+  clawdstage_hide: { args: { entry: string; hidden: boolean }; result: ClawdstageState };
+  clawdstage_set_hooks: { args: { on: boolean }; result: ClawdstageState };
+  clawdstage_clean_hooks: { args: NoArgs; result: ClawdstageState };
   // hardware
   hardware_get_state: { args: NoArgs; result: HardwareState };
   hardware_next_telemetry: { args: { after: number | null }; result: HardwareTelemetry };
@@ -2710,6 +2796,24 @@ export const ipc = {
     testDpiAccess: () => call("network_test_dpi_access", {}),
     /** About twenty seconds; needs the running service. */
     findBestDpiProfile: () => call("network_find_best_dpi_profile", {}),
+  },
+  /** Main window only. Each answers with the state after it. */
+  clawdstage: {
+    state: () => call("clawdstage_state", {}),
+    /** Downloads the pinned program; starts nothing. */
+    install: () => call("clawdstage_install", {}),
+    /** Ends it, takes its hooks out, deletes it. */
+    uninstall: (deleteSettings: boolean) => call("clawdstage_uninstall", { deleteSettings }),
+    /** `agree`: the user has just accepted the hooks in the consent window. */
+    switch: (on: boolean, agree: boolean) => call("clawdstage_switch", { on, agree }),
+    pause: (on: boolean) => call("clawdstage_pause", { on }),
+    setPauseInGames: (on: boolean) => call("clawdstage_set_pause_in_games", { on }),
+    change: (changes: ClawdstageCardChanges) => call("clawdstage_change", { changes }),
+    hide: (entry: string, hidden: boolean) => call("clawdstage_hide", { entry, hidden }),
+    /** `on`: only after the consent window, as `switch`. */
+    setHooks: (on: boolean) => call("clawdstage_set_hooks", { on }),
+    /** For hooks a killed ClawdStage has left. Also takes the consent back. */
+    cleanHooks: () => call("clawdstage_clean_hooks", {}),
   },
   hardware: {
     state: () => call("hardware_get_state", {}),

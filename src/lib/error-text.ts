@@ -25,6 +25,9 @@ type PlainDpiText = { [K in keyof DpiTexts]: DpiTexts[K] extends string ? K : ne
 type HardwareTexts = Messages["errors"]["hardware"];
 type PlainHardwareText = { [K in keyof HardwareTexts]: HardwareTexts[K] extends string ? K : never }[keyof HardwareTexts];
 
+type ClawdstageTexts = Messages["errors"]["clawdstage"];
+type PlainClawdstageText = { [K in keyof ClawdstageTexts]: ClawdstageTexts[K] extends string ? K : never }[keyof ClawdstageTexts];
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** The `code`/`params` pair of an IPC error or event payload, if it has one. */
@@ -331,6 +334,26 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "hardware.sensorLost":
     case "hardware.fanStalled":
       return e.hardware[coded.code.slice("hardware.".length) as PlainHardwareText];
+    case "clawdstage.notReady":
+      return withValue("secs", e.clawdstage.notReady);
+    case "clawdstage.busy":
+    case "clawdstage.notInstalled":
+    case "clawdstage.notAgreed":
+    case "clawdstage.notRunning":
+    case "clawdstage.downloadMismatch":
+    case "clawdstage.antivirus":
+    case "clawdstage.portTaken":
+    case "clawdstage.startFailed":
+    case "clawdstage.crashed":
+    case "clawdstage.unreachable":
+    case "clawdstage.stillClosing":
+    case "clawdstage.hooksLeft":
+    case "clawdstage.hooksNotChanged":
+    case "clawdstage.nothingToHide":
+    case "clawdstage.badApplicationId":
+    case "clawdstage.refused":
+    case "clawdstage.filesLeft":
+      return e.clawdstage[coded.code.slice("clawdstage.".length) as PlainClawdstageText];
     default:
       return null;
   }

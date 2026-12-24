@@ -1,8 +1,22 @@
 import { useId } from "react";
 import { Switch } from "./switch";
 
-/** A switch with its name and one line about what it does. */
-export function ToggleRow({ title, hint, checked, disabled, onChange }: { title: string; hint: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+/** A switch with its name and one line about what it does. `pending`: its value is not known yet. */
+export function ToggleRow({
+  title,
+  hint,
+  checked,
+  pending = false,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  hint: string;
+  checked: boolean;
+  pending?: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}) {
   const id = useId();
   return (
     <div className="flex items-start gap-4">
@@ -14,7 +28,7 @@ export function ToggleRow({ title, hint, checked, disabled, onChange }: { title:
           {hint}
         </p>
       </div>
-      <Switch className="mt-0.5" aria-labelledby={id} aria-describedby={`${id}-hint`} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch className="mt-0.5" aria-labelledby={id} aria-describedby={`${id}-hint`} checked={checked} pending={pending} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }

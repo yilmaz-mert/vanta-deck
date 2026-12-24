@@ -21,10 +21,13 @@
 //!   Step 8.2b: the optional DPI engine with its service `VantaDeckDpi`.
 //! - `hardware` (Step 9.2, Phase 3B): live temperatures and loads without a
 //!   driver; the motherboard's fans through the optional service `VantaDeckHw`.
+//! - `clawdstage` (optional): downloads and runs the separate program that shows
+//!   Claude Code's activity on Discord; pauses it while a game runs.
 //! - `update` (Step 16.1): signed updates from the project's GitHub releases.
 
 pub mod automation;
 pub mod catalog;
+pub mod clawdstage;
 pub mod cloud_save;
 pub mod hardware;
 pub mod library;

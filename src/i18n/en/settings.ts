@@ -25,6 +25,7 @@ export const settings: Messages["settings"] = {
       "download-limit": ["bandwidth", "torrent"],
       "hardware-service": ["fan", "temperature"],
       "dpi-service": ["network"],
+      clawdstage: ["claude code", "discord", "status", "developer", "coding"],
       shortcuts: ["keys", "hotkeys", "ctrl k"],
       window: ["close", "tray", "exit"],
       startup: ["autostart", "boot", "sign in", "startup"],
@@ -40,6 +41,7 @@ export const settings: Messages["settings"] = {
     catalog: "Catalog Sources",
     downloads: "Downloads",
     services: "System Services",
+    dev: "Dev Mode",
     system: "Shortcuts & System",
   },
   services: {
@@ -286,6 +288,7 @@ export const settings: Messages["settings"] = {
       catalogList: "Catalog list in one click",
       driveConnect: "Connect with Google in one click",
       updateAsk: "Updates ask first, a new icon, aizome blue",
+      clawdstage: "Claude Code on the Discord profile: ClawdStage",
       consentBrand: "Vanta Deck on Google's consent screen",
     },
     hints: {
@@ -308,6 +311,7 @@ export const settings: Messages["settings"] = {
       roadmapView: "The roadmap gets shorter: the stages in one row, the current step on one line.",
       catalogList: "Suggested catalogs are added from the list on GitHub in one click; the list changes without an app update.",
       driveConnect: "Cloud Save needs no Google Cloud setup: sign in with a Google account, backups go to the user's own Drive.",
+      clawdstage: "Installed on request from Settings → Dev Mode; pauses by itself while a game runs.",
       consentBrand: "With a verified domain, Google's consent screen shows the app's name and icon.",
     },
   },
