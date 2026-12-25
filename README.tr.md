@@ -51,7 +51,7 @@ Windows için oyun ve bilgisayar yönetim merkezi. Oyun kütüphanen, kayıt yed
 - Anahtarlar ve oturum bilgileri Windows Kimlik Bilgisi Yöneticisi'nde saklanır, düz dosyaya hiç yazılmaz.
 - Uygulamanın kendisi hiçbir zaman yönetici olarak çalışmaz. Yönetici izni gereken değişikliklerde (DNS ayarları, isteğe bağlı servisler) Windows'un onay penceresi bir kez çıkar.
 - **İsteğe bağlı servisler:** DPI motoru ve fan kontrolü Windows servisi olarak çalışır. **Ayarlar → Sistem servisleri** bölümünden sen kurmadıkça kapalıdır, aynı yerden kaldırabilirsin.
-- **ClawdStage** ayrıca indirilir; sen kurup açmadan ve onay vermeden çalışmaz. Çalışırken proje klasörünün adı ve Claude Code'un ne yaptığı Discord profilinde görünür. Kartta neyin görüneceğini sen seçersin; istemlerin, komutların ve dosya içeriklerin hiç görünmez. Kartın resimleri jsDelivr'den gelir.
+- **ClawdStage** ayrıca indirilir; sen kurup açmadan ve onay vermeden çalışmaz. Çalışırken proje klasörünün adı ve Claude Code'un ne yaptığı Discord profilinde görünür. Kartta neyin görüneceğini sen seçersin; istemlerin, komutların ve dosya içeriklerin hiç görünmez. Kartın resimleri jsDelivr'den gelir. Açıkken Vanta Deck, GitHub'da daha yeni bir ClawdStage olup olmadığına bakar ve onu yalnızca sen güncelleme düğmesine basınca kurar.
 
 ## Kaynak koddan derleme
 

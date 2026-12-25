@@ -105,6 +105,7 @@ export const ROADMAP: ReadonlyArray<Stage> = [
       release("0.2.6", "2026-12-24"),
       step("clawdstage", ""),
       release("0.2.7", "2026-12-25"),
+      release("0.2.8", "2026-12-25"),
       step("consentBrand", "", "current"),
     ],
   },

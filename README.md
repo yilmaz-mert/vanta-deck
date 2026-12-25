@@ -51,7 +51,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 - Keys and sign-in tokens are kept in Windows Credential Manager, never in plain files.
 - The app itself never runs as administrator. Changes that need admin rights (DNS settings, the optional services) ask once through Windows' UAC prompt.
 - **Optional services:** the DPI engine and fan control run as Windows services. They are off until you install them in **Settings → System services**, and can be removed there.
-- **ClawdStage** is a separate download and stays off until you install it, switch it on and agree. Then your project folder's name and what Claude Code is doing are visible on your Discord profile. You choose what the card shows; your prompts, commands and file contents never appear. The card's pictures come from jsDelivr.
+- **ClawdStage** is a separate download and stays off until you install it, switch it on and agree. Then your project folder's name and what Claude Code is doing are visible on your Discord profile. You choose what the card shows; your prompts, commands and file contents never appear. The card's pictures come from jsDelivr. While it is on, Vanta Deck looks for a newer ClawdStage on GitHub and installs it only when you press the update button.
 
 ## Build from source
 
