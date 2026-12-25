@@ -105,6 +105,10 @@ pub struct CardSettings {
     pub show_timer: bool,
     pub activity_type: ActivityType,
     pub report_seconds: u32,
+    /// How long an idle card stays; 0 is until Claude Code closes, and then
+    /// ClawdStage leaves it out.
+    #[serde(default)]
+    pub hide_idle_minutes: u32,
     #[serde(default)]
     pub discord_client_id: Option<String>,
 }
@@ -136,6 +140,9 @@ pub struct CardChanges {
     pub activity_type: Option<ActivityType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_seconds: Option<u32>,
+    /// 0 is sent too: it is the way back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_idle_minutes: Option<u32>,
     /// `""` is ClawdStage's own application again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discord_client_id: Option<String>,
@@ -276,6 +283,8 @@ mod tests {
     fn the_page_changes_the_named_settings_only() -> Result<(), serde_json::Error> {
         let changes: CardChanges = serde_json::from_str(r#"{"showFile":true,"activityType":"watching","discordClientId":""}"#)?;
         assert_eq!(serde_json::to_value(&changes)?, serde_json::json!({ "showFile": true, "activityType": "watching", "discordClientId": "" }));
+        let back: CardChanges = serde_json::from_str(r#"{"hideIdleMinutes":0}"#)?;
+        assert_eq!(serde_json::to_value(&back)?, serde_json::json!({ "hideIdleMinutes": 0 }), "0 is a value, not a gap");
         for refused in [r#"{"port":1}"#, r#"{"manageHooks":true}"#, r#"{"stealth":[]}"#, r#"{"language":"tr"}"#] {
             assert!(serde_json::from_str::<CardChanges>(refused).is_err(), "{refused}");
         }

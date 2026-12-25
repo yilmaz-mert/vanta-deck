@@ -1,7 +1,7 @@
 // Run with `pnpm test`: what the ClawdStage section shows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changesByItself, connectionOf, elapsed, projectRows, reportChoices, statusOf, validApplicationId, whyNoCard } from "../src/features/clawdstage/clawdstage-view.ts";
+import { changesByItself, connectionOf, elapsed, idleChoices, projectRows, reportChoices, statusOf, validApplicationId, whyNoCard } from "../src/features/clawdstage/clawdstage-view.ts";
 
 const OFF = { installed: true, phase: "off", problem: null, enabled: false, agreed: false, pauseInGames: true, pausedByUser: false, pausedByGame: false, hooksMayRemain: false, live: null };
 const LIVE = { paused: false, card: null, hooksAgreed: false, hooksInstalled: false };
@@ -53,6 +53,9 @@ test("the time on the card", () => {
 test("a time set elsewhere is one of the choices", () => {
   assert.deepEqual(reportChoices(20), [10, 20, 60, 120]);
   assert.deepEqual(reportChoices(45), [10, 20, 45, 60, 120]);
+  assert.deepEqual(idleChoices(0), [0, 5, 30]);
+  assert.deepEqual(idleChoices(30), [0, 5, 30], "the way back to 0 stays");
+  assert.deepEqual(idleChoices(12), [0, 5, 12, 30]);
 });
 
 test("a hidden project is there once, as the entry that shows it again", () => {

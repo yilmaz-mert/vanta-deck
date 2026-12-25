@@ -2091,6 +2091,8 @@ export interface ClawdstageCardSettings {
   showTimer: boolean;
   activityType: "playing" | "watching";
   reportSeconds: number;
+  /** How long an idle card stays; 0 is until Claude Code closes. */
+  hideIdleMinutes: number;
   discordClientId: string | null;
 }
 

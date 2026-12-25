@@ -16,5 +16,6 @@ export const common: Messages["common"] = {
   perSecond: "s",
   now: "now",
   seconds: (n: number) => `${n} s`,
+  minutes: (n: number) => `${n} min`,
   percent: (value) => `${value}%`,
 };

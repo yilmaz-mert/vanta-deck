@@ -44,6 +44,9 @@ export function elapsed(startedAt: number, now: number): string {
 /** What `reportSeconds` can be set to; a value set elsewhere stays in the list. */
 export const reportChoices = (current: number): number[] => [...new Set([10, 20, 60, 120, current])].sort((a, b) => a - b);
 
+/** What `hideIdleMinutes` can be set to, 0 (until Claude Code closes) first; a value set elsewhere stays in the list. */
+export const idleChoices = (current: number): number[] => [...new Set([0, 5, 30, current])].sort((a, b) => a - b);
+
 export type ProjectRow = { kind: "seen"; project: ClawdstageProject } | { kind: "hidden"; entry: string };
 
 /**

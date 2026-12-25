@@ -279,10 +279,20 @@ pub mod tests {
         assert_eq!((&json["hidden"], &json["hooksAgreed"], &json["delivery"]), (&json!(["client"]), &json!(true), &json!("done")));
         assert_eq!(json["problems"], json!(["allHooksOff", "unknown"]), "words of a newer version do no harm");
         assert_eq!(json["cardSettings"]["reportSeconds"], 20);
+        assert_eq!(json["cardSettings"]["hideIdleMinutes"], 0, "left out of the answer while it is 0");
         assert!(!json.to_string().contains("47650"), "no ports for the webview");
         assert_eq!(api(port)?.live("https://elsewhere/").await?.card.and_then(|c| c.image), None);
         let heads = asked.heads.lock().unwrap_or_else(PoisonError::into_inner).join("\n").to_ascii_lowercase();
         assert!(heads.contains(&format!("host: 127.0.0.1:{port}")) && heads.contains("authorization: bearer secret") && !heads.contains("origin:"), "{heads}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn it_shows_how_long_an_idle_card_stays() -> AppResult<()> {
+        let (port, asked) = server().await?;
+        let state = STATE.replace(r#""reportSeconds":20,"#, r#""reportSeconds":20,"hideIdleMinutes":30,"#);
+        asked.answers.lock().unwrap_or_else(PoisonError::into_inner).push_back((200, state));
+        assert_eq!(api(port)?.live("x").await?.card_settings.hide_idle_minutes, 30);
         Ok(())
     }
 
@@ -292,10 +302,11 @@ pub mod tests {
         let api = api(port)?;
         api.pause(true).await?;
         api.settings(&CardChanges { show_file: Some(true), ..CardChanges::default() }).await?;
+        api.settings(&CardChanges { hide_idle_minutes: Some(0), ..CardChanges::default() }).await?;
         api.hide("client", true).await?;
         api.hide("client", false).await?;
         api.hooks(false).await?;
-        let lines = ["{\"paused\":true}", "{\"settings\":{\"showFile\":true}}", "{\"hide\":\"client\"}", "{\"unhide\":\"client\"}"];
+        let lines = ["{\"paused\":true}", "{\"settings\":{\"showFile\":true}}", "{\"settings\":{\"hideIdleMinutes\":0}}", "{\"hide\":\"client\"}", "{\"unhide\":\"client\"}"];
         let mut wanted: Vec<String> = lines.iter().map(|body| format!("POST /api/change {body}")).collect();
         wanted.push("POST /api/hooks {\"installed\":false}".into());
         assert_eq!(asked.lines(), wanted);

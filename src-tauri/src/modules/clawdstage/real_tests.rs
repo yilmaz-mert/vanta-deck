@@ -6,7 +6,8 @@
 //!
 //! Nothing of the user's is touched: every folder the program knows is a
 //! temporary one, its hook port is any free one, and as no event is ever
-//! reported to it, it never looks for Discord. `hooks uninstall` is NOT run:
+//! reported to it and no session is open in its folder of Claude Code, it
+//! never looks for Discord. `hooks uninstall` is NOT run:
 //! it deletes ClawdStage's start with Windows from the registry, which no
 //! environment variable keeps apart from the user's real one.
 
@@ -16,7 +17,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use super::lock::{Download, Lock};
-use super::model::{CardChanges, ClawdstageState, Phase};
+use super::model::{CardChanges, ClawdstageState, Live, Phase};
 use super::package::Package;
 use super::service::{Engine, LIMITS, Machine};
 use crate::core::busy::Busy;
@@ -87,6 +88,10 @@ impl Home {
         Ok(std::fs::read_to_string(self.root.join("claude").join("settings.json"))?)
     }
 
+    fn ours(&self) -> AppResult<String> {
+        Ok(std::fs::read_to_string(self.root.join("roaming").join("ClawdStage").join("settings.json"))?)
+    }
+
     async fn running(&self) -> AppResult<ClawdstageState> {
         let state = self.engine.state().await?;
         assert_eq!((state.phase, &state.problem), (Phase::Running, &None));
@@ -107,6 +112,16 @@ async fn it_runs_adds_its_hooks_and_takes_them_out_when_its_input_closes() -> Ap
     let live = home.running().await?.live;
     assert!(live.as_ref().is_some_and(|live| live.hooks_agreed && live.hooks_installed && live.card.is_none() && live.problems.is_empty()));
     assert!(home.claude()?.contains("/clawdstage/hook"));
+
+    // An idle card stays by default; the other value is saved, and 0 leads back.
+    let idle = |live: Option<Live>| live.map(|live| live.card_settings.hide_idle_minutes);
+    assert_eq!(idle(live), Some(0));
+    for minutes in [30, 0] {
+        home.engine.change(&CardChanges { hide_idle_minutes: Some(minutes), ..CardChanges::default() }).await?;
+        assert_eq!(idle(home.running().await?.live), Some(minutes));
+        // With the name in it, versions up to 0.0.3 do not start.
+        assert_eq!(home.ours()?.contains("hideIdleMinutes"), minutes != 0);
+    }
 
     home.engine.pause(true).await?;
     home.engine.change(&CardChanges { show_file: Some(true), report_seconds: Some(60), ..CardChanges::default() }).await?;
@@ -133,17 +148,30 @@ async fn it_runs_adds_its_hooks_and_takes_them_out_when_its_input_closes() -> Ap
 
 #[tokio::test]
 #[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
-async fn a_taken_port_and_settings_it_does_not_know_are_told_apart() -> AppResult<()> {
+async fn a_taken_port_and_settings_it_refuses_are_told_apart() -> AppResult<()> {
     let taken = TcpListener::bind(("127.0.0.1", 0))?;
     let home = Home::on(&format!(r#"{{"port":{}}}"#, taken.local_addr()?.port())).await?;
     let state = home.engine.state().await?;
     assert_eq!((state.phase, state.problem.map(|problem| problem.code.code).as_deref()), (Phase::Failed, Some("clawdstage.portTaken")));
     home.done().await?;
 
-    let home = Home::on(r#"{"port":0,"fromTheFuture":1}"#).await?;
+    // Taken for a misspelt `stealth`: what it was to hide would be published.
+    let home = Home::on(r#"{"port":0,"stelth":[]}"#).await?;
     let problem = home.engine.state().await?.problem;
     assert_eq!(problem.as_ref().map(|problem| problem.code.code.as_str()), Some("clawdstage.startFailed"));
     assert!(problem.and_then(|problem| problem.detail).is_some_and(|said| !said.is_empty()));
+    home.done().await
+}
+
+/// One that is installed apart may be newer and share the file.
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn a_setting_of_a_later_version_is_kept_and_does_not_keep_it_from_starting() -> AppResult<()> {
+    let home = Home::on(r#"{"port":0,"fromTheFuture":{"deep":["kept"]}}"#).await?;
+    home.running().await?;
+    home.engine.change(&CardChanges { show_file: Some(true), ..CardChanges::default() }).await?;
+    let ours: serde_json::Value = serde_json::from_str(&home.ours()?).map_err(std::io::Error::from)?;
+    assert_eq!((&ours["showFile"], &ours["fromTheFuture"]), (&true.into(), &serde_json::json!({ "deep": ["kept"] })));
     home.done().await
 }
 
@@ -155,7 +183,7 @@ async fn removing_it_leaves_nothing_but_its_settings() -> AppResult<()> {
     home.engine.remove(false).await?;
     assert_eq!(home.claude()?, CLAUDE);
     assert!(!home.root.join("VantaDeck").exists());
-    let ours = std::fs::read_to_string(home.root.join("roaming").join("ClawdStage").join("settings.json"))?;
+    let ours = home.ours()?;
     assert!(ours.contains("\"manageHooks\": false") || !ours.contains("manageHooks"), "the consent is taken back: {ours}");
     home.done().await
 }

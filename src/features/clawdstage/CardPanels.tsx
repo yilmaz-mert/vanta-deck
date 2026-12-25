@@ -10,7 +10,7 @@ import { useT } from "@/i18n";
 import type { ClawdstageCardSettings, ClawdstageState } from "@/lib/tauri";
 import { changeCard, hide, useClawdstage } from "./clawdstage-store";
 import { Disclosure } from "./Disclosure";
-import { CARD_PARTS, projectRows, reportChoices, validApplicationId } from "./clawdstage-view";
+import { CARD_PARTS, idleChoices, projectRows, reportChoices, validApplicationId } from "./clawdstage-view";
 
 /**
  * What the card shows. These settings are ClawdStage's own and only it can
@@ -52,6 +52,16 @@ function CardSettings({ card, disabled }: { card: ClawdstageCardSettings; disabl
           disabled={disabled}
           onValueChange={(secs) => void changeCard({ reportSeconds: Number(secs) })}
           options={reportChoices(card.reportSeconds).map((secs) => ({ value: String(secs), label: m.common.seconds(secs) }))}
+        />
+      </Row>
+      <Row title={t.idle} hint={t.idleHint}>
+        <Select
+          aria-label={t.idle}
+          className="w-[260px]"
+          value={String(card.hideIdleMinutes)}
+          disabled={disabled}
+          onValueChange={(minutes) => void changeCard({ hideIdleMinutes: Number(minutes) })}
+          options={idleChoices(card.hideIdleMinutes).map((minutes) => ({ value: String(minutes), label: minutes === 0 ? t.idleOpen : m.common.minutes(minutes) }))}
         />
       </Row>
       <ApplicationId saved={card.discordClientId ?? ""} disabled={disabled} />

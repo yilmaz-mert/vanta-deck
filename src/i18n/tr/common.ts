@@ -15,6 +15,7 @@ export const common = {
   perSecond: "sn",
   now: "şimdi",
   seconds: (n: number) => `${n} sn`,
+  minutes: (n: number) => `${n} dk`,
   /** `%42` in Turkish, `42%` in English. */
   percent: (value: number | string) => `%${value}`,
 };
