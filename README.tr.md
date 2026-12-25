@@ -30,6 +30,7 @@ Windows için oyun ve bilgisayar yönetim merkezi. Oyun kütüphanen, kayıt yed
 - **Otomasyon:** "oyun başlayınca indirmeleri duraklat ve güç planını değiştir" gibi kurallar kurarsın, oyun kapanınca geri alınırlar. Oyun modu hepsini tepsiden tek tıkla yapar.
 - **Ağ:** Windows'un kendi istemcisiyle şifreli DNS (DNS over HTTPS) ve isteğe bağlı bir DPI aşma motoru.
 - **Donanım:** canlı sıcaklık, hız ve yük değerleri, desteklenen anakartlarda fan eğrileri.
+- **ClawdStage (isteğe bağlı):** [Claude Code](https://claude.com/claude-code)'un ne yaptığını Discord profilinde gösterir. **Ayarlar → Dev Mode** bölümünden kurulur.
 
 **Her yerde**
 - Komut paleti (`Ctrl+K`), tepsi paneli, vurgu rengi seçilebilen koyu ve açık temalar, Türkçe ve İngilizce.
@@ -50,6 +51,7 @@ Windows için oyun ve bilgisayar yönetim merkezi. Oyun kütüphanen, kayıt yed
 - Anahtarlar ve oturum bilgileri Windows Kimlik Bilgisi Yöneticisi'nde saklanır, düz dosyaya hiç yazılmaz.
 - Uygulamanın kendisi hiçbir zaman yönetici olarak çalışmaz. Yönetici izni gereken değişikliklerde (DNS ayarları, isteğe bağlı servisler) Windows'un onay penceresi bir kez çıkar.
 - **İsteğe bağlı servisler:** DPI motoru ve fan kontrolü Windows servisi olarak çalışır. **Ayarlar → Sistem servisleri** bölümünden sen kurmadıkça kapalıdır, aynı yerden kaldırabilirsin.
+- **ClawdStage** ayrıca indirilir; sen kurup açmadan ve onay vermeden çalışmaz. Çalışırken proje klasörünün adı ve Claude Code'un ne yaptığı Discord profilinde görünür. Kartta neyin görüneceğini sen seçersin; istemlerin, komutların ve dosya içeriklerin hiç görünmez. Kartın resimleri jsDelivr'den gelir.
 
 ## Kaynak koddan derleme
 
@@ -69,14 +71,13 @@ pnpm tauri build     # kurucuyu derler
 
 Denetimler: `pnpm build`, `pnpm test` ve `src-tauri` içinde `cargo test --workspace` / `cargo clippy --workspace --all-targets`.
 
-Mimari ve tasarım kararları: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-
 ## Üçüncü taraf bileşenler
 
 - [librqbit](https://github.com/ikatson/rqbit): BitTorrent motoru.
 - [arc-unpacker](https://github.com/JoeyKhd/arc-unpacker) (MIT / Apache-2.0): sessiz kurulum motoru [bunun bir fork'udur](https://github.com/yilmaz-mert/arc-unpacker).
 - [WinDivert](https://reqrypt.org/windivert.html) (LGPL-3.0): yalnızca isteğe bağlı DPI servisinin kullandığı paket sürücüsü.
 - [PawnIO](https://pawnio.eu/): yalnızca isteğe bağlı fan servisinin kullandığı donanım erişim sürücüsü.
+- [ClawdStage](https://github.com/yilmaz-mert/clawdstage) (MIT): kurucunun içinde yoktur, yalnızca sen kurarsan indirilir.
 - [Ludusavi listesi](https://github.com/mtkennerly/ludusavi-manifest): oyunların kayıt yerleri.
 - [SteamGridDB](https://www.steamgriddb.com/) ve [PCGamingWiki](https://www.pcgamingwiki.com/): görseller ve oyun bilgileri.
 

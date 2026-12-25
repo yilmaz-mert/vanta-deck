@@ -227,10 +227,10 @@ function Session({ game, startedAt }: { game: Game; startedAt: number }) {
   const awaited = useLibrary((s) => game.id in s.awaiting);
   return (
     <div className="mt-auto">
-      <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
         <InkArt name="statePlaying" width={16} className="text-brand" />
-        <span className="truncate">{awaited ? t.awaiting(awaitedFrom(game)) : t.playing}</span>
-      </p>
+        <p className="truncate">{awaited ? t.awaiting(awaitedFrom(game)) : t.playing}</p>
+      </div>
       <p className="numeric mt-1.5 text-[28px] leading-none tracking-[-0.02em] text-foreground">
         {/* No clock before the game is there; its place is kept. */}
         {awaited ? <span className="text-faint">—</span> : <SessionClock startedAt={startedAt} />}

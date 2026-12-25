@@ -30,6 +30,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 - **Automation:** rules such as "when a game starts, pause downloads and switch the power plan", undone when the game closes. Game mode does all of it in one click from the tray.
 - **Network:** encrypted DNS (DNS over HTTPS) with Windows' own client, and an optional DPI bypass engine.
 - **Hardware:** live temperatures, clocks and loads, plus fan curves on supported motherboards.
+- **ClawdStage (optional):** shows on your Discord profile what [Claude Code](https://claude.com/claude-code) is doing. Installed from **Settings → Dev Mode**.
 
 **Everywhere**
 - Command palette (`Ctrl+K`), a tray panel, dark and light themes with accent colours, English and Turkish.
@@ -50,6 +51,7 @@ A gaming and power-user command center for Windows. Your game library, cloud sav
 - Keys and sign-in tokens are kept in Windows Credential Manager, never in plain files.
 - The app itself never runs as administrator. Changes that need admin rights (DNS settings, the optional services) ask once through Windows' UAC prompt.
 - **Optional services:** the DPI engine and fan control run as Windows services. They are off until you install them in **Settings → System services**, and can be removed there.
+- **ClawdStage** is a separate download and stays off until you install it, switch it on and agree. Then your project folder's name and what Claude Code is doing are visible on your Discord profile. You choose what the card shows; your prompts, commands and file contents never appear. The card's pictures come from jsDelivr.
 
 ## Build from source
 
@@ -69,14 +71,13 @@ pnpm tauri build     # build the installer
 
 Checks: `pnpm build`, `pnpm test`, and `cargo test --workspace` / `cargo clippy --workspace --all-targets` in `src-tauri`.
 
-Architecture and design decisions: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (in Turkish).
-
 ## Third-party components
 
 - [librqbit](https://github.com/ikatson/rqbit): BitTorrent engine.
 - [arc-unpacker](https://github.com/JoeyKhd/arc-unpacker) (MIT / Apache-2.0): the silent install engine is [a fork of it](https://github.com/yilmaz-mert/arc-unpacker).
 - [WinDivert](https://reqrypt.org/windivert.html) (LGPL-3.0): packet driver used only by the optional DPI service.
 - [PawnIO](https://pawnio.eu/): hardware access driver used only by the optional fan service.
+- [ClawdStage](https://github.com/yilmaz-mert/clawdstage) (MIT): not part of the installer, downloaded only if you install it.
 - [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest): save locations.
 - [SteamGridDB](https://www.steamgriddb.com/) and [PCGamingWiki](https://www.pcgamingwiki.com/): artwork and game details.
 
