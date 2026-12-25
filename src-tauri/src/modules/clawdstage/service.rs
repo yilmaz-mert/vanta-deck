@@ -5,8 +5,12 @@
 //! what an older one still says is dropped. [`Engine::watch`] sees each one
 //! end and is the only place that settles how it went.
 //!
-//! Nothing here runs by itself while the module is off: no process, no timer,
-//! no request. The process is told to end by closing its input ([`Input`])
+//! A newer version takes the place of this one only when the user says so
+//! ([`Engine::update`]). The old files stay until it has said hello once;
+//! [`Engine::start`] puts them back when it does not, also at a later start.
+//!
+//! Nothing here runs by itself while the module is off: no process and no
+//! request. The process is told to end by closing its input ([`Input`])
 //! and is never killed: killed, it would leave its hooks behind, and Claude
 //! Code would show an error for every event.
 
@@ -14,15 +18,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{Notify, watch};
 
 use super::api::Api;
-use super::lock::Download;
-use super::model::{CardChanges, ClawdstageError, ClawdstageState, Phase, Problem};
-use super::package::Package;
+use super::lock::{Download, Lock};
+use super::model::{CardChanges, ClawdstageError, ClawdstageState, Phase, Problem, UpdateOffer};
+use super::package::{self, Package};
 use super::process::{self, Ending, Greeting, Input, words};
+use super::release::{self, Found, Release};
 use super::repo::{self, Switches};
 use crate::core::busy::{Busy, BusyKind};
 use crate::core::db::Db;
@@ -33,6 +38,8 @@ use crate::core::sidecar::LockedBinary;
 /// The outside world: the download, and the program itself.
 pub trait Machine: Send + Sync + 'static {
     fn fetch(&self, download: &Download) -> impl Future<Output = AppResult<Vec<u8>>> + Send;
+    /// The note of the newest release, and its signature.
+    fn newest(&self) -> impl Future<Output = AppResult<(Vec<u8>, Vec<u8>)>> + Send;
     fn command(&self, program: &Path, args: &[&str]) -> Command;
 }
 
@@ -49,6 +56,8 @@ pub struct Limits {
     /// Until `hooks uninstall` is done, and between its tries.
     pub uninstall: Duration,
     pub uninstall_pause: Duration,
+    /// An update has to run this long before the version before it is let go.
+    pub proof: Duration,
 }
 
 pub const LIMITS: Limits = Limits {
@@ -57,6 +66,7 @@ pub const LIMITS: Limits = Limits {
     port: Duration::from_secs(2),
     uninstall: Duration::from_secs(15),
     uninstall_pause: Duration::from_millis(500),
+    proof: Duration::from_secs(2),
 };
 const UNINSTALL_TRIES: u32 = 3;
 /// A second click waits this long for the first.
@@ -64,6 +74,8 @@ const TURN_WAIT: Duration = Duration::from_secs(3);
 /// The greeting may still be on its way when the process has ended. Not waited
 /// for longer: a program it started can hold its output open.
 const LAST_GREETING: Duration = Duration::from_millis(500);
+/// Not asked for a newer version again within this time.
+const LOOK_GAP: Duration = Duration::from_secs(10 * 60);
 const PAUSE_TRIES: u32 = 3;
 const PAUSE_AGAIN: Duration = Duration::from_millis(300);
 
@@ -93,6 +105,19 @@ struct Held {
     paused_by_user: bool,
     /// Started again after a crash; once, until the user switches it on again.
     revived: bool,
+    /// The newest release, whether or not it is newer than ours.
+    newest: Option<Found>,
+    looked: Option<Instant>,
+    /// The version it is being updated to.
+    updating: Option<String>,
+}
+
+impl Held {
+    /// The newer version, for one who has `current` and is to run it.
+    fn offer(&self, current: &Lock, switches: Switches, installed: bool) -> Option<UpdateOffer> {
+        let found = self.newest.as_ref().filter(|found| installed && switches.enabled && switches.agreed && found.is_newer_than(&current.version))?;
+        Some(UpdateOffer { version: found.version().to_owned(), needs_app: matches!(found, Found::NeedsApp { .. }) })
+    }
 }
 
 /// A process, from its start until it has ended.
@@ -125,7 +150,7 @@ impl Run {
 
 impl<M: Machine> Engine<M> {
     pub fn new(db: Db, busy: Busy, package: Package, settings_dir: PathBuf, machine: M, limits: Limits) -> Self {
-        let held = Held { phase: Phase::Off, problem: None, run: None, starts: 0, paused_by_user: false, revived: false };
+        let held = Held { phase: Phase::Off, problem: None, run: None, starts: 0, paused_by_user: false, revived: false, newest: None, looked: None, updating: None };
         Self {
             db,
             busy,
@@ -199,18 +224,19 @@ impl<M: Machine> Engine<M> {
     pub async fn state(&self) -> AppResult<ClawdstageState> {
         let asked = self.held().run.as_ref().and_then(|run| Some((run.number, run.api.clone()?)));
         let answer = match asked {
-            Some((number, api)) => Some((number, api.live(&self.package.lock.assets).await)),
+            Some((number, api)) => Some((number, api.live(&self.package.lock().assets).await)),
             None => None,
         };
         let switches = self.switches().await?;
-        let package = Arc::clone(&self.package);
-        let installed = blocking(move || Ok(package.is_there())).await?;
+        let (installed, lock) = self.on_disk().await?;
         let paused_by_game = switches.pause_in_games && self.game_runs();
         let held = self.held();
         let mut state = ClawdstageState {
             installed,
-            version: self.package.lock.version.clone(),
-            download_bytes: self.package.lock.size(),
+            version: lock.version.clone(),
+            download_bytes: lock.size(),
+            update: held.offer(&lock, switches, installed),
+            updating: held.updating.clone(),
             phase: held.phase,
             problem: held.problem.clone(),
             enabled: switches.enabled,
@@ -232,6 +258,12 @@ impl<M: Machine> Engine<M> {
             }
         }
         Ok(state)
+    }
+
+    /// Whether some version is there, and which one belongs there.
+    async fn on_disk(&self) -> AppResult<(bool, Arc<Lock>)> {
+        let package = Arc::clone(&self.package);
+        blocking(move || Ok((package.is_there(), package.lock()))).await
     }
 
     /// Downloads the pinned files and puts them in place. Starts nothing,
@@ -256,21 +288,139 @@ impl<M: Machine> Engine<M> {
 
     async fn download(&self) -> AppResult<()> {
         self.show(Phase::Installing, None);
+        let package = Arc::clone(&self.package);
+        // Not what it was a while ago: the note may have gone with the folder.
+        let lock = blocking(move || package.look()).await?;
+        let files = self.fetch_all(&lock).await?;
+        let version = lock.version.clone();
+        let package = Arc::clone(&self.package);
+        blocking(move || package.place(&lock, &files)).await?;
+        tracing::info!(version, "ClawdStage is installed");
+        Ok(())
+    }
+
+    async fn fetch_all(&self, lock: &Lock) -> AppResult<Vec<Vec<u8>>> {
         let mut files = Vec::new();
-        for download in self.package.lock.downloads() {
+        for download in lock.downloads() {
             files.push(self.machine.fetch(download).await?);
         }
+        Ok(files)
+    }
+
+    /// Asks for a newer version: only while it is on, and not again and again.
+    /// No answer is no error; the next time will do.
+    pub async fn look_for_update(&self) -> AppResult<()> {
+        let switches = self.switches().await?;
+        if !(switches.enabled && switches.agreed && self.on_disk().await?.0) {
+            return Ok(());
+        }
+        {
+            let mut held = self.held();
+            if held.updating.is_some() || held.looked.is_some_and(|looked| looked.elapsed() < LOOK_GAP) {
+                return Ok(());
+            }
+            held.looked = Some(Instant::now());
+        }
+        let found = match self.machine.newest().await {
+            Ok((note, signature)) => release::read(note, signature, self.package.trust(), self.package.ours()),
+            // Offline, or a release without a note.
+            Err(err) => {
+                tracing::debug!(error = %err, "could not ask for a newer ClawdStage");
+                return Ok(());
+            }
+        };
+        match found {
+            Ok(found) => self.held().newest = Some(found),
+            Err(why) => tracing::warn!(why, "the note of the newest ClawdStage does not count"),
+        }
+        Ok(())
+    }
+
+    /// The newer version that can be had. Asks nobody, not even ClawdStage.
+    async fn update_to_be_had(&self) -> AppResult<Option<String>> {
+        let switches = self.switches().await?;
+        let (installed, lock) = self.on_disk().await?;
+        let offer = self.held().offer(&lock, switches, installed);
+        Ok(offer.filter(|offer| !offer.needs_app).map(|offer| offer.version))
+    }
+
+    /// The same, if the user was not told of it.
+    pub async fn untold_update(&self) -> AppResult<Option<String>> {
+        let Some(version) = self.update_to_be_had().await? else { return Ok(None) };
+        let told = self.db.run(repo::update_told).await?;
+        Ok(Some(version).filter(|version| *version != told))
+    }
+
+    /// The same, once: from now on the user knows.
+    pub async fn update_notice(&self) -> AppResult<Option<String>> {
+        let Some(version) = self.update_to_be_had().await? else { return Ok(None) };
+        let news = version.clone();
+        Ok(self.db.run(move |conn| repo::tell_update(conn, &news)).await?.then_some(version))
+    }
+
+    /// Puts the newer version in the place of this one, and starts it. This
+    /// one runs on until everything is downloaded.
+    pub async fn update(self: &Arc<Self>) -> AppResult<()> {
+        let (_, ours) = self.on_disk().await?;
+        let release = {
+            let mut held = self.held();
+            if held.updating.is_some() {
+                return Err(ClawdstageError::Busy.into());
+            }
+            let Some(Found::Fits(release)) = held.newest.clone().filter(|found| found.is_newer_than(&ours.version)) else { return Ok(()) };
+            held.updating = Some(release.lock.version.clone());
+            *release
+        };
+        let done = self.update_to(release).await;
+        self.held().updating = None;
+        if let Err(err) = &done {
+            tracing::warn!(error = %err, "ClawdStage could not be updated");
+        }
+        done
+    }
+
+    async fn update_to(self: &Arc<Self>, release: Release) -> AppResult<()> {
+        let files = self.fetch_all(&release.lock).await?;
+        package::check(&release.lock, &files)?;
+        let version = release.lock.version.clone();
+        let _turn = self.my_turn().await?;
+        // Switched off or removed in the meantime: then nothing is to change.
+        let switches = self.switches().await?;
+        if self.closing.load(Ordering::SeqCst) || !(switches.enabled && switches.agreed) || !self.on_disk().await?.0 {
+            return Ok(());
+        }
+        self.stop().await?;
         let package = Arc::clone(&self.package);
-        blocking(move || package.place(&files)).await?;
-        tracing::info!(version = %self.package.lock.version, "ClawdStage is installed");
+        let placed = blocking(move || package.replace(&release, &files)).await;
+        self.held().revived = false;
+        self.start().await;
+        placed?;
+        if self.package.lock().version != version {
+            return Err(ClawdstageError::UpdateFailed.into());
+        }
+        // It did not start and the old one could not come back yet; the page
+        // says why. The port is taken for either of them.
+        let taken = ClawdstageError::PortTaken.code();
+        if !self.closing.load(Ordering::SeqCst) && self.held().problem.as_ref().is_some_and(|problem| problem.code != taken) {
+            return Err(ClawdstageError::StartFailed.into());
+        }
+        tracing::info!(version, "ClawdStage is updated");
         Ok(())
     }
 
     /// The pinned program, held; downloaded first when it is missing or older.
+    /// An update that broke off half way is undone before that.
     async fn program(&self) -> AppResult<LockedBinary> {
         let open = || {
             let package = Arc::clone(&self.package);
-            blocking(move || package.open())
+            blocking(move || {
+                let program = package.open()?;
+                if program.is_none() && package.has_old() {
+                    package.restore()?;
+                    return package.open();
+                }
+                Ok(program)
+            })
         };
         if let Some(program) = open().await? {
             return Ok(program);
@@ -348,9 +498,32 @@ impl<M: Machine> Engine<M> {
         Ok(())
     }
 
-    /// Needs the turn. How it went is in [`Held`].
+    /// Needs the turn. How it went is in [`Held`]. An update that has never
+    /// run and does not now makes way for the version before it.
     async fn start(self: &Arc<Self>) {
-        if let Err(problem) = self.try_start().await {
+        let mut started = self.try_start().await;
+        if self.has_old().await {
+            if started.is_ok() {
+                started = self.proved().await;
+            }
+            match &started {
+                Err(problem) if self.may_go_back(problem).await => {
+                    tracing::warn!(code = %problem.code.code, "the updated ClawdStage did not start; the one before comes back");
+                    started = match self.go_back().await {
+                        Ok(()) => self.try_start().await,
+                        Err(err) => Err(Problem::of(&err)),
+                    };
+                }
+                Ok(()) if self.held().phase == Phase::Running => {
+                    let package = Arc::clone(&self.package);
+                    if let Err(err) = blocking(move || package.forget_old()).await {
+                        tracing::warn!(error = %err, "the files of the ClawdStage before are still there");
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Err(problem) = started {
             // The code only: the detail can name a folder of the user's.
             tracing::warn!(code = %problem.code.code, "ClawdStage did not start");
             // Switched off meanwhile: that is why, and nothing is wrong.
@@ -363,6 +536,44 @@ impl<M: Machine> Engine<M> {
             };
             held.problem = Some(problem).filter(|_| !off);
         }
+    }
+
+    async fn has_old(&self) -> bool {
+        let package = Arc::clone(&self.package);
+        blocking(move || Ok(package.has_old())).await.unwrap_or(false)
+    }
+
+    /// Saying hello is not enough: one that ends right after it does not work.
+    async fn proved(&self) -> Result<(), Problem> {
+        let run = self.held().run.clone();
+        if let Some(run) = run {
+            run.ends_within(self.limits.proof).await;
+        }
+        let held = self.held();
+        match (&held.run, held.phase) {
+            (None, Phase::Failed) => Err(held.problem.clone().unwrap_or_else(|| ClawdstageError::Crashed.into())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `problem` can be the update's. Not a taken port, not an older
+    /// process that is still there, and nothing we wanted ourselves.
+    async fn may_go_back(&self, problem: &Problem) -> bool {
+        let others = [ClawdstageError::PortTaken.code(), ClawdstageError::StillClosing.code()];
+        !others.contains(&problem.code) && !self.closing.load(Ordering::SeqCst) && self.switches().await.is_ok_and(|switches| switches.enabled) && self.has_old().await
+    }
+
+    /// While it runs its files cannot be changed: one that was given up gets
+    /// some more time to end.
+    async fn go_back(&self) -> AppResult<()> {
+        let run = self.held().run.clone();
+        if let Some(run) = run
+            && !run.ends_within(self.limits.greeting).await
+        {
+            return Err(ClawdstageError::StillClosing.into());
+        }
+        let package = Arc::clone(&self.package);
+        blocking(move || package.restore()).await
     }
 
     async fn try_start(self: &Arc<Self>) -> Result<(), Problem> {
@@ -463,7 +674,7 @@ impl<M: Machine> Engine<M> {
         }
         // Only it knows whether it still has the user's yes: `hooks uninstall`
         // (our uninstaller, another ClawdStage) takes it back behind our back.
-        let agreed = install_hooks || api.live(&self.package.lock.assets).await.map_or(true, |live| live.hooks_agreed);
+        let agreed = install_hooks || api.live(&self.package.lock().assets).await.map_or(true, |live| live.hooks_agreed);
         if let Some(run) = self.held().run.as_mut().filter(|run| run.number == number) {
             run.settles_hooks = agreed;
         }
@@ -512,6 +723,7 @@ impl<M: Machine> Engine<M> {
             if let Err(err) = engine.note(move |switches| switches.unclean = unclean).await {
                 tracing::warn!(error = %err, "could not note how ClawdStage ended");
             }
+            let mut late = false;
             {
                 let mut held = engine.held();
                 let asked = held.run.take_if(|run| run.number == number).is_some_and(|run| run.asked);
@@ -524,10 +736,12 @@ impl<M: Machine> Engine<M> {
                 } else if held.phase == Phase::Stopping {
                     // Its start was given up; what was wrong with it stays on the page.
                     held.phase = if held.problem.is_some() { Phase::Failed } else { Phase::Off };
+                    late = true;
                 }
             }
             settle.send_replace(true);
-            if greeted {
+            // An update that hung kept the old one from coming back until now.
+            if greeted || late && engine.has_old().await {
                 engine.ended.notify_one();
             }
         });
@@ -738,7 +952,7 @@ mod tests {
     use crate::core::busy::BusyItem;
     use crate::core::test_support::{scratch, shell};
     use crate::modules::clawdstage::api::tests::{Asked, server};
-    use crate::modules::clawdstage::package::tests::package;
+    use crate::modules::clawdstage::package::tests::{package, release};
 
     /// `cmd` in the place of the program. `behaves` is the script of each start,
     /// the last one from then on; `%HELLO%` stands for the greeting.
@@ -751,15 +965,36 @@ mod tests {
         meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         log: Mutex<Vec<String>>,
         fetches: AtomicU32,
+        /// The newest release and its files; without one there is no answer.
+        newest: Mutex<Option<(Release, Vec<Vec<u8>>)>>,
+        looks: AtomicU32,
+        /// Holds the next download until it is told to go on.
+        hold: Mutex<Option<Arc<Notify>>>,
     }
 
     const GOOD: &str = "%HELLO%& set /p x=& exit 0";
     const PORT: &str = "echo 2026-12-25T10:00:00Z ERROR ClawdStage seems to be running already: port 47650 is taken>&2& exit 1";
 
     impl Machine for Fake {
-        async fn fetch(&self, _: &Download) -> AppResult<Vec<u8>> {
+        async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
+            let hold = self.hold.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(hold) = hold {
+                hold.notified().await;
+            }
             let n = self.fetches.fetch_add(1, Ordering::SeqCst) as usize;
+            if let Some((release, files)) = self.newest.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+                && let Some(n) = release.lock.downloads().position(|file| file.url == download.url)
+            {
+                return Ok(files.get(n).cloned().unwrap_or_default());
+            }
             Ok(self.files.get(n % self.files.len()).cloned().unwrap_or_default())
+        }
+
+        async fn newest(&self) -> AppResult<(Vec<u8>, Vec<u8>)> {
+            self.looks.fetch_add(1, Ordering::SeqCst);
+            let newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
+            let (release, _) = newest.as_ref().ok_or_else(|| std::io::Error::other("404"))?;
+            Ok((release.note.clone(), release.signature.clone()))
         }
 
         fn command(&self, _: &Path, args: &[&str]) -> Command {
@@ -793,6 +1028,7 @@ mod tests {
         port: Duration::from_millis(50),
         uninstall: Duration::from_secs(10),
         uninstall_pause: Duration::from_millis(20),
+        proof: Duration::from_millis(500),
     };
 
     impl World {
@@ -810,7 +1046,7 @@ mod tests {
             let settings = root.join("ClawdStage");
             std::fs::create_dir_all(&settings)?;
             std::fs::write(settings.join("settings.json"), "{}")?;
-            let machine = Fake { port, files, behaves: Mutex::new(behaves.to_vec()), uninstall, meanwhile: Mutex::default(), log: Mutex::default(), fetches: AtomicU32::new(0) };
+            let machine = Fake { port, files, behaves: Mutex::new(behaves.to_vec()), uninstall, meanwhile: Mutex::default(), log: Mutex::default(), fetches: AtomicU32::new(0), newest: Mutex::default(), looks: AtomicU32::new(0), hold: Mutex::default() };
             let engine = Arc::new(Engine::new(Db::open_in_memory()?, busy, package, settings, machine, limits));
             Ok(Self { root, engine, asked, playing })
         }
@@ -849,6 +1085,32 @@ mod tests {
         /// What ClawdStage answers next.
         fn say(&self, status: u16, body: &str) {
             self.asked.answers.lock().unwrap_or_else(PoisonError::into_inner).push_back((status, body.to_owned()));
+        }
+
+        /// ClawdStage has a new release, and it was looked for.
+        async fn offered(&self, version: &str) -> AppResult<()> {
+            *self.engine.machine.newest.lock().unwrap_or_else(PoisonError::into_inner) = Some(release(version, version)?);
+            self.engine.held().looked = None;
+            self.engine.look_for_update().await?;
+            assert_eq!(self.offer().await?.as_deref(), Some(version));
+            Ok(())
+        }
+
+        async fn offer(&self) -> AppResult<Option<String>> {
+            Ok(self.engine.state().await?.update.map(|offer| offer.version))
+        }
+
+        fn looks(&self) -> u32 {
+            self.engine.machine.looks.load(Ordering::SeqCst)
+        }
+
+        /// The version and what its program is.
+        async fn has(&self) -> AppResult<(String, String)> {
+            Ok((self.engine.state().await?.version, std::fs::read_to_string(self.engine.package.program())?))
+        }
+
+        fn ours(&self) -> (String, String) {
+            (self.engine.package.ours().version.clone(), "program".into())
         }
 
         async fn done(self) -> AppResult<()> {
@@ -1259,6 +1521,224 @@ mod tests {
         gate.notify_one();
         let late = late.await.map_err(std::io::Error::other)??;
         assert_eq!((late.phase, late.live.is_none()), (Phase::Running, true));
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn a_newer_version_is_looked_for_only_while_it_is_on_and_told_once() -> AppResult<()> {
+        let world = World::new(&[GOOD]).await?;
+        world.engine.look_for_update().await?;
+        world.engine.install().await?;
+        world.engine.look_for_update().await?;
+        assert_eq!(world.looks(), 0, "neither when it is not there nor when it is off");
+        world.engine.switch(true, true).await?;
+        world.engine.look_for_update().await?;
+        world.engine.look_for_update().await?;
+        assert_eq!((world.looks(), world.offer().await?), (1, None), "no answer is no error, and is not asked for again at once");
+        world.offered("9.0.0").await?;
+        assert_eq!(world.engine.untold_update().await?.as_deref(), Some("9.0.0"));
+        assert_eq!(world.engine.update_notice().await?.as_deref(), Some("9.0.0"));
+        assert_eq!((world.engine.update_notice().await?, world.engine.untold_update().await?), (None, None));
+        world.offered("9.0.1").await?;
+        assert_eq!(world.engine.update_notice().await?.as_deref(), Some("9.0.1"));
+        world.engine.switch(false, false).await?;
+        assert_eq!(world.offer().await?, None);
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn an_older_a_forged_and_a_too_new_one_are_no_offer() -> AppResult<()> {
+        let world = World::on(&[GOOD]).await?;
+        let (mut other, files) = release("0.0.1", "old")?;
+        let look = async |release: &Release| -> AppResult<()> {
+            *world.engine.machine.newest.lock().unwrap_or_else(PoisonError::into_inner) = Some((release.clone(), files.clone()));
+            world.engine.held().looked = None;
+            world.engine.look_for_update().await
+        };
+        look(&other).await?;
+        assert_eq!(world.offer().await?, None);
+        (other, _) = release("9.0.0", "new")?;
+        other.signature = b"forged".to_vec();
+        look(&other).await?;
+        assert_eq!(world.offer().await?, None);
+        other.note = br#"{"contract":2,"version":"9.0.0"}"#.to_vec();
+        other.signature = b"signed".to_vec();
+        look(&other).await?;
+        assert!(world.engine.state().await?.update.is_some_and(|offer| offer.needs_app));
+        assert_eq!(world.engine.update_notice().await?, None);
+        world.engine.update().await?;
+        assert_eq!((world.has().await?, world.log().len()), (world.ours(), 1), "nothing it could do");
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn an_update_takes_its_place_and_stays() -> AppResult<()> {
+        let world = World::on(&[GOOD]).await?;
+        world.engine.pause(true).await?;
+        world.offered("9.0.0").await?;
+        let gate = Arc::new(Notify::new());
+        *world.engine.machine.hold.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&gate));
+        let engine = Arc::clone(&world.engine);
+        let updating = tokio::spawn(async move { engine.update().await });
+        while world.engine.state().await?.updating.as_deref() != Some("9.0.0") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!((world.phase().await?, world.has().await?), (Phase::Running, world.ours()), "it runs while the new one is downloaded");
+        assert!(world.engine.update().await.is_err(), "one at a time");
+        gate.notify_one();
+        updating.await.map_err(std::io::Error::other)??;
+        let state = world.engine.state().await?;
+        assert_eq!((state.phase, state.update, state.updating, state.paused_by_user), (Phase::Running, None, None, true));
+        assert_eq!(world.has().await?, ("9.0.0".into(), "9.0.0".into()));
+        assert!(!world.engine.package.has_old());
+        assert_eq!(world.log(), ["managed --install-hooks", "managed"], "the yes is not asked for again");
+        world.engine.switch(false, false).await?;
+        world.engine.switch(true, false).await?;
+        assert_eq!((world.phase().await?, world.has().await?.0.as_str()), (Phase::Running, "9.0.0"));
+        // Removed, and installed from the start again.
+        world.engine.remove(false).await?;
+        assert!(!world.root.join("VantaDeck").exists());
+        world.engine.install().await?;
+        assert_eq!(world.has().await?, world.ours());
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn an_update_that_does_not_start_makes_way_for_the_old_one() -> AppResult<()> {
+        // The last one works for a moment.
+        for bad in ["exit 1", "%HELLO%& exit 1", "%HELLO%& ping -n 1 -w 200 127.0.0.1 >nul& exit 1"] {
+            let world = World::on(&[GOOD, bad, GOOD]).await?;
+            world.offered("9.0.0").await?;
+            let failed = world.engine.update().await.err().and_then(|err| err.code()).map(|code| code.code);
+            assert_eq!(failed.as_deref(), Some("clawdstage.updateFailed"), "{bad}");
+            assert_eq!((world.phase().await?, world.has().await?), (Phase::Running, world.ours()));
+            assert!(!world.engine.package.has_old() && world.engine.state().await?.updating.is_none());
+            assert_eq!(world.offer().await?.as_deref(), Some("9.0.0"), "it can be tried again");
+            world.done().await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_download_that_is_not_the_signed_one_changes_nothing() -> AppResult<()> {
+        let world = World::on(&[GOOD]).await?;
+        world.offered("9.0.0").await?;
+        if let Some((_, files)) = world.engine.machine.newest.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            files.reverse();
+        }
+        assert!(world.engine.update().await.is_err());
+        assert_eq!((world.phase().await?, world.has().await?, world.log().len()), (Phase::Running, world.ours(), 1), "it was not even stopped");
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_not_the_updates_fault_and_its_first_start_can_come_later() -> AppResult<()> {
+        let world = World::on(&[GOOD, PORT, "exit 1", GOOD]).await?;
+        world.offered("9.0.0").await?;
+        world.engine.update().await?;
+        assert_eq!((world.code().await?.as_str(), world.has().await?.0.as_str()), ("clawdstage.portTaken", "9.0.0"));
+        assert!(world.engine.package.has_old(), "it has not proved itself");
+        // At the next start of Vanta Deck it turns out not to work.
+        world.engine.resume().await?;
+        assert_eq!((world.phase().await?, world.has().await?), (Phase::Running, world.ours()));
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn an_update_that_broke_off_is_finished_or_undone() -> AppResult<()> {
+        let world = World::on(&[GOOD]).await?;
+        world.offered("9.0.0").await?;
+        world.engine.stop().await?;
+        let (nine, files) = release("9.0.0", "9.0.0")?;
+        world.engine.package.replace(&nine, &files)?;
+        world.engine.resume().await?;
+        assert_eq!((world.phase().await?, world.has().await?.0.as_str()), (Phase::Running, "9.0.0"), "everything was there");
+
+        // The note of the next one with the signature of this one, and half a program.
+        let (next, files) = release("9.1.0", "9.1.0")?;
+        let fetched = world.engine.machine.fetches.load(Ordering::SeqCst);
+        for (file, bytes) in [(release::NOTE, next.note.clone()), (release::NOTE_SIGNATURE, b"of another".to_vec()), ("clawdstage-cli.exe", b"half".to_vec())] {
+            world.engine.stop().await?;
+            world.engine.package.replace(&next, &files)?;
+            std::fs::write(world.engine.package.dir.join(file), bytes)?;
+            if file == release::NOTE {
+                std::fs::write(world.engine.package.dir.join(release::NOTE_SIGNATURE), "of another")?;
+            }
+            world.engine.resume().await?;
+            assert_eq!((world.phase().await?, world.has().await?), (Phase::Running, ("9.0.0".into(), "9.0.0".into())), "{file}");
+        }
+        assert_eq!(world.engine.machine.fetches.load(Ordering::SeqCst), fetched, "for that nothing has to be downloaded");
+        world.done().await
+    }
+
+    /// It neither says hello nor ends when it is told to.
+    #[tokio::test]
+    async fn an_update_that_hangs_is_no_success_and_goes_once_it_has_ended() -> AppResult<()> {
+        let limits = Limits { greeting: Duration::from_millis(400), end: Duration::from_millis(300), ..QUICK };
+        let world = World::with(&[GOOD, "ping -n 4 127.0.0.1 >nul& exit 0", "exit 1", GOOD], "exit 0", limits).await?;
+        world.engine.install().await?;
+        world.engine.switch(true, true).await?;
+        let engine = Arc::clone(&world.engine);
+        let reviving = tokio::spawn(async move { engine.revive().await });
+        world.offered("9.0.0").await?;
+        assert!(world.engine.update().await.is_err());
+        assert!(world.engine.package.has_old());
+        world.until(Phase::Running).await?;
+        assert_eq!(world.has().await?, world.ours());
+        reviving.abort();
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn installed_again_after_its_folder_was_deleted_it_is_the_first_version() -> AppResult<()> {
+        let world = World::on(&[GOOD]).await?;
+        world.offered("9.0.0").await?;
+        world.engine.update().await?;
+        world.engine.switch(false, false).await?;
+        std::fs::remove_dir_all(world.root.join("VantaDeck"))?;
+        world.engine.install().await?;
+        assert_eq!(world.has().await?, world.ours());
+        world.done().await
+    }
+
+    #[tokio::test]
+    async fn what_the_user_does_meanwhile_comes_first() -> AppResult<()> {
+        for removes in [false, true] {
+            let world = World::on(&[GOOD]).await?;
+            world.offered("9.0.0").await?;
+            let gate = Arc::new(Notify::new());
+            *world.engine.machine.hold.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&gate));
+            let engine = Arc::clone(&world.engine);
+            let updating = tokio::spawn(async move { engine.update().await });
+            while world.engine.state().await?.updating.is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if removes { world.engine.remove(false).await? } else { world.engine.switch(false, false).await? }
+            gate.notify_one();
+            updating.await.map_err(std::io::Error::other)??;
+            let state = world.engine.state().await?;
+            assert_eq!((state.phase, state.installed, state.version, state.updating), (Phase::Off, !removes, world.ours().0, None));
+            assert_eq!(world.log().len(), 1);
+            world.done().await?;
+        }
+        Ok(())
+    }
+
+    /// The app ends while the new one starts: it is not taken for one that does not work.
+    #[tokio::test]
+    async fn the_end_of_the_app_in_an_update_undoes_nothing() -> AppResult<()> {
+        let world = World::on(&[GOOD, "set /p x=& exit 0"]).await?;
+        world.offered("9.0.0").await?;
+        let engine = Arc::clone(&world.engine);
+        let updating = tokio::spawn(async move { engine.update().await });
+        world.until(Phase::Starting).await?;
+        while world.engine.held().run.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        world.engine.shutdown().await;
+        updating.await.map_err(std::io::Error::other)??;
+        assert_eq!(world.has().await?.0, "9.0.0");
+        assert!(world.engine.package.has_old() && world.engine.held().run.is_none());
         world.done().await
     }
 

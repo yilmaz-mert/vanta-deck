@@ -44,9 +44,22 @@
         Sleep 500
       ${Next}
       Delete "$0\clawdstage-cli.exe.new"
+      Delete "$0\clawdstage-cli.exe.old"
+      Delete "$0\clawdstage.json"
+      Delete "$0\clawdstage.json.new"
+      Delete "$0\clawdstage.json.old"
+      Delete "$0\clawdstage.json.sig"
+      Delete "$0\clawdstage.json.sig.new"
+      Delete "$0\clawdstage.json.sig.old"
       Delete "$0\THIRD-PARTY-LICENSES.txt"
+      Delete "$0\THIRD-PARTY-LICENSES.txt.new"
+      Delete "$0\THIRD-PARTY-LICENSES.txt.old"
       Delete "$0\RUST-STANDARD-LIBRARY-LICENSES.html"
+      Delete "$0\RUST-STANDARD-LIBRARY-LICENSES.html.new"
+      Delete "$0\RUST-STANDARD-LIBRARY-LICENSES.html.old"
       Delete "$0\LICENSE.txt"
+      Delete "$0\LICENSE.txt.new"
+      Delete "$0\LICENSE.txt.old"
       ; Each only when it is empty.
       RMDir "$0"
       RMDir "$LOCALAPPDATA\VantaDeck\modules"

@@ -18,6 +18,7 @@ import { getT } from "@/i18n";
 import { type CompletedDownload, events, ipc, type MissedEvent } from "@/lib/tauri";
 import { ruleNotice } from "./automation";
 import { useCatalog } from "./catalog";
+import { useClawdstageUpdate } from "./clawdstage-update";
 import { backupNotice, linkedNotice, useCloud } from "./cloud";
 import { saveNotes, useExtrasDrafts } from "./extras-drafts";
 import { useGameMove } from "./game-move";
@@ -83,6 +84,8 @@ function busyHere(): boolean {
     // The setup files of a deleted game go from here too, and its outcome is told here.
     useUninstall.getState().working !== null ||
     useUninstall.getState().wiping !== null ||
+    // Whether the new ClawdStage works is told here.
+    useClawdstageUpdate.getState().running ||
     // The user is at Google's page in the browser; the outcome is told here.
     useCloud.getState().connectBusy
   );

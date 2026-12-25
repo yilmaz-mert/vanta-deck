@@ -19,6 +19,8 @@ use std::sync::Arc;
 use super::lock::{Download, Lock};
 use super::model::{CardChanges, ClawdstageState, Live, Phase};
 use super::package::Package;
+use super::package::tests::trusting;
+use super::release;
 use super::service::{Engine, LIMITS, Machine};
 use crate::core::busy::Busy;
 use crate::core::db::Db;
@@ -37,6 +39,11 @@ impl Machine for Apart {
     async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
         let name = download.url.rsplit('/').next().unwrap_or_default();
         Ok(std::fs::read(self.release.join(name))?)
+    }
+
+    /// The same files under a later version.
+    async fn newest(&self) -> AppResult<(Vec<u8>, Vec<u8>)> {
+        Ok((release::tests::note(&Lock::load()?, "9.0.0", 1), b"signed".to_vec()))
     }
 
     fn command(&self, program: &Path, args: &[&str]) -> Command {
@@ -76,7 +83,7 @@ impl Home {
         }
         std::fs::write(settings.join("settings.json"), ours)?;
         std::fs::write(root.join("claude").join("settings.json"), CLAUDE)?;
-        let package = Package { dir: root.join("VantaDeck").join("modules").join("clawdstage"), lock: Lock::load()? };
+        let package = Package::new(root.join("VantaDeck").join("modules").join("clawdstage"), Lock::load()?, trusting);
         let machine = Apart { root: root.clone(), release };
         let engine = Arc::new(Engine::new(Db::open_in_memory()?, Busy::default(), package, settings, machine, LIMITS));
         engine.install().await?;
@@ -172,6 +179,23 @@ async fn a_setting_of_a_later_version_is_kept_and_does_not_keep_it_from_starting
     home.engine.change(&CardChanges { show_file: Some(true), ..CardChanges::default() }).await?;
     let ours: serde_json::Value = serde_json::from_str(&home.ours()?).map_err(std::io::Error::from)?;
     assert_eq!((&ours["showFile"], &ours["fromTheFuture"]), (&true.into(), &serde_json::json!({ "deep": ["kept"] })));
+    home.done().await
+}
+
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn an_update_ends_the_real_one_and_starts_the_new() -> AppResult<()> {
+    let home = Home::on(r#"{"port":0}"#).await?;
+    home.running().await?;
+    home.engine.look_for_update().await?;
+    assert!(home.running().await?.update.is_some());
+    home.engine.update().await?;
+    let state = home.running().await?;
+    assert_eq!((state.version.as_str(), state.update), ("9.0.0", None));
+    assert!(state.live.is_some_and(|live| live.hooks_agreed && live.hooks_installed));
+    let dir = home.root.join("VantaDeck").join("modules").join("clawdstage");
+    let left = std::fs::read_dir(&dir)?.filter_map(Result::ok).any(|file| file.file_name().to_string_lossy().ends_with(".old"));
+    assert!(!left && dir.join(release::NOTE).exists());
     home.done().await
 }
 

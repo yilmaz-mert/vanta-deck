@@ -2046,9 +2046,13 @@ export type ClawdstagePhase = "off" | "installing" | "starting" | "running" | "s
 /** Everything the section in the settings shows. Never holds the API's port or token. */
 export interface ClawdstageState {
   installed: boolean;
-  /** What this Vanta Deck installs. */
+  /** What is installed, or would be. */
   version: string;
   downloadBytes: number;
+  /** A newer one; only while it is on. */
+  update: ClawdstageUpdate | null;
+  /** The version it is being updated to. */
+  updating: string | null;
   phase: ClawdstagePhase;
   problem: ClawdstageProblem | null;
   enabled: boolean;
@@ -2061,6 +2065,12 @@ export interface ClawdstageState {
   hooksMayRemain: boolean;
   /** What the running program says. */
   live: ClawdstageLive | null;
+}
+
+export interface ClawdstageUpdate {
+  version: string;
+  /** It needs a newer Vanta Deck first. */
+  needsApp: boolean;
 }
 
 export interface ClawdstageProblem extends ErrorCode {
@@ -2346,6 +2356,9 @@ interface Commands {
   clawdstage_hide: { args: { entry: string; hidden: boolean }; result: ClawdstageState };
   clawdstage_set_hooks: { args: { on: boolean }; result: ClawdstageState };
   clawdstage_clean_hooks: { args: NoArgs; result: ClawdstageState };
+  clawdstage_look_for_update: { args: NoArgs; result: ClawdstageState };
+  clawdstage_update: { args: NoArgs; result: ClawdstageState };
+  clawdstage_update_notice: { args: NoArgs; result: string | null };
   // hardware
   hardware_get_state: { args: NoArgs; result: HardwareState };
   hardware_next_telemetry: { args: { after: number | null }; result: HardwareTelemetry };
@@ -2816,6 +2829,12 @@ export const ipc = {
     setHooks: (on: boolean) => call("clawdstage_set_hooks", { on }),
     /** For hooks a killed ClawdStage has left. Also takes the consent back. */
     cleanHooks: () => call("clawdstage_clean_hooks", {}),
+    /** Asks the network at most every ten minutes, and only while it is on. */
+    lookForUpdate: () => call("clawdstage_look_for_update", {}),
+    /** One that does not start is an error, and the old one runs again. */
+    update: () => call("clawdstage_update", {}),
+    /** The newer version the user has not heard of; each one once. */
+    updateNotice: () => call("clawdstage_update_notice", {}),
   },
   hardware: {
     state: () => call("hardware_get_state", {}),
@@ -2862,6 +2881,8 @@ const QUIT_BLOCKED_EVENT = "vanta://quit-blocked";
 const UPDATE_STATUS_EVENT = "vanta://update-status";
 /** Mirrors `update::ASK_EVENT`: the user clicked the Windows notification. */
 const UPDATE_ASK_EVENT = "vanta://update-ask";
+/** Mirrors `clawdstage::UPDATE_EVENT`: `clawdstage.updateNotice` has something to say. */
+const CLAWDSTAGE_UPDATE_EVENT = "vanta://clawdstage-update";
 /** Mirrors `core::shell::OPEN_PALETTE_EVENT`; emitted to `main` by `Alt+Shift+V`. */
 const OPEN_PALETTE_EVENT = "vanta://open-command-palette";
 /** Mirrors `library::service::GAME_STATUS_EVENT`; broadcast to every window. */
@@ -3397,6 +3418,9 @@ export const events = {
   /** Ask about the update now: the user clicked its Windows notification. */
   onUpdateAsk: (handler: () => void): Promise<UnlistenFn> =>
     isTauri() ? getCurrentWindow().listen(UPDATE_ASK_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
+  /** There is a newer ClawdStage; ask `ipc.clawdstage.updateNotice`. */
+  onClawdstageUpdate: (handler: () => void): Promise<UnlistenFn> =>
+    isTauri() ? getCurrentWindow().listen(CLAWDSTAGE_UPDATE_EVENT, () => handler()) : Promise.resolve(noopUnlisten),
   onUpdateStatus: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
     isTauri()
       ? getCurrentWindow().listen<unknown>(UPDATE_STATUS_EVENT, (e) => {

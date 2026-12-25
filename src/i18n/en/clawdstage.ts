@@ -115,6 +115,14 @@ export const clawdstage: Messages["clawdstage"] = {
     connect: "Agree and connect",
   },
   version: (version) => `ClawdStage ${version}`,
+  update: {
+    action: (version) => `Update to ${version}`,
+    needsApp: "Update Vanta Deck first to get the new version",
+    ready: (version) => `ClawdStage ${version} is ready`,
+    readyHint: "You can update with one click in Dev Mode.",
+    show: "Show",
+    done: (version) => `ClawdStage was updated to ${version}`,
+  },
   remove: {
     open: "Remove…",
     title: "Remove ClawdStage?",
@@ -132,5 +140,6 @@ export const clawdstage: Messages["clawdstage"] = {
     hooks: "The connection to Claude Code couldn't be changed",
     clean: "The hooks couldn't be cleaned up",
     remove: "ClawdStage couldn't be removed",
+    update: "ClawdStage couldn't be updated",
   },
 };

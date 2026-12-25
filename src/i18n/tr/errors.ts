@@ -228,6 +228,7 @@ export const errors = {
     badApplicationId: "Discord uygulama kimliği 17-20 rakamdan oluşur.",
     refused: "ClawdStage bu değişikliği kabul etmedi.",
     filesLeft: "ClawdStage'in bazı dosyaları silinemedi. Başka bir program kullanıyor olabilir.",
+    updateFailed: "Yeni sürüm açılamadı. Önceki sürüm geri kondu.",
     notReady: (secs: number) => `ClawdStage ${secs} saniye içinde hazır olmadı. Yeniden dene.`,
   },
 };

@@ -215,6 +215,7 @@ export const errors: Messages["errors"] = {
     badApplicationId: "A Discord application ID has 17 to 20 digits.",
     refused: "ClawdStage didn't accept this change.",
     filesLeft: "Some of ClawdStage's files couldn't be deleted. Another program may be using them.",
+    updateFailed: "The new version didn't start. The previous one is back.",
     notReady: (secs) => `ClawdStage wasn't ready within ${secs} seconds. Try again.`,
   },
 };

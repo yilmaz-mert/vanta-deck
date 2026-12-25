@@ -1,4 +1,4 @@
-//! The module's switches (migration 42). The card's settings and the names of
+//! The module's switches (migrations 42 and 43). The card's settings and the names of
 //! projects are not here: they stay in ClawdStage's own file.
 
 use rusqlite::Connection;
@@ -32,6 +32,17 @@ pub fn write(conn: &mut Connection, s: Switches) -> AppResult<()> {
     Ok(())
 }
 
+/// The newest version the user was told of.
+pub fn update_told(conn: &mut Connection) -> AppResult<String> {
+    Ok(conn.query_row("SELECT update_told FROM clawdstage_settings WHERE id = 1", [], |row| row.get(0))?)
+}
+
+/// `false`: the user was told already. One statement, so that two who ask at
+/// the same time do not both tell.
+pub fn tell_update(conn: &mut Connection, version: &str) -> AppResult<bool> {
+    Ok(conn.execute("UPDATE clawdstage_settings SET update_told = ?1 WHERE id = 1 AND update_told <> ?1", [version])? == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,6 +56,10 @@ mod tests {
             let other = Switches { enabled: true, agreed: true, told: true, pause_in_games: false, unclean: true };
             write(conn, other)?;
             assert_eq!(read(conn)?, other);
+            assert_eq!(update_told(conn)?, "");
+            assert!(tell_update(conn, "0.0.5")? && !tell_update(conn, "0.0.5")?);
+            write(conn, first)?;
+            assert_eq!(update_told(conn)?, "0.0.5");
             Ok(())
         })
     }

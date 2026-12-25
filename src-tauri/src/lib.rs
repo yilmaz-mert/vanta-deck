@@ -315,6 +315,9 @@ pub fn run() {
             clawd_cmd::clawdstage_hide,
             clawd_cmd::clawdstage_set_hooks,
             clawd_cmd::clawdstage_clean_hooks,
+            clawd_cmd::clawdstage_look_for_update,
+            clawd_cmd::clawdstage_update,
+            clawd_cmd::clawdstage_update_notice,
             update_cmd::update_status,
             update_cmd::update_check,
             update_cmd::update_install,
@@ -377,7 +380,9 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("automation");
     cloud_save::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
     steps.done("cloud_save");
-    clawdstage::init(app.handle(), db.clone(), bus, busy)?;
+    // Asked when it is needed: the updater comes last.
+    let may_ask = |app: &tauri::AppHandle| app.try_state::<update::Updates>().is_some_and(|updates| updates.status().auto_check);
+    clawdstage::init(app.handle(), db.clone(), bus, busy, may_ask)?;
     steps.done("clawdstage");
     update::init(app.handle(), db, busy, &data_dir, wind_down)?;
     steps.done("update");

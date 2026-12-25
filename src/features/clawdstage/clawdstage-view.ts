@@ -11,6 +11,17 @@ export function statusOf(state: ClawdstageState): { status: ClawdstageStatus; to
   return isPaused(state) ? { status: "paused", tone: "idle" } : { status: "running", tone: "ok" };
 }
 
+/**
+ * The word about a newer version beside the status. `pressed`: here, a moment
+ * ago; the state may not say so yet. Switched off meanwhile, nothing comes of it.
+ */
+export function updateOf(state: ClawdstageState, pressed: boolean): { version: string; doing: "offered" | "running" | "needsApp" } | null {
+  if (!state.enabled) return null;
+  if (state.updating !== null) return { version: state.updating, doing: "running" };
+  if (state.update === null) return null;
+  return { version: state.update.version, doing: state.update.needsApp ? "needsApp" : pressed ? "running" : "offered" };
+}
+
 /** As ClawdStage itself says; `pausedByUser` and `pausedByGame` are only the reasons. */
 export const isPaused = (state: ClawdstageState): boolean => state.live?.paused === true;
 

@@ -1,18 +1,19 @@
-import { Check, Download, Eraser, Pause, Play, RotateCw, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowDownToLine, Check, Download, Eraser, Pause, Play, RotateCw, Trash2 } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ToggleRow } from "@/components/ui/toggle-row";
+import { useClawdstageUpdate } from "@/app/clawdstage-update";
 import { useStartWithWindows } from "@/app/start-with-windows";
 import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
 import { plainSize } from "@/lib/format";
-import type { ClawdstageProblem, ClawdstageState } from "@/lib/tauri";
+import { type ClawdstageProblem, type ClawdstageState, ipc } from "@/lib/tauri";
 import { CardPanel, ProjectsPanel } from "./CardPanels";
 import { CardPreview } from "./CardPreview";
-import { cleanHooks, install, pause, setPauseInGames, turnOff, turnOnOrAsk, useClawdstage, useFreshClawdstage } from "./clawdstage-store";
-import { statusOf } from "./clawdstage-view";
+import { cleanHooks, install, lookForUpdate, pause, setPauseInGames, turnOff, turnOnOrAsk, update, useClawdstage, useFreshClawdstage } from "./clawdstage-store";
+import { statusOf, updateOf } from "./clawdstage-view";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { Disclosure } from "./Disclosure";
 import { ConsentDialog, RemoveDialog } from "./dialogs";
@@ -63,6 +64,31 @@ function Status({ state }: { state: ClawdstageState }) {
   );
 }
 
+/** As high as the header leaves room for: nothing moves when it comes or goes. */
+function Update({ state }: { state: ClawdstageState }) {
+  const t = useT().clawdstage.update;
+  const busy = useClawdstage((s) => s.busy);
+  const pressed = useClawdstageUpdate((s) => s.running);
+  const on = state.enabled && state.agreed;
+  useEffect(() => {
+    if (on) void lookForUpdate();
+  }, [on]);
+  const offered = state.update?.needsApp === false ? state.update.version : null;
+  useEffect(() => {
+    // Seen here: no notice about it later.
+    if (offered !== null) ipc.clawdstage.updateNotice().catch((e: unknown) => console.error("clawdstage: the update stays unread", e));
+  }, [offered]);
+  const newer = updateOf(state, pressed);
+  if (newer === null) return null;
+  if (newer.doing === "needsApp") return <span className="text-[12px] text-faint">{t.needsApp}</span>;
+  const running = newer.doing === "running";
+  return (
+    <BusyButton busy={running} icon={<ArrowDownToLine aria-hidden />} size="sm" className="h-7 px-2.5 text-[12px]" disabled={running || busy !== null} onClick={() => void update()}>
+      {t.action(newer.version)}
+    </BusyButton>
+  );
+}
+
 function Setup({ state }: { state: ClawdstageState }) {
   const t = useT().clawdstage;
   const busy = useClawdstage((s) => s.busy);
@@ -105,7 +131,15 @@ function MainPanel({ state }: { state: ClawdstageState }) {
   const wanted = useClawdstage((s) => s.wanted);
   return (
     <Panel data-setting="clawdstage">
-      <PanelHeader title={t.title} aside={<Status state={state} />} />
+      <PanelHeader
+        title={t.title}
+        aside={
+          <div className="flex items-center gap-4">
+            <Update state={state} />
+            <Status state={state} />
+          </div>
+        }
+      />
       <div className="flex flex-col gap-4 px-5 pt-2 pb-5">
         <ToggleRow title={t.toggle} hint={t.toggleHint} checked={wanted ?? state.enabled} disabled={busy !== null && wanted !== true} onChange={(on) => (on ? turnOnOrAsk() : void turnOff())} />
         {state.problem === null ? null : <Problem problem={state.problem} retry={state.phase === "failed" && state.enabled} />}

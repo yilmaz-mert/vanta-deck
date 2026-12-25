@@ -6393,6 +6393,7 @@ dependencies = [
  "keyring",
  "librqbit",
  "md-5",
+ "minisign-verify",
  "rayon",
  "regex",
  "reqwest",

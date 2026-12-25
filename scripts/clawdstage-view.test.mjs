@@ -1,9 +1,9 @@
 // Run with `pnpm test`: what the ClawdStage section shows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changesByItself, connectionOf, elapsed, idleChoices, projectRows, reportChoices, statusOf, validApplicationId, whyNoCard } from "../src/features/clawdstage/clawdstage-view.ts";
+import { changesByItself, connectionOf, elapsed, idleChoices, projectRows, reportChoices, statusOf, updateOf, validApplicationId, whyNoCard } from "../src/features/clawdstage/clawdstage-view.ts";
 
-const OFF = { installed: true, phase: "off", problem: null, enabled: false, agreed: false, pauseInGames: true, pausedByUser: false, pausedByGame: false, hooksMayRemain: false, live: null };
+const OFF = { installed: true, version: "0.0.5", update: null, updating: null, phase: "off", problem: null, enabled: false, agreed: false, pauseInGames: true, pausedByUser: false, pausedByGame: false, hooksMayRemain: false, live: null };
 const LIVE = { paused: false, card: null, hooksAgreed: false, hooksInstalled: false };
 
 test("the state says whether it runs, rests or needs the user", () => {
@@ -14,6 +14,18 @@ test("the state says whether it runs, rests or needs the user", () => {
   // A game that runs while it is off does not pause anything.
   assert.deepEqual(statusOf({ ...OFF, pausedByGame: true }), { status: "off", tone: "idle" });
   assert.deepEqual(statusOf({ ...OFF, phase: "failed" }), { status: "failed", tone: "error" });
+});
+
+test("a newer version keeps its number until it is in place", () => {
+  assert.equal(updateOf(OFF, false), null);
+  const offered = { ...OFF, enabled: true, update: { version: "0.0.6", needsApp: false } };
+  assert.deepEqual(updateOf(offered, false), { version: "0.0.6", doing: "offered" });
+  assert.deepEqual(updateOf(offered, true), { version: "0.0.6", doing: "running" });
+  // Its files are there, it is being started.
+  assert.deepEqual(updateOf({ ...OFF, enabled: true, version: "0.0.6", updating: "0.0.6" }, true), { version: "0.0.6", doing: "running" });
+  assert.deepEqual(updateOf({ ...offered, updating: "0.0.6" }, false), { version: "0.0.6", doing: "running" }, "begun before this window was opened");
+  assert.equal(updateOf({ ...OFF, updating: "0.0.6" }, true), null, "switched off meanwhile");
+  assert.deepEqual(updateOf({ ...OFF, enabled: true, update: { version: "0.1.0", needsApp: true } }, false), { version: "0.1.0", doing: "needsApp" });
 });
 
 test("without a card the preview says why", () => {

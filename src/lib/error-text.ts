@@ -353,6 +353,7 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "clawdstage.badApplicationId":
     case "clawdstage.refused":
     case "clawdstage.filesLeft":
+    case "clawdstage.updateFailed":
       return e.clawdstage[coded.code.slice("clawdstage.".length) as PlainClawdstageText];
     default:
       return null;

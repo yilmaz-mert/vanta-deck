@@ -613,6 +613,8 @@ const MIGRATIONS: &[&str] = &[
         unclean        INTEGER NOT NULL DEFAULT 0
     );
     INSERT INTO clawdstage_settings (id) VALUES (1);",
+    // 43 — The newest ClawdStage the user was told of: one notice per version.
+    "ALTER TABLE clawdstage_settings ADD COLUMN update_told TEXT NOT NULL DEFAULT '';",
 ];
 
 #[derive(Clone)]

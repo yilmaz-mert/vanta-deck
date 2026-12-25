@@ -26,9 +26,13 @@ pub enum Phase {
 #[serde(rename_all = "camelCase")]
 pub struct ClawdstageState {
     pub installed: bool,
-    /// The version this Vanta Deck installs, and how much is downloaded for it.
+    /// The version that is installed, or would be, and how much is downloaded for it.
     pub version: String,
     pub download_bytes: u64,
+    /// A newer one, as long as it is on.
+    pub update: Option<UpdateOffer>,
+    /// The version that is being downloaded or started in the place of this one.
+    pub updating: Option<String>,
     pub phase: Phase,
     pub problem: Option<Problem>,
     pub enabled: bool,
@@ -41,6 +45,15 @@ pub struct ClawdstageState {
     pub hooks_may_remain: bool,
     /// What the running program says; `None` while there is none.
     pub live: Option<Live>,
+}
+
+/// Mirrored by `ClawdstageUpdate` in `src/lib/tauri.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateOffer {
+    pub version: String,
+    /// It needs a newer Vanta Deck first.
+    pub needs_app: bool,
 }
 
 /// Why it is not running, or does not answer. Worded by its code, like an
@@ -233,6 +246,8 @@ pub enum ClawdstageError {
     Refused,
     #[error("ClawdStage'in bazı dosyaları silinemedi; başka bir program kullanıyor olabilir")]
     FilesLeft,
+    #[error("ClawdStage'in yeni sürümü açılamadı; önceki sürüm geri kondu")]
+    UpdateFailed,
 }
 
 impl ClawdstageError {
@@ -256,6 +271,7 @@ impl ClawdstageError {
             Self::BadApplicationId => ErrorCode::new("clawdstage.badApplicationId"),
             Self::Refused => ErrorCode::new("clawdstage.refused"),
             Self::FilesLeft => ErrorCode::new("clawdstage.filesLeft"),
+            Self::UpdateFailed => ErrorCode::new("clawdstage.updateFailed"),
         }
     }
 }

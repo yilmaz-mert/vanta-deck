@@ -2,6 +2,7 @@ import { Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { announceMain } from "@/app/arrival";
 import { ensureAutomation } from "@/app/automation";
 import { ensureCatalog } from "@/app/catalog";
+import { ensureClawdstageNotice } from "@/app/clawdstage-update";
 import { ensureCloudStatus, loadCloudGames } from "@/app/cloud";
 import { useCoverKey } from "@/app/cover-key";
 import { ensureCoreStatus } from "@/app/core-status";
@@ -79,6 +80,7 @@ export function MainShell() {
     ensureSleepCountdown();
     ensureQuitQuestion();
     ensureDeepSleep();
+    ensureClawdstageNotice();
     // After the listeners above: what came later they hear themselves.
     void replayMissed();
     ensureCloudStatus(true);

@@ -46,6 +46,7 @@ tar = { version = "0.4", default-features = false }            # snapshot contai
 zstd = "0.14"                                                  # snapshot compression
 sha2 = "0.11"                                                  # content / archive hashes, PKCE S256
 md-5 = "0.11"                                                  # 4.5: repack MD5 manifests (streamed, pure Rust)
+minisign-verify = "0.3"                                        # the signature of a newer ClawdStage (modules::clawdstage::release); already in the tree through the updater
 base64 = "0.23"                                                # PKCE verifier/challenge (base64url)
 getrandom = "0.4"                                              # PKCE verifier + OAuth state
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize", "huge_documents"] }  # Ludusavi YAML, panic-free

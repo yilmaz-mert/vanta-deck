@@ -221,6 +221,9 @@
     "allow-clawdstage-change",
     "allow-clawdstage-hide",
     "allow-clawdstage-set-hooks",
-    "allow-clawdstage-clean-hooks"
+    "allow-clawdstage-clean-hooks",
+    "allow-clawdstage-look-for-update",
+    "allow-clawdstage-update",
+    "allow-clawdstage-update-notice"
   ]
 }

@@ -1,6 +1,7 @@
-//! What of ClawdStage this build of Vanta Deck downloads and runs, to the byte
-//! (`sidecars/clawdstage.lock.json`, compiled in). A newer ClawdStage comes
-//! only with a newer Vanta Deck.
+//! What of ClawdStage is downloaded and run, to the byte. This build brings one
+//! version along (`sidecars/clawdstage.lock.json`, compiled in): the one that
+//! is installed first and the oldest it runs. A newer one says the same of
+//! itself, signed (`release`).
 
 use serde::Deserialize;
 
@@ -55,6 +56,17 @@ impl Download {
     }
 }
 
+/// `x.y.z` and nothing else.
+pub fn number(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.split('.').map(|part| part.parse().ok().filter(|_| part.bytes().all(|b| b.is_ascii_digit())));
+    let number = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(number)
+}
+
+pub fn newer(version: &str, than: &str) -> bool {
+    number(version).zip(number(than)).is_some_and(|(version, than)| version > than)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,15 +86,26 @@ mod tests {
         Ok(())
     }
 
-    /// The preview's pictures: exactly the pinned folder, nothing else of that site.
     #[test]
-    fn the_csp_lets_in_the_pinned_picture_folder_only() -> AppResult<()> {
+    fn versions_are_compared_as_numbers() {
+        assert!(newer("0.0.10", "0.0.9") && newer("1.0.0", "0.9.9"));
+        for (version, than) in [("0.0.4", "0.0.4"), ("0.0.3", "0.0.4"), ("0.0", "0.0.0"), ("0.0.+5", "0.0.4"), ("v0.0.5", "0.0.4"), ("0.0.5.1", "0.0.4"), ("0.0.5-rc", "0.0.4"), ("", "")] {
+            assert!(!newer(version, than), "{version} > {than}");
+        }
+    }
+
+    /// The preview's pictures: a newer ClawdStage may bring another folder, so
+    /// the repositories of its owner, and nothing else of that site. Which
+    /// picture of them is shown is up to `api`.
+    #[test]
+    fn the_csp_lets_in_pictures_of_its_owner_only() -> AppResult<()> {
         let lock = Lock::load()?;
         let conf: serde_json::Value = serde_json::from_str(include_str!("../../../tauri.conf.json")).map_err(std::io::Error::from)?;
         let csp = conf["app"]["security"]["csp"].as_str().unwrap_or_default();
         let images = csp.split(';').map(str::trim).find(|part| part.starts_with("img-src ")).unwrap_or_default();
         let from_there: Vec<&str> = images.split(' ').filter(|source| source.contains("jsdelivr")).collect();
-        assert_eq!(from_there, [lock.assets.as_str()]);
+        assert_eq!(from_there, ["https://cdn.jsdelivr.net/gh/yilmaz-mert/"]);
+        assert!(lock.assets.starts_with("https://cdn.jsdelivr.net/gh/yilmaz-mert/clawdstage@"));
         assert_eq!(csp.matches("jsdelivr").count(), 1, "pictures only");
         assert!(lock.assets.ends_with('/'), "without it CSP would mean one file");
         Ok(())

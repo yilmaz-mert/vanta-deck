@@ -6,6 +6,7 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
+import { useClawdstageUpdate } from "@/app/clawdstage-update";
 import { notify } from "@/app/notices";
 import { getT } from "@/i18n";
 import { type ClawdstageCardChanges, type ClawdstageLive, type ClawdstageState, errorMessage, ipc } from "@/lib/tauri";
@@ -80,6 +81,17 @@ export function useFreshClawdstage(): void {
   }, []);
 }
 
+/** Quietly: the page shows what is there, and the next time will do as well. */
+export async function lookForUpdate(): Promise<void> {
+  const before = changes;
+  try {
+    const state = await ipc.clawdstage.lookForUpdate();
+    if (before === changes) show(state);
+  } catch (e) {
+    console.error("clawdstage: could not look for an update", e);
+  }
+}
+
 /** A change the state answers. `false` when it did not happen; the user is told. */
 async function change(title: string, work: () => Promise<ClawdstageState>): Promise<boolean> {
   try {
@@ -143,6 +155,22 @@ export const cleanHooks = () => run("clean", getT().clawdstage.failed.clean, ipc
 export const hide = (entry: string, hidden: boolean) => run("hide", getT().clawdstage.failed.change, () => ipc.clawdstage.hide(entry, hidden));
 export const setPauseInGames = (on: boolean) => change(getT().clawdstage.failed.change, () => ipc.clawdstage.setPauseInGames(on));
 export const changeCard = (changes: ClawdstageCardChanges) => change(getT().clawdstage.failed.change, () => ipc.clawdstage.change(changes));
+
+/** Not `busy`: the old one runs on while the new one is downloaded, and can be paused or switched off. */
+export async function update(): Promise<void> {
+  if (useClawdstageUpdate.getState().running) return;
+  useClawdstageUpdate.setState({ running: true });
+  const before = useClawdstage.getState().state?.version;
+  const t = getT().clawdstage;
+  try {
+    if (!(await change(t.failed.update, ipc.clawdstage.update))) return;
+    // Switched off meanwhile it is still the old one; with its port taken the section says so.
+    const now = useClawdstage.getState().state;
+    if (now?.phase === "running" && now.version !== before) notify({ tone: "success", title: t.update.done(now.version) });
+  } finally {
+    useClawdstageUpdate.setState({ running: false });
+  }
+}
 
 export async function remove(deleteSettings: boolean): Promise<void> {
   useClawdstage.setState({ asking: null });

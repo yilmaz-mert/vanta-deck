@@ -114,6 +114,14 @@ export const clawdstage = {
     connect: "Kabul et ve bağla",
   },
   version: (version: string) => `ClawdStage ${version}`,
+  update: {
+    action: (version: string) => `${version} sürümüne güncelle`,
+    needsApp: "Yeni sürüm için önce Vanta Deck'i güncelle",
+    ready: (version: string) => `ClawdStage ${version} hazır`,
+    readyHint: "Dev Mode'dan tek tuşla güncelleyebilirsin.",
+    show: "Göster",
+    done: (version: string) => `ClawdStage ${version} sürümüne güncellendi`,
+  },
   remove: {
     open: "Kaldır…",
     title: "ClawdStage kaldırılsın mı?",
@@ -131,5 +139,6 @@ export const clawdstage = {
     hooks: "Claude Code bağlantısı değiştirilemedi",
     clean: "Hook'lar temizlenemedi",
     remove: "ClawdStage kaldırılamadı",
+    update: "ClawdStage güncellenemedi",
   },
 };
