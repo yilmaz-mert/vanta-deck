@@ -150,7 +150,7 @@ export function turnOnOrAsk(): void {
 }
 
 export const pause = (on: boolean) => run("pause", getT().clawdstage.failed.change, () => ipc.clawdstage.pause(on));
-export const setHooks = (on: boolean) => run("hooks", getT().clawdstage.failed.hooks, () => ipc.clawdstage.setHooks(on));
+export const setHooks = (on: boolean) => run("hooks", on ? getT().clawdstage.failed.hooks : getT().clawdstage.failed.disconnect, () => ipc.clawdstage.setHooks(on));
 export const cleanHooks = () => run("clean", getT().clawdstage.failed.clean, ipc.clawdstage.cleanHooks);
 export const hide = (entry: string, hidden: boolean) => run("hide", getT().clawdstage.failed.change, () => ipc.clawdstage.hide(entry, hidden));
 export const setPauseInGames = (on: boolean) => change(getT().clawdstage.failed.change, () => ipc.clawdstage.setPauseInGames(on));

@@ -5,9 +5,9 @@
 //! `cargo test -p vanta-deck --lib clawdstage::real_tests -- --ignored`.
 //!
 //! Nothing of the user's is touched: every folder the program knows is a
-//! temporary one, its hook port is any free one, and as no event is ever
-//! reported to it and no session is open in its folder of Claude Code, it
-//! never looks for Discord. `hooks uninstall` is NOT run:
+//! temporary one, its hook port is any free one, and it never looks for
+//! Discord: no event is ever reported to it, and whoever opens a session in
+//! its folder of Claude Code pauses it first. `hooks uninstall` is NOT run:
 //! it deletes ClawdStage's start with Windows from the registry, which no
 //! environment variable keeps apart from the user's real one.
 
@@ -15,6 +15,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::lock::{Download, Lock};
 use super::model::{CardChanges, ClawdstageState, Live, Phase};
@@ -105,6 +106,30 @@ impl Home {
         Ok(state)
     }
 
+    /// An open Claude Code, as far as ClawdStage can tell: its process is this
+    /// test. Its card would go to the Discord of whoever runs it.
+    async fn open(&self, project: &str) -> AppResult<()> {
+        assert!(self.running().await?.live.is_some_and(|live| live.paused), "pause it first");
+        let sessions = self.root.join("claude").join("sessions");
+        std::fs::create_dir_all(&sessions)?;
+        let said = serde_json::json!({ "sessionId": project, "cwd": format!(r"C:\made-up\{project}"), "status": "idle", "entrypoint": "cli" });
+        Ok(std::fs::write(sessions.join(format!("{}.json", std::process::id())), said.to_string())?)
+    }
+
+    /// The projects it knows. A changed setting makes it look around at once, if it looks at all.
+    async fn projects(&self, wanted: &[&str], report_seconds: u32) -> AppResult<Vec<String>> {
+        self.engine.change(&CardChanges { report_seconds: Some(report_seconds), ..CardChanges::default() }).await?;
+        let until = Instant::now() + if wanted.is_empty() { Duration::from_millis(1_500) } else { Duration::from_secs(20) };
+        loop {
+            let known: Vec<String> = self.running().await?.live.map(|live| live.projects.into_iter().map(|project| project.name).collect()).unwrap_or_default();
+            // For none to be there it has to stay so.
+            if Instant::now() > until || (!wanted.is_empty() && known == wanted) {
+                return Ok(known);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn done(self) -> AppResult<()> {
         self.engine.shutdown().await;
         assert_eq!(self.claude()?, CLAUDE, "Claude Code's settings are as they were, to the byte");
@@ -150,6 +175,38 @@ async fn it_runs_adds_its_hooks_and_takes_them_out_when_its_input_closes() -> Ap
     assert_eq!(home.claude()?, CLAUDE);
     let state = home.engine.state().await?;
     assert_eq!((state.phase, state.hooks_may_remain), (Phase::Off, false));
+    home.done().await
+}
+
+/// Up to 0.0.4 the card stayed, and even new sessions were added to it.
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn without_the_yes_it_forgets_the_open_sessions_and_looks_for_none() -> AppResult<()> {
+    const NOBODY: [&str; 0] = [];
+    let home = Home::on(r#"{"port":0}"#).await?;
+    home.engine.pause(true).await?;
+    home.open("first").await?;
+    assert_eq!(home.projects(&["first"], 30).await?, ["first"]);
+
+    home.engine.set_hooks(false).await?;
+    assert_eq!(home.claude()?, CLAUDE);
+    home.open("second").await?;
+    assert_eq!(home.projects(&NOBODY, 40).await?, NOBODY);
+    let state = home.running().await?;
+    assert!(!state.agreed && state.live.is_some_and(|live| !live.hooks_agreed && !live.hooks_installed && live.card.is_none()));
+
+    // Given again, and taken back while Claude Code's settings cannot be read: refused, and gone all the same.
+    home.engine.set_hooks(true).await?;
+    assert_eq!(home.projects(&["second"], 50).await?, ["second"]);
+    let with_hooks = home.claude()?;
+    let settings = home.root.join("claude").join("settings.json");
+    std::fs::write(&settings, "{ // mine\n}")?;
+    let refused = home.engine.set_hooks(false).await.err().and_then(|err| err.code()).map(|code| code.code);
+    assert_eq!(refused.as_deref(), Some("clawdstage.hooksNotChanged"));
+    assert_eq!(home.projects(&NOBODY, 60).await?, NOBODY);
+    assert!(!home.running().await?.agreed);
+    // Its end tries the hooks again.
+    std::fs::write(&settings, with_hooks)?;
     home.done().await
 }
 

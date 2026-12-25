@@ -152,7 +152,7 @@ export function ProjectsPanel({ state }: { state: ClawdstageState }) {
       <PanelHeader title={t.title} />
       <div className="px-5 pt-1 pb-5">
         <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{t.hint}</p>
-        {rows.length === 0 ? <p className="mt-3 text-[13px] text-faint">{t.none}</p> : null}
+        {rows.length === 0 ? <p className="mt-3 text-[13px] text-faint">{live.hooksAgreed ? t.none : t.notConnected}</p> : null}
         <ul className="mt-2">
           {rows.map((row) => {
             const [name, path, action] = row.kind === "seen" ? [row.project.name, row.project.path, t.hide] : [row.entry, t.hidden, t.show];

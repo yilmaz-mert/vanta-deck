@@ -224,6 +224,7 @@ export const errors = {
     stillClosing: "ClawdStage hâlâ kapanıyor. Birkaç saniye sonra yeniden dene.",
     hooksLeft: "ClawdStage hook'larını Claude Code ayarlarından çıkaramadı. Hook'lar temizlenene kadar dosyaları silinmez.",
     hooksNotChanged: "Claude Code bağlantısı değiştirilemedi. Claude Code eski olabilir ya da ayar dosyası okunamıyor olabilir.",
+    consentNotSaved: "Bağlantı kesildi ve kart kalktı, ama ClawdStage bunu ayar dosyasına yazamadı. Ayrıca kurduğun bir ClawdStage varsa o yeniden bağlanabilir.",
     nothingToHide: "Bu bir klasör adı ya da tam yol değil.",
     badApplicationId: "Discord uygulama kimliği 17-20 rakamdan oluşur.",
     refused: "ClawdStage bu değişikliği kabul etmedi.",

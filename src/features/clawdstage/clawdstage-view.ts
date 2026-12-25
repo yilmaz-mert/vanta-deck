@@ -26,18 +26,20 @@ export function updateOf(state: ClawdstageState, pressed: boolean): { version: s
 export const isPaused = (state: ClawdstageState): boolean => state.live?.paused === true;
 
 /** Why no card is shown in the preview; `null` when there is one. */
-export function whyNoCard(state: ClawdstageState): "off" | "noAnswer" | "pausedByGame" | "pausedByUser" | "noCard" | null {
+export function whyNoCard(state: ClawdstageState): "off" | "noAnswer" | "pausedByGame" | "pausedByUser" | "notConnected" | "noCard" | null {
   if (state.phase !== "running") return "off";
   if (state.live === null) return "noAnswer";
   if (isPaused(state)) return state.pausedByGame ? "pausedByGame" : "pausedByUser";
-  return state.live.card === null ? "noCard" : null;
+  if (state.live.card !== null) return null;
+  return state.live.hooksAgreed ? "noCard" : "notConnected";
 }
 
 /** The hooks, as ClawdStage sees them while it answers; at rest what the user agreed to. */
-export function connectionOf(state: ClawdstageState): { said: "connected" | "notThere" | "notAgreed" | "whileOff" | "noAnswer"; connected: boolean } {
+export function connectionOf(state: ClawdstageState): { said: "connected" | "hooksLeft" | "notThere" | "notAgreed" | "whileOff" | "noAnswer"; connected: boolean } {
   const { live } = state;
   if (live === null) return { said: !state.agreed ? "notAgreed" : state.phase === "running" ? "noAnswer" : "whileOff", connected: state.agreed };
-  if (live.hooksInstalled) return { said: "connected", connected: true };
+  // Without the yes they stayed there by mistake: the button takes them out once more.
+  if (live.hooksInstalled) return { said: live.hooksAgreed ? "connected" : "hooksLeft", connected: true };
   return { said: live.hooksAgreed ? "notThere" : "notAgreed", connected: live.hooksAgreed };
 }
 

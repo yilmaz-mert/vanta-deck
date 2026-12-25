@@ -238,6 +238,8 @@ pub enum ClawdstageError {
     HooksLeft,
     #[error("Claude Code bağlantısı değiştirilemedi. Claude Code eski olabilir ya da ayar dosyası okunamıyor")]
     HooksNotChanged,
+    #[error("Bağlantı kesildi, ama ClawdStage bunu ayar dosyasına yazamadı")]
+    ConsentNotSaved,
     #[error("Bu bir klasör adı ya da tam yol değil")]
     NothingToHide,
     #[error("Discord uygulama kimliği 17-20 rakamdan oluşur")]
@@ -267,6 +269,7 @@ impl ClawdstageError {
             Self::StillClosing => ErrorCode::new("clawdstage.stillClosing"),
             Self::HooksLeft => ErrorCode::new("clawdstage.hooksLeft"),
             Self::HooksNotChanged => ErrorCode::new("clawdstage.hooksNotChanged"),
+            Self::ConsentNotSaved => ErrorCode::new("clawdstage.consentNotSaved"),
             Self::NothingToHide => ErrorCode::new("clawdstage.nothingToHide"),
             Self::BadApplicationId => ErrorCode::new("clawdstage.badApplicationId"),
             Self::Refused => ErrorCode::new("clawdstage.refused"),

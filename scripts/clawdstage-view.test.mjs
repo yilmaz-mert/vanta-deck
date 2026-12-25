@@ -32,7 +32,8 @@ test("without a card the preview says why", () => {
   const running = { ...OFF, phase: "running", live: LIVE };
   assert.equal(whyNoCard(OFF), "off");
   assert.equal(whyNoCard({ ...running, live: null }), "noAnswer");
-  assert.equal(whyNoCard(running), "noCard");
+  assert.equal(whyNoCard(running), "notConnected", "without the yes none will come");
+  assert.equal(whyNoCard({ ...running, live: { ...LIVE, hooksAgreed: true } }), "noCard");
   assert.equal(whyNoCard({ ...running, live: { ...LIVE, card: {} } }), null);
   const paused = { ...running, live: { ...LIVE, card: {}, paused: true } };
   assert.equal(whyNoCard({ ...paused, pausedByUser: true }), "pausedByUser");
@@ -44,6 +45,7 @@ test("the connection is what ClawdStage says while it answers", () => {
   assert.deepEqual(connectionOf(running), { said: "connected", connected: true });
   assert.deepEqual(connectionOf({ ...running, live: { ...LIVE, hooksAgreed: true } }), { said: "notThere", connected: true });
   assert.deepEqual(connectionOf({ ...running, live: LIVE }), { said: "notAgreed", connected: false }, "it lost the yes: connecting asks again");
+  assert.deepEqual(connectionOf({ ...running, live: { ...LIVE, hooksInstalled: true } }), { said: "hooksLeft", connected: true }, "taken back, but they are still there");
   assert.deepEqual(connectionOf({ ...running, live: null }), { said: "noAnswer", connected: true });
   assert.deepEqual(connectionOf({ ...OFF, agreed: true }), { said: "whileOff", connected: true });
   assert.deepEqual(connectionOf(OFF), { said: "notAgreed", connected: false });

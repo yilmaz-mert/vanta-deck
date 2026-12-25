@@ -77,7 +77,7 @@ test("every code Rust sends has a text in both languages", () => {
     ...["consentRefused", "driveNotTicked", "consentUnfinished", "consentOffline", "consentNotStored", "clientRejected", "browserNotOpened", "consentOpen", "consentNotWaiting"].map((c) => [`cloud.${c}`, {}]),
     ["cloud.consentTimeout", { minutes: 5 }],
     // src-tauri/src/modules/clawdstage/model.rs
-    ...["busy", "notInstalled", "notAgreed", "notRunning", "downloadMismatch", "antivirus", "portTaken", "startFailed", "crashed", "unreachable", "stillClosing", "hooksLeft", "hooksNotChanged", "nothingToHide", "badApplicationId", "refused", "filesLeft", "updateFailed"].map((c) => [`clawdstage.${c}`, {}]),
+    ...["busy", "notInstalled", "notAgreed", "notRunning", "downloadMismatch", "antivirus", "portTaken", "startFailed", "crashed", "unreachable", "stillClosing", "hooksLeft", "hooksNotChanged", "consentNotSaved", "nothingToHide", "badApplicationId", "refused", "filesLeft", "updateFailed"].map((c) => [`clawdstage.${c}`, {}]),
     ["clawdstage.notReady", { secs: 30 }],
     ["library.ignoreInvalid", {}],
     ["library.ignoreHoldsGames", {}],

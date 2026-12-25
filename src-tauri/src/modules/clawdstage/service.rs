@@ -77,6 +77,9 @@ const LAST_GREETING: Duration = Duration::from_millis(500);
 /// Not asked for a newer version again within this time.
 const LOOK_GAP: Duration = Duration::from_secs(10 * 60);
 const PAUSE_TRIES: u32 = 3;
+/// A settings file can be held by another program for a moment.
+const WITHDRAW_TRIES: u32 = 3;
+const WITHDRAW_AGAIN: Duration = Duration::from_millis(300);
 const PAUSE_AGAIN: Duration = Duration::from_millis(300);
 
 pub struct Engine<M> {
@@ -830,13 +833,38 @@ impl<M: Machine> Engine<M> {
     /// The user agrees to the hooks, or takes it back, while it runs.
     pub async fn set_hooks(&self, on: bool) -> AppResult<()> {
         let _turn = self.my_turn().await?;
-        self.api()?.hooks(on).await?;
+        let api = self.api()?;
+        if on {
+            api.hooks(true).await?;
+        } else {
+            // First: ClawdStage obeys at once, but it may be unable to save it,
+            // and would start with the old yes again.
+            self.note(|switches| (switches.agreed, switches.told) = (false, false)).await?;
+            self.withdraw(&api).await?;
+        }
         // Put in, it takes them out at its end; taken out, none are left.
         if let Some(run) = self.held().run.as_mut() {
             run.settles_hooks = true;
         }
         self.note(move |switches| (switches.agreed, switches.told) = (on, on)).await?;
         Ok(())
+    }
+
+    /// Refused, the card is gone but one of the two settings files still says
+    /// otherwise: the contract wants it asked again.
+    async fn withdraw(&self, api: &Api) -> Result<(), ClawdstageError> {
+        let mut left = WITHDRAW_TRIES;
+        loop {
+            left -= 1;
+            match api.hooks(false).await {
+                Err(ClawdstageError::HooksNotChanged) if left > 0 => tokio::time::sleep(WITHDRAW_AGAIN).await,
+                Err(ClawdstageError::HooksNotChanged) => {
+                    let unsaved = api.live(&self.package.lock().assets).await.is_ok_and(|live| !live.hooks_installed && !live.hooks_agreed);
+                    return Err(if unsaved { ClawdstageError::ConsentNotSaved } else { ClawdstageError::HooksNotChanged });
+                }
+                done => return done,
+            }
+        }
     }
 
     /// `hooks uninstall`, for hooks a killed process has left. Takes the
@@ -1443,6 +1471,31 @@ mod tests {
         world.engine.resume().await?;
         let state = world.engine.state().await?;
         assert_eq!((state.enabled, state.phase, state.installed), (false, Phase::Off, false), "nor is anything downloaded");
+        assert_eq!(world.log(), ["managed --install-hooks"]);
+        world.done().await
+    }
+
+    /// Refused, it may still have the yes in its own file. Ours is gone all the same.
+    #[tokio::test]
+    async fn a_yes_taken_back_stays_so_even_if_clawdstage_cannot_save_it() -> AppResult<()> {
+        let world = World::on(&[GOOD]).await?;
+        let refuse = |times: u32| (0..times).for_each(|_| world.say(400, r#"{"error":"x","code":null}"#));
+        let code = |result: AppResult<()>| result.err().and_then(|err| err.code()).map(|code| code.code);
+        refuse(WITHDRAW_TRIES);
+        assert_eq!(code(world.engine.set_hooks(false).await).as_deref(), Some("clawdstage.hooksNotChanged"));
+        assert_eq!((world.phase().await?, world.engine.state().await?.agreed), (Phase::Running, false));
+        // The hooks are gone, so it is its own file that could not be written.
+        refuse(WITHDRAW_TRIES);
+        world.say(200, &crate::modules::clawdstage::api::tests::STATE.replace("\"manageHooks\":true", "\"manageHooks\":false").replace("\"hooksInstalled\":true", "\"hooksInstalled\":false"));
+        assert_eq!(code(world.engine.set_hooks(false).await).as_deref(), Some("clawdstage.consentNotSaved"));
+        // Only for a moment: nobody hears of it.
+        refuse(1);
+        world.engine.set_hooks(false).await?;
+        assert_eq!(world.asked.lines().iter().filter(|line| line.starts_with("POST /api/hooks")).count(), 2 * WITHDRAW_TRIES as usize + 2);
+        world.engine.stop().await?;
+        world.engine.resume().await?;
+        let state = world.engine.state().await?;
+        assert_eq!((state.phase, state.enabled, state.hooks_may_remain), (Phase::Off, false, false));
         assert_eq!(world.log(), ["managed --install-hooks"]);
         world.done().await
     }

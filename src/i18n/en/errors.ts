@@ -211,6 +211,7 @@ export const errors: Messages["errors"] = {
     stillClosing: "ClawdStage is still closing. Try again in a few seconds.",
     hooksLeft: "ClawdStage couldn't take its hooks out of Claude Code's settings. Its files stay until the hooks are cleaned up.",
     hooksNotChanged: "The connection to Claude Code couldn't be changed. Claude Code may be too old or its settings file unreadable.",
+    consentNotSaved: "The connection is cut and the card is gone, but ClawdStage couldn't save that in its settings file. A ClawdStage you installed separately may connect again.",
     nothingToHide: "That isn't a folder name or a full path.",
     badApplicationId: "A Discord application ID has 17 to 20 digits.",
     refused: "ClawdStage didn't accept this change.",

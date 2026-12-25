@@ -349,6 +349,7 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "clawdstage.stillClosing":
     case "clawdstage.hooksLeft":
     case "clawdstage.hooksNotChanged":
+    case "clawdstage.consentNotSaved":
     case "clawdstage.nothingToHide":
     case "clawdstage.badApplicationId":
     case "clawdstage.refused":
