@@ -12,7 +12,7 @@ import { plainSize } from "@/lib/format";
 import { type ClawdstageProblem, type ClawdstageState, ipc } from "@/lib/tauri";
 import { ButtonsPanel } from "./ButtonsPanel";
 import { CardPanel, ProjectsPanel } from "./CardPanels";
-import { CardPreview } from "./CardPreview";
+import { CardDelivery, CardPreview } from "./CardPreview";
 import { cleanHooks, install, lookForUpdate, pause, setPauseInGames, turnOff, turnOnOrAsk, update, useClawdstage, useFreshClawdstage } from "./clawdstage-store";
 import { statusOf, updateOf } from "./clawdstage-view";
 import { ConnectionPanel } from "./ConnectionPanel";
@@ -146,17 +146,20 @@ function MainPanel({ state }: { state: ClawdstageState }) {
         <ToggleRow title={t.toggle} hint={t.toggleHint} checked={wanted ?? state.enabled} disabled={busy !== null && wanted !== true} onChange={(on) => (on ? turnOnOrAsk() : void turnOff())} />
         {state.problem === null ? null : <Problem problem={state.problem} retry={state.phase === "failed" && state.enabled} />}
         {state.hooksMayRemain ? <HooksRemain /> : null}
-        <div className="flex items-center gap-4 border-t border-hairline pt-4">
+        <div className="flex gap-4 border-t border-hairline pt-4">
           <CardPreview state={state} now={at} />
-          <BusyButton
-            busy={busy === "pause"}
-            icon={state.pausedByUser ? <Play aria-hidden /> : <Pause aria-hidden />}
-            size="sm"
-            disabled={state.live === null || busy !== null}
-            onClick={() => void pause(!state.pausedByUser)}
-          >
-            {state.pausedByUser ? t.resume : t.pause}
-          </BusyButton>
+          <div className="flex w-[190px] shrink-0 flex-col items-end gap-2">
+            <BusyButton
+              busy={busy === "pause"}
+              icon={state.pausedByUser ? <Play aria-hidden /> : <Pause aria-hidden />}
+              size="sm"
+              disabled={state.live === null || busy !== null}
+              onClick={() => void pause(!state.pausedByUser)}
+            >
+              {state.pausedByUser ? t.resume : t.pause}
+            </BusyButton>
+            <CardDelivery state={state} />
+          </div>
         </div>
       </div>
     </Panel>

@@ -5,50 +5,55 @@ import type { ClawdstageState } from "@/lib/tauri";
 import { elapsed, whyNoCard } from "./clawdstage-view";
 
 /**
- * The card as others see it, laid out like Discord's, and one line on what
- * became of it. Always as high as with a card: nothing moves when one comes.
- * Its buttons stand beside the text, where they fit into that height; in
- * Discord they are below. They are a picture of buttons and open nothing.
+ * The card as others see it, laid out like Discord's: its buttons are below
+ * the picture and the text. They are a picture of buttons and open nothing.
+ * Always as high as with all of it: nothing moves when a card or a button comes.
  */
 export function CardPreview({ state, now }: { state: ClawdstageState; now: number }) {
   const t = useT().clawdstage;
-  const { live } = state;
-  const why = whyNoCard(state);
-  const card = why === null && live !== null ? live.card : null;
-  // What Discord did with the card. Without one ClawdStage has not asked
-  // Discord anything yet, and says "offline" also while it is open.
-  const said = card === null || live === null ? null : t.delivery[live.delivery];
+  const card = cardOf(state);
   return (
-    <div className="flex min-h-[120px] min-w-0 flex-1 items-start gap-4">
-      <Picture url={card?.image ?? null} text={card?.imageText ?? ""} />
-      <div className="min-w-0 flex-1 text-[13px] leading-[19px]">
-        {card === null ? (
-          <p className="max-w-[52ch] text-muted-foreground">{t.why[why ?? "noCard"]}</p>
-        ) : (
-          <div className="flex items-start gap-4">
-            <div className="min-w-0 flex-1">
+    <div className="min-h-[121px] min-w-0 flex-1">
+      <div className="flex items-start gap-4">
+        <Picture url={card?.image ?? null} text={card?.imageText ?? ""} />
+        <div className="min-w-0 flex-1 text-[13px] leading-[17px]">
+          {card === null ? (
+            <p className="max-w-[52ch] leading-[19px] text-muted-foreground">{t.why[whyNoCard(state) ?? "noCard"]}</p>
+          ) : (
+            <>
               <p className="text-[12px] text-faint">{t.activity[card.activityType]}</p>
-              <p className="truncate font-medium text-foreground">{live?.cardSettings.discordClientId ? t.ownApp : t.title}</p>
+              <p className="truncate font-medium text-foreground">{state.live?.cardSettings.discordClientId ? t.ownApp : t.title}</p>
               {card.details === null ? null : <p className="truncate text-foreground">{card.details}</p>}
               {card.state === null ? null : <p className="truncate text-muted-foreground">{card.state}</p>}
               {card.startedAt === null ? null : <p className="numeric text-[12px] text-muted-foreground">{elapsed(card.startedAt, now)}</p>}
-            </div>
-            {card.buttons.length === 0 ? null : (
-              <ul aria-label={t.buttons.title} className="flex w-[120px] shrink-0 flex-col gap-[5px]">
-                {card.buttons.map(({ label, url }) => (
-                  <li key={url} title={url} className="h-[26px] cursor-default truncate rounded-md border border-hairline px-2 text-center text-[12px] leading-6 text-muted-foreground">
-                    {label}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        {said === null ? null : <p className="mt-1 max-w-[60ch] text-[12px] text-muted-foreground">{said}</p>}
+            </>
+          )}
+        </div>
       </div>
+      {card === null || card.buttons.length === 0 ? null : (
+        <ul aria-label={t.buttons.title} className="mt-2 flex max-w-[380px] gap-2">
+          {card.buttons.map(({ label, url }) => (
+            <li key={url} title={url} className="h-7 min-w-0 flex-1 cursor-default truncate rounded-md bg-elevated px-3 text-center text-[12px] leading-7 font-medium text-foreground">
+              {label}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
+
+/**
+ * What Discord did with the card. Without one ClawdStage has not asked Discord
+ * anything yet, and says "offline" also while it is open.
+ */
+export function CardDelivery({ state }: { state: ClawdstageState }) {
+  const t = useT().clawdstage;
+  if (state.live === null || cardOf(state) === null) return null;
+  return <p className="text-right text-[12px] leading-4 text-muted-foreground">{t.delivery[state.live.delivery]}</p>;
+}
+
+const cardOf = (state: ClawdstageState) => (whyNoCard(state) === null ? (state.live?.card ?? null) : null);
 
 function Picture({ url, text }: { url: string | null; text: string }) {
   const [broken, setBroken] = useState<string | null>(null);
