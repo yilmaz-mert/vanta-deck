@@ -100,6 +100,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       return [
         { id: "clawdstage", title: c.title, more: [c.toggle, c.setup.install, c.pause] },
         { id: "clawdstage-card", title: c.card.title, more: [...Object.values(c.card.parts).map((part) => part.title), c.card.type, c.card.report, c.card.idle, c.card.appId] },
+        { id: "clawdstage-buttons", title: c.buttons.title, more: [c.buttons.ours, c.buttons.project, c.buttons.own, "GitHub"] },
         { id: "clawdstage-projects", title: c.projects.title, more: [c.projects.hide] },
         { id: "clawdstage-connection", title: c.connection.title, more: ["hook"] },
         { id: "clawdstage-when", title: c.when.title, more: [c.when.games] },

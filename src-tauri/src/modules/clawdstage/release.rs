@@ -131,34 +131,34 @@ pub mod tests {
     const TEST_NOTE: &str = r#"{"contract":1,"version":"0.0.9","assets":"https://cdn.jsdelivr.net/gh/yilmaz-mert/clawdstage@assets-v0.3.0/assets/v1/","program":{"name":"clawdstage-cli.exe","url":"https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.9/clawdstage-cli-x86_64-pc-windows-msvc.exe","sha256":"4f2e536913722fe6845e3a0779c1dd25f8a175f732c69d8c13f272f898fb3d0a","size":3442688},"licences":[{"name":"THIRD-PARTY-LICENSES.txt","url":"https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.9/THIRD-PARTY-LICENSES.txt","sha256":"4df578976e945033202a3b4f6afd24228b5f5d874138e062accd6cf20e9da0a6","size":130618},{"name":"RUST-STANDARD-LIBRARY-LICENSES.html","url":"https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.9/RUST-STANDARD-LIBRARY-LICENSES.html","sha256":"78c163fcec50e64bfd85fedb850c273595602fafa2b41f30f75d4e410b80ee83","size":425651}]}"#;
     const TEST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTRjlnYnBjMTBhTUo2VDJyOWlLcHlnNk9kSXV3ZVlqQzZ5WXIwNEVOaDFQUFUxY3ByT3JYbHdNbmQ2K0k5THNRWktxYjZmdGx2cEdNMnNDYi96eGhmTlJBdHJVL0FJY2dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjA0NzEwCWZpbGU6Y2xhd2RzdGFnZS5qc29uCXZlcnNpb246MC4wLjkKYWNYVFIyNHRoNEN0V3ZuNTVxWjFNZUNaeEFEcXR4MjcxVUwyNDlkSng1ODhMZHo3NHVLeExYRm9tekxaeWwzdHRLdm9Lb2xDY3plNUFUcnZaYThqRHc9PQo=";
 
-    /// The first release that was signed with the real key, to the byte.
-    const FIRST_NOTE: &str = r#"{
+    /// What ClawdStage signed about the version this build pins, to the byte.
+    const PINNED_NOTE: &str = r#"{
   "contract": 1,
-  "version": "0.0.5",
+  "version": "0.0.6",
   "assets": "https://cdn.jsdelivr.net/gh/yilmaz-mert/clawdstage@assets-v0.2.0/assets/v1/",
   "program": {
     "name": "clawdstage-cli.exe",
-    "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.5/clawdstage-cli-x86_64-pc-windows-msvc.exe",
-    "sha256": "63876cc16ea840a62f6054218ea6130d22d83456dfabdb6048bc062f19827a7d",
-    "size": 3452928
+    "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.6/clawdstage-cli-x86_64-pc-windows-msvc.exe",
+    "sha256": "dd51f0d2ad63d923382a1019029affddecedfa5cd238d7bb9fd5733aaa4a1f9c",
+    "size": 3612672
   },
   "licences": [
     {
       "name": "THIRD-PARTY-LICENSES.txt",
-      "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.5/THIRD-PARTY-LICENSES.txt",
+      "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.6/THIRD-PARTY-LICENSES.txt",
       "sha256": "4df578976e945033202a3b4f6afd24228b5f5d874138e062accd6cf20e9da0a6",
       "size": 130618
     },
     {
       "name": "RUST-STANDARD-LIBRARY-LICENSES.html",
-      "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.5/RUST-STANDARD-LIBRARY-LICENSES.html",
+      "url": "https://github.com/yilmaz-mert/clawdstage/releases/download/v0.0.6/RUST-STANDARD-LIBRARY-LICENSES.html",
       "sha256": "78c163fcec50e64bfd85fedb850c273595602fafa2b41f30f75d4e410b80ee83",
       "size": 425651
     }
   ]
 }
 "#;
-    const FIRST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbFZHQ01jd2l6VlM3VU1EREJrUmtweWxkQWNzR1pyQlhGUTFaWjJ1MEVLeS9nb2NqL1plK0pkOGVMRERZTDMxMFJtcGVuK3N5MnhqSHNITUkyTkd5ZFlrZVpPRTVUMkFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjIzMjYzCWZpbGU6Y2xhd2RzdGFnZS5qc29uCXZlcnNpb246MC4wLjUKdjY1OTdDRGVDNVBsenEzTkpONnhGczZkcFEraExnRGppdVVCOERnYXZoTS9aeDREeTJpVFkxSCtMMEU0ODNnRzJXMWJqVE5BcEFqU1QyVHM0WHlIQkE9PQo=";
+    const PINNED_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbFZHQ01jd2l6VmI3dThNNnhyTUhuQ0VCS0VuYnRiNnc1Q1ZFb2tzYkFCcXZTZ1hpd2VZZEczR2dBdFdqU2wraHBhcFZUbmpNdzZVclZDSUJtV001cER0eUFMTUtLdlFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzkzODUwCWZpbGU6Y2xhd2RzdGFnZS5qc29uCXZlcnNpb246MC4wLjYKQ09yOG5NU3Fxc0tIWWYyQkE2RGNxekFqQ25uVm9sWlFIQWhZYzVWOHcrUk1GOUMxcFBrRlRNTi96MlNyNjdFeWtxL1cyVXIxM3Z1dmlhRFdid3ZpRFE9PQo=";
 
     /// The note of a release of `lock`'s files under another version.
     pub fn note(lock: &Lock, version: &str, contract: u32) -> Vec<u8> {
@@ -189,12 +189,15 @@ pub mod tests {
         assert!(text.is_some_and(|text| PublicKey::decode(&text).is_ok()));
     }
 
-    /// The key that is compiled in is the other half of the one ClawdStage signs with.
+    /// The key that is compiled in is the other half of the one ClawdStage signs
+    /// with, and our own lock file says what it signed.
     #[test]
-    fn what_clawdstage_really_signed_counts() -> AppResult<()> {
-        let found = read(FIRST_NOTE.into(), FIRST_SIGNATURE.into(), signed, &Lock::load()?);
-        assert!(matches!(&found, Ok(Found::Fits(release)) if release.lock.version == "0.0.5"), "{found:?}");
-        assert!(!signed(FIRST_NOTE.replace("0.0.5", "0.0.6").as_bytes(), FIRST_SIGNATURE.as_bytes()));
+    fn what_clawdstage_really_signed_is_what_we_pin() -> AppResult<()> {
+        let ours = Lock::load()?;
+        let found = read(PINNED_NOTE.into(), PINNED_SIGNATURE.into(), signed, &ours);
+        let Ok(Found::Fits(release)) = found else { return Err(std::io::Error::other(format!("{found:?}")).into()) };
+        assert_eq!(format!("{:?}", release.lock), format!("{ours:?}"));
+        assert!(!signed(PINNED_NOTE.replace("0.0.6", "0.0.7").as_bytes(), PINNED_SIGNATURE.as_bytes()));
         Ok(())
     }
 

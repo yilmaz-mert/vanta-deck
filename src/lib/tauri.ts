@@ -2088,6 +2088,8 @@ export interface ClawdstageLive {
   paused: boolean;
   delivery: "offline" | "unknownApplication" | "onItsWay" | "done" | "refused" | "unknown";
   card: ClawdstageCard | null;
+  /** `null` while no such page is wanted. */
+  projectPage: ClawdstageProjectPage | null;
   projects: ClawdstageProject[];
   problems: Array<"allHooksOff" | "addressNotAllowed" | "unreadable" | "unknown">;
 }
@@ -2104,10 +2106,23 @@ export interface ClawdstageCardSettings {
   /** How long an idle card stays; 0 is until Claude Code closes. */
   hideIdleMinutes: number;
   discordClientId: string | null;
+  /** The buttons under the card; the last needs its text and its address. */
+  clawdstageButton: boolean;
+  projectButton: boolean;
+  customButton: boolean;
+  customButtonLabel: string | null;
+  customButtonUrl: string | null;
 }
 
-/** `discordClientId: ""` is ClawdStage's own application again. */
-export type ClawdstageCardChanges = Partial<Omit<ClawdstageCardSettings, "discordClientId"> & { discordClientId: string }>;
+/** `""` takes one of the texts back; `null` would change nothing. */
+export type ClawdstageCardChanges = Partial<{ [K in keyof ClawdstageCardSettings]: NonNullable<ClawdstageCardSettings[K]> }>;
+
+/**
+ * What ClawdStage knows about the public page of the project on the card.
+ * `none`: not found, or a hidden project's. `unknown`: GitHub could not be
+ * asked just now. `other`: a word of a newer version.
+ */
+export type ClawdstageProjectPage = "asking" | "public" | "none" | "unknown" | "other";
 
 export interface ClawdstageCard {
   activityType: "playing" | "watching";
@@ -2118,6 +2133,13 @@ export interface ClawdstageCard {
   /** From the one folder the CSP allows. */
   image: string | null;
   imageText: string | null;
+  /** Two at most, as Discord shows them. */
+  buttons: ClawdstageCardButton[];
+}
+
+export interface ClawdstageCardButton {
+  label: string;
+  url: string;
 }
 
 export interface ClawdstageProject {

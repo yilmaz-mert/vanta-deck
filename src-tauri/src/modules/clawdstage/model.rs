@@ -97,6 +97,8 @@ pub struct Live {
     pub paused: bool,
     pub delivery: Delivery,
     pub card: Option<Card>,
+    /// `None` while no such page is wanted, and from 0.0.5 or before.
+    pub project_page: Option<ProjectPage>,
     pub projects: Vec<Project>,
     pub problems: Vec<HookProblem>,
 }
@@ -107,7 +109,9 @@ impl std::fmt::Debug for Live {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// No `Debug`, as for `CardChanges` and `CardButton`: what the user wrote on
+/// their button cannot end up in the log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardSettings {
     pub show_project: bool,
@@ -124,6 +128,18 @@ pub struct CardSettings {
     pub hide_idle_minutes: u32,
     #[serde(default)]
     pub discord_client_id: Option<String>,
+    /// The buttons under the card. ClawdStage leaves each of the five out
+    /// while nothing is set.
+    #[serde(default)]
+    pub clawdstage_button: bool,
+    #[serde(default)]
+    pub project_button: bool,
+    #[serde(default)]
+    pub custom_button: bool,
+    #[serde(default)]
+    pub custom_button_label: Option<String>,
+    #[serde(default)]
+    pub custom_button_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +150,7 @@ pub enum ActivityType {
 }
 
 /// What the page may change on the card: these names and no others.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct CardChanges {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,6 +175,18 @@ pub struct CardChanges {
     /// `""` is ClawdStage's own application again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discord_client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clawdstage_button: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_button: Option<bool>,
+    /// On only together with a text and an address, given now or before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_button: Option<bool>,
+    /// `""` deletes it, and so for the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_button_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_button_url: Option<String>,
 }
 
 /// What became of the card.
@@ -173,6 +201,21 @@ pub enum Delivery {
     /// A word this version does not know.
     #[serde(other)]
     Unknown,
+}
+
+/// What ClawdStage knows about the public page of the project on the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectPage {
+    Asking,
+    Public,
+    /// None that everybody can open was found, or it is a hidden project's.
+    None,
+    /// GitHub could not be asked just now.
+    Unknown,
+    /// A word this version does not know: not the same as `Unknown`.
+    #[serde(other)]
+    Other,
 }
 
 /// What in Claude Code's settings keeps the hooks from working.
@@ -198,6 +241,14 @@ pub struct Card {
     /// Always one of the pinned folder's pictures.
     pub image: Option<String>,
     pub image_text: Option<String>,
+    /// Two at most, as Discord shows them.
+    pub buttons: Vec<CardButton>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardButton {
+    pub label: String,
+    pub url: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +295,8 @@ pub enum ClawdstageError {
     NothingToHide,
     #[error("Discord uygulama kimliği 17-20 rakamdan oluşur")]
     BadApplicationId,
+    #[error("Düğme için 2-32 karakterlik bir metin ve https:// ile başlayan, en çok 512 karakterlik, parola içermeyen tam bir adres gerekir")]
+    BadButton,
     #[error("ClawdStage bu değişikliği kabul etmedi")]
     Refused,
     #[error("ClawdStage'in bazı dosyaları silinemedi; başka bir program kullanıyor olabilir")]
@@ -272,6 +325,7 @@ impl ClawdstageError {
             Self::ConsentNotSaved => ErrorCode::new("clawdstage.consentNotSaved"),
             Self::NothingToHide => ErrorCode::new("clawdstage.nothingToHide"),
             Self::BadApplicationId => ErrorCode::new("clawdstage.badApplicationId"),
+            Self::BadButton => ErrorCode::new("clawdstage.badButton"),
             Self::Refused => ErrorCode::new("clawdstage.refused"),
             Self::FilesLeft => ErrorCode::new("clawdstage.filesLeft"),
             Self::UpdateFailed => ErrorCode::new("clawdstage.updateFailed"),
@@ -288,7 +342,8 @@ impl From<ClawdstageError> for AppError {
             | ClawdstageError::NotAgreed
             | ClawdstageError::NotRunning
             | ClawdstageError::NothingToHide
-            | ClawdstageError::BadApplicationId => Self::InvalidCoded { message, code },
+            | ClawdstageError::BadApplicationId
+            | ClawdstageError::BadButton => Self::InvalidCoded { message, code },
             _ => Self::RemoteCoded { message, code },
         }
     }
@@ -304,6 +359,8 @@ mod tests {
         assert_eq!(serde_json::to_value(&changes)?, serde_json::json!({ "showFile": true, "activityType": "watching", "discordClientId": "" }));
         let back: CardChanges = serde_json::from_str(r#"{"hideIdleMinutes":0}"#)?;
         assert_eq!(serde_json::to_value(&back)?, serde_json::json!({ "hideIdleMinutes": 0 }), "0 is a value, not a gap");
+        let button = r#"{"customButton":false,"customButtonLabel":"","customButtonUrl":""}"#;
+        assert_eq!(serde_json::to_string(&serde_json::from_str::<CardChanges>(button)?)?, button, "the three together, and \"\" deletes");
         for refused in [r#"{"port":1}"#, r#"{"manageHooks":true}"#, r#"{"stealth":[]}"#, r#"{"language":"tr"}"#] {
             assert!(serde_json::from_str::<CardChanges>(refused).is_err(), "{refused}");
         }

@@ -227,6 +227,7 @@ export const errors = {
     consentNotSaved: "Bağlantı kesildi ve kart kalktı, ama ClawdStage bunu ayar dosyasına yazamadı. Ayrıca kurduğun bir ClawdStage varsa o yeniden bağlanabilir.",
     nothingToHide: "Bu bir klasör adı ya da tam yol değil.",
     badApplicationId: "Discord uygulama kimliği 17-20 rakamdan oluşur.",
+    badButton: "Düğme için 2-32 karakterlik bir metin ve https:// ile başlayan, en çok 512 karakterlik, parola içermeyen tam bir adres gerekir.",
     refused: "ClawdStage bu değişikliği kabul etmedi.",
     filesLeft: "ClawdStage'in bazı dosyaları silinemedi. Başka bir program kullanıyor olabilir.",
     updateFailed: "Yeni sürüm açılamadı. Önceki sürüm geri kondu.",

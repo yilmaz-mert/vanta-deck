@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{ActivityType, Card, CardChanges, CardSettings, ClawdstageError, Delivery, HookProblem, Live, Project};
+use super::model::{ActivityType, Card, CardButton, CardChanges, CardSettings, ClawdstageError, Delivery, HookProblem, Live, Project, ProjectPage};
 use super::process::Greeting;
 use crate::core::error::AppResult;
 
@@ -101,6 +101,7 @@ impl Api {
         Err(match code.as_deref() {
             Some("nothingToHide") => ClawdstageError::NothingToHide,
             Some("badApplicationId") => ClawdstageError::BadApplicationId,
+            Some("badButton") => ClawdstageError::BadButton,
             _ => ClawdstageError::Refused,
         })
     }
@@ -122,6 +123,8 @@ struct State {
     delivery: Delivery,
     live: Option<Activity>,
     projects: Vec<Project>,
+    #[serde(default)]
+    project_page: Option<ProjectPage>,
     #[serde(default)]
     problems: Vec<HookProblem>,
 }
@@ -146,6 +149,8 @@ struct Activity {
     state: Option<String>,
     timestamps: Option<Timestamps>,
     assets: Option<Assets>,
+    #[serde(default)]
+    buttons: Vec<CardButton>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +174,7 @@ impl State {
             paused: self.paused,
             delivery: self.delivery,
             card: self.live.map(|live| live.shown(assets)),
+            project_page: self.project_page,
             projects: self.projects,
             problems: self.problems,
         }
@@ -185,6 +191,7 @@ impl Activity {
             started_at: self.timestamps.and_then(|t| t.start),
             image: image.filter(|url| is_picture_of(url, folder)),
             image_text,
+            buttons: self.buttons,
         }
     }
 }
@@ -275,11 +282,14 @@ pub mod tests {
         let (port, asked) = server().await?;
         let live = api(port)?.live("https://pictures/").await?;
         let json = serde_json::to_value(&live).map_err(std::io::Error::from)?;
-        assert_eq!(json["card"], json!({ "activityType": "watching", "details": "Combing… ✻", "state": "my-project", "startedAt": 1_700_000_000_000_u64, "image": "https://pictures/clawd-coding-hat.gif", "imageText": "Editing code" }));
+        assert_eq!(json["card"], json!({ "activityType": "watching", "details": "Combing… ✻", "state": "my-project", "startedAt": 1_700_000_000_000_u64, "image": "https://pictures/clawd-coding-hat.gif", "imageText": "Editing code", "buttons": [] }));
         assert_eq!((&json["hidden"], &json["hooksAgreed"], &json["delivery"]), (&json!(["client"]), &json!(true), &json!("done")));
         assert_eq!(json["problems"], json!(["allHooksOff", "unknown"]), "words of a newer version do no harm");
         assert_eq!(json["cardSettings"]["reportSeconds"], 20);
         assert_eq!(json["cardSettings"]["hideIdleMinutes"], 0, "left out of the answer while it is 0");
+        let card = &json["cardSettings"];
+        assert_eq!((&card["clawdstageButton"], &card["projectButton"], &card["customButton"]), (&json!(false), &json!(false), &json!(false)));
+        assert_eq!((&card["customButtonLabel"], &card["customButtonUrl"], &json["projectPage"]), (&Value::Null, &Value::Null, &Value::Null));
         assert!(!json.to_string().contains("47650"), "no ports for the webview");
         assert_eq!(api(port)?.live("https://elsewhere/").await?.card.and_then(|c| c.image), None);
         let heads = asked.heads.lock().unwrap_or_else(PoisonError::into_inner).join("\n").to_ascii_lowercase();
@@ -297,16 +307,47 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn it_shows_the_buttons_and_what_is_known_of_the_projects_page() -> AppResult<()> {
+        let (port, asked) = server().await?;
+        let state = STATE
+            .replace(r#""reportSeconds":20,"#, r#""reportSeconds":20,"projectButton":true,"customButton":true,"customButtonLabel":"My GitHub","customButtonUrl":"https://github.com/me","#)
+            .replace(r#""assets":{"#, r#""buttons":[{"label":"my-project","url":"https://github.com/me/my-project"},{"label":"My GitHub","url":"https://github.com/me"}],"assets":{"#);
+        for (said, page) in [("null", None), ("\"asking\"", Some(ProjectPage::Asking)), ("\"public\"", Some(ProjectPage::Public)), ("\"none\"", Some(ProjectPage::None)), ("\"unknown\"", Some(ProjectPage::Unknown)), ("\"somethingNew\"", Some(ProjectPage::Other))] {
+            let state = state.replace(r#""later":1"#, &format!(r#""projectPage":{said}"#));
+            asked.answers.lock().unwrap_or_else(PoisonError::into_inner).push_back((200, state));
+            let live = api(port)?.live("x").await?;
+            assert_eq!(live.project_page, page, "{said}");
+            let json = serde_json::to_value(&live).map_err(std::io::Error::from)?;
+            let card = &json["cardSettings"];
+            assert_eq!((&card["clawdstageButton"], &card["projectButton"], &card["customButton"]), (&json!(false), &json!(true), &json!(true)));
+            assert_eq!((&card["customButtonLabel"], &card["customButtonUrl"]), (&json!("My GitHub"), &json!("https://github.com/me")));
+            assert_eq!(json["card"]["buttons"], json!([{ "label": "my-project", "url": "https://github.com/me/my-project" }, { "label": "My GitHub", "url": "https://github.com/me" }]));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn it_asks_as_the_contract_says() -> AppResult<()> {
         let (port, asked) = server().await?;
         let api = api(port)?;
         api.pause(true).await?;
         api.settings(&CardChanges { show_file: Some(true), ..CardChanges::default() }).await?;
         api.settings(&CardChanges { hide_idle_minutes: Some(0), ..CardChanges::default() }).await?;
+        let button = |on: bool, label: &str, url: &str| CardChanges { custom_button: Some(on), custom_button_label: Some(label.into()), custom_button_url: Some(url.into()), ..CardChanges::default() };
+        api.settings(&button(true, "My GitHub", "https://github.com/me")).await?;
+        api.settings(&button(false, "", "")).await?;
         api.hide("client", true).await?;
         api.hide("client", false).await?;
         api.hooks(false).await?;
-        let lines = ["{\"paused\":true}", "{\"settings\":{\"showFile\":true}}", "{\"settings\":{\"hideIdleMinutes\":0}}", "{\"hide\":\"client\"}", "{\"unhide\":\"client\"}"];
+        let lines = [
+            r#"{"paused":true}"#,
+            r#"{"settings":{"showFile":true}}"#,
+            r#"{"settings":{"hideIdleMinutes":0}}"#,
+            r#"{"settings":{"customButton":true,"customButtonLabel":"My GitHub","customButtonUrl":"https://github.com/me"}}"#,
+            r#"{"settings":{"customButton":false,"customButtonLabel":"","customButtonUrl":""}}"#,
+            r#"{"hide":"client"}"#,
+            r#"{"unhide":"client"}"#,
+        ];
         let mut wanted: Vec<String> = lines.iter().map(|body| format!("POST /api/change {body}")).collect();
         wanted.push("POST /api/hooks {\"installed\":false}".into());
         assert_eq!(asked.lines(), wanted);
@@ -321,6 +362,7 @@ pub mod tests {
         for (body, error) in [
             (r#"{"error":"secret-project*","code":"nothingToHide"}"#, ClawdstageError::NothingToHide),
             (r#"{"error":"x","code":"badApplicationId"}"#, ClawdstageError::BadApplicationId),
+            (r#"{"error":"secret-project","code":"badButton"}"#, ClawdstageError::BadButton),
             (r#"{"error":"secret-project","code":null}"#, ClawdstageError::Refused),
             ("not json", ClawdstageError::Refused),
         ] {

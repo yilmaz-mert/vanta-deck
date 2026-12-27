@@ -1,7 +1,7 @@
 // Run with `pnpm test`: what the ClawdStage section shows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changesByItself, connectionOf, elapsed, idleChoices, projectRows, reportChoices, statusOf, updateOf, validApplicationId, whyNoCard } from "../src/features/clawdstage/clawdstage-view.ts";
+import { buttonUrl, changesByItself, connectionOf, elapsed, idleChoices, namedButton, ownButtonChange, projectPageOf, projectRows, reportChoices, statusOf, updateOf, validApplicationId, validButtonLabel, whyNoCard } from "../src/features/clawdstage/clawdstage-view.ts";
 
 const OFF = { installed: true, version: "0.0.5", update: null, updating: null, phase: "off", problem: null, enabled: false, agreed: false, pauseInGames: true, pausedByUser: false, pausedByGame: false, hooksMayRemain: false, live: null };
 const LIVE = { paused: false, card: null, hooksAgreed: false, hooksInstalled: false };
@@ -56,6 +56,58 @@ test("switched off, nothing is asked again and again", () => {
   assert.equal(changesByItself({ ...OFF, phase: "failed" }), false);
   assert.equal(changesByItself({ ...OFF, phase: "stopping" }), true);
   assert.equal(changesByItself({ ...OFF, enabled: true }), true, "it may be started again by itself");
+});
+
+test("the line about the project's page is there as long as its button is wanted", () => {
+  const card = { projectButton: true, showProject: true };
+  assert.equal(projectPageOf({ ...card, projectButton: false }, { projectPage: "public" }), null);
+  assert.equal(projectPageOf({ ...card, showProject: false }, { projectPage: null }), "needsName");
+  assert.equal(projectPageOf(card, { projectPage: null }), "notAsked", "no card, or not one with the project's name");
+  assert.equal(projectPageOf(card, null), "notAsked", "switched off, the last answer counts for nothing");
+  for (const page of ["asking", "public", "none", "unknown", "other"]) assert.equal(projectPageOf(card, { projectPage: page }), page);
+});
+
+test("an address is sent as a browser would send it", () => {
+  assert.equal(buttonUrl(" https://github.com/me "), "https://github.com/me");
+  assert.equal(buttonUrl("https://örnek.com/çay?ş=ğ#ı"), "https://xn--rnek-4qa.com/%C3%A7ay?%C5%9F=%C4%9F#%C4%B1");
+  assert.equal(buttonUrl("https://a.example/x|y^z?q=[1]{2}`"), "https://a.example/x%7Cy%5Ez?q=%5B1%5D%7B2%7D%60");
+  assert.equal(buttonUrl("https://a.example/%C3%A7"), "https://a.example/%C3%A7", "not encoded twice");
+  for (const wrong of ["", "github.com/me", "http://github.com/me", "javascript:alert(1)", "https://", "https://me@github.com", "https://me:secret@github.com/", "https://a.example/100%", "https://a.example/#a#b", "https://a.example./", "https://a..b/", "https://[::1]/", "https://a.example:0/"]) assert.equal(buttonUrl(wrong), null, wrong);
+  const start = "https://a.example/", long = (path) => ownButtonChange({ label: "Me", url: start + path }, "").wait;
+  assert.equal(long("a".repeat(512 - start.length)), undefined);
+  assert.equal(long("a".repeat(513 - start.length)), "longUrl");
+  assert.equal(long("ç".repeat(90)), "longUrl", "counted as it is sent: six for one");
+});
+
+test("the text of a button has 2 to 32 UTF-16 units", () => {
+  for (const good of ["ab", " ab ", "a".repeat(32), "🙂", "🙂".repeat(16), "Çayım"]) assert.ok(validButtonLabel(good), good);
+  for (const wrong of ["", "a", " a ", "a".repeat(33), "🙂".repeat(17), "a\nb"]) assert.ok(!validButtonLabel(wrong), wrong);
+});
+
+test("a button without a text gets one, and only that one changes with the address", () => {
+  const github = "https://github.com/me", other = "https://me.example/";
+  const named = (label, url, before = "") => namedButton({ label, url }, before).label;
+  assert.equal(named("", github), "My GitHub");
+  assert.equal(named(" ", "https://www.github.com/me"), "My GitHub");
+  assert.equal(named("", other), "My website");
+  assert.equal(named("", "https://gist.github.com/me"), "My website");
+  assert.equal(named("", "https://github.com.evil.example/"), "My website");
+  assert.equal(named("My GitHub", other, github), "My website");
+  assert.equal(named("My website", github, other), "My GitHub");
+  assert.equal(named("Hello", other, github), "Hello");
+  assert.equal(named("My website", github, github), "My website", "not the one that came with GitHub, so the user's");
+  assert.equal(named("My GitHub", "", github), "", "its address gone, it goes too");
+  assert.equal(named("", "github.com/me"), "", "none for what is no address");
+});
+
+test("the user's own button is sent whole, or not at all", () => {
+  const url = "https://github.com/me";
+  assert.deepEqual(ownButtonChange({ label: " Me ", url: " https://github.com/ş " }, ""), { send: { customButton: true, customButtonLabel: "Me", customButtonUrl: "https://github.com/%C5%9F" } });
+  assert.deepEqual(ownButtonChange({ label: " ", url: "" }, url), { send: { customButton: false, customButtonLabel: "", customButtonUrl: "" } }, "both empty: taken back");
+  assert.deepEqual(ownButtonChange({ label: "Me", url: "" }, ""), { wait: "needsUrl" });
+  assert.deepEqual(ownButtonChange({ label: "Me", url: "" }, url), { wait: "stillThere" }, "the card still has the old one");
+  assert.deepEqual(ownButtonChange({ label: "Me", url: "http://github.com" }, ""), { wait: "badUrl" });
+  assert.deepEqual(ownButtonChange({ label: "M", url }, ""), { wait: "badLabel" });
 });
 
 test("the time on the card", () => {

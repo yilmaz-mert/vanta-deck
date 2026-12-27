@@ -2,7 +2,7 @@
  * What the ClawdStage section shows, worked out from the state Rust sends.
  * No Tauri or React import: `scripts/clawdstage-view.test.mjs` runs it.
  */
-import type { ClawdstageCardSettings, ClawdstageLive, ClawdstageProject, ClawdstageState } from "../../lib/tauri.ts";
+import type { ClawdstageCardChanges, ClawdstageCardSettings, ClawdstageLive, ClawdstageProject, ClawdstageProjectPage, ClawdstageState } from "../../lib/tauri.ts";
 
 export type ClawdstageStatus = "off" | "installing" | "starting" | "running" | "paused" | "stopping" | "removing" | "failed";
 
@@ -77,3 +77,67 @@ export const CARD_PARTS = ["showProject", "showFolder", "showFile", "showAgents"
 
 /** Empty is ClawdStage's own application; Discord's ids have 17 to 20 digits. */
 export const validApplicationId = (text: string): boolean => /^(\d{17,20})?$/.test(text.trim());
+
+/** The line under the switch of the project's button; `null` while that is off. */
+export function projectPageOf(card: ClawdstageCardSettings, live: ClawdstageLive | null): ClawdstageProjectPage | "needsName" | "notAsked" | null {
+  if (!card.projectButton) return null;
+  return card.showProject ? (live?.projectPage ?? "notAsked") : "needsName";
+}
+
+/** The user's own button as it stands in the two fields. */
+export interface OwnButton {
+  label: string;
+  url: string;
+}
+
+/**
+ * The address as a browser would send it, in the characters a button may have;
+ * `null` for one that ClawdStage would refuse whatever its length. The last
+ * word is ClawdStage's.
+ */
+export function buttonUrl(text: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  // The card is public, and so would be a password.
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return null;
+  if (!/^[\w-]+(\.[\w-]+)*$/.test(url.hostname) || url.port === "0") return null;
+  const href = url.href.replace(/[^\w\-.~:/?#@!$&'()*+,;=%]/g, encodeURIComponent);
+  return /%(?![\da-f]{2})|#.*#/i.test(href) ? null : href;
+}
+
+/** 2 to 32 UTF-16 units, as Discord counts, and as `length` does. */
+export function validButtonLabel(text: string): boolean {
+  const label = text.trim();
+  return label.length >= 2 && label.length <= 32 && !/\p{Cc}/u.test(label);
+}
+
+/** The text a button has as long as the user writes none: in English like the rest of the card. */
+function labelFor(url: string): string {
+  const good = buttonUrl(url);
+  if (good === null) return "";
+  return /^(www\.)?github\.com$/.test(new URL(good).hostname) ? "My GitHub" : "My website";
+}
+
+/** Only nothing, or the text that came by itself with the address `before`, gives way to the one for `url`. */
+export function namedButton({ label, url }: OwnButton, before: string): OwnButton {
+  const own = label.trim();
+  return { label: own === "" || own === labelFor(before) ? labelFor(url) : label, url };
+}
+
+/**
+ * What to send for the two fields, always all three settings together, or why
+ * nothing can be sent yet. Both empty takes the button back; with a text of
+ * the user's own the one with `savedUrl` stays on the card until then.
+ */
+export function ownButtonChange(typed: OwnButton, savedUrl: string): { send: Required<Pick<ClawdstageCardChanges, "customButton" | "customButtonLabel" | "customButtonUrl">> } | { wait: "needsUrl" | "stillThere" | "badUrl" | "longUrl" | "badLabel" } {
+  const label = typed.label.trim();
+  if (typed.url.trim() === "") return label === "" ? { send: { customButton: false, customButtonLabel: "", customButtonUrl: "" } } : { wait: savedUrl === "" ? "needsUrl" : "stillThere" };
+  const url = buttonUrl(typed.url);
+  if (url === null) return { wait: "badUrl" };
+  if (url.length > 512) return { wait: "longUrl" };
+  return validButtonLabel(label) ? { send: { customButton: true, customButtonLabel: label, customButtonUrl: url } } : { wait: "badLabel" };
+}

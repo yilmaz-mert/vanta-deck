@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::lock::{Download, Lock};
-use super::model::{CardChanges, ClawdstageState, Live, Phase};
+use super::model::{CardChanges, CardSettings, ClawdstageState, Live, Phase};
 use super::package::Package;
 use super::package::tests::trusting;
 use super::release;
@@ -175,6 +175,48 @@ async fn it_runs_adds_its_hooks_and_takes_them_out_when_its_input_closes() -> Ap
     assert_eq!(home.claude()?, CLAUDE);
     let state = home.engine.state().await?;
     assert_eq!((state.phase, state.hooks_may_remain), (Phase::Off, false));
+    home.done().await
+}
+
+/// Paused all the time: nothing of it is to reach the Discord of whoever runs it.
+#[tokio::test]
+#[ignore = "needs the real ClawdStage (VANTA_TEST_CLAWDSTAGE)"]
+async fn the_buttons_are_saved_refused_and_deleted() -> AppResult<()> {
+    let home = Home::on(r#"{"port":0}"#).await?;
+    home.engine.pause(true).await?;
+    let settings = async || -> AppResult<Option<CardSettings>> { Ok(home.running().await?.live.map(|live| live.card_settings)) };
+    let own = |on: bool, label: &str, url: &str| CardChanges { custom_button: Some(on), custom_button_label: Some(label.into()), custom_button_url: Some(url.into()), ..CardChanges::default() };
+    let shown = |card: Option<CardSettings>| card.map(|card| (card.custom_button, card.custom_button_label.unwrap_or_default(), card.custom_button_url.unwrap_or_default()));
+    let is = |on: bool, label: &str, url: &str| Some((on, label.to_owned(), url.to_owned()));
+
+    let card = settings().await?;
+    assert!(card.as_ref().is_some_and(|card| !card.clawdstage_button && !card.project_button));
+    assert_eq!(shown(card), is(false, "", ""));
+
+    let page = "https://xn--rnek-4qa.example/%C3%A7?a=1#b";
+    home.engine.change(&own(true, "My website", page)).await?;
+    home.engine.change(&CardChanges { clawdstage_button: Some(true), project_button: Some(true), ..CardChanges::default() }).await?;
+    let card = settings().await?;
+    assert!(card.as_ref().is_some_and(|card| card.clawdstage_button && card.project_button));
+    assert_eq!(shown(card), is(true, "My website", page));
+    assert!(home.running().await?.live.is_some_and(|live| live.project_page.is_none()), "no card, so nothing is asked");
+
+    // Refused also while the button is off, and nothing of the request is kept.
+    let long = format!("https://github.com/{}", "a".repeat(512));
+    let wide = "🙂".repeat(17);
+    for (on, label, url) in [(true, "", page), (true, "My website", ""), (false, "x", page), (false, "My website", "http://github.com/me"), (false, "My website", "https://me:secret@github.com/"), (true, "My website", long.as_str()), (true, wide.as_str(), page)] {
+        let refused = home.engine.change(&own(on, label, url)).await.err().and_then(|err| err.code()).map(|code| code.code);
+        assert_eq!(refused.as_deref(), Some("clawdstage.badButton"), "{on} {label} {url}");
+    }
+    assert_eq!(shown(settings().await?), is(true, "My website", page));
+
+    // Off it keeps what was written; deleted, its names leave the file and older versions start again.
+    home.engine.change(&CardChanges { custom_button: Some(false), ..CardChanges::default() }).await?;
+    assert_eq!(shown(settings().await?), is(false, "My website", page));
+    home.engine.change(&own(false, "", "")).await?;
+    home.engine.change(&CardChanges { clawdstage_button: Some(false), project_button: Some(false), ..CardChanges::default() }).await?;
+    assert_eq!(shown(settings().await?), is(false, "", ""));
+    assert!(!home.ours()?.contains("Button"));
     home.done().await
 }
 

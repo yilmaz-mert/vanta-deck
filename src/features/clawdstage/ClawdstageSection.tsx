@@ -10,6 +10,7 @@ import { useT } from "@/i18n";
 import { describeError } from "@/lib/error-text";
 import { plainSize } from "@/lib/format";
 import { type ClawdstageProblem, type ClawdstageState, ipc } from "@/lib/tauri";
+import { ButtonsPanel } from "./ButtonsPanel";
 import { CardPanel, ProjectsPanel } from "./CardPanels";
 import { CardPreview } from "./CardPreview";
 import { cleanHooks, install, lookForUpdate, pause, setPauseInGames, turnOff, turnOnOrAsk, update, useClawdstage, useFreshClawdstage } from "./clawdstage-store";
@@ -43,6 +44,7 @@ export function ClawdstageSection() {
     <>
       <MainPanel state={state} />
       <CardPanel state={state} />
+      <ButtonsPanel state={state} />
       <ProjectsPanel state={state} />
       <ConnectionPanel state={state} />
       <WhenPanel state={state} />

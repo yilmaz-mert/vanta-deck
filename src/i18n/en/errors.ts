@@ -214,6 +214,7 @@ export const errors: Messages["errors"] = {
     consentNotSaved: "The connection is cut and the card is gone, but ClawdStage couldn't save that in its settings file. A ClawdStage you installed separately may connect again.",
     nothingToHide: "That isn't a folder name or a full path.",
     badApplicationId: "A Discord application ID has 17 to 20 digits.",
+    badButton: "A button needs a text of 2 to 32 characters and a complete address that begins with https://, has at most 512 characters and holds no password.",
     refused: "ClawdStage didn't accept this change.",
     filesLeft: "Some of ClawdStage's files couldn't be deleted. Another program may be using them.",
     updateFailed: "The new version didn't start. The previous one is back.",
