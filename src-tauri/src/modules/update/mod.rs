@@ -8,6 +8,8 @@
 //!   finds is downloaded and checked right away; if the window is away then
 //!   (in the tray, minimized), one Windows notification says so
 //!   (`core::toast`), and a click on it brings the window with the question.
+//!   Before the first check it removes what earlier updates left in the temp
+//!   folder ([`leftovers`]), also with the setting off.
 //! - [`Updates`]: the state behind the commands `update_status`, `update_check`,
 //!   `update_install`, `update_set_auto_check` and `update_open_notes`; every
 //!   change goes out as `vanta://update-status`.
@@ -25,6 +27,7 @@
 
 pub mod commands;
 mod gate;
+mod leftovers;
 mod repo;
 
 use std::path::{Path, PathBuf};
@@ -137,10 +140,15 @@ pub fn init(app: &AppHandle, db: Db, busy: &Busy, data_dir: &Path, wind_down: fn
         work: tokio::sync::Mutex::new(()),
     });
     // A development build would be offered the published release: it asks only when told to.
+    // It leaves the installers alone too: they are the installed app's.
     if !cfg!(debug_assertions) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(FIRST_CHECK).await;
+            // By now the installer that started this version has ended.
+            let package = app.package_info();
+            let (name, running) = (package.name.clone(), (package.version.major, package.version.minor, package.version.patch));
+            tauri::async_runtime::spawn_blocking(move || leftovers::remove(&std::env::temp_dir(), &name, running));
             loop {
                 let updates = app.state::<Updates>();
                 if updates.status().auto_check {
