@@ -6,6 +6,7 @@ import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { ColophonGroup, ColophonLine } from "@/components/ui/colophon";
 import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -63,12 +64,13 @@ function useCloudDetail(gameId: string) {
 }
 
 /**
- * The game detail's Cloud Save: a summary panel (beside "Oynama") and a
- * full-width panel with save locations and versions. Rendered inside the
- * detail view's 12-column grid. `children` stand between the two, always in
- * the same place, so they stay mounted and still while the answer loads.
+ * The game detail's Cloud Save: a summary panel (beside "Oynama") and, for
+ * the page's colophon below it, the lines about save locations and versions
+ * (`null` without them). Rendered inside the detail view's 12-column grid.
+ * `children` are always in the same place, so they stay mounted and still
+ * while the answer loads.
  */
-export function GameCloudSection({ gameId, running, children }: { gameId: string; running: boolean; children?: ReactNode }) {
+export function GameCloudSection({ gameId, running, children }: { gameId: string; running: boolean; children: (saves: ReactNode) => ReactNode }) {
   const t = useT().cloud;
   const status = useCloud((s) => s.status);
   const { detail, failed, apply } = useCloudDetail(gameId);
@@ -95,8 +97,7 @@ export function GameCloudSection({ gameId, running, children }: { gameId: string
           </p>
         </Panel>
       )}
-      {children}
-      {full ? <LocationsPanel game={full.detail.game} snapshots={full.detail.snapshots} running={running} onChange={apply} /> : null}
+      {children(full ? <SaveLines game={full.detail.game} snapshots={full.detail.snapshots} running={running} onChange={apply} /> : null)}
     </>
   );
 }
@@ -265,7 +266,8 @@ function SummaryPanel({
   );
 }
 
-function LocationsPanel({
+/** Where the saves are and the versions on Drive: two facts of the colophon, with what can be done to them. */
+function SaveLines({
   game,
   snapshots,
   running,
@@ -305,32 +307,32 @@ function LocationsPanel({
     if (path) await mutate("add", g.addFailed, () => ipc.cloud.addPath(game.gameId, path));
   };
 
+  // The dates carry no year: which end is the newest is said.
+  const versionsTerm = snapshots.length > 1 ? g.driveVersionsHeading : g.driveVersions;
   const targets = game.paths.flatMap((p) => (p.resolved ? [p.resolved] : []));
 
   return (
-    <Panel className="col-span-12">
-      <PanelHeader title={g.locationsTitle} />
-      <div className="grid gap-x-8 gap-y-6 px-5 pt-2 pb-5 @3xl:grid-cols-2">
-        <section aria-label={g.locations} className="min-w-0">
-          <p className="text-[12px] text-faint">
-            {game.manifestName ? <>{g.record} <span className="text-muted-foreground">{game.manifestName}</span></> : g.locationsHeading}
-          </p>
+    <>
+      <ColophonGroup>
+        {game.manifestName ? <ColophonLine term={g.record}>{game.manifestName}</ColophonLine> : null}
+        <ColophonLine term={g.locations}>
           {game.paths.length === 0 ? (
-            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              {g.unknown}
-            </p>
+            <p className="max-w-[72ch] text-muted-foreground">{g.unknown}</p>
           ) : (
-            <ul className="mt-1.5">
+            <ul className="flex flex-col gap-2">
               {game.paths.map((p) => (
-                <li key={p.template} className="group flex items-center gap-3 border-b border-hairline py-2 last:border-b-0">
-                  <StatusDot tone={p.found ? "ok" : "idle"} />
-                  <div className="min-w-0 flex-1">
-                    <p className="numeric truncate text-[12px] text-foreground select-text" title={p.resolved ?? p.template}>
+                <li key={p.template} className="group flex items-center gap-3">
+                  {/* Its state at the end of the line; where the line is short, under it. */}
+                  <div className="flex min-w-0 flex-1 items-center gap-x-6 @max-3xl:flex-col @max-3xl:items-stretch">
+                    <p className="numeric min-w-0 truncate text-[12px] text-foreground select-text @max-3xl:wrap-anywhere @max-3xl:whitespace-normal" title={p.resolved ?? p.template}>
                       {shortSavePath(p.template) ?? p.template}
                     </p>
-                    <p className="mt-0.5 text-[12px] text-faint">
-                      {p.found ? g.found : g.missing}
-                      {p.source === "manual" ? g.manual : null}
+                    <p className="flex shrink-0 items-center gap-2 text-[12px] text-muted-foreground @3xl:ml-auto @max-3xl:leading-5">
+                      <StatusDot tone={p.found ? "ok" : "idle"} />
+                      <span>
+                        {p.found ? g.found : g.missing}
+                        {p.source === "manual" ? g.manual : null}
+                      </span>
                     </p>
                   </div>
                   <Button
@@ -340,7 +342,7 @@ function LocationsPanel({
                     title={g.removeTitle}
                     disabled={busy !== null}
                     onClick={() => void mutate("remove", g.removeFailed, () => ipc.cloud.removePath(game.gameId, p.template))}
-                    className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
+                    className="-my-1 opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
                   >
                     <Trash2 />
                   </Button>
@@ -348,8 +350,8 @@ function LocationsPanel({
               ))}
             </ul>
           )}
-          {/* Beside the versions two by two, so no button is left alone on a second row. */}
-          <div className="mt-3 flex flex-wrap gap-2 @3xl:grid @3xl:grid-cols-[auto_auto] @3xl:justify-start @3xl:justify-items-start">
+          {/* Two by two where they do not fit in one row, so no button is left alone on a second one. */}
+          <div className="mt-2 flex flex-wrap gap-2 @max-4xl:grid @max-4xl:grid-cols-[auto_auto] @max-4xl:justify-start @max-4xl:justify-items-start">
             <Button size="sm" onClick={() => void detect()} disabled={busy !== null}>
               {busy === "detect" ? <VantaLoader tone="mono" /> : <FolderSearch />}
               {g.detect}
@@ -367,53 +369,51 @@ function LocationsPanel({
               {g.addFile}
             </Button>
           </div>
-        </section>
+        </ColophonLine>
+      </ColophonGroup>
 
-        <section ref={versions} aria-label={g.driveVersions} className="relative min-w-0">
-          <Glow focus={focus} className="-inset-x-3 -inset-y-2" />
-          <p className="text-[12px] text-faint">{g.driveVersionsHeading}</p>
-          {snapshots.length === 0 ? (
-            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              {g.noVersions}
-            </p>
-          ) : (
-            <ul className="mt-1.5">
-              {snapshots.map((s, i) => (
-                <li key={s.id} className="flex items-center gap-3 border-b border-hairline py-2 last:border-b-0">
-                  <span aria-hidden className={cn("h-3.5 w-1.5 shrink-0 rounded-[3px]", i === 0 ? "bg-foreground/80" : "bg-muted-foreground/45")} />
-                  <div className="min-w-0 flex-1">
-                    <p className="tabular-nums text-[13px] text-foreground">{formatDateTime(s.createdAt)}</p>
-                    <p className="tabular-nums mt-0.5 text-[12px] text-faint">
-                      <Rich text={g.sizeFiles("{size}", s.fileCount)} values={{ size: <span className="numeric">{formatBytes(s.sizeBytes)}</span> }} />
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={running}
-                    title={running ? g.runningNoRestore : undefined}
-                    onClick={() =>
-                      setRestore({
-                        gameId: game.gameId,
-                        title: game.title,
-                        snapshotId: s.id,
-                        createdAt: s.createdAt,
-                        sizeBytes: s.sizeBytes,
-                        fileCount: s.fileCount,
-                        targets,
-                        storeSave: storeSaveOfPaths(game.paths),
-                      })
-                    }
-                  >
-                    <HardDriveDownload />
-                    {g.restore}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+      <ColophonGroup>
+        <ColophonLine term={versionsTerm}>
+          <section ref={versions} aria-label={versionsTerm} className="relative">
+            <Glow focus={focus} className="-inset-x-3 -inset-y-2" />
+            {snapshots.length === 0 ? (
+              <p className="max-w-[72ch] text-muted-foreground">{g.noVersions}</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {snapshots.map((s, i) => (
+                  <li key={s.id} className="flex items-center gap-3">
+                    <span className={cn("w-[136px] shrink-0 truncate tabular-nums", i > 0 && "text-muted-foreground")}>{formatDateTime(s.createdAt)}</span>
+                    <span className="numeric w-[72px] shrink-0 text-right text-[12px]">{formatBytes(s.sizeBytes)}</span>
+                    <span className="min-w-0 flex-1 truncate pl-3 text-[12px] text-faint tabular-nums">{g.files(s.fileCount)}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-my-1"
+                      disabled={running}
+                      title={running ? g.runningNoRestore : undefined}
+                      onClick={() =>
+                        setRestore({
+                          gameId: game.gameId,
+                          title: game.title,
+                          snapshotId: s.id,
+                          createdAt: s.createdAt,
+                          sizeBytes: s.sizeBytes,
+                          fileCount: s.fileCount,
+                          targets,
+                          storeSave: storeSaveOfPaths(game.paths),
+                        })
+                      }
+                    >
+                      <HardDriveDownload />
+                      {g.restore}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </ColophonLine>
+      </ColophonGroup>
       <RestoreDialog request={restore} onClose={() => setRestore(null)} />
       <ManifestSearchDialog
         open={searching}
@@ -424,7 +424,7 @@ function LocationsPanel({
           if (updated) setSearching(false);
         }}
       />
-    </Panel>
+    </>
   );
 }
 

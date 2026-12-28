@@ -19,6 +19,7 @@ import { PlayStateButton } from "./PlayStateButton";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { SessionClock } from "@/components/game/SessionClock";
 import { Button } from "@/components/ui/button";
+import { ColophonGroup, ColophonLine } from "@/components/ui/colophon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
@@ -36,7 +37,7 @@ import { LaunchNotesPanel } from "./LaunchNotesPanel";
 import { MoveGameRow } from "./MoveGameButton";
 import { PatchNotesSection } from "./PatchNotesSection";
 import { ScreenshotsSection } from "./ScreenshotsSection";
-import { TechStrip } from "./TechStrip";
+import { ReferenceLinks, TechLines, usePcgwInfo } from "./TechLines";
 import { UninstallIconButton, UninstallRow } from "./UninstallButton";
 import { useGameTone } from "./use-game-tone";
 import { EditGameDialog } from "./views";
@@ -75,7 +76,6 @@ export function GameDetailView({ id }: { id: string }) {
   }
 
   const playingSince = awaited ? undefined : startedAt;
-  const origin = shownOrigin(game);
   const labelled = LABELLED[startedAt === undefined ? "idle" : "running"];
 
   return (
@@ -156,25 +156,11 @@ export function GameDetailView({ id }: { id: string }) {
         </Panel>
 
         <GameCloudSection gameId={game.id} running={startedAt !== undefined}>
-          <TechStrip key={`tech-${game.id}`} game={game} />
+          {(saves) => <Colophon key={`colophon-${game.id}`} game={game} saves={saves} />}
         </GameCloudSection>
 
         <Panel className="col-span-12">
-          <PanelHeader
-            title={d.install}
-            aside={
-              game.store || origin ? (
-                <span className="text-[12px] text-faint">
-                  {game.store ? d.store : d.origin}{" "}
-                  <span className="text-muted-foreground">{game.store ? STORE_NAME[game.store] : origin && ORIGIN_NAME[origin]}</span>
-                </span>
-              ) : null
-            }
-          />
-          <dl className="grid gap-4 px-5 pt-3 pb-5 @3xl:grid-cols-2">
-            <PathStat term={d.exe} value={game.exePath} />
-            <PathStat term={d.folder} value={game.installDir} />
-          </dl>
+          <PanelHeader title={d.install} className="pb-3" />
           <ViaStoreRow game={game} />
           {/* An Xbox game opens through Windows (`shell:AppsFolder`): no UAC prompt of ours to ask for. */}
           {isPackaged(game) ? null : <RunAsAdminRow game={game} />}
@@ -379,7 +365,6 @@ function ViaStoreRow({ game }: { game: Game }) {
   if (!hasStoreSwitch(store) || (store === "steam" && game.steamAppId === null)) return null;
   const name = STORE_NAME[store];
   const on = store === "steam" ? game.launchViaSteam : game.launchViaStore;
-  const id = shownStoreId(game);
   const toggle = async (enabled: boolean) => {
     setSaving(true);
     await mutateGame(getT().library.notices.settingFailed, () => ipc.library.setLaunchViaStore(game.id, enabled));
@@ -393,12 +378,6 @@ function ViaStoreRow({ game }: { game: Game }) {
         </p>
         <p id="via-store-desc" className="mt-0.5 max-w-[72ch] text-[12px] leading-relaxed text-faint">
           {d.viaStoreHint[store]}
-          {id ? (
-            <>
-              {" "}
-              {d.storeId} <span className="numeric">{id}</span>
-            </>
-          ) : null}
         </p>
       </div>
       <Switch
@@ -424,13 +403,42 @@ function Stat({ term, large = false, words = false, children }: { term: string; 
   );
 }
 
-function PathStat({ term, value }: { term: string; value: string }) {
+/**
+ * What the game is, on one page like a book's colophon: where it stands on this
+ * PC, what PCGamingWiki says about it, and (`saves`) where its saves are.
+ */
+function Colophon({ game, saves }: { game: Game; saves: ReactNode }) {
+  const d = useT().library.detail;
+  const tech = usePcgwInfo(game);
+  const origin = shownOrigin(game);
+  const id = shownStoreId(game);
   return (
-    <div className="min-w-0">
-      <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className="numeric mt-1 truncate text-[12px] text-foreground select-text" title={value}>
+    <Panel className="col-span-12 pb-2" aria-label={d.colophon}>
+      <PanelHeader title={d.colophon} aside={<ReferenceLinks game={game} tech={tech} />} />
+      <ColophonGroup>
+        <PathLine term={d.exe} value={game.exePath} />
+        <PathLine term={d.folder} value={game.installDir} />
+        {game.store ? (
+          <ColophonLine term={d.store}>
+            {STORE_NAME[game.store]}
+            {id ? <span className="numeric ml-3 text-[12px] text-muted-foreground select-text" title={d.storeId}><span className="sr-only">{d.storeId} </span>{id}</span> : null}
+          </ColophonLine>
+        ) : origin ? (
+          <ColophonLine term={d.origin}>{ORIGIN_NAME[origin]}</ColophonLine>
+        ) : null}
+      </ColophonGroup>
+      <TechLines tech={tech} />
+      {saves}
+    </Panel>
+  );
+}
+
+function PathLine({ term, value }: { term: string; value: string }) {
+  return (
+    <ColophonLine term={term}>
+      <span className="numeric block truncate text-[12px] select-text @max-3xl:wrap-anywhere @max-3xl:whitespace-normal" title={value}>
         {value}
-      </dd>
-    </div>
+      </span>
+    </ColophonLine>
   );
 }
