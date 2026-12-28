@@ -33,6 +33,7 @@ import { mark } from "@/lib/page-marks";
 import { events } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { PageBoundary } from "./Failed";
+import { MenuRoom } from "./MenuRoom";
 import { QuitHost } from "./QuitHost";
 import { Sidebar } from "./Sidebar";
 import { SleepHost } from "./SleepHost";
@@ -112,9 +113,10 @@ export function MainShell() {
   return (
     <div className="paper-ground flex h-full flex-col">
       <TitleBar />
-      <div className="flex min-h-0 flex-1">
+      <MenuRoom>
         <Sidebar />
-        <main ref={scrollRoot} data-scroll-root className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        {/* It reaches under the menu: a page that glides beside it is not cut off there. Sideways it never scrolls. */}
+        <main ref={scrollRoot} data-scroll-root className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto pl-(--menu) [scrollbar-gutter:stable]">
           {/* Outside the key: a page still being loaded comes in when it is there, not before. */}
           <Suspense fallback={null}>
             <div
@@ -132,7 +134,7 @@ export function MainShell() {
             </div>
           </Suspense>
         </main>
-      </div>
+      </MenuRoom>
       <SettingsHost />
       <PaletteHost />
       <ConfirmHost />

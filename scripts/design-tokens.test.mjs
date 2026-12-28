@@ -59,7 +59,7 @@ test("the signature typeface stays in its signature places (docs/DESIGN.md)", ()
 test("a brush drawing takes its darkness from the five ink tones (docs/DESIGN.md)", () => {
   const loose = files.flatMap(({ path, text }) =>
     text.split("\n").flatMap((line, i) =>
-      /<InkArt|<InkWash|inkMask\(|inkUrl\(/.test(line) && /\bopacity-(?:\d|\[)|opacity:\s*[\d.]/.test(line) ? [`${path}:${i + 1}`] : [],
+      /<InkArt|<InkWash|inkMask\(/.test(line) && /\bopacity-(?:\d|\[)|opacity:\s*[\d.]/.test(line) ? [`${path}:${i + 1}`] : [],
     ),
   );
   assert.deepEqual(loose, []);

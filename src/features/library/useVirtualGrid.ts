@@ -19,6 +19,8 @@ interface Options {
   /** Fixed height below the media (title, meta). */
   bodyHeight: number;
   overscan?: number;
+  /** Changes in the same render as the grid's width (the menu): the columns then follow before that frame is painted. */
+  widthKey?: unknown;
   /** Where the page should stand when the grid appears; must be a stable function. `0` leaves it alone. */
   startAt?: () => number;
 }
@@ -30,8 +32,9 @@ interface Layout {
   last: number;
 }
 
-export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, overscan = 2, startAt }: Options) {
+export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, overscan = 2, widthKey, startAt }: Options) {
   const ref = useRef<HTMLDivElement>(null);
+  const again = useRef<(() => void) | null>(null);
   const [layout, setLayout] = useState<Layout>({ columns: 1, rowHeight: 0, first: 0, last: 0 });
 
   useLayoutEffect(() => {
@@ -74,17 +77,22 @@ export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, 
       scroller.scrollTop = top;
     }
     measure();
+    again.current = measure;
     scroller.addEventListener("scroll", schedule, { passive: true });
     const observer = new ResizeObserver(schedule);
     observer.observe(grid);
     observer.observe(scroller);
     return () => {
+      again.current = null;
       scroller.removeEventListener("scroll", schedule);
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
     // `count` is read for the starting place only: typing in the search must not measure again.
   }, [gap, minColumnWidth, ratio, bodyHeight, overscan, startAt]);
+
+  // The observer above answers a frame late: until then the old columns stood in the new width.
+  useLayoutEffect(() => again.current?.(), [widthKey]);
 
   const rows = Math.ceil(count / layout.columns);
   const stride = layout.rowHeight + gap;
@@ -94,7 +102,8 @@ export function useVirtualGrid({ count, minColumnWidth, gap, ratio, bodyHeight, 
     rowHeight: layout.rowHeight,
     stride,
     totalHeight: rows > 0 ? rows * stride - gap : 0,
-    firstRow: layout.first,
+    // Fewer rows than when this was measured (more columns, a shorter list): the page then stands at its end, so the last ones are in view.
+    firstRow: Math.max(0, Math.min(layout.first, rows - 1 - (layout.last - layout.first))),
     lastRow: Math.min(layout.last, rows - 1),
   };
 }

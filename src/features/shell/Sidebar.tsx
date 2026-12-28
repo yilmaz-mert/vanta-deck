@@ -1,7 +1,7 @@
 import { ArrowDown, type LucideIcon, PackageOpen, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { inkMask, inkUrl } from "@/components/brand/InkArt";
+import { inkMask } from "@/components/brand/InkArt";
 import { useCoreStatus } from "@/app/core-status";
 import { NAV_GROUPS } from "@/app/navigation";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
@@ -14,7 +14,7 @@ import { SlidePill } from "@/components/ui/slide-pill";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-/** Longer than the width transition below. */
+/** Longer than the menu's glide (`MenuRoom`). */
 const SETTLE_MS = 260;
 
 /** `true` once the sidebar has finished collapsing: only then may tooltips exist. */
@@ -44,19 +44,9 @@ export function Sidebar() {
   const m = useT();
   const t = m.shell;
 
-  // The slot beside the page changes width once: at once when the menu opens,
-  // after it has closed when it closes. Only the menu itself animates its width,
-  // so the page is laid out once, not in every frame (the cover grid would
-  // change its column count half way).
+  // `MenuRoom` gives the width, and lets the menu and the page glide to a new one together.
   return (
-    <div className={cn("relative shrink-0", tooltips ? "w-[60px]" : "w-[240px]")}>
-    <aside
-      className={cn(
-        "absolute inset-y-0 left-0 z-10 flex flex-col border-r border-hairline",
-        "transition-[width] duration-200 ease-out motion-reduce:transition-none",
-        collapsed ? "w-[60px]" : "w-[240px]",
-      )}
-    >
+    <aside className="absolute inset-y-0 left-0 z-10 flex w-(--menu) flex-col border-r border-hairline">
       <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
         {NAV_GROUPS.map((group) => (
           <div key={group.id} role="group" aria-label={group.id === "top" ? undefined : t.groups[group.id]}>
@@ -100,7 +90,8 @@ export function Sidebar() {
           collapsed={collapsed}
           tooltip={tooltips}
         />
-        <div className={cn("mt-1 flex h-8 items-center", collapsed ? "justify-center" : "justify-between pl-2.5")}>
+        {/* The button keeps to the menu's right edge in both states and travels with it. */}
+        <div className="relative mt-1 h-8">
           {collapsed ? null : <VersionLabel />}
           <button
             type="button"
@@ -108,14 +99,13 @@ export function Sidebar() {
             aria-label={collapsed ? t.expandSidebar : t.collapseSidebar}
             aria-expanded={!collapsed}
             title={collapsed ? t.expandSidebar : t.collapseSidebar}
-            className="grid size-8 place-items-center rounded-lg text-faint transition-colors duration-150 hover:bg-elevated hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute top-0 right-[3px] grid size-8 place-items-center rounded-lg text-faint transition-colors duration-150 hover:bg-elevated hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {collapsed ? <PanelLeftOpen className="size-4" aria-hidden /> : <PanelLeftClose className="size-4" aria-hidden />}
           </button>
         </div>
       </div>
     </aside>
-    </div>
   );
 }
 
@@ -134,8 +124,24 @@ interface NavButtonProps extends ComponentProps<"button"> {
 }
 
 // The nav has 10 px (px-2.5) beside it: the ink starts at the window's edge, like the plain pill's 2 px mark.
-const BRUSH_BOX = "-left-2.5 -right-1 inset-y-0.5 bg-brand/25";
-const BRUSH_HOVER = "pointer-events-none absolute -left-2.5 -right-1 inset-y-0.5 bg-foreground/[0.08]";
+const BRUSH_BOX = "-left-2.5 -right-1 inset-y-0.5 overflow-hidden";
+
+/**
+ * A brush stroke along the row, in the ink of `tone`: the long one, and a short
+ * one of its own for the collapsed menu. Each keeps its width while the menu
+ * glides, and one fades into the other: ink is never squeezed.
+ */
+function Stroke({ dry = false, collapsed, tone }: { dry?: boolean; collapsed: boolean; tone: string }) {
+  // There or gone: how dark the ink is comes from `tone` and the box around it.
+  const layer = (shown: boolean) =>
+    cn("absolute inset-y-0 left-0 transition-opacity duration-200 ease-out motion-reduce:transition-none", tone, !shown && "opacity-0");
+  return (
+    <>
+      <span className={cn(layer(!collapsed), "w-[233px]")} style={inkMask(dry ? "strokeDry" : "strokeWet")} />
+      <span className={cn(layer(collapsed), "w-[53px]")} style={inkMask(dry ? "strokeDryShort" : "strokeWetShort")} />
+    </>
+  );
+}
 
 function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, underlay = null, about, children, ...props }: NavButtonProps) {
   const brush = useUiStore((s) => s.prefs.brushMenu);
@@ -146,7 +152,9 @@ function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, under
       {active ? (
         brush ? (
           // "Fırçalı menü": one brush stroke, a little wider than the row; it slides as the pill does.
-          <SlidePill group={group} value={label} radius={0} className={BRUSH_BOX} mask={inkUrl("strokeWet")} />
+          <SlidePill group={group} value={label} radius={0} className={BRUSH_BOX}>
+            <Stroke collapsed={collapsed} tone="bg-brand/25" />
+          </SlidePill>
         ) : (
           <>
             <SlidePill group={group} value={label} radius={RADIUS.lg} className="bg-elevated" />
@@ -159,9 +167,10 @@ function NavButton({ icon: Icon, label, active, group, collapsed, tooltip, under
       {brush && !active ? (
         <span
           aria-hidden
-          className={cn(BRUSH_HOVER, "z-[2] opacity-0 transition-opacity duration-150 group-hover:opacity-100")}
-          style={inkMask("strokeWet")}
-        />
+          className={cn("pointer-events-none absolute z-[2] opacity-0 transition-opacity duration-150 group-hover:opacity-100", BRUSH_BOX)}
+        >
+          <Stroke collapsed={collapsed} tone="bg-foreground/[0.08]" />
+        </span>
       ) : null}
       <button
         type="button"
@@ -219,7 +228,7 @@ function DownloadsButton(props: NavButtonProps) {
     active > 0 ? [t.activeDownloads(active), downloads === null ? "" : formatPercent(downloads), formatSpeed(speed)].filter(Boolean).join(" · ") : "",
   ];
   return (
-    <NavButton {...props} about={about.filter(Boolean).join("\n")} underlay={<WorkFill key={work.kind} work={work} selected={props.active} />}>
+    <NavButton {...props} about={about.filter(Boolean).join("\n")} underlay={<WorkFill key={work.kind} work={work} selected={props.active} collapsed={props.collapsed} />}>
       {props.collapsed ? null : <WorkShare work={work} />}
       {props.collapsed && work.ratio === null ? (
         <span aria-hidden className={cn("absolute top-2 left-[22px] size-2 rounded-full bg-current ring-2 ring-canvas", toneOf(work))} />
@@ -241,7 +250,7 @@ const toneOf = ({ kind, state }: ShownWork) =>
  * beside an install are a thin stroke along the bottom, drawn the same way. No
  * rounded clip: the stroke keeps its own brush ends, as the menu stroke does.
  */
-function WorkFill({ work, selected }: { work: ShownWork; selected: boolean }) {
+function WorkFill({ work, selected, collapsed }: { work: ShownWork; selected: boolean; collapsed: boolean }) {
   const brush = useUiStore((s) => s.prefs.brushMenu);
   if (!brush) return <FlatWorkFill work={work} />;
   return (
@@ -249,12 +258,14 @@ function WorkFill({ work, selected }: { work: ShownWork; selected: boolean }) {
       {/* Over the selection stroke the ink is darker (chū, else awai): an install has nearly the brand colour. */}
       {work.ratio === null ? null : (
         <Drawn ratio={work.ratio} className="inset-y-0.5 inset-x-0">
-          <span className="absolute inset-0 bg-current" style={{ ...inkMask(work.kind === "install" ? "strokeDry" : "strokeWet"), opacity: selected ? "var(--ink-chu)" : "var(--ink-awai)" }} />
+          <span className={cn("absolute inset-0", selected ? "ink-chu" : "ink-awai")}>
+            <Stroke dry={work.kind === "install"} collapsed={collapsed} tone="bg-current" />
+          </span>
         </Drawn>
       )}
       {work.beside === null ? null : (
         <Drawn ratio={work.beside} className="inset-x-0 bottom-0 h-[3px]">
-          <span className="absolute inset-0 bg-work-download" style={inkMask("strokeWet")} />
+          <Stroke collapsed={collapsed} tone="bg-work-download" />
         </Drawn>
       )}
     </span>
@@ -293,7 +304,7 @@ function VersionLabel() {
   const t = useT().shell;
   const label = snapshot.state === "ready" ? `v${snapshot.info.version}` : snapshot.state === "loading" ? "…" : t.preview;
   return (
-    <span className="numeric min-w-0 truncate text-[12px] text-faint" title={t.appVersion}>
+    <span className="numeric absolute top-1/2 right-10 left-2.5 -translate-y-1/2 truncate text-[12px] text-faint" title={t.appVersion}>
       {label}
     </span>
   );

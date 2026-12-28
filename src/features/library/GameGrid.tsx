@@ -22,12 +22,14 @@ const minCardWidth = (gridWidth: number) => Math.min(Math.max(gridWidth / 9, 156
 /** Virtualized 2:3 cover grid. Memo: a keystroke in the search redraws it only once the (deferred) list changes. */
 export const GameGrid = memo(function GameGrid({ games }: { games: readonly Game[] }) {
   const t = useT();
+  const menuCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const grid = useVirtualGrid({
     count: games.length,
     minColumnWidth: minCardWidth,
     gap: GAP,
     ratio: 1.5,
     bodyHeight: BODY_HEIGHT,
+    widthKey: menuCollapsed,
     startAt: libraryGridTop,
   });
 

@@ -11,6 +11,8 @@ import noticeDrop from "@/assets/ink/notice-drop.png";
 import errorBlot from "@/assets/ink/error-blot.png";
 import strokeWet from "@/assets/ink/stroke-wet.png";
 import strokeDry from "@/assets/ink/stroke-dry.png";
+import strokeWetShort from "@/assets/ink/stroke-wet-short.png";
+import strokeDryShort from "@/assets/ink/stroke-dry-short.png";
 import shelfStroke from "@/assets/ink/shelf-stroke.png";
 import tabWashA from "@/assets/ink/tab-wash-a.png";
 import tabWashB from "@/assets/ink/tab-wash-b.png";
@@ -46,6 +48,9 @@ const INK = {
   errorBlot: { src: errorBlot, w: 320, h: 159 },
   strokeWet: { src: strokeWet, w: 440, h: 62 },
   strokeDry: { src: strokeDry, w: 440, h: 63 },
+  // The same two for the collapsed sidebar (`pnpm ink:short`): the long ones squeezed into 53 px read as a box.
+  strokeWetShort: { src: strokeWetShort, w: 106, h: 62 },
+  strokeDryShort: { src: strokeDryShort, w: 106, h: 63 },
   // The long stroke the tray panel's covers stand on; what runs is drawn over the same stroke.
   shelfStroke: { src: shelfStroke, w: 672, h: 38 },
   // The pale wash under a page's selected tab (`TabStrip`): two shapes, so a change crossfades two stains.
@@ -82,12 +87,9 @@ const masked = (src: string, size: string): CSSProperties => ({
   WebkitMaskPosition: "center",
 });
 
-/** The drawing as a CSS image, for `SlidePill`'s `mask`. */
-export const inkUrl = (name: InkName) => `url(${INK[name].src})`;
-
 /** A mask that fills its box (stretched), for an element painted with `bg-current` or a tone. */
 export function inkMask(name: InkName): CSSProperties {
-  const url = inkUrl(name);
+  const url = `url(${INK[name].src})`;
   return { maskImage: url, WebkitMaskImage: url, maskSize: "100% 100%", WebkitMaskSize: "100% 100%", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat" };
 }
 

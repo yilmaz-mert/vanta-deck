@@ -1,5 +1,5 @@
 /**
- * The little PNG and image maths of the brush-mask generators (`make-ink-wet.mjs`, `make-logo-masks.mjs`):
+ * The little PNG and image maths of the brush-mask generators (`make-ink-wet.mjs`, `make-ink-short.mjs`, `make-logo-masks.mjs`):
  * no dependencies. Masks are white with the ink in alpha, as `InkArt` and `LogoMark` expect.
  */
 import { readFileSync } from "node:fs";
