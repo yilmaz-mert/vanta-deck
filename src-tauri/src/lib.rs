@@ -218,6 +218,9 @@ pub fn run() {
             catalog_cmd::catalog_download_item,
             catalog_cmd::catalog_open_link,
             catalog_cmd::catalog_suggested,
+            catalog_cmd::catalog_tool_state,
+            catalog_cmd::catalog_tool_open,
+            catalog_cmd::catalog_dismiss_switched_off,
             torrent_cmd::torrent_inspect,
             torrent_cmd::torrent_cancel_inspect,
             torrent_cmd::torrent_add,
@@ -364,7 +367,9 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("db");
     library::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
     steps.done("library");
-    catalog::init(app.handle(), db.clone(), bus.clone(), &data_dir)?;
+    // Asked when it is needed: the updater comes last.
+    let may_ask = |app: &tauri::AppHandle| app.try_state::<update::Updates>().is_some_and(|updates| updates.status().auto_check);
+    catalog::init(app.handle(), db.clone(), bus.clone(), busy, &data_dir, may_ask)?;
     steps.done("catalog");
     torrent::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
     steps.done("torrent");
@@ -380,8 +385,6 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("automation");
     cloud_save::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
     steps.done("cloud_save");
-    // Asked when it is needed: the updater comes last.
-    let may_ask = |app: &tauri::AppHandle| app.try_state::<update::Updates>().is_some_and(|updates| updates.status().auto_check);
     clawdstage::init(app.handle(), db.clone(), bus, busy, may_ask)?;
     steps.done("clawdstage");
     update::init(app.handle(), db, busy, &data_dir, wind_down)?;
@@ -453,6 +456,8 @@ fn wind_down(app: &tauri::AppHandle) {
     // And the fan profile a rule asked for.
     hardware::shutdown(app);
     storage::shutdown(app);
+    // Its tool may be cut short anywhere; an update's installer finds it gone.
+    catalog::shutdown(app);
     // Each bounded to 5 s, and side by side: none needs another to be done.
     // - Saves being put back are finished, never left half replaced.
     // - A game being moved keeps its original; the partial copy goes.

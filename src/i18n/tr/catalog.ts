@@ -1,14 +1,11 @@
-/** Game catalog (Hydra-style JSON): the Oyun Kataloğu page, its settings and palette command. */
+/** The game catalog: the Oyun Kataloğu page, its settings and palette command. */
 export const catalog = {
-  /** The page before the first catalog. */
-  empty: {
-    title: "Bir katalog ekle, oyunlar burada listelensin",
-    body: "Katalog, indirebileceğin oyunların listesidir. Önerilenlere bak, istersen hepsini birden ekle.",
-    fetch: "Önerilen listeyi getir",
-    again: "Yeniden dene",
-    addAll: "Hepsini ekle",
-    adding: (index: number, total: number) => `${index} / ${total} ekleniyor`,
-    offNote: "Kapalı eklenenleri istediğinde Ayarlar'dan açabilirsin.",
+  /** The page until the catalog's own source was read once. */
+  first: {
+    title: "Katalog hazırlanıyor",
+    body: "Oyunların listesi ilk kez okunuyor, yaklaşık iki dakika sürer. Beklemen gerekmez, bu sayfadan çıkabilirsin.",
+    steps: { downloading: "Katalog aracı indiriliyor", reading: "Oyunlar okunuyor", storing: "Liste kaydediliyor" },
+    failed: "Katalog hazırlanamadı",
     own: "Kendi katalog adresim var",
   },
   page: {
@@ -26,6 +23,9 @@ export const catalog = {
     allHidden: "Bütün kaynaklar gizli",
     allHiddenBody: "Seçtiğin süzgeç bütün kaynakları gizliyor.",
     refreshing: "Kataloglar yenileniyor",
+    preparing: "Katalog hazırlanıyor",
+    ownFailed: (name: string) => `${name} yenilenemedi.`,
+    switchedOff: (n: number) => `Ekli ${n} JSON katalog kapatıldı. Ayarlar'dan açabilirsin.`,
     newGames: (n: string) => `${n} yeni oyun`,
     noNewGames: "Yeni oyun yok",
     total: "{count} oyun",
@@ -59,10 +59,12 @@ export const catalog = {
     someFailedHint: "Ayrıntı Ayarlar > Katalog Kaynakları'nda.",
     refreshFailed: "Kataloglar yenilenemedi",
     noSources: "Yenilenecek katalog yok",
-    noSourcesHint: "Önce Oyun Kataloğu sayfasından bir katalog ekle.",
+    noSourcesHint: "Ayarlar > Katalog Kaynakları'ndan en az bir kataloğu aç.",
   },
   settings: {
-    title: "Katalog kaynakları (JSON)",
+    ownIntro: "Oyun Kataloğu'nun asıl listesi. Günde bir kez ve sen yenileyince okunur; kapalıyken hiç çalışmaz.",
+    toolVersion: "araç {version}",
+    title: "Ek kataloglar (JSON)",
     intro: "Hydra biçiminde ({\"name\", \"downloads\": […]}) bir oyun kataloğunun https adresi. Katalog indirilip denetlenir; arama bu bilgisayarda yapılır, aradıkların dışarı gitmez.",
     url: "JSON katalog adresi",
     urlHint: "Yalnızca https:// adresleri; en fazla 32 MB. Yerel ağ adresleri reddedilir.",
@@ -78,18 +80,15 @@ export const catalog = {
     bulkStart: (n: number) => (n === 0 ? "Hepsini ekle" : `${n} adresi ekle`),
     bulkDone: (added: number, failed: number) => (failed === 0 ? `${added} katalog eklendi` : `${added} katalog eklendi, ${failed} adres eklenemedi`),
     suggested: "Önerilen kataloglar",
-    suggestedHint: "Vanta Deck'in GitHub'daki listesi. Ekli olmayanlar tek tuşla eklenir; listede kapalı işaretli olanlar kapalı eklenir, istediğinde açarsın.",
+    suggestedHint: "Vanta Deck'in GitHub'daki listesi. Ekli olmayanlar tek tuşla ve kapalı eklenir; istediğini aşağıdaki listeden açarsın.",
     suggestedShow: "Listeyi getir",
     suggestedAddAll: (n: number) => `Hepsini ekle (${n})`,
     suggestedAllAdded: "Hepsi ekli",
     suggestedAdded: "ekli",
-    suggestedOn: "açık eklenir",
-    suggestedOff: "kapalı eklenir",
-    bulkStillOn: (n: number) => (n === 1 ? "Eklendi ama kapatılamadı" : `${n} katalog eklendi ama kapatılamadı`),
     added: (name: string) => `${name} eklendi`,
     entries: (n: number) => `${n} oyun okundu.`,
     loading: "Yükleniyor…",
-    empty: "Henüz katalog eklenmedi.",
+    empty: "Ek katalog yok.",
     items: "{count} oyun",
     linksOnly: "yalnızca bağlantı",
     linksOnlyHint: "Bu kaynakta magnet yok; oyunlar tarayıcıda açılır, Vanta içinde indirilemez.",

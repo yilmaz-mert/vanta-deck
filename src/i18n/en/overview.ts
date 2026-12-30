@@ -57,8 +57,9 @@ export const overview: Messages["overview"] = {
   repacks: {
     title: "Latest in the catalog",
     seeAll: "See all",
-    noSources: "Add a catalog and new games appear here.",
-    addSource: "Add catalog",
+    notRead: "Open the Game Catalog once and new games appear here.",
+    preparing: "The catalog is being prepared. New games appear here when it is done.",
+    open: "Open the catalog",
     reading: "Reading…",
     empty: "The catalogs have no games to show.",
     total: (count: string) => `${count} games in the catalog`,

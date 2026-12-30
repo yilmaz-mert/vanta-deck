@@ -2,7 +2,8 @@
 //! repository, `yilmaz-mert/vanta-deck-catalogs` (`catalogs.json`), apart from
 //! the app's repository so that losing it never touches the releases the
 //! updater reads. Read only when the user asks; the user adds what it lists
-//! through `catalog_add_source`, one address at a time, as if typed.
+//! through `catalog_add_source`, one address at a time, switched off (the
+//! list's own `enabled` is only for older versions of the app).
 //!
 //! Pure: the fetch is in `service`. What comes back is checked like an
 //! address the user types (`net::parse_https_url`), each once, at most
@@ -34,13 +35,6 @@ struct Entry {
     #[serde(default)]
     name: String,
     url: String,
-    /// Added turned on (`true`) or off, for later.
-    #[serde(default = "on")]
-    enabled: bool,
-}
-
-const fn on() -> bool {
-    true
 }
 
 /// One suggested catalog, mirrored in `src/lib/tauri.ts`.
@@ -50,7 +44,6 @@ pub struct SuggestedCatalog {
     pub name: String,
     /// As `catalog_add_source` stores it, so the webview can tell which are already added.
     pub url: String,
-    pub enabled: bool,
 }
 
 /// The list in `body`. Entries that are not a public `https` address, or that
@@ -73,7 +66,7 @@ pub fn parse(body: &[u8]) -> AppResult<Vec<SuggestedCatalog>> {
             continue;
         }
         let name: String = entry.name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(MAX_NAME_CHARS).collect();
-        out.push(SuggestedCatalog { name: if name.is_empty() { host } else { name }, url, enabled: entry.enabled });
+        out.push(SuggestedCatalog { name: if name.is_empty() { host } else { name }, url });
     }
     Ok(out)
 }
@@ -83,7 +76,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_list_in_order_with_its_switches() -> AppResult<()> {
+    fn reads_the_list_in_order() -> AppResult<()> {
         let body = br#"{ "version": 1, "catalogs": [
             { "name": "FitGirl", "url": "https://hydralinks.cloud/sources/fitgirl.json", "enabled": true },
             { "name": "GOG", "url": "https://hydralinks.cloud/sources/gog.json", "enabled": false },
@@ -91,7 +84,6 @@ mod tests {
         ] }"#;
         let list = parse(body)?;
         assert_eq!(list.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["FitGirl", "GOG", "example.com"]);
-        assert_eq!(list.iter().map(|c| c.enabled).collect::<Vec<_>>(), [true, false, true]);
         assert_eq!(list[0].url, "https://hydralinks.cloud/sources/fitgirl.json");
         Ok(())
     }

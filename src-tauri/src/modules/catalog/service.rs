@@ -1,5 +1,6 @@
 //! Orchestration of the catalog module: adding and refreshing sources
-//! (network → parse → one transaction), the local search, sending an entry
+//! (network → parse → one transaction), when the catalog's own source is
+//! read (`tool`), the local search, sending an entry
 //! to the torrent client and opening its links. Parsing, cleaning, matching
 //! and SQL live in their own files. A source behind Cloudflare's browser
 //! check falls back to an isolated verification window (`browser_fetch`).
@@ -20,6 +21,9 @@ use super::model::{
 use super::parse::{self, ParsedCatalog};
 use super::repo::{self, Prepared, SourceRow};
 use super::suggested::{self, SuggestedCatalog};
+use super::tool::model::{CatalogToolState, ToolStep};
+use super::tool::{Outcome, Tool, Why, Windows};
+use crate::core::busy::{Busy, BusyKind};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -32,6 +36,16 @@ use crate::core::title::normalize_title;
 pub const CATALOG_CHANGED_EVENT: &str = "vanta://catalog-changed";
 /// Pushed as a refresh moves from one source to the next.
 pub const CATALOG_REFRESH_EVENT: &str = "vanta://catalog-refresh-progress";
+/// Pushed as a run of the catalog's own source goes on; `null` at its end. To
+/// whoever listens now: a page that opens later asks for the state itself.
+pub const CATALOG_TOOL_EVENT: &str = "vanta://catalog-tool";
+
+/// How soon after the start, and how often, it is seen whether the daily run is due.
+const FIRST_CHECK: Duration = Duration::from_secs(2 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// Whether the user lets Vanta Deck look for updates by itself.
+pub type MayAsk = fn(&AppHandle) -> bool;
 
 /// Catalogs can be large: up to this much JSON per source (either path).
 const MAX_CATALOG_BYTES: usize = browser_fetch::MAX_CATALOG_BYTES as usize;
@@ -56,15 +70,25 @@ struct Inner {
     covers: Covers,
     /// The Cloudflare fallback (one verification window at a time).
     browser: BrowserFetcher,
-    /// One add or refresh at a time.
+    /// One add or refresh of a JSON catalog at a time.
     busy: Mutex<()>,
+    /// The catalog's own source. It has its own turn: the first run takes minutes.
+    tool: Arc<Tool<Windows>>,
 }
 
 impl Catalog {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf, browser: BrowserFetcher) -> AppResult<Self> {
+    /// `tool_dir`: where the tool and its database are kept.
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, images_dir: PathBuf, browser: BrowserFetcher, tool_dir: PathBuf) -> AppResult<Self> {
         let http = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
         let covers = Covers::new(app.clone(), db.clone(), http.clone(), images_dir);
-        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, covers, browser, busy: Mutex::new(()) }) })
+        let window = app.clone();
+        let tell = move |step: Option<ToolStep>| {
+            if let Err(err) = window.emit(CATALOG_TOOL_EVENT, step) {
+                tracing::warn!(error = %err, "could not emit catalog-tool");
+            }
+        };
+        let tool = Arc::new(Tool::open(db.clone(), tool_dir, Box::new(tell))?);
+        Ok(Self { inner: Arc::new(Inner { app, db, bus, http, covers, browser, busy: Mutex::new(()), tool }) })
     }
 
     fn db(&self) -> &Db {
@@ -105,6 +129,60 @@ impl Catalog {
         Ok(())
     }
 
+    pub async fn tool_state(&self) -> AppResult<CatalogToolState> {
+        self.inner.tool.state().await
+    }
+
+    /// The catalog's page is open: the first reading begins (or goes on where
+    /// it was cut short).
+    pub async fn page_opened(&self) -> AppResult<CatalogToolState> {
+        if self.inner.tool.page_opened().await? {
+            self.run_tool_in_background(Why::Page);
+        }
+        self.tool_state().await
+    }
+
+    fn run_tool_in_background(&self, why: Why) {
+        let catalog = self.clone();
+        tauri::async_runtime::spawn(async move { catalog.run_tool(why).await });
+    }
+
+    async fn run_tool(&self, why: Why) -> Outcome {
+        let outcome = self.inner.tool.run(why).await;
+        self.changed();
+        outcome
+    }
+
+    /// Runs the tool once a day, not while a game runs. As long as the app
+    /// lives, also in the tray.
+    pub fn follow_the_day(&self, busy: Busy, may_ask: MayAsk) {
+        let catalog = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(FIRST_CHECK).await;
+            loop {
+                let playing = || busy.current().iter().any(|item| item.kind == BusyKind::Game);
+                match catalog.inner.tool.due().await {
+                    Ok(true) if !playing() => {
+                        catalog.run_tool(Why::Daily { may_ask: may_ask(&catalog.inner.app) }).await;
+                    }
+                    Ok(_) => {}
+                    Err(err) => tracing::warn!(error = %err, "could not see whether the catalog's daily run is due"),
+                }
+                tokio::time::sleep(CHECK_EVERY).await;
+            }
+        });
+    }
+
+    pub async fn forget_switched_off(&self) -> AppResult<()> {
+        self.db().run(|c| repo::forget_switched_off(c)).await
+    }
+
+    /// The app ends: the tool must not outlive it, or an update's installer
+    /// finds its file in use.
+    pub fn close(&self) {
+        self.inner.tool.close();
+    }
+
     /// The suggested catalogs, read from their fixed address (`suggested::LIST_URL`) now.
     pub async fn suggested(&self) -> AppResult<Vec<SuggestedCatalog>> {
         let fetched = net::fetch(&self.inner.http, suggested::LIST_URL, suggested::MAX_LIST_BYTES, &Validators::default()).await?;
@@ -117,8 +195,8 @@ impl Catalog {
     }
 
     /// Downloads `url` once, checks it is a catalog with at least one usable
-    /// entry, and stores the source and its entries together.
-    pub async fn add_source(&self, url: String) -> AppResult<CatalogSource> {
+    /// entry, and stores the source and its entries together, switched on or off.
+    pub async fn add_source(&self, url: String, enabled: bool) -> AppResult<CatalogSource> {
         let url = net::parse_https_url(&url)?.to_string();
         if url.chars().count() > MAX_URL_CHARS {
             return Err(AppError::InvalidInput("Adres çok uzun".into()));
@@ -134,7 +212,7 @@ impl Catalog {
         let name = name_of(&parsed, &url);
         let id = self
             .db()
-            .run(move |c| repo::insert_source(c, &url, &name, &items, fetched.etag.as_deref(), fetched.last_modified.as_deref(), unix_now()))
+            .run(move |c| repo::insert_source(c, repo::NewSource { url: &url, name: &name, enabled }, &items, fetched.etag.as_deref(), fetched.last_modified.as_deref(), unix_now()))
             .await?;
         self.changed();
         self.db().run(move |c| repo::source(c, id)).await
@@ -146,6 +224,7 @@ impl Catalog {
         Ok(())
     }
 
+    /// Switching the catalog's own source off ends its run, too.
     pub async fn toggle_source(&self, id: i64, enabled: bool) -> AppResult<CatalogSource> {
         let source = self
             .db()
@@ -154,13 +233,40 @@ impl Catalog {
                 repo::source(c, id)
             })
             .await?;
+        if id == self.inner.tool.source_id() {
+            if !enabled {
+                self.inner.tool.stop();
+            } else if self.inner.tool.page_opened().await? {
+                self.run_tool_in_background(Why::Page);
+            }
+        }
         self.changed();
         Ok(source)
     }
 
     /// Refreshes `only` (even when switched off), or every enabled source in
-    /// turn. A failing source records its error and does not stop the rest.
+    /// turn, the catalog's own one beside them. A failing source records its
+    /// error and does not stop the rest.
     pub async fn refresh(&self, only: Option<i64>) -> AppResult<CatalogRefreshReport> {
+        let tool = self.inner.tool.source_id();
+        let of_tool = async { if only.is_none_or(|id| id == tool) { Some(self.run_tool(Why::User).await) } else { None } };
+        let of_json = async { if only == Some(tool) { Ok(CatalogRefreshReport::default()) } else { self.refresh_json(only).await } };
+        let (outcome, report) = tokio::join!(of_tool, of_json);
+        let mut report = report?;
+        match outcome {
+            Some(Outcome::Updated(added)) => {
+                report.updated += 1;
+                report.added += added;
+            }
+            Some(Outcome::Unchanged) => report.unchanged += 1,
+            Some(Outcome::Failed) => report.failed += 1,
+            None | Some(Outcome::Stopped) => return Ok(report),
+        }
+        report.sources += 1;
+        Ok(report)
+    }
+
+    async fn refresh_json(&self, only: Option<i64>) -> AppResult<CatalogRefreshReport> {
         let _one_at_a_time = self.inner.busy.lock().await;
         let rows = self.db().run(move |c| repo::source_rows(c, only)).await?;
         if only.is_some() && rows.is_empty() {

@@ -21,7 +21,7 @@ Windows için oyun ve bilgisayar yönetim merkezi. Oyun kütüphanen, kayıt yed
 - **Kütüphane:** oyun klasörlerini tarar; Steam, Epic, GOG ve Xbox oyunlarını bulur. Kapaklar Steam'den ve Xbox mağazasından gelir; kendi ücretsiz anahtarını girersen SteamGridDB'den de alınır. Oynama süreni tutar. Oyunlarını Oynuyorum, Bitirdim ya da Bıraktım diye işaretleyebilirsin.
 - **Oyun sayfası:** yama notları, PCGamingWiki bilgileri, ekran görüntüleri ve oyunun kendi görselinden alınan bir renk tonu.
 - **Cloud Save:** oyun kapanınca kayıtlarını sıkıştırıp **kendi Google Drive'ına** yedekler ve eski sürümleri saklar. İstediğin sürümü geri yükleyebilirsin. Kayıt yerleri Ludusavi listesinden gelir, kendin de ekleyebilirsin.
-- **Katalog ve indirmeler:** Hydra biçimindeki oyun kataloglarını kendin eklersin ya da önerilen listeden seçersin. İndirmeleri uygulamanın içindeki BitTorrent istemcisi yapar; hiçbir indirme sen onaylamadan başlamaz. Vanta Deck içerik barındırmaz, ne indirdiğin senin sorumluluğundadır.
+- **Katalog ve indirmeler:** FitGirl Repacks listesini küçük, ayrı bir araç ([fitgirl-sync](https://github.com/yilmaz-mert/fitgirl-sync)) günde bir kez senin bilgisayarında okur; istersen Hydra biçimindeki kendi kataloglarını da eklersin. İndirmeleri uygulamanın içindeki BitTorrent istemcisi yapar; hiçbir indirme sen onaylamadan başlamaz. Vanta Deck içerik barındırmaz, ne indirdiğin senin sorumluluğundadır.
 - **Bitince kur:** indirme, kurulum, doğrulama, kütüphaneye ekleme ve temizlik arka arkaya kendiliğinden yapılır.
 
 **Sistem**
@@ -46,7 +46,7 @@ Windows için oyun ve bilgisayar yönetim merkezi. Oyun kütüphanen, kayıt yed
 
 ## Gizlilik ve güvenlik
 
-- Hesap açman gerekmez, kullanım verisi toplanmaz. Uygulama yalnızca bir özelliğin ihtiyacı olduğunda internete çıkar: Google Drive, SteamGridDB, Steam, Xbox mağazası, PCGamingWiki, senin katalogların ve GitHub (güncellemeler).
+- Hesap açman gerekmez, kullanım verisi toplanmaz. Uygulama yalnızca bir özelliğin ihtiyacı olduğunda internete çıkar: Google Drive, SteamGridDB, Steam, Xbox mağazası, PCGamingWiki, FitGirl sitesi ve görsel sunucuları, senin katalogların ve GitHub (güncellemeler).
 - Cloud Save, Google'ın `drive.file` iznini kullanır: Vanta Deck yalnızca kendi oluşturduğu dosyaları görür, Drive'ının geri kalanını göremez.
 - Anahtarlar ve oturum bilgileri Windows Kimlik Bilgisi Yöneticisi'nde saklanır, düz dosyaya hiç yazılmaz.
 - Uygulamanın kendisi hiçbir zaman yönetici olarak çalışmaz. Yönetici izni gereken değişikliklerde (DNS ayarları, isteğe bağlı servisler) Windows'un onay penceresi bir kez çıkar.

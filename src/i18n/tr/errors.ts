@@ -209,6 +209,16 @@ export const errors = {
     sensorLost: "Bir fanın sıcaklık sensörü yanıt vermiyor; fan güvenli hızda dönüyor.",
     fanStalled: "Bir fan dönmüyor. Kablosunu ve önünde bir şey olup olmadığını kontrol et.",
   },
+  /** The tool that reads the catalog's own source (`modules/catalog/tool/model.rs`). */
+  catalogTool: {
+    unreachable: "FitGirl sitesine ulaşılamadı. İnternet bağlantını denetle; site ağında engelli de olabilir.",
+    refused: "FitGirl sitesi isteği yanıtlamadı. Biraz sonra yeniden dene.",
+    siteChanged: "FitGirl sitesinin yapısı değişti. Katalog aracının yeni sürümü çıkınca yeniden okunur.",
+    signature: "İndirilen katalog aracı doğrulanamadı, bu yüzden kurulmadı. Biraz sonra yeniden dene.",
+    antivirus: "Virüsten koruma programı katalog aracını engelledi ya da sildi. Ona izin verip yeniden dene.",
+    needsApp: "Katalog aracı daha yeni bir Vanta Deck istiyor. Vanta Deck'i güncelle.",
+    failed: "Katalog aracı çalışmadı. Yeniden dene.",
+  },
   /** The ClawdStage module (`modules/clawdstage/model.rs`). */
   clawdstage: {
     busy: "ClawdStage'de başka bir işlem sürüyor. Bitince yeniden dene.",

@@ -6,11 +6,30 @@ use tauri::State;
 use super::model::{CatalogPage, CatalogQuery, CatalogRefreshReport, CatalogSource, CoverResolved};
 use super::service::Catalog;
 use super::suggested::SuggestedCatalog;
+use super::tool::model::CatalogToolState;
 use crate::core::error::AppResult;
 
 #[tauri::command]
 pub async fn catalog_list_sources(catalog: State<'_, Catalog>) -> AppResult<Vec<CatalogSource>> {
     catalog.sources().await
+}
+
+/// How the catalog's own source stands. Changes nothing.
+#[tauri::command]
+pub async fn catalog_tool_state(catalog: State<'_, Catalog>) -> AppResult<CatalogToolState> {
+    catalog.tool_state().await
+}
+
+/// The same; the catalog's page is open, so the first reading may begin.
+#[tauri::command]
+pub async fn catalog_tool_open(catalog: State<'_, Catalog>) -> AppResult<CatalogToolState> {
+    catalog.page_opened().await
+}
+
+/// The user has seen that older catalogs were switched off.
+#[tauri::command]
+pub async fn catalog_dismiss_switched_off(catalog: State<'_, Catalog>) -> AppResult<()> {
+    catalog.forget_switched_off().await
 }
 
 /// The suggested catalogs from their fixed list (no argument: Rust knows the address).
@@ -19,10 +38,11 @@ pub async fn catalog_suggested(catalog: State<'_, Catalog>) -> AppResult<Vec<Sug
     catalog.suggested().await
 }
 
-/// Fetches the address, checks it is a catalog and stores it with its entries.
+/// Fetches the address, checks it is a catalog and stores it with its
+/// entries, switched on or off.
 #[tauri::command]
-pub async fn catalog_add_source(catalog: State<'_, Catalog>, url: String) -> AppResult<CatalogSource> {
-    catalog.add_source(url).await
+pub async fn catalog_add_source(catalog: State<'_, Catalog>, url: String, enabled: bool) -> AppResult<CatalogSource> {
+    catalog.add_source(url, enabled).await
 }
 
 #[tauri::command]

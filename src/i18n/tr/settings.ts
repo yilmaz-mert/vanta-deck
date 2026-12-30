@@ -20,6 +20,7 @@ export const settings = {
       steamgriddb: ["kapak", "görsel", "anahtar", "api", "steam", "xbox"],
       "scan-roots": ["oyun klasörü"],
       "cloud-auto": ["yedekleme"],
+      "catalog-own": ["repack", "katalog"],
       "catalog-sources": ["repack", "hydra", "json"],
       "download-folder": ["torrent", "konum"],
       "download-seed": ["torrent"],

@@ -19,6 +19,7 @@ export const settings: Messages["settings"] = {
       steamgriddb: ["cover", "artwork", "image", "key", "api", "steam", "xbox"],
       "scan-roots": ["game folder"],
       "cloud-auto": ["backup"],
+      "catalog-own": ["repack", "catalog"],
       "catalog-sources": ["repack", "hydra", "json"],
       "download-folder": ["torrent", "location"],
       "download-seed": ["torrent"],

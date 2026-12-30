@@ -34,6 +34,7 @@ pub mod service_status;
 pub mod setup_files;
 pub mod shell;
 pub mod sidecar;
+pub mod signed_release;
 pub mod splash;
 pub mod start_error;
 pub mod steam_pictures;

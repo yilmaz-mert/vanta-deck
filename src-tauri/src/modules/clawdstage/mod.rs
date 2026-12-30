@@ -53,15 +53,14 @@ use crate::core::busy::Busy;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::event_bus::{DomainEvent, EventBus};
-use crate::core::net::{self, NetError, Validators};
+use crate::core::net::NetError;
 use crate::core::shell;
+use crate::core::signed_release;
 use lock::{Download, Lock};
 use model::ClawdstageError;
 use package::Package;
 use service::{Engine, LIMITS, Machine};
 
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
-const NOTE_TIMEOUT: Duration = Duration::from_secs(20);
 const FIRST_LOOK: Duration = Duration::from_secs(30);
 const LOOK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 /// Tells `main` that [`commands::clawdstage_update_notice`] has something to say.
@@ -80,24 +79,15 @@ struct Windows;
 
 impl Machine for Windows {
     async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
-        let client = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
-        let limit = usize::try_from(download.size).unwrap_or(usize::MAX);
-        match net::fetch_within(&client, &download.url, limit, &Validators::default(), DOWNLOAD_TIMEOUT).await {
-            Ok(fetched) => Ok(fetched.body.unwrap_or_default()),
+        signed_release::fetch(download).await.map_err(|err| match err {
             // More than the pinned size: another file.
-            Err(AppError::Net(NetError::TooLarge(_))) => Err(ClawdstageError::DownloadMismatch.into()),
-            Err(err) => Err(err),
-        }
+            AppError::Net(NetError::TooLarge(_)) => ClawdstageError::DownloadMismatch.into(),
+            err => err,
+        })
     }
 
     async fn newest(&self) -> AppResult<(Vec<u8>, Vec<u8>)> {
-        let client = net::client(concat!("VantaDeck/", env!("CARGO_PKG_VERSION")))?;
-        let file = async |name: &str| -> AppResult<Vec<u8>> {
-            let url = format!("{}{name}", release::NEWEST);
-            let fetched = net::fetch_within(&client, &url, release::NOTE_LIMIT, &Validators::default(), NOTE_TIMEOUT).await?;
-            Ok(fetched.body.unwrap_or_default())
-        };
-        Ok((file(release::NOTE).await?, file(release::NOTE_SIGNATURE).await?))
+        signed_release::note_of(release::NEWEST, release::NOTE).await
     }
 
     fn command(&self, program: &Path, args: &[&str]) -> Command {

@@ -755,9 +755,10 @@ export interface SyncProgress {
 
 // ── Game catalog (Step 5.1) ───────────────────────────────────────────────
 
-/** `modules::catalog::model::CatalogSource` — a Hydra-style JSON catalog the user added. */
+/** `modules::catalog::model::CatalogSource`: what the user's own tool reads (`fitgirl`, always there), or a Hydra-style JSON catalog the user added. */
 export interface CatalogSource {
   id: number;
+  kind: "json" | "fitgirl";
   url: string;
   name: string;
   enabled: boolean;
@@ -776,8 +777,26 @@ export interface CatalogSource {
 export interface SuggestedCatalog {
   name: string;
   url: string;
-  /** Added turned on, or off for later. */
-  enabled: boolean;
+}
+
+/** `catalog::tool::model::ToolStep`: what the tool is doing. `total`: only if the site said so. */
+export interface CatalogToolStep {
+  phase: "downloading" | "reading" | "storing";
+  posts: number;
+  total: number | null;
+}
+
+/** `catalog::tool::model::CatalogToolState`; how its last run went says its source (`lastError`). */
+export interface CatalogToolState {
+  sourceId: number;
+  /** `null` while it does not run. */
+  step: CatalogToolStep | null;
+  /** The whole archive has been read at least once. */
+  ready: boolean;
+  /** Of the tool, once it is installed. */
+  version: string | null;
+  /** JSON catalogs its first reading switched off, until the user has seen it. */
+  switchedOff: number;
 }
 
 /** How an entry relates to the library (`possibleUpdate`: looks newer than the installed game). */
@@ -2286,7 +2305,10 @@ interface Commands {
   cloud_archives: { args: NoArgs; result: CloudGame[] };
   catalog_list_sources: { args: NoArgs; result: CatalogSource[] };
   catalog_suggested: { args: NoArgs; result: SuggestedCatalog[] };
-  catalog_add_source: { args: { url: string }; result: CatalogSource };
+  catalog_tool_state: { args: NoArgs; result: CatalogToolState };
+  catalog_tool_open: { args: NoArgs; result: CatalogToolState };
+  catalog_dismiss_switched_off: { args: NoArgs; result: null };
+  catalog_add_source: { args: { url: string; enabled: boolean }; result: CatalogSource };
   catalog_remove_source: { args: { id: number }; result: null };
   catalog_toggle_source: { args: { id: number; enabled: boolean }; result: CatalogSource };
   catalog_refresh_sources: { args: { sourceId: number | null }; result: CatalogRefreshReport };
@@ -2671,13 +2693,17 @@ export const ipc = {
     archives: () => call("cloud_archives", {}),
   },
 
-  /** Game catalogs (Hydra-style JSON). Rust fetches the addresses; links never reach the webview. */
+  /** The game catalog: the user's own tool and Hydra-style JSON catalogs. Rust runs and fetches; links never reach the webview. */
   catalog: {
     sources: () => call("catalog_list_sources", {}),
+    toolState: () => call("catalog_tool_state", {}),
+    /** The page is open: the first reading begins if it is still to come. */
+    toolOpen: () => call("catalog_tool_open", {}),
+    dismissSwitchedOff: () => call("catalog_dismiss_switched_off", {}),
     /** The suggested list, read by Rust from its one fixed GitHub address; adding still goes through `addSource`. */
     suggested: () => call("catalog_suggested", {}),
     /** Rust downloads it (https, public hosts, ≤ 32 MiB) and checks it is a catalog before storing. */
-    addSource: (url: string) => call("catalog_add_source", { url }),
+    addSource: (url: string, enabled: boolean) => call("catalog_add_source", { url, enabled }),
     removeSource: (id: number) => call("catalog_remove_source", { id }),
     toggleSource: (id: number, enabled: boolean) => call("catalog_toggle_source", { id, enabled }),
     /** One source, or every enabled one when `sourceId` is null. */
@@ -2938,6 +2964,13 @@ const CATALOG_REFRESH_EVENT = "vanta://catalog-refresh-progress";
 
 function isCatalogRefreshProgress(p: unknown): p is CatalogRefreshProgress {
   return isRecord(p) && typeof p.index === "number" && typeof p.total === "number" && typeof p.name === "string";
+}
+
+/** Mirrors `catalog::service::CATALOG_TOOL_EVENT`; `null` = it has ended. */
+const CATALOG_TOOL_EVENT = "vanta://catalog-tool";
+
+function isCatalogToolStep(p: unknown): p is CatalogToolStep {
+  return isRecord(p) && (p.phase === "downloading" || p.phase === "reading" || p.phase === "storing") && typeof p.posts === "number" && (p.total === null || typeof p.total === "number");
 }
 
 /** Mirrors `catalog::covers::COVERS_UPDATED_EVENT`. */
@@ -3511,6 +3544,12 @@ export const events = {
     isTauri()
       ? listen<unknown>(CATALOG_REFRESH_EVENT, (e) => {
           if (isCatalogRefreshProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onCatalogTool: (handler: (step: CatalogToolStep | null) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(CATALOG_TOOL_EVENT, (e) => {
+          if (e.payload === null || isCatalogToolStep(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
   onCatalogCoversUpdated: (handler: (cover: CatalogCover) => void): Promise<UnlistenFn> =>

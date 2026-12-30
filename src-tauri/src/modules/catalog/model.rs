@@ -4,11 +4,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::error::ErrorCode;
 
-/// A catalog address the user added.
+/// Where a source's entries come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SourceKind {
+    /// A catalog address the user added.
+    Json,
+    /// The catalog's own source (`tool`). There is always one.
+    Fitgirl,
+}
+
+/// The catalog's own source, or a catalog address the user added.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogSource {
     pub id: i64,
+    pub kind: SourceKind,
     pub url: String,
     pub name: String,
     pub enabled: bool,

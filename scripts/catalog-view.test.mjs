@@ -176,3 +176,38 @@ test("the page keeps its search, sources, order and page until a list of the new
   startAtNewest();
   assert.deepEqual([useCatalogPage.getState().text, filter()], ["", DEFAULT_FILTER]);
 });
+
+const { firstRead, toolShare } = await import("../src/features/catalog/catalog-view.ts");
+const own = { id: 1, enabled: true, lastError: null };
+const json = { id: 2, enabled: true, lastError: null };
+const unread = { sourceId: 1, ready: false, step: null };
+
+test("the first reading stands in place of the list until it is done", () => {
+  assert.equal(firstRead([own], unread), "running");
+  assert.equal(firstRead([own], { ...unread, step: { phase: "reading", posts: 3, total: 9 } }), "running");
+  assert.equal(firstRead([own], { ...unread, ready: true }), null);
+  assert.equal(firstRead([own], null), null);
+});
+
+test("a failed first reading says so, and is running again once it is tried again", () => {
+  const failed = { ...own, lastError: "x" };
+  assert.equal(firstRead([failed], unread), "failed");
+  assert.equal(firstRead([failed], { ...unread, step: { phase: "downloading", posts: 0, total: null } }), "running");
+});
+
+test("a JSON catalog that is on keeps the list, one that is off does not", () => {
+  assert.equal(firstRead([own, json], unread), null);
+  assert.equal(firstRead([own, { ...json, enabled: false }], unread), "running");
+  assert.equal(firstRead([{ ...own, enabled: false }, json], unread), null);
+  assert.equal(firstRead([{ ...own, enabled: false }], unread), null);
+});
+
+test("how far the tool is: only while the site said how much there is, and never past the end", () => {
+  assert.equal(toolShare(null), null);
+  assert.equal(toolShare({ phase: "downloading", posts: 0, total: null }), null);
+  assert.equal(toolShare({ phase: "reading", posts: 40, total: null }), null);
+  assert.equal(toolShare({ phase: "reading", posts: 0, total: 0 }), null);
+  assert.equal(toolShare({ phase: "reading", posts: 25, total: 100 }), 0.25);
+  assert.equal(toolShare({ phase: "reading", posts: 120, total: 100 }), 1);
+  assert.equal(toolShare({ phase: "storing", posts: 0, total: null }), 1);
+});

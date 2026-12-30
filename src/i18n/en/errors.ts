@@ -196,6 +196,16 @@ export const errors: Messages["errors"] = {
     sensorLost: "A fan's temperature sensor doesn't answer; the fan turns at a safe speed.",
     fanStalled: "A fan isn't turning. Check its cable and whether something blocks it.",
   },
+  /** The tool that reads the catalog's own source (`modules/catalog/tool/model.rs`). */
+  catalogTool: {
+    unreachable: "The FitGirl site couldn't be reached. Check your internet connection; the site may also be blocked on your network.",
+    refused: "The FitGirl site didn't answer the request. Try again in a while.",
+    siteChanged: "The FitGirl site has changed. It is read again once a new version of the catalog tool is out.",
+    signature: "The downloaded catalog tool couldn't be verified, so it wasn't installed. Try again in a while.",
+    antivirus: "Your antivirus blocked or deleted the catalog tool. Allow it, then try again.",
+    needsApp: "The catalog tool needs a newer Vanta Deck. Update Vanta Deck.",
+    failed: "The catalog tool didn't run. Try again.",
+  },
   /** The ClawdStage module (`modules/clawdstage/model.rs`). */
   clawdstage: {
     busy: "ClawdStage is still busy with something else. Try again when that is done.",

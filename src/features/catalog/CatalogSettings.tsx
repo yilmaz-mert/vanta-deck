@@ -1,7 +1,7 @@
 import { ChevronDown, ListPlus, Plus, RefreshCw, Trash2, X } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { formatAgo } from "@/app/cloud";
-import { useCatalog } from "@/app/catalog";
+import { refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -13,17 +13,95 @@ import { Switch } from "@/components/ui/switch";
 import { formatCount, getT, useT } from "@/i18n";
 import { Dot, Rich } from "@/i18n/rich";
 import { describeError } from "@/lib/error-text";
-import { type CatalogSource, errorMessage, ipc, type SuggestedCatalog } from "@/lib/tauri";
+import { formatWholePercent } from "@/lib/format";
+import { type CatalogSource, type CatalogToolState, errorMessage, ipc, type SuggestedCatalog } from "@/lib/tauri";
 import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { notAdded, parseAddresses } from "./bulk-add";
 import { useBulkAdd } from "./bulk-store";
+import { toolShare } from "./catalog-view";
 
-/** Settings › Katalog Kaynakları: add, switch, refresh one, remove (asked first). */
+/** Settings › Katalog Kaynakları: the catalog's own source, and below it the JSON catalogs the user adds. */
 export function CatalogSourcesPanel() {
+  const tool = useCatalog((st) => st.tool);
+  const own = useCatalog((st) => st.sources?.find((source) => source.id === st.tool?.sourceId));
+  return (
+    <div className="flex flex-col gap-4">
+      {tool !== null && own ? <OwnSource source={own} tool={tool} /> : null}
+      <JsonSources />
+    </div>
+  );
+}
+
+/** Read by the user's own tool, once a day and when asked. Switched off, the tool never runs. */
+function OwnSource({ source, tool }: { source: CatalogSource; tool: CatalogToolState }) {
   const t = useT();
   const s = t.catalog.settings;
-  const sources = useCatalog((st) => st.sources);
+  const refreshing = useCatalog((st) => st.refreshing);
+  const [toggling, setToggling] = useState(false);
+  const running = tool.step !== null;
+  const share = toolShare(tool.step);
+
+  const toggle = async (enabled: boolean) => {
+    if (toggling) return;
+    setToggling(true);
+    try {
+      await ipc.catalog.toggleSource(source.id, enabled);
+    } catch (err) {
+      notify({ tone: "error", title: getT().catalog.settings.toggleFailed, message: errorMessage(err) });
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  return (
+    <Panel data-setting="catalog-own">
+      <PanelHeader title={source.name} aside={<Switch checked={source.enabled} disabled={toggling} aria-label={s.enabledOf(source.name)} onCheckedChange={(on) => void toggle(on)} />} />
+      <p className="px-5 text-[12px] leading-relaxed text-muted-foreground">{s.ownIntro}</p>
+      <div className="flex items-center gap-3 px-5 pt-3 pb-4">
+        <div className="min-w-0 flex-1 text-[12px] text-muted-foreground">
+          <p className="flex h-5 items-center gap-2">
+            {tool.step !== null ? (
+              <>
+                <VantaLoader size={14} />
+                {t.catalog.first.steps[tool.step.phase]}
+                {share !== null ? <span className="numeric text-foreground">{formatWholePercent(Math.floor(share * 100))}</span> : null}
+              </>
+            ) : (
+              <span className="truncate">
+                <Rich text={s.items} values={{ count: <span className="tabular-nums">{formatCount(source.itemCount)}</span> }} />
+                <Dot />
+                {source.lastFetchedAt === null ? s.neverRefreshed : s.refreshedAgo(formatAgo(source.lastFetchedAt))}
+                {tool.version !== null ? (
+                  <>
+                    <Dot />
+                    <Rich text={s.toolVersion} values={{ version: <span className="numeric">{tool.version}</span> }} />
+                  </>
+                ) : null}
+              </span>
+            )}
+          </p>
+          {source.lastError && !running ? (
+            <p role="alert" className="mt-0.5 text-destructive">
+              {s.lastFailed(describeError(source.lastError, source.lastErrorCode, t))}
+            </p>
+          ) : null}
+        </div>
+        <Button size="sm" disabled={!source.enabled || running || refreshing} onClick={() => void refreshCatalog(source.id)}>
+          <RefreshCw aria-hidden />
+          {s.refresh}
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
+/** Add, switch, refresh one, remove (asked first). */
+function JsonSources() {
+  const t = useT();
+  const s = t.catalog.settings;
+  const all = useCatalog((st) => st.sources);
+  const sources = all?.filter((source) => source.kind === "json") ?? null;
   const loadError = useCatalog((st) => st.loadError);
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +114,7 @@ export function CatalogSourcesPanel() {
     setAdding(true);
     setError(null);
     try {
-      const source = await ipc.catalog.addSource(url.trim());
+      const source = await ipc.catalog.addSource(url.trim(), true);
       setUrl("");
       const t = getT().catalog.settings;
       notify({ tone: "success", title: t.added(source.name), message: t.entries(source.itemCount) });
@@ -92,8 +170,8 @@ export function CatalogSourcesPanel() {
 }
 
 /**
- * The suggested catalogs (Step 16.25): Vanta Deck's list on GitHub, read when asked (at once when no
- * catalog is added yet), and the ones not added yet in one click.
+ * The suggested catalogs (Step 16.25): Vanta Deck's list on GitHub, read when asked, and the ones not
+ * added yet in one click. They come switched off: the catalog has its own source.
  */
 function Suggested({ disabled }: { disabled: boolean }) {
   const s = useT().catalog.settings;
@@ -104,27 +182,17 @@ function Suggested({ disabled }: { disabled: boolean }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = async (alive: () => boolean = () => true) => {
+  const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      const got = await ipc.catalog.suggested();
-      if (alive()) setList(got);
+      setList(await ipc.catalog.suggested());
     } catch (err) {
-      if (alive()) setError(errorMessage(err));
+      setError(errorMessage(err));
     } finally {
-      if (alive()) setLoading(false);
+      setLoading(false);
     }
   };
-  const empty = sources !== null && sources.length === 0;
-  useEffect(() => {
-    if (!empty) return;
-    let alive = true;
-    void load(() => alive);
-    return () => {
-      alive = false;
-    };
-  }, [empty]);
 
   const fresh = list === null ? [] : notAdded(list, sources ?? []);
   return (
@@ -170,7 +238,7 @@ function Suggested({ disabled }: { disabled: boolean }) {
             return (
               <li key={c.url} className="flex min-w-0 items-baseline gap-3 text-[12px]">
                 <span className={cn("truncate", added ? "text-faint" : "text-foreground")}>{c.name}</span>
-                <span className="ml-auto shrink-0 text-faint">{added ? s.suggestedAdded : c.enabled ? s.suggestedOn : s.suggestedOff}</span>
+                <span className="ml-auto shrink-0 text-faint">{added ? s.suggestedAdded : null}</span>
               </li>
             );
           })}

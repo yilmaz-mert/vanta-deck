@@ -7,7 +7,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
 use super::matching::LibraryGame;
-use super::model::{CatalogItem, CatalogQuery, CatalogSort, CatalogSource, LibraryMatch};
+use super::model::{CatalogItem, CatalogQuery, CatalogSort, CatalogSource, LibraryMatch, SourceKind};
 use super::parse::ParsedEntry;
 use super::title_clean;
 use crate::core::error::{AppError, AppResult, ErrorCode};
@@ -27,6 +27,15 @@ pub struct Prepared {
     pub clean_title: String,
     pub cover_key: String,
     pub version_hint: Option<String>,
+    /// A picture for a game Steam does not have; `https`. Never leaves Rust.
+    pub cover_url: Option<String>,
+}
+
+impl Prepared {
+    pub fn new(entry: ParsedEntry, item_key: String, cover_url: Option<String>) -> Self {
+        let (clean_title, cover_key, version_hint) = derive(&entry.title);
+        Self { entry, item_key, clean_title, cover_key, version_hint, cover_url }
+    }
 }
 
 /// Cleans every title and gives each entry its stable key.
@@ -34,8 +43,8 @@ pub fn prepare(entries: Vec<ParsedEntry>) -> Vec<Prepared> {
     entries
         .into_iter()
         .map(|entry| {
-            let (clean_title, cover_key, version_hint) = derive(&entry.title);
-            Prepared { item_key: item_key(&entry.title, entry.upload_date.as_deref()), clean_title, cover_key, version_hint, entry }
+            let key = item_key(&entry.title, entry.upload_date.as_deref());
+            Prepared::new(entry, key, None)
         })
         .collect()
 }
@@ -122,11 +131,12 @@ pub struct SourceRow {
 }
 
 const SOURCE_COLUMNS: &str = "id, url, name, enabled, item_count, last_error, last_fetched_at, created_at, last_error_code,
-    EXISTS (SELECT 1 FROM catalog_items i WHERE i.source_id = catalog_sources.id AND i.magnet_uri IS NOT NULL)";
+    EXISTS (SELECT 1 FROM catalog_items i WHERE i.source_id = catalog_sources.id AND i.magnet_uri IS NOT NULL), kind";
 
 fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
     Ok(CatalogSource {
         id: r.get(0)?,
+        kind: if r.get_ref(10)?.as_str()? == "fitgirl" { SourceKind::Fitgirl } else { SourceKind::Json },
         url: r.get(1)?,
         name: r.get(2)?,
         enabled: r.get(3)?,
@@ -141,7 +151,7 @@ fn source_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogSource> {
 }
 
 pub fn sources(c: &Connection) -> AppResult<Vec<CatalogSource>> {
-    let mut stmt = c.prepare(&format!("SELECT {SOURCE_COLUMNS} FROM catalog_sources ORDER BY created_at, id"))?;
+    let mut stmt = c.prepare(&format!("SELECT {SOURCE_COLUMNS} FROM catalog_sources ORDER BY kind = 'json', created_at, id"))?;
     let rows = stmt.query_map([], source_of)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -156,11 +166,11 @@ pub fn source_exists(c: &Connection, url: &str) -> AppResult<bool> {
     Ok(c.query_row("SELECT 1 FROM catalog_sources WHERE url = ?1", [url], |_| Ok(())).optional()?.is_some())
 }
 
-/// Sources to refresh: `only` (even when switched off), or every enabled one.
+/// JSON sources to refresh: `only` (even when switched off), or every enabled one.
 pub fn source_rows(c: &Connection, only: Option<i64>) -> AppResult<Vec<SourceRow>> {
     let mut stmt = c.prepare(
         "SELECT id, url, name, etag, last_modified FROM catalog_sources
-         WHERE (?1 IS NULL AND enabled = 1) OR id = ?1 ORDER BY created_at, id",
+         WHERE kind = 'json' AND ((?1 IS NULL AND enabled = 1) OR id = ?1) ORDER BY created_at, id",
     )?;
     let rows = stmt.query_map([only], |r| {
         Ok(SourceRow { id: r.get(0)?, url: r.get(1)?, name: r.get(2)?, etag: r.get(3)?, last_modified: r.get(4)? })
@@ -168,18 +178,26 @@ pub fn source_rows(c: &Connection, only: Option<i64>) -> AppResult<Vec<SourceRow
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// A catalog the user adds, switched on or off.
+#[derive(Debug, Clone, Copy)]
+pub struct NewSource<'a> {
+    pub url: &'a str,
+    pub name: &'a str,
+    pub enabled: bool,
+}
+
 /// Adds a source and its first catalog in one transaction.
 pub fn insert_source(
     c: &mut Connection,
-    url: &str,
-    name: &str,
+    NewSource { url, name, enabled }: NewSource<'_>,
     items: &[Prepared],
     etag: Option<&str>,
     modified: Option<&str>,
     now: i64,
 ) -> AppResult<i64> {
     let tx = c.transaction()?;
-    let inserted = tx.execute("INSERT INTO catalog_sources (url, name, created_at) VALUES (?1, ?2, ?3)", params![url, name, now]);
+    let inserted =
+        tx.execute("INSERT INTO catalog_sources (url, name, created_at, enabled) VALUES (?1, ?2, ?3, ?4)", params![url, name, now, enabled]);
     if let Err(rusqlite::Error::SqliteFailure(e, _)) = &inserted
         && e.code == rusqlite::ErrorCode::ConstraintViolation
     {
@@ -210,6 +228,71 @@ pub fn replace_items(
     Ok(added)
 }
 
+/// What the tool needs to know before it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolRow {
+    pub enabled: bool,
+    /// Its last run did.
+    pub failed: bool,
+    pub first_read_at: Option<i64>,
+    pub next_run_at: i64,
+    pub switched_off: u32,
+}
+
+/// The row of the catalog's own source; added at the first start that knows it.
+pub fn ensure_tool_source(c: &Connection, url: &str, name: &str, now: i64) -> AppResult<i64> {
+    c.execute("INSERT OR IGNORE INTO catalog_sources (url, name, created_at, kind) VALUES (?1, ?2, ?3, 'fitgirl')", params![url, name, now])?;
+    Ok(c.query_row("SELECT id FROM catalog_sources WHERE kind = 'fitgirl'", [], |r| r.get(0))?)
+}
+
+pub fn tool_row(c: &Connection) -> AppResult<ToolRow> {
+    let sql = "SELECT s.enabled, s.last_error IS NOT NULL, t.first_read_at, t.next_run_at, t.switched_off
+         FROM catalog_tool t JOIN catalog_sources s ON s.kind = 'fitgirl'";
+    Ok(c.query_row(sql, [], |r| {
+        Ok(ToolRow { enabled: r.get(0)?, failed: r.get(1)?, first_read_at: r.get(2)?, next_run_at: r.get(3)?, switched_off: r.get(4)? })
+    })?)
+}
+
+/// What the tool has read, in one transaction. `cursor` stands where the
+/// other sources have their `etag`. The first time, the JSON catalogs that
+/// were there before the tool are switched off: it brings the same games
+/// sooner. Only once; whatever the user switches afterwards stays. Nothing is
+/// stored once the source was switched off. Returns how many entries are new
+/// and whether anything has changed.
+pub fn store_tool(c: &mut Connection, id: i64, name: &str, items: &[Prepared], cursor: &str, now: i64, next: i64) -> AppResult<(u32, bool)> {
+    let tx = c.transaction()?;
+    let (known, enabled): (Option<String>, bool) = tx.query_row("SELECT etag, enabled FROM catalog_sources WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if !enabled {
+        return Err(AppError::Cancelled);
+    }
+    let last_id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM catalog_items", [], |r| r.get(0))?;
+    let added = store_items(&tx, id, name, items, Some(cursor), None, now)?;
+    // Steam did not have it when only a JSON catalog listed it; now there is the site's own picture.
+    tx.execute(
+        "DELETE FROM catalog_covers WHERE status = 'not_found' AND normalized_title IN
+             (SELECT cover_key FROM catalog_items WHERE source_id = ?1 AND cover_url IS NOT NULL AND id > ?2)",
+        [id, last_id],
+    )?;
+    if tx.execute("UPDATE catalog_tool SET first_read_at = ?1 WHERE first_read_at IS NULL", [now])? > 0 {
+        let off = tx.execute("UPDATE catalog_sources SET enabled = 0 WHERE kind = 'json' AND enabled = 1 AND id < ?1", [id])?;
+        tx.execute("UPDATE catalog_tool SET switched_off = ?1", [i64::try_from(off).unwrap_or(0)])?;
+    }
+    set_next_run(&tx, next)?;
+    tx.commit()?;
+    Ok((added, added > 0 || known.as_deref() != Some(cursor)))
+}
+
+pub fn set_next_run(c: &Connection, at: i64) -> AppResult<()> {
+    c.execute("UPDATE catalog_tool SET next_run_at = ?1", [at])?;
+    Ok(())
+}
+
+/// The user has seen how many catalogs were switched off.
+pub fn forget_switched_off(c: &Connection) -> AppResult<()> {
+    c.execute("UPDATE catalog_tool SET switched_off = 0", [])?;
+    Ok(())
+}
+
 /// Returns how many entries were not there before.
 fn store_items(
     tx: &Transaction<'_>,
@@ -226,16 +309,18 @@ fn store_items(
     {
         let mut upsert = tx.prepare(
             "INSERT INTO catalog_items (source_id, item_key, title, clean_title, cover_key, version_hint, file_size,
-                 file_size_bytes, magnet_uri, direct_uris_json, upload_date, upload_ts)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 file_size_bytes, magnet_uri, direct_uris_json, upload_date, upload_ts, cover_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (source_id, item_key) DO UPDATE SET
-                 clean_title = excluded.clean_title, cover_key = excluded.cover_key, version_hint = excluded.version_hint,
+                 title = excluded.title, clean_title = excluded.clean_title, cover_key = excluded.cover_key, version_hint = excluded.version_hint,
                  file_size = excluded.file_size, file_size_bytes = excluded.file_size_bytes, magnet_uri = excluded.magnet_uri,
-                 direct_uris_json = excluded.direct_uris_json, upload_ts = excluded.upload_ts
-             WHERE clean_title IS NOT excluded.clean_title OR cover_key IS NOT excluded.cover_key
+                 direct_uris_json = excluded.direct_uris_json, upload_date = excluded.upload_date,
+                 upload_ts = excluded.upload_ts, cover_url = excluded.cover_url
+             WHERE title IS NOT excluded.title OR clean_title IS NOT excluded.clean_title OR cover_key IS NOT excluded.cover_key
                  OR version_hint IS NOT excluded.version_hint OR file_size IS NOT excluded.file_size
                  OR file_size_bytes IS NOT excluded.file_size_bytes OR magnet_uri IS NOT excluded.magnet_uri
-                 OR direct_uris_json IS NOT excluded.direct_uris_json OR upload_ts IS NOT excluded.upload_ts",
+                 OR direct_uris_json IS NOT excluded.direct_uris_json OR upload_ts IS NOT excluded.upload_ts
+                 OR upload_date IS NOT excluded.upload_date OR cover_url IS NOT excluded.cover_url",
         )?;
         let mut seen = tx.prepare("INSERT OR IGNORE INTO catalog_seen (item_key) VALUES (?1)")?;
         for item in items {
@@ -254,7 +339,8 @@ fn store_items(
                 e.magnet,
                 links,
                 e.upload_date,
-                e.upload_ts
+                e.upload_ts,
+                item.cover_url
             ])?;
             seen.execute([&item.item_key])?;
         }
@@ -301,9 +387,10 @@ pub fn set_enabled(c: &Connection, id: i64, enabled: bool) -> AppResult<()> {
     Ok(())
 }
 
-/// Deletes the source; its entries (and their index rows) go with it.
+/// Deletes a JSON source; its entries (and their index rows) go with it. The
+/// catalog's own source can only be switched off.
 pub fn delete_source(c: &Connection, id: i64) -> AppResult<()> {
-    if c.execute("DELETE FROM catalog_sources WHERE id = ?1", [id])? == 0 {
+    if c.execute("DELETE FROM catalog_sources WHERE id = ?1 AND kind = 'json'", [id])? == 0 {
         return Err(AppError::NotFound("Katalog kaynağı".into()));
     }
     Ok(())
@@ -429,8 +516,15 @@ pub fn direct_link(c: &Connection, id: i64, index: usize) -> AppResult<String> {
     links.into_iter().nth(index).ok_or_else(|| AppError::NotFound("Bağlantı".into()))
 }
 
+/// A cover to look for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverTarget {
+    pub key: String,
+    pub title: String,
+}
+
 /// Of `keys`, those some catalog entry has, with one of its clean titles.
-pub fn cover_targets(c: &Connection, keys: &[String]) -> AppResult<Vec<(String, String)>> {
+pub fn cover_targets(c: &Connection, keys: &[String]) -> AppResult<Vec<CoverTarget>> {
     if keys.is_empty() {
         return Ok(Vec::new());
     }
@@ -438,8 +532,13 @@ pub fn cover_targets(c: &Connection, keys: &[String]) -> AppResult<Vec<(String, 
     let mut stmt = c.prepare(&format!(
         "SELECT cover_key, MIN(clean_title) FROM catalog_items WHERE cover_key IN ({marks}) GROUP BY cover_key"
     ))?;
-    let rows = stmt.query_map(params_from_iter(keys), |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let rows = stmt.query_map(params_from_iter(keys), |r| Ok(CoverTarget { key: r.get(0)?, title: r.get(1)? }))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The site's own picture for `key`, if some entry has one.
+pub fn site_cover(c: &Connection, key: &str) -> AppResult<Option<String>> {
+    Ok(c.query_row("SELECT MAX(cover_url) FROM catalog_items WHERE cover_key = ?1", [key], |r| r.get(0))?)
 }
 
 /// The cached cover of `key`: `Some(Some(path))` found, `Some(None)` looked
@@ -510,7 +609,7 @@ mod tests {
     }
 
     fn with_source(c: &mut Connection) -> AppResult<i64> {
-        insert_source(c, "https://a.test/c.json", "A", &prepare(catalog()), Some("e1"), None, 10)
+        insert_source(c, NewSource { url: "https://a.test/c.json", name: "A", enabled: true }, &prepare(catalog()), Some("e1"), None, 10)
     }
 
     #[test]
@@ -520,7 +619,7 @@ mod tests {
             let id = with_source(c)?;
             let source = source(c, id)?;
             assert_eq!((source.item_count, source.enabled, source.last_fetched_at), (4, true, Some(10)));
-            assert!(matches!(insert_source(c, "https://a.test/c.json", "A", &[], None, None, 11), Err(AppError::Conflict(_))));
+            assert!(matches!(insert_source(c, NewSource { url: "https://a.test/c.json", name: "A", enabled: true }, &[], None, None, 11), Err(AppError::Conflict(_))));
 
             let (newest, total) = page(c, CatalogQuery::default())?;
             assert_eq!(total, 4);
@@ -538,7 +637,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let id = with_source(c)?;
-            let other = insert_source(c, "https://b.test/c.json", "B", &prepare(vec![entry("Stardew Valley", "x", 1, None, false)]), None, None, 10)?;
+            let other = insert_source(c, NewSource { url: "https://b.test/c.json", name: "B", enabled: true }, &prepare(vec![entry("Stardew Valley", "x", 1, None, false)]), None, None, 10)?;
             let of = |ids: &[i64]| CatalogQuery { source_ids: Some(ids.to_vec()), ..Default::default() };
             assert_eq!((page(c, of(&[other]))?.1, page(c, of(&[id, other]))?.1, page(c, of(&[]))?.1), (1, 5, 0), "several sources, or none at all");
             assert_eq!((source(c, id)?.has_magnets, source(c, other)?.has_magnets), (true, false));
@@ -573,7 +672,7 @@ mod tests {
                 // First in the file: the order must come from the date.
                 entries.insert(0, undated);
             }
-            insert_source(c, "https://a.test/c.json", "A", &prepare(entries), None, None, 10)?;
+            insert_source(c, NewSource { url: "https://a.test/c.json", name: "A", enabled: true }, &prepare(entries), None, None, 10)?;
             let newest = page(c, CatalogQuery::default())?.0;
             assert_eq!(newest[..4], ["Pokémon Legends Z-A", "Hollow Knight: Silksong", "Hades II", "Elden Ring"]);
             assert!(newest[4].starts_with("Undated") && newest[5].starts_with("Undated"), "{newest:?}");
@@ -638,7 +737,7 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.run_blocking(|c| {
             let id = with_source(c)?;
-            insert_source(c, "https://b.test/c.json", "B", &prepare(vec![entry("Hades II", "x", 1, None, true)]), None, None, 10)?;
+            insert_source(c, NewSource { url: "https://b.test/c.json", name: "B", enabled: true }, &prepare(vec![entry("Hades II", "x", 1, None, true)]), None, None, 10)?;
             delete_source(c, id)?;
             let left: i64 = c.query_row("SELECT COUNT(*) FROM catalog_items", [], |r| r.get(0))?;
             let indexed: i64 = c.query_row("SELECT COUNT(*) FROM catalog_items_fts WHERE catalog_items_fts MATCH '\"silksong\"'", [], |r| r.get(0))?;
@@ -674,7 +773,8 @@ mod tests {
         db.run_blocking(|c| {
             with_source(c)?;
             let targets = cover_targets(c, &["hades 2".into(), "not in any catalog".into()])?;
-            assert_eq!(targets, [("hades 2".to_owned(), "Hades II".to_owned())]);
+            assert_eq!(targets, [CoverTarget { key: "hades 2".into(), title: "Hades II".into() }]);
+            assert_eq!(site_cover(c, "hades 2")?, None);
             assert_eq!(cached_cover(c, "hades 2", 0)?, None, "never looked up");
             set_cover(c, "hades 2", None, None, 100)?;
             assert_eq!(cached_cover(c, "hades 2", 100 + COVER_RETRY_SECS - 1)?, Some(None), "recently not found");
@@ -683,6 +783,47 @@ mod tests {
             assert_eq!(cached_cover(c, "hades 2", 200)?, None, "a found cover whose file is gone is looked up again");
             let (items, _) = query(c, &CatalogQuery { query: "hades".into(), ..Default::default() }, fts_query("hades").as_deref(), 0, 24, 200)?;
             assert_eq!(items.first().map(|i| (i.cover_path.clone(), i.cover_checked)), Some((None, false)));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn the_first_reading_of_the_tool_switches_the_older_catalogs_off_once() -> AppResult<()> {
+        let db = Db::open_in_memory()?;
+        db.run_blocking(|c| {
+            let old = with_source(c)?;
+            let off = insert_source(c, NewSource { url: "https://b.test/c.json", name: "B", enabled: false }, &[], None, None, 10)?;
+            let tool = ensure_tool_source(c, "tool:", "T", 20)?;
+            assert_eq!(ensure_tool_source(c, "tool:", "T", 30)?, tool);
+            let since = insert_source(c, NewSource { url: "https://c.test/c.json", name: "C", enabled: true }, &[], None, None, 30)?;
+            let game = |title: &str| [Prepared::new(entry(title, "x", 1, None, true), "post:1".into(), Some("https://p.test/a.jpg".into()))];
+            assert_eq!(source_rows(c, None)?.len(), 2, "the tool is no address to fetch");
+
+            set_cover(c, "hades 2", None, None, 39)?;
+            set_cover(c, "stardew valley", None, None, 39)?;
+            set_enabled(c, tool, false)?;
+            assert!(matches!(store_tool(c, tool, "T", &game("Hades II v1"), "c1", 40, 99), Err(AppError::Cancelled)), "switched off meanwhile");
+            assert_eq!((source(c, old)?.enabled, tool_row(c)?.first_read_at), (true, None), "and nothing was touched");
+            set_enabled(c, tool, true)?;
+            assert_eq!(store_tool(c, tool, "T", &game("Hades II v1"), "c1", 40, 99)?, (1, true));
+            assert_eq!(cached_cover(c, "hades 2", 41)?, None, "looked up once more, with the site's picture");
+            assert_eq!(cached_cover(c, "stardew valley", 41)?, Some(None));
+            let on = |c: &Connection| -> AppResult<Vec<i64>> { Ok(sources(c)?.into_iter().filter(|s| s.enabled).map(|s| s.id).collect()) };
+            assert_eq!(on(c)?, [tool, since], "the user's own choice since then stays; the tool stands first");
+            let row = tool_row(c)?;
+            assert_eq!(row, ToolRow { enabled: true, failed: false, first_read_at: Some(40), next_run_at: 99, switched_off: 1 });
+
+            set_enabled(c, old, true)?;
+            forget_switched_off(c)?;
+            assert_eq!(store_tool(c, tool, "T", &game("Hades II v1"), "c1", 50, 99)?, (0, false));
+            assert_eq!(store_tool(c, tool, "T", &game("Hades III v2"), "c2", 50, 99)?, (0, true));
+            assert_eq!((on(c)?, tool_row(c)?.switched_off, tool_row(c)?.first_read_at), (vec![tool, old, since], 0, Some(40)));
+            let (found, _) = page(c, CatalogQuery { query: "III".into(), ..Default::default() })?;
+            assert_eq!(found, ["Hades III"], "renamed, and found by its new name");
+            assert_eq!(site_cover(c, "hades 3")?.as_deref(), Some("https://p.test/a.jpg"));
+
+            assert!(delete_source(c, tool).is_err());
+            delete_source(c, off)?;
             Ok(())
         })
     }

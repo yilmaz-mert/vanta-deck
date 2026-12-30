@@ -615,6 +615,20 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO clawdstage_settings (id) VALUES (1);",
     // 43 — The newest ClawdStage the user was told of: one notice per version.
     "ALTER TABLE clawdstage_settings ADD COLUMN update_told TEXT NOT NULL DEFAULT '';",
+    // 44 — The catalog's own source, read by a tool (`modules::catalog::tool`,
+    // which adds its row itself), beside the JSON catalogs. `cover_url`: the
+    // site's own picture, for games Steam does not have. `switched_off`: how
+    // many JSON catalogs the first reading switched off, until the user has
+    // seen it.
+    "ALTER TABLE catalog_sources ADD COLUMN kind TEXT NOT NULL DEFAULT 'json' CHECK (kind IN ('json', 'fitgirl'));
+    ALTER TABLE catalog_items ADD COLUMN cover_url TEXT;
+    CREATE TABLE catalog_tool (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        first_read_at INTEGER,
+        next_run_at   INTEGER NOT NULL DEFAULT 0,
+        switched_off  INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO catalog_tool (id) VALUES (1);",
 ];
 
 #[derive(Clone)]

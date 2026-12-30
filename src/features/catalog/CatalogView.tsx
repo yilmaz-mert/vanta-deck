@@ -1,6 +1,6 @@
 import { ArrowUp, Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, RefreshCw, RotateCcw, Search, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { refreshCatalog, useCatalog } from "@/app/catalog";
+import { openCatalogTool, refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -21,6 +21,7 @@ import {
   buildQuery,
   cardAction,
   cyclePick,
+  firstRead,
   pageCount,
   pageWindow,
   pageWithin,
@@ -30,18 +31,20 @@ import {
   type SourcePicks,
   visibleSources,
 } from "./catalog-view";
-import { EmptyCatalog } from "./EmptyCatalog";
+import { CatalogNotice } from "./CatalogNotice";
+import { FirstRead, FirstReadFailed } from "./FirstRead";
 import { RefreshPill } from "./RefreshPill";
 import { useCatalogCovers } from "./useCatalogCovers";
 
 /** At most this many hoster links on a card without a magnet. */
 const MAX_LINKS_SHOWN = 3;
 
-/** The Oyun Kataloğu list: instant local search over the user's JSON catalogs. */
+/** The Oyun Kataloğu list: instant local search over what the catalog's own source and the user's JSON catalogs list. */
 export function CatalogView() {
   const t = useT();
   const p = t.catalog.page;
   const sources = useCatalog((s) => s.sources);
+  const tool = useCatalog((s) => s.tool);
   const loadError = useCatalog((s) => s.loadError);
   const revision = useCatalog((s) => s.revision);
   const refreshing = useCatalog((s) => s.refreshing);
@@ -57,13 +60,14 @@ export function CatalogView() {
   /** Why the list could not be read; it would not be what the filters ask for. */
   const [readError, setReadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  /** The suggested catalogs are being added from the empty page. */
-  const [adding, setAdding] = useState(false);
   const listTop = useRef<HTMLDivElement>(null);
 
-  const enabled = (sources ?? []).filter((s) => s.enabled);
+  // Before its first reading the catalog's own source has nothing to filter by.
+  const enabled = (sources ?? []).filter((s) => s.enabled && (tool?.ready !== false || s.id !== tool.sourceId));
   /** What the query depends on of the sources: which are on. */
   const enabledIds = enabled.map((s) => s.id).join(",");
+
+  useEffect(() => void openCatalogTool(), []);
 
   // Typing pauses briefly, then the local search runs (no Enter needed).
   useEffect(() => {
@@ -120,9 +124,10 @@ export function CatalogView() {
       />
     );
   }
-  if (sources.length === 0 || adding) {
-    return <EmptyCatalog onAdding={setAdding} />;
-  }
+  const first = firstRead(sources, tool);
+  const own = sources.find((s) => s.id === tool?.sourceId);
+  if (first === "failed" && own) return <FirstReadFailed source={own} />;
+  if (first !== null) return <FirstRead step={tool?.step ?? null} />;
   if (enabled.length === 0) {
     return (
       <EmptyState className="mt-6" icon={Boxes} title={p.allOff} description={p.allOffBody}>
@@ -172,6 +177,8 @@ export function CatalogView() {
           <span className="hidden @2xl:inline">{p.refresh}</span>
         </Button>
       </div>
+
+      <CatalogNotice />
 
       {enabled.length > 1 ? (
         <SourceFilter sources={enabled} picks={filter.picks} onChange={setPicks} />

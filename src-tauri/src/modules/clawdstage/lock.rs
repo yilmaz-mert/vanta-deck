@@ -6,8 +6,7 @@
 use serde::Deserialize;
 
 use crate::core::error::AppResult;
-use crate::core::setup_files::FilePin;
-use crate::core::sidecar::Pin;
+pub use crate::core::signed_release::{Download, newer, number};
 
 const LOCK: &str = include_str!("../../../sidecars/clawdstage.lock.json");
 /// ClawdStage's own licence. Its releases do not carry the file.
@@ -20,15 +19,6 @@ pub struct Lock {
     pub assets: String,
     pub program: Download,
     pub licences: Vec<Download>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Download {
-    /// Its name in the module's folder.
-    pub name: String,
-    pub url: String,
-    pub sha256: String,
-    pub size: u64,
 }
 
 impl Lock {
@@ -44,27 +34,6 @@ impl Lock {
     pub fn size(&self) -> u64 {
         self.downloads().map(|download| download.size).sum()
     }
-}
-
-impl Download {
-    pub fn matches(&self, bytes: &[u8]) -> bool {
-        FilePin { sha256: &self.sha256, size: self.size }.matches(bytes)
-    }
-
-    pub fn pin(&self) -> AppResult<Pin> {
-        Pin::new(&self.sha256, &self.size.to_string())
-    }
-}
-
-/// `x.y.z` and nothing else.
-pub fn number(version: &str) -> Option<[u32; 3]> {
-    let mut parts = version.split('.').map(|part| part.parse().ok().filter(|_| part.bytes().all(|b| b.is_ascii_digit())));
-    let number = [parts.next()??, parts.next()??, parts.next()??];
-    parts.next().is_none().then_some(number)
-}
-
-pub fn newer(version: &str, than: &str) -> bool {
-    number(version).zip(number(than)).is_some_and(|(version, than)| version > than)
 }
 
 #[cfg(test)]
@@ -84,14 +53,6 @@ mod tests {
         assert_eq!(lock.downloads().last().map(|d| d.name.as_str()), Some("clawdstage-cli.exe"));
         assert!(LICENCE.1.starts_with("MIT License"));
         Ok(())
-    }
-
-    #[test]
-    fn versions_are_compared_as_numbers() {
-        assert!(newer("0.0.10", "0.0.9") && newer("1.0.0", "0.9.9"));
-        for (version, than) in [("0.0.4", "0.0.4"), ("0.0.3", "0.0.4"), ("0.0", "0.0.0"), ("0.0.+5", "0.0.4"), ("v0.0.5", "0.0.4"), ("0.0.5.1", "0.0.4"), ("0.0.5-rc", "0.0.4"), ("", "")] {
-            assert!(!newer(version, than), "{version} > {than}");
-        }
     }
 
     /// The preview's pictures: a newer ClawdStage may bring another folder, so

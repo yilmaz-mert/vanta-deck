@@ -18,7 +18,7 @@ use reqwest::Url;
 use super::error::{AppError, AppResult};
 use super::net;
 
-const MAX_MAGNET_BYTES: usize = 2_048;
+pub const MAX_MAGNET_BYTES: usize = 2_048;
 const MAX_TRACKERS: usize = 10;
 const MAX_TRACKER_BYTES: usize = 300;
 const MAX_NAME_BYTES: usize = 300;

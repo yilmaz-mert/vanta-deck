@@ -16,7 +16,7 @@ use crate::core::{magnet, net};
 pub const MAX_ENTRIES: usize = 100_000;
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_NAME_CHARS: usize = 80;
-const MAX_SIZE_CHARS: usize = 40;
+pub const MAX_SIZE_CHARS: usize = 40;
 const MAX_DATE_CHARS: usize = 40;
 /// `https` links kept per row (mirrors, hosters).
 pub const MAX_DIRECT_LINKS: usize = 8;
@@ -99,10 +99,7 @@ pub fn parse(bytes: &[u8]) -> AppResult<ParsedCatalog> {
 }
 
 fn read_entry(raw: RawEntry) -> Option<ParsedEntry> {
-    let title = clip(&one_line(raw.title.as_ref()?.as_str()?), MAX_TITLE_CHARS);
-    if !title.chars().any(char::is_alphanumeric) {
-        return None;
-    }
+    let title = title_of(raw.title.as_ref()?.as_str()?)?;
     let (magnet, direct_uris) = links(raw.uris.as_ref());
     if magnet.is_none() && direct_uris.is_empty() {
         return None;
@@ -126,6 +123,11 @@ fn read_entry(raw: RawEntry) -> Option<ParsedEntry> {
         _ => (None, None),
     };
     Some(ParsedEntry { title, file_size, file_size_bytes, magnet, direct_uris, upload_date, upload_ts })
+}
+
+/// A title as it is stored; `None` when there is nothing to read in it.
+pub fn title_of(text: &str) -> Option<String> {
+    Some(clip(&one_line(text), MAX_TITLE_CHARS)).filter(|title| title.chars().any(char::is_alphanumeric))
 }
 
 /// The first valid magnet, and the `https` links (deduplicated, bounded).
@@ -163,7 +165,7 @@ fn is_btih_magnet(text: &str) -> bool {
     text.get(..20).is_some_and(|p| p.eq_ignore_ascii_case("magnet:?xt=urn:btih:"))
 }
 
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

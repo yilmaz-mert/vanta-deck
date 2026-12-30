@@ -13,6 +13,8 @@
 //! 2. The 2:3 library poster is downloaded from its classic address. Newer
 //!    apps keep their pictures under a hashed path instead, which
 //!    `IStoreBrowseService` names. An app without a poster gets its header.
+//!    A game Steam does not have gets the picture of the catalog's own source
+//!    (`repo::site_cover`), from whatever server the site keeps it on.
 //! 3. It is decoded, shrunk to ≤ 480 px wide and stored as JPEG under
 //!    `$APPDATA/catalog-images/`.
 //!
@@ -25,7 +27,7 @@
 //! comes and [`STILL_WANTED`] newer ones have been asked for since (the user
 //! paged on), it ends without a request and without an event.
 //!
-//! Every address is on a fixed Steam host, fetched through `core::net`;
+//! Every address but that last one is on a fixed Steam host; all are fetched through `core::net`;
 //! nothing remote reaches the webview, which gets the local path in
 //! `vanta://catalog-covers-updated`.
 
@@ -42,7 +44,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
 
 use super::model::CoverResolved;
-use super::repo;
+use super::repo::{self, CoverTarget};
 use super::title_clean::{cover_queries, same_game};
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
@@ -130,8 +132,9 @@ impl Lookups {
 
 /// How one lookup ended, once Steam answered.
 enum Outcome {
-    Found { app_id: u32, path: String },
-    /// Steam has no app by that name, or none with a picture.
+    /// Without an app it is the source's own picture.
+    Found { app_id: Option<u32>, path: String },
+    /// Steam has no app by that name, or none with a picture, nor has the source.
     NotFound { app_id: Option<u32> },
 }
 
@@ -160,22 +163,22 @@ impl Covers {
             .run(move |c| {
                 let mut known = Vec::new();
                 let mut wanted = Vec::new();
-                for (key, title) in repo::cover_targets(c, &keys)? {
-                    match repo::cached_cover(c, &key, now)? {
-                        Some(image_path) => known.push(CoverResolved { key, image_path }),
-                        None => wanted.push((key, title)),
+                for target in repo::cover_targets(c, &keys)? {
+                    match repo::cached_cover(c, &target.key, now)? {
+                        Some(image_path) => known.push(CoverResolved { key: target.key, image_path }),
+                        None => wanted.push(target),
                     }
                 }
                 Ok((known, wanted))
             })
             .await?;
-        for (key, title) in wanted {
-            let Some(ticket) = self.lookups().enqueue(&key, Instant::now()) else {
+        for target in wanted {
+            let Some(ticket) = self.lookups().enqueue(&target.key, Instant::now()) else {
                 continue;
             };
             let covers = self.clone();
             tauri::async_runtime::spawn(async move {
-                let resolved = covers.look_up(&key, &title, ticket).await;
+                let resolved = covers.look_up(&target, ticket).await;
                 if let Some(resolved) = resolved
                     && let Err(err) = covers.inner.app.emit(COVERS_UPDATED_EVENT, resolved)
                 {
@@ -191,7 +194,8 @@ impl Covers {
     }
 
     /// One title, start to end. `None`: dropped unasked, the page has moved on.
-    async fn look_up(&self, key: &str, title: &str, ticket: u64) -> Option<CoverResolved> {
+    async fn look_up(&self, target: &CoverTarget, ticket: u64) -> Option<CoverResolved> {
+        let key = target.key.as_str();
         let Ok(_slot) = self.inner.permits.acquire().await else {
             self.lookups().finish(key, false, Instant::now());
             return Some(CoverResolved { key: key.to_owned(), image_path: None });
@@ -200,7 +204,7 @@ impl Covers {
             self.lookups().finish(key, false, Instant::now());
             return None;
         }
-        let found = self.find(key, title).await;
+        let found = self.find(target).await;
         let failed = found.is_err();
         // Stored first: a request in between finds the answer, not an empty queue.
         let image_path = record(&self.inner.db, key, found).await;
@@ -208,7 +212,21 @@ impl Covers {
         Some(CoverResolved { key: key.to_owned(), image_path })
     }
 
-    async fn find(&self, key: &str, title: &str) -> AppResult<Outcome> {
+    async fn find(&self, target: &CoverTarget) -> AppResult<Outcome> {
+        let on_steam = self.find_on_steam(&target.key, &target.title).await?;
+        let Outcome::NotFound { app_id } = on_steam else { return Ok(on_steam) };
+        // Read only now: the tool may have brought it while Steam was asked.
+        let key = target.key.clone();
+        let Some(url) = self.inner.db.run(move |c| repo::site_cover(c, &key)).await? else { return Ok(on_steam) };
+        let own = match self.store_first(&target.key, vec![url]).await {
+            // The picture is gone for good, or its server will not give it to us.
+            Err(AppError::Net(NetError::Status(400..=428 | 430..=499) | NetError::CloudflareChallenge | NetError::TooLarge(_) | NetError::Redirect)) => None,
+            own => own?,
+        };
+        Ok(own.map_or(on_steam, |path| Outcome::Found { app_id, path }))
+    }
+
+    async fn find_on_steam(&self, key: &str, title: &str) -> AppResult<Outcome> {
         let Some(app_id) = find_app(title, |term| self.search(term)).await? else {
             return Ok(Outcome::NotFound { app_id: None });
         };
@@ -219,7 +237,7 @@ impl Covers {
             path = self.store_first(key, others).await?;
         }
         Ok(match path {
-            Some(path) => Outcome::Found { app_id, path },
+            Some(path) => Outcome::Found { app_id: Some(app_id), path },
             None => Outcome::NotFound { app_id: Some(app_id) },
         })
     }
@@ -273,7 +291,7 @@ impl Covers {
 /// is no answer: nothing is stored, so the next page view asks again.
 async fn record(db: &Db, key: &str, found: AppResult<Outcome>) -> Option<String> {
     let (app_id, path) = match found {
-        Ok(Outcome::Found { app_id, path }) => (Some(app_id), Some(path)),
+        Ok(Outcome::Found { app_id, path }) => (app_id, Some(path)),
         Ok(Outcome::NotFound { app_id }) => (app_id, None),
         Err(err) => {
             tracing::debug!(error = %err, "catalog cover lookup failed; not remembered");
@@ -440,7 +458,7 @@ mod tests {
         let (found, _) = ask(MIDNIGHT, |_| parse_search(br#"{"total":0,"items":[]}"#)).await;
         assert_eq!(record(&db, "k", outcome(found)).await, None);
         assert_eq!(stored(&db, "k")?.as_deref(), Some("not_found"), "Steam answered: no such game");
-        let path = record(&db, "k", Ok(Outcome::Found { app_id: 1, path: "C:\\c.jpg".into() })).await;
+        let path = record(&db, "k", Ok(Outcome::Found { app_id: Some(1), path: "C:\\c.jpg".into() })).await;
         assert_eq!((path.as_deref(), stored(&db, "k")?.as_deref()), (Some("C:\\c.jpg"), Some("found")));
         Ok(())
     }

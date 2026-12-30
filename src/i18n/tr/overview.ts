@@ -54,8 +54,9 @@ export const overview = {
   repacks: {
     title: "Katalogdan son düşenler",
     seeAll: "Tümünü gör",
-    noSources: "Bir katalog ekle, yeni oyunlar burada görünsün.",
-    addSource: "Katalog ekle",
+    notRead: "Oyun Kataloğu'nu bir kez aç, yeni oyunlar burada görünsün.",
+    preparing: "Katalog hazırlanıyor. Bitince yeni oyunlar burada görünür.",
+    open: "Kataloğu aç",
     reading: "Okunuyor…",
     empty: "Kataloglarda gösterilecek oyun yok.",
     total: (count: string) => `Katalogda ${count} oyun`,

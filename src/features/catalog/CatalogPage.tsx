@@ -2,7 +2,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useT } from "@/i18n";
 import { CatalogView } from "./CatalogView";
 
-/** Oyun Kataloğu: the user's JSON catalogs. */
+/** Oyun Kataloğu: what the user's own tool reads, and the JSON catalogs they add. */
 export function CatalogPage() {
   const t = useT();
   return (

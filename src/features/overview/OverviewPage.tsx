@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
-import { startAtNewest, useCatalogCovers } from "@/features/catalog";
+import { firstRead, startAtNewest, useCatalogCovers } from "@/features/catalog";
 import { flyToGame, openStageOf, StartChoices, StoreFindDialog } from "@/features/library";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
 import { awaitedFrom } from "@/lib/stores";
@@ -434,11 +434,12 @@ function Quiet({ term, value, sub, title, warn = false, live = false, onOpen }: 
 
 const REPACKS_SHOWN = 4;
 
-/** The newest entries of the JSON catalogs: a local query, plus the covers of just these. */
+/** The newest entries of the catalogs: a local query, plus the covers of just these. */
 function RepackLatestCard() {
   const t = useT();
   const p = t.overview.repacks;
   const sources = useCatalog((s) => s.sources);
+  const tool = useCatalog((s) => s.tool);
   const revision = useCatalog((s) => s.revision);
   const navigate = useUiStore((s) => s.navigate);
   const openSettings = useUiStore((s) => s.openSettings);
@@ -471,12 +472,13 @@ function RepackLatestCard() {
     navigate("catalog");
   };
 
+  const first = sources === null ? null : firstRead(sources, tool);
   // What to do before anything can be listed.
   const setup =
     sources === null
       ? null
-      : sources.length === 0
-        ? { text: p.noSources, action: p.addSource, icon: Boxes, run: () => navigate("catalog") }
+      : first !== null
+        ? { text: first === "failed" ? t.catalog.first.failed : tool?.step ? p.preparing : p.notRead, action: p.open, icon: Boxes, run: () => navigate("catalog") }
         : sources.some((s) => s.enabled)
           ? null
           : { text: t.catalog.page.allOffBody, action: t.catalog.page.openSettings, icon: Settings2, run: () => openSettings("catalog") };
@@ -488,7 +490,7 @@ function RepackLatestCard() {
         // As high with its button as without.
         className="min-h-[52px]"
         aside={
-          sources?.length === 0 ? null : (
+          first !== null ? null : (
             <span className="flex min-w-0 items-center gap-3">
               {setup === null && total !== null && items.length > 0 ? <span className="truncate text-[12px] tabular-nums text-faint">{p.total(formatCount(total))}</span> : null}
               <Button variant="ghost" size="sm" onClick={openNewest}>

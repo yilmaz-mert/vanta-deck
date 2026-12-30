@@ -10,19 +10,16 @@
 //! takes only the file names we know, from the release of that very version,
 //! and the one kind of picture folder the CSP lets in.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
 use super::lock::{Lock, newer, number};
+pub use crate::core::signed_release::{NOTE_LIMIT, Trust};
+use crate::core::signed_release::{belong_to, is_plain, signed_by};
 
 pub const NOTE: &str = "clawdstage.json";
 pub const NOTE_SIGNATURE: &str = "clawdstage.json.sig";
 /// The newest release; GitHub sends us on to it.
 pub const NEWEST: &str = "https://github.com/yilmaz-mert/clawdstage/releases/latest/download/";
-/// Either of the two is a page of text.
-pub const NOTE_LIMIT: usize = 16 * 1024;
 
 /// How this Vanta Deck and ClawdStage talk (`docs/managed-api.md` there). One
 /// with another number needs a newer Vanta Deck.
@@ -30,11 +27,6 @@ const CONTRACT: u32 = 1;
 const KEY: &str = include_str!("../../../sidecars/clawdstage.pub");
 const RELEASES: &str = "https://github.com/yilmaz-mert/clawdstage/releases/download/";
 const PICTURES: (&str, &str) = ("https://cdn.jsdelivr.net/gh/yilmaz-mert/clawdstage@assets-v", "/assets/v1/");
-/// Of one file; the program has about 3 MB.
-const FILE_LIMIT: u64 = 32 * 1024 * 1024;
-
-/// Whether the second is a signature of the first; [`signed`], but in tests.
-pub type Trust = fn(&[u8], &[u8]) -> bool;
 
 /// A release that was signed and fits, and the two files that say so.
 #[derive(Debug, Clone)]
@@ -56,14 +48,6 @@ pub fn signed(note: &[u8], signature: &[u8]) -> bool {
     signed_by(KEY, note, signature)
 }
 
-/// Both in Tauri's form: the text minisign writes, in base64 once more.
-fn signed_by(key: &str, note: &[u8], signature: &[u8]) -> bool {
-    let text = |base64: &[u8]| String::from_utf8(STANDARD.decode(base64.trim_ascii()).ok()?).ok();
-    let key = text(key.as_bytes()).and_then(|key| PublicKey::decode(&key).ok());
-    let signature = text(signature).and_then(|signature| Signature::decode(&signature).ok());
-    key.zip(signature).is_some_and(|(key, signature)| key.verify(note, &signature, false).is_ok())
-}
-
 /// What comes first: the rest of a later contract may look different.
 #[derive(Deserialize)]
 struct Head {
@@ -71,7 +55,7 @@ struct Head {
     version: String,
 }
 
-/// `ours`: the pinned files, whose names these must have as well.
+/// `trust` is [`signed`], but in tests. `ours`: the pinned files, whose names these must have as well.
 pub fn read(note: Vec<u8>, signature: Vec<u8>, trust: Trust, ours: &Lock) -> Result<Found, &'static str> {
     if !trust(&note, &signature) {
         return Err("the signature is not ClawdStage's");
@@ -87,15 +71,7 @@ pub fn read(note: Vec<u8>, signature: Vec<u8>, trust: Trust, ours: &Lock) -> Res
     if !lock.downloads().map(|file| &file.name).eq(ours.downloads().map(|file| &file.name)) {
         return Err("the files have other names");
     }
-    let release = format!("{RELEASES}v{}/", lock.version);
-    for file in lock.downloads() {
-        if !file.url.strip_prefix(&release).is_some_and(|name| is_plain(name, b"-_.")) {
-            return Err("a file is not from the release of that version");
-        }
-        if file.size > FILE_LIMIT || file.pin().is_err() {
-            return Err("a size or checksum is none");
-        }
-    }
+    belong_to(lock.downloads(), RELEASES, &lock.version)?;
     let pictures = lock.assets.strip_prefix(PICTURES.0).and_then(|rest| rest.strip_suffix(PICTURES.1));
     if !pictures.is_some_and(|tag| is_plain(tag, b".")) {
         return Err("the pictures are somewhere else");
@@ -117,12 +93,12 @@ impl Found {
     }
 }
 
-fn is_plain(name: &str, also: &[u8]) -> bool {
-    !name.is_empty() && !name.contains("..") && name.bytes().all(|b| b.is_ascii_alphanumeric() || also.contains(&b))
-}
-
 #[cfg(test)]
 pub mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use minisign_verify::PublicKey;
+
     use super::*;
     use crate::core::error::AppResult;
 

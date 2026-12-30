@@ -28,6 +28,8 @@ type PlainHardwareText = { [K in keyof HardwareTexts]: HardwareTexts[K] extends 
 type ClawdstageTexts = Messages["errors"]["clawdstage"];
 type PlainClawdstageText = { [K in keyof ClawdstageTexts]: ClawdstageTexts[K] extends string ? K : never }[keyof ClawdstageTexts];
 
+type CatalogToolTexts = Messages["errors"]["catalogTool"];
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** The `code`/`params` pair of an IPC error or event payload, if it has one. */
@@ -334,6 +336,14 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "hardware.sensorLost":
     case "hardware.fanStalled":
       return e.hardware[coded.code.slice("hardware.".length) as PlainHardwareText];
+    case "catalogTool.unreachable":
+    case "catalogTool.refused":
+    case "catalogTool.siteChanged":
+    case "catalogTool.signature":
+    case "catalogTool.antivirus":
+    case "catalogTool.needsApp":
+    case "catalogTool.failed":
+      return e.catalogTool[coded.code.slice("catalogTool.".length) as keyof CatalogToolTexts];
     case "clawdstage.notReady":
       return withValue("secs", e.clawdstage.notReady);
     case "clawdstage.busy":

@@ -6,8 +6,9 @@
  * - `pageCount` / `pageWindow`: the pager; `pageWithin`: the page to show once the list got shorter.
  * - `cardAction`: a magnet goes to the torrent dialog; without one, the card offers its links.
  * - `coversToAsk` / `withCover`: lazy covers for the cards on screen only.
+ * - `firstRead` / `toolShare`: what stands in place of the list until its own source was read once.
  */
-import type { CatalogCover, CatalogItem, CatalogQuery, CatalogSort } from "../../lib/tauri.ts";
+import type { CatalogCover, CatalogItem, CatalogQuery, CatalogSort, CatalogSource, CatalogToolState, CatalogToolStep } from "../../lib/tauri.ts";
 
 /** Cards per page (6 × 4 on a wide window). */
 export const PAGE_SIZE = 24;
@@ -79,6 +80,27 @@ export function pageWindow(page: number, pages: number, width = 5): number[] {
   const count = Math.max(1, Math.min(width, pages));
   const first = Math.max(1, Math.min(page - Math.floor(count / 2), pages - count + 1));
   return Array.from({ length: count }, (_, i) => first + i);
+}
+
+/**
+ * Whether the first reading of the catalog's own source stands in place of the list, and how it goes.
+ * `null`: it was read before, it is off, or a JSON catalog that is on has games to show meanwhile.
+ */
+export function firstRead(
+  sources: readonly Pick<CatalogSource, "id" | "enabled" | "lastError">[],
+  tool: Pick<CatalogToolState, "sourceId" | "ready" | "step"> | null,
+): "running" | "failed" | null {
+  if (tool === null || tool.ready) return null;
+  const own = sources.find((s) => s.id === tool.sourceId);
+  if (!own?.enabled || sources.some((s) => s.enabled && s.id !== own.id)) return null;
+  return tool.step === null && own.lastError !== null ? "failed" : "running";
+}
+
+/** How far the tool is (0–1); `null` = nobody knows. Storing comes after everything was read. */
+export function toolShare(step: CatalogToolStep | null): number | null {
+  if (step?.phase === "storing") return 1;
+  if (step?.phase !== "reading" || step.total === null || step.total <= 0) return null;
+  return Math.min(1, step.posts / step.total);
 }
 
 export type CardAction = "torrent" | "links" | "none";
