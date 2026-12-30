@@ -6,6 +6,8 @@
 //! - [`parse_listed`] — the same for a link a catalog brought: trackers
 //!   inside the user's own network are left out.
 //!
+//! - [`name_of`] — the name it gives its torrent.
+//!
 //! A normalized magnet keeps only the info hash (`xt=urn:btih:`, 40 hex or 32
 //! base32 characters), a short name (`dn`) and up to 10 `http(s)`/`udp`
 //! trackers (`tr`), so what is stored and handed to the torrent client is
@@ -16,7 +18,7 @@ use std::net::IpAddr;
 use reqwest::Url;
 
 use super::error::{AppError, AppResult};
-use super::net;
+use super::{markup, net};
 
 pub const MAX_MAGNET_BYTES: usize = 2_048;
 const MAX_TRACKERS: usize = 10;
@@ -39,6 +41,12 @@ pub fn parse_listed(raw: &str) -> AppResult<String> {
     let magnet = parse(raw)?;
     let kept: Vec<&str> = magnet.split('&').filter(|part| part.strip_prefix("tr=").is_none_or(names_public_host)).collect();
     Ok(kept.join("&"))
+}
+
+/// The name a link gives its torrent. Some catalogs copy it from a page with its `&amp;`s.
+pub fn name_of(magnet: &str) -> Option<String> {
+    let url = Url::parse(magnet).ok()?;
+    url.query_pairs().find(|(key, _)| key == "dn").map(|(_, name)| markup::decode_entities(&name)).filter(|name| !name.trim().is_empty())
 }
 
 /// Whether tracker `value` names a public address, or a name that is not one

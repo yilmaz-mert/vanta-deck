@@ -10,6 +10,7 @@ use super::matching::LibraryGame;
 use super::model::{CatalogItem, CatalogQuery, CatalogSort, CatalogSource, LibraryMatch, SourceKind};
 use super::parse::ParsedEntry;
 use super::title_clean;
+use crate::core::magnet;
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::title::normalize_title;
 
@@ -33,7 +34,7 @@ pub struct Prepared {
 
 impl Prepared {
     pub fn new(entry: ParsedEntry, item_key: String, cover_url: Option<String>) -> Self {
-        let (clean_title, cover_key, version_hint) = derive(&entry.title);
+        let (clean_title, cover_key, version_hint) = derive(&entry.title, entry.magnet.as_deref());
         Self { entry, item_key, clean_title, cover_key, version_hint, cover_url }
     }
 }
@@ -49,14 +50,17 @@ pub fn prepare(entries: Vec<ParsedEntry>) -> Vec<Prepared> {
         .collect()
 }
 
-/// Clean title, cover key and version hint of a release title.
-fn derive(title: &str) -> (String, String, Option<String>) {
+/// Clean title, cover key and version hint of an entry.
+fn derive(title: &str, magnet: Option<&str>) -> (String, String, Option<String>) {
     let cleaned = title_clean::clean(title);
     let mut cover_key = normalize_title(&cleaned.title);
     if cover_key.is_empty() {
         cover_key = normalize_title(title);
     }
-    (cleaned.title, cover_key, cleaned.version)
+    let of_torrent = magnet.and_then(magnet::name_of).and_then(|name| title_clean::clean(&name).version);
+    // `ReThink 3.5`: a number of the name, read as a version there.
+    let of_torrent = of_torrent.filter(|version| !cleaned.title.split(' ').any(|word| word == version));
+    (cleaned.title, cover_key, title_clean::newer_hint(cleaned.version, of_torrent))
 }
 
 /// Sources whose entries an older [`title_clean::CLEANER_VERSION`] cleaned.
@@ -74,12 +78,13 @@ pub struct Recleaned {
     version_hint: Option<String>,
 }
 
-/// A stored entry: id, release title, and what was derived from it.
-pub type StoredTitle = (i64, String, (String, String, Option<String>));
+/// A stored entry: id, release title, magnet, and what was derived from them.
+/// A version only the tool's own field named comes back with the tool's next run.
+pub type StoredTitle = (i64, String, Option<String>, (String, String, Option<String>));
 
 pub fn stored_titles(c: &Connection, source_id: i64) -> AppResult<Vec<StoredTitle>> {
-    let mut stmt = c.prepare("SELECT id, title, clean_title, cover_key, version_hint FROM catalog_items WHERE source_id = ?1")?;
-    let rows = stmt.query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, (r.get(2)?, r.get(3)?, r.get(4)?))))?;
+    let mut stmt = c.prepare("SELECT id, title, magnet_uri, clean_title, cover_key, version_hint FROM catalog_items WHERE source_id = ?1")?;
+    let rows = stmt.query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, (r.get(3)?, r.get(4)?, r.get(5)?))))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -87,8 +92,8 @@ pub fn stored_titles(c: &Connection, source_id: i64) -> AppResult<Vec<StoredTitl
 pub fn reclean(stored: Vec<StoredTitle>) -> Vec<Recleaned> {
     stored
         .into_iter()
-        .filter_map(|(id, title, before)| {
-            let now = derive(&title);
+        .filter_map(|(id, title, magnet, before)| {
+            let now = derive(&title, magnet.as_deref());
             let changed = now != before;
             let (clean_title, cover_key, version_hint) = now;
             changed.then_some(Recleaned { id, clean_title, cover_key, version_hint })
@@ -570,7 +575,7 @@ pub fn set_cover(c: &Connection, key: &str, app_id: Option<u32>, image_path: Opt
 /// Puts the library status on each card.
 pub fn mark_library(items: &mut [CatalogItem], games: &[LibraryGame]) {
     for item in items {
-        item.library_match = super::matching::library_match(&item.cover_key, item.upload_ts, item.version_hint.as_deref(), games);
+        item.library_match = super::matching::library_match(&super::matching::keys(&item.clean_title, &item.cover_key), item.upload_ts, item.version_hint.as_deref(), games);
     }
 }
 

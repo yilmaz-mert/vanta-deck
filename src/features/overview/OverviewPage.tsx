@@ -6,7 +6,7 @@ import { loadHardware, useHardware } from "@/app/hardware";
 import { formatAgo, useCloud, useCloudGames } from "@/app/cloud";
 import { featuredGames, formatBytes, formatLastPlayed, formatPlaytime, launchGame, useLibrary } from "@/app/library";
 import { useDownloadSummary, useTorrents } from "@/app/torrents";
-import { formatPercent, formatSpeed, formatWholePercent } from "@/lib/format";
+import { formatPercent, formatSizeText, formatSpeed, formatWholePercent } from "@/lib/format";
 import { installRatio, isInstalling } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
 import { InkArt, InkWash } from "@/components/brand/InkArt";
@@ -526,7 +526,7 @@ function RepackLatestCard() {
 
 /** Size and upload time; without both, the source's name. */
 function repackDetails(item: CatalogItem): ReactNode {
-  const size = item.fileSize ?? (item.fileSizeBytes !== null ? formatBytes(item.fileSizeBytes) : null);
+  const size = item.fileSize !== null ? formatSizeText(item.fileSize) : item.fileSizeBytes !== null ? formatBytes(item.fileSizeBytes) : null;
   const age = item.uploadTs !== null ? formatAgo(item.uploadTs) : null;
   if (size === null) return age ?? item.sourceName;
   return (

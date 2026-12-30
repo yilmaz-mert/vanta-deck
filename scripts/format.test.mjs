@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { crowdedSystemDrive, isCrowded, usedPercent } from "../src/features/maintenance-hub/disk.ts";
-import { formatBytes, formatEta, formatPercent, formatSize, formatSpeed } from "../src/lib/format.ts";
+import { formatBytes, formatEta, formatPercent, formatSize, formatSizeText, formatSpeed } from "../src/lib/format.ts";
 import { getT, resolveLocale, setLocale } from "../src/i18n/index.ts";
 import { decodeAlpha } from "./ink-png.mjs";
 import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgress, justEnded, landedElsewhere, mergeInstall, runStillHolds, setupNews } from "../src/lib/install-progress.ts";
@@ -12,6 +12,41 @@ import { announcesEnd, endedAway, endedUnanswered, installedAs, isInstallProgres
 test("zero bytes is 0 B, never 1 KB (regression)", () => {
   assert.equal(formatBytes(0), "0 B");
   assert.notEqual(formatBytes(0), "1 KB");
+});
+
+test("a size as a catalog wrote it is written in the interface language", () => {
+  const written = {
+    "6.98 GB": "6,98 GB",
+    "850 MB": "850 MB",
+    "from 26 GB": "26 GB+",
+    "fom 5.2 GB": "5,2 GB+",
+    "fro 4.9 GB": "4,9 GB+",
+    "from 53.7/54 GB": "53,7 GB+",
+    "from 35.8 GB + 28 GB": "35,8 + 28 GB+",
+    "3/3.1 GB": "3–3,1 GB",
+    "980 MB/1,3 GB": "980 MB–1,3 GB",
+    "1.9/2/2 GB": "1,9–2 GB",
+    "26.9/27.3 GB or 34.7/35.1 GB": "26,9–35,1 GB",
+    "8,8~9,5 GB SELECTIVE DOWNLOAD": "8,8–9,5 GB",
+    "SELECTIVE DOWNLOAD 7,5~20 GB": "7,5–20 GB",
+    "34.8 + 33.6 GB": "34,8 + 33,6 GB",
+    "88.5/86.1 GB": "86,1–88,5 GB",
+    "from 116.1 GB (MR) or from 101 GB (TR)": "from 116.1 GB (MR) or from 101 GB (TR)",
+    "1,234 MB": "1234 MB",
+    "3 GB (approx.)": "3 GB",
+    "from 4.9 GB GB": "4,9 GB+",
+    "from 33.3 GB 🙂": "33,3 GB+",
+    "6.9 GB [Selected Download]": "6,9 GB",
+    "1.3 GB Requires a controller!": "1,3 GB",
+    // The site meant 1 GB: the end below the start says nothing.
+    "828 MB/1 MB": "828 MB",
+  };
+  for (const [text, shown] of Object.entries(written)) assert.equal(formatSizeText(text), shown, text);
+  for (const text of ["", "unknown", "12", "1.234.567 KB", "2 discs", "GB", "from", "N/A", "XX.VIII GB"]) assert.equal(formatSizeText(text), text, "as it came");
+  setLocale("en");
+  assert.equal(formatSizeText("from 8,8 GB"), "8.8 GB+");
+  assert.equal(formatSizeText("3/3.1 GB"), "3–3.1 GB");
+  setLocale("tr");
 });
 
 test("odd numbers do not leak NaN or negatives", () => {

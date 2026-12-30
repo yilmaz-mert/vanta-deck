@@ -13,7 +13,7 @@ import { CARD } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { dateFormat, formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatSizeText } from "@/lib/format";
 import { assetUrl, type CatalogItem, type CatalogSort, type CatalogSource, errorMessage, ipc, type LibraryMatch } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useCatalogPage } from "./catalog-page";
@@ -356,7 +356,7 @@ function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: bool
   const showing = src !== null && loadedSrc === src;
   // Skeleton while the lookup or the file is on its way; the title plate once we know there is none.
   const waiting = src !== null ? !showing : !item.coverChecked && !broken;
-  const size = item.fileSize ?? (item.fileSizeBytes !== null ? formatBytes(item.fileSizeBytes) : null);
+  const size = item.fileSize !== null ? formatSizeText(item.fileSize) : item.fileSizeBytes !== null ? formatBytes(item.fileSizeBytes) : null;
   const action = cardAction(item);
 
   const send = () => {

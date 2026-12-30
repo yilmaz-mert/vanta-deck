@@ -1077,6 +1077,9 @@
   /* `!important`: the logo paints its ink inline. */
   [data-ink="art"] { forced-color-adjust: none; background-color: CanvasText !important; }
   [data-ink="wash"], [data-ink="wet"] { display: none; }
+  /* The system does not repaint what an SVG draws. */
+  [data-ink="progress"] { stroke: Highlight; }
+  [data-ink="progress"] > rect { fill: CanvasText; }
   [role="tab"][aria-selected="true"],
   [aria-current="page"],
   label:has(> input[type="radio"]:checked) { outline: 2px solid Highlight; outline-offset: -2px; }

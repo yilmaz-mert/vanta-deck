@@ -27,6 +27,49 @@ export function formatBytes(bytes: number): string {
   return `${formatDecimal(value, digits())} ${UNITS[unit]}`;
 }
 
+const FROM = /^fr?om?\s+/i;
+const PART = String.raw`\d+(?:[.,]\d+)?(?:\s*[KMGT]B)?`;
+/** The sizes at the start; notes may follow (`26 GB (two versions)`). */
+const SIZES = new RegExp(String.raw`^${PART}(?:\s*(?:[/~+–-]|or)\s*${PART})*(?=[\s([]|$)`, "i");
+/** `1,234 MB`: a comma with three digits behind it parts thousands (as the size itself is read, `parse.rs`). */
+const THOUSANDS = /,(?=\d{3}(?!\d))/g;
+
+interface WrittenSize {
+  /** As it was written, with a dot. */
+  number: string;
+  unit: string;
+}
+
+/**
+ * A size as a catalog wrote it, in the interface language: `6.98 GB` → `6,98 GB`, `from 26 GB` →
+ * `26 GB+` (it depends on what is picked), `3/3.1 GB` → `3–3,1 GB`. Anything else stays as it came.
+ */
+export function formatSizeText(text: string): string {
+  const least = FROM.test(text);
+  const written = text.replace(FROM, "").replace(/\s*selective download\s*/i, "").replace(THOUSANDS, "").trim();
+  const sizes = SIZES.exec(written)?.[0];
+  // `from 116.1 GB (MR) or from 101 GB (TR)` says more than one size can.
+  if (!sizes || /\bor\s+from\b/i.test(written)) return text;
+  let unit = "";
+  // From behind: in `3/3.1 GB` the unit also counts for what stands before it.
+  const parts = [...sizes.matchAll(new RegExp(PART, "gi"))].reverse().map(([part]): WrittenSize => {
+    unit = /[KMGT]B/i.exec(part)?.[0].toUpperCase() ?? unit;
+    return { number: part.replace(/\s*[KMGT]B/i, "").replace(",", "."), unit };
+  });
+  const [end, start] = [parts[0], parts.at(-1)];
+  if (!start || !end || start.unit === "" || end.unit === "") return text;
+  const amount = (size: WrittenSize) => Number(size.number) * 1024 ** UNITS.findIndex((name) => name === size.unit);
+  const sum = sizes.includes("+") && parts.length === 2;
+  // `88.5/86.1 GB`: the smaller one first. `828 MB/1 MB` is a slip, not a range.
+  const turned = !sum && amount(end) < amount(start) && amount(start) < 100 * amount(end);
+  const [first, last] = turned ? [end, start] : [start, end];
+  const number = (size: WrittenSize) => formatDecimal(Number(size.number), size.number.split(".")[1]?.length ?? 0);
+  const whole = (size: WrittenSize) => `${number(size)} ${size.unit}`;
+  const joined = (sign: string) => `${first.unit === last.unit ? number(first) : whole(first)}${sign}${whole(last)}`;
+  const shown = sum ? joined(" + ") : !least && amount(last) > amount(first) ? joined("–") : whole(first);
+  return least ? `${shown}+` : shown;
+}
+
 /** `formatBytes`, except that sizes under 1 KB (also `0`) stay exact. */
 export function formatSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : formatBytes(bytes);

@@ -25,7 +25,8 @@ impl LibraryGame {
         let folder = install_dir.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or_default();
         let from_folder = title_clean::clean(folder);
         let mut keys = Vec::new();
-        for name in [title_clean::clean(title).title, from_folder.title] {
+        // Also as the title stands: `DiRT Rally 2.0` looks like a name with a version.
+        for name in [title_clean::clean(title).title, title.to_owned(), from_folder.title] {
             let key = normalize_title(&name);
             if !key.is_empty() && !keys.contains(&key) {
                 keys.push(key);
@@ -35,9 +36,17 @@ impl LibraryGame {
     }
 }
 
-/// The library status of an entry with cover key `key`.
-pub fn library_match(key: &str, upload_ts: Option<i64>, version: Option<&str>, games: &[LibraryGame]) -> LibraryMatch {
-    let Some(game) = games.iter().find(|g| g.keys.iter().any(|k| k == key)) else {
+/// What an entry is found by: its cover key, and the first game of `A + B`
+/// (`Red Dead Redemption + Undead Nightmare`).
+pub fn keys(clean_title: &str, cover_key: &str) -> Vec<String> {
+    let first = clean_title.split_once(" + ").map(|(first, _)| normalize_title(first)).filter(|key| !key.is_empty());
+    std::iter::once(cover_key.to_owned()).chain(first).collect()
+}
+
+/// The library status of an entry with these [`keys`].
+pub fn library_match(keys: &[String], upload_ts: Option<i64>, version: Option<&str>, games: &[LibraryGame]) -> LibraryMatch {
+    // The whole name before the first half of `A + B`.
+    let Some(game) = keys.iter().find_map(|key| games.iter().find(|game| game.keys.contains(key))) else {
         return LibraryMatch::None;
     };
     if let (Some(theirs), Some(ours)) = (version.and_then(parse_version), game.version.as_deref().and_then(parse_version))
@@ -62,12 +71,16 @@ fn parse_version(text: &str) -> Option<(bool, Vec<u64>)> {
         Some(rest) => (true, rest.trim()),
         None => (false, lower.trim_start_matches('v')),
     };
-    let numbers: Vec<u64> = rest
+    let mut numbers: Vec<u64> = rest
         .split(|c: char| !c.is_ascii_digit())
         .take_while(|part| !part.is_empty())
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
+    // `v1.0.1.0` is no newer than `v1.0.1`.
+    while numbers.len() > 1 && numbers.last() == Some(&0) {
+        numbers.pop();
+    }
     (!numbers.is_empty()).then_some((is_build, numbers))
 }
 
@@ -86,26 +99,43 @@ mod tests {
         assert_eq!(g.version.as_deref(), Some("v1.10"));
         let by_folder = game("eldenring", "D:\\Games\\Elden Ring", 100);
         assert!(by_folder.keys.contains(&"elden ring".to_owned()), "{:?}", by_folder.keys);
-        assert_eq!(library_match("hades", None, None, &[g]), LibraryMatch::None);
+        assert_eq!(library_match(&["hades".into()], None, None, &[g]), LibraryMatch::None);
+        assert!(game("DiRT Rally 2.0", "D:\\Games\\DiRT Rally 2.0", 100).keys.contains(&normalize_title("DiRT Rally 2.0")));
+    }
+
+    #[test]
+    fn the_whole_name_comes_before_the_first_of_two_games() {
+        let games = [game("DOOM", "D:\\Games\\DOOM v6.66", 100), game("DOOM + DOOM II: Classic Bundle", "D:\\Games\\DOOM Classic v7155", 100)];
+        let keys = keys("DOOM + DOOM II: Classic Bundle", &normalize_title("DOOM + DOOM II: Classic Bundle"));
+        assert_eq!(library_match(&keys, Some(5_000), Some("v7155"), &games), LibraryMatch::Installed);
     }
 
     #[test]
     fn installed_versus_possible_update() {
         let games = [game("Hollow Knight: Silksong", "D:\\Games\\Hollow Knight Silksong v1.0.28324", 1_000)];
         let key = "hollow knight silksong";
-        assert_eq!(library_match(key, Some(5_000), Some("v1.0.28324"), &games), LibraryMatch::Installed, "same version, later upload");
-        assert_eq!(library_match(key, Some(500), Some("v1.0.29000"), &games), LibraryMatch::PossibleUpdate, "newer version wins over dates");
-        assert_eq!(library_match(key, Some(5_000), Some("v1.0.20000"), &games), LibraryMatch::Installed, "an older release is not an update");
+        assert_eq!(library_match(&[key.into()], Some(5_000), Some("v1.0.28324"), &games), LibraryMatch::Installed, "same version, later upload");
+        assert_eq!(library_match(&[key.into()], Some(500), Some("v1.0.29000"), &games), LibraryMatch::PossibleUpdate, "newer version wins over dates");
+        assert_eq!(library_match(&[key.into()], Some(5_000), Some("v1.0.20000"), &games), LibraryMatch::Installed, "an older release is not an update");
+        assert_eq!(library_match(&[key.into()], Some(5_000), Some("v1.0.28324.0"), &games), LibraryMatch::Installed, "the same version, written longer");
 
         let plain = [game("Hades", "C:\\Games\\Hades", 1_000)];
-        assert_eq!(library_match("hades", Some(999), None, &plain), LibraryMatch::Installed);
-        assert_eq!(library_match("hades", Some(1_001), None, &plain), LibraryMatch::PossibleUpdate, "uploaded after the game was added");
-        assert_eq!(library_match("hades", None, Some("v1.38"), &plain), LibraryMatch::Installed, "no installed version to compare");
+        assert_eq!(library_match(&["hades".into()], Some(999), None, &plain), LibraryMatch::Installed);
+        assert_eq!(library_match(&["hades".into()], Some(1_001), None, &plain), LibraryMatch::PossibleUpdate, "uploaded after the game was added");
+        assert_eq!(library_match(&["hades".into()], None, Some("v1.38"), &plain), LibraryMatch::Installed, "no installed version to compare");
 
         let built = [game("Hades II", "C:\\Games\\Hades II Build 100", 1_000)];
-        assert_eq!(library_match("hades 2", Some(10), Some("v1.2"), &built), LibraryMatch::PossibleUpdate, "build and version differ");
-        assert_eq!(library_match("hades 2", Some(10), Some("Build 99"), &built), LibraryMatch::Installed);
-        assert_eq!(library_match("hades 2", Some(10), Some("Build 101"), &built), LibraryMatch::PossibleUpdate);
+        assert_eq!(library_match(&["hades 2".into()], Some(10), Some("v1.2"), &built), LibraryMatch::PossibleUpdate, "build and version differ");
+        assert_eq!(library_match(&["hades 2".into()], Some(10), Some("Build 99"), &built), LibraryMatch::Installed);
+        assert_eq!(library_match(&["hades 2".into()], Some(10), Some("Build 101"), &built), LibraryMatch::PossibleUpdate);
+    }
+
+    #[test]
+    fn the_first_of_two_joined_games_is_found_too() {
+        let games = [game("Red Dead Redemption", "D:\\Games\\RDR", 1_000)];
+        let keys = keys("Red Dead Redemption + Undead Nightmare", "red dead redemption undead nightmare");
+        assert_eq!(library_match(&keys, None, None, &games), LibraryMatch::Installed);
+        assert_eq!(super::keys("Hades", "hades"), ["hades"]);
     }
 
     #[test]

@@ -3,8 +3,11 @@ import type { Messages } from "../tr/index.ts";
 export const catalog: Messages["catalog"] = {
   first: {
     title: "Preparing the catalog",
-    body: "The list of games is being read for the first time, which takes about two minutes. No need to wait, you can leave this page.",
-    steps: { downloading: "Downloading the catalog tool", reading: "Reading the games", storing: "Saving the list" },
+    body: "The game list is read once, in about two minutes. No need to wait, it goes on while you look around.",
+    steps: { downloading: "Downloading the catalog tool", reading: "Reading pages", storing: "Saving the list" },
+    left: (minutes: number) => (minutes === 0 ? "under a minute left" : `about ${minutes} min left`),
+    counted: "{read} pages read",
+    countedOf: "{read} of {all} pages read",
     failed: "The catalog couldn't be prepared",
     own: "I have my own catalog address",
   },

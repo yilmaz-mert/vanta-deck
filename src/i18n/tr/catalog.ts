@@ -3,8 +3,12 @@ export const catalog = {
   /** The page until the catalog's own source was read once. */
   first: {
     title: "Katalog hazırlanıyor",
-    body: "Oyunların listesi ilk kez okunuyor, yaklaşık iki dakika sürer. Beklemen gerekmez, bu sayfadan çıkabilirsin.",
-    steps: { downloading: "Katalog aracı indiriliyor", reading: "Oyunlar okunuyor", storing: "Liste kaydediliyor" },
+    body: "Oyun listesi bir kez okunur, yaklaşık iki dakika sürer. Beklemen gerekmez, sen gezinirken de devam eder.",
+    steps: { downloading: "Katalog aracı indiriliyor", reading: "Sayfalar okunuyor", storing: "Liste kaydediliyor" },
+    /** Whole minutes; 0 = under one. */
+    left: (minutes: number) => (minutes === 0 ? "1 dk'dan az kaldı" : `yaklaşık ${minutes} dk kaldı`),
+    counted: "{read} sayfa okundu",
+    countedOf: "{read} / {all} sayfa okundu",
     failed: "Katalog hazırlanamadı",
     own: "Kendi katalog adresim var",
   },
