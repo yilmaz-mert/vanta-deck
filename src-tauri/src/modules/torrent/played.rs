@@ -70,6 +70,8 @@ pub fn ensure_unshared(folder: &Path, files: &[CompletedFile], others: &[PathBuf
     })
 }
 
+const WATCHING: &str = "torrent.inUseWatching";
+
 /// The code of the refusal when a folder is used this way by another module.
 /// `None`: this module's own uses, which it tells apart itself
 /// ([`ensure_unshared`], `Torrents::ensure_idle`); asked here, a download would
@@ -78,6 +80,7 @@ pub fn other_user(hold: Hold) -> Option<&'static str> {
     match hold {
         Hold::Shared | Hold::Own | Hold::InUse(Holder::Download | Holder::Sharing | Holder::Install) => None,
         Hold::InUse(Holder::Saves) => Some("torrent.inUseSaves"),
+        Hold::InUse(Holder::Watching) => Some(WATCHING),
     }
 }
 
@@ -88,10 +91,12 @@ pub fn ensure_unused(folder: &Path, files: &[CompletedFile], held: &[Held]) -> A
     let root = parts(folder);
     let used = held.iter().filter_map(|held| Some((other_user(held.hold)?, parts(&held.folder)))).find(|(_, place)| root.starts_with(place) || touches(&root, files, place));
     let Some((code, _)) = used else { return Ok(()) };
-    Err(AppError::InvalidCoded {
-        message: "Bu klasördeki oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; hiçbir şey silinmedi. Birazdan yeniden dene".into(),
-        code: ErrorCode::new(code),
-    })
+    let message = if code == WATCHING {
+        "Bu indirmedeki bir video şu an oynatıcıda açık; hiçbir şey silinmedi. Oynatıcıyı kapatıp yeniden dene"
+    } else {
+        "Bu klasördeki oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; hiçbir şey silinmedi. Birazdan yeniden dene"
+    };
+    Err(AppError::InvalidCoded { message: message.into(), code: ErrorCode::new(code) })
 }
 
 pub struct LibraryGames {
@@ -243,6 +248,9 @@ mod tests {
         for place in [r"Q:\Downloads\Show\Game", r"Q:\Downloads\Show\S01\E01.tr.srt", r"Q:\Downloads\Show 2"] {
             assert_eq!(refused(place, saves), None, "{place}: none of its files");
         }
+        let watching = Hold::InUse(Holder::Watching);
+        assert_eq!(refused(r"Q:\Downloads\Show\S01\E02.mkv", watching).as_deref(), Some("torrent.inUseWatching"));
+        assert_eq!(refused(r"Q:\Downloads\Show 2\S01\E02.mkv", watching), None, "the same episode of another download");
         for hold in [Hold::Shared, Hold::Own, Hold::InUse(Holder::Download), Hold::InUse(Holder::Sharing), Hold::InUse(Holder::Install)] {
             assert_eq!(refused(r"Q:\Downloads\Show", hold), None, "{hold:?}: its own");
         }

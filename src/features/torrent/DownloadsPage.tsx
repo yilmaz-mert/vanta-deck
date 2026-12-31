@@ -2,6 +2,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Check, FileDown, FolderOpen, Gauge, Mag
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useLibrary } from "@/app/library";
 import { notify } from "@/app/notices";
+import { openVideos, useCanWatch } from "@/app/player";
 import { formatEta, formatLimit, formatSize, loadTorrentSettings, previewTorrent, refreshCompleted, releaseTorrent, updateTorrentSettings, useDownloadSummary, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { InkArt } from "@/components/brand/InkArt";
@@ -15,6 +16,7 @@ import { CARD, Panel } from "@/components/ui/panel";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Select } from "@/components/ui/select";
 import { SpeedSparkline } from "@/components/ui/speed-sparkline";
+import { EpisodesDialog, VideosIcon } from "@/features/player";
 import { getT, useT } from "@/i18n";
 import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { type CompletedDownload, dialogs, errorMessage, events, ipc, IpcCallError, type TorrentRow } from "@/lib/tauri";
@@ -178,6 +180,7 @@ export function DownloadsPage() {
         }
         onClose={() => setRemoving(null)}
       />
+      <EpisodesDialog />
       <InstallDialog item={installFor?.kind === "ready" ? null : installFor} onClose={() => setInstallFor(null)} />
       <ReadyGameDialog item={installFor?.kind === "ready" && listed?.kind === "ready" ? listed : null} onClose={() => setInstallFor(null)} />
     </div>
@@ -401,6 +404,7 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
   const [busy, setBusy] = useState(false);
   const finished = row.status === "seeding" || row.status === "completed";
   const failed = row.status === "error";
+  const canWatch = useCanWatch();
   const paused = row.status === "paused";
 
   const act = (): Promise<unknown> => {
@@ -418,8 +422,8 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
 
   return (
     // The same four buttons in the same places in every state (checking only
-    // disables the first, a finished one "Bitince kur"; a film never has that
-    // one); a failed download spells its first one out.
+    // disables the first, a finished one "Bitince kur"; a film has the list of
+    // its videos there); a failed download spells its first one out.
     <div className="flex shrink-0 items-center gap-1">
       {failed ? (
         <Button size="sm" className="mr-1" disabled={busy} title={p.retryHint} onClick={first}>
@@ -435,7 +439,13 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
         <FolderOpen />
       </Button>
       {/* A film has nothing to install; a plan it still has can be taken back. */}
-      {row.content === null || row.installPlan !== null ? <PlanToggle row={row} /> : null}
+      {row.content === null || row.installPlan !== null ? (
+        <PlanToggle row={row} />
+      ) : row.content === "video" && canWatch ? (
+        <Button size="icon" variant="ghost" aria-label={t.player.watchList} title={t.player.watchList} onClick={() => openVideos({ download: { kind: "engine", id: row.id }, name: row.name })}>
+          <VideosIcon />
+        </Button>
+      ) : null}
       <Button size="icon" variant="ghost" aria-label={p.remove} title={p.remove} onClick={onRemove}>
         <Trash2 />
       </Button>

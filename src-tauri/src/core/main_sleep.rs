@@ -61,7 +61,7 @@ struct Gates {
     /// It exists and is hidden to the tray (not minimized: that keeps the taskbar button).
     hidden: bool,
     splash_over: bool,
-    /// Something other than a game goes on (`Busy`, [`keeps_awake`]).
+    /// Something other than a game or a film goes on (`Busy`, [`keeps_awake`]).
     busy: bool,
     /// A download or an install runs (`tray`).
     working: bool,
@@ -71,9 +71,9 @@ fn may_sleep(g: Gates) -> bool {
     g.hidden && g.splash_over && !g.busy && !g.working
 }
 
-/// Whether this work keeps `main` awake: all of it but a running game.
+/// Whether this work keeps `main` awake: all of it but a running game or film.
 fn keeps_awake(kind: BusyKind) -> bool {
-    kind != BusyKind::Game
+    !kind.fills_the_screen()
 }
 
 /// A window's place in physical pixels: outer position, inner size.
@@ -378,8 +378,8 @@ mod tests {
     }
 
     #[test]
-    fn a_running_game_is_no_reason_to_stay_awake_anything_else_is() {
-        assert!(!keeps_awake(BusyKind::Game));
+    fn a_running_game_or_film_is_no_reason_to_stay_awake_anything_else_is() {
+        assert!(!keeps_awake(BusyKind::Game) && !keeps_awake(BusyKind::Watching));
         for kind in [
             BusyKind::Install,
             BusyKind::SetupWizard,

@@ -4,10 +4,11 @@ use std::collections::VecDeque;
 use std::fs;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use super::package::tests::put;
 use super::read::tests::{answer, link, post};
-use super::release::tests::{note, trusting};
+use super::release::tests::note;
 use super::*;
+use crate::core::net::NetError;
+use crate::core::released_program::tests::{put, trusting};
 use crate::core::test_support::scratch;
 
 const NOW: i64 = 1_800_000_000;
@@ -36,7 +37,7 @@ impl Machine for Fake {
 
     async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
         let program = held(&self.newest).as_ref().map(|(_, _, program)| program.as_bytes().to_vec()).unwrap_or_default();
-        Ok(if download.name == release::PROGRAM { program } else { download.name.clone().into_bytes() })
+        Ok(if download.name == release::SPEC.program { program } else { download.name.clone().into_bytes() })
     }
 
     fn run(&self, program: &Path, command: &str, database: &Path, _: &Running, progress: &mut dyn FnMut(Progress)) -> Result<Vec<u8>, Failure> {
@@ -231,7 +232,7 @@ async fn without_a_tool_the_reason_is_told() -> AppResult<()> {
 async fn an_older_version_never_takes_the_place_of_a_newer_one() -> AppResult<()> {
     let world = World::new()?;
     put(&world.tool.package, "0.4.0", "second")?;
-    fs::remove_file(world.root.join("0.4.0").join(release::PROGRAM))?;
+    fs::remove_file(world.root.join("0.4.0").join(release::SPEC.program))?;
     assert_eq!(world.tool.run(Why::Page).await, Outcome::Failed);
     assert_eq!(world.error().await?.as_deref(), Some("catalogTool.antivirus"));
     assert_eq!(world.asked(), ["newest"]);
@@ -259,7 +260,7 @@ async fn a_reading_that_was_left_behind_is_waited_for() -> AppResult<()> {
 async fn a_database_it_cannot_read_starts_over_once() -> AppResult<()> {
     let world = World::new()?;
     put(&world.tool.package, "0.3.0", "first")?;
-    fs::write(world.tool.package.database(), "damaged")?;
+    fs::write(&world.tool.database, "damaged")?;
     world.fails("newer_database");
     assert_eq!(world.tool.run(Why::Page).await, Outcome::Updated(2));
     assert_eq!(world.asked(), ["0.3.0 sync", "0.3.0 sync", "0.3.0 list", "0.3.0 magnets"]);
@@ -268,6 +269,19 @@ async fn a_database_it_cannot_read_starts_over_once() -> AppResult<()> {
     assert_eq!(world.tool.run(Why::User).await, Outcome::Failed);
     assert_eq!(world.titles().await?.len(), 2);
     world.end()
+}
+
+#[test]
+fn the_database_goes_with_its_side_files() -> AppResult<()> {
+    let root = scratch("fitgirl-database")?;
+    for name in ["fitgirl.db", "fitgirl.db-wal", "fitgirl.db-shm", "fitgirl.db.lock"] {
+        fs::write(root.join(name), "x")?;
+    }
+    forget(&root.join(DATABASE))?;
+    forget(&root.join(DATABASE))?;
+    let left: Vec<_> = fs::read_dir(&root)?.filter_map(Result::ok).map(|e| e.file_name()).collect();
+    assert_eq!(left, ["fitgirl.db.lock"], "the lock may be held by another run");
+    Ok(fs::remove_dir_all(root)?)
 }
 
 #[tokio::test]

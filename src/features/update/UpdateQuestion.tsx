@@ -1,4 +1,4 @@
-import { AppWindow, ArrowDownToLine, ArrowRightLeft, CloudUpload, Eraser, ExternalLink, Gamepad2, History, type LucideIcon, PackageOpen, RotateCw, Trash2 } from "lucide-react";
+import { AppWindow, ArrowDownToLine, ArrowRightLeft, CloudUpload, Eraser, ExternalLink, Film, Gamepad2, History, type LucideIcon, PackageOpen, RotateCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
@@ -15,6 +15,7 @@ const ICONS: Record<BusyKind, LucideIcon> = {
   saveRestore: History,
   saveBackup: CloudUpload,
   download: ArrowDownToLine,
+  watching: Film,
 };
 
 /**

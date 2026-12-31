@@ -11,6 +11,7 @@ import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary, useLibrary } from "@/app/library";
 import { ensurePlayQuiet } from "@/app/play-quiet";
+import { ensurePlayer } from "@/app/player";
 import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
@@ -26,6 +27,7 @@ import "@/features/hardware/hardwareCommands";
 import "@/features/network/networkCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
 import "@/features/settings/settingsCommands";
+import { PlayerSetupHost } from "@/features/player";
 import { UpdateQuestion } from "@/features/update";
 import { useNotices } from "@/app/notices";
 import { NoticeStack } from "@/components/ui/notice-stack";
@@ -77,6 +79,7 @@ export function MainShell() {
     ensurePresence();
     ensureCatalog();
     ensureTorrents();
+    ensurePlayer();
     ensureAutomation();
     ensureSleepCountdown();
     ensureQuitQuestion();
@@ -141,6 +144,7 @@ export function MainShell() {
       <UninstallHost />
       <CoverKeyHost />
       <SleepHost />
+      <PlayerSetupHost />
       <QuitHost />
       <UpdateQuestion />
       <Notices />

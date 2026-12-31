@@ -1,6 +1,7 @@
 import { Check, CircleAlert, CircleCheck, Disc3, Eye, FileArchive, Film, FolderInput, FolderOpen, Gamepad2, HardDrive, LibraryBig, ListChecks, ListX, PackageOpen, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { requestScan, useLibrary } from "@/app/library";
+import { useCanWatch } from "@/app/player";
 import { useReadyMove } from "@/app/ready-move";
 import { formatSize, openCompletedFolder, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
@@ -18,8 +19,10 @@ import type { CompletedDownload, InstallProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { ChainBadge, ChainBody } from "./AutoInstallParts";
 import { isChainBusy } from "./auto-install-view";
+import { WatchButton } from "@/features/player";
 import { CardFoot, FILLED } from "./CardFoot";
 import { type CardState, cardState, leadCard, setupNote } from "./completed-card";
+import { FilmFoot } from "./FilmFoot";
 import { stopTitle } from "./InstallEnd";
 import { whyStopped } from "./install-view";
 import { holdsLibraryGame, sharesFolder } from "./library-game";
@@ -106,6 +109,8 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
   const wipes = state === "installed" && !shared && !item.holdsGame;
   // Its files are gone, or the game or another download needs them: it can only leave the list.
   const listOnly = state === "installed" || state === "cleaned" || state === "inPlace";
+  // A film is watched from here; its folder is one of the small buttons then.
+  const canWatch = useCanWatch() && state === "video";
   const removeLabel = listOnly ? t.completed.takeOffList : t.completed.removeFromList;
 
   return (
@@ -146,7 +151,7 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {/* Not where the foot's own button says it. */}
-          {state in TO_OPEN ? null : (
+          {state in TO_OPEN && !canWatch ? null : (
             <Button
               size="icon"
               variant="ghost"
@@ -190,6 +195,7 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
   const inside = useLibrary((s) => (state === "inPlace" ? (s.games.find((g) => holdsLibraryGame([g], item.folder))?.id ?? null) : null));
   // `undefined` = the library is not read yet.
   const game = own ?? inside ?? own;
+  const canWatch = useCanWatch() && item.kind === "video";
   // The library is still looking for the game's program.
   const asking = install?.phase === "completed" && !install.planned && install.library === null;
 
@@ -288,7 +294,16 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
       );
     case "inPlace":
       return (
-        <CardFoot icon={<Gamepad2 className="text-brand" aria-hidden />} title={item.folder} actions={toGame}>
+        <CardFoot
+          icon={<Gamepad2 className="text-brand" aria-hidden />}
+          title={item.folder}
+          actions={
+            <>
+              {canWatch ? <WatchButton download={{ kind: "finished", id: item.id }} id={null} goesOn={false} /> : null}
+              {toGame}
+            </>
+          }
+        >
           {game ? c.readyInLibrary : c.ready}
         </CardFoot>
       );
@@ -357,6 +372,7 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
     case "disc":
     case "archive":
     case "unknown": {
+      if (state === "video" && canWatch) return <FilmFoot item={item} />;
       const Icon = TO_OPEN[state];
       return (
         <CardFoot

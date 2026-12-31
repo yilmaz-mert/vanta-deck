@@ -7,8 +7,8 @@ use crate::core::busy::{BusyItem, BusyKind};
 pub const RELEASES_URL: &str = "https://github.com/yilmaz-mert/vanta-deck/releases";
 
 /// What installing now would cut short or leave half done. Installing closes
-/// the app: a game, an install, a wizard, a move, a removal, an uninstaller,
-/// a backup and a restore are named in the question. A download is not: it picks up
+/// the app: a game, a film, an install, a wizard, a move, a removal, an
+/// uninstaller, a backup and a restore are named in the question. A download is not: it picks up
 /// where it was after the restart.
 pub fn blockers(going_on: Vec<BusyItem>) -> Vec<BusyItem> {
     going_on.into_iter().filter(|item| item.kind != BusyKind::Download).collect()
@@ -39,10 +39,10 @@ mod tests {
 
     #[test]
     fn everything_but_a_download_is_waited_for() {
-        use BusyKind::{Download, Game, GameMove, GameRemoval, Install, SaveBackup, SaveRestore, SetupWizard, Uninstaller};
-        let all = [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Download];
+        use BusyKind::{Download, Game, GameMove, GameRemoval, Install, SaveBackup, SaveRestore, SetupWizard, Uninstaller, Watching};
+        let all = [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Download, Watching];
         let waiting: Vec<BusyKind> = blockers(all.iter().map(|kind| item(*kind)).collect()).into_iter().map(|i| i.kind).collect();
-        assert_eq!(waiting, [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup]);
+        assert_eq!(waiting, [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Watching]);
         assert!(blockers(vec![item(Download), item(Download)]).is_empty(), "downloads resume after the restart");
         assert!(blockers(Vec::new()).is_empty());
     }

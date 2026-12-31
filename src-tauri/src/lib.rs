@@ -21,6 +21,7 @@ use crate::core::db::{self, Db};
 use crate::core::error::AppResult;
 use crate::core::event_bus::{self, DomainEvent, EventBus};
 use crate::core::held_folders::HeldFolders;
+use crate::core::playable::PlayableFiles;
 use crate::core::timing::{self, Steps};
 use crate::core::{app_info, appearance, autostart, diagnostics, logging, main_sleep, page_failure, play_request, retired, secrets, shell, splash, start_error, taskbar, tray, tray_menu};
 use crate::modules::automation::{self, commands as auto_cmd};
@@ -30,6 +31,7 @@ use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::hardware::{self, commands as hw_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::maintenance::{self, commands as maint_cmd};
+use crate::modules::media::player::{self, commands as player_cmd};
 use crate::modules::network::{self, commands as network_cmd, dpi::commands as dpi_cmd};
 use crate::modules::storage::{self, commands as storage_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
@@ -324,6 +326,11 @@ pub fn run() {
             clawd_cmd::clawdstage_look_for_update,
             clawd_cmd::clawdstage_update,
             clawd_cmd::clawdstage_update_notice,
+            player_cmd::player_state,
+            player_cmd::player_install,
+            player_cmd::player_episodes,
+            player_cmd::player_play,
+            player_cmd::set_player_settings,
             update_cmd::update_status,
             update_cmd::update_check,
             update_cmd::update_install,
@@ -359,6 +366,7 @@ pub fn run() {
 fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Path>, steps: &mut Steps) -> AppResult<()> {
     steps.done("tauri");
     let holders = HeldFolders::default();
+    let films = PlayableFiles::default();
     secrets::init(&app.config().identifier);
     logging::check_dir(log_dir, &app.path().app_log_dir()?);
     event_bus::spawn_event_logger(bus);
@@ -374,8 +382,10 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     let may_ask = |app: &tauri::AppHandle| app.try_state::<update::Updates>().is_some_and(|updates| updates.status().auto_check);
     catalog::init(app.handle(), db.clone(), bus.clone(), busy, &data_dir, may_ask)?;
     steps.done("catalog");
-    torrent::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &data_dir)?;
+    torrent::init(app.handle(), db.clone(), bus.clone(), busy, &holders, &films, &data_dir)?;
     steps.done("torrent");
+    player::init(app.handle(), db.clone(), busy, &holders, &films, may_ask)?;
+    steps.done("player");
     storage::init(app.handle(), db.clone(), &data_dir);
     steps.done("storage");
     maintenance::init(app.handle(), db.clone(), &data_dir);
@@ -452,6 +462,8 @@ fn wind_down(app: &tauri::AppHandle) {
     // First, and only told: it needs a moment to take its hooks out of Claude
     // Code's settings, and Windows gives a closing app five seconds in all.
     clawdstage::close_input(app);
+    // Told only, too: a film that is open goes on without us.
+    player::shutdown(app);
     // A power plan a running game switched goes back next.
     automation::shutdown(app);
     // So does a DPI service a rule stopped or switched (asked only, not waited for).

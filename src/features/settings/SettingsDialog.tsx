@@ -19,6 +19,7 @@ import { CatalogSourcesPanel } from "@/features/catalog";
 import { HardwareServiceSection } from "@/features/hardware";
 import { DpiServiceSection } from "@/features/network";
 import { GameModeSection } from "@/features/game-mode";
+import { PlayerSection } from "@/features/player";
 import { DownloadsSettingsSection } from "@/features/torrent";
 import { UpdateSection } from "@/features/update";
 import { RADIUS } from "@/lib/radius";
@@ -301,6 +302,8 @@ function TabContent({ tab }: { tab: SettingsTab }) {
       return <CatalogSourcesPanel />;
     case "downloads":
       return <DownloadsSettingsSection />;
+    case "player":
+      return <PlayerSection />;
     case "services":
       return <ServicesTab />;
     case "dev":

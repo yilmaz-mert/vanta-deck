@@ -3,7 +3,7 @@
  * setting's `id` is the `data-setting` of the element it scrolls to. Pure data
  * and matching, no components.
  */
-import { Boxes, CloudUpload, Download, Gamepad2, Keyboard, type LucideIcon, Palette, ServerCog, SquareTerminal } from "lucide-react";
+import { Boxes, Clapperboard, CloudUpload, Download, Gamepad2, Keyboard, type LucideIcon, Palette, ServerCog, SquareTerminal } from "lucide-react";
 import { DARK_PALETTES, LIGHT_PALETTES } from "@/app/appearance";
 import type { SettingsTab } from "@/app/ui-store";
 import type { Messages } from "@/i18n";
@@ -14,6 +14,7 @@ export const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
   { id: "cloud", icon: CloudUpload },
   { id: "catalog", icon: Boxes },
   { id: "downloads", icon: Download },
+  { id: "player", icon: Clapperboard },
   { id: "services", icon: ServerCog },
   { id: "dev", icon: SquareTerminal },
   { id: "system", icon: Keyboard },
@@ -87,6 +88,16 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "film-folder", title: d.filmFolder, more: [d.filmTake] },
         { id: "download-seed", title: d.seed, more: ["seed"] },
         { id: "download-limit", title: d.speedLimit, more: [d.download, d.upload] },
+      ];
+    }
+    case "player": {
+      const p = m.player.settings;
+      return [
+        { id: "player", title: p.title, more: [m.player.setup.startOnly, "mpv"] },
+        { id: "player-audio", title: p.audio, more: [p.asFile] },
+        { id: "player-subtitles", title: p.subtitles, more: [p.off] },
+        { id: "player-hdr", title: p.hdr, more: Object.values(p.hdrModes) },
+        { id: "player-media-controls", title: p.mediaControls, more: [p.mediaControlsHint] },
       ];
     }
     case "services": {

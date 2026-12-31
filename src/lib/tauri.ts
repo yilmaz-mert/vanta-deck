@@ -100,12 +100,12 @@ export interface GlobalShortcutStatus {
 }
 
 /** `busy::BusyKind` — what the app can be in the middle of. */
-export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "gameRemoval" | "saveRestore" | "saveBackup" | "uninstaller" | "download";
+export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "gameRemoval" | "saveRestore" | "saveBackup" | "uninstaller" | "download" | "watching";
 
 /** `busy::BusyItem` */
 export interface BusyItem {
   kind: BusyKind;
-  /** The game (or download) it is about. */
+  /** The game, download or film it is about. */
   title: string;
 }
 
@@ -391,7 +391,7 @@ export interface GameMoveReport {
 export type UninstallMethod = "steam" | "own" | "windows" | "folder" | "record";
 
 /** `uninstall::Wait` — what keeps the game's files for now; it ends by itself or the user ends it. */
-export type UninstallWait = { kind: "download" | "sharing" | "install" | "saves" } | { kind: "program"; name: string };
+export type UninstallWait = { kind: "download" | "sharing" | "install" | "saves" | "watching" } | { kind: "program"; name: string };
 
 /** `uninstall::UninstallPlan` */
 export interface UninstallPlan {
@@ -1114,6 +1114,66 @@ export interface TakenFilm {
   folder: string;
   /** The old folder, when something in it could not be moved or deleted. */
   leftover: string | null;
+}
+
+/** `core::playable::DownloadRef`: a running download (the engine's id), a finished one, or either of them by its torrent. */
+export type DownloadRef = { kind: "engine" | "finished"; id: number } | { kind: "hash"; id: string };
+
+/** `player::model::EpisodeState`. `missing`: its file is gone. */
+export type EpisodeState = "ready" | "arriving" | "checking" | "missing";
+
+/** `player::model::Episode`: one video of a download. */
+export interface Episode {
+  id: string;
+  title: string;
+  /** Its name in the download. */
+  file: string;
+  bytes: number;
+  state: EpisodeState;
+  /** A trailer, an interview…: after the episodes. */
+  extra: boolean;
+  /** Seconds; where it goes on. `null` = from the beginning. */
+  position: number | null;
+  duration: number | null;
+  watched: boolean;
+  playing: boolean;
+}
+
+/** `player::model::Episodes`. */
+export interface Episodes {
+  infoHash: string;
+  episodes: Episode[];
+  /** The one "watch" opens; `null` while none is here. */
+  upNext: string | null;
+}
+
+export type PlayerHdr = "auto" | "off";
+
+/** `player::model::ShownSettings`. Languages are codes; `app` is the interface's, and `none` (alone) means no subtitles. */
+export interface PlayerSettings {
+  /** First and second choice; empty = what the file asks for. */
+  audio: string[];
+  subtitles: string[];
+  hdr: PlayerHdr;
+  mediaControls: boolean;
+}
+
+/** `player::model::PlayerStep`: Emaki itself, its start, or mpv, which Emaki fetches (bytes; 0 of 0 = not known yet). */
+export type PlayerStep = { phase: "program" | "starting" } | { phase: "engine"; done: number; total: number };
+
+/** `player::model::PlayerState`. */
+export interface PlayerState {
+  /** It is here, or there is one to download. */
+  available: boolean;
+  /** It and its video engine are here. */
+  ready: boolean;
+  version: string | null;
+  /** `null` while nothing is being set up. */
+  step: PlayerStep | null;
+  /** Why the last setup failed. */
+  problem: { message: string; code: ErrorCode | null } | null;
+  playing: { infoHash: string; id: string; title: string; paused: boolean } | null;
+  settings: PlayerSettings;
 }
 
 /** `model::DeletedSetup`. */
@@ -2378,6 +2438,11 @@ interface Commands {
   torrent_film_look: { args: { source: string }; result: FilmFolder };
   torrent_film_take: { args: { source: string }; result: TakenFilm };
   torrent_film_cancel: { args: Record<string, never>; result: null };
+  player_state: { args: NoArgs; result: PlayerState };
+  player_install: { args: NoArgs; result: null };
+  player_episodes: { args: { download: DownloadRef }; result: Episodes };
+  player_play: { args: { download: DownloadRef; id: string | null }; result: null };
+  set_player_settings: { args: { settings: Partial<PlayerSettings> }; result: PlayerState };
   torrent_verify_setup: { args: { id: number }; result: VerifyReport };
   torrent_install_probe: { args: { id: number; target: string }; result: ProbeReport };
   torrent_install_start: { args: { id: number; target: string; options: InstallOptionsInput }; result: InstallProgress };
@@ -2906,6 +2971,17 @@ export const ipc = {
     findBestDpiProfile: () => call("network_find_best_dpi_profile", {}),
   },
   /** Main window only. Each answers with the state after it. */
+  /** The film player. The page names a download and one of its videos; paths stay in Rust. */
+  player: {
+    /** What `events.onPlayerState` sends whenever it changes. */
+    state: () => call("player_state", {}),
+    /** Downloads it, once; the user was asked. Its steps come with the state. */
+    install: () => call("player_install", {}),
+    episodes: (download: DownloadRef) => call("player_episodes", { download }),
+    /** Opens one where it was left, or the one that is next (`null`); `player.setupNeeded` = `install` has to run first. Comes back once the picture is there. */
+    play: (download: DownloadRef, id: string | null) => call("player_play", { download, id }),
+    setSettings: (settings: Partial<PlayerSettings>) => call("set_player_settings", { settings }),
+  },
   clawdstage: {
     state: () => call("clawdstage_state", {}),
     /** Downloads the pinned program; starts nothing. */
@@ -3018,6 +3094,14 @@ const CATALOG_TOOL_EVENT = "vanta://catalog-tool";
 
 function isCatalogToolStep(p: unknown): p is CatalogToolStep {
   return isRecord(p) && (p.phase === "downloading" || p.phase === "reading" || p.phase === "storing") && typeof p.posts === "number" && (p.total === null || typeof p.total === "number") && (p.games === null || typeof p.games === "number");
+}
+
+/** Mirrors `media::player::STATE_EVENT`. */
+const PLAYER_STATE_EVENT = "vanta://player-state";
+
+/** Its settings and what it is at; the rest is Rust's own type, sent whole. */
+function isPlayerState(p: unknown): p is PlayerState {
+  return isRecord(p) && typeof p.available === "boolean" && typeof p.ready === "boolean" && (p.step === null || isRecord(p.step)) && (p.playing === null || isRecord(p.playing)) && isRecord(p.settings) && Array.isArray(p.settings.audio) && Array.isArray(p.settings.subtitles);
 }
 
 /** Mirrors `catalog::covers::COVERS_UPDATED_EVENT`. */
@@ -3276,6 +3360,7 @@ const isBusyKind = oneOf<BusyKind>({
   saveBackup: true,
   uninstaller: true,
   download: true,
+  watching: true,
 });
 
 function isBusyItem(p: unknown): p is BusyItem {
@@ -3608,6 +3693,12 @@ export const events = {
     isTauri()
       ? listen<unknown>(CATALOG_TOOL_EVENT, (e) => {
           if (e.payload === null || isCatalogToolStep(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onPlayerState: (handler: (state: PlayerState) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(PLAYER_STATE_EVENT, (e) => {
+          if (isPlayerState(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
   onCatalogCoversUpdated: (handler: (cover: CatalogCover) => void): Promise<UnlistenFn> =>

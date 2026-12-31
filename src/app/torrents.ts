@@ -33,6 +33,7 @@ import { finishedSince } from "@/lib/speed-history";
 import { type DownloadSummary, summarizeDownloads } from "@/lib/torrent-summary";
 import { pickAndScan, requestScan, useLibrary } from "./library";
 import { type Notice, notify } from "./notices";
+import { usePlayer, watch } from "./player";
 import { useUiStore } from "./ui-store";
 
 interface TorrentsState {
@@ -278,6 +279,7 @@ function finished({ id, name, planned }: { id: number; name: string; planned: bo
       return { ...base, message: t.completed.ready, action: { label: t.completed.moveReady, run: open } };
     default: {
       const kind = item?.kind;
+      if (kind === "video" && usePlayer.getState().state?.available) return { ...base, message: getT().player.card.ready, action: { label: getT().player.watch, run: () => void watch({ download: { kind: "finished", id } }) } };
       if (kind === "video" || kind === "disc") return { ...base, message: t.completed[kind], action: { label: t.completed.openFolder, run: () => openCompletedFolder(id) } };
       return { ...base, message: kind === "archive" || kind === "unknown" ? t.completed[kind] : undefined, action: toDownloads() };
     }

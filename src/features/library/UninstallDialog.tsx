@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, CircleAlert, CircleCheck, CloudUpload, Download, ExternalLink, File, FolderOpen, FolderX, Gamepad2, HardDriveDownload, Info, LibraryBig, Link2, ListX, RotateCw, Trash2, TriangleAlert } from "lucide-react";
+import { AppWindow, ArrowLeft, CircleAlert, CircleCheck, CloudUpload, Download, ExternalLink, File, Film, FolderOpen, FolderX, Gamepad2, HardDriveDownload, Info, LibraryBig, Link2, ListX, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { backupGame, loadCloudGames, useCloud } from "@/app/cloud";
 import { attemptDone, formatBytes, useLibrary } from "@/app/library";
@@ -528,6 +528,12 @@ function WaitNote({ plan, saves, was }: Pick<ViewProps, "plan" | "saves" | "was"
       return (
         <DeleteNote mark={busy} title={h.install}>
           {h.backupNote}
+        </DeleteNote>
+      );
+    case "watching":
+      return (
+        <DeleteNote mark={<Film className="text-foreground" />} title={h.watching}>
+          {h.watchingNote}
         </DeleteNote>
       );
     default:

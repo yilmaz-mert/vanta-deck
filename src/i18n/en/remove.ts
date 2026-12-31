@@ -50,6 +50,8 @@ export const remove: Messages["remove"] = {
     sharing: "The download in this folder is still being shared",
     sharingNote: "Stop sharing in Downloads; the button turns on by itself.",
     openDownloads: "Go to Downloads",
+    watching: "A video in this folder is open in the player",
+    watchingNote: "Close the player; the button turns on by itself.",
     otherDone: "The folder is free now",
     program: (file) => `${file} is still open`,
     programNote: "It runs from this folder. Close it and the delete button turns on by itself.",

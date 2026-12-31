@@ -98,6 +98,7 @@ export const shell: Messages["shell"] = {
         saveRestore: "The restore is cancelled; your saves stay as they are now.",
         saveBackup: "The backup may stop halfway; your save files are not touched.",
         download: "It picks up where it was.",
+        watching: "The film stays open and goes on by itself.",
       },
       later: "Later",
       confirm: "Restart and update",
@@ -122,6 +123,7 @@ export const shell: Messages["shell"] = {
       saveRestore: "Save restore",
       saveBackup: "Save backup",
       download: "Download",
+      watching: "Film",
     },
   },
   /** The title bar's notice history (Step 16.11). */

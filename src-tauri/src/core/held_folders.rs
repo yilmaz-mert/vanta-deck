@@ -34,6 +34,8 @@ pub enum Holder {
     Install,
     /// Saves being backed up or restored, or waiting for it.
     Saves,
+    /// A film or an episode that is open in the player: that very file.
+    Watching,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +119,7 @@ mod tests {
         assert!(held(r"Q:\Games\Hades\repack", Hold::Own).blocks(game));
 
         for around in [r"Q:\Games", r"Q:\Games\Hades", r"Q:\Games\Hades\x64"] {
-            for holder in [Holder::Download, Holder::Sharing, Holder::Install, Holder::Saves] {
+            for holder in [Holder::Download, Holder::Sharing, Holder::Install, Holder::Saves, Holder::Watching] {
                 assert!(held(around, Hold::InUse(holder)).blocks(game), "{around}");
             }
         }

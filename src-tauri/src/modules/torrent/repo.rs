@@ -97,6 +97,12 @@ pub fn get_completed(c: &Connection, id: i64) -> AppResult<CompletedRecord> {
     stmt.query_row([id], record_from).optional()?.map(|(_, r)| r).ok_or_else(|| AppError::NotFound("Tamamlanan indirme".into()))
 }
 
+/// The finished download of this info hash: there is one at most.
+pub fn completed_of(c: &Connection, info_hash: &str) -> AppResult<(i64, CompletedRecord)> {
+    let mut stmt = c.prepare_cached(&format!("SELECT {COMPLETED_COLUMNS} FROM completed_torrents WHERE info_hash = ?1"))?;
+    stmt.query_row([info_hash], record_from).optional()?.ok_or_else(|| AppError::NotFound("Tamamlanan indirme".into()))
+}
+
 /// Download `id` was installed into `folder`.
 pub fn set_installed(c: &Connection, id: i64, folder: &str, at: i64) -> AppResult<()> {
     c.execute("UPDATE completed_torrents SET installed_at = ?2, install_dir = ?3 WHERE id = ?1", params![id, at, folder])?;

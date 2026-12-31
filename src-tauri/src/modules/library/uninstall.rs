@@ -90,6 +90,8 @@ pub enum UninstallError {
     InUseInstall,
     #[error("Bu oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; kendiliğinden biter, birazdan yeniden dene")]
     InUseSaves,
+    #[error("Bu klasördeki bir video şu an oynatıcıda açık; oynatıcıyı kapatıp yeniden dene")]
+    InUseWatching,
     /// The record or the folder is not what the user was shown.
     #[error("Oyunun klasörü ya da silinme yolu değişti; pencereyi kapatıp yeniden aç")]
     Changed,
@@ -119,6 +121,7 @@ impl UninstallError {
             Self::InUseSharing => "uninstall.inUseSharing",
             Self::InUseInstall => "uninstall.inUseInstall",
             Self::InUseSaves => "uninstall.inUseSaves",
+            Self::InUseWatching => "uninstall.inUseWatching",
             Self::Changed => "uninstall.changed",
             Self::DriveMissing => "uninstall.driveMissing",
             Self::Unchecked => "uninstall.unchecked",
@@ -133,6 +136,7 @@ impl From<Holder> for UninstallError {
             Holder::Sharing => Self::InUseSharing,
             Holder::Install => Self::InUseInstall,
             Holder::Saves => Self::InUseSaves,
+            Holder::Watching => Self::InUseWatching,
         }
     }
 }
@@ -220,6 +224,7 @@ pub enum Wait {
     Sharing,
     Install,
     Saves,
+    Watching,
     /// A program of the game's folder still runs.
     Program { name: String },
 }
@@ -231,6 +236,7 @@ impl From<Holder> for Wait {
             Holder::Sharing => Self::Sharing,
             Holder::Install => Self::Install,
             Holder::Saves => Self::Saves,
+            Holder::Watching => Self::Watching,
         }
     }
 }
@@ -804,6 +810,7 @@ mod tests {
             (Holder::Sharing, "uninstall.inUseSharing"),
             (Holder::Install, "uninstall.inUseInstall"),
             (Holder::Saves, "uninstall.inUseSaves"),
+            (Holder::Watching, "uninstall.inUseWatching"),
         ];
         for (holder, code) in uses {
             for folder in [&bench.dir, &below, &bench.base] {

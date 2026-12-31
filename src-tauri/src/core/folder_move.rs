@@ -85,7 +85,7 @@ pub enum MoveError {
     #[error("Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; taşınsaydı o oyun eksik kalırdı")]
     InsideOtherGame,
     /// Something reads or writes in the game's folder or in the place it goes to.
-    #[error("Klasör şu an kullanılıyor (indirme, paylaşım, kurulum ya da kayıt yedekleme); bitince ya da durdurunca yeniden dene")]
+    #[error("Klasör şu an kullanılıyor (indirme, paylaşım, kurulum, kayıt yedekleme ya da açık bir film); bitince ya da durdurunca yeniden dene")]
     InUse,
     #[error("Hedef, var olan bir klasör olmalı")]
     TargetInvalid,

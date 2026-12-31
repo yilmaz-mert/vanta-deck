@@ -32,7 +32,7 @@ export type CardState =
   | "install"
   | "place"
   | "archive"
-  /** A film or series, or a copy of a film disc: only its folder to open. */
+  /** A film or series, to watch; a copy of a film disc: only its folder to open. */
   | "video"
   | "disc"
   | "unknown";

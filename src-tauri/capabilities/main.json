@@ -230,6 +230,11 @@
     "allow-clawdstage-clean-hooks",
     "allow-clawdstage-look-for-update",
     "allow-clawdstage-update",
-    "allow-clawdstage-update-notice"
+    "allow-clawdstage-update-notice",
+    "allow-player-state",
+    "allow-player-install",
+    "allow-player-episodes",
+    "allow-player-play",
+    "allow-set-player-settings"
   ]
 }

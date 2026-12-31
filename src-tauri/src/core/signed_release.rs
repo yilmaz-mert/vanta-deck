@@ -1,5 +1,5 @@
 //! Releases of the programs Vanta Deck fetches but does not contain
-//! (ClawdStage, the catalog's tool): which version is newer, and proof that
+//! (ClawdStage, the catalog's tool, the player): which version is newer, and proof that
 //! the note of a release is its developer's.
 //!
 //! # Interface
@@ -12,8 +12,8 @@
 //!   we need: the files must come from the release of that very version.
 //! - [`number`] / [`newer`]: `x.y.z`, compared as numbers.
 //!
-//! What a note says beyond its files, and what is done with it, is up to the
-//! module (`modules::clawdstage::release`, `modules::catalog::tool::release`).
+//! What a note says beyond its files is up to who reads it
+//! (`modules::clawdstage::release`, `core::released_program`).
 
 use std::time::Duration;
 

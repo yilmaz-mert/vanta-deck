@@ -104,6 +104,14 @@ export function formatTemp(celsius: number): string {
   return `${Math.round(celsius)} °C`;
 }
 
+/** A place in a film: `41:12`, `1:02:10`. */
+export function formatClock(secs: number): string {
+  const whole = Math.max(0, Math.floor(secs));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const [hours, mins, rest] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, two(whole % 60)];
+  return hours > 0 ? `${hours}:${two(mins)}:${rest}` : `${mins}:${rest}`;
+}
+
 /** `45 sn`, `12 dk`, `3 sa 5 dk`, `2 gün` (in the interface language). */
 export function formatEta(secs: number): string {
   const t = getT().torrent.eta;

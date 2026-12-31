@@ -29,6 +29,7 @@ type ClawdstageTexts = Messages["errors"]["clawdstage"];
 type PlainClawdstageText = { [K in keyof ClawdstageTexts]: ClawdstageTexts[K] extends string ? K : never }[keyof ClawdstageTexts];
 
 type CatalogToolTexts = Messages["errors"]["catalogTool"];
+type PlayerTexts = Messages["errors"]["player"];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
@@ -89,6 +90,10 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.partOfDownload;
     case "torrent.inUseSaves":
       return e.inUseSaves;
+    case "torrent.inUseWatching":
+      return e.inUseWatching;
+    case "torrent.nothingToPlay":
+      return e.nothingToPlay;
     case "torrent.driveMissing":
       return e.driveMissing;
     case "torrent.filesKept":
@@ -221,6 +226,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.uninstall.inUseInstall;
     case "uninstall.inUseSaves":
       return e.uninstall.inUseSaves;
+    case "uninstall.inUseWatching":
+      return e.uninstall.inUseWatching;
     case "uninstall.changed":
       return e.uninstall.changed;
     case "uninstall.driveMissing":
@@ -350,6 +357,21 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "catalogTool.needsApp":
     case "catalogTool.failed":
       return e.catalogTool[coded.code.slice("catalogTool.".length) as keyof CatalogToolTexts];
+    case "player.setupNeeded":
+    case "player.unavailable":
+    case "player.notReady":
+    case "player.missing":
+    case "player.inUse":
+    case "player.signature":
+    case "player.antivirus":
+    case "player.needsApp":
+    case "player.failed":
+    case "player.engineBlocked":
+    case "player.engineNetwork":
+    case "player.engineFile":
+    case "player.cannotPlay":
+    case "player.settings":
+      return e.player[coded.code.slice("player.".length) as keyof PlayerTexts];
     case "clawdstage.notReady":
       return withValue("secs", e.clawdstage.notReady);
     case "clawdstage.busy":

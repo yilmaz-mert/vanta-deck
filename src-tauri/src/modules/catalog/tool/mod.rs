@@ -15,11 +15,11 @@
 //!
 //! Whatever fails, the catalog keeps what it has.
 //!
-//! Inside: `release` (the signed note, pure) · `package` (its files) · `run`
-//! (the process) · `read` (its answers, pure) · `model`.
+//! Inside: `release` (whose program it is; its files and their updates are
+//! `core::released_program`) · `run` (the process) · `read` (its answers,
+//! pure) · `model`.
 
 pub mod model;
-mod package;
 mod read;
 #[cfg(test)]
 mod real_tests;
@@ -36,14 +36,14 @@ use super::repo;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
-use crate::core::net::NetError;
-use crate::core::signed_release::{self, Download, Trust, newer};
+use crate::core::released_program::{self, Fault, Installed, Package};
+use crate::core::signed_release::{self, Download, Trust};
 use model::{CatalogToolState, ToolError, ToolPhase, ToolStep};
-use package::{Installed, Package};
 use read::Unreadable;
-use release::Found;
 use run::{Failure, Progress, Running};
 
+/// The tool's own database, beside its versions.
+const DATABASE: &str = "fitgirl.db";
 /// Stands where the other sources have their address.
 const SOURCE: &str = "fitgirl-sync:";
 const SOURCE_NAME: &str = "FitGirl Repacks";
@@ -73,7 +73,7 @@ pub struct Windows;
 
 impl Machine for Windows {
     async fn newest(&self) -> AppResult<(Vec<u8>, Vec<u8>)> {
-        signed_release::note_of(release::NEWEST, release::NOTE).await
+        signed_release::note_of(release::SPEC.newest, release::SPEC.note).await
     }
 
     async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
@@ -115,7 +115,8 @@ type Tell = Box<dyn Fn(Option<ToolStep>) + Send + Sync>;
 pub struct Tool<M: Machine> {
     db: Db,
     machine: M,
-    package: Package,
+    package: Arc<Package>,
+    database: PathBuf,
     source_id: i64,
     running: Running,
     /// One run at a time. Whoever comes meanwhile gets the outcome of that one.
@@ -123,8 +124,6 @@ pub struct Tool<M: Machine> {
     /// How many runs have ended, and how the last one did.
     last: Mutex<(u64, Outcome)>,
     step: Mutex<Option<ToolStep>>,
-    /// A version that did not work here; it is not downloaded again before the next start.
-    refused: Mutex<Option<String>>,
     tell: Tell,
 }
 
@@ -142,13 +141,13 @@ impl<M: Machine> Tool<M> {
         Ok(Self {
             db,
             machine,
-            package: Package::new(root, trust),
+            database: root.join(DATABASE),
+            package: Arc::new(Package::new(&release::SPEC, root, trust)),
             source_id,
             running: Running::default(),
             one: tokio::sync::Mutex::default(),
             last: Mutex::new((0, Outcome::Unchanged)),
             step: Mutex::default(),
-            refused: Mutex::default(),
             tell,
         })
     }
@@ -260,7 +259,7 @@ impl<M: Machine> Tool<M> {
             // Written by a newer version, or damaged: all of it is on the site.
             Err(Failure::Said(code)) if ["newer_database", "database"].contains(&code.as_str()) => {
                 tracing::warn!(code, "the tool's database starts over");
-                self.blocking(|tool| tool.package.forget_database()).await??;
+                self.blocking(|tool| forget(&tool.database)).await??;
                 self.sync(&program).await?
             }
             synced => synced,
@@ -304,7 +303,7 @@ impl<M: Machine> Tool<M> {
         let program = Arc::clone(program);
         self.blocking(move |tool| {
             let mut progress = |at: Progress| tool.show(Some(ToolStep { phase: ToolPhase::Reading, posts: at.posts, total: at.total, games: at.games }));
-            tool.machine.run(program.program.path(), command, &tool.package.database(), &tool.running, &mut progress)
+            tool.machine.run(program.program.path(), command, &tool.database, &tool.running, &mut progress)
         })
         .await
     }
@@ -337,62 +336,12 @@ impl<M: Machine> Tool<M> {
         if current.is_none() {
             self.phase(ToolPhase::Downloading);
         }
-        let (note, signature) = self.machine.newest().await?;
-        let release = match release::read(note, signature, self.package.trust()) {
-            Ok(Found::Fits(release)) => release,
-            Ok(Found::NeedsApp { version }) => {
-                tracing::info!(version, "the newest version of the catalog's tool needs a newer Vanta Deck");
-                return if current.is_some() { Ok(true) } else { Err(ToolError::NeedsApp.into()) };
-            }
-            Err(why) => {
-                tracing::warn!(why, "the note of the tool's newest release does not count");
-                return Err(ToolError::Signature.into());
-            }
-        };
-        if current.is_none() && self.blocking(|tool| tool.package.floor()).await?.is_some_and(|floor| newer(&floor, &release.version)) {
-            tracing::warn!(version = release.version, "the catalog's tool cannot be opened, and the newest release is older than it");
-            return Err(ToolError::Antivirus.into());
-        }
-        let refused = || self.refused.lock().unwrap_or_else(PoisonError::into_inner);
-        if current.is_some_and(|current| !newer(&release.version, current) || refused().as_ref() == Some(&release.version)) {
-            return Ok(false);
-        }
-        self.phase(ToolPhase::Downloading);
-        let mut files = Vec::with_capacity(release.files.len());
-        for file in &release.files {
-            files.push(self.machine.fetch(file).await.map_err(|err| match err {
-                // More than the pinned size: another file.
-                AppError::Net(NetError::TooLarge(_)) => ToolError::Signature.into(),
-                err => err,
-            })?);
-        }
-        let version = release.version.clone();
-        let placed = match self.blocking(move |tool| tool.package.place(&release, &files)).await? {
-            Ok(placed) => self.prove(placed).await,
-            Err(err) => Err(err),
-        };
-        let accepted = version.clone();
-        let placed = match placed {
-            Ok(()) => self.blocking(move |tool| tool.package.accept(&accepted)).await?,
-            Err(err) => Err(err),
-        };
-        match placed {
-            Ok(()) => {
-                tracing::info!(version, "the catalog's tool was installed");
-                self.blocking(move |tool| tool.package.keep_only(&version)).await?;
-                Ok(false)
-            }
-            Err(err) => {
-                if !matches!(err, AppError::Cancelled) {
-                    *refused() = Some(version.clone());
-                }
-                // What stays of it does not count.
-                if let Err(left) = self.blocking(move |tool| tool.package.discard(&version)).await? {
-                    tracing::warn!(error = %left, "a version of the catalog's tool that does not work is still there");
-                }
-                Err(err)
-            }
-        }
+        released_program::update(&self.package, current, &Releases(Arc::clone(self))).await.map_err(|fault| match fault {
+            Fault::Signature => ToolError::Signature.into(),
+            Fault::Antivirus => ToolError::Antivirus.into(),
+            Fault::NeedsApp => ToolError::NeedsApp.into(),
+            Fault::Other(err) => err,
+        })
     }
 
     /// Whether a version that was just written runs: any answer will do, also
@@ -405,6 +354,37 @@ impl<M: Machine> Tool<M> {
             Ok(_) | Err(Failure::Broken) => Err(ToolError::Failed.into()),
         }
     }
+}
+
+struct Releases<M: Machine>(Arc<Tool<M>>);
+
+impl<M: Machine> released_program::Source for Releases<M> {
+    async fn newest(&self) -> AppResult<(Vec<u8>, Vec<u8>)> {
+        self.0.machine.newest().await
+    }
+
+    async fn fetch(&self, download: &Download) -> AppResult<Vec<u8>> {
+        self.0.machine.fetch(download).await
+    }
+
+    fn downloading(&self) {
+        self.0.phase(ToolPhase::Downloading);
+    }
+
+    async fn prove(&self, placed: Installed) -> AppResult<()> {
+        self.0.prove(placed).await
+    }
+}
+
+/// The tool reads the whole archive again after this. Its lock stays: another
+/// run may hold it.
+fn forget(database: &Path) -> AppResult<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut file = database.as_os_str().to_owned();
+        file.push(suffix);
+        released_program::delete(Path::new(&file))?;
+    }
+    Ok(())
 }
 
 fn error_of(failure: Failure, needs_app: bool) -> AppError {

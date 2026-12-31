@@ -54,6 +54,7 @@ use super::model::{
     TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
 };
 use super::pieces;
+use super::playable::{self, Listed};
 use super::played::{self, LibraryGames};
 use super::progress::Meter;
 use super::sidecar::{self, RunDir, RunMeta};
@@ -77,6 +78,7 @@ use crate::core::folder_rights;
 use crate::core::held_folders::{Held, HeldFolders, Hold, Holder};
 use crate::core::inno::same_folder;
 use crate::core::links::is_link;
+use crate::core::playable::{DownloadRef, Playable};
 use crate::core::sidecar::LockedBinary;
 use crate::core::title::named_alike;
 use crate::core::{internet, magnet, shell, toast};
@@ -350,9 +352,9 @@ impl Drop for PlacingSlot {
     }
 }
 
-/// A game is open: notifications wait.
+/// A game or a film is open: notifications wait.
 fn games_open(busy: &Busy) -> bool {
-    busy.current().iter().any(|item| item.kind == BusyKind::Game)
+    busy.current().iter().any(|item| item.kind.fills_the_screen())
 }
 
 /// What the notifications read of a card.
@@ -929,6 +931,29 @@ impl Torrents {
         let session = self.running().ok_or_else(|| AppError::NotFound("İndirme".into()))?;
         let handle = session.get(TorrentIdOrHash::Id(id)).ok_or_else(|| AppError::NotFound("İndirme".into()))?;
         Ok((session, handle))
+    }
+
+    /// For the player (`core::playable`). Starts no session. Blocking.
+    pub fn playable(&self, download: &DownloadRef) -> AppResult<Playable> {
+        let (id, record) = match download {
+            DownloadRef::Engine(id) => {
+                let (session, handle) = self.handle(*id)?;
+                return playable_of(session, &handle);
+            }
+            DownloadRef::Hash(hash) => {
+                // The record is written before the engine lets go of it: one of the two has it.
+                let running = self.running().and_then(|session| Some((handles(&session).into_iter().find(|handle| handle.info_hash().as_string() == *hash)?, session)));
+                if let Some((handle, session)) = running {
+                    return playable_of(session, &handle);
+                }
+                self.inner.db.run_blocking(|c| repo::completed_of(c, hash))?
+            }
+            DownloadRef::Finished(id) => (*id, self.inner.db.run_blocking(|c| repo::get_completed(c, *id))?),
+        };
+        self.ensure_not_moving(id)?;
+        let listed = if record.setup_wiped { Vec::new() } else { record.files };
+        let listed = listed.into_iter().map(|file| Listed { file, whole: Some(true) }).collect();
+        Ok(Playable { info_hash: record.info_hash, name: record.name, files: playable::files(Path::new(&record.output_folder), listed)? })
     }
 
     pub async fn pause(&self, id: usize) -> AppResult<()> {
@@ -1873,6 +1898,10 @@ impl Torrents {
             }
             // Asked once an install that begins now sees them moving (`install_start`).
             torrents.ensure_unworked(&ids)?;
+            // The same for a film that was opened since the way was worked out.
+            if torrents.inner.holders.current()?.iter().any(|held| played::other_user(held.hold).is_some() && held.blocks(&route.source)) {
+                return Err(MoveError::InUse.into());
+            }
             let spellings = other_spellings(&listed, &route.source);
             let followed = std::cell::Cell::new(false);
             let commit = |folder: &Path| -> AppResult<()> {
@@ -2366,7 +2395,7 @@ impl Torrents {
     /// way; when all is over and one asked for it, sleep is asked for.
     async fn pump(&self) {
         // Read before the line is locked: `Busy` asks this module too.
-        let games: Vec<String> = self.inner.busy.current().into_iter().filter(|item| item.kind == BusyKind::Game).map(|item| item.title).collect();
+        let games: Vec<String> = self.inner.busy.current().into_iter().filter(|item| item.kind.fills_the_screen()).map(|item| item.title).collect();
         if games.is_empty() {
             self.announce_held();
         }
@@ -3446,6 +3475,26 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
         engine_failed: None,
         setup_wiped: false,
     })
+}
+
+/// The files the user chose, and which of them are whole: all their pieces
+/// were checked. While it is being checked itself nobody can tell.
+fn playable_of(session: Arc<Session>, handle: &ManagedTorrent) -> AppResult<Playable> {
+    let have = Api::new(session, None).api_dump_haves(TorrentIdOrHash::Id(handle.id())).ok().map(|(have, _)| have);
+    let only = handle.only_files();
+    let listed = handle
+        .with_metadata(|meta| {
+            let files = meta.file_infos.iter().enumerate();
+            let chosen = files.filter(|(index, file)| !file.attrs.padding && only.as_ref().is_none_or(|only| only.contains(index)));
+            chosen
+                .map(|(_, file)| Listed {
+                    file: CompletedFile { path: relative_path(&file.relative_filename), bytes: file.len },
+                    whole: have.as_ref().map(|have| file.len > 0 && file.piece_range_usize().all(|piece| have.get(piece).is_some_and(|bit| *bit))),
+                })
+                .collect()
+        })
+        .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))?;
+    Ok(Playable { info_hash: handle.info_hash().as_string(), name: name_of(handle), files: playable::files(handle.output_folder(), listed)? })
 }
 
 /// The files the user chose (`chosen`), or the ones left out; never padding.

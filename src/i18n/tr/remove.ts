@@ -53,6 +53,8 @@ export const remove = {
     sharing: "Bu klasördeki indirme hâlâ paylaşılıyor",
     sharingNote: "İndirmeler'de paylaşımı durdur; düğme kendiliğinden açılır.",
     openDownloads: "İndirmeler'e git",
+    watching: "Bu klasördeki bir video oynatıcıda açık",
+    watchingNote: "Oynatıcıyı kapat; düğme kendiliğinden açılır.",
     otherDone: "Klasör artık boşta",
     program: (file: string) => `${file} hâlâ açık`,
     programNote: "Bu klasörden çalışıyor. Kapatınca silme düğmesi kendiliğinden açılır.",

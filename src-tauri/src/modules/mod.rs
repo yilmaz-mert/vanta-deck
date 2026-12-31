@@ -23,6 +23,8 @@
 //!   driver; the motherboard's fans through the optional service `VantaDeckHw`.
 //! - `clawdstage` (optional): downloads and runs the separate program that shows
 //!   Claude Code's activity on Discord; pauses it while a game runs.
+//! - `media` (films and series): the player, a separate program with mpv in it;
+//!   asks `core::playable` which files of a download can be watched.
 //! - `update` (Step 16.1): signed updates from the project's GitHub releases.
 
 pub mod automation;
@@ -32,6 +34,7 @@ pub mod cloud_save;
 pub mod hardware;
 pub mod library;
 pub mod maintenance;
+pub mod media;
 pub mod network;
 pub mod storage;
 pub mod torrent;

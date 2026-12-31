@@ -264,7 +264,7 @@ export const torrent = {
     /** How big the game gets is only an estimate until its files are here. */
     tight: "Kurulum için yer yetmeyebilir. Oyunun boyutu inmeden kesin bilinmez, genelde indirmenin en az iki katıdır.",
     watchable: "İnince izlenebilir",
-    watchableHint: "Kurulacak bir şey yok. İnince İndirmeler'deki kartından klasörünü açarsın.",
+    watchableHint: "Kurulacak bir şey yok. İnince İndirmeler'deki kartından açarsın.",
     disc: "Disk kopyası",
     discHint: "Film, diskteki klasörleriyle birlikte iner. İnince İndirmeler'deki kartından klasörünü açarsın.",
     noSetup: "Bu indirmede kurulum dosyası yok",

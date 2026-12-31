@@ -102,6 +102,7 @@ export const shell = {
         saveRestore: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır.",
         saveBackup: "Yedekleme yarıda kalabilir; kayıt dosyalarına bir şey olmaz.",
         download: "Kaldığı yerden sürer.",
+        watching: "Film açık kalır ve kendi başına sürer.",
       },
       later: "Sonra",
       confirm: "Yeniden başlat ve güncelle",
@@ -126,6 +127,7 @@ export const shell = {
       saveRestore: "Kayıt geri yükleme",
       saveBackup: "Kayıt yedekleme",
       download: "İndirme",
+      watching: "Film",
     },
   },
   /** The title bar's notice history (Step 16.11). */

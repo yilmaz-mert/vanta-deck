@@ -252,7 +252,7 @@ export const torrent: Messages["torrent"] = {
     suggestedHint: "Vanta's suggestion: the folder is made when the game installs. The folder you choose is remembered for the next game.",
     tight: "There may not be room to install. How big the game gets is only known once it is here; usually it is at least twice the download.",
     watchable: "Ready to watch once it is here",
-    watchableHint: "There is nothing to install. Once it is here, open its folder from its card on Downloads.",
+    watchableHint: "There is nothing to install. Once it is here, open it from its card on Downloads.",
     disc: "Disc copy",
     discHint: "The film comes with the folders of its disc. Once it is here, open its folder from its card on Downloads.",
     noSetup: "There is no installer in this download",

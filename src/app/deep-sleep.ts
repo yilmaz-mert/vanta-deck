@@ -26,6 +26,7 @@ import { coversWaiting } from "./library";
 import { ALL_NAV_ITEMS, type PageId } from "./navigation";
 import { keepUnseen, type Notice, notify, restoreHistory, showSummary, summarize, useNotices } from "./notices";
 import { quietLine } from "./play-quiet";
+import { usePlayer } from "./player";
 import { useQuit } from "./quit";
 import { useFilmMove } from "./film-move";
 import { useReadyMove } from "./ready-move";
@@ -86,6 +87,9 @@ function busyHere(): boolean {
     // The setup files of a deleted game go from here too, and its outcome is told here.
     useUninstall.getState().working !== null ||
     useUninstall.getState().wiping !== null ||
+    // A film is on its way, or the player's one-time download: how that ends is told here.
+    usePlayer.getState().opening !== null ||
+    usePlayer.getState().installing ||
     // Whether the new ClawdStage works is told here.
     useClawdstageUpdate.getState().running ||
     // The user is at Google's page in the browser; the outcome is told here.

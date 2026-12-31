@@ -111,6 +111,18 @@ pub fn content_of<'a>(files: impl Iterator<Item = (&'a str, u64)>) -> Option<Con
     }
 }
 
+/// The places in `files` of the videos that are no samples.
+pub fn videos<'a>(files: impl Iterator<Item = (&'a str, u64)>) -> HashSet<usize> {
+    let files: Vec<(String, u64)> = files.map(|(path, bytes)| (path.to_lowercase(), bytes)).collect();
+    let parts = |path: &'_ str| path.rsplit_once('/').map_or((String::new(), path.to_owned()), |(dirs, name)| (dirs.to_owned(), name.to_owned()));
+    let all: Vec<(usize, String, String, u64)> = files.iter().enumerate().map(|(index, (path, bytes))| {
+        let (dirs, name) = parts(path);
+        (index, dirs, name, *bytes)
+    }).filter(|(_, _, name, bytes)| is_video(name, *bytes)).collect();
+    let largest = all.iter().map(|(_, _, _, bytes)| *bytes).max().unwrap_or(0);
+    all.into_iter().filter(|(_, dirs, name, bytes)| !is_sample(&dirs.split('/').collect::<Vec<_>>(), name, *bytes, largest)).map(|(index, ..)| index).collect()
+}
+
 /// [`content_of`] of what a torrent listed.
 pub fn content_of_files(files: &[CompletedFile]) -> Option<Content> {
     content_of(files.iter().map(|file| (file.path.as_str(), file.bytes)))

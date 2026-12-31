@@ -634,6 +634,35 @@ const MIGRATIONS: &[&str] = &[
     // 46 — The folder films and series are downloaded into; NULL = the one
     // every download goes into.
     "ALTER TABLE torrent_settings ADD COLUMN media_dir TEXT;",
+    // 47 — The player (`modules::media::player`): the place in every film, the
+    // languages picked while watching something of a download, and the settings.
+    // `film` is a hash of the torrent and the file's name in it: no title and no
+    // path is stored. `finished`: played to its credits the last time;
+    // `watched`: at least once. `ready`: both programs were here the last time.
+    "CREATE TABLE player_positions (
+        film     TEXT PRIMARY KEY,
+        position REAL NOT NULL,
+        duration REAL,
+        finished INTEGER NOT NULL DEFAULT 0,
+        watched  INTEGER NOT NULL DEFAULT 0,
+        at       INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE player_choices (
+        series   TEXT PRIMARY KEY,
+        audio    TEXT,
+        subtitle TEXT
+    ) WITHOUT ROWID;
+    CREATE TABLE player_settings (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        audio             TEXT NOT NULL DEFAULT '',
+        subtitles         TEXT NOT NULL DEFAULT 'app',
+        hdr_off           INTEGER NOT NULL DEFAULT 0,
+        media_controls    INTEGER NOT NULL DEFAULT 1,
+        subtitle_scale    REAL NOT NULL DEFAULT 1,
+        subtitle_position REAL NOT NULL DEFAULT 100,
+        ready             INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO player_settings (id) VALUES (1);",
 ];
 
 #[derive(Clone)]
@@ -1107,6 +1136,26 @@ mod tests {
             assert_eq!(mode(c)?, 1);
             assert!(durably(c, |c| Ok(insert_game(c, "a", "C:\\A.exe").and_then(|_| insert_game(c, "a", "C:\\A.exe"))?)).is_err());
             assert_eq!(mode(c)?, 1, "also after a failure");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_47_starts_the_player_with_the_files_sound_and_the_apps_subtitles() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..46] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 46)?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let row: (String, String, i64, i64, i64) =
+                c.query_row("SELECT audio, subtitles, hdr_off, media_controls, ready FROM player_settings", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+            assert_eq!(row, (String::new(), "app".to_owned(), 0, 1, 0));
+            assert!(c.execute("INSERT INTO player_settings (id) VALUES (2)", []).is_err(), "one row");
+            c.execute("INSERT INTO player_positions (film, position, at) VALUES ('f', 12.5, 1)", [])?;
+            let begun: (i64, i64) = c.query_row("SELECT finished, watched FROM player_positions", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(begun, (0, 0));
             Ok(())
         })
     }
