@@ -113,7 +113,7 @@ export const automation = {
     lastingNote: "Oyun kapanınca geri alınır. Kullanıcının elle duraklattığı indirmelere dokunulmaz.",
     cloudNote: "Oyun kapanınca kayıtlar yedeklenir (Google Drive bağlı olmalı; yedekleme kapalı olsa da bu kural çalışır).",
     sleepNote:
-      "Tüm indirmeler bitince 60 saniyelik bir geri sayım başlar; iptal edebilirsin, yoksa bilgisayar uyur. Açık oyun, kurulum, oyun taşıma ya da kayıt yedeği varsa önce onun bitmesi beklenir.",
+      "Tüm indirmeler bitince 60 saniyelik bir geri sayım başlar; iptal edebilirsin, yoksa bilgisayar uyur. Açık oyun, kurulum, klasör taşıma ya da kayıt yedeği varsa önce onun bitmesi beklenir.",
     adding: "Ekleniyor…",
     add: "Kuralı ekle",
     actionLabels: {

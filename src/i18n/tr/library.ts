@@ -273,7 +273,7 @@ export const library = {
     speed: "Hız",
     cancel: "İptal et",
     cancelling: "İptal ediliyor…",
-    cancelHint: "İptal edersen yarım kopya silinir, oyun eski yerinde kalır.",
+    cancelHint: "İptal edersen yarım kopya silinir, dosyalar eski yerinde kalır.",
     noCancel: "Bu adım kesilmez; birkaç saniye sürer.",
     background: "Pencereyi kapatsan da taşıma sürer.",
     cancelFailed: "Taşıma iptal edilemedi",

@@ -40,6 +40,7 @@ use super::announce::{self, Announcer, Card, Chain, News};
 use super::automation::AutoHold;
 use super::autopilot::{self, Autopilot, Halt, Situation};
 use super::completion::{Phase, Watch};
+use super::film_folder::{self, Around};
 use super::inspect::{Inspections, Ready};
 use super::engine::{self, EngineArgs};
 use super::install_run::{self, EngineRun, Installs, KeptEntries, Started};
@@ -47,9 +48,9 @@ use super::installer::{self, VerifyProgress, VerifyReport};
 use super::library_ask::{AfterRun, Answer, LibraryWaits, after_run};
 use super::payload;
 use super::model::{
-    AfterDownload, AutoInstallStage, AutoInstallStop, AutoInstallView, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, Content, DeletedSetup, DestinationSpace, DownloadFailure,
+    AfterDownload, AutoInstallStage, AutoInstallStop, AutoInstallView, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, Content, DeletedSetup, DestinationSpace, DownloadFailure, FilmFolder,
     InspectSource, InspectState, InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallPlan, InstallProgress, InstallTarget,
-    JustFinished, PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame, PlanDrop, PlanDropped, PriorityMode, ProbeReport, Preview, PreviewFile, SetupFate, SetupInfo, TorrentProgress, TorrentRow,
+    JustFinished, PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame, PlanDrop, PlanDropped, PriorityMode, ProbeReport, Preview, PreviewFile, SetupFate, SetupInfo, TakenFilm, TorrentProgress, TorrentRow,
     TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
 };
 use super::pieces;
@@ -69,6 +70,7 @@ use crate::core::clock::unix_now;
 use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, InstallLibraryOutcome, TorrentAutomationCommand};
+use crate::core::fence::Fence;
 use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
 use crate::core::folder_remove::{TreeSize, holds_something, tree_size};
 use crate::core::folder_rights;
@@ -90,6 +92,8 @@ pub const COMPLETED_EVENT: &str = "vanta://torrent-completed";
 pub const VERIFY_EVENT: &str = "vanta://install-verify";
 /// A ready game being moved (`MoveProgress`, `gameId` = the download's id).
 pub const PLACE_EVENT: &str = "vanta://download-move-progress";
+/// A film being taken into the film folder (`MoveProgress`; one at a time, `gameId` empty).
+pub const FILM_EVENT: &str = "vanta://film-move-progress";
 
 /// `$APPDATA/torrent-session/`: the session's own state (list, resume data, DHT).
 pub const SESSION_DIR: &str = "torrent-session";
@@ -227,7 +231,8 @@ struct Inner {
     verifying: Mutex<HashSet<i64>>,
     /// What each finished download's folder held when last read, by record.
     surveys: Mutex<HashMap<i64, Survey>>,
-    /// The ready game being moved into its place.
+    /// The ready game being moved into its place, or the film being taken into
+    /// the film folder: one move at a time.
     placing: Mutex<Option<Placing>>,
     /// What the taskbar button shows of all this.
     taskbar: Arc<Feed>,
@@ -258,9 +263,14 @@ struct Inner {
     announcer: Mutex<Announcer>,
 }
 
-/// A ready game being moved.
+/// A finished download or a film being moved.
 struct Placing {
-    id: i64,
+    /// The finished downloads whose files go.
+    ids: Vec<i64>,
+    /// It is a film from another folder.
+    film: bool,
+    /// Where that film lies and where it goes, once checked.
+    route: Option<Route>,
     name: String,
     cancel: Arc<AtomicBool>,
 }
@@ -887,9 +897,13 @@ impl Torrents {
             tracing::warn!(error = %err, "no default download folder to protect");
         }
         let mut at_work: Vec<i64> = lock(&self.inner.verifying).iter().copied().collect();
-        at_work.extend(lock(&self.inner.placing).as_ref().map(|p| p.id));
+        let film = lock(&self.inner.placing).as_ref().and_then(|placing| {
+            at_work.extend(&placing.ids);
+            placing.route.clone()
+        });
         let mut held: Vec<Held> = shared.ok().into_iter().map(|folder| Held { folder, hold: Hold::Shared }).collect();
         held.extend(films.map(|films| Held { folder: films.into(), hold: Hold::Shared }));
+        held.extend(film.into_iter().flat_map(|route| [route.source, route.dest]).map(|folder| Held { folder, hold: Hold::InUse(Holder::Install) }));
         if let Some(run) = self.inner.installs.status().filter(|run| run.phase == InstallPhase::Running) {
             at_work.push(run.completed_id);
             held.push(Held { folder: PathBuf::from(run.target), hold: Hold::InUse(Holder::Install) });
@@ -1457,7 +1471,7 @@ impl Torrents {
     }
 
     fn ensure_not_moving(&self, id: i64) -> AppResult<()> {
-        let moving = lock(&self.inner.placing).as_ref().is_some_and(|p| p.id == id);
+        let moving = lock(&self.inner.placing).as_ref().is_some_and(|p| p.ids.contains(&id));
         if moving { Err(MoveError::InProgress.into()) } else { Ok(()) }
     }
 
@@ -1716,7 +1730,7 @@ impl Torrents {
         // The user acts on it by hand: its "Kur ve unut" chain goes.
         self.drop_auto(id).await?;
         let record = self.inner.db.run(move |c| repo::get_completed(c, id)).await?;
-        let slot = self.begin_placing(id, &record.name)?;
+        let slot = self.begin_placing(vec![id], false, &record.name)?;
         let title = installer::suggested_name(&record.name);
         self.release_engine_lock(&record).await;
         // The folders all downloads and films go into, and the other downloads' own.
@@ -1737,13 +1751,13 @@ impl Torrents {
         Ok(placed)
     }
 
-    fn begin_placing(&self, id: i64, name: &str) -> AppResult<PlacingSlot> {
+    fn begin_placing(&self, ids: Vec<i64>, film: bool, name: &str) -> AppResult<PlacingSlot> {
         let mut placing = lock(&self.inner.placing);
         if placing.is_some() {
             return Err(MoveError::Busy.into());
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        *placing = Some(Placing { id, name: name.to_owned(), cancel: cancel.clone() });
+        *placing = Some(Placing { ids, film, route: None, name: name.to_owned(), cancel: cancel.clone() });
         Ok(PlacingSlot { inner: self.inner.clone(), cancel })
     }
 
@@ -1772,17 +1786,7 @@ impl Torrents {
         let made = !parent.exists();
         std::fs::create_dir_all(&parent)?;
         let route = Route { source, dest };
-        let emit = |progress: &MoveProgress| {
-            if let Err(err) = self.inner.app.emit(PLACE_EVENT, progress) {
-                tracing::warn!(error = %err, "could not emit download-move-progress");
-            }
-        };
-        let leftover = folder_move::rename(&route, commit).and_then(|done| {
-            if done {
-                return Ok(None);
-            }
-            folder_move::transfer(&id.to_string(), &route, cancel, &space::free_space, &emit, commit).map(|moved| moved.leftover)
-        });
+        let leftover = self.move_folder(PLACE_EVENT, &id.to_string(), &route, cancel, &commit);
         if leftover.is_err() && made {
             drop(std::fs::remove_dir(&parent));
         }
@@ -1790,14 +1794,133 @@ impl Torrents {
         Ok(placed_game(&route.dest, leftover.as_deref()))
     }
 
+    /// Instantly on one drive; else copied, checked and only then deleted,
+    /// told as `event`. What stayed in the old folder comes back. Blocking.
+    fn move_folder(&self, event: &str, id: &str, route: &Route, cancel: &AtomicBool, commit: &dyn Fn(&Path) -> AppResult<()>) -> AppResult<Option<PathBuf>> {
+        if folder_move::rename(route, commit)? {
+            return Ok(None);
+        }
+        let emit = |progress: &MoveProgress| {
+            if let Err(err) = self.inner.app.emit(event, progress) {
+                tracing::warn!(error = %err, event, "could not emit the progress of a move");
+            }
+        };
+        Ok(folder_move::transfer(id, route, cancel, &space::free_space, &emit, commit)?.leftover)
+    }
+
     pub fn cancel_place(&self, id: i64) -> AppResult<()> {
-        match lock(&self.inner.placing).as_ref().filter(|p| p.id == id) {
+        self.cancel_move(|placing| !placing.film && placing.ids.contains(&id))
+    }
+
+    pub fn film_cancel(&self) -> AppResult<()> {
+        self.cancel_move(|placing| placing.film)
+    }
+
+    fn cancel_move(&self, this: impl Fn(&Placing) -> bool) -> AppResult<()> {
+        match lock(&self.inner.placing).as_ref().filter(|placing| this(placing)) {
             Some(placing) => {
                 placing.cancel.store(true, Ordering::SeqCst);
                 Ok(())
             }
             None => Err(AppError::NotFound("Süren taşıma".into())),
         }
+    }
+
+    /// What taking the folder at `source` into the film folder would do
+    /// ([`film_folder::route`]); changes nothing.
+    pub async fn film_look(&self, source: String) -> AppResult<FilmFolder> {
+        let films = self.download_dir(true, false).await?;
+        let listed = self.listed_folders().await?;
+        let torrents = self.clone();
+        blocking(move || {
+            let route = torrents.film_route(&source, &films, &listed)?;
+            let free_bytes = space::free_space(&films);
+            // A copy to a drive whose room Windows does not tell (a network
+            // folder) would be refused after the question.
+            if free_bytes.is_none() && !same_drive(&route.source, &route.dest) {
+                return Err(MoveError::SpaceUnknown.into());
+            }
+            let size = tree_size(&route.source);
+            let text = |path: &Path| path.to_string_lossy().into_owned();
+            Ok(FilmFolder {
+                name: route.source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+                source: text(&route.source),
+                target: text(&route.dest),
+                files: size.files,
+                bytes: size.bytes,
+                free_bytes,
+            })
+        })
+        .await
+    }
+
+    /// Moves the folder at `source` into the film folder, only ever from the
+    /// user's confirmed dialog; everything is checked again. Finished
+    /// downloads in it follow. Progress as [`FILM_EVENT`].
+    pub async fn film_take(&self, source: String) -> AppResult<TakenFilm> {
+        let name = Path::new(source.trim()).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let slot = self.begin_placing(Vec::new(), true, &name)?;
+        let films = self.download_dir(true, true).await?;
+        let listed = self.listed_folders().await?;
+        let torrents = self.clone();
+        let (taken, followed) = blocking(move || {
+            // The slot is this closure's: given back when the work ends, whichever way.
+            let route = torrents.film_route(&source, &films, &listed)?;
+            let ids = records_in(&listed, &route.source);
+            if let Some(placing) = lock(&torrents.inner.placing).as_mut() {
+                placing.ids = ids.clone();
+                placing.route = Some(route.clone());
+            }
+            // Asked once an install that begins now sees them moving (`install_start`).
+            torrents.ensure_unworked(&ids)?;
+            let spellings = other_spellings(&listed, &route.source);
+            let followed = std::cell::Cell::new(false);
+            let commit = |folder: &Path| -> AppResult<()> {
+                // On the disk before the original goes, as for a ready game.
+                let any = torrents.inner.db.run_blocking(|c| {
+                    db::durably(c, |c| {
+                        let mut any = repo::relocate(c, &route.source, folder)?;
+                        for (stored, below) in &spellings {
+                            // Joining an empty rest would leave a separator at the end.
+                            let new = if below.as_os_str().is_empty() { folder.to_path_buf() } else { folder.join(below) };
+                            any |= repo::relocate(c, stored, &new)?;
+                        }
+                        Ok(any)
+                    })
+                })?;
+                followed.set(any);
+                Ok(())
+            };
+            let leftover = torrents.move_folder(FILM_EVENT, "", &route, &slot.cancel, &commit)?;
+            let text = |path: &Path| path.to_string_lossy().into_owned();
+            Ok((TakenFilm { folder: text(&route.dest), leftover: leftover.as_deref().map(text) }, followed.get()))
+        })
+        .await
+        .inspect_err(|err| tracing::info!(error = %err, "a film was not taken into the film folder"))?;
+        tracing::info!(followed, leftover = taken.leftover.is_some(), "a film is in the film folder");
+        if followed {
+            self.publish_completed().await;
+        }
+        Ok(taken)
+    }
+
+    /// Refuses while one of the finished downloads `ids` is being checked or
+    /// installed from, also before its installer runs. With none of them, an
+    /// install is no reason to wait.
+    fn ensure_unworked(&self, ids: &[i64]) -> AppResult<()> {
+        let worked_on = |id: &i64| self.pilot().is_running(*id) || lock(&self.inner.verifying).contains(id);
+        if !ids.is_empty() && (self.inner.installs.is_claimed() || ids.iter().any(worked_on)) {
+            return Err(MoveError::InUse.into());
+        }
+        Ok(())
+    }
+
+    /// Blocking.
+    fn film_route(&self, source: &str, films: &Path, listed: &[ListedFolder]) -> AppResult<Route> {
+        let games = self.inner.db.run_blocking(|c| repo::library_games(c))?;
+        let held = self.inner.holders.current()?;
+        let listed: Vec<PathBuf> = listed.iter().filter(|listed| !listed.wiped).map(|listed| listed.folder.clone()).collect();
+        film_folder::route(source, films, &Around { fence: &Fence::of_this_pc(), forbidden: &self.inner.forbidden, games: &games, listed: &listed, held: &held })
     }
 
     /// The app is closing: stops a move and waits for its clean-up.
@@ -1844,6 +1967,8 @@ impl Torrents {
     /// a wizard) and freed on every error path.
     pub async fn install_start(&self, id: i64, target: String, options: InstallOptionsInput) -> AppResult<InstallProgress> {
         let slot = self.inner.installs.claim()?;
+        // Its setup files may be on their way into the film folder.
+        self.ensure_not_moving(id)?;
         if lock(&self.inner.verifying).contains(&id) {
             return Err(AppError::Conflict("Doğrulama bitmeden kurulum başlatılamaz".into()));
         }
@@ -2251,7 +2376,7 @@ impl Torrents {
             .status()
             .filter(|run| run.phase == InstallPhase::Running)
             .map(|run| run.name)
-            .or_else(|| lock(&self.inner.placing).as_ref().map(|p| p.name.clone()));
+            .or_else(|| lock(&self.inner.placing).as_ref().filter(|p| !p.film).map(|p| p.name.clone()));
         let verifying = lock(&self.inner.verifying).iter().copied().collect();
         let now = Situation { slot_holder, slot_claimed: self.inner.installs.is_claimed(), verifying, games };
         let (step, shown) = {
@@ -3478,6 +3603,28 @@ fn still_there(id: &str, games: &[LibraryGame]) -> bool {
     games.iter().any(|game| game.id == id && !game.aside)
 }
 
+/// The finished downloads whose files lie in `folder`.
+fn records_in(listed: &[ListedFolder], folder: &Path) -> Vec<i64> {
+    let place = played::parts(folder);
+    let inside = listed.iter().filter(|listed| played::parts(&listed.folder).starts_with(&place));
+    inside.filter_map(|listed| if let Entry::Record(id) = listed.entry { Some(id) } else { None }).collect()
+}
+
+/// The finished downloads in `folder` whose record names it another way
+/// (through a junction): that name, and the place below `folder`. Read before
+/// the move, afterwards it leads nowhere. Blocking.
+fn other_spellings(listed: &[ListedFolder], folder: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let records = listed.iter().filter(|listed| matches!(listed.entry, Entry::Record(_)));
+    let below = records.filter_map(|listed| Some((listed.folder.clone(), folder_move::resolved_or_gone(&listed.folder).strip_prefix(folder).ok()?.to_path_buf())));
+    below.filter(|(stored, _)| paths::relocated(&stored.to_string_lossy(), folder, folder).is_none()).collect()
+}
+
+/// Whether both lie on one drive or network share, as written.
+fn same_drive(a: &Path, b: &Path) -> bool {
+    let drive = |path: &Path| path.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+    drive(a) == drive(b)
+}
+
 /// Its library answer comes once it is asked.
 fn placed_game(folder: &Path, leftover: Option<&Path>) -> PlacedGame {
     PlacedGame {
@@ -3787,6 +3934,30 @@ mod tests {
             engine_failed: None,
             setup_wiped: false,
         })
+    }
+
+    #[test]
+    fn a_download_named_through_a_link_is_found_in_the_moved_folder() -> AppResult<()> {
+        let base = folder_move::resolved(&crate::core::test_support::scratch("film-spelling")?)?;
+        let (real, link) = (base.join("real"), base.join("link"));
+        std::fs::create_dir_all(real.join("Show").join("S01"))?;
+        crate::core::test_support::junction(&link, &real)?;
+        let record = |id, folder: PathBuf| ListedFolder { entry: Entry::Record(id), info_hash: "aa".into(), folder, wiped: false };
+        let listed = [record(1, real.join("Show")), record(2, link.join("Show")), record(3, link.join("Show").join("S01")), record(4, base.join("Other"))];
+        let source = real.join("Show");
+        assert_eq!(records_in(&listed, &source), [1, 2, 3]);
+        assert_eq!(other_spellings(&listed, &source), [(link.join("Show"), PathBuf::new()), (link.join("Show").join("S01"), PathBuf::from("S01"))]);
+        std::fs::remove_dir(&link)?;
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn one_drive_or_share_is_told_by_its_name() {
+        assert!(same_drive(Path::new(r"D:\A"), Path::new(r"d:\B\C")));
+        assert!(same_drive(Path::new(r"\\nas\media\A"), Path::new(r"\\NAS\media\B")));
+        assert!(!same_drive(Path::new(r"D:\A"), Path::new(r"\\nas\media\A")));
+        assert!(!same_drive(Path::new(r"\\nas\other\A"), Path::new(r"\\nas\media\A")));
     }
 
     #[test]

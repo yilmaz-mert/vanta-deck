@@ -23,7 +23,7 @@ export const settings = {
       "catalog-own": ["repack", "katalog"],
       "catalog-sources": ["repack", "hydra", "json"],
       "download-folder": ["torrent", "konum"],
-      "film-folder": ["film", "dizi", "anime", "video", "konum"],
+      "film-folder": ["film", "dizi", "anime", "video", "konum", "taşı"],
       "download-seed": ["torrent"],
       "download-limit": ["bant genişliği", "torrent"],
       "hardware-service": ["fan", "sıcaklık"],

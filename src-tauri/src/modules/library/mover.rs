@@ -30,6 +30,7 @@ use super::scanner;
 use super::steam;
 use super::stores::Store;
 use super::tracker::{GameFingerprint, ProcessInfo, claimable_dir, is_under, normalize_path};
+pub use crate::core::fence::Fence;
 pub use crate::core::folder_move::{MoveError, MoveProgress, Route, transfer};
 use crate::core::folder_move::{io_failed, is_free, resolved, resolved_or_gone};
 use crate::core::held_folders::{Held, Hold};
@@ -146,51 +147,6 @@ pub fn running_inside<'a>(procs: &'a [ProcessInfo], game: &Game, source: &Path) 
     procs.iter().find(|p| own.claim(p).is_some() || p.exe.as_deref().is_some_and(|exe| dirs.iter().any(|dir| is_under(exe, dir))))
 }
 
-/// Folders a move must keep away from.
-#[derive(Debug, Clone, Default)]
-pub struct Fence {
-    /// Nothing is moved into these or anything below them (Windows).
-    pub trees: Vec<PathBuf>,
-    /// Nothing is moved directly into these (Program Files, the system
-    /// drive's root); a folder below them is fine.
-    pub exactly: Vec<PathBuf>,
-    /// A source that is or holds one of these is not a game's own folder
-    /// (the user's profile, Desktop, Downloads, the app itself…).
-    pub personal: Vec<PathBuf>,
-}
-
-impl Fence {
-    pub fn of_this_pc() -> Self {
-        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-        let mut exactly: Vec<PathBuf> =
-            ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].into_iter().filter_map(var).collect();
-        if let Some(drive) = var("SystemDrive") {
-            // `C:` names the current folder on that drive; the root is `C:\`.
-            let root = PathBuf::from(format!("{}\\", drive.to_string_lossy()));
-            exactly.push(root.join("Users"));
-            exactly.push(root);
-        }
-        let trees: Vec<PathBuf> = ["SystemRoot", "windir"].into_iter().filter_map(var).collect();
-        let own_folder = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
-        let personal = [
-            dirs::home_dir(),
-            dirs::desktop_dir(),
-            dirs::document_dir(),
-            dirs::download_dir(),
-            dirs::picture_dir(),
-            dirs::video_dir(),
-            dirs::audio_dir(),
-            dirs::public_dir(),
-            dirs::data_dir(),
-            dirs::data_local_dir(),
-            own_folder,
-        ];
-        let clouds = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].into_iter().filter_map(var);
-        let personal = personal.into_iter().flatten().chain(clouds).chain(trees.iter().cloned()).chain(exactly.iter().cloned()).collect();
-        Self { trees, exactly, personal }
-    }
-}
-
 /// A comparable spelling: links and short names resolved, lower case.
 fn key(path: &Path) -> String {
     normalize_path(&resolved_or_gone(path).to_string_lossy())
@@ -226,7 +182,7 @@ pub fn own_folder(install_dir: &str, fence: &Fence, others: &[String]) -> Result
     }
     let source_key = normalize_path(&source.to_string_lossy());
     let in_source = |path: &str| path == source_key || is_under(path, &source_key);
-    if claimable_dir(&source_key).is_none() || fence.personal.iter().any(|p| in_source(&key(p))) {
+    if claimable_dir(&source_key).is_none() || fence.guards(&source) {
         return Err(MoveError::SourceShared);
     }
     if others.iter().any(|path| in_source(&key(Path::new(path)))) {
@@ -248,7 +204,7 @@ pub fn may_be_own(dir: &Path, fence: &Fence, scan_roots: &[String], others: &[St
         path == own || is_under(&path, &own)
     };
     claimable_dir(&own).is_some()
-        && !fence.personal.iter().any(|p| holds(p))
+        && !fence.guards(dir)
         && !scan_roots.iter().chain(others).any(|p| holds(Path::new(p)))
         && !scanner::holds_game_beside(dir)
 }

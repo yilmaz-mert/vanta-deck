@@ -265,7 +265,7 @@ export const library: Messages["library"] = {
     speed: "Speed",
     cancel: "Cancel",
     cancelling: "Cancelling…",
-    cancelHint: "If you cancel, the partial copy is deleted and the game stays where it was.",
+    cancelHint: "If you cancel, the partial copy is deleted and the files stay where they were.",
     noCancel: "This step can't be interrupted; it takes a few seconds.",
     background: "The move goes on if you close this window.",
     cancelFailed: "Couldn't cancel the move",

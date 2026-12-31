@@ -77,8 +77,8 @@ test("the title in a subtitle's name is no language", () => {
 });
 
 test("videos are episodes only when every name has a number", () => {
-  for (const name of ["Show.S01E02.1080p.mkv", "Show 1x02.avi", "Show - Ep 02.mkv", "a/E2.mkv", "Dizi 3. Bölüm.mp4", "Dizi Bölüm 12.mp4"]) assert.equal(videosAre([name]), "episode", name);
-  for (const name of ["Film.2024.1920x1080.x264.mkv", "S01E01/Film.mkv", "WALL-E.2008.mkv", "WALL-E 4K.mkv"]) assert.equal(videosAre([name]), "film", name);
+  for (const name of ["Show.S01E02.1080p.mkv", "Show 1x02.avi", "Show - Ep 02.mkv", "a/E2.mkv", "Dizi 3. Bölüm.mp4", "Dizi Bölüm 12.mp4", "[Grup] Dizi - 05 (1080p) [AB12].mkv", "Dizi - 05v2.mkv", "Dizi.E05v2.mkv"]) assert.equal(videosAre([name]), "episode", name);
+  for (const name of ["Film.2024.1920x1080.x264.mkv", "S01E01/Film.mkv", "WALL-E.2008.mkv", "WALL-E 4K.mkv", "Film - 1080p.mkv", "Film - 2049 (2017).mkv", "Film - 2 (2000).mkv"]) assert.equal(videosAre([name]), "film", name);
   assert.equal(videosAre(["Show.S01E01.mkv", "Making of.mkv"]), "videos");
 });
 
@@ -91,6 +91,8 @@ test("a set of discs is picked from disc by disc", () => {
   ]);
   assert.equal(discUnits(list.filter((f) => f.path.includes("Disc 2"))).length, 1, "one disc: nothing to leave out");
   assert.equal(discUnits([{ path: "BDMV/index.bdmv", bytes: 1 }, { path: "read.txt", bytes: 1 }]).length, 1, "the disc is the whole folder");
+  const top = files("cover.jpg", "VIDEO_TS/v.vob", "Bonus/VIDEO_TS/b.vob").map((f) => ({ ...f, bytes: 5 }));
+  assert.deepEqual(discUnits(top).map((unit) => unit.name), ["Bonus", "VIDEO_TS"], "never named after a picture in it");
 });
 
 test("the window sorts files with the list Rust tells a film by", async () => {

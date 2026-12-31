@@ -69,7 +69,7 @@ export const shell = {
     /** What is going on, and what becomes of it. */
     work: {
       install: { label: "Kurulum", effect: "Kurulum durur, yarım kalan dosyalar diskte kalır. Sonra temizleyebilir ya da yeniden kurabilirsin." },
-      gameMove: { label: "Oyun taşıma", effect: "Taşıma iptal olur, yarım kopya silinir. Oyun eski klasöründe kalır." },
+      gameMove: { label: "Klasör taşıma", effect: "Taşıma iptal olur, yarım kopya silinir. Dosyalar eski klasörde kalır." },
       gameRemoval: { label: "Oyun silme", effect: "Silme durur, oyunun bir kısmı diskte kalır. Sonra «Oyunu sil» ile bitirebilirsin." },
       saveRestore: { label: "Kayıt geri yükleme", effect: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır." },
       other: { label: "Süren iş", effect: "Yarıda kesilir." },
@@ -96,7 +96,7 @@ export const shell = {
         game: "Oyun açık kalır; yalnızca Vanta Deck birkaç saniyeliğine kapanır.",
         install: "Kurulum durur, yarım kalan dosyalar diskte kalır. Sonra temizleyebilir ya da yeniden kurabilirsin.",
         setupWizard: "Kurulum sihirbazı açık kalır ve kendi başına sürer.",
-        gameMove: "Taşıma iptal olur, yarım kopya silinir. Oyun eski klasöründe kalır.",
+        gameMove: "Taşıma iptal olur, yarım kopya silinir. Dosyalar eski klasörde kalır.",
         gameRemoval: "Silme durur, oyunun bir kısmı diskte kalır. Sonra «Oyunu sil» ile bitirebilirsin.",
         uninstaller: "Kaldırıcı açık kalır ve kendi başına sürer.",
         saveRestore: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır.",
@@ -120,7 +120,7 @@ export const shell = {
       game: "Oyun",
       install: "Kurulum",
       setupWizard: "Kurulum sihirbazı",
-      gameMove: "Oyun taşıma",
+      gameMove: "Klasör taşıma",
       gameRemoval: "Oyun silme",
       uninstaller: "Kaldırıcı",
       saveRestore: "Kayıt geri yükleme",

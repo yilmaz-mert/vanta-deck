@@ -1,13 +1,18 @@
-import { FolderInput, Gauge, RotateCcw } from "lucide-react";
+import { ArrowRightLeft, FolderInput, Gauge, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { askFilm, leaveFilm, useFilmMove } from "@/app/film-move";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
+import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
+import { moveRatio } from "@/lib/folder-move";
+import { formatPercent } from "@/lib/format";
 import { dialogs, type TorrentSettingsInput } from "@/lib/tauri";
+import { FilmFolderDialog } from "./FilmFolderDialog";
 
 /** Settings tab "İndirmeler": the folders for downloads and films, seeding and speed limits. */
 export function DownloadsSettingsSection() {
@@ -47,6 +52,7 @@ export function DownloadsSettingsSection() {
             onPick={() => pick(t.torrent.disk.pickFilmFolder, (dir) => ({ mediaDir: dir }))}
             onReset={() => updateTorrentSettings({ mediaDir: null })}
           />
+          <TakeFilm ready={settings !== null} />
         </div>
         <div data-setting="download-seed" className="flex items-center gap-6 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
@@ -129,6 +135,26 @@ function FolderSetting({ title, hint, path, unset, reset, onPick, onReset }: Fol
         </Button>
       </div>
     </>
+  );
+}
+
+/** "Başka klasörden al": a film the PC has already goes into the film folder. */
+function TakeFilm({ ready }: { ready: boolean }) {
+  const t = useT();
+  const s = t.torrent.settings;
+  const looking = useFilmMove((s) => s.looking);
+  const moving = useFilmMove((s) => s.moving);
+  const percent = useFilmMove((s) => (s.moving && s.progress ? formatPercent(moveRatio(s.progress)) : ""));
+  useEffect(() => leaveFilm, []);
+  return (
+    <div className="mt-3 flex items-center gap-6">
+      <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-muted-foreground">{s.filmTakeHint}</p>
+      <Button size="sm" className="min-w-[200px] tabular-nums" onClick={() => void askFilm()} disabled={!ready || looking}>
+        {looking ? <VantaLoader size={14} /> : <ArrowRightLeft />}
+        {moving ? t.library.move.inProgress(percent) : s.filmTake}
+      </Button>
+      <FilmFolderDialog />
+    </div>
   );
 }
 

@@ -12,6 +12,7 @@ pub mod diagnostics;
 pub mod elevate;
 pub mod error;
 pub mod event_bus;
+pub mod fence;
 pub mod folder_move;
 pub mod folder_remove;
 pub mod folder_rights;

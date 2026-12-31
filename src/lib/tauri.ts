@@ -1097,6 +1097,25 @@ export interface PlacedGame {
   gameId: string | null;
 }
 
+/** `model::FilmFolder`: a folder of the PC that can go into the film folder. */
+export interface FilmFolder {
+  name: string;
+  source: string;
+  /** The folder it would become. */
+  target: string;
+  files: number;
+  bytes: number;
+  /** On the drive of `target`; `null` when Windows does not say. */
+  freeBytes: number | null;
+}
+
+/** `model::TakenFilm`. */
+export interface TakenFilm {
+  folder: string;
+  /** The old folder, when something in it could not be moved or deleted. */
+  leftover: string | null;
+}
+
 /** `model::DeletedSetup`. */
 export interface DeletedSetup {
   freed: number;
@@ -2356,6 +2375,9 @@ interface Commands {
   torrent_install_target: { args: { path: string }; result: InstallTarget };
   torrent_place_ready: { args: { id: number; target: string | null }; result: PlacedGame };
   torrent_cancel_place: { args: { id: number }; result: null };
+  torrent_film_look: { args: { source: string }; result: FilmFolder };
+  torrent_film_take: { args: { source: string }; result: TakenFilm };
+  torrent_film_cancel: { args: Record<string, never>; result: null };
   torrent_verify_setup: { args: { id: number }; result: VerifyReport };
   torrent_install_probe: { args: { id: number; target: string }; result: ProbeReport };
   torrent_install_start: { args: { id: number; target: string; options: InstallOptionsInput }; result: InstallProgress };
@@ -2781,6 +2803,11 @@ export const ipc = {
      */
     placeReady: (id: number, target: string | null) => call("torrent_place_ready", { id, target }),
     cancelPlace: (id: number) => call("torrent_cancel_place", { id }),
+    /** What moving the picked folder into the film folder would do; rejects when it may not be taken. */
+    filmLook: (source: string) => call("torrent_film_look", { source }),
+    /** Moves it (checked again; progress on `events.onFilmMove`). Rejects like `placeReady`. */
+    filmTake: (source: string) => call("torrent_film_take", { source }),
+    filmCancel: () => call("torrent_film_cancel", {}),
     /** Read-only MD5 check; progress through `events.onInstallVerify`. */
     verifySetup: (id: number) => call("torrent_verify_setup", { id }),
     /**
@@ -2967,6 +2994,8 @@ const LIBRARY_PRESENCE_EVENT = "vanta://library-presence";
 const GAME_MOVE_EVENT = "vanta://game-move-progress";
 /** Mirrors `torrent::service::PLACE_EVENT`; `gameId` is the finished download's id. */
 const DOWNLOAD_MOVE_EVENT = "vanta://download-move-progress";
+/** Mirrors `torrent::service::FILM_EVENT`; `gameId` is empty. */
+const FILM_MOVE_EVENT = "vanta://film-move-progress";
 /** Mirrors `cloud_save::service::CLOUD_SYNC_EVENT`; broadcast to every window. */
 const CLOUD_SYNC_EVENT = "vanta://cloud-sync";
 /** Mirrors `cloud_save::service::CLOUD_CHANGED_EVENT`; broadcast to every window. */
@@ -3543,6 +3572,12 @@ export const events = {
   onDownloadMove: (handler: (progress: GameMoveProgress) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(DOWNLOAD_MOVE_EVENT, (e) => {
+          if (isGameMoveProgress(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onFilmMove: (handler: (progress: GameMoveProgress) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(FILM_MOVE_EVENT, (e) => {
           if (isGameMoveProgress(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),

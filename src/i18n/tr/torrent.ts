@@ -198,6 +198,9 @@ export const torrent = {
     resetDefault: "Varsayılana dön",
     filmFolder: "Film klasörü",
     filmFolderHint: "Filmler ve diziler bu klasöre iner. Oyunlar indirme klasöründe kalır.",
+    /** A film or series the PC has already, moved into this folder. */
+    filmTake: "Başka klasörden al",
+    filmTakeHint: "Bilgisayarında duran bir filmi ya da diziyi klasörüyle birlikte buraya taşır.",
     likeDownloads: "(indirme klasörüyle aynı)",
     useDownloads: "İndirme klasörünü kullan",
     seed: "Tamamlanınca paylaşmaya devam et",
@@ -355,6 +358,17 @@ export const torrent = {
       stopped: (name: string) => `${name} kurulmadı`,
       toDownloads: "İndirmelere git",
     },
+  },
+  /** "Başka klasörden al" (Settings → Film klasörü). */
+  filmMove: {
+    title: "Film klasörüne taşınsın mı?",
+    intro: "Klasör, içindeki her şeyle birlikte taşınır.",
+    pick: "Film ya da dizinin bulunduğu klasörü seç",
+    refused: "Bu klasör taşınamaz",
+    to: "Yeni klasör",
+    move: "Film klasörüne taşı",
+    failed: "Klasör taşınamadı",
+    done: (folder: string) => `Yeni yeri: ${folder}`,
   },
   /** A finished download that needs no installer. */
   ready: {

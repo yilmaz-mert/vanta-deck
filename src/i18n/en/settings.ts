@@ -22,7 +22,7 @@ export const settings: Messages["settings"] = {
       "catalog-own": ["repack", "catalog"],
       "catalog-sources": ["repack", "hydra", "json"],
       "download-folder": ["torrent", "location"],
-      "film-folder": ["film", "movie", "series", "anime", "video", "location"],
+      "film-folder": ["film", "movie", "series", "anime", "video", "location", "move"],
       "download-seed": ["torrent"],
       "download-limit": ["bandwidth", "torrent"],
       "hardware-service": ["fan", "temperature"],

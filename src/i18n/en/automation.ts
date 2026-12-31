@@ -114,7 +114,7 @@ export const automation: Messages["automation"] = {
     lastingNote: "Undone when the game closes. Downloads you paused yourself are left alone.",
     cloudNote: "Saves are backed up when the game closes (Google Drive must be connected; this rule runs even with automatic backup off).",
     sleepNote:
-      "When every download is done a 60-second countdown starts; you can cancel it, otherwise the PC sleeps. A running game, an install, a game being moved or a save backup is waited for first.",
+      "When every download is done a 60-second countdown starts; you can cancel it, otherwise the PC sleeps. A running game, an install, a folder being moved or a save backup is waited for first.",
     adding: "Adding…",
     add: "Add rule",
     actionLabels: {

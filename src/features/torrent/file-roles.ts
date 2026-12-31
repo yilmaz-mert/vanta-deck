@@ -115,8 +115,8 @@ export function mediaGroups<T extends Named & { bytes: number }>(files: readonly
   });
 }
 
-/** `S01E02`, `1x02`, `E02`, `Episode 2`, `Bölüm 2`, `2. Bölüm`. */
-const EPISODE = /(^|[^\p{L}\p{N}])(s\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{2,3}|(e|ep|episode|b[öo]l[üu]m)[ ._-]?\d{1,3}(?![\p{L}\p{N}])|\d{1,3}[ ._-]{1,2}b[öo]l[üu]m)/iu;
+/** `S01E02`, `1x02`, `E02`, `E02v2`, `Show - 02 [1080p]`, `Episode 2`, `Bölüm 2`, `2. Bölüm`. */
+const EPISODE = /(^|[^\p{L}\p{N}])(s\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{2,3}|(e|ep|episode|b[öo]l[üu]m)[ ._-]?\d{1,3}(v\d)?(?![\p{L}\p{N}])|- \d{2,3}(v\d)?(?= *([[(.]|$))|\d{1,3}[ ._-]{1,2}b[öo]l[üu]m)/iu;
 
 /** Whether the names say these are episodes; one without a number is a film, several may be anything. */
 export function videosAre(paths: readonly string[]): "episode" | "film" | "videos" {
@@ -146,11 +146,13 @@ export function discUnits(files: readonly (Named & { bytes: number })[]): Unit[]
   };
   // The deepest folder first: a disc inside another one's folder is its own.
   const discs = [...new Set(files.flatMap(({ path }) => discOf(path) ?? []))].sort((a, b) => b.length - a.length);
+  // What lies at the top belongs to the disc there, whatever comes first in the list.
+  const top = files.map(({ path }) => path.split("/")[0] ?? "").find((dir) => DISC.test(dir));
   const units = new Map<string, Unit>();
   files.forEach(({ path, bytes }, index) => {
     const disc = discs.find((root) => root === "" || path.startsWith(`${root}/`));
     const key = disc === undefined ? `file:${path}` : `disc:${disc}`;
-    const unit = units.get(key) ?? { name: disc === undefined ? path : disc || (path.split("/")[0] ?? path), bytes: 0, indices: [] };
+    const unit = units.get(key) ?? { name: disc === undefined ? path : disc || (top ?? path), bytes: 0, indices: [] };
     unit.bytes += bytes;
     unit.indices.push(index);
     units.set(key, unit);

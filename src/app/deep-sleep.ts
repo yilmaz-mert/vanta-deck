@@ -27,6 +27,7 @@ import { ALL_NAV_ITEMS, type PageId } from "./navigation";
 import { keepUnseen, type Notice, notify, restoreHistory, showSummary, summarize, useNotices } from "./notices";
 import { quietLine } from "./play-quiet";
 import { useQuit } from "./quit";
+import { useFilmMove } from "./film-move";
 import { useReadyMove } from "./ready-move";
 import { useSleep } from "./sleep";
 import { completedNotices, installEndNotice, setupKeptNotice, useTorrents } from "./torrents";
@@ -77,6 +78,7 @@ function busyHere(): boolean {
     useQuit.getState().items !== null ||
     useGameMove.getState().movingId !== null ||
     useReadyMove.getState().movingId !== null ||
+    useFilmMove.getState().moving ||
     // The run with the key saved a moment ago starts from here, after the one going on.
     coversWaiting() ||
     // One after the other, from this page: the rest would never be added.

@@ -59,26 +59,26 @@ const RETRY_DELETE_AFTER: Duration = Duration::from_millis(700);
 /// Read-only, hidden, system, archive: carried over to the copy.
 const KEPT_ATTRIBUTES: u32 = FILE_ATTRIBUTE_READONLY | 0x2 | 0x4 | 0x20;
 
-/// Why a game was not moved. The original folder is untouched in every case.
+/// Why a folder was not moved. The original folder is untouched in every case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MoveError {
     #[error("Oyun çalışırken taşınamaz; önce oyunu kapat")]
     Running,
-    #[error("Başka bir oyun taşınıyor; bitmesini bekle")]
+    #[error("Başka bir taşıma sürüyor; bitmesini bekle")]
     Busy,
     /// Another action on a game that is being moved.
-    #[error("Oyun taşınıyor; taşıma bitince yeniden dene")]
+    #[error("Dosyalar taşınıyor; taşıma bitince yeniden dene")]
     InProgress,
     #[error("Steam oyunlarını Steam → Ayarlar → Depolama üzerinden taşıyın")]
     Steam,
     /// An Xbox game lives in a package only Windows may move (Step 16 F1).
     #[error("Xbox oyunlarını Xbox uygulaması üzerinden taşıyın")]
     Xbox,
-    #[error("Oyun klasörü bulunamadı")]
+    #[error("Klasör bulunamadı")]
     SourceMissing,
-    #[error("Oyun klasörü bir bağlantı (symlink/junction); taşınamaz")]
+    #[error("Klasör bir bağlantı (symlink/junction); taşınamaz")]
     SourceLink,
-    #[error("Oyun klasörü ortak bir klasör ya da sürücünün kendisi; içindeki başka dosyalar da taşınırdı")]
+    #[error("Klasör ortak bir klasör ya da sürücünün kendisi; içindeki başka dosyalar da taşınırdı")]
     SourceShared,
     #[error("Bu klasörde kütüphanedeki başka bir oyun da var; taşınamaz")]
     SharedWithGame,
@@ -93,9 +93,9 @@ pub enum MoveError {
     TargetSystem,
     #[error("Steam'in oyun klasörü seçilemez: Steam kendi kurmadığı oyunu ne taşır ne kaldırır")]
     TargetSteam,
-    #[error("Oyun zaten bu klasörde")]
+    #[error("Zaten bu klasörde")]
     SameFolder,
-    #[error("Oyun kendi klasörünün içine ya da onu kapsayan klasörün üzerine taşınamaz")]
+    #[error("Bir klasör kendi içine ya da onu kapsayan klasörün üzerine taşınamaz")]
     Overlap,
     #[error("Hedefte aynı adda dolu bir klasör var; üzerine yazılmadı")]
     TargetExists,
@@ -104,15 +104,15 @@ pub enum MoveError {
     NoSpace { needed: u64, free: u64 },
     #[error("Hedef sürücünün boş alanı okunamadı")]
     SpaceUnknown,
-    #[error("Taşıma iptal edildi; oyun eski yerinde")]
+    #[error("Taşıma iptal edildi; dosyalar eski yerinde")]
     Cancelled,
-    #[error("Kopya kaynakla eşleşmedi; silindi, oyun eski yerinde")]
+    #[error("Kopya kaynakla eşleşmedi; silindi, dosyalar eski yerinde")]
     VerifyFailed,
     /// The record was edited or removed while its folder was copied.
-    #[error("Oyun kaydı taşıma sırasında değişti; oyun eski yerinde")]
+    #[error("Kayıt taşıma sırasında değişti; dosyalar eski yerinde")]
     RecordChanged,
     /// A Windows error while reading or writing.
-    #[error("Dosyalar taşınamadı (Windows hata kodu {0}); oyun eski yerinde")]
+    #[error("Dosyalar taşınamadı (Windows hata kodu {0}); hepsi eski yerinde")]
     Io(u32),
 }
 

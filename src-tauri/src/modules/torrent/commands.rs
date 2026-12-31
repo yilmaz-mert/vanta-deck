@@ -5,8 +5,9 @@ use tauri::State;
 
 use super::installer::VerifyReport;
 use super::model::{
-    CompletedDownload, DeletedSetup, DestinationSpace, InspectSource, InstallOptionsInput, InstallPlan, InstallProgress, InstallTarget, PartialInstall, PlacedGame,
-    ProbeReport, TorrentRow, TorrentSettings, TorrentSettingsInput,
+    CompletedDownload, DeletedSetup, DestinationSpace, FilmFolder, InspectSource, InstallOptionsInput,
+    InstallPlan, InstallProgress, InstallTarget, PartialInstall, PlacedGame, ProbeReport, TakenFilm, TorrentRow,
+    TorrentSettings, TorrentSettingsInput,
 };
 use super::service::Torrents;
 use crate::core::error::AppResult;
@@ -154,6 +155,25 @@ pub async fn torrent_place_ready(torrents: State<'_, Torrents>, id: i64, target:
 #[tauri::command]
 pub fn torrent_cancel_place(torrents: State<'_, Torrents>, id: i64) -> AppResult<()> {
     torrents.cancel_place(id)
+}
+
+/// What taking the picked folder into the film folder would do ("Başka
+/// klasörden al"); a folder that may not be taken is refused. Changes nothing.
+#[tauri::command]
+pub async fn torrent_film_look(torrents: State<'_, Torrents>, source: String) -> AppResult<FilmFolder> {
+    torrents.film_look(source).await
+}
+
+/// Moves the folder, checked again (only from the user's confirmed dialog).
+#[tauri::command]
+pub async fn torrent_film_take(torrents: State<'_, Torrents>, source: String) -> AppResult<TakenFilm> {
+    torrents.film_take(source).await
+}
+
+/// Asks the running move into the film folder to stop; the copy is removed.
+#[tauri::command]
+pub fn torrent_film_cancel(torrents: State<'_, Torrents>) -> AppResult<()> {
+    torrents.film_cancel()
 }
 
 /// What the Vanta install engine would do with this repack (runs its

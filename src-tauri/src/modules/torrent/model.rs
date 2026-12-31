@@ -503,6 +503,29 @@ pub struct PlacedGame {
     pub game_id: Option<String>,
 }
 
+/// A folder of the PC that can go into the film folder ("Başka klasörden al").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilmFolder {
+    pub name: String,
+    pub source: String,
+    /// The folder it would become.
+    pub target: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// On the drive of `target`; `None` when Windows does not say.
+    pub free_bytes: Option<u64>,
+}
+
+/// It is in the film folder now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenFilm {
+    pub folder: String,
+    /// The old folder, when something in it could not be moved or deleted.
+    pub leftover: Option<String>,
+}
+
 /// The setup files of an installed game were deleted ("Temizle").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
