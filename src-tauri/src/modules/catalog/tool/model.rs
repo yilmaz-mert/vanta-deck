@@ -11,6 +11,8 @@ pub struct ToolStep {
     pub phase: ToolPhase,
     /// While reading: posts read so far, and all of them if the site said so.
     pub posts: u64,
+    /// Games found so far; not every version of the tool counts them.
+    pub games: Option<u64>,
     pub total: Option<u64>,
 }
 

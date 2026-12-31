@@ -60,6 +60,8 @@ struct Post {
     repack_size: Option<String>,
     repack_size_mb: Option<f64>,
     original_size_mb: Option<f64>,
+    /// The room after the installation, the largest that is named (since 0.4.0).
+    installed_size_mb: Option<f64>,
     /// `v1.2 + 2 DLCs`, as the post's text has it.
     version: Option<String>,
     cover_url: Option<String>,
@@ -134,6 +136,11 @@ fn size_text(text: &str) -> Option<String> {
     (!plain && !text.is_empty() && text.chars().count() <= MAX_SIZE_CHARS).then(|| text.to_owned())
 }
 
+fn bytes(mb: f64) -> Option<u64> {
+    let bytes = mb * MB;
+    (1.0..9.0e18).contains(&bytes).then(|| bytes.round() as u64)
+}
+
 fn entry(post: Post, games: &mut HashMap<u64, String>) -> Option<Prepared> {
     if post.removed_at.is_some() {
         return None;
@@ -148,7 +155,7 @@ fn entry(post: Post, games: &mut HashMap<u64, String>) -> Option<Prepared> {
     let entry = ParsedEntry {
         title,
         file_size: post.repack_size_mb.and(post.repack_size.as_deref()).and_then(size_text),
-        file_size_bytes: size.map(|mb| mb * MB).filter(|bytes| (1.0..9.0e18).contains(bytes)).map(|bytes| bytes.round() as u64),
+        file_size_bytes: size.and_then(bytes),
         magnet,
         direct_uris: page.into_iter().collect(),
         upload_ts: timestamp(&post.published_at),
@@ -156,6 +163,8 @@ fn entry(post: Post, games: &mut HashMap<u64, String>) -> Option<Prepared> {
     };
     let cover = post.cover_url.as_deref().and_then(cover);
     let mut item = Prepared::new(entry, format!("post:{}", post.post_id), cover);
+    // One of "4.5 MB" for a game of 2.4 GB packed: a slip of the site.
+    item.installed_bytes = post.installed_size_mb.filter(|&mb| size.is_none_or(|packed| mb * 2.0 > packed)).and_then(bytes);
     if item.version_hint.is_none() {
         // Behind a `+` stands the version of something added. What the title
         // says too was judged there: `V2 Remastered` is part of a name.
@@ -223,8 +232,8 @@ pub mod tests {
                 with(6, "Danganronpa V3: Killing Harmony", &[("version", json!("V3: Killing Harmony"))]),
                 with(7, "Sniper Elite V2 Remastered", &[("version", json!("V2 Remastered"))]),
                 with(8, "Demolish & Build 3", &[("version", json!("Build 3"))]),
-                with(4, "Carpet", &[("repack_size", json!("664 GB")), ("repack_size_mb", json!(679_936.0)), ("original_size_mb", json!(1331.2))]),
-                with(5, "Grown", &[("repack_size", json!("5.7 GB")), ("repack_size_mb", json!(5836.8)), ("original_size_mb", json!(1536.0))]),
+                with(4, "Carpet", &[("repack_size", json!("664 GB")), ("repack_size_mb", json!(679_936.0)), ("original_size_mb", json!(1331.2)), ("installed_size_mb", json!(1500.0))]),
+                with(5, "Grown", &[("repack_size", json!("5.7 GB")), ("repack_size_mb", json!(5836.8)), ("original_size_mb", json!(1536.0)), ("installed_size_mb", json!(4.5))]),
             ],
         );
         let archive = read(&list, &answer("a:1", &[link(3, 'c', "&dn=Blood+West%3A+Gold+Edition+%28v5.0.3+%2B+3+DLCs%29"), link(8, 'd', "&dn=Demolish+%26amp%3B+Build+3+%28MULTi9%29")]))?;
@@ -232,6 +241,8 @@ pub mod tests {
         assert_eq!(versions, [Some("v1.3.3.36382"), None, Some("v5.0.3"), None, None, None]);
         let sizes: Vec<_> = archive.items.iter().skip(6).map(|item| item.entry.file_size_bytes).collect();
         assert_eq!(sizes, [Some(664 * 1_048_576), Some(6_120_328_397)]);
+        let installed: Vec<_> = archive.items.iter().map(|item| item.installed_bytes).skip(5).collect();
+        assert_eq!(installed, [None, Some(1500 * 1_048_576), None], "not told, told, and less than its own download");
         Ok(())
     }
 

@@ -629,6 +629,8 @@ const MIGRATIONS: &[&str] = &[
         switched_off  INTEGER NOT NULL DEFAULT 0
     );
     INSERT INTO catalog_tool (id) VALUES (1);",
+    // 45 — The room a game takes once installed, at most (the catalog's own source).
+    "ALTER TABLE catalog_items ADD COLUMN installed_bytes INTEGER;",
 ];
 
 #[derive(Clone)]

@@ -28,6 +28,7 @@ const item = (id, over = {}) => ({
   versionHint: "v1.0",
   fileSize: "1 GB",
   fileSizeBytes: 1_073_741_824,
+  installedBytes: null,
   hasMagnet: true,
   directHosts: [],
   uploadTs: 1_700_000_000,

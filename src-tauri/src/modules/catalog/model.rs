@@ -60,6 +60,8 @@ pub struct CatalogItem {
     pub version_hint: Option<String>,
     pub file_size: Option<String>,
     pub file_size_bytes: Option<u64>,
+    /// Room the installed game takes, at most.
+    pub installed_bytes: Option<u64>,
     pub has_magnet: bool,
     /// Host of each `https` link, in order (index = `catalog_open_link`'s `index`).
     pub direct_hosts: Vec<String>,

@@ -1,4 +1,4 @@
-import { ArrowUp, Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, RefreshCw, RotateCcw, Search, Settings2 } from "lucide-react";
+import { ArrowUp, Boxes, Check, ChevronLeft, ChevronRight, CircleAlert, Download, ExternalLink, EyeOff, HardDrive, type LucideIcon, RefreshCw, RotateCcw, Search, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { openCatalogTool, refreshCatalog, useCatalog } from "@/app/catalog";
 import { notify } from "@/app/notices";
@@ -347,6 +347,16 @@ function Pager({ page, pages, onGo }: { page: number; pages: number; onGo: (page
  */
 const FACTS = "flex min-w-0 flex-wrap -ml-3.5 text-[12px] *:relative *:max-w-full *:truncate *:pl-3.5 *:before:absolute *:before:left-0 *:before:w-3.5 *:before:text-center *:before:content-['·']";
 
+function CardSize({ icon: Icon, label, size }: { icon: LucideIcon; label: string; size: string }) {
+  return (
+    <span className="flex max-w-full items-center gap-1" title={`${label}: ${size}`}>
+      <Icon aria-hidden className="size-3 shrink-0 text-faint" />
+      <span className="sr-only">{label}</span>
+      <span className="numeric truncate">{size}</span>
+    </span>
+  );
+}
+
 /** `showSource`: only with several catalogs on does the source tell cards apart. */
 function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: boolean }) {
   const p = useT().catalog.page;
@@ -395,13 +405,16 @@ function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: bool
           {item.cleanTitle}
         </h2>
         <div className="mt-1 overflow-hidden">
-          <p className={cn(FACTS, "text-muted-foreground")}>
-            {item.versionHint ? (
-              <span className="numeric" title={item.versionHint}>
-                {item.versionHint}
-              </span>
-            ) : null}
-            {size !== null ? <span className="numeric">{size}</span> : <span className="text-faint">{p.unknownSize}</span>}
+          {item.versionHint ? (
+            <p className="numeric truncate text-[12px] text-muted-foreground" title={item.versionHint}>
+              {item.versionHint}
+            </p>
+          ) : null}
+          {/* What comes down, and what it takes up in the end: a drawing each, as a card has no room for words. */}
+          <p className="mt-0.5 flex flex-wrap gap-x-3 text-[12px] text-muted-foreground">
+            {size === null && item.installedBytes === null ? <span className="text-faint">{p.unknownSize}</span> : null}
+            {size !== null ? <CardSize icon={Download} label={p.downloadSize} size={size} /> : null}
+            {item.installedBytes !== null ? <CardSize icon={HardDrive} label={p.installedSize} size={formatBytes(item.installedBytes)} /> : null}
           </p>
           {/* The date goes under the source when both do not fit, rather than cutting the source's name. */}
           <p className={cn(FACTS, "mt-0.5 text-faint")}>

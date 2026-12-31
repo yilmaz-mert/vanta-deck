@@ -173,7 +173,7 @@ impl<M: Machine> Tool<M> {
     }
 
     fn phase(&self, phase: ToolPhase) {
-        self.show(Some(ToolStep { phase, posts: 0, total: None }));
+        self.show(Some(ToolStep { phase, posts: 0, total: None, games: None }));
     }
 
     async fn blocking<T: Send + 'static>(self: &Arc<Self>, work: impl FnOnce(&Self) -> T + Send + 'static) -> AppResult<T> {
@@ -303,7 +303,7 @@ impl<M: Machine> Tool<M> {
         }
         let program = Arc::clone(program);
         self.blocking(move |tool| {
-            let mut progress = |at: Progress| tool.show(Some(ToolStep { phase: ToolPhase::Reading, posts: at.posts, total: at.total }));
+            let mut progress = |at: Progress| tool.show(Some(ToolStep { phase: ToolPhase::Reading, posts: at.posts, total: at.total, games: at.games }));
             tool.machine.run(program.program.path(), command, &tool.package.database(), &tool.running, &mut progress)
         })
         .await

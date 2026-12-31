@@ -42,27 +42,36 @@ export function FirstRead({ step }: { step: CatalogToolStep | null }) {
         <span aria-live="polite" className={cn(counting && "sr-only")}>
           {f.steps[step?.phase ?? "reading"]}
         </span>
-        {counting ? <PagesRead posts={step.posts} total={step.total} /> : null}
+        {counting ? <PagesRead step={step} /> : null}
       </p>
     </EmptyState>
   );
 }
 
-/** `3.520 / 8.354 sayfa okundu`. The first number keeps the room of the second, so the line stands still while it grows. */
-function PagesRead({ posts, total }: { posts: number; total: number | null }) {
+/** `3.520 / 8.354 sayfa okundu, toplam 3.160 oyun bulundu`. */
+function PagesRead({ step: { posts, total, games } }: { step: CatalogToolStep }) {
   const f = useT().catalog.first;
   const all = total === null ? null : formatCount(total);
-  const read = (
+  return (
+    <>
+      <Rich text={all === null ? f.counted : f.countedOf} values={{ read: <Growing count={posts} room={all} />, all }} />
+      {games === null ? null : <Rich text={f.found} values={{ games: <Growing count={games} room={all} /> }} />}
+    </>
+  );
+}
+
+/** Keeps the room of the number it grows towards, so the line stands still. */
+function Growing({ count, room }: { count: number; room: string | null }) {
+  return (
     <span className="inline-grid justify-items-end">
-      <span className="col-start-1 row-start-1">{formatCount(posts)}</span>
-      {all === null ? null : (
+      <span className="col-start-1 row-start-1">{formatCount(count)}</span>
+      {room === null ? null : (
         <span aria-hidden className="invisible col-start-1 row-start-1">
-          {all}
+          {room}
         </span>
       )}
     </span>
   );
-  return <Rich text={all === null ? f.counted : f.countedOf} values={{ read, all }} />;
 }
 
 /** Outlives the page: whoever comes back in the middle sees the time left at once. */

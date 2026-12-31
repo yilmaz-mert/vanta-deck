@@ -3,11 +3,12 @@ import type { Messages } from "../tr/index.ts";
 export const catalog: Messages["catalog"] = {
   first: {
     title: "Preparing the catalog",
-    body: "The game list is read once, in about two minutes. No need to wait, it goes on while you look around.",
+    body: "The game list is read once, which takes a few minutes. No need to wait, it goes on while you look around.",
     steps: { downloading: "Downloading the catalog tool", reading: "Reading pages", storing: "Saving the list" },
     left: (minutes: number) => (minutes === 0 ? "under a minute left" : `about ${minutes} min left`),
     counted: "{read} pages read",
     countedOf: "{read} of {all} pages read",
+    found: ", {games} games found so far",
     failed: "The catalog couldn't be prepared",
     own: "I have my own catalog address",
   },
@@ -46,6 +47,8 @@ export const catalog: Messages["catalog"] = {
     update: "New version?",
     updateTitle: "Looks newer than the copy in your library",
     unknownSize: "Size unknown",
+    downloadSize: "Download size",
+    installedSize: "On the disk once installed, at most",
     pages: "Pages",
     previous: "Previous",
     next: "Next",

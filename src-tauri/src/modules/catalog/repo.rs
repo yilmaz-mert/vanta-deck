@@ -30,12 +30,14 @@ pub struct Prepared {
     pub version_hint: Option<String>,
     /// A picture for a game Steam does not have; `https`. Never leaves Rust.
     pub cover_url: Option<String>,
+    /// Room the installed game takes, at most.
+    pub installed_bytes: Option<u64>,
 }
 
 impl Prepared {
     pub fn new(entry: ParsedEntry, item_key: String, cover_url: Option<String>) -> Self {
         let (clean_title, cover_key, version_hint) = derive(&entry.title, entry.magnet.as_deref());
-        Self { entry, item_key, clean_title, cover_key, version_hint, cover_url }
+        Self { entry, item_key, clean_title, cover_key, version_hint, cover_url, installed_bytes: None }
     }
 }
 
@@ -314,18 +316,19 @@ fn store_items(
     {
         let mut upsert = tx.prepare(
             "INSERT INTO catalog_items (source_id, item_key, title, clean_title, cover_key, version_hint, file_size,
-                 file_size_bytes, magnet_uri, direct_uris_json, upload_date, upload_ts, cover_url)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 file_size_bytes, magnet_uri, direct_uris_json, upload_date, upload_ts, cover_url, installed_bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (source_id, item_key) DO UPDATE SET
                  title = excluded.title, clean_title = excluded.clean_title, cover_key = excluded.cover_key, version_hint = excluded.version_hint,
                  file_size = excluded.file_size, file_size_bytes = excluded.file_size_bytes, magnet_uri = excluded.magnet_uri,
                  direct_uris_json = excluded.direct_uris_json, upload_date = excluded.upload_date,
-                 upload_ts = excluded.upload_ts, cover_url = excluded.cover_url
+                 upload_ts = excluded.upload_ts, cover_url = excluded.cover_url, installed_bytes = excluded.installed_bytes
              WHERE title IS NOT excluded.title OR clean_title IS NOT excluded.clean_title OR cover_key IS NOT excluded.cover_key
                  OR version_hint IS NOT excluded.version_hint OR file_size IS NOT excluded.file_size
                  OR file_size_bytes IS NOT excluded.file_size_bytes OR magnet_uri IS NOT excluded.magnet_uri
                  OR direct_uris_json IS NOT excluded.direct_uris_json OR upload_ts IS NOT excluded.upload_ts
-                 OR upload_date IS NOT excluded.upload_date OR cover_url IS NOT excluded.cover_url",
+                 OR upload_date IS NOT excluded.upload_date OR cover_url IS NOT excluded.cover_url
+                 OR installed_bytes IS NOT excluded.installed_bytes",
         )?;
         let mut seen = tx.prepare("INSERT OR IGNORE INTO catalog_seen (item_key) VALUES (?1)")?;
         for item in items {
@@ -345,7 +348,8 @@ fn store_items(
                 links,
                 e.upload_date,
                 e.upload_ts,
-                item.cover_url
+                item.cover_url,
+                item.installed_bytes.and_then(|b| i64::try_from(b).ok())
             ])?;
             seen.execute([&item.item_key])?;
         }
@@ -432,7 +436,8 @@ fn page_sql(sort: CatalogSort) -> String {
     };
     format!(
         "SELECT i.id, i.source_id, s.name, i.title, i.clean_title, i.cover_key, i.version_hint, i.file_size, i.file_size_bytes,
-                i.magnet_uri IS NOT NULL, i.direct_uris_json, i.upload_ts, cv.image_path, cv.status, cv.checked_at
+                i.magnet_uri IS NOT NULL, i.direct_uris_json, i.upload_ts, cv.image_path, cv.status, cv.checked_at,
+                i.installed_bytes
          {PAGE_FROM}
          LEFT JOIN catalog_covers cv ON cv.normalized_title = i.cover_key
          {PAGE_FILTER}
@@ -462,6 +467,7 @@ pub fn query(c: &Connection, q: &CatalogQuery, fts: Option<&str>, offset: u32, l
             version_hint: r.get(6)?,
             file_size: r.get(7)?,
             file_size_bytes: r.get::<_, Option<i64>>(8)?.and_then(|b| u64::try_from(b).ok()),
+            installed_bytes: r.get::<_, Option<i64>>(15)?.and_then(|b| u64::try_from(b).ok()),
             has_magnet: r.get(9)?,
             direct_hosts: hosts(&links),
             upload_ts: r.get(11)?,
@@ -826,6 +832,17 @@ mod tests {
             let (found, _) = page(c, CatalogQuery { query: "III".into(), ..Default::default() })?;
             assert_eq!(found, ["Hades III"], "renamed, and found by its new name");
             assert_eq!(site_cover(c, "hades 3")?.as_deref(), Some("https://p.test/a.jpg"));
+
+            // A size told later is a change of its own, and so is one taken back.
+            let room = |c: &Connection| -> AppResult<Option<u64>> {
+                Ok(query(c, &CatalogQuery::default(), Some("\"III\"*"), 0, 10, 0)?.0.first().and_then(|item| item.installed_bytes))
+            };
+            for told in [Some(5 << 30), None] {
+                let mut sized = game("Hades III v2");
+                sized[0].installed_bytes = told;
+                store_tool(c, tool, "T", &sized, "c3", 60, 99)?;
+                assert_eq!(room(c)?, told);
+            }
 
             assert!(delete_source(c, tool).is_err());
             delete_source(c, off)?;

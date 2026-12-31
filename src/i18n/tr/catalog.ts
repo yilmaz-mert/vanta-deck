@@ -3,12 +3,14 @@ export const catalog = {
   /** The page until the catalog's own source was read once. */
   first: {
     title: "Katalog hazırlanıyor",
-    body: "Oyun listesi bir kez okunur, yaklaşık iki dakika sürer. Beklemen gerekmez, sen gezinirken de devam eder.",
+    body: "Oyun listesi bir kez okunur, birkaç dakika sürer. Beklemen gerekmez, sen gezinirken de devam eder.",
     steps: { downloading: "Katalog aracı indiriliyor", reading: "Sayfalar okunuyor", storing: "Liste kaydediliyor" },
     /** Whole minutes; 0 = under one. */
     left: (minutes: number) => (minutes === 0 ? "1 dk'dan az kaldı" : `yaklaşık ${minutes} dk kaldı`),
     counted: "{read} sayfa okundu",
     countedOf: "{read} / {all} sayfa okundu",
+    /** Behind the pages. A reading that goes on counts its pages anew, but not its games: hence the total. */
+    found: ", toplam {games} oyun bulundu",
     failed: "Katalog hazırlanamadı",
     own: "Kendi katalog adresim var",
   },
@@ -47,6 +49,8 @@ export const catalog = {
     update: "Yeni sürüm?",
     updateTitle: "Kütüphanendeki kurulumdan daha yeni görünüyor",
     unknownSize: "Boyut yok",
+    downloadSize: "İndirme boyutu",
+    installedSize: "Kurulunca diskte en çok",
     pages: "Sayfalar",
     previous: "Önceki",
     next: "Sonraki",

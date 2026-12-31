@@ -28,6 +28,8 @@ const END_PAUSE: Duration = Duration::from_millis(100);
 pub struct Progress {
     pub posts: u64,
     pub total: Option<u64>,
+    /// Since 0.4.0.
+    pub games: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,11 +236,11 @@ mod tests {
     fn the_answer_comes_from_stdout_and_the_progress_from_stderr() -> AppResult<()> {
         let script = r#"echo reading page 1 1>&2
 echo {"progress":{"posts":100,"total":8493}} 1>&2
-echo {"progress":{"posts":200,"total":null}} 1>&2
+echo {"progress":{"posts":200,"total":null,"games":180}} 1>&2
 echo {"schema_version":1}"#;
         let (done, seen) = says("tool-answer", script, LONG, &Running::default())?;
         assert_eq!(done.map(|answer| String::from_utf8_lossy(&answer).trim().to_owned()), Ok(r#"{"schema_version":1}"#.to_owned()));
-        assert_eq!(seen, [Progress { posts: 100, total: Some(8493) }, Progress { posts: 200, total: None }]);
+        assert_eq!(seen, [Progress { posts: 100, total: Some(8493), games: None }, Progress { posts: 200, total: None, games: Some(180) }]);
         Ok(())
     }
 

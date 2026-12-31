@@ -784,6 +784,8 @@ export interface CatalogToolStep {
   phase: "downloading" | "reading" | "storing";
   posts: number;
   total: number | null;
+  /** Games found so far; not every version of the tool counts them. */
+  games: number | null;
 }
 
 /** `catalog::tool::model::CatalogToolState`; how its last run went says its source (`lastError`). */
@@ -814,6 +816,8 @@ export interface CatalogItem {
   versionHint: string | null;
   fileSize: string | null;
   fileSizeBytes: number | null;
+  /** Room the installed game takes, at most. */
+  installedBytes: number | null;
   hasMagnet: boolean;
   /** Host of each https link; the position is `ipc.catalog.openLink`'s index. */
   directHosts: string[];
@@ -2970,7 +2974,7 @@ function isCatalogRefreshProgress(p: unknown): p is CatalogRefreshProgress {
 const CATALOG_TOOL_EVENT = "vanta://catalog-tool";
 
 function isCatalogToolStep(p: unknown): p is CatalogToolStep {
-  return isRecord(p) && (p.phase === "downloading" || p.phase === "reading" || p.phase === "storing") && typeof p.posts === "number" && (p.total === null || typeof p.total === "number");
+  return isRecord(p) && (p.phase === "downloading" || p.phase === "reading" || p.phase === "storing") && typeof p.posts === "number" && (p.total === null || typeof p.total === "number") && (p.games === null || typeof p.games === "number");
 }
 
 /** Mirrors `catalog::covers::COVERS_UPDATED_EVENT`. */
