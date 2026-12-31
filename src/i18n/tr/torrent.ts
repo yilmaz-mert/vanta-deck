@@ -121,6 +121,7 @@ export const torrent = {
   },
   disk: {
     pickFolder: "İndirme klasörünü seç",
+    pickFilmFolder: "Film klasörünü seç",
     free: "boş",
     almostFull: " — sürücü neredeyse dolu",
     readingFree: "boş alan okunuyor…",
@@ -167,6 +168,18 @@ export const torrent = {
     lacks: (name: string, n: number, automatic: boolean) =>
       `${n > 1 ? `Oyunun ${n} dosyası seçili değil. Böyle kalırsa` : `${name} oyunun kendi dosyası gibi görünüyor. O olmadan`} ${automatic ? "Vanta oyunu kendiliğinden kuramaz." : "oyun kurulamayabilir."}`,
     lacksShort: "Oyunun bir dosyası seçili değil",
+    /** A film or series: its files by what they are. */
+    media: {
+      episode: (n: number): string => (n === 1 ? "Bölüm" : "Bölümler"),
+      film: () => "Film",
+      /** Several videos whose names have no episode number. */
+      videos: () => "Videolar",
+      subtitle: "Altyazılar",
+      other: "Diğer",
+      hint: "İstemediğin dosyaları çıkarabilirsin.",
+      discs: "Bir disk ancak bütün dosyalarıyla açılır. İstemediğin diski çıkarabilirsin.",
+      whole: "Disk ancak bütün dosyalarıyla açılır, o yüzden hepsi iner.",
+    },
     more: (n: number) => `ve ${n} dosya daha`,
     clearSelection: "Seçimi temizle",
     selectAll: "Tümünü seç",
@@ -183,6 +196,10 @@ export const torrent = {
     folderHint: "Her torrent bu klasörde kendi adını taşıyan yeni bir klasöre iner. Sistem klasörleri seçilemez.",
     isDefault: "(varsayılan)",
     resetDefault: "Varsayılana dön",
+    filmFolder: "Film klasörü",
+    filmFolderHint: "Filmler ve diziler bu klasöre iner. Oyunlar indirme klasöründe kalır.",
+    likeDownloads: "(indirme klasörüyle aynı)",
+    useDownloads: "İndirme klasörünü kullan",
     seed: "Tamamlanınca paylaşmaya devam et",
     seedHint: "Kapalıyken biten indirme paylaşılmaz; dosyaları serbest kalır ve indirme Tamamlananlar'a geçer. Açıkken sen durdurana kadar başkalarına gönderilir.",
     speedLimit: "Hız sınırı",
@@ -215,6 +232,8 @@ export const torrent = {
     readyInLibrary: "Oynanmaya hazır, kütüphanende",
     archive: "Arşiv olarak indi; klasörü açıp içindekileri çıkar",
     unknown: "Kurulum dosyası ya da oyun bulunamadı",
+    video: "İzlenmeye hazır, klasöründe",
+    disc: "Disk kopyası, dosyaları klasöründe",
     openFolder: "Klasörü aç",
     moveReady: "Oyun klasörüne taşı",
     movingBadge: "Taşınıyor",
@@ -241,6 +260,10 @@ export const torrent = {
     suggestedHint: "Vanta'nın önerisi: klasör kurulurken açılır. Seçtiğin klasör sonraki oyun için hatırlanır.",
     /** How big the game gets is only an estimate until its files are here. */
     tight: "Kurulum için yer yetmeyebilir. Oyunun boyutu inmeden kesin bilinmez, genelde indirmenin en az iki katıdır.",
+    watchable: "İnince izlenebilir",
+    watchableHint: "Kurulacak bir şey yok. İnince İndirmeler'deki kartından klasörünü açarsın.",
+    disc: "Disk kopyası",
+    discHint: "Film, diskteki klasörleriyle birlikte iner. İnince İndirmeler'deki kartından klasörünü açarsın.",
     noSetup: "Bu indirmede kurulum dosyası yok",
     noSetupHint: "İnince İndirmeler'deki kartı sıradaki adımı gösterir: oyun klasörüne taşımak ya da indirilen klasörü açmak.",
     ownWindow: "Bu oyun kendi penceresinde kurulur",
@@ -314,6 +337,7 @@ export const torrent = {
     dropped: {
       archive: "İndirme bitti. İçinde yalnızca arşiv var; klasörü açıp dosyaları çıkarman gerekiyor.",
       ready: "İndirme bitti. Oyun zaten oynanmaya hazır; kurulacak bir şey yok.",
+      video: "Bu bir film ya da dizi; kurulacak bir şey yok.",
       unknown: "İndirme bitti, ama içinde kurulum dosyası ya da oyun bulunamadı.",
     },
     actions: { cancel: "Vazgeç", allow: "İzin ver ve kur", retry: "Yeniden dene", makeRoom: "Yer aç", install: "Kur", details: "Ayrıntı", watch: "İzle", openGame: "Oyuna git", addToLibrary: "Kütüphaneye ekle" },

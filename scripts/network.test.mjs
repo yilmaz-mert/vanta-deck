@@ -1,5 +1,6 @@
 // Run with `pnpm test`: the DNS tab's rules and the Phase 3 words in both languages.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { alreadyApplied, customInput, EMPTY_FORM, formOf, probeOf, refusedField, shownAdapter, suggestedProfile } from "../src/features/network/dns-view.ts";
 import { en } from "../src/i18n/en/index.ts";
@@ -80,6 +81,9 @@ test("every provider, state and warning has a text in both languages", () => {
   }
   // The sidebar: plain groups, no roadmap phases.
   assert.deepEqual([tr.shell.groups, en.shell.groups], [{ games: "Oyunlar", system: "Sistem" }, { games: "Games", system: "System" }]);
+  const nav = readFileSync(new URL("../src/app/navigation.ts", import.meta.url), "utf8").split("NAV_GROUPS")[1] ?? "";
+  const order = [...nav.matchAll(/\bid: "([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, ["top", "overview", "downloads", "games", "library", "cloud-save", "catalog", "system", "hardware", "network", "maintenance"]);
   assert.deepEqual([tr.shell.pages.network, tr.shell.pages.hardware], ["Ağ", "Donanım & Fanlar"]);
   assert.deepEqual([en.shell.pages.network, en.shell.pages.hardware], ["Network", "Hardware & Fans"]);
 });

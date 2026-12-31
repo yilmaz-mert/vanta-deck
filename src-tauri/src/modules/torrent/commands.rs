@@ -57,11 +57,11 @@ pub async fn torrent_retry_auto_install(torrents: State<'_, Torrents>, id: i64) 
     torrents.retry_auto_install(id).await
 }
 
-/// The room for a new download (`None` = the settings' folder). Reads only;
-/// refuses a folder `torrent_add` would refuse.
+/// The room for a new download (`None` = the settings' folder, the one for
+/// films with `film`). Reads only; refuses a folder `torrent_add` would refuse.
 #[tauri::command]
-pub async fn torrent_destination_space(torrents: State<'_, Torrents>, destination: Option<String>) -> AppResult<DestinationSpace> {
-    torrents.destination_space(destination).await
+pub async fn torrent_destination_space(torrents: State<'_, Torrents>, destination: Option<String>, film: bool) -> AppResult<DestinationSpace> {
+    torrents.destination_space(destination, film).await
 }
 
 /// Tries every download; an error (`torrent.notPaused { count }`) says how

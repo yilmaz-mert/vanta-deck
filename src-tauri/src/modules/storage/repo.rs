@@ -32,9 +32,10 @@ pub fn games(c: &Connection) -> AppResult<Vec<GameRow>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// The torrent download folder the user chose; `None` = the default one.
-pub fn download_dir(c: &Connection) -> AppResult<Option<String>> {
-    Ok(c.query_row("SELECT download_dir FROM torrent_settings WHERE id = 1", [], |r| r.get(0))?)
+/// The torrent download folder the user chose (`None` = the default one), and
+/// the one for films (`None` = the same).
+pub fn download_dirs(c: &Connection) -> AppResult<(Option<String>, Option<String>)> {
+    Ok(c.query_row("SELECT download_dir, media_dir FROM torrent_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))?)
 }
 
 #[cfg(test)]
@@ -53,9 +54,9 @@ mod tests {
             )?;
             let games = games(c)?;
             assert_eq!((games[0].install_dir.as_str(), games[0].added_at, games[0].last_played_at), ("C:\\H", 5, Some(99)));
-            assert_eq!(download_dir(c)?, None, "default folder");
-            c.execute("UPDATE torrent_settings SET download_dir = 'D:\\T'", [])?;
-            assert_eq!(download_dir(c)?.as_deref(), Some("D:\\T"));
+            assert_eq!(download_dirs(c)?, (None, None), "default folder");
+            c.execute("UPDATE torrent_settings SET download_dir = 'D:\\T', media_dir = 'E:\\F'", [])?;
+            assert_eq!(download_dirs(c)?, (Some("D:\\T".into()), Some("E:\\F".into())));
             Ok(())
         })
     }

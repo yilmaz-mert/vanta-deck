@@ -109,6 +109,7 @@ impl NotLoaded {
             error: Some(self.why),
             pieces: Vec::new(),
             piece_count: 0,
+            content: None,
             install_plan: None,
         }
     }

@@ -7,9 +7,9 @@ import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
-import { dialogs } from "@/lib/tauri";
+import { dialogs, type TorrentSettingsInput } from "@/lib/tauri";
 
-/** Settings tab "İndirmeler": download folder, seeding and speed limits. */
+/** Settings tab "İndirmeler": the folders for downloads and films, seeding and speed limits. */
 export function DownloadsSettingsSection() {
   const t = useT();
   const s = t.torrent.settings;
@@ -17,9 +17,9 @@ export function DownloadsSettingsSection() {
 
   useEffect(() => loadTorrentSettings(), []);
 
-  const pick = async () => {
-    const dir = await dialogs.pickFolder(t.torrent.disk.pickFolder);
-    if (dir) await updateTorrentSettings({ downloadDir: dir });
+  const pick = async (title: string, patch: (dir: string) => Partial<TorrentSettingsInput>) => {
+    const dir = await dialogs.pickFolder(title);
+    if (dir) await updateTorrentSettings(patch(dir));
   };
 
   return (
@@ -27,29 +27,26 @@ export function DownloadsSettingsSection() {
       <PanelHeader title={s.title} />
       <div className="flex flex-col gap-5 px-5 pt-2 pb-5">
         <div data-setting="download-folder">
-          <p className="text-[13px] font-medium text-foreground">{s.folder}</p>
-          <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
-            {s.folderHint}
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="numeric min-w-0 flex-1 truncate text-[13px] text-foreground select-text" title={settings?.downloadDir}>
-              {settings?.downloadDir ?? "…"}
-              {settings?.isDefault ? <span className="ml-2 text-faint">{s.isDefault}</span> : null}
-            </span>
-            <Button size="sm" onClick={() => void pick()} disabled={!settings}>
-              <FolderInput />
-              {t.common.change}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!settings || settings.isDefault}
-              onClick={() => void updateTorrentSettings({ downloadDir: null })}
-            >
-              <RotateCcw />
-              {s.resetDefault}
-            </Button>
-          </div>
+          <FolderSetting
+            title={s.folder}
+            hint={s.folderHint}
+            path={settings?.downloadDir}
+            unset={settings?.isDefault ? s.isDefault : null}
+            reset={s.resetDefault}
+            onPick={() => pick(t.torrent.disk.pickFolder, (dir) => ({ downloadDir: dir }))}
+            onReset={() => updateTorrentSettings({ downloadDir: null })}
+          />
+        </div>
+        <div data-setting="film-folder" className="border-t border-hairline pt-4">
+          <FolderSetting
+            title={s.filmFolder}
+            hint={s.filmFolderHint}
+            path={settings?.mediaDir}
+            unset={settings?.mediaIsDefault ? s.likeDownloads : null}
+            reset={s.useDownloads}
+            onPick={() => pick(t.torrent.disk.pickFilmFolder, (dir) => ({ mediaDir: dir }))}
+            onReset={() => updateTorrentSettings({ mediaDir: null })}
+          />
         </div>
         <div data-setting="download-seed" className="flex items-center gap-6 border-t border-hairline pt-4">
           <div className="min-w-0 flex-1">
@@ -95,6 +92,43 @@ export function DownloadsSettingsSection() {
         </div>
       </div>
     </Panel>
+  );
+}
+
+interface FolderSettingProps {
+  title: string;
+  hint: string;
+  /** `undefined` while the settings are read. */
+  path: string | undefined;
+  /** What an unchosen folder is; `null` = the user chose one. */
+  unset: string | null;
+  /** The button back to the unchosen one. */
+  reset: string;
+  onPick: () => Promise<unknown>;
+  onReset: () => Promise<unknown>;
+}
+
+function FolderSetting({ title, hint, path, unset, reset, onPick, onReset }: FolderSettingProps) {
+  const t = useT();
+  return (
+    <>
+      <p className="text-[13px] font-medium text-foreground">{title}</p>
+      <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">{hint}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="numeric min-w-0 flex-1 truncate text-[13px] text-foreground select-text" title={path}>
+          {path ?? "…"}
+          {unset !== null ? <span className="ml-2 text-faint">{unset}</span> : null}
+        </span>
+        <Button size="sm" onClick={() => void onPick()} disabled={path === undefined} aria-label={`${title}: ${t.common.change}`}>
+          <FolderInput />
+          {t.common.change}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={path === undefined || unset !== null} onClick={() => void onReset()}>
+          <RotateCcw />
+          {reset}
+        </Button>
+      </div>
+    </>
   );
 }
 

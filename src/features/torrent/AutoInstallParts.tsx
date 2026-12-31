@@ -4,7 +4,7 @@
  * chain on a finished download's card. Rust runs the chain; what each stage
  * looks like is decided in `auto-install-view.ts`.
  */
-import { Check, CircleAlert, CircleCheck, Eye, FolderInput, HardDrive, Hourglass, ListChecks, PackageCheck, PackageOpen, RotateCcw, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, Disc3, Eye, Film, FolderInput, HardDrive, Hourglass, ListChecks, PackageCheck, PackageOpen, RotateCcw, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { notify } from "@/app/notices";
 import { formatEta, formatSize, retryAutoInstall, useTorrents } from "@/app/torrents";
@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { Dot, Dotted, Rich } from "@/i18n/rich";
 import { formatPercent, plainSize } from "@/lib/format";
-import { type AutoInstallView, dialogs, errorMessage, type InstallPlan, type InstallTarget, ipc, type TorrentRow } from "@/lib/tauri";
+import { type AutoInstallView, dialogs, errorMessage, type FilmContent, type InstallPlan, type InstallTarget, ipc, type TorrentRow } from "@/lib/tauri";
 import { installBarState, installRatio, neverLoaded } from "@/lib/torrent-summary";
 import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
@@ -125,17 +125,19 @@ function Option({ checked, onChange, disabled, hint, value, children }: { checke
 
 /**
  * Design A: a switch in the dialog's body; its options open under it. Without
- * a repack in the download (`installer`) there is nothing to switch on: it
- * says what comes next instead, in the same room.
+ * a repack in the download (`installer`), or with a film (`content`), there is
+ * nothing to switch on: it says what comes next instead, in the same room.
  */
 export function AutoInstallSection({
   choice,
+  content,
   installer,
   setupBytes,
   tight,
   disabled,
 }: {
   choice: AutoInstallChoice;
+  content: FilmContent | null;
   installer: "repack" | "own" | null;
   /** `null` until the file list is there. */
   setupBytes: number | null;
@@ -150,16 +152,21 @@ export function AutoInstallSection({
     choice.setOn(on);
     if (on) revealSoon(options);
   };
-  const wanted = installer === "repack";
-  const [title, intro] = wanted ? [a.title, a.intro] : installer === "own" ? [a.ownWindow, a.ownWindowHint] : [a.noSetup, a.noSetupHint];
+  const wanted = content === null && installer === "repack";
+  const [title, intro, Icon] =
+    content === "video"
+      ? [a.watchable, a.watchableHint, Film]
+      : content === "disc"
+        ? [a.disc, a.discHint, Disc3]
+        : installer === "repack"
+          ? [a.title, a.intro, PackageCheck]
+          : installer === "own"
+            ? [a.ownWindow, a.ownWindowHint, PackageOpen]
+            : [a.noSetup, a.noSetupHint, PackageOpen];
   return (
     <div className="mt-4 border-t border-hairline pt-4">
       <div className="flex items-start gap-3">
-        {wanted ? (
-          <PackageCheck className={cn("mt-px size-4 shrink-0", choice.on ? "text-brand" : "text-muted-foreground")} aria-hidden />
-        ) : (
-          <PackageOpen className="mt-px size-4 shrink-0 text-muted-foreground" aria-hidden />
-        )}
+        <Icon className={cn("mt-px size-4 shrink-0", wanted && choice.on ? "text-brand" : "text-muted-foreground")} aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium text-foreground">{title}</p>
           <p className="mt-0.5 min-h-[2lh] text-[12px] leading-relaxed text-muted-foreground">{intro}</p>

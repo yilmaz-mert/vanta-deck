@@ -1,9 +1,8 @@
-import { Check, CircleAlert, CircleCheck, Eye, FileArchive, FolderInput, FolderOpen, Gamepad2, HardDrive, LibraryBig, ListChecks, ListX, PackageOpen, Trash2 } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, Disc3, Eye, FileArchive, Film, FolderInput, FolderOpen, Gamepad2, HardDrive, LibraryBig, ListChecks, ListX, PackageOpen, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { requestScan, useLibrary } from "@/app/library";
-import { notify } from "@/app/notices";
 import { useReadyMove } from "@/app/ready-move";
-import { formatSize, useTorrents } from "@/app/torrents";
+import { formatSize, openCompletedFolder, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { InstallLine } from "@/components/game/InstallLine";
@@ -15,7 +14,7 @@ import { dateFormat, useT } from "@/i18n";
 import { Dot, Rich } from "@/i18n/rich";
 import { moveRatio } from "@/lib/folder-move";
 import { formatPercent, plainSize } from "@/lib/format";
-import { type CompletedDownload, errorMessage, type InstallProgress, ipc } from "@/lib/tauri";
+import type { CompletedDownload, InstallProgress } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { ChainBadge, ChainBody } from "./AutoInstallParts";
 import { isChainBusy } from "./auto-install-view";
@@ -26,8 +25,6 @@ import { whyStopped } from "./install-view";
 import { holdsLibraryGame, sharesFolder } from "./library-game";
 import { RemoveCompletedDialog } from "./RemoveCompletedDialog";
 import { useInstalledGame } from "./use-installed-game";
-
-const fail = (title: string) => (e: unknown) => notify({ tone: "error", title, message: errorMessage(e) });
 
 const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
 
@@ -68,6 +65,9 @@ export function CompletedDownloads({ items, onInstall }: { items: CompletedDownl
   );
 }
 
+/** The cards whose one step is to open their folder. */
+const TO_OPEN = { video: Film, disc: Disc3, archive: FileArchive, unknown: FileArchive } as const;
+
 type Games = readonly { installDir: string; exePath: string }[];
 
 const stateOf = (item: CompletedDownload, install: InstallProgress | null, movingId: number | null, games: Games): CardState =>
@@ -95,7 +95,6 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
   const chainBusy = chain !== null && (isChainBusy(chain.stage) || chain.stage === "permission");
   const busy = running || verifying || moving || chainBusy || state === "settling";
   const working = running || moving;
-  const openFolder = () => void ipc.torrents.openCompletedFolder(item.id).catch(fail(t.notices.folderOpenFailed));
   // Remembered with the download, so it is known after a restart too.
   const installed = item.installed;
   // An installed card says when it was installed, its tooltip where. The download's own numbers are there too: its size beside "Installed" read as the game's.
@@ -147,14 +146,14 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {/* Not where the foot's own button says it. */}
-          {state === "archive" || state === "unknown" ? null : (
+          {state in TO_OPEN ? null : (
             <Button
               size="icon"
               variant="ghost"
               aria-label={t.page.openFolder}
               title={t.page.openFolder}
               disabled={!item.present}
-              onClick={openFolder}
+              onClick={() => openCompletedFolder(item.id)}
             >
               <FolderOpen />
             </Button>
@@ -354,19 +353,26 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
           {c.ready}
         </CardFoot>
       );
-    default:
+    case "video":
+    case "disc":
+    case "archive":
+    case "unknown": {
+      const Icon = TO_OPEN[state];
       return (
         <CardFoot
-          icon={<FileArchive aria-hidden />}
+          icon={<Icon className={cn(state === "video" && "text-brand")} aria-hidden />}
           actions={
-            <Button size="sm" onClick={() => void ipc.torrents.openCompletedFolder(item.id).catch(fail(t.notices.folderOpenFailed))}>
+            <Button size="sm" onClick={() => openCompletedFolder(item.id)}>
               <FolderOpen />
               {c.openFolder}
             </Button>
           }
         >
-          {state === "archive" ? c.archive : c.unknown}
+          {c[state]}
         </CardFoot>
       );
+    }
+    case "chain":
+      return null;
   }
 }

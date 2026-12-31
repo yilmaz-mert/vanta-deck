@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 
-use super::model::Preview;
+use super::model::{Content, Preview};
+use super::payload;
 use crate::core::error::{AppError, AppResult};
 
 /// Previews open at the same time.
@@ -33,6 +34,13 @@ pub struct Ready {
 }
 
 impl Ready {
+    /// What the chosen files are (`None` = all of them), told as for the whole.
+    pub fn chosen_content(&self, selected: Option<&[usize]>) -> Option<Content> {
+        let Some(selected) = selected else { return self.preview.content };
+        let chosen = selected.iter().filter_map(|position| self.preview.files.get(*position));
+        payload::content_of(chosen.map(|file| (file.path.as_str(), file.bytes)))
+    }
+
     /// The torrent file indices to pass to the engine for the user's choice
     /// of preview positions. `None` (everything) stays `None`; an empty choice
     /// or a position outside the list is refused.
@@ -126,11 +134,12 @@ impl Inspections {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::PreviewFile;
     use super::*;
 
     fn ready(name: &str) -> Ready {
         Ready {
-            preview: Preview { name: name.into(), total_bytes: 1, file_count: 1, files: vec![], destination: "D:\\x".into() },
+            preview: Preview { name: name.into(), total_bytes: 1, file_count: 1, files: vec![], content: None, destination: "D:\\x".into() },
             torrent: vec![1, 2, 3],
             info_hash: "00".into(),
             file_indices: vec![0],
@@ -155,6 +164,16 @@ mod tests {
         assert!(matches!(r.only_files(Some(vec![0, 4])), Err(AppError::InvalidInput(_))), "outside the list");
         assert!(r.only_files(Some(vec![usize::MAX])).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_choice_that_leaves_only_the_film_is_a_film() {
+        let file = |path: &str, bytes| PreviewFile { path: path.into(), bytes };
+        let mut game = four_files();
+        game.preview.files = vec![file("setup.exe", 5), file("fg-01.bin", 9_000), file("Making of.mkv", 700), file("read.txt", 1)];
+        assert_eq!(game.chosen_content(None), None);
+        assert_eq!(game.chosen_content(Some(&[0, 1, 2])), None);
+        assert_eq!(game.chosen_content(Some(&[2, 3])), Some(Content::Video));
     }
 
     #[test]

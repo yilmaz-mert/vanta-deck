@@ -27,6 +27,17 @@ pub struct PreviewFile {
     pub bytes: u64,
 }
 
+/// What a download is when it is no game (`payload::content_of`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Content {
+    /// A film, or episodes: played as they are.
+    Video,
+    /// A copy of a film disc (`BDMV`, `VIDEO_TS`): one film in many files that
+    /// only make sense together.
+    Disc,
+}
+
 /// What a torrent holds, shown before anything is downloaded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +47,8 @@ pub struct Preview {
     pub file_count: usize,
     /// The first [`PREVIEW_FILES`] files.
     pub files: Vec<PreviewFile>,
+    /// A film, by all of its files; `None` = a game, or nothing we know.
+    pub content: Option<Content>,
     /// The folder it will go into unless the user picks another one.
     pub destination: String,
 }
@@ -166,6 +179,9 @@ pub struct TorrentRow {
     pub pieces: Vec<u8>,
     /// Pieces the map stands for (`0` without a map): hover shows ranges.
     pub piece_count: u32,
+    /// A film: there is nothing to install. `None` also while its files are
+    /// not known yet.
+    pub content: Option<Content>,
     /// "Bitince kur": what happens once it finishes (Step 16.17).
     pub install_plan: Option<PlannedInstall>,
 }
@@ -258,6 +274,8 @@ pub enum PlanDrop {
     Archive,
     /// The game is ready to play.
     Ready,
+    /// A film or series, or a disc copy: there is nothing to install.
+    Video,
     /// No installer and no game was found.
     Unknown,
 }
@@ -374,7 +392,20 @@ pub enum PayloadKind {
     Ready,
     /// `rar`, `7z`, `zip`, `iso`…: the user unpacks it.
     Archive,
+    /// A film or episodes. Whatever program lies beside them is never offered.
+    Video,
+    /// A copy of a film disc: only its folder is opened.
+    Disc,
     Unknown,
+}
+
+impl From<Content> for PayloadKind {
+    fn from(content: Content) -> Self {
+        match content {
+            Content::Video => Self::Video,
+            Content::Disc => Self::Disc,
+        }
+    }
 }
 
 /// An installer found in a finished download.
@@ -856,6 +887,10 @@ pub struct TorrentSettings {
     pub download_dir: String,
     /// `true` while no folder was chosen: `Downloads\Vanta Deck`.
     pub is_default: bool,
+    /// The folder films and series go into (resolved).
+    pub media_dir: String,
+    /// `true` while none was chosen: the same folder as every download.
+    pub media_is_default: bool,
     /// Keep uploading once complete. Off by default.
     pub seed_on_complete: bool,
     /// Download speed limit in KiB/s; `None` = unlimited.
@@ -869,6 +904,9 @@ pub struct TorrentSettings {
 pub struct TorrentSettingsInput {
     /// `None` = back to the default folder.
     pub download_dir: Option<String>,
+    /// `None` = films go where the other downloads go. Sent every time: left
+    /// out, it would forget the user's folder.
+    pub media_dir: Option<String>,
     pub seed_on_complete: bool,
     /// KiB/s; `None` or `0` = unlimited; above [`MAX_LIMIT_KBPS`] is refused.
     #[serde(default)]

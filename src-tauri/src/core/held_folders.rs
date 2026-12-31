@@ -5,7 +5,10 @@
 //! - [`HeldFolders::watch`]: a module's `init` hands in a function that lists
 //!   the folders it uses now. Nothing is copied here, so nothing can go stale.
 //! - [`HeldFolders::current`] (blocking: a source may read the database).
-//! - [`Held::blocks`]: whether one of them stands in the way of deleting a folder.
+//! - [`Held::blocks`]: whether one of them stands in the way of deleting a
+//!   folder. The torrent module deletes file by file and asks its own question
+//!   (`torrent::played::ensure_unused`): there only [`Hold::InUse`] by another
+//!   module counts, so a use it has to respect is reported as one.
 //! - [`Holder`]: what uses the folder now, so that a refusal can say it.
 //!
 //! Like `core::busy`, this only knows the kinds of use, never the modules: the
@@ -47,6 +50,7 @@ pub enum Hold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
+    /// May be a single file: an episode that is being played.
     pub folder: PathBuf,
     pub hold: Hold,
 }

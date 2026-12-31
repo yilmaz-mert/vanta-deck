@@ -58,6 +58,22 @@ fn still_fresh(age: Duration, refresh: bool) -> bool {
     age < if refresh { JUST_MEASURED } else { SIZE_TTL }
 }
 
+/// `folders` without those that lie in another of them (or are the same one):
+/// nothing is counted twice.
+fn outermost(folders: Vec<PathBuf>) -> Vec<PathBuf> {
+    let parts = |path: &Path| -> Vec<String> { path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect() };
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for folder in folders {
+        let own = parts(&folder);
+        if kept.iter().any(|other| own.starts_with(&parts(other))) {
+            continue;
+        }
+        kept.retain(|other| !parts(other).starts_with(&own));
+        kept.push(folder);
+    }
+    kept
+}
+
 impl Storage {
     pub fn new(app: AppHandle, db: Db, data_dir: PathBuf) -> Self {
         Self {
@@ -82,26 +98,31 @@ impl Storage {
             return Ok(drives);
         }
         let games = self.game_sizes(refresh).await?;
-        let downloads = self.downloads_dir().await?;
+        let downloads = self.downloads_dirs().await?;
         let (downloads_bytes, app_data_bytes) = {
-            let measured = self.measure(vec![downloads.clone(), self.inner.data_dir.clone()], refresh).await;
-            (measured[0].unwrap_or(0), measured[1].unwrap_or(0))
+            let folders = downloads.iter().chain([&self.inner.data_dir]).cloned().collect();
+            let mut measured = self.measure(folders, refresh).await;
+            let app_data = measured.pop().flatten().unwrap_or(0);
+            (measured, app_data)
         };
         for drive in &mut drives {
             let on = |path: &Path| drive_of(path).is_some_and(|d| d.eq_ignore_ascii_case(&drive.mount));
             let games_bytes: u64 = games.iter().filter(|(g, _)| on(Path::new(&g.install_dir))).filter_map(|(_, s)| *s).sum();
-            let dl = if on(&downloads) { downloads_bytes } else { 0 };
+            let dl: u64 = downloads.iter().zip(&downloads_bytes).filter(|(dir, _)| on(dir)).filter_map(|(_, bytes)| *bytes).sum();
             let app = if on(&self.inner.data_dir) { app_data_bytes } else { 0 };
             drive.breakdown = Some(breakdown(drive.total_bytes, drive.free_bytes, games_bytes, dl, app));
         }
         Ok(drives)
     }
 
-    async fn downloads_dir(&self) -> AppResult<PathBuf> {
-        match self.inner.db.run(|c| repo::download_dir(c)).await? {
-            Some(dir) => Ok(PathBuf::from(dir)),
-            None => Ok(self.inner.app.path().download_dir()?.join(DEFAULT_DOWNLOADS_SUBFOLDER)),
-        }
+    /// The folders downloads go into, none inside another.
+    async fn downloads_dirs(&self) -> AppResult<Vec<PathBuf>> {
+        let (downloads, films) = self.inner.db.run(|c| repo::download_dirs(c)).await?;
+        let downloads = match downloads {
+            Some(dir) => PathBuf::from(dir),
+            None => self.inner.app.path().download_dir()?.join(DEFAULT_DOWNLOADS_SUBFOLDER),
+        };
+        Ok(outermost([Some(downloads), films.map(PathBuf::from)].into_iter().flatten().collect()))
     }
 
     // ── Games ────────────────────────────────────────────────────────────
@@ -335,6 +356,16 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
 mod tests {
     use super::*;
     use crate::core::test_support::{junction, scratch};
+
+    #[test]
+    fn a_film_folder_inside_the_download_folder_is_counted_once() {
+        let kept = |folders: &[&str]| outermost(folders.iter().map(PathBuf::from).collect());
+        let as_paths = |folders: &[&str]| folders.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(kept(&[r"D:\Downloads", r"E:\Films"]), as_paths(&[r"D:\Downloads", r"E:\Films"]));
+        assert_eq!(kept(&[r"D:\Downloads", r"d:\downloads\Films"]), as_paths(&[r"D:\Downloads"]));
+        assert_eq!(kept(&[r"D:\Media\Downloads", r"D:\Media\"]), as_paths(&[r"D:\Media\"]));
+        assert_eq!(kept(&[r"D:\Down", r"D:\Downloads"]).len(), 2, "a neighbour");
+    }
 
     #[test]
     fn measuring_again_walks_once_for_two_askers() {

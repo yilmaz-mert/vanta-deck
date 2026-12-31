@@ -92,6 +92,7 @@ export async function updateTorrentSettings(patch: Partial<TorrentSettingsInput>
   try {
     const settings = await ipc.torrents.setSettings({
       downloadDir: current.isDefault ? null : current.downloadDir,
+      mediaDir: current.mediaIsDefault ? null : current.mediaDir,
       seedOnComplete: current.seedOnComplete,
       downloadLimitKbps: current.downloadLimitKbps,
       uploadLimitKbps: current.uploadLimitKbps,
@@ -244,6 +245,8 @@ export function completedNotices(before: readonly CompletedDownload[] | null, up
       case "finished":
         return finished(news, update.items, live);
       case "dropped":
+        // Nothing went wrong with a film: it is told as finished.
+        if (news.why === "video") return { tone: "success", title: getT().torrent.notices.finished(gameName(news.name, update.items)), message: a.dropped.video, kind: "download", subject: news.name, action: toDownloads() };
         return { tone: "info", title: a.notices.dropped(gameName(news.name, update.items)), message: a.dropped[news.why], kind: "download", subject: news.name };
       case "chain":
         return chainEnded(news.item, news.notice);
@@ -273,8 +276,11 @@ function finished({ id, name, planned }: { id: number; name: string; planned: bo
       return { ...base, message: n.finishedInstall, action: { label: t.auto.actions.install, run: open } };
     case "place":
       return { ...base, message: t.completed.ready, action: { label: t.completed.moveReady, run: open } };
-    default:
-      return { ...base, message: item?.kind === "archive" ? t.completed.archive : item?.kind === "unknown" ? t.completed.unknown : undefined, action: toDownloads() };
+    default: {
+      const kind = item?.kind;
+      if (kind === "video" || kind === "disc") return { ...base, message: t.completed[kind], action: { label: t.completed.openFolder, run: () => openCompletedFolder(id) } };
+      return { ...base, message: kind === "archive" || kind === "unknown" ? t.completed[kind] : undefined, action: toDownloads() };
+    }
   }
 }
 
@@ -385,6 +391,10 @@ function chainEnded(item: CompletedDownload, notice: ChainNotice): Omit<Notice, 
     }
   }
 }
+
+/** A finished download's folder in Explorer. */
+export const openCompletedFolder = (id: number): void =>
+  void ipc.torrents.openCompletedFolder(id).catch((e: unknown) => notify({ tone: "error", title: getT().torrent.notices.folderOpenFailed, message: errorMessage(e) }));
 
 /** "Dosya kilidini bırak": a finished torrent leaves the engine (files kept). */
 export async function releaseTorrent(id: number): Promise<CompletedDownload | null> {

@@ -32,6 +32,9 @@ export type CardState =
   | "install"
   | "place"
   | "archive"
+  /** A film or series, or a copy of a film disc: only its folder to open. */
+  | "video"
+  | "disc"
   | "unknown";
 
 type Item = Pick<CompletedDownload, "present" | "kind" | "setups" | "installed" | "inPlace" | "holdsGame" | "autoInstall">;
@@ -53,6 +56,8 @@ export function cardState(item: Item, run: Run | null, moving: boolean, played: 
   if (item.inPlace) return "inPlace";
   if (item.installed !== null) return "installed";
   if (item.holdsGame || (item.kind === "ready" && played)) return "inPlace";
+  // Before the installers: one beside a film is never offered.
+  if (item.kind === "video" || item.kind === "disc") return item.kind;
   if (item.setups.length > 0) return "install";
   return item.kind === "ready" ? "place" : item.kind === "archive" ? "archive" : "unknown";
 }

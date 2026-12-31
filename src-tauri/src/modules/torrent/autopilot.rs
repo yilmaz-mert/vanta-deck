@@ -217,6 +217,7 @@ pub fn installs_alone(kind: PayloadKind) -> Result<(), Halt> {
         PayloadKind::Installer => Err(Halt::Stop(Stop::OwnSetup)),
         PayloadKind::Archive => Err(Halt::Drop(PlanDrop::Archive)),
         PayloadKind::Ready => Err(Halt::Drop(PlanDrop::Ready)),
+        PayloadKind::Video | PayloadKind::Disc => Err(Halt::Drop(PlanDrop::Video)),
         PayloadKind::Unknown => Err(Halt::Drop(PlanDrop::Unknown)),
     }
 }
@@ -822,7 +823,7 @@ mod tests {
 
     #[test]
     fn a_download_that_installs_nothing_keeps_no_chain() {
-        for (kind, why) in [(PayloadKind::Archive, PlanDrop::Archive), (PayloadKind::Ready, PlanDrop::Ready), (PayloadKind::Unknown, PlanDrop::Unknown)] {
+        for (kind, why) in [(PayloadKind::Archive, PlanDrop::Archive), (PayloadKind::Ready, PlanDrop::Ready), (PayloadKind::Video, PlanDrop::Video), (PayloadKind::Disc, PlanDrop::Video), (PayloadKind::Unknown, PlanDrop::Unknown)] {
             // Seen as it finishes.
             let mut pilot = Autopilot::default();
             pilot.set_plan("h1", plan(true, true));

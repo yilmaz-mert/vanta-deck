@@ -123,6 +123,7 @@ mod tests {
             error: None,
             pieces: Vec::new(),
             piece_count: 0,
+            content: None,
             install_plan: None,
         }
     }

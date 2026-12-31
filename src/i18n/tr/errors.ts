@@ -21,9 +21,10 @@ export const errors = {
     "Kütüphanendeki bir oyun bu indirmenin klasöründen çalışıyor; hiçbir şey silinmedi. Oyunu silmek istersen önce indirmeyi listeden çıkar, sonra oyunun sayfasında «Oyunu sil»e bas.",
   sharedFolder:
     "Listedeki başka bir indirme de bu klasörü kullanıyor; hiçbir şey silinmedi. Artık istemediğini dosyalarını silmeden listeden çıkar, sonra yeniden dene.",
+  inUseSaves: "Bu klasördeki oyunun kayıtları yedekleniyor ya da geri yükleniyor; hiçbir şey silinmedi. Kendiliğinden biter, birazdan yeniden dene.",
   driveMissing: "Dosyaların bulunduğu sürücü bağlı değil. Sürücüyü bağlayıp yeniden dene.",
   filesKept: "Kalan dosyalar başka bir programda açık olabilir. İndirme Tamamlananlar'da duruyor; dosyalarını oradan yeniden silebilirsin.",
-  filesLeft: "İndirme listeden çıktı. Kalan dosyalar indirme klasöründe duruyor; oradan elle silebilirsin.",
+  filesLeft: "İndirme listeden çıktı. Kalan dosyalar indirildikleri klasörde duruyor; oradan elle silebilirsin.",
   notPaused: (count: number) => `${count} indirme duraklatılamadı`,
   notResumed: (count: number) => `${count} indirme sürdürülemedi`,
   /** Stands in the game's row until a restore or a backup of it went through. */

@@ -56,6 +56,8 @@ export function chainNotices<T extends { id: number; autoInstall: Pick<AutoInsta
 /** What a finished download needs from the user: its installer, a place for a ready game, or a look at its card. */
 export function wayOn(item: Pick<CompletedDownload, "present" | "inPlace" | "holdsGame" | "installed" | "autoInstall" | "setups" | "kind">): "install" | "place" | "look" {
   if (!item.present || item.inPlace || item.holdsGame || item.installed !== null || item.autoInstall !== null) return "look";
+  // An installer beside a film is none of its own business.
+  if (item.kind === "video" || item.kind === "disc") return "look";
   if (item.setups.length > 0) return "install";
   return item.kind === "ready" ? "place" : "look";
 }

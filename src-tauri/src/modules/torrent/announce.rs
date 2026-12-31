@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 
 use super::installer::suggested_name;
-use super::model::{AfterDownload, AutoInstallStage as Stage, AutoInstallStop as Stop, JustFinished, PlanDrop, PlanDropped};
+use super::model::{AfterDownload, AutoInstallStage as Stage, AutoInstallStop as Stop, JustFinished, PayloadKind, PlanDrop, PlanDropped};
 use crate::core::appearance::Locale;
 use crate::core::event_bus::InstallLibraryOutcome;
 
@@ -28,6 +28,7 @@ use crate::core::event_bus::InstallLibraryOutcome;
 pub struct Card<'a> {
     pub id: i64,
     pub name: &'a str,
+    pub kind: PayloadKind,
     pub chain: Option<Chain>,
 }
 
@@ -39,10 +40,20 @@ pub struct Chain {
     pub library: Option<InstallLibraryOutcome>,
 }
 
+/// What comes after a download that finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// It installs by itself.
+    Install,
+    /// The user goes on from its card.
+    User,
+    /// A film: nothing to install.
+    Film,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
-    /// `planned`: it installs by itself next.
-    Finished { name: String, planned: bool },
+    Finished { name: String, next: Next },
     /// Its plan was let go: nothing in it installs. Also says that it finished.
     PlanDropped { name: String, why: PlanDrop },
     Installed { name: String, library: Option<InstallLibraryOutcome> },
@@ -70,7 +81,13 @@ pub struct Announcer {
 
 impl Announcer {
     pub fn seen(&mut self, cards: &[Card<'_>], just_finished: &[JustFinished], plans_dropped: &[PlanDropped]) -> Vec<News> {
-        let mut news: Vec<News> = just_finished.iter().map(finished).collect();
+        let mut news: Vec<News> = just_finished
+            .iter()
+            .map(|done| {
+                let film = cards.iter().any(|card| card.id == done.id && matches!(card.kind, PayloadKind::Video | PayloadKind::Disc));
+                finished(done, film)
+            })
+            .collect();
         news.extend(plans_dropped.iter().map(|plan| News::PlanDropped { name: plan.name.clone(), why: plan.why }));
         // Its finish has just said what its card says.
         let told = |id: i64| just_finished.iter().any(|done| done.id == id && done.after == AfterDownload::OwnSetup);
@@ -105,11 +122,11 @@ impl Announcer {
 }
 
 /// The one piece of news of a download that just finished.
-fn finished(done: &JustFinished) -> News {
+fn finished(done: &JustFinished, film: bool) -> News {
     let name = done.name.clone();
     match done.after {
-        AfterDownload::User => News::Finished { name, planned: false },
-        AfterDownload::Install => News::Finished { name, planned: true },
+        AfterDownload::User => News::Finished { name, next: if film { Next::Film } else { Next::User } },
+        AfterDownload::Install => News::Finished { name, next: Next::Install },
         AfterDownload::OwnSetup => News::NeedsWizard { name, why: Some(Stop::OwnSetup) },
         AfterDownload::Dropped(why) => News::PlanDropped { name, why },
     }
@@ -136,28 +153,42 @@ fn words(locale: Locale, news: &News) -> (String, String) {
     use InstallLibraryOutcome as L;
     let game = suggested_name;
     match (locale, news) {
-        (Locale::Tr, News::Finished { name, planned }) => (
+        (Locale::Tr, News::Finished { name, next }) => (
             format!("İndirme tamamlandı: {name}"),
-            if *planned { "Sırada kurulumu var, kendiliğinden başlar. Windows izin isteyince onayla." } else { "Kurmak ya da klasörünü açmak için tıkla." }.to_owned(),
+            match next {
+                Next::Install => "Sırada kurulumu var, kendiliğinden başlar. Windows izin isteyince onayla.",
+                Next::User => "Kurmak ya da klasörünü açmak için tıkla.",
+                Next::Film => "Klasörünü açmak için tıkla.",
+            }
+            .to_owned(),
         ),
-        (Locale::En, News::Finished { name, planned }) => (
+        (Locale::En, News::Finished { name, next }) => (
             format!("Download finished: {name}"),
-            if *planned { "Its install comes next, by itself. Approve it when Windows asks for permission." } else { "Click to install it or open its folder." }.to_owned(),
+            match next {
+                Next::Install => "Its install comes next, by itself. Approve it when Windows asks for permission.",
+                Next::User => "Click to install it or open its folder.",
+                Next::Film => "Click to open its folder.",
+            }
+            .to_owned(),
         ),
+
         (Locale::Tr, News::PlanDropped { name, why }) => (
-            format!("{} kendiliğinden kurulmadı", game(name)),
+            // Nothing went wrong with a film: it is told as finished.
+            if *why == PlanDrop::Video { format!("İndirme tamamlandı: {name}") } else { format!("{} kendiliğinden kurulmadı", game(name)) },
             match why {
                 PlanDrop::Archive => "İndirme bitti. İçinde yalnızca arşiv var; klasörü açıp dosyaları çıkarman gerekiyor.",
                 PlanDrop::Ready => "İndirme bitti. Oyun zaten oynanmaya hazır; kurulacak bir şey yok.",
+                PlanDrop::Video => "Bu bir film ya da dizi; kurulacak bir şey yok. Klasörünü açmak için tıkla.",
                 PlanDrop::Unknown => "İndirme bitti, ama içinde kurulum dosyası ya da oyun bulunamadı.",
             }
             .to_owned(),
         ),
         (Locale::En, News::PlanDropped { name, why }) => (
-            format!("{} didn't install by itself", game(name)),
+            if *why == PlanDrop::Video { format!("Download finished: {name}") } else { format!("{} didn't install by itself", game(name)) },
             match why {
                 PlanDrop::Archive => "The download is done. It only holds archives; open the folder and unpack them.",
                 PlanDrop::Ready => "The download is done. The game is ready to play as it is; there is nothing to install.",
+                PlanDrop::Video => "It's a film or series, so there is nothing to install. Click to open its folder.",
                 PlanDrop::Unknown => "The download is done, but no installer or game was found in it.",
             }
             .to_owned(),
@@ -264,7 +295,7 @@ mod tests {
     use super::*;
 
     fn card(id: i64, name: &str, stage: Option<Stage>) -> Card<'_> {
-        Card { id, name, chain: stage.map(|stage| Chain { stage, stop: (stage == Stage::Stopped).then_some(Stop::InstallFailed), library: None }) }
+        Card { id, name, kind: PayloadKind::Repack, chain: stage.map(|stage| Chain { stage, stop: (stage == Stage::Stopped).then_some(Stop::InstallFailed), library: None }) }
     }
 
     fn done(id: i64, name: &str, after: AfterDownload) -> JustFinished {
@@ -276,7 +307,7 @@ mod tests {
         let mut a = Announcer::default();
         // The first list: chains that ended before are not news, a finished download is.
         let first = a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Installing))], &[done(9, "Celeste", AfterDownload::User)], &[]);
-        assert_eq!(first, [News::Finished { name: "Celeste".into(), planned: false }]);
+        assert_eq!(first, [News::Finished { name: "Celeste".into(), next: Next::User }]);
         let second = a.seen(&[card(1, "Old", Some(Stage::Done)), card(2, "Hades", Some(Stage::Done)), card(3, "Waltz", Some(Stage::NeedsWizard))], &[], &[]);
         assert_eq!(second, [News::Installed { name: "Hades".into(), library: None }, News::NeedsWizard { name: "Waltz".into(), why: None }]);
         // The same list again says nothing.
@@ -288,7 +319,7 @@ mod tests {
 
     #[test]
     fn a_planned_download_is_told_once_by_what_comes_next() {
-        let waiting = |id: i64, name: &'static str, stage: Stage, stop: Option<Stop>| Card { id, name, chain: Some(Chain { stage, stop, library: None }) };
+        let waiting = |id: i64, name: &'static str, stage: Stage, stop: Option<Stop>| Card { id, name, kind: PayloadKind::Repack, chain: Some(Chain { stage, stop, library: None }) };
         let mut a = Announcer::default();
         a.seen(&[], &[], &[]);
         let gog = waiting(2, "Gog", Stage::NeedsWizard, Some(Stop::OwnSetup));
@@ -297,7 +328,7 @@ mod tests {
         assert_eq!(
             a.seen(&cards, &finished, &[]),
             [
-                News::Finished { name: "Hades".into(), planned: true },
+                News::Finished { name: "Hades".into(), next: Next::Install },
                 News::NeedsWizard { name: "Gog".into(), why: Some(Stop::OwnSetup) },
                 News::PlanDropped { name: "Rar".into(), why: PlanDrop::Archive },
             ]
@@ -312,8 +343,17 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_film_is_not_offered_for_installing() {
+        let film = |id: i64, kind: PayloadKind| Card { kind, ..card(id, "Show", None) };
+        let mut a = Announcer::default();
+        let cards = [film(1, PayloadKind::Video), film(2, PayloadKind::Disc), film(3, PayloadKind::Unknown)];
+        let news = a.seen(&cards, &[1, 2, 3].map(|id| done(id, "Show", AfterDownload::User)), &[]);
+        assert_eq!(news, [Next::Film, Next::Film, Next::User].map(|next| News::Finished { name: "Show".into(), next }));
+    }
+
+    #[test]
     fn a_missed_permission_is_told_each_time_and_names_the_button() {
-        let at = |stage: Stage, stop: Option<Stop>| [Card { id: 1, name: "Hades", chain: Some(Chain { stage, stop, library: None }) }];
+        let at = |stage: Stage, stop: Option<Stop>| [Card { id: 1, name: "Hades", kind: PayloadKind::Repack, chain: Some(Chain { stage, stop, library: None }) }];
         let mut a = Announcer::default();
         a.seen(&at(Stage::Permission, None), &[], &[]);
         for _ in 0..2 {
@@ -331,11 +371,14 @@ mod tests {
     #[test]
     fn the_words_of_a_finished_download_follow_its_plan() {
         let text = |locale, news| toast_text(locale, &[news]).map(|(_, text)| text).unwrap_or_default();
-        let finished = |planned| News::Finished { name: "Hades".into(), planned };
-        assert!(text(Locale::Tr, finished(false)).starts_with("Kurmak"));
-        assert!(text(Locale::Tr, finished(true)).contains("kendiliğinden") && text(Locale::Tr, finished(true)).contains("Windows izin"));
-        assert!(!text(Locale::En, finished(true)).contains("Click to install") && text(Locale::En, finished(true)).contains("permission"));
+        let finished = |next| News::Finished { name: "Hades".into(), next };
+        assert!(text(Locale::Tr, finished(Next::User)).starts_with("Kurmak"));
+        assert!(text(Locale::Tr, finished(Next::Install)).contains("kendiliğinden") && text(Locale::Tr, finished(Next::Install)).contains("Windows izin"));
+        assert!(!text(Locale::En, finished(Next::Install)).contains("Click to install") && text(Locale::En, finished(Next::Install)).contains("permission"));
         for locale in [Locale::Tr, Locale::En] {
+            assert_ne!(text(locale, finished(Next::Film)), text(locale, finished(Next::User)), "a film is not installed");
+            let title = |news| toast_text(locale, &[news]).map(|(title, _)| title);
+            assert_eq!(title(News::PlanDropped { name: "Hades".into(), why: PlanDrop::Video }), title(finished(Next::Film)), "nothing went wrong");
             let reasons = [Stop::OwnSetup, Stop::MissingFiles, Stop::Unsupported].map(|why| text(locale, News::NeedsWizard { name: "Hades".into(), why: Some(why) }));
             assert!(reasons[0] != reasons[1] && reasons[1] != reasons[2] && reasons[0] != reasons[2]);
             assert!(!reasons[0].contains("repack"), "a GOG installer is no repack");
@@ -348,16 +391,16 @@ mod tests {
     fn what_comes_after_a_download_reads_the_same_in_the_webview() {
         let word = |after: AfterDownload| serde_json::to_value(after).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
         assert_eq!([AfterDownload::User, AfterDownload::Install, AfterDownload::OwnSetup].map(word), ["user", "install", "ownSetup"]);
-        assert_eq!([PlanDrop::Archive, PlanDrop::Ready, PlanDrop::Unknown].map(|why| word(AfterDownload::Dropped(why))), ["archive", "ready", "unknown"]);
+        assert_eq!([PlanDrop::Archive, PlanDrop::Ready, PlanDrop::Video, PlanDrop::Unknown].map(|why| word(AfterDownload::Dropped(why))), ["archive", "ready", "video", "unknown"]);
     }
 
     #[test]
     fn held_news_wait_for_the_game_and_only_the_newest_are_kept() {
         let mut a = Announcer::default();
-        a.hold((0..25).map(|i| News::Finished { name: i.to_string(), planned: false }).collect());
+        a.hold((0..25).map(|i| News::Finished { name: i.to_string(), next: Next::User }).collect());
         let held = a.take_held();
         assert_eq!(held.len(), HELD_MAX);
-        assert_eq!(held.first(), Some(&News::Finished { name: "5".into(), planned: false }));
+        assert_eq!(held.first(), Some(&News::Finished { name: "5".into(), next: Next::User }));
         assert!(a.take_held().is_empty());
     }
 
@@ -366,7 +409,7 @@ mod tests {
         assert_eq!(toast_text(Locale::En, &[]), None);
         let one = toast_text(Locale::Tr, &[News::Installed { name: "Hades".into(), library: Some(InstallLibraryOutcome::Added) }]);
         assert_eq!(one, Some(("Hades kuruldu".to_owned(), "Kütüphaneye eklendi".to_owned())));
-        let many = toast_text(Locale::En, &[News::Finished { name: "A".into(), planned: false }, News::Stopped { name: "B".into(), stop: Some(Stop::PermissionDenied) }]);
+        let many = toast_text(Locale::En, &[News::Finished { name: "A".into(), next: Next::User }, News::Stopped { name: "B".into(), stop: Some(Stop::PermissionDenied) }]);
         assert_eq!(many, Some(("Downloads: 2 updates".to_owned(), "Download finished: A · B wasn't installed".to_owned())));
     }
 
@@ -387,7 +430,7 @@ mod tests {
         let title = |news| toast_text(Locale::Tr, &[news]).map(|(title, _)| title).unwrap_or_default();
         assert_eq!(title(News::Stopped { name: release.into(), stop: None }), "Trails through Daybreak II - Ultimate Edition kurulmadı");
         assert_eq!(title(News::Installed { name: release.into(), library: None }), "Trails through Daybreak II - Ultimate Edition kuruldu");
-        assert_eq!(title(News::Finished { name: release.into(), planned: false }), format!("İndirme tamamlandı: {release}"), "the download keeps its name");
+        assert_eq!(title(News::Finished { name: release.into(), next: Next::User }), format!("İndirme tamamlandı: {release}"), "the download keeps its name");
     }
 
     #[test]

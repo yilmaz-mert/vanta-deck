@@ -9,6 +9,8 @@
 //! - [`LibraryGames::ensure_none_in`]: the same question before a deletion.
 //! - [`ensure_unshared`]: whether another download of the list has its files
 //!   in the same place: they are not this one's to delete either.
+//! - [`ensure_unused`]: whether another module uses one of its files right now
+//!   (`core::held_folders`); [`other_user`]: which uses those are.
 //!
 //! Every deletion of downloaded files passes here. Paths are compared as the
 //! folders they really are (links, short names, case).
@@ -21,6 +23,7 @@ use super::repo::LibraryGame;
 use super::{installer, payload};
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::folder_move::{drive_is_there, resolved_or_gone};
+use crate::core::held_folders::{Held, Hold, Holder};
 
 /// The parts of the place `path` really is, comparable.
 pub fn parts(path: &Path) -> Vec<String> {
@@ -47,20 +50,47 @@ fn is_brought(home: &[String], files: &[Vec<String>]) -> bool {
     inside.count() > 0
 }
 
+/// Whether deleting `files` of the download in `root` touches `place`: it is
+/// the download's folder, or one of the files is it or lies in it.
+fn touches(root: &[String], files: &[CompletedFile], place: &[String]) -> bool {
+    place.strip_prefix(root).is_some_and(|below| below.is_empty() || files.iter().any(|file| listed_parts(file).starts_with(below)))
+}
+
 /// Refuses when one of `others` (the folders of the other downloads) is where
 /// `files` of the download in `folder` lie: deleting them would take the
 /// other's. Blocking.
 pub fn ensure_unshared(folder: &Path, files: &[CompletedFile], others: &[PathBuf]) -> AppResult<()> {
     let root = parts(folder);
-    let shared = others.iter().map(|other| parts(other)).any(|other| {
-        other.strip_prefix(root.as_slice()).is_some_and(|below| below.is_empty() || files.iter().any(|file| listed_parts(file).starts_with(below)))
-    });
-    if !shared {
+    if !others.iter().any(|other| touches(&root, files, &parts(other))) {
         return Ok(());
     }
     Err(AppError::InvalidCoded {
         message: "Listedeki başka bir indirme de bu klasörü kullanıyor; hiçbir şey silinmedi".into(),
         code: ErrorCode::new("torrent.sharedFolder"),
+    })
+}
+
+/// The code of the refusal when a folder is used this way by another module.
+/// `None`: this module's own uses, which it tells apart itself
+/// ([`ensure_unshared`], `Torrents::ensure_idle`); asked here, a download would
+/// stand in its own way. No `_` on purpose: a new kind of use has to be decided.
+pub fn other_user(hold: Hold) -> Option<&'static str> {
+    match hold {
+        Hold::Shared | Hold::Own | Hold::InUse(Holder::Download | Holder::Sharing | Holder::Install) => None,
+        Hold::InUse(Holder::Saves) => Some("torrent.inUseSaves"),
+    }
+}
+
+/// Refuses while another module (`held`) uses one of `files` of the download
+/// in `folder`, the folder itself or one around it. Asked file by file: a game
+/// installed below its own setup files is not touched when those go. Blocking.
+pub fn ensure_unused(folder: &Path, files: &[CompletedFile], held: &[Held]) -> AppResult<()> {
+    let root = parts(folder);
+    let used = held.iter().filter_map(|held| Some((other_user(held.hold)?, parts(&held.folder)))).find(|(_, place)| root.starts_with(place) || touches(&root, files, place));
+    let Some((code, _)) = used else { return Ok(()) };
+    Err(AppError::InvalidCoded {
+        message: "Bu klasördeki oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; hiçbir şey silinmedi. Birazdan yeniden dene".into(),
+        code: ErrorCode::new(code),
     })
 }
 
@@ -102,7 +132,11 @@ impl LibraryGames {
     /// folder alone does not tell those apart: with the game in it, it looks
     /// like a ready one.
     pub fn live_in(&self, folder: &Path, files: &[CompletedFile], kind: PayloadKind) -> bool {
-        let is_the_game = matches!(kind, PayloadKind::Ready | PayloadKind::Unknown) && !payload::came_packed(files);
+        let is_the_game = match kind {
+            // A film too: a game that lies in its folder was not put there by it.
+            PayloadKind::Ready | PayloadKind::Unknown | PayloadKind::Video | PayloadKind::Disc => !payload::came_packed(files),
+            PayloadKind::Repack | PayloadKind::Installer | PayloadKind::Archive => false,
+        };
         let root = parts(folder);
         let name_of = |file: &CompletedFile| file.path.rsplit('/').next().unwrap_or_default().to_lowercase();
         (is_the_game && self.places.iter().any(|place| place.starts_with(&root)))
@@ -193,6 +227,33 @@ mod tests {
         assert_eq!(shared(r"Q:\Downloads\Hades\Other"), None, "none of the files is in it");
         assert_eq!(shared(r"Q:\Downloads\Hades (2)"), None);
         assert_eq!(shared(r"Q:\Downloads"), None, "the folder around it");
+    }
+
+    #[test]
+    fn a_file_another_module_uses_keeps_its_download() {
+        let own = files(&["S01/E01.mkv", "S01/E02.mkv"]);
+        let refused = |place: &str, hold: Hold| {
+            let held = [Held { folder: r"Q:\Elsewhere".into(), hold }, Held { folder: place.into(), hold }];
+            ensure_unused(Path::new(r"Q:\Downloads\Show"), &own, &held).err().and_then(|err| err.code()).map(|code| code.code)
+        };
+        let saves = Hold::InUse(Holder::Saves);
+        for place in [r"q:\downloads\SHOW\s01\e01.mkv", r"Q:\Downloads\Show\S01", r"Q:\Downloads\Show", r"Q:\Downloads"] {
+            assert_eq!(refused(place, saves).as_deref(), Some("torrent.inUseSaves"), "{place}");
+        }
+        for place in [r"Q:\Downloads\Show\Game", r"Q:\Downloads\Show\S01\E01.tr.srt", r"Q:\Downloads\Show 2"] {
+            assert_eq!(refused(place, saves), None, "{place}: none of its files");
+        }
+        for hold in [Hold::Shared, Hold::Own, Hold::InUse(Holder::Download), Hold::InUse(Holder::Sharing), Hold::InUse(Holder::Install)] {
+            assert_eq!(refused(r"Q:\Downloads\Show", hold), None, "{hold:?}: its own");
+        }
+    }
+
+    #[test]
+    fn a_game_in_a_films_folder_is_protected() {
+        let below = [game(r"Q:\Downloads\Show\Hades", r"Q:\Downloads\Show\Hades\Hades.exe")];
+        for kind in [PayloadKind::Video, PayloadKind::Disc] {
+            assert!(LibraryGames::of(&below).live_in(Path::new(r"Q:\Downloads\Show"), &files(&["E01.mkv", "E02.mkv", "setup.exe"]), kind), "{kind:?}");
+        }
     }
 
     #[test]

@@ -631,6 +631,9 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO catalog_tool (id) VALUES (1);",
     // 45 — The room a game takes once installed, at most (the catalog's own source).
     "ALTER TABLE catalog_items ADD COLUMN installed_bytes INTEGER;",
+    // 46 — The folder films and series are downloaded into; NULL = the one
+    // every download goes into.
+    "ALTER TABLE torrent_settings ADD COLUMN media_dir TEXT;",
 ];
 
 #[derive(Clone)]
@@ -1124,6 +1127,23 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
             assert_eq!(row, ("D:\\T".to_owned(), 1, None, None), "settings kept, no limit");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_46_adds_a_film_folder_that_is_not_chosen_yet() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..45] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 45)?;
+        conn.execute("UPDATE torrent_settings SET download_dir = 'D:\\T', download_limit_kbps = 9", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let row: (String, i64, Option<String>) =
+                c.query_row("SELECT download_dir, download_limit_kbps, media_dir FROM torrent_settings WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            assert_eq!(row, ("D:\\T".to_owned(), 9, None), "the settings are kept; films go where the downloads go");
             Ok(())
         })
     }

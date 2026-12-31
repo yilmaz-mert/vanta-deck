@@ -84,6 +84,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       const d = m.torrent.settings;
       return [
         { id: "download-folder", title: d.folder, more: [] },
+        { id: "film-folder", title: d.filmFolder, more: [] },
         { id: "download-seed", title: d.seed, more: ["seed"] },
         { id: "download-limit", title: d.speedLimit, more: [d.download, d.upload] },
       ];

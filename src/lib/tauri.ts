@@ -887,6 +887,9 @@ export interface TorrentPreviewFile {
   bytes: number;
 }
 
+/** `model::Content` — a film or series, or a copy of a film disc: nothing in it installs. */
+export type FilmContent = "video" | "disc";
+
 /** `model::Preview` — what a torrent holds, before anything is downloaded. */
 export interface TorrentPreview {
   name: string;
@@ -894,7 +897,9 @@ export interface TorrentPreview {
   fileCount: number;
   /** The first 500 files. */
   files: TorrentPreviewFile[];
-  /** Where it goes unless another folder is picked. */
+  /** Told by every file, not by the listed ones alone; `null` = neither. */
+  content: FilmContent | null;
+  /** Where it goes unless another folder is picked: a film into the film folder. */
   destination: string;
 }
 
@@ -971,6 +976,8 @@ export interface TorrentRow {
   pieceCount: number;
   /** "Bitince kur" is on for this download (Step 16.17); `null` = off. */
   installPlan: PlannedInstall | null;
+  /** A film has no "Bitince kur"; `null` also while nobody knows its files. */
+  content: FilmContent | null;
 }
 
 // ── Kur ve unut (Step 16.17) ──────────────────────────────────────────────
@@ -1062,9 +1069,10 @@ export type InstallLibraryOutcome = "added" | "already" | "pick";
 /**
  * `model::PayloadKind` — what a finished download is, told from its files:
  * `repack` = `setup.exe`, `installer` = `setup_<game>.exe` (GOG), `ready` = a
- * game that only has to be put in its place, `archive` = the user unpacks it.
+ * game that only has to be put in its place, `archive` = the user unpacks it,
+ * `video` = a film or series, `disc` = a copy of a film disc.
  */
-export type PayloadKind = "repack" | "installer" | "ready" | "archive" | "unknown";
+export type PayloadKind = "repack" | "installer" | "ready" | "archive" | FilmContent | "unknown";
 
 /** `model::SetupInfo` — an installer found in a finished download. */
 export interface SetupInfo {
@@ -1137,7 +1145,7 @@ export interface UnpackFailure {
 }
 
 /** `model::PlanDrop` — why "Bitince kur" was let go: nothing in the download installs. */
-export type PlanDrop = "archive" | "ready" | "unknown";
+export type PlanDrop = "archive" | "ready" | "video" | "unknown";
 
 /** `model::JustFinished` */
 export interface JustFinished {
@@ -1404,6 +1412,10 @@ export interface TorrentSettings {
   downloadDir: string;
   /** No folder chosen: `Downloads\Vanta Deck`. */
   isDefault: boolean;
+  /** The folder films and series go into (resolved, also when none is chosen). */
+  mediaDir: string;
+  /** No film folder chosen: `downloadDir`. */
+  mediaIsDefault: boolean;
   seedOnComplete: boolean;
   /** KiB/s; `null` = unlimited. */
   downloadLimitKbps: number | null;
@@ -1413,6 +1425,8 @@ export interface TorrentSettings {
 export interface TorrentSettingsInput {
   /** `null` = back to the default folder. */
   downloadDir: string | null;
+  /** `null` = films go where the other downloads go. */
+  mediaDir: string | null;
   seedOnComplete: boolean;
   /** KiB/s; `null` or `0` = unlimited. */
   downloadLimitKbps: number | null;
@@ -2326,7 +2340,7 @@ interface Commands {
   torrent_set_install_plan: { args: { id: number; plan: InstallPlan | null }; result: null };
   torrent_cancel_auto_install: { args: { id: number }; result: null };
   torrent_retry_auto_install: { args: { id: number }; result: null };
-  torrent_destination_space: { args: { destination: string | null }; result: DestinationSpace };
+  torrent_destination_space: { args: { destination: string | null; film: boolean }; result: DestinationSpace };
   torrent_list: { args: NoArgs; result: TorrentRow[] };
   torrent_pause_all: { args: NoArgs; result: null };
   torrent_resume_all: { args: NoArgs; result: null };
@@ -2739,7 +2753,7 @@ export const ipc = {
     /** A chain stopped by a missed permission or a full drive is back in line with its choices; in any other state nothing changes. */
     retryAutoInstall: (id: number) => call("torrent_retry_auto_install", { id }),
     /** Free space where a download would go (`null` = the settings' folder); rejects a folder `add` would refuse. */
-    destinationSpace: (destination: string | null) => call("torrent_destination_space", { destination }),
+    destinationSpace: (destination: string | null, film: boolean) => call("torrent_destination_space", { destination, film }),
     pauseAll: () => call("torrent_pause_all", {}),
     /** Resumes the paused ones and tries the failed ones again. */
     resumeAll: () => call("torrent_resume_all", {}),
@@ -3194,9 +3208,12 @@ function isGameMoveProgress(p: unknown): p is GameMoveProgress {
   );
 }
 
+const isFilmContent = oneOf<FilmContent>({ video: true, disc: true });
+
 function isPreview(p: unknown): p is TorrentPreview {
   return (
     isRecord(p) &&
+    (p.content === null || isFilmContent(p.content)) &&
     typeof p.name === "string" &&
     typeof p.totalBytes === "number" &&
     typeof p.fileCount === "number" &&
@@ -3301,6 +3318,7 @@ function isTorrentRow(p: unknown): p is TorrentRow {
     Array.isArray(p.pieces) &&
     p.pieces.every((b: unknown) => typeof b === "number") &&
     typeof p.pieceCount === "number" &&
+    (p.content === null || isFilmContent(p.content)) &&
     (p.installPlan === null ||
       (isRecord(p.installPlan) &&
         typeof p.installPlan.target === "string" &&
@@ -3335,7 +3353,7 @@ function isSetupInfo(p: unknown): p is SetupInfo {
   );
 }
 
-const PAYLOAD_KINDS: readonly PayloadKind[] = ["repack", "installer", "ready", "archive", "unknown"];
+const isPayloadKind = oneOf<PayloadKind>({ repack: true, installer: true, ready: true, archive: true, video: true, disc: true, unknown: true });
 
 const AUTO_INSTALL_STAGES: readonly AutoInstallStage[] = [
   "queued",
@@ -3360,8 +3378,9 @@ const AUTO_INSTALL_STOPS: readonly AutoInstallStop[] = [
   "missingFiles",
   "unsupported",
 ];
-const PLAN_DROPS: readonly PlanDrop[] = ["archive", "ready", "unknown"];
-const AFTER_DOWNLOAD: readonly JustFinished["after"][] = ["user", "install", "ownSetup", ...PLAN_DROPS];
+const PLAN_DROPS: Record<PlanDrop, true> = { archive: true, ready: true, video: true, unknown: true };
+const isPlanDrop = oneOf<PlanDrop>(PLAN_DROPS);
+const isAfterDownload = oneOf<JustFinished["after"]>({ user: true, install: true, ownSetup: true, ...PLAN_DROPS });
 
 function isAutoInstallView(p: unknown): p is AutoInstallView {
   return (
@@ -3392,7 +3411,7 @@ function isCompletedDownload(p: unknown): p is CompletedDownload {
     typeof p.fileCount === "number" &&
     typeof p.completedAt === "number" &&
     typeof p.present === "boolean" &&
-    PAYLOAD_KINDS.some((kind) => kind === p.kind) &&
+    isPayloadKind(p.kind) &&
     typeof p.packed === "boolean" &&
     Array.isArray(p.setups) &&
     p.setups.every(isSetupInfo) &&
@@ -3406,10 +3425,10 @@ function isCompletedDownload(p: unknown): p is CompletedDownload {
 }
 
 const isJustFinished = (p: unknown): p is JustFinished =>
-  isRecord(p) && typeof p.id === "number" && typeof p.name === "string" && AFTER_DOWNLOAD.some((after) => after === p.after);
+  isRecord(p) && typeof p.id === "number" && typeof p.name === "string" && isAfterDownload(p.after);
 
 const isPlanDropped = (p: unknown): p is CompletedUpdate["plansDropped"][number] =>
-  isRecord(p) && typeof p.name === "string" && PLAN_DROPS.some((why) => why === p.why);
+  isRecord(p) && typeof p.name === "string" && isPlanDrop(p.why);
 
 function isCompletedUpdate(p: unknown): p is CompletedUpdate {
   return (

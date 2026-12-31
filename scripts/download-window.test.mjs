@@ -1,9 +1,10 @@
 // Run with `pnpm test`: what the question before a download tells from the file list and the drives,
 // and how a finished download's card stands.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { asksFirst, cardState, leadCard, setupNote } from "../src/features/torrent/completed-card.ts";
-import { fileRole, installerOf, languageOf, leftOut } from "../src/features/torrent/file-roles.ts";
+import { discUnits, fileRole, installerOf, languageOf, leftOut, mediaGroups, mediaRole, subtitleLanguage, videosAre } from "../src/features/torrent/file-roles.ts";
 import { driveOf, mayNotInstall } from "../src/features/torrent/space-check.ts";
 
 const GB = 1e9;
@@ -41,6 +42,68 @@ test("leaving out what the game needs is said, leaving out extras is not", () =>
   assert.deepEqual(leftOut(REPACK, new Set(REPACK.keys())), { kind: "everything" });
 });
 
+const MB = 1024 * 1024;
+
+test("a film's files by what they are: the last part of the path decides", () => {
+  assert.equal(mediaRole("Show.S01E02.1080p.mkv/Show.S01E02.1080p.mkv", 900 * MB), "episode");
+  assert.equal(mediaRole("Show.S01E02.1080p.mkv/read.nfo", 1), "other", "a folder called like a film");
+  assert.equal(mediaRole("Subs/2_Turkish.srt", 1), "subtitle");
+  assert.equal(mediaRole("Film/Sample/film-sample.mkv", 30 * MB), "other");
+  assert.equal(mediaRole("Film/film.sample.mkv", 30 * MB), "other");
+  assert.equal(mediaRole("Extras/Making of.mkv", 300 * MB), "other");
+  assert.equal(mediaRole("Samplers.S01E01.mkv", 300 * MB), "episode", "a word that only begins like it");
+  assert.equal(mediaRole("src/index.ts", 2048), "other", "a script's source");
+  assert.equal(mediaRole("record.ts", 900 * MB), "episode");
+});
+
+test("the groups keep each file's place in the torrent, in reading order", () => {
+  const list = files("Show/E10.mkv", "Show/setup.exe", "Show/E2.mkv", "Show/E2.tr.srt").map((f) => ({ ...f, bytes: 500 * MB }));
+  const places = mediaGroups(list).map(({ role, rows }) => [role, rows.map((row) => row.index)]);
+  assert.deepEqual(places, [["episode", [2, 0]], ["subtitle", [3]], ["other", [1]]]);
+  assert.deepEqual(mediaGroups([{ path: "Sample.mkv", bytes: 9 }]).map((g) => g.role), ["episode"], "nothing else to be a sample of");
+});
+
+test("a subtitle's language stands last in its name", () => {
+  const of = { "Film.2017.tr.srt": "tr", "Subs/2_Turkish.srt": "tr", "Film.eng.forced.srt": "en", "Film.en.sdh.ass": "en", "Film.pt-BR.srt": "pt-BR", "Subs/tr.srt": "tr" };
+  for (const [path, language] of Object.entries(of)) assert.equal(subtitleLanguage(path), language, path);
+  for (const path of ["The.English.Patient.srt", "Film.srt", "Film.2160p.srt", "It.2017.srt", "constructor.srt"]) assert.equal(subtitleLanguage(path), null, path);
+});
+
+test("the title in a subtitle's name is no language", () => {
+  assert.equal(subtitleLanguage("It.srt", ["It.2017.mkv"]), null);
+  assert.equal(subtitleLanguage("Just.Go.With.It.srt", ["Just.Go.With.It.2011.1080p.mkv"]), null);
+  assert.equal(subtitleLanguage("Subs/It.it.srt", ["It.mkv"]), "it");
+  assert.equal(subtitleLanguage("Subs/2_Turkish.srt", ["It.mkv"]), "tr");
+});
+
+test("videos are episodes only when every name has a number", () => {
+  for (const name of ["Show.S01E02.1080p.mkv", "Show 1x02.avi", "Show - Ep 02.mkv", "a/E2.mkv", "Dizi 3. Bölüm.mp4", "Dizi Bölüm 12.mp4"]) assert.equal(videosAre([name]), "episode", name);
+  for (const name of ["Film.2024.1920x1080.x264.mkv", "S01E01/Film.mkv", "WALL-E.2008.mkv", "WALL-E 4K.mkv"]) assert.equal(videosAre([name]), "film", name);
+  assert.equal(videosAre(["Show.S01E01.mkv", "Making of.mkv"]), "videos");
+});
+
+test("a set of discs is picked from disc by disc", () => {
+  const list = files("Set/Disc 10/VIDEO_TS/a.vob", "Set/Disc 2/BDMV/STREAM/1.m2ts", "Set/Disc 2/CERTIFICATE/id.bdmv", "Set/cover.jpg", "Set/Disc 2/BDMV/index.bdmv").map((f) => ({ ...f, bytes: 5 }));
+  assert.deepEqual(discUnits(list), [
+    { name: "Set/cover.jpg", bytes: 5, indices: [3] },
+    { name: "Set/Disc 2", bytes: 15, indices: [1, 2, 4] },
+    { name: "Set/Disc 10", bytes: 5, indices: [0] },
+  ]);
+  assert.equal(discUnits(list.filter((f) => f.path.includes("Disc 2"))).length, 1, "one disc: nothing to leave out");
+  assert.equal(discUnits([{ path: "BDMV/index.bdmv", bytes: 1 }, { path: "read.txt", bytes: 1 }]).length, 1, "the disc is the whole folder");
+});
+
+test("the window sorts files with the list Rust tells a film by", async () => {
+  const rust = await readFile(new URL("../src-tauri/src/modules/torrent/payload.rs", import.meta.url), "utf8");
+  const list = /const VIDEO: &\[&str\] = &\[([^\]]+)\]/.exec(rust)?.[1] ?? "";
+  const extensions = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(extensions.length > 10);
+  for (const ext of extensions) assert.equal(mediaRole(`a.${ext}`, 900 * MB), "episode", ext);
+  const discs = /const DISC_FOLDERS: &\[&str\] = &\[([^\]]+)\]/.exec(rust)?.[1] ?? "";
+  for (const [, folder] of discs.matchAll(/"([^"]+)"/g)) assert.equal(discUnits([{ path: `A/${folder}/1`, bytes: 1 }, { path: "A/2", bytes: 1 }]).length, 1, folder);
+  for (const ext of ["bik", "bk2", "usm", "iso", "exe"]) assert.equal(mediaRole(`a.${ext}`, 900 * MB), "other", ext);
+});
+
 test("a drive is known by its letter", () => {
   assert.equal(driveOf("d:\\İndirilenler"), "D:");
   assert.equal(driveOf("\\\\nas\\games"), null);
@@ -73,6 +136,10 @@ test("a card at rest: what is on the disk and what is installed", () => {
     [item({ present: false }), "gone"],
     [item({ inPlace: true, kind: "ready", setups: [] }), "inPlace"],
     [item({ holdsGame: true }), "inPlace"],
+    [item({ kind: "video" }), "video"],
+    [item({ kind: "disc", setups: [] }), "disc"],
+    [item({ kind: "video", present: false }), "gone"],
+    [item({ kind: "video", holdsGame: true }), "inPlace"],
   ];
   for (const [row, state] of states) assert.equal(cardState(row, null, false, false), state);
   assert.equal(cardState(item({ kind: "ready", setups: [] }), null, false, true), "inPlace", "the library plays it from there");
@@ -97,6 +164,7 @@ test("a card waits for the user when nothing goes on without them", () => {
   const asks = (row) => asksFirst(row, cardState(row, null, false, false));
   assert.equal(asks(item()), true);
   assert.equal(asks(item({ installed: INSTALLED })), false);
+  assert.equal(asks(item({ kind: "video" })), false, "an installer beside a film is not offered");
   assert.equal(asks(item({ autoInstall: chain({ stage: "installing" }) })), false, "it goes on by itself");
   assert.equal(asks(item({ autoInstall: chain({ stage: "stopped", stop: "permissionDenied" }) })), true);
   assert.equal(asks(item({ autoInstall: chain({ stage: "stopped", stop: "noSpace" }), present: false })), false, "its files are gone");

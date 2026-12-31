@@ -27,6 +27,16 @@ pub fn set_limits(c: &Connection, download_kbps: Option<u32>, upload_kbps: Optio
     Ok(())
 }
 
+/// The folder films and series go into; `None` = the same as every download.
+pub fn media_dir(c: &Connection) -> AppResult<Option<String>> {
+    Ok(c.query_row("SELECT media_dir FROM torrent_settings WHERE id = 1", [], |r| r.get(0))?)
+}
+
+pub fn set_media_dir(c: &Connection, dir: Option<&str>) -> AppResult<()> {
+    c.execute("UPDATE torrent_settings SET media_dir = ?1 WHERE id = 1", [dir])?;
+    Ok(())
+}
+
 pub fn set_settings(c: &Connection, download_dir: Option<&str>, seed_on_complete: bool) -> AppResult<()> {
     c.execute(
         "UPDATE torrent_settings SET download_dir = ?1, seed_on_complete = ?2 WHERE id = 1",
@@ -407,6 +417,10 @@ mod tests {
             assert_eq!(limits(c)?, (None, None));
             set_limits(c, Some(2048), None)?;
             assert_eq!(limits(c)?, (Some(2048), None));
+            assert_eq!(media_dir(c)?, None, "films go where the downloads go");
+            set_media_dir(c, Some("E:\\Films"))?;
+            set_settings(c, Some("D:\\T"), false)?;
+            assert_eq!(media_dir(c)?.as_deref(), Some("E:\\Films"));
             Ok(())
         })
     }

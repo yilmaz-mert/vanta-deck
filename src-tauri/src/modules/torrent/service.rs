@@ -47,7 +47,7 @@ use super::installer::{self, VerifyProgress, VerifyReport};
 use super::library_ask::{AfterRun, Answer, LibraryWaits, after_run};
 use super::payload;
 use super::model::{
-    AfterDownload, AutoInstallStage, AutoInstallStop, AutoInstallView, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, DeletedSetup, DestinationSpace, DownloadFailure,
+    AfterDownload, AutoInstallStage, AutoInstallStop, AutoInstallView, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, Content, DeletedSetup, DestinationSpace, DownloadFailure,
     InspectSource, InspectState, InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallPlan, InstallProgress, InstallTarget,
     JustFinished, PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame, PlanDrop, PlanDropped, PriorityMode, ProbeReport, Preview, PreviewFile, SetupFate, SetupInfo, TorrentProgress, TorrentRow,
     TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
@@ -72,7 +72,7 @@ use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, InstallLibra
 use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
 use crate::core::folder_remove::{TreeSize, holds_something, tree_size};
 use crate::core::folder_rights;
-use crate::core::held_folders::{Held, Hold, Holder};
+use crate::core::held_folders::{Held, HeldFolders, Hold, Holder};
 use crate::core::inno::same_folder;
 use crate::core::links::is_link;
 use crate::core::sidecar::LockedBinary;
@@ -245,8 +245,13 @@ struct Inner {
     /// Held while a chain ends and says so, and while finished downloads that
     /// are over leave the list: the end is told before the card goes.
     ending: tokio::sync::Mutex<()>,
+    /// Which of the engine's torrents are films (`TorrentRow.content`), by its
+    /// ids: their files never change, and the rows are made every second.
+    contents: Mutex<HashMap<usize, Option<Content>>>,
     /// What the app is in the middle of (games open, for the line).
     busy: Busy,
+    /// The folders every module uses now, this one too: asked before files go.
+    holders: HeldFolders,
     /// Moves the line now rather than at the next tick.
     autopilot_wake: Arc<tokio::sync::Notify>,
     /// What the Windows notifications said, and what waits for a game to end.
@@ -345,6 +350,7 @@ fn card_of(item: &CompletedDownload) -> Card<'_> {
     Card {
         id: item.id,
         name: &item.name,
+        kind: item.kind,
         chain: item.auto_install.as_ref().map(|chain| Chain { stage: chain.stage, stop: chain.stop, library: chain.library }),
     }
 }
@@ -360,7 +366,7 @@ fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
 }
 
 impl Torrents {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy, session_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy, holders: HeldFolders, session_dir: PathBuf) -> AppResult<Self> {
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
         // Before the session resumes: a download finishing then finds its plan.
         let autopilot = restored_autopilot(&db)?;
@@ -400,7 +406,9 @@ impl Torrents {
                 autopilot: Mutex::new(autopilot),
                 library_waits: LibraryWaits::default(),
                 ending: tokio::sync::Mutex::new(()),
+                contents: Mutex::new(HashMap::new()),
                 busy,
+                holders,
                 announcer: Mutex::new(Announcer::default()),
                 autopilot_wake: Arc::new(tokio::sync::Notify::new()),
             }),
@@ -566,6 +574,7 @@ impl Torrents {
     async fn stop_idle(&self, session: Arc<Session>) {
         lock(&self.inner.settled).clear();
         lock(&self.inner.downloading_seen).clear();
+        lock(&self.inner.contents).clear();
         if lock(&self.inner.auto).let_go_all() {
             self.save_hold().await;
         }
@@ -667,21 +676,26 @@ impl Torrents {
         if lock(&self.inner.not_loaded).iter().any(|waiting| waiting.saved.info_hash.eq_ignore_ascii_case(&info_hash)) {
             return Err(AppError::Conflict(ALREADY_ADDED.into()));
         }
-        let destination = self.preview_destination().await?;
-        ready_from(&listed, destination, kind)
+        // Only the folder this one goes to has to be known.
+        let (downloads, films) = (self.preview_destination(false).await, self.preview_destination(true).await);
+        ready_from(&listed, |content| if content.is_some() { films } else { downloads }, kind)
     }
 
     // ── Downloads ────────────────────────────────────────────────────────
 
     /// Adds a confirmed preview into a new folder of its own inside
-    /// `destination` (or the download folder of the settings).
+    /// `destination` (or the folder of the settings: films have their own, the
+    /// one the preview named whatever is then chosen). A film takes no install
+    /// plan, nor does a choice that leaves only a film.
     pub async fn add(&self, id: u64, destination: Option<String>, selected_files: Option<Vec<usize>>, plan: Option<InstallPlan>) -> AppResult<()> {
         // Confirmation first: an unknown or stale id creates nothing. The
         // preview is used up even if the folder or the plan is refused below.
         let ready = lock(&self.inner.inspections).take_ready(id, unix_now())?;
+        let film = ready.preview.content.is_some();
+        let installs = !film && ready.chosen_content(selected_files.as_deref()).is_none();
         let only_files = ready.only_files(selected_files)?;
         let all_files = only_files.is_none();
-        let plan = match plan {
+        let plan = match plan.filter(|_| installs) {
             Some(plan) => Some(self.checked_plan(plan, ready.preview.name.clone(), None).await?),
             None => None,
         };
@@ -690,7 +704,7 @@ impl Torrents {
                 let forbidden = self.inner.forbidden.clone();
                 blocking(move || paths::check_destination(&raw, &forbidden)).await?
             }
-            None => self.download_dir(true).await?,
+            None => self.download_dir(film, true).await?,
         };
         let name = paths::folder_name(&ready.preview.name, &ready.info_hash);
         // Started first: only then it is known which saved downloads it left out.
@@ -740,14 +754,14 @@ impl Torrents {
     }
 
     /// The room on the drive a new download would go to (`None` = the folder
-    /// of the settings). Reads only.
-    pub async fn destination_space(&self, destination: Option<String>) -> AppResult<DestinationSpace> {
+    /// of the settings, the one for films with `film`). Reads only.
+    pub async fn destination_space(&self, destination: Option<String>, film: bool) -> AppResult<DestinationSpace> {
         let path = match destination {
             Some(raw) => {
                 let forbidden = self.inner.forbidden.clone();
                 blocking(move || paths::check_destination(&raw, &forbidden)).await?
             }
-            None => self.preview_destination().await?,
+            None => self.preview_destination(film).await?,
         };
         let unfinished: Vec<(PathBuf, u64)> = match self.running() {
             Some(session) => {
@@ -780,8 +794,11 @@ impl Torrents {
                 flows.extend(flow);
             }
             self.watch_stalls(&flows, &mut rows);
+            let mut contents = lock(&self.inner.contents);
+            contents.retain(|id, _| all.iter().any(|handle| handle.id() == *id));
             let pilot = self.pilot();
             for (row, handle) in rows.iter_mut().zip(&all) {
+                row.content = known_content(&mut contents, handle);
                 row.install_plan = pilot.planned(&handle.info_hash().as_string(), &row.name);
             }
         }
@@ -859,15 +876,20 @@ impl Torrents {
     }
 
     /// Folders that must not go with a game that is deleted
-    /// (`core::held_folders`): where downloads are put, every finished one,
+    /// (`core::held_folders`): where downloads and films are put, every finished one,
     /// and what is downloading, seeding, waiting to be loaded, being checked,
     /// moved or installed right now. Blocking.
     pub fn held_folders(&self) -> AppResult<Vec<Held>> {
-        let (stored, records) = self.inner.db.run_blocking(|c| Ok((repo::settings(c)?.0, repo::list_completed(c)?)))?;
-        let shared = stored.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)))?;
+        let (stored, films, records) = self.inner.db.run_blocking(|c| Ok((repo::settings(c)?.0, repo::media_dir(c)?, repo::list_completed(c)?)))?;
+        // Windows may not know its Downloads folder: nothing was put there then.
+        let shared = stored.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)));
+        if let Err(err) = &shared {
+            tracing::warn!(error = %err, "no default download folder to protect");
+        }
         let mut at_work: Vec<i64> = lock(&self.inner.verifying).iter().copied().collect();
         at_work.extend(lock(&self.inner.placing).as_ref().map(|p| p.id));
-        let mut held = vec![Held { folder: shared, hold: Hold::Shared }];
+        let mut held: Vec<Held> = shared.ok().into_iter().map(|folder| Held { folder, hold: Hold::Shared }).collect();
+        held.extend(films.map(|films| Held { folder: films.into(), hold: Hold::Shared }));
         if let Some(run) = self.inner.installs.status().filter(|run| run.phase == InstallPhase::Running) {
             at_work.push(run.completed_id);
             held.push(Held { folder: PathBuf::from(run.target), hold: Hold::InUse(Holder::Install) });
@@ -990,8 +1012,8 @@ impl Torrents {
 
     /// Removes a download; with `delete_files` its files go too, and the
     /// folders they came in once those are empty. Refused while the library
-    /// plays a game from them or another download uses the folder (`played`).
-    /// A finished one whose files could not all be deleted stays in the list
+    /// plays a game from them, another download uses the folder or another
+    /// module one of the files (`played`). A finished one whose files could not all be deleted stays in the list
     /// as such: it can be tried again there.
     pub async fn remove(&self, id: usize, delete_files: bool) -> AppResult<()> {
         if let Some(saved) = self.not_loaded(id) {
@@ -1007,14 +1029,15 @@ impl Torrents {
             let all = [torrent_files(&handle, true)?, torrent_files(&handle, false)?].concat();
             let games = self.library_games().await?;
             let others = folders_beside(self.listed_folders().await?, Entry::Torrent(id), &info_hash);
-            let (own, checked) = (folder.clone(), all.clone());
-            blocking(move || ensure_deletable(&own, &checked, &games, &others)).await?;
+            let (own, checked, holders) = (folder.clone(), all.clone(), self.inner.holders.clone());
+            blocking(move || ensure_deletable(&own, &checked, &games, &others, &holders)).await?;
             finished = handle.stats().finished.then(|| completed_record(&handle, unix_now())).transpose()?;
             files = Some(all);
         }
         drop(handle);
         let deleted = take_out(&session, id, folder, files).await?;
         lock(&self.inner.settled).remove(&id);
+        lock(&self.inner.contents).remove(&id);
         self.drop_plan(info_hash).await;
         self.let_go(Some(id)).await;
         self.publish_progress(&session);
@@ -1290,6 +1313,8 @@ impl Torrents {
             return Err(err);
         }
         lock(&self.inner.settled).remove(&torrent_id);
+        // The engine gives the number to another torrent later.
+        lock(&self.inner.contents).remove(&torrent_id);
         self.let_go(Some(torrent_id)).await;
         tracing::info!(torrent_id, completed_id = id, "finished download left the engine; its files are free");
         Ok((id, self.plan_finished(id, finished).await))
@@ -1360,7 +1385,7 @@ impl Torrents {
         if !look_again && let Some(known) = lock(&self.inner.surveys).get(&id).filter(|known| known.key == key) {
             return (present, known.payload.clone());
         }
-        let payload = payload::detect(folder);
+        let payload = payload::detect(folder, &record.files);
         lock(&self.inner.surveys).insert(id, Survey { key, payload: payload.clone() });
         (present, payload)
     }
@@ -1458,7 +1483,8 @@ impl Torrents {
             }
             let games = self.library_games().await?;
             let others = folders_beside(self.listed_folders().await?, Entry::Record(id), &record.info_hash);
-            blocking(move || delete_download(&record, &games, &others)).await?
+            let holders = self.inner.holders.clone();
+            blocking(move || delete_download(&record, &games, &others, &holders)).await?
         } else {
             0
         };
@@ -1480,10 +1506,11 @@ impl Torrents {
         let others = folders_beside(self.listed_folders().await?, Entry::Record(id), &record.info_hash);
         let run = self.inner.installs.status().filter(|run| run.completed_id == id);
         let answered = run.and_then(|run| run.game_id).is_some_and(|game| still_there(&game, &games));
+        let holders = self.inner.holders.clone();
         // `None` = it goes the way every finished download does.
         let freed = blocking(move || {
             let kept = !answered && !in_place(&record) && awaits_library(&record, &games);
-            kept.then(|| delete_download(&record, &games, &others)).transpose()
+            kept.then(|| delete_download(&record, &games, &others, &holders)).transpose()
         })
         .await?;
         let Some(freed) = freed else { return Ok(DeletedSetup { freed: self.remove_completed(id, true).await?, kept: false }) };
@@ -1638,7 +1665,7 @@ impl Torrents {
         let progress = verify_emitter(self.inner.app.clone(), id);
         blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
-            let setup = payload::detect(&folder).setup(&folder, None)?;
+            let setup = payload::detect(&folder, &record.files).setup(&folder, None)?;
             installer::verify(&folder, &setup.manifests, &record.files, progress)
         })
         .await
@@ -1692,11 +1719,9 @@ impl Torrents {
         let slot = self.begin_placing(id, &record.name)?;
         let title = installer::suggested_name(&record.name);
         self.release_engine_lock(&record).await;
-        // The folder all downloads go into, and the other downloads' own.
-        let shared = self.preview_destination().await?;
-        let others = self.inner.db.run(|c| repo::list_completed(c)).await?;
-        let others: Vec<PathBuf> =
-            others.into_iter().filter(|(other, _)| *other != id).map(|(_, r)| PathBuf::from(r.output_folder)).collect();
+        // The folders all downloads and films go into, and the other downloads' own.
+        let shared = [self.preview_destination(false).await?, self.preview_destination(true).await?];
+        let others = folders_beside(self.listed_folders().await?, Entry::Record(id), &record.info_hash);
         let torrents = self.clone();
         let mut placed = blocking(move || {
             // Both are given back when the work ends, whichever way.
@@ -1737,6 +1762,11 @@ impl Torrents {
         let dest = installer::check_new_target(target, &self.inner.forbidden)?;
         if installer::overlaps(&dest, &source) {
             return Err(MoveError::Overlap.into());
+        }
+        // Another module's: this record itself is held as "being placed".
+        let held = self.inner.holders.current()?;
+        if held.iter().filter(|held| played::other_user(held.hold).is_some()).any(|held| held.blocks(&source) || held.blocks(&dest)) {
+            return Err(MoveError::InUse.into());
         }
         let parent = dest.parent().ok_or(MoveError::TargetInvalid)?.to_path_buf();
         let made = !parent.exists();
@@ -1791,7 +1821,7 @@ impl Torrents {
         let forbidden = self.inner.forbidden.clone();
         let report = blocking(move || {
             let folder = PathBuf::from(&record.output_folder);
-            let setup = repack_setup(&folder)?;
+            let setup = repack_setup(&folder, &record.files)?;
             let target = installer::check_new_target(&target, &forbidden)?;
             let repack = setup.setup.parent().map(Path::to_path_buf).unwrap_or(folder);
             let binary = LockedBinary::open(&sidecar::locate()?)?;
@@ -1827,7 +1857,7 @@ impl Torrents {
         let started_at = unix_now();
         let probe = lock(&self.inner.probes).get(&id).cloned();
         let runs_root = self.inner.runs_root.clone();
-        let name = record.name.clone();
+        let (name, files) = (record.name.clone(), record.files.clone());
         let engine_kind = options.engine;
         // Nothing vouches for what a wizard installed.
         let wipe_setup = options.wipe_setup && engine_kind == InstallEngine::Arc;
@@ -1835,8 +1865,8 @@ impl Torrents {
         let games = self.library_places().await;
         let (target, started) = blocking(move || {
             let setup = match options.engine {
-                InstallEngine::Arc => repack_setup(&folder)?,
-                InstallEngine::Wizard => payload::detect(&folder).setup(&folder, options.setup.as_deref())?,
+                InstallEngine::Arc => repack_setup(&folder, &files)?,
+                InstallEngine::Wizard => payload::detect(&folder, &files).setup(&folder, options.setup.as_deref())?,
             };
             let target = installer::check_new_target(&target, &forbidden)?;
             if installer::overlaps(&target, &folder) {
@@ -1927,9 +1957,9 @@ impl Torrents {
             let target = installer::check_target(&target.to_string_lossy(), &forbidden)?;
             let games = torrents.inner.db.run_blocking(|c| repo::game_places(c))?;
             let games = newer_places(&target, games, &torrents.inner.installs.kept_entries(run));
-            if occupied(&target, torrents.held_folders()?, games) {
+            if occupied(&target, torrents.inner.holders.current()?, games) {
                 return Err(AppError::InvalidCoded {
-                    message: "Bu klasörde artık bir indirme ya da kütüphanedeki bir oyun var; hiçbir şey silinmedi".into(),
+                    message: "Bu klasörü artık bir indirme, kütüphanedeki bir oyun ya da süren bir iş kullanıyor; hiçbir şey silinmedi".into(),
                     code: ErrorCode::new("torrent.partialOccupied"),
                 });
             }
@@ -1978,23 +2008,22 @@ impl Torrents {
 
     pub async fn settings(&self) -> AppResult<TorrentSettings> {
         let (stored, seed_on_complete) = self.inner.db.run(|c| repo::settings(c)).await?;
-        let (download_limit_kbps, upload_limit_kbps) = self.inner.db.run(|c| repo::limits(c)).await?;
+        let ((download_limit_kbps, upload_limit_kbps), films) = self.inner.db.run(|c| Ok((repo::limits(c)?, repo::media_dir(c)?))).await?;
         let (download_dir, is_default) = match stored {
             Some(dir) => (dir, false),
             None => (self.default_dir()?.to_string_lossy().into_owned(), true),
         };
-        Ok(TorrentSettings { download_dir, is_default, seed_on_complete, download_limit_kbps, upload_limit_kbps })
+        let (media_dir, media_is_default) = films.map_or_else(|| (download_dir.clone(), true), |dir| (dir, false));
+        Ok(TorrentSettings { download_dir, is_default, media_dir, media_is_default, seed_on_complete, download_limit_kbps, upload_limit_kbps })
     }
 
     pub async fn set_settings(&self, input: TorrentSettingsInput) -> AppResult<TorrentSettings> {
-        let dir = match input.download_dir {
-            Some(raw) => {
-                let forbidden = self.inner.forbidden.clone();
-                let checked = blocking(move || paths::check_destination(&raw, &forbidden)).await?;
-                Some(checked.to_string_lossy().into_owned())
-            }
-            None => None,
-        };
+        let forbidden = self.inner.forbidden.clone();
+        let (had_dir, had_films) = self.inner.db.run(|c| Ok((repo::settings(c)?.0, repo::media_dir(c)?))).await?;
+        let (dir, films) = blocking(move || {
+            Ok((folder_setting(input.download_dir, had_dir.as_deref(), &forbidden)?, folder_setting(input.media_dir, had_films.as_deref(), &forbidden)?))
+        })
+        .await?;
         let seed = input.seed_on_complete;
         let down = checked_limit(input.download_limit_kbps)?;
         let up = checked_limit(input.upload_limit_kbps)?;
@@ -2002,6 +2031,7 @@ impl Torrents {
             .db
             .run(move |c| {
                 repo::set_settings(c, dir.as_deref(), seed)?;
+                repo::set_media_dir(c, films.as_deref())?;
                 repo::set_limits(c, down, up)
             })
             .await?;
@@ -2020,18 +2050,26 @@ impl Torrents {
         Ok(self.inner.app.path().download_dir()?.join(DEFAULT_SUBFOLDER))
     }
 
+    /// The folder the user chose for downloads, or for films with `film` (then
+    /// the one for downloads when there is none).
+    async fn stored_dir(&self, film: bool) -> AppResult<Option<String>> {
+        let read = move |c: &mut rusqlite::Connection| {
+            let films = if film { repo::media_dir(c)? } else { None };
+            Ok(films.or(repo::settings(c)?.0))
+        };
+        self.inner.db.run(read).await
+    }
+
     /// Where a preview says the files will go (nothing is created yet).
-    async fn preview_destination(&self) -> AppResult<PathBuf> {
-        let (stored, _) = self.inner.db.run(|c| repo::settings(c)).await?;
-        stored.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)))
+    async fn preview_destination(&self, film: bool) -> AppResult<PathBuf> {
+        self.stored_dir(film).await?.map_or_else(|| self.default_dir(), |dir| Ok(PathBuf::from(dir)))
     }
 
     /// The folder of the settings, checked; the default one is created inside
     /// the user's Downloads folder (itself checked first) when missing.
-    async fn download_dir(&self, create_default: bool) -> AppResult<PathBuf> {
-        let (stored, _) = self.inner.db.run(|c| repo::settings(c)).await?;
+    async fn download_dir(&self, film: bool, create_default: bool) -> AppResult<PathBuf> {
         let forbidden = self.inner.forbidden.clone();
-        match stored {
+        match self.stored_dir(film).await? {
             Some(dir) => blocking(move || paths::check_destination(&dir, &forbidden)).await,
             None => {
                 let downloads = self.inner.app.path().download_dir()?;
@@ -2092,10 +2130,14 @@ impl Torrents {
         self.inner.db.run(move |c| repo::set_plan_row(c, &info_hash, None)).await
     }
 
-    /// "Bitince kur" turned on, changed (`Some`) or off for running download `id`.
+    /// "Bitince kur" turned on, changed (`Some`) or off for running download
+    /// `id`. A film has nothing to install.
     pub async fn set_install_plan(&self, id: usize, plan: Option<InstallPlan>) -> AppResult<()> {
         let (session, handle) = self.handle(id)?;
         let (info_hash, name, folder) = (handle.info_hash().as_string(), name_of(&handle), handle.output_folder().to_path_buf());
+        if plan.is_some() && torrent_files(&handle, true).is_ok_and(|files| payload::content_of_files(&files).is_some()) {
+            return Err(AppError::InvalidInput("Bu bir film ya da dizi; kurulacak bir şey yok".into()));
+        }
         drop(handle);
         match plan {
             Some(plan) => {
@@ -2152,8 +2194,8 @@ impl Torrents {
         if !self.pilot().has_plan(&record.info_hash) {
             return AfterDownload::User;
         }
-        let folder = PathBuf::from(&record.output_folder);
-        let kind = blocking(move || Ok(kind_of(&folder))).await.unwrap_or(None);
+        let (folder, files) = (PathBuf::from(&record.output_folder), record.files.clone());
+        let kind = blocking(move || Ok(kind_of(&folder, &files))).await.unwrap_or(None);
         let after = self.pilot().enqueue(completed_id, &record.info_hash, &record.name, record.total_bytes, kind);
         tracing::info!(completed_id, ?after, "a planned download finished");
         match after {
@@ -2565,7 +2607,8 @@ impl Torrents {
         // Still seeding: the engine lets go first (its files stay for us to delete).
         self.release_engine_lock(&record).await;
         let others = folders_beside(self.listed_folders().await?, Entry::Record(id), &record.info_hash);
-        let freed = blocking(move || delete_download(&record, &games, &others)).await?;
+        let holders = self.inner.holders.clone();
+        let freed = blocking(move || delete_download(&record, &games, &others, &holders)).await?;
         self.inner.db.run(move |c| repo::set_setup_wiped(c, id, unix_now())).await?;
         tracing::info!(completed_id = id, freed, "the setup files of a verified install were deleted");
         Ok(Wiped::Gone(freed))
@@ -2828,7 +2871,7 @@ fn restored_autopilot(db: &Db) -> AppResult<Autopilot> {
         .into_iter()
         .map(|(id, r)| autopilot::Finished {
             completed_id: id,
-            kind: if unexplained.contains(&r.info_hash) { kind_of(Path::new(&r.output_folder)) } else { None },
+            kind: if unexplained.contains(&r.info_hash) { kind_of(Path::new(&r.output_folder), &r.files) } else { None },
             info_hash: r.info_hash,
             name: r.name,
             total_bytes: r.total_bytes,
@@ -2854,8 +2897,19 @@ struct Prepared {
 
 /// What the files of a finished download are; `None` when its folder is not
 /// there to read. Blocking.
-fn kind_of(folder: &Path) -> Option<PayloadKind> {
-    folder.is_dir().then(|| payload::detect(folder).kind)
+fn kind_of(folder: &Path, files: &[CompletedFile]) -> Option<PayloadKind> {
+    folder.is_dir().then(|| payload::detect(folder, files).kind)
+}
+
+/// Whether the torrent of `handle` is a film, told once: `None` also while its
+/// files are not known (asked again then).
+fn known_content(contents: &mut HashMap<usize, Option<Content>>, handle: &ManagedTorrent) -> Option<Content> {
+    if let Some(content) = contents.get(&handle.id()) {
+        return *content;
+    }
+    let content = payload::content_of_files(&torrent_files(handle, true).ok()?);
+    contents.insert(handle.id(), content);
+    content
 }
 
 /// Checks a planned install before the prompt: a repack the engine can
@@ -2868,7 +2922,7 @@ fn prepare_auto(record: &CompletedRecord, target: &str, forbidden: &Forbidden) -
     if !folder.is_dir() {
         return Err(Halt::Stop(AutoInstallStop::InstallFailed));
     }
-    let found = payload::detect(&folder);
+    let found = payload::detect(&folder, &record.files);
     autopilot::installs_alone(found.kind)?;
     let setup = found.setup(&folder, None).map_err(probe_failed)?;
     let target = installer::check_new_target(target, forbidden).map_err(|_| Halt::Stop(AutoInstallStop::NoTarget))?;
@@ -3014,27 +3068,30 @@ fn folders_beside(listed: Vec<ListedFolder>, own: Entry, info_hash: &str) -> Vec
 
 /// Whether the `files` of a download in `folder` may be deleted, and what the
 /// folder holds: its drive is there, the library (`games`) plays nothing from
-/// them, and none of the `others` (folders of other downloads) has them too.
+/// them, none of the `others` (folders of other downloads) has them too, no
+/// other module (`holders`) uses one of them, and no installer there is open.
 /// Blocking.
-fn ensure_deletable(folder: &Path, files: &[CompletedFile], games: &[LibraryGame], others: &[PathBuf]) -> AppResult<()> {
+fn ensure_deletable(folder: &Path, files: &[CompletedFile], games: &[LibraryGame], others: &[PathBuf], holders: &HeldFolders) -> AppResult<()> {
     if !folder.is_dir() && !folder_move::drive_is_there(folder) {
         return Err(installer::drive_missing());
     }
-    let found = payload::detect(folder);
-    LibraryGames::of(games).ensure_none_in(folder, files, found.kind)?;
+    LibraryGames::of(games).ensure_none_in(folder, files, payload::detect(folder, files).kind)?;
     played::ensure_unshared(folder, files, others)?;
-    installer::ensure_closed(&found.setups)
+    // One beside a film is offered to nobody, but it may be open all the same.
+    installer::ensure_closed(&installer::find_setups(folder))?;
+    // Last: who uses them now can change any moment.
+    played::ensure_unused(folder, files, &holders.current()?)
 }
 
 /// Deletes what `record` downloaded, if it may go ([`ensure_deletable`]).
 /// Blocking.
-fn delete_download(record: &CompletedRecord, games: &[LibraryGame], others: &[PathBuf]) -> AppResult<u64> {
+fn delete_download(record: &CompletedRecord, games: &[LibraryGame], others: &[PathBuf], holders: &HeldFolders) -> AppResult<u64> {
     // They went once: what is in that folder now came from somewhere else.
     if record.setup_wiped {
         return Ok(0);
     }
     let folder = Path::new(&record.output_folder);
-    ensure_deletable(folder, &record.files, games, others)?;
+    ensure_deletable(folder, &record.files, games, others, holders)?;
     installer::delete_listed(folder, &record.files)
 }
 
@@ -3170,12 +3227,21 @@ fn checked_limit(kbps: Option<u32>) -> AppResult<Option<u32>> {
     }
 }
 
+/// A folder of the settings, checked when it is another one than `stored`: a
+/// drive that is away stops no other setting from being saved. Blocking.
+fn folder_setting(raw: Option<String>, stored: Option<&str>, forbidden: &Forbidden) -> AppResult<Option<String>> {
+    match raw {
+        Some(raw) if stored != Some(raw.as_str()) => Ok(Some(paths::check_destination(&raw, forbidden)?.to_string_lossy().into_owned())),
+        kept => Ok(kept),
+    }
+}
+
 /// KiB/s → the engine's bytes per second.
 fn limit_bps(kbps: Option<u32>) -> Option<NonZeroU32> {
     kbps.and_then(|k| NonZeroU32::new(k.saturating_mul(1024)))
 }
 
-fn ready_from(listed: &ListOnlyResponse, destination: PathBuf, kind: &'static str) -> AppResult<Ready> {
+fn ready_from(listed: &ListOnlyResponse, destination: impl FnOnce(Option<Content>) -> AppResult<PathBuf>, kind: &'static str) -> AppResult<Ready> {
     let mut files = Vec::new();
     let mut file_indices = Vec::new();
     let mut padding_indices = Vec::new();
@@ -3195,16 +3261,16 @@ fn ready_from(listed: &ListOnlyResponse, destination: PathBuf, kind: &'static st
     paths::check_file_paths(&parts)?;
     let info_hash = listed.info_hash.as_string();
     let name = listed.info.name().map(|n| n.into_owned()).unwrap_or_else(|| info_hash.clone());
+    // By every file, not only by those the preview lists.
+    let paths: Vec<(String, u64)> = files.iter().map(|(parts, len)| (parts.join("/"), *len)).collect();
+    let content = payload::content_of(paths.iter().map(|(path, len)| (path.as_str(), *len)));
     let preview = Preview {
         name,
         total_bytes: files.iter().map(|(_, len)| len).sum(),
         file_count: files.len(),
-        files: files
-            .iter()
-            .take(PREVIEW_FILES)
-            .map(|(parts, len)| PreviewFile { path: parts.join("/"), bytes: *len })
-            .collect(),
-        destination: destination.to_string_lossy().into_owned(),
+        files: paths.into_iter().take(PREVIEW_FILES).map(|(path, bytes)| PreviewFile { path, bytes }).collect(),
+        content,
+        destination: destination(content)?.to_string_lossy().into_owned(),
     };
     Ok(Ready { preview, torrent: listed.torrent_bytes.to_vec(), info_hash, file_indices, padding_indices, kind })
 }
@@ -3284,8 +3350,8 @@ fn relative_path(path: &Path) -> String {
 }
 
 /// The `setup.exe` of a repack: the only kind the Vanta engine reads.
-fn repack_setup(folder: &Path) -> AppResult<installer::SetupLocation> {
-    let found = payload::detect(folder);
+fn repack_setup(folder: &Path, files: &[CompletedFile]) -> AppResult<installer::SetupLocation> {
+    let found = payload::detect(folder, files);
     if found.kind != PayloadKind::Repack {
         return Err(AppError::NotFound("Kurulum dosyası (setup.exe)".into()));
     }
@@ -3293,19 +3359,18 @@ fn repack_setup(folder: &Path) -> AppResult<installer::SetupLocation> {
 }
 
 /// The folder of a ready game that may be given a new place: a real one of its
-/// own, holding neither the downloads folder (`shared`) nor another download.
-fn ready_folder(record: &CompletedRecord, shared: &Path, others: &[PathBuf]) -> AppResult<PathBuf> {
+/// own, holding neither a folder of all downloads (`shared`) nor another download.
+fn ready_folder(record: &CompletedRecord, shared: &[PathBuf], others: &[PathBuf]) -> AppResult<PathBuf> {
     let stored = Path::new(&record.output_folder);
     let meta = std::fs::symlink_metadata(stored).map_err(|_| MoveError::SourceMissing)?;
     if is_link(&meta) {
         return Err(MoveError::SourceLink.into());
     }
-    if payload::detect(stored).kind != PayloadKind::Ready {
+    if payload::detect(stored, &record.files).kind != PayloadKind::Ready {
         return Err(AppError::InvalidInput("Bu indirme oynanmaya hazır bir oyun klasörü değil".into()));
     }
     let source = folder_move::resolved(stored)?;
-    let shared = &folder_move::resolved_or_gone(shared);
-    let holds_shared = installer::overlaps(shared, &source) && shared.components().count() >= source.components().count();
+    let holds_shared = shared.iter().map(|shared| Held { folder: shared.clone(), hold: Hold::Shared }).any(|shared| shared.blocks(&source));
     if source.file_name().is_none() || holds_shared || others.iter().any(|other| installer::overlaps(other, &source)) {
         return Err(MoveError::SourceShared.into());
     }
@@ -3466,7 +3531,11 @@ fn describe(id: i64, record: &CompletedRecord, present: bool, found: &payload::P
                 bytes: setup.bytes,
             })
             .collect(),
-        suggested_name: installer::suggested_name(&record.name),
+        // A film's name is no release name of a game: nothing is cut off it.
+        suggested_name: match found.kind {
+            PayloadKind::Video | PayloadKind::Disc => record.name.clone(),
+            _ => installer::suggested_name(&record.name),
+        },
         in_place: in_place(record),
         holds_game: false,
         // Uninstalled (or its drive is gone): it can be installed again.
@@ -3582,7 +3651,7 @@ fn verify_emitter(app: AppHandle, id: i64) -> impl FnMut(&VerifyProgress) + Send
     }
 }
 
-/// Its row (`waiting` is the caller's to fill in) and, while it downloads, what comes in.
+/// Its row (`waiting`, `content` and the plan are the caller's to fill in) and, while it downloads, what comes in.
 fn row_of(api: &Api, handle: &ManagedTorrent) -> (TorrentRow, Option<Flow>) {
     let stats = handle.stats();
     let speed = |mib: f64| (mib * BYTES_PER_MIB).max(0.0).round() as u64;
@@ -3613,6 +3682,7 @@ fn row_of(api: &Api, handle: &ManagedTorrent) -> (TorrentRow, Option<Flow>) {
         pieces,
         piece_count,
         error: stats.error.as_deref().map(failure_of),
+        content: None,
         install_plan: None,
     };
     (row, flow)
@@ -3696,6 +3766,11 @@ mod tests {
         }
     }
 
+    /// No module uses any folder.
+    fn nobody() -> HeldFolders {
+        HeldFolders::default()
+    }
+
     /// A finished download in `folder` with `files` on the disk.
     fn downloaded(folder: &Path, files: &[&str]) -> AppResult<CompletedRecord> {
         for file in files {
@@ -3715,6 +3790,15 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_is_away_is_kept_but_not_chosen() {
+        let (away, nothing) = (r"Q:\vanta-no-such-drive\Filmler", Forbidden { trees: vec![], exactly: vec![] });
+        assert!(matches!(folder_setting(Some(away.into()), Some(away), &nothing), Ok(Some(kept)) if kept == away));
+        assert!(folder_setting(Some(away.into()), None, &nothing).is_err());
+        assert!(folder_setting(Some(away.into()), Some(r"D:\Filmler"), &nothing).is_err());
+        assert!(matches!(folder_setting(None, Some(away), &nothing), Ok(None)), "back to the default");
+    }
+
+    #[test]
     fn a_finished_download_is_asked_for_again_by_its_hash() -> AppResult<()> {
         let hash = "0123456789abcdef0123456789abcdef01234567";
         assert!(same_torrent(hash)?.contains(hash));
@@ -3731,7 +3815,7 @@ mod tests {
         let system = std::env::var_os("SystemRoot").map(PathBuf::from).ok_or_else(|| AppError::NotFound("SystemRoot".into()))?;
         std::fs::copy(system.join("System32").join("cmd.exe"), dir.join("setup.exe"))?;
         let mut open = Command::new(dir.join("setup.exe")).arg("/D").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-        let answer = delete_download(&record, &[], &[]);
+        let answer = delete_download(&record, &[], &[], &nobody());
         let left = ["fg-01.bin", "setup.exe", "fg-02.bin"].map(|name| dir.join(name).exists());
         // It ends with its input.
         drop(open.stdin.take());
@@ -3739,7 +3823,7 @@ mod tests {
         assert_eq!(answer.err().and_then(|err| err.code()).map(|code| code.code).as_deref(), Some("torrent.setupOpen"));
         assert_eq!(left, [true; 3]);
 
-        assert!(delete_download(&record, &[], &[])? > 0, "closed: they go");
+        assert!(delete_download(&record, &[], &[], &nobody())? > 0, "closed: they go");
         assert!(!dir.exists());
         Ok(())
     }
@@ -3754,20 +3838,44 @@ mod tests {
         let ready = dir.join("ready");
         std::fs::create_dir(&ready)?;
         let record = downloaded(&ready, &["Hades.exe", "a.pak"])?;
-        let refused = delete_download(&record, &in_library(&ready), &[]).err().and_then(|err| err.code()).map(|code| code.code);
+        let refused = delete_download(&record, &in_library(&ready), &[], &nobody()).err().and_then(|err| err.code()).map(|code| code.code);
         assert_eq!(refused.as_deref(), Some("torrent.holdsGame"));
         assert!(ready.join("Hades.exe").exists() && ready.join("a.pak").exists(), "untouched");
-        assert_eq!(delete_download(&record, &[], &[])?, 8, "taken out of the library: it may go");
+        assert_eq!(delete_download(&record, &[], &[], &nobody())?, 8, "taken out of the library: it may go");
 
         // A repack whose game was installed below its setup files: only those go.
         let (repack, game) = (dir.join("repack"), dir.join("repack").join("Game"));
         std::fs::create_dir_all(game.join("Saves"))?;
         std::fs::write(game.join("Hades.exe"), b"the game")?;
         let record = downloaded(&repack, &["setup.exe", "fg-01.bin"])?;
-        assert_eq!(delete_download(&record, &in_library(&game), &[])?, 8);
+        assert_eq!(delete_download(&record, &in_library(&game), &[], &nobody())?, 8);
         assert!(!repack.join("setup.exe").exists() && game.join("Hades.exe").exists());
         assert!(game.join("Saves").is_dir(), "an empty folder of the game stays");
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_deleted_while_another_module_uses_a_file_of_it() -> AppResult<()> {
+        let dir = crate::core::test_support::scratch("delete-in-use")?;
+        let record = downloaded(&dir, &["E01.mkv", "E02.mkv"])?;
+        let there = || ["E01.mkv", "E02.mkv"].map(|name| dir.join(name).exists());
+        let code = |answer: AppResult<u64>| answer.err().and_then(|err| err.code()).map(|code| code.code);
+
+        let (holders, in_use) = (nobody(), Arc::new(AtomicBool::new(true)));
+        let (used, still) = (dir.join("E02.mkv"), in_use.clone());
+        holders.watch(move || Ok(still.load(Ordering::SeqCst).then(|| Held { folder: used.clone(), hold: Hold::InUse(Holder::Saves) }).into_iter().collect()));
+        assert_eq!(code(delete_download(&record, &[], &[], &holders)).as_deref(), Some("torrent.inUseSaves"));
+        assert_eq!(there(), [true; 2], "not even the file nobody uses");
+
+        let unknown = nobody();
+        unknown.watch(|| Err(AppError::NotFound("x".into())));
+        assert!(delete_download(&record, &[], &[], &unknown).is_err(), "a module that cannot tell: nothing goes");
+        assert_eq!(there(), [true; 2]);
+
+        in_use.store(false, Ordering::SeqCst);
+        assert_eq!(delete_download(&record, &[], &[], &holders)?, 8);
+        assert!(!dir.exists());
         Ok(())
     }
 
@@ -3780,7 +3888,7 @@ mod tests {
         let listed = |entry: Entry, hash: &str, wiped: bool| ListedFolder { entry, info_hash: hash.into(), folder: dir.clone(), wiped };
         let beside = |other: ListedFolder| folders_beside(vec![listed(Entry::Record(1), "aa", false), other], Entry::Record(1), "aa");
         for other in [listed(Entry::Record(2), "bb", false), listed(Entry::Torrent(0), "bb", false), listed(Entry::Torrent(0), "AA", false)] {
-            let refused = delete_download(&record, &[], &beside(other)).err().and_then(|err| err.code()).map(|code| code.code);
+            let refused = delete_download(&record, &[], &beside(other), &nobody()).err().and_then(|err| err.code()).map(|code| code.code);
             assert_eq!(refused.as_deref(), Some("torrent.sharedFolder"));
         }
         assert!(dir.join("setup.exe").exists());
@@ -3788,9 +3896,9 @@ mod tests {
         let left_by_a_crash = vec![listed(Entry::Torrent(0), "aa", false), listed(Entry::Record(1), "AA", false)];
         assert!(folders_beside(left_by_a_crash, Entry::Torrent(0), "aa").is_empty(), "the record of the torrent itself");
         // The first one's files are gone for good: these are the other's.
-        assert_eq!(delete_download(&CompletedRecord { setup_wiped: true, ..record.clone() }, &[], &[])?, 0);
+        assert_eq!(delete_download(&CompletedRecord { setup_wiped: true, ..record.clone() }, &[], &[], &nobody())?, 0);
         assert!(dir.join("setup.exe").exists());
-        assert_eq!(delete_download(&record, &[], &beside(listed(Entry::Record(2), "bb", true)))?, 4);
+        assert_eq!(delete_download(&record, &[], &beside(listed(Entry::Record(2), "bb", true)), &nobody())?, 4);
         assert!(!dir.exists());
         Ok(())
     }
@@ -3801,7 +3909,7 @@ mod tests {
         let record = downloaded(&dir, &["setup.exe"])?;
         if let Some(drive) = crate::core::test_support::drive_away() {
             let away = CompletedRecord { output_folder: drive.join("Downloads").join("Hades").to_string_lossy().into_owned(), ..record };
-            let refused = delete_download(&away, &[], &[]).err().and_then(|err| err.code()).map(|code| code.code);
+            let refused = delete_download(&away, &[], &[], &nobody()).err().and_then(|err| err.code()).map(|code| code.code);
             assert_eq!(refused.as_deref(), Some("torrent.driveMissing"));
         }
         std::fs::remove_dir_all(dir)?;
@@ -3842,6 +3950,7 @@ mod tests {
         assert!(occupied(target, held(r"Q:\Games\Hades\repack", Hold::Own), Vec::new()));
         assert!(occupied(target, held(r"Q:\Games\Hades\new", Hold::InUse(Holder::Download)), Vec::new()), "a download runs in it");
         assert!(occupied(target, held(r"Q:\Games\Hades", Hold::Shared), Vec::new()), "downloads go there now");
+        assert!(occupied(target, held(r"Q:\Games\Hades\saves", Hold::InUse(Holder::Saves)), Vec::new()), "saves in it are being backed up");
         assert!(occupied(target, Vec::new(), vec![r"Q:\Games\HADES\bin\hades.exe".into()]), "a game of the library");
         assert!(!occupied(target, held(r"Q:\Games", Hold::Shared), vec![r"Q:\Games\Hades II".into(), String::new()]));
         assert!(!occupied(target, held(r"Q:\Downloads\Hades", Hold::Own), Vec::new()), "the download it came from");
@@ -3897,7 +4006,7 @@ mod tests {
         for (name, file, expected) in [
             ("rar", "game.rar", Halt::Drop(PlanDrop::Archive)),
             ("ready", "game.exe", Halt::Drop(PlanDrop::Ready)),
-            ("video", "film.mkv", Halt::Drop(PlanDrop::Unknown)),
+            ("video", "film.mkv", Halt::Drop(PlanDrop::Video)),
             ("gog", "setup_game_1.0.exe", Halt::Stop(AutoInstallStop::OwnSetup)),
         ] {
             let download = dir.join(name);
@@ -3905,7 +4014,7 @@ mod tests {
             std::fs::write(download.join(file), "MZ")?;
             assert_eq!(halt(&download, &free), Some(expected), "{name}");
         }
-        assert_eq!(kind_of(&dir.join("nowhere")), None);
+        assert_eq!(kind_of(&dir.join("nowhere"), &[]), None);
         assert_eq!(halt(&dir.join("nowhere"), &free), Some(Halt::Stop(AutoInstallStop::InstallFailed)));
 
         let repack = dir.join("repack");
@@ -4054,12 +4163,12 @@ mod tests {
             // As big as the archives: the folder looks like a ready game now.
             std::fs::write(home.join("Hades.exe"), b"the game itself")?;
             let games = [LibraryGame { id: "h".into(), title: "Hades".into(), folder: text(&home), program: text(&home.join("Hades.exe")), aside: false }];
-            assert_eq!(payload::detect(&folder).kind, PayloadKind::Ready, "{case}");
-            assert_eq!(delete_download(&record, &games, &[])?, 8, "{case}");
+            assert_eq!(payload::detect(&folder, &[]).kind, PayloadKind::Ready, "{case}");
+            assert_eq!(delete_download(&record, &games, &[], &nobody())?, 8, "{case}");
             assert!(home.join("Hades.exe").exists() && !folder.join("hades.rar").exists(), "{case}");
 
             let ready = downloaded(&home, &["Hades.exe", "data.zip"])?;
-            assert!(delete_download(&ready, &games, &[]).is_err() && home.join("data.zip").exists(), "{case}: a ready game with an archive of its own");
+            assert!(delete_download(&ready, &games, &[], &nobody()).is_err() && home.join("data.zip").exists(), "{case}: a ready game with an archive of its own");
         }
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -4100,7 +4209,7 @@ mod tests {
         assert!(!still_there("g", &[LibraryGame { aside: true, ..there }]) && !still_there("g", &[]), "taken out since: the record stays");
 
         record.installed = installed(&hades);
-        assert_eq!(delete_download(&record, &[], &[])?, 8);
+        assert_eq!(delete_download(&record, &[], &[], &nobody())?, 8);
         assert!(hades.join("Hades.exe").exists() && !setup.exists(), "only what was downloaded");
 
         assert!(!settled(&record, &known(&hades)), "its files were not deleted by the app");
@@ -4543,12 +4652,30 @@ mod tests {
             engine_failed: None,
             setup_wiped: false,
         };
-        let found = payload::detect(Path::new(&record.output_folder));
+        let found = payload::detect(Path::new(&record.output_folder), &record.files);
         let shown = describe(4, &record, false, &found);
         assert_eq!(shown.installed, None, "the game's folder is gone: it can be installed again");
         assert_eq!((shown.id, shown.present, shown.file_count, shown.kind), (4, false, 1, PayloadKind::Unknown));
         let installed = Some(Installed { at: 10, folder: std::env::temp_dir().to_string_lossy().into_owned() });
         assert_eq!(describe(4, &CompletedRecord { installed: installed.clone(), ..record }, false, &found).installed, installed, "known after a restart");
+    }
+
+    #[test]
+    fn a_finished_film_offers_nothing_to_install_and_keeps_its_name() {
+        let record = CompletedRecord {
+            info_hash: "aa".into(),
+            name: "Show.S01E02.2160p.MULTi.mkv".into(),
+            total_bytes: 90,
+            output_folder: r"Z:\definitely\missing\folder".into(),
+            files: [("Show.S01E02.mkv", 80), ("setup.exe", 10)].map(|(path, bytes)| CompletedFile { path: path.into(), bytes }).into(),
+            completed_at: 9,
+            installed: None,
+            engine_failed: None,
+            setup_wiped: false,
+        };
+        let shown = describe(4, &record, false, &payload::detect(Path::new(&record.output_folder), &record.files));
+        assert_eq!((shown.kind, shown.setups.len(), shown.packed), (PayloadKind::Video, 0, false));
+        assert_eq!(shown.suggested_name, record.name, "nothing is cut off as if it were a repack's name");
     }
 
     #[test]

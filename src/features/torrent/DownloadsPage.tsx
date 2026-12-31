@@ -418,8 +418,8 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
 
   return (
     // The same four buttons in the same places in every state (checking only
-    // disables the first, a finished one "Bitince kur"); a failed download
-    // spells its first one out.
+    // disables the first, a finished one "Bitince kur"; a film never has that
+    // one); a failed download spells its first one out.
     <div className="flex shrink-0 items-center gap-1">
       {failed ? (
         <Button size="sm" className="mr-1" disabled={busy} title={p.retryHint} onClick={first}>
@@ -434,7 +434,8 @@ function RowActions({ row, onRemove }: { row: TorrentRow; onRemove: () => void }
       <Button size="icon" variant="ghost" aria-label={p.openFolder} title={p.openFolder} disabled={row.error === "driveMissing"} onClick={() => void ipc.torrents.openFolder(row.id).catch(fail(n.folderOpenFailed))}>
         <FolderOpen />
       </Button>
-      <PlanToggle row={row} />
+      {/* A film has nothing to install; a plan it still has can be taken back. */}
+      {row.content === null || row.installPlan !== null ? <PlanToggle row={row} /> : null}
       <Button size="icon" variant="ghost" aria-label={p.remove} title={p.remove} onClick={onRemove}>
         <Trash2 />
       </Button>

@@ -10,18 +10,18 @@ export interface FolderAnswer<T> {
 /**
  * What Rust says of `folder` (`undefined` = nothing to ask). Asked again when
  * the window comes back: the user may just have made room. The last answer
- * stays until the next one is there, so nothing flickers in between. `ask`
- * must be the same function every time.
+ * stays until the next one is there, so nothing flickers in between; one to
+ * another question (`ask`) does not. `ask` must be the same function every time.
  */
 export function useFolderAnswer<T, F extends string | null>(folder: F | undefined, ask: (folder: F) => Promise<T>): FolderAnswer<T> | null {
-  const [answer, setAnswer] = useState<FolderAnswer<T> | null>(null);
+  const [answer, setAnswer] = useState<(FolderAnswer<T> & { ask: unknown }) | null>(null);
   useEffect(() => {
     if (folder === undefined) return;
     let gone = false;
     const read = () => {
       ask(folder).then(
-        (value) => !gone && setAnswer({ folder, value, error: null }),
-        (error: unknown) => !gone && setAnswer({ folder, value: null, error }),
+        (value) => !gone && setAnswer({ ask, folder, value, error: null }),
+        (error: unknown) => !gone && setAnswer({ ask, folder, value: null, error }),
       );
     };
     read();
@@ -31,5 +31,5 @@ export function useFolderAnswer<T, F extends string | null>(folder: F | undefine
       window.removeEventListener("focus", read);
     };
   }, [folder, ask]);
-  return answer;
+  return answer?.ask === ask ? answer : null;
 }

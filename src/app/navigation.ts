@@ -33,20 +33,25 @@ export interface NavItem {
 }
 
 export interface NavGroup {
-  /** `top` stands alone above the labelled groups and shows no label. */
+  /** `top` stands above the labelled groups, without a label: what belongs to games and films alike. */
   id: "top" | "games" | "system";
   items: readonly NavItem[];
 }
 
 export const NAV_GROUPS: readonly NavGroup[] = [
-  { id: "top", items: [{ id: "overview", icon: LayoutGrid }] },
+  {
+    id: "top",
+    items: [
+      { id: "overview", icon: LayoutGrid },
+      { id: "downloads", icon: Download },
+    ],
+  },
   {
     id: "games",
     items: [
       { id: "library", icon: Gamepad2 },
       { id: "cloud-save", icon: CloudUpload },
       { id: "catalog", icon: Boxes },
-      { id: "downloads", icon: Download },
     ],
   },
   {

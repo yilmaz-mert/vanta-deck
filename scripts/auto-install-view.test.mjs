@@ -185,7 +185,8 @@ test("a finished download's notice opens its window only while there is somethin
   const item = (patch) => ({ present: true, inPlace: false, holdsGame: false, installed: null, autoInstall: null, setups: [{}], kind: "repack", ...patch });
   assert.equal(wayOn(item()), "install");
   assert.equal(wayOn(item({ kind: "ready", setups: [] })), "place");
-  for (const kind of ["archive", "unknown"]) assert.equal(wayOn(item({ kind, setups: [] })), "look");
+  for (const kind of ["archive", "unknown", "video", "disc"]) assert.equal(wayOn(item({ kind, setups: [] })), "look");
+  assert.equal(wayOn(item({ kind: "video" })), "look", "also with an installer beside the film");
   const since = [{ present: false }, { installed: { at: 1, folder: "D:\\Games\\X" } }, { autoInstall: view() }, { inPlace: true }, { holdsGame: true }];
   for (const patch of since) {
     assert.equal(wayOn(item(patch)), "look", JSON.stringify(patch));

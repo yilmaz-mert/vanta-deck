@@ -66,6 +66,7 @@ test("every code Rust sends has a text in both languages", () => {
     ["torrent.partialOccupied", {}],
     ["torrent.holdsGame", {}],
     ["torrent.sharedFolder", {}],
+    ["torrent.inUseSaves", {}],
     ["torrent.driveMissing", {}],
     ["torrent.filesLeft", {}],
     ["torrent.filesKept", {}],

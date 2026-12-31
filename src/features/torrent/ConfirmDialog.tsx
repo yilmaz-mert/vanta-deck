@@ -14,6 +14,7 @@ import {
   type Drive,
   errorMessage,
   failureText,
+  type FilmContent,
   IpcCallError,
   ipc,
   type TorrentInspectUpdate,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { AutoInstallSection, useAutoInstallChoice } from "./AutoInstallParts";
-import { type FileRole, fileRole, installerOf, languageOf, type LeftOut, leftOut } from "./file-roles";
+import { discUnits, type FileRole, fileRole, installerOf, languageOf, type LeftOut, leftOut, mediaGroups, subtitleLanguage, videosAre } from "./file-roles";
 import { driveOf, mayNotInstall, missingBytes } from "./space-check";
 import { useFolderAnswer } from "./use-folder-answer";
 
@@ -62,13 +63,14 @@ function FailedContent({ update }: { update: TorrentInspectUpdate & { state: "fa
   );
 }
 
-const askRoom = (folder: string | null) => ipc.torrents.destinationSpace(folder);
+const askRoom = (folder: string | null) => ipc.torrents.destinationSpace(folder, false);
+const askFilmRoom = (folder: string | null) => ipc.torrents.destinationSpace(folder, true);
 
 type Room = { space: DestinationSpace | null; refused: string | null; reading: boolean };
 
-/** The room where the download would go (`null` = the settings' folder). */
-function useRoom(folder: string | null): Room & { folder: string | null } {
-  const answer = useFolderAnswer(folder, askRoom);
+/** The room where the download would go (`null` = the settings' folder, with `film` the one for films). */
+function useRoom(folder: string | null, film: boolean): Room & { folder: string | null } {
+  const answer = useFolderAnswer(folder, film ? askFilmRoom : askRoom);
   const reading = answer === null || answer.folder !== folder;
   if (answer === null) return { folder, space: null, refused: null, reading };
   if (answer.value !== null) return { folder: answer.folder, space: answer.value, refused: null, reading };
@@ -108,17 +110,19 @@ function Question({ title, preview }: { title: string; preview: TorrentPreview |
   const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
 
   const files = preview?.files ?? [];
-  // Only a fully listed torrent can be picked from; a longer one downloads whole.
-  const selectable = preview === null || files.length >= preview.fileCount;
+  const content = preview?.content ?? null;
+  // Only a fully listed torrent can be picked from; a longer one downloads whole, and so does a single disc: it plays only complete.
+  const selectable = preview === null || (files.length >= preview.fileCount && (content !== "disc" || discUnits(files).length > 1));
   const needed = selectable ? files.reduce((sum, f, i) => (left.has(i) ? sum : sum + f.bytes), 0) : preview.totalBytes;
-  // Until the whole list is known, the likely answer.
-  const installer = (preview !== null && installerOf(files)) || (preview === null || !selectable ? "repack" : null);
+  // A film first, whatever program lies beside it. Until the whole list is known, the likely answer.
+  const installer = content !== null ? null : (preview !== null && installerOf(files)) || (preview === null || !selectable ? "repack" : null);
   const lack = leftOut(files, left);
-  const missed = lack?.kind === "game" && installer === null ? null : lack;
+  const missed = lack?.kind !== "everything" && installer === null ? null : lack;
 
   const own = preview?.destination ?? settingsDir;
   const destination = picked ?? own;
-  const room = useRoom(picked);
+  // Asked again only when films really go somewhere else.
+  const room = useRoom(picked, content !== null && own !== settingsDir);
   const drive = driveOf(room.folder ?? own);
   const missing = room.space ? missingBytes(room.space, needed) : 0;
   const roomy = useRoomyDrive(missing > 0 ? needed : null, drive);
@@ -179,6 +183,7 @@ function Question({ title, preview }: { title: string; preview: TorrentPreview |
 
         <AutoInstallSection
           choice={auto}
+          content={content}
           installer={installer}
           setupBytes={preview ? needed : null}
           tight={missing === 0 && mayNotInstall(gameRoom, needed, beside)}
@@ -351,26 +356,43 @@ function FilesAndFolder({
               {t.common.change}
             </Button>
           </div>
-          <FileList files={preview.files} total={total} {...list} />
+          <FileList files={preview.files} total={total} content={preview.content} {...list} />
         </div>
       ) : null}
     </div>
   );
 }
 
-/** What can be left out stands first: that is what the list is opened for. */
-function FileList({ files, total, selectable, left, onLeft, missed, automatic, disabled }: ListProps & { files: readonly TorrentPreviewFile[]; total: number }) {
+/** What can be left out stands first: that is what the list is opened for. A film's files stand by what they are. */
+function FileList({ files, total, content, selectable, left, onLeft, missed, automatic, disabled }: ListProps & { files: readonly TorrentPreviewFile[]; total: number; content: FilmContent | null }) {
   const c = useT().torrent.confirm;
-  const rows = files.map((file, index) => ({ file, index, role: fileRole(file.path) }));
+  const media = content === "video" ? mediaGroups(files) : null;
+  const videos = media?.find((group) => group.role === "episode")?.rows.map((row) => row.file.path) ?? [];
+  const rows = files.map((file, index) => ({ name: file.path, bytes: file.bytes, indices: [index], role: fileRole(file.path), language: languageOf(file.path) }));
   const mayGo = (role: FileRole) => selectable && (role === "optional" || role === "selective");
   const extra = rows.filter((r) => mayGo(r.role));
-  const languages = extra.some((r) => languageOf(r.file.path) !== null);
-  const toggle = (index: number) => {
-    const next = new Set(left);
-    if (!next.delete(index)) next.add(index);
-    onLeft(next);
+  const languages = extra.some((r) => r.language !== null);
+  const toggle = (indices: readonly number[]) => {
+    const back = indices.some((index) => left.has(index));
+    onLeft(new Set(back ? [...left].filter((index) => !indices.includes(index)) : [...left, ...indices]));
   };
   const flaw = missed === null ? null : missed.kind === "everything" ? c.nothing : missed.kind === "languages" ? c.noLanguage : c.lacks(missed.paths[0] ?? "", missed.paths.length, automatic);
+  const advice =
+    !selectable
+      ? content === "disc" && files.length >= total
+        ? c.media.whole
+        : c.noSelection
+      : content === "disc"
+        ? c.media.discs
+        : content === "video"
+          ? files.length > 1
+            ? c.media.hint
+            : null
+          : extra.length === 0
+            ? c.noExtras
+            : languages
+              ? c.extrasWithLanguages
+              : c.extrasHint;
   return (
     <div className="flex flex-col gap-1.5">
       {/* One place for the advice and for the warning that takes over from it: a tick moves nothing. Two lines fit. */}
@@ -381,9 +403,7 @@ function FileList({ files, total, selectable, left, onLeft, missed, automatic, d
             {flaw}
           </p>
         ) : (
-          <p className="min-w-0 text-[12px] leading-relaxed text-muted-foreground">
-            {!selectable ? c.noSelection : extra.length === 0 ? c.noExtras : languages ? c.extrasWithLanguages : c.extrasHint}
-          </p>
+          <p className="min-w-0 text-[12px] leading-relaxed text-muted-foreground">{advice}</p>
         )}
         {selectable ? (
           <Button size="sm" variant="ghost" className="-mr-2.5" onClick={() => onLeft(left.size === 0 ? new Set(files.keys()) : new Set())} disabled={disabled}>
@@ -393,8 +413,25 @@ function FileList({ files, total, selectable, left, onLeft, missed, automatic, d
         ) : null}
       </div>
       <div className="overflow-hidden rounded-xl border border-hairline bg-canvas">
-        {extra.length > 0 ? <Group title={c.extras} rows={extra} left={left} onToggle={toggle} disabled={disabled} /> : null}
-        <Group title={extra.length > 0 ? c.gameFiles : null} rows={rows.filter((r) => !mayGo(r.role))} left={left} onToggle={selectable ? toggle : null} disabled={disabled} />
+        {media !== null ? (
+          media.map(({ role, rows }) => (
+            <Group
+              key={role}
+              title={role === "episode" ? c.media[videosAre(videos)](rows.length) : c.media[role]}
+              rows={rows.map(({ file, index }) => ({ name: file.path, bytes: file.bytes, indices: [index], language: role === "subtitle" ? subtitleLanguage(file.path, videos) : null }))}
+              left={left}
+              onToggle={selectable ? toggle : null}
+              disabled={disabled}
+            />
+          ))
+        ) : content === "disc" && selectable ? (
+          <Group title={null} rows={discUnits(files).map((unit) => ({ ...unit, language: null }))} left={left} onToggle={toggle} disabled={disabled} />
+        ) : (
+          <>
+            {extra.length > 0 ? <Group title={c.extras} rows={extra} left={left} onToggle={toggle} disabled={disabled} /> : null}
+            <Group title={extra.length > 0 ? c.gameFiles : null} rows={rows.filter((r) => !mayGo(r.role))} left={left} onToggle={selectable ? toggle : null} disabled={disabled} />
+          </>
+        )}
         {total > files.length ? <p className="border-t border-hairline px-4 py-2 text-[12px] text-faint">{c.more(total - files.length)}</p> : null}
       </div>
     </div>
@@ -409,10 +446,11 @@ function Group({
   disabled,
 }: {
   title: string | null;
-  rows: readonly { file: TorrentPreviewFile; index: number; role: FileRole }[];
+  /** A file, or files that go only together. */
+  rows: readonly { name: string; bytes: number; indices: readonly number[]; language: string | null }[];
   left: ReadonlySet<number>;
   /** `null`: nothing can be left out. */
-  onToggle: ((index: number) => void) | null;
+  onToggle: ((indices: readonly number[]) => void) | null;
   disabled: boolean;
 }) {
   const c = useT().torrent.confirm;
@@ -421,22 +459,21 @@ function Group({
     <section className="border-b border-hairline last:border-b-0">
       {title !== null ? <h3 className="px-4 pt-3 pb-1 text-[12px] font-medium text-muted-foreground">{title}</h3> : null}
       <ul aria-label={title ?? c.filesLabel} className={title !== null ? "pb-2" : "py-1.5"}>
-        {rows.map(({ file, index }) => {
-          const on = !left.has(index);
-          const language = languageOf(file.path);
+        {rows.map(({ name, bytes, indices, language }) => {
+          const on = !indices.some((index) => left.has(index));
           return (
-            <li key={file.path}>
+            <li key={name}>
               <label className={cn("flex items-center gap-3 px-4 py-1.5 text-[13px]", onToggle && "cursor-pointer hover:bg-highlight")}>
                 {onToggle ? (
-                  <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={on} onChange={() => onToggle(index)} disabled={disabled} aria-label={file.path} />
+                  <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={on} onChange={() => onToggle(indices)} disabled={disabled} aria-label={name} />
                 ) : (
                   <File className="size-4 shrink-0 text-faint" aria-hidden />
                 )}
-                <span className={cn("min-w-0 truncate select-text", on ? "text-foreground" : "text-muted-foreground")} title={file.path}>
-                  {file.path}
+                <span className={cn("min-w-0 truncate select-text", on ? "text-foreground" : "text-muted-foreground")} title={name}>
+                  {name}
                 </span>
                 {language !== null ? <span className="shrink-0 text-[12px] text-muted-foreground">{names.of(language)}</span> : null}
-                <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">{formatSize(file.bytes)}</span>
+                <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">{formatSize(bytes)}</span>
               </label>
             </li>
           );

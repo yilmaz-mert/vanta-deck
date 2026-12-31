@@ -18,9 +18,10 @@ export const errors: Messages["errors"] = {
     "A game in your library runs from this download's folder; nothing was deleted. To delete the game, first take the download off the list, then press «Delete game» on the game's page.",
   sharedFolder:
     "Another download in the list uses this folder too; nothing was deleted. Take the one you no longer want off the list without deleting its files, then try again.",
+  inUseSaves: "The saves of the game in this folder are being backed up or restored; nothing was deleted. That ends by itself, so try again in a moment.",
   driveMissing: "The drive these files are on is not connected. Connect it and try again.",
   filesKept: "The files that are left may be open in another program. The download is under Completed; you can delete its files again from there.",
-  filesLeft: "The download left the list. The files that are left are still in the download folder; you can delete them there yourself.",
+  filesLeft: "The download left the list. The files that are left are still in the folder they were downloaded into; you can delete them there yourself.",
   notPaused: (count: number) => `Downloads that could not be paused: ${count}`,
   notResumed: (count: number) => `Downloads that could not be resumed: ${count}`,
   restoreCut: "The restore was cut off. Old and new saves may be mixed. Restore the backup again before you open the game.",

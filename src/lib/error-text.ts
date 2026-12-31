@@ -83,6 +83,8 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
       return e.holdsGame;
     case "torrent.sharedFolder":
       return e.sharedFolder;
+    case "torrent.inUseSaves":
+      return e.inUseSaves;
     case "torrent.driveMissing":
       return e.driveMissing;
     case "torrent.filesKept":

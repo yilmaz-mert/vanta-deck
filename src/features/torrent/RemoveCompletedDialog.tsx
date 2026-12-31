@@ -3,9 +3,12 @@ import { notify } from "@/app/notices";
 import { formatSize, useTorrents } from "@/app/torrents";
 import { GameCover } from "@/components/game/GameCover";
 import { getT, useT } from "@/i18n";
-import { type CompletedDownload, errorMessage, ipc } from "@/lib/tauri";
+import { type CompletedDownload, errorMessage, ipc, type PayloadKind } from "@/lib/tauri";
 import { gameIn, holdsLibraryGame, sharesFolder } from "./library-game";
 import { RemoveFilesDialog } from "./RemoveFilesDialog";
+
+/** What may itself be a game that is played (`LibraryGames::live_in` in Rust); in a film's folder a game is the user's. */
+const MAY_BE_PLAYED: Record<PayloadKind, boolean> = { ready: true, unknown: true, video: true, disc: true, repack: false, installer: false, archive: false };
 
 /** Its downloaded files are not on the disk any more (deleted after a verified install, or the folder is gone). */
 const filesGone = (item: CompletedDownload) => !item.inPlace && (item.setupWiped || !item.present);
@@ -39,7 +42,7 @@ export function RemoveCompletedDialog({ item, canKeep = false, onClose }: { item
   const { completed: t } = useT().torrent;
   const r = useT().remove.setupDialog;
   // The list may be older than the library: a game added since counts too.
-  const scanned = useLibrary((s) => item !== null && !item.packed && (item.kind === "ready" || item.kind === "unknown") && holdsLibraryGame(s.games, item.folder));
+  const scanned = useLibrary((s) => item !== null && !item.packed && MAY_BE_PLAYED[item.kind] && holdsLibraryGame(s.games, item.folder));
   const target = item?.installed?.folder ?? null;
   const game = useLibrary((s) => (item !== null && target !== null ? gameIn(s.games, target, item.suggestedName) : null));
   const read = useLibrary((s) => s.load === "ready");
