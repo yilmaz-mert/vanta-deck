@@ -32,7 +32,8 @@ import { openAddGame } from "@/features/library";
 import { isActivePhase } from "@/lib/cloud-sync";
 import { type BulkProgress, type CloudGame, type CloudStatus, ipc, type UnmatchedBackup } from "@/lib/tauri";
 import { useBriefly } from "@/lib/use-briefly";
-import { getT, lower, useT } from "@/i18n";
+import { getT, useT } from "@/i18n";
+import { fold } from "@/lib/fold";
 import { Rich } from "@/i18n/rich";
 import { useSteady } from "@/lib/use-steady";
 import { cn } from "@/lib/utils";
@@ -259,8 +260,8 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 
 /** The games whose title contains what was typed, as in the library. */
 function matching(games: CloudGame[], query: string): CloudGame[] {
-  const needle = lower(query.trim());
-  return needle === "" ? games : games.filter((g) => lower(g.title).includes(needle));
+  const needle = fold(query.trim());
+  return needle === "" ? games : games.filter((g) => fold(g.title).includes(needle));
 }
 
 const isPending = (game: CloudGame) => game.state === "changed" || game.state === "neverBackedUp" || isRestoreCut(game);

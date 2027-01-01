@@ -1,6 +1,7 @@
 /** The shell's pages and dialogs in files of their own, and the order they are loaded in ahead of use. */
 import type { PageId } from "@/app/navigation";
 import { EditGameDialog, GameDetailView, MoveGameDialog } from "@/features/library/views";
+import { TitleDetailView } from "@/features/media/views";
 import { warmView } from "@/lib/warm-view";
 
 export const CommandPalette = warmView(() => import("@/features/command-palette/CommandPalette").then((m) => m.CommandPalette));
@@ -14,6 +15,7 @@ export const MaintenancePage = warmView(() => import("@/features/maintenance-hub
 export const NetworkPage = warmView(() => import("@/features/network/NetworkPage").then((m) => m.NetworkPage));
 export const HardwarePage = warmView(() => import("@/features/hardware/HardwarePage").then((m) => m.HardwarePage));
 export const LibraryPage = warmView(() => import("@/features/library/LibraryPage").then((m) => m.LibraryPage));
+export const MediaPage = warmView(() => import("@/features/media/MediaPage").then((m) => m.MediaPage));
 export const CloudSavePage = warmView(() => import("@/features/cloud-save/CloudSavePage").then((m) => m.CloudSavePage));
 
 /**
@@ -28,6 +30,8 @@ export const WARM_UP = [
   LibraryPage,
   GameDetailView,
   DownloadsPage,
+  MediaPage,
+  TitleDetailView,
   CloudSavePage,
   CatalogPage,
   MaintenancePage,
@@ -47,6 +51,9 @@ export async function loadFirstPage(page: PageId, inDetail: boolean): Promise<vo
       return;
     case "library":
       await Promise.all([LibraryPage.preload(), inDetail ? GameDetailView.preload() : undefined]);
+      return;
+    case "media":
+      await Promise.all([MediaPage.preload(), inDetail ? TitleDetailView.preload() : undefined]);
       return;
     case "cloud-save":
       return CloudSavePage.preload();

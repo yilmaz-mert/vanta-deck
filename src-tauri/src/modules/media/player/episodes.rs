@@ -4,21 +4,18 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use sha2::{Digest, Sha256};
-
 use super::contract::SideSubtitle;
 use super::repo::Place;
 use crate::core::playable::{PlayFile, PlayFileState, PlayRole, Playable};
+use crate::modules::media::names::{LANGUAGES, digits, folders, hashed, id_of, is_aside, plain, show_and_episode, stem, title_of};
 
 /// So far into a film it is worth going on; before that it starts over.
-const BEGUN: f64 = 30.0;
+pub const BEGUN: f64 = 30.0;
 /// Of one film; a request is one line.
 const MOST_SUBTITLES: usize = 100;
 /// Subtitles that come before the film: so many bytes and files of them.
 const SUBTITLES_FIRST: u64 = 8 * 1024 * 1024;
 const MOST_FIRST: usize = 60;
-/// `ASIDE` of `file-roles.ts`: made about the film. Samples never get here.
-const ASIDE: &[&str] = &["extra", "extras", "featurette", "featurettes", "bonus", "trailer", "trailers", "behind the scenes"];
 
 #[derive(Clone)]
 pub struct Video {
@@ -29,20 +26,6 @@ pub struct Video {
     pub file: PlayFile,
     /// A trailer, an interview…: after the episodes, and never the next one.
     pub extra: bool,
-}
-
-/// The name of a file for good: the same after a move, a restart and another
-/// download of the same torrent. Says nothing about the film.
-pub fn id_of(info_hash: &str, listed: &str) -> String {
-    hashed(info_hash, listed)
-}
-
-fn hashed(kind: &str, name: &str) -> String {
-    let mut hasher = Sha256::new();
-    for part in [kind.as_bytes(), b"\0", name.to_lowercase().as_bytes()] {
-        hasher.update(part);
-    }
-    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn series_of(download: &Playable, listed: &str) -> String {
@@ -64,7 +47,7 @@ pub fn videos(download: &Playable) -> Vec<Video> {
             id: id_of(&download.info_hash, &file.listed),
             series: series_of(download, &file.listed),
             title: title_of(&download.name, &file.listed),
-            extra: folders(&file.listed).any(|folder| ASIDE.contains(&folder.to_lowercase().as_str())),
+            extra: is_aside(&file.listed),
             file: file.clone(),
         })
         .collect();
@@ -182,19 +165,6 @@ fn has_extension(name: &str, extension: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, given)| given.eq_ignore_ascii_case(extension))
 }
 
-fn name_of(listed: &str) -> &str {
-    listed.rsplit('/').next().unwrap_or(listed)
-}
-
-fn stem(listed: &str) -> &str {
-    let name = name_of(listed);
-    name.rsplit_once('.').map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem })
-}
-
-fn folders(listed: &str) -> impl Iterator<Item = &str> {
-    listed.rsplit_once('/').map(|(folders, _)| folders).into_iter().flat_map(|folders| folders.split('/'))
-}
-
 /// `E2` before `E10`, whatever the case; a folder before a longer name.
 fn natural(a: &str, b: &str) -> Ordering {
     keys(a).cmp(&keys(b))
@@ -227,140 +197,8 @@ fn keys(text: &str) -> Vec<Key> {
     keys
 }
 
-// ── Titles ────────────────────────────────────────────────────────────────
-
-/// Words that say how a file was made; the title ends before them.
-const MAKING: &[&str] = &[
-    "2160p", "1440p", "1080p", "1080i", "720p", "576p", "480p", "4k", "uhd", "bluray", "blu-ray", "bdrip", "brrip", "bdremux", "remux", "web", "web-dl", "webdl", "webrip", "hdtv", "dvdrip", "dvd", "x264",
-    "x265", "h264", "h265", "hevc", "avc", "av1", "hdr", "hdr10", "sdr", "proper", "repack", "multi", "dual", "extended", "unrated",
-];
-
-/// What the player's window and the list call a file: `Show.Name.S01E02.1080p.mkv`
-/// is `Show Name S01E02`, `Film.2019.2160p.mkv` is `Film (2019)`.
-fn title_of(download: &str, listed: &str) -> String {
-    let plain = plain(stem(listed));
-    if let Some((show, episode)) = show_and_episode(download, &plain) {
-        return show.map_or(episode.clone(), |show| format!("{show} {episode}"));
-    }
-    let words: Vec<&str> = plain.split(' ').filter(|word| !word.is_empty()).collect();
-    film(&words).unwrap_or_else(|| if plain.is_empty() { stem(listed).to_owned() } else { plain.clone() })
-}
-
-/// `None`: there is no `S01E02` in its name.
-fn show_and_episode(download: &str, plain: &str) -> Option<(Option<String>, String)> {
-    let words: Vec<&str> = plain.split(' ').filter(|word| !word.is_empty()).collect();
-    let at = words.iter().position(|word| is_episode(word))?;
-    // `S01E02.mkv` alone: the show is what the download is called.
-    let show = if at == 0 { show_of(download) } else { Some(words.get(..at)?.join(" ")) };
-    Some((show, (*words.get(at)?).to_owned()))
-}
-
-/// The name of a pack up to its season.
-fn show_of(download: &str) -> Option<String> {
-    let plain = plain(download);
-    let words: Vec<&str> = plain.split(' ').collect();
-    let end = words.iter().position(|word| is_season(word) || is_episode(word) || is_making(word) || year(word).is_some()).unwrap_or(words.len());
-    words.get(..end).filter(|words| !words.is_empty()).map(|words| words.join(" "))
-}
-
-/// `None`: nothing in it says where the title ends.
-fn film(words: &[&str]) -> Option<String> {
-    let made = words.iter().skip(1).position(|word| is_making(word)).map(|at| at + 1);
-    let told = words.get(..made.unwrap_or(words.len()))?;
-    // The last one: `2001 A Space Odyssey 1968`.
-    match told.iter().rposition(|word| year(word).is_some()).filter(|at| *at > 0) {
-        Some(at) => Some(format!("{} ({})", told.get(..at)?.join(" "), year(told.get(at)?)?)),
-        None => made.map(|_| told.join(" ")),
-    }
-}
-
-/// Dots and underscores for spaces, and nothing in square brackets.
-fn plain(name: &str) -> String {
-    let mut depth = 0_u32;
-    let outside: String = name
-        .chars()
-        .filter(|c| {
-            match c {
-                '[' => depth += 1,
-                ']' if depth > 0 => {
-                    depth -= 1;
-                    return false;
-                }
-                _ => {}
-            }
-            depth == 0
-        })
-        .collect();
-    let spaced = if outside.trim().contains(' ') { outside.replace('_', " ") } else { outside.replace(['.', '_'], " ") };
-    let words: Vec<&str> = spaced.split_whitespace().collect();
-    words.join(" ").trim_matches(|c: char| c == '-' || c == ' ').to_owned()
-}
-
-fn trimmed(word: &str) -> String {
-    word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
-}
-
-fn is_making(word: &str) -> bool {
-    let word = trimmed(word);
-    // `x265-GROUP`
-    let first = word.split('-').next().unwrap_or_default();
-    MAKING.contains(&word.as_str()) || MAKING.contains(&first)
-}
-
-fn year(word: &str) -> Option<u32> {
-    let word = trimmed(word);
-    word.parse().ok().filter(|year| word.len() == 4 && (1900..=2035).contains(year))
-}
-
-fn digits(text: &str) -> usize {
-    text.bytes().take_while(u8::is_ascii_digit).count()
-}
-
-/// `S01`, `S01-S03`.
-fn is_season(word: &str) -> bool {
-    let word = trimmed(word);
-    word.strip_prefix('s').is_some_and(|rest| (1..=2).contains(&digits(rest)) && rest.get(digits(rest)..).is_none_or(|rest| rest.is_empty() || rest.starts_with('-'))) || matches!(word.as_str(), "season" | "sezon")
-}
-
-/// `S01E02`, `S01E02E03`, `1x02`, `E02`, `EP02`.
-fn is_episode(word: &str) -> bool {
-    let word = trimmed(word);
-    let numbered = |rest: &str, most: usize| (1..=most).contains(&digits(rest)) && !rest.get(digits(rest)..).unwrap_or_default().starts_with(char::is_alphabetic);
-    if let Some(rest) = word.strip_prefix('s') {
-        let season = digits(rest);
-        if (1..=2).contains(&season) && rest.get(season..).and_then(|rest| rest.strip_prefix('e')).is_some_and(|rest| (1..=3).contains(&digits(rest))) {
-            return true;
-        }
-    }
-    if let Some((season, episode)) = word.split_once('x') {
-        return (1..=2).contains(&season.len()) && digits(season) == season.len() && (2..=3).contains(&episode.len()) && digits(episode) == episode.len();
-    }
-    ["ep", "e"].iter().any(|mark| word.strip_prefix(mark).is_some_and(|rest| numbered(rest, 3)))
-}
-
 // ── Languages of subtitle files ───────────────────────────────────────────
 
-/// As people and tools write them; the same list as `file-roles.ts`, in the
-/// player's own two letters.
-const LANGUAGES: &[(&str, &[&str])] = &[
-    ("en", &["en", "eng", "english"]),
-    ("tr", &["tr", "tur", "turkish"]),
-    ("ru", &["ru", "rus", "russian"]),
-    ("de", &["de", "ger", "deu", "german"]),
-    ("fr", &["fr", "fre", "fra", "french"]),
-    ("it", &["it", "ita", "italian"]),
-    ("pt", &["pt", "por", "br", "portuguese", "brazilian"]),
-    ("es", &["es", "spa", "spanish"]),
-    ("pl", &["pl", "pol", "polish"]),
-    ("ja", &["ja", "jpn", "japanese"]),
-    ("ko", &["ko", "kor", "korean"]),
-    ("zh", &["zh", "chi", "zho", "chinese"]),
-    ("cs", &["cs", "cze", "ces", "czech"]),
-    ("uk", &["uk", "ukr", "ukrainian"]),
-    ("hu", &["hu", "hun", "hungarian"]),
-    ("ar", &["ar", "ara", "arabic"]),
-    ("th", &["th", "tha", "thai"]),
-];
 /// What may stand after the language.
 const MARKS: &[&str] = &["forced", "sdh", "cc", "hi", "full", "default"];
 
@@ -420,26 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn titles_say_what_somebody_would_call_it() {
-        for (listed, title) in [
-            ("x/The.Show.S01E02.Name.of.It.2160p.WEB-DL.DV.HDR.H265-ABC.mkv", "The Show S01E02"),
-            ("The Show - S01E02 - Name.mkv", "The Show - S01E02"),
-            ("The.Show.1x02.mkv", "The Show 1x02"),
-            ("S01E02.mkv", "Show Name S01E02"),
-            ("Show.Name.S01E01-E02.mkv", "Show Name S01E01-E02"),
-            ("Some.Film.2019.2160p.BluRay.x265-ABC.mkv", "Some Film (2019)"),
-            ("Some Film (2019) [1080p].mkv", "Some Film (2019)"),
-            ("2001.A.Space.Odyssey.1968.1080p.mkv", "2001 A Space Odyssey (1968)"),
-            ("1917.2019.mkv", "1917 (2019)"),
-            ("Some.Film.1080p.mkv", "Some Film"),
-            ("[Group] Some Show - 02 [1080p].mkv", "Some Show - 02"),
-            ("Mr. Somebody.mkv", "Mr. Somebody"),
-            ("[1080p].mkv", "[1080p]"),
-            ("Bölüm 2.mkv", "Bölüm 2"),
-            ("Sintel.mkv", "Sintel"),
-        ] {
-            assert_eq!(title_of("Show.Name.S01.1080p.WEB-DL", listed), title, "{listed}");
-        }
+    fn two_versions_are_told_apart_by_their_names() {
         let twice = videos(&pack(&[("Film.2019.1080p.mkv", Ready), ("Film.2019.2160p.mkv", Ready)]));
         assert_eq!(twice.iter().map(|video| video.title.as_str()).collect::<Vec<_>>(), ["Film.2019.1080p", "Film.2019.2160p"]);
     }

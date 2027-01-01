@@ -236,6 +236,14 @@
     "allow-player-episodes",
     "allow-player-play",
     "allow-player-call",
-    "allow-set-player-settings"
+    "allow-set-player-settings",
+    "allow-media-list",
+    "allow-media-title",
+    "allow-media-look",
+    "allow-media-rename",
+    "allow-media-merge",
+    "allow-media-mark",
+    "allow-media-place-file",
+    "allow-media-reveal"
   ]
 }

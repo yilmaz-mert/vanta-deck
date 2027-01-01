@@ -10,7 +10,7 @@ import { loadFirstPage } from "./views";
 
 export async function openShell(): Promise<typeof MainShell> {
   wakeUp();
-  const { page, detailGameId } = useUiStore.getState();
-  await loadFirstPage(page, detailGameId !== null);
+  const { page, detailGameId, detailTitleId } = useUiStore.getState();
+  await loadFirstPage(page, detailGameId !== null || detailTitleId !== null);
   return MainShell;
 }

@@ -7,6 +7,7 @@ import { Boxes, Clapperboard, CloudUpload, Download, Gamepad2, Keyboard, type Lu
 import { DARK_PALETTES, LIGHT_PALETTES } from "@/app/appearance";
 import type { SettingsTab } from "@/app/ui-store";
 import type { Messages } from "@/i18n";
+import { fold } from "@/lib/fold";
 
 export const TABS: ReadonlyArray<{ id: SettingsTab; icon: LucideIcon }> = [
   { id: "appearance", icon: Palette },
@@ -132,9 +133,6 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
       ];
   }
 }
-
-/** Lower case without accents, so "gorunum" and "GÖRÜNÜM" find "Görünüm". */
-const fold = (text: string): string => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i");
 
 export interface TabHit {
   tab: SettingsTab;

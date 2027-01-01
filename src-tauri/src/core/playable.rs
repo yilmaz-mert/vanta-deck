@@ -11,16 +11,24 @@
 //! - [`PlayableFiles::want`]: the one place that is fetched before all others.
 //! - [`DownloadRef`]: how the page names it. Only the hash stays the same when
 //!   a download finishes: its number in the engine is given to another one.
+//! - [`PlayableFiles::all`] (blocking): every film of every download at once
+//!   ([`Listing`]), for the library of films. Whoever downloads says with
+//!   [`PlayableFiles::changed`] that it is worth asking again; what changed is
+//!   not said, and [`PlayableFiles::changes`] hears it.
+//! - [`PlayableFiles::keep_with`]: the library of films hands in what knows the
+//!   files that are in no download any more ([`Shelf`]). It is asked when the
+//!   downloads do not know a hash, never instead of them.
 //!
 //! Not an event: every event is written to the log, and the paths and names of
 //! somebody's films do not belong there. So [`Playable`] has no `Debug` and no
 //! `Serialize` either; the page gets names from the player, never a path.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use serde::Deserialize;
+use tokio::sync::watch;
 
 use super::error::{AppError, AppResult};
 
@@ -151,24 +159,63 @@ pub struct Wish {
     pub alone: bool,
 }
 
+/// Every download that holds films.
+#[derive(Clone, Default)]
+pub struct Listing {
+    pub films: Vec<Playable>,
+    /// Hashes of downloads nobody can look into now: not loaded, without their
+    /// list of files, or being moved. They are not gone.
+    pub waiting: Vec<String>,
+    /// The list of downloads was read. Before that, one that is not in here
+    /// may still come.
+    pub ready: bool,
+}
+
 /// The module that downloads.
 pub trait Supply: Send + Sync + 'static {
     /// Blocking.
     fn of(&self, download: &DownloadRef) -> AppResult<Playable>;
+    /// Blocking, and not quick: it looks at every file.
+    fn all(&self) -> AppResult<Listing>;
     /// Blocking, but quick: it is asked several times a second.
     fn arrival(&self, file: &FileRef) -> AppResult<Arrival>;
     /// `None`: whatever comes next, as if nobody watched. Never blocks.
     fn want(&self, wish: Option<Wish>);
 }
 
-#[derive(Clone, Default)]
+/// The library of films: what is in no download.
+pub trait Shelf: Send + Sync + 'static {
+    /// Blocking. `pack`: what [`Playable::info_hash`] was, or the library's own name for it.
+    fn of(&self, pack: &str) -> AppResult<Playable>;
+    /// Folders in `folder` (resolved) that are written down in another way,
+    /// through a link for example, and what each is below it. Blocking, and
+    /// asked while they are still there: nobody can tell afterwards.
+    fn spellings(&self, folder: &Path) -> Vec<(PathBuf, PathBuf)>;
+    /// A folder is somewhere else now. Blocking.
+    fn moved(&self, from: &Path, to: &Path);
+}
+
+#[derive(Clone)]
 pub struct PlayableFiles {
     supply: Arc<RwLock<Option<Arc<dyn Supply>>>>,
+    shelf: Arc<RwLock<Option<Arc<dyn Shelf>>>>,
+    /// Counts up.
+    changed: Arc<watch::Sender<u64>>,
+}
+
+impl Default for PlayableFiles {
+    fn default() -> Self {
+        Self { supply: Arc::default(), shelf: Arc::default(), changed: Arc::new(watch::Sender::new(0)) }
+    }
 }
 
 impl PlayableFiles {
     pub fn answer_with(&self, supply: impl Supply) {
         *self.supply.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(supply));
+    }
+
+    pub fn keep_with(&self, shelf: impl Shelf) {
+        *self.shelf.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(shelf));
     }
 
     fn supply(&self) -> AppResult<Arc<dyn Supply>> {
@@ -177,8 +224,41 @@ impl PlayableFiles {
         supply.ok_or_else(|| AppError::NotFound("İndirme".into()))
     }
 
+    fn shelf(&self) -> Option<Arc<dyn Shelf>> {
+        self.shelf.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     pub fn of(&self, download: &DownloadRef) -> AppResult<Playable> {
-        self.supply()?.of(download)
+        let found = self.supply().and_then(|supply| supply.of(download));
+        // Any other refusal has its reason: the download is being moved, for example.
+        match (found, download, self.shelf()) {
+            (Err(AppError::NotFound(_)), DownloadRef::Hash(pack), Some(shelf)) => shelf.of(pack),
+            (found, ..) => found,
+        }
+    }
+
+    pub fn all(&self) -> AppResult<Listing> {
+        self.supply()?.all()
+    }
+
+    /// [`Shelf::spellings`].
+    pub fn spellings(&self, folder: &Path) -> Vec<(PathBuf, PathBuf)> {
+        self.shelf().map(|shelf| shelf.spellings(folder)).unwrap_or_default()
+    }
+
+    pub fn moved(&self, from: &Path, to: &Path) {
+        if let Some(shelf) = self.shelf() {
+            shelf.moved(from, to);
+        }
+    }
+
+    /// Something of a film came, went, or is somewhere else.
+    pub fn changed(&self) {
+        self.changed.send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
     }
 
     pub fn arrival(&self, file: &FileRef) -> AppResult<Arrival> {
@@ -213,6 +293,53 @@ mod tests {
         assert!(matches!(files.of(&DownloadRef::Finished(1)), Err(AppError::NotFound(_))));
         files.want(None);
         Ok(())
+    }
+
+    struct Says(fn(&DownloadRef) -> AppResult<Playable>);
+
+    fn named(name: &str) -> Playable {
+        Playable { info_hash: "ab".into(), name: name.into(), files: Vec::new() }
+    }
+
+    impl Supply for Says {
+        fn of(&self, download: &DownloadRef) -> AppResult<Playable> {
+            self.0(download)
+        }
+        fn all(&self) -> AppResult<Listing> {
+            Ok(Listing::default())
+        }
+        fn arrival(&self, _: &FileRef) -> AppResult<Arrival> {
+            Err(AppError::Cancelled)
+        }
+        fn want(&self, _: Option<Wish>) {}
+    }
+
+    struct Kept;
+
+    impl Shelf for Kept {
+        fn of(&self, _: &str) -> AppResult<Playable> {
+            Ok(named("kept"))
+        }
+        fn spellings(&self, _: &Path) -> Vec<(PathBuf, PathBuf)> {
+            Vec::new()
+        }
+        fn moved(&self, _: &Path, _: &Path) {}
+    }
+
+    #[test]
+    fn the_shelf_is_asked_only_for_what_no_download_knows() {
+        let hash = DownloadRef::Hash("ab".into());
+        let name = |films: &PlayableFiles, download: &DownloadRef| films.of(download).map(|found| found.name);
+        let films = PlayableFiles::default();
+        films.keep_with(Kept);
+        assert_eq!(name(&films, &hash).ok().as_deref(), Some("kept"), "also before the downloads are there");
+        films.answer_with(Says(|_| Err(AppError::NotFound("x".into()))));
+        assert_eq!(name(&films, &hash).ok().as_deref(), Some("kept"));
+        assert!(matches!(name(&films, &DownloadRef::Engine(1)), Err(AppError::NotFound(_))), "a number is the engine's own");
+        films.answer_with(Says(|_| Err(AppError::Conflict("moving".into()))));
+        assert!(matches!(name(&films, &hash), Err(AppError::Conflict(_))));
+        films.answer_with(Says(|_| Ok(named("download"))));
+        assert_eq!(name(&films, &hash).ok().as_deref(), Some("download"));
     }
 
     #[test]

@@ -21,7 +21,8 @@ import {
   ipc,
   type PlayState,
 } from "@/lib/tauri";
-import { collator, dateFormat, getT, lower, relativeFormat } from "@/i18n";
+import { collator, dateFormat, getT, relativeFormat } from "@/i18n";
+import { fold } from "@/lib/fold";
 import { type LiveGames, withStatus } from "@/lib/live-games";
 import { succeeded, valueOr } from "@/lib/outcome";
 import { notify } from "./notices";
@@ -268,8 +269,8 @@ export function byRecent(): GameOrder {
 
 /** Filters by `query` (title, case/diacritic-insensitive) and orders by `sort`. */
 export function selectGames(games: readonly Game[], query: string, sort: LibrarySort): Game[] {
-  const needle = lower(query.trim());
-  const matched = needle ? games.filter((g) => lower(g.title).includes(needle)) : [...games];
+  const needle = fold(query.trim());
+  const matched = needle ? games.filter((g) => fold(g.title).includes(needle)) : [...games];
   const title = byTitle();
   switch (sort) {
     case "title":

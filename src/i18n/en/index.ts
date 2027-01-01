@@ -10,6 +10,7 @@ import { gameMode } from "./gameMode.ts";
 import { hardware } from "./hardware.ts";
 import { library } from "./library.ts";
 import { maintenance } from "./maintenance.ts";
+import { media } from "./media.ts";
 import { network } from "./network.ts";
 import { overview } from "./overview.ts";
 import { player } from "./player.ts";
@@ -19,4 +20,4 @@ import { shell } from "./shell.ts";
 import { torrent } from "./torrent.ts";
 import { tray } from "./tray.ts";
 
-export const en: Messages = { common, settings, shell, torrent, library, player, remove, catalog, clawdstage, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };
+export const en: Messages = { common, settings, shell, torrent, library, media, player, remove, catalog, clawdstage, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };

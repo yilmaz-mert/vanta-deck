@@ -97,7 +97,7 @@ use crate::core::playable::PlayableFiles;
 use service::{SESSION_DIR, Torrents};
 
 pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldFolders, films: &PlayableFiles, data_dir: &Path) -> AppResult<()> {
-    let torrents = Torrents::new(app.clone(), db, bus.clone(), busy.clone(), holders.clone(), data_dir.join(SESSION_DIR))?;
+    let torrents = Torrents::new(app.clone(), db, bus.clone(), busy.clone(), holders.clone(), films.clone(), data_dir.join(SESSION_DIR))?;
     torrents.spawn_request_listener(&bus);
     let watched = torrents.clone();
     busy.watch(move || watched.busy());

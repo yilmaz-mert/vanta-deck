@@ -1,7 +1,7 @@
 // Run with `pnpm test`: where a cover flight starts, and when it is not flown at all.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { flightFrom, inView } from "../src/features/library/flight-geometry.ts";
+import { flightFrom, inView } from "../src/lib/flight-geometry.ts";
 
 const box = (left, top, width, height) => ({ left, top, width, height });
 

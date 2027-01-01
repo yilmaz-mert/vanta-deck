@@ -1167,6 +1167,159 @@ export interface Episodes {
   upNext: string | null;
 }
 
+// ── Films and series ──────────────────────────────────────────────────────
+
+/** `media::library::model::TitleKind`. Anime is either of them, with `anime` set. */
+export type TitleKind = "film" | "series";
+
+/** `model::Watchable`: what "watch" opens (`ipc.player.play` with the pack's hash). */
+export interface Watchable {
+  pack: string;
+  fileId: string;
+  season: number | null;
+  episode: number | null;
+  /** Counted from the very first episode, when the files say nothing of seasons. */
+  absolute: number | null;
+}
+
+/** `model::Ask`. `which`: several shows could be it. `sameFilm`: perhaps one with another film of the list. `episode`: a file without a place. */
+export type TitleAsk = "which" | "sameFilm" | "episode";
+
+/** `model::TitleCard`: a film or a series in the grid. */
+export interface TitleCard {
+  id: string;
+  kind: TitleKind;
+  anime: boolean;
+  name: string;
+  /** Its other names, for the search. */
+  names: string[];
+  year: number | null;
+  coverPath: string | null;
+  addedAt: number;
+  seenAt: number | null;
+  /** Videos that are here or on their way, without the extras. */
+  videos: number;
+  /** Of what "watch" opens; without it, of the best file. */
+  state: VersionState;
+  /** Everything that is here. */
+  watched: boolean;
+  /** Of what "watch" opens: how long it is, and what of it is left. `null`: nobody knows yet. */
+  seconds: number | null;
+  left: number | null;
+  /** It was begun. */
+  goesOn: boolean;
+  upNext: Watchable | null;
+  ask: TitleAsk | null;
+}
+
+/** `model::MediaList`. */
+export interface MediaList {
+  /** The downloads were read: before that a film may be missing. */
+  ready: boolean;
+  titles: TitleCard[];
+}
+
+/** `model::TrackLanguage`. `name`: only the file's name says so. */
+export interface TrackLanguage {
+  code: string;
+  from: "name" | "file";
+}
+
+/** `model::VersionState`. `waiting`: its download is not loaded. `gone`: deleted. `away`: its drive is not connected. */
+export type VersionState = "ready" | "arriving" | "checking" | "waiting" | "gone" | "away";
+
+/** `model::Version`: one file of a film or an episode. */
+export interface Version {
+  fileId: string;
+  pack: string;
+  fileName: string;
+  bytes: number;
+  state: VersionState;
+  resolution: string | null;
+  hdr: string | null;
+  /** Empty: nobody said. */
+  audio: TrackLanguage[];
+  subtitles: TrackLanguage[];
+  position: number | null;
+  duration: number | null;
+  watched: boolean;
+}
+
+/** `model::TitleEpisode`. Without `versions` it is not here (or not out yet). */
+export interface TitleEpisode {
+  season: number | null;
+  number: number | null;
+  /** The last one of a file that holds several. */
+  numberTo: number | null;
+  absolute: number | null;
+  name: string | null;
+  summary: string | null;
+  /** `2027-01-10`. */
+  airDay: string | null;
+  /** Unix seconds; `null`: only the day is known. */
+  airAt: number | null;
+  /** Seconds, as the guide has it. */
+  runtime: number | null;
+  versions: Version[];
+}
+
+/** `model::Season`; `number: null`: episodes counted from the very first one. */
+export interface Season {
+  number: number | null;
+  episodes: TitleEpisode[];
+}
+
+/** `model::Candidate`: a show this could be. */
+export interface Candidate {
+  source: string;
+  value: string;
+  name: string;
+  year: number | null;
+  country: string | null;
+}
+
+/** `model::Why`: why "watch" opens this version and not another. */
+export type VersionWhy = "begun" | "audio" | "subtitle" | "screen" | "size";
+
+/** `model::TitlePage`. */
+export interface TitlePage {
+  card: TitleCard;
+  /** Who told the names and dates. */
+  source: string | null;
+  originalName: string | null;
+  country: string | null;
+  summary: string | null;
+  status: "running" | "ended" | "planned" | null;
+  seasons: Season[];
+  /** Episodes nobody could place. */
+  unplaced: Version[];
+  extras: Version[];
+  /** Of a film. */
+  versions: Version[];
+  candidates: Candidate[];
+  /** With `ask: "sameFilm"`: the film of the list it could be. */
+  sameAs: { id: string; name: string; year: number | null } | null;
+  why: VersionWhy | null;
+}
+
+/** `model::Renamed`: what the user says a title is. */
+export interface TitleFacts {
+  name: string;
+  year: number | null;
+  kind: TitleKind;
+  anime: boolean;
+}
+
+/** `model::Place`: where a file belongs. */
+export interface FilePlace {
+  to: { kind: "title"; id: string } | { kind: "new"; name: string; year: number | null; title: TitleKind };
+  season: number | null;
+  episode: number | null;
+  extra: boolean;
+  /** Everything that comes with this name goes there too. */
+  alike: boolean;
+}
+
 export type PlayerHdr = "auto" | "off";
 
 /** `player::model::ShownSettings`. Languages are codes; `app` is the interface's, and `none` (alone) means no subtitles. */
@@ -2465,6 +2618,14 @@ interface Commands {
   torrent_film_look: { args: { source: string }; result: FilmFolder };
   torrent_film_take: { args: { source: string }; result: TakenFilm };
   torrent_film_cancel: { args: Record<string, never>; result: null };
+  media_list: { args: NoArgs; result: MediaList };
+  media_title: { args: { id: string }; result: TitlePage };
+  media_look: { args: NoArgs; result: null };
+  media_rename: { args: { id: string; facts: TitleFacts }; result: string };
+  media_merge: { args: { id: string; into: string }; result: string };
+  media_mark: { args: { fileIds: string[]; watched: boolean }; result: null };
+  media_place_file: { args: { fileId: string; place: FilePlace }; result: string };
+  media_reveal: { args: { fileId: string }; result: null };
   player_state: { args: NoArgs; result: PlayerState };
   player_install: { args: NoArgs; result: null };
   player_episodes: { args: { download: DownloadRef }; result: Episodes };
@@ -2998,6 +3159,22 @@ export const ipc = {
     /** About twenty seconds; needs the running service. */
     findBestDpiProfile: () => call("network_find_best_dpi_profile", {}),
   },
+  /** Films and series. The page names a title or a file by its id; paths stay in Rust. */
+  media: {
+    /** Asked again whenever `events.onMediaChanged` says so. */
+    list: () => call("media_list", {}),
+    title: (id: string) => call("media_title", { id }),
+    /** Looks at the downloads and the folders again; what changed comes as an event. */
+    look: () => call("media_look", {}),
+    /** What the user says stays: nothing found later writes over it. Each answers with the title it is now. */
+    rename: (id: string, facts: TitleFacts) => call("media_rename", { id, facts }),
+    merge: (id: string, into: string) => call("media_merge", { id, into }),
+    /** The user has seen these files already, or not yet. */
+    mark: (fileIds: string[], watched: boolean) => call("media_mark", { fileIds, watched }),
+    placeFile: (fileId: string, place: FilePlace) => call("media_place_file", { fileId, place }),
+    /** Shows a file in Explorer. */
+    reveal: (fileId: string) => call("media_reveal", { fileId }),
+  },
   /** Main window only. Each answers with the state after it. */
   /** The film player. The page names a download and one of its videos; paths stay in Rust. */
   player: {
@@ -3127,6 +3304,7 @@ function isCatalogToolStep(p: unknown): p is CatalogToolStep {
 }
 
 /** Mirrors `media::player::STATE_EVENT`. */
+const MEDIA_CHANGED_EVENT = "vanta://media-changed";
 const PLAYER_STATE_EVENT = "vanta://player-state";
 
 /** Its settings and what it is at; the rest is Rust's own type, sent whole. */
@@ -3736,6 +3914,8 @@ export const events = {
           if (e.payload === null || isCatalogToolStep(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
+  /** Films or series came, went or changed: ask again. */
+  onMediaChanged: (handler: () => void): Promise<UnlistenFn> => (isTauri() ? listen<unknown>(MEDIA_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten)),
   onPlayerState: (handler: (state: PlayerState) => void): Promise<UnlistenFn> =>
     isTauri()
       ? listen<unknown>(PLAYER_STATE_EVENT, (e) => {

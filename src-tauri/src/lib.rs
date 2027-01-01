@@ -31,6 +31,7 @@ use crate::modules::cloud_save::{self, commands as cloud_cmd};
 use crate::modules::hardware::{self, commands as hw_cmd};
 use crate::modules::library::{self, commands as lib_cmd};
 use crate::modules::maintenance::{self, commands as maint_cmd};
+use crate::modules::media::library::{self as media_library, commands as media_cmd};
 use crate::modules::media::player::{self, commands as player_cmd};
 use crate::modules::network::{self, commands as network_cmd, dpi::commands as dpi_cmd};
 use crate::modules::storage::{self, commands as storage_cmd};
@@ -332,6 +333,14 @@ pub fn run() {
             player_cmd::player_play,
             player_cmd::player_call,
             player_cmd::set_player_settings,
+            media_cmd::media_list,
+            media_cmd::media_title,
+            media_cmd::media_look,
+            media_cmd::media_rename,
+            media_cmd::media_merge,
+            media_cmd::media_mark,
+            media_cmd::media_place_file,
+            media_cmd::media_reveal,
             update_cmd::update_status,
             update_cmd::update_check,
             update_cmd::update_install,
@@ -387,6 +396,8 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("torrent");
     player::init(app.handle(), db.clone(), busy, &holders, &films, may_ask)?;
     steps.done("player");
+    media_library::init(app.handle(), db.clone(), &holders, &films)?;
+    steps.done("media");
     storage::init(app.handle(), db.clone(), &data_dir);
     steps.done("storage");
     maintenance::init(app.handle(), db.clone(), &data_dir);

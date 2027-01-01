@@ -3,16 +3,16 @@ import { memo } from "react";
 import { formatPlaytime, launchGame, mutateGame, useLibrary } from "@/app/library";
 import { getT, useT } from "@/i18n";
 import { cardSource } from "@/lib/copies";
-import { libraryGridTop } from "@/app/page-scroll";
+import { flyToPage } from "@/lib/cover-flight";
+import { gridTopOnce } from "@/app/page-scroll";
 import { useUiStore } from "@/app/ui-store";
 import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { CoverStateBadge } from "@/components/game/PlayStateMark";
 import { StoreMark } from "@/components/game/StoreMark";
 import { type Game, ipc } from "@/lib/tauri";
+import { useVirtualGrid } from "@/lib/use-virtual-grid";
 import { cn } from "@/lib/utils";
-import { flyToGame } from "./cover-flight";
-import { useVirtualGrid } from "./useVirtualGrid";
 
 const GAP = 16;
 /** Title and playtime under a cover. */
@@ -30,7 +30,7 @@ export const GameGrid = memo(function GameGrid({ games }: { games: readonly Game
     ratio: 1.5,
     bodyHeight: BODY_HEIGHT,
     widthKey: menuCollapsed,
-    startAt: libraryGridTop,
+    startAt: gridTopOnce,
   });
 
   const rows: number[] = [];
@@ -77,7 +77,7 @@ function GameCard({ game }: { game: Game }) {
           type="button"
           data-cover-id={game.id}
           onClick={(e) => {
-            flyToGame(game.id, e.currentTarget);
+            flyToPage(game.id, e.currentTarget);
             openGame(game.id);
           }}
           aria-label={l.details(game.title)}

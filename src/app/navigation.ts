@@ -7,6 +7,7 @@
  */
 import {
   Boxes,
+  Clapperboard,
   CloudUpload,
   Cpu,
   Gamepad2,
@@ -23,6 +24,7 @@ export type PageId =
   | "cloud-save"
   | "catalog"
   | "downloads"
+  | "media"
   | "hardware"
   | "network"
   | "maintenance";
@@ -34,7 +36,7 @@ export interface NavItem {
 
 export interface NavGroup {
   /** `top` stands above the labelled groups, without a label: what belongs to games and films alike. */
-  id: "top" | "games" | "system";
+  id: "top" | "games" | "watching" | "system";
   items: readonly NavItem[];
 }
 
@@ -53,6 +55,10 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { id: "cloud-save", icon: CloudUpload },
       { id: "catalog", icon: Boxes },
     ],
+  },
+  {
+    id: "watching",
+    items: [{ id: "media", icon: Clapperboard }],
   },
   {
     id: "system",

@@ -6,6 +6,8 @@
 //! - [`match_key`] — the same for names from outside that may drop accents
 //!   (`Ragnarok` for `Ragnarök`); never stored. [`match_words`] keeps how
 //!   each word was written next to it.
+//! - [`plain_key`] — a film's or a show's name as it is compared and stored:
+//!   without accents, and its numerals stay as they are.
 //! - [`match_score`] — how well a search result's name fits the title we are
 //!   looking for; `None` for a companion product (toolkit, soundtrack, demo…)
 //!   the title does not ask for.
@@ -58,6 +60,11 @@ pub fn match_key(title: &str) -> String {
 /// "Series X" is `("10", "x")`, a sequel's number `("10", "10")`.
 pub fn match_words(title: &str) -> Vec<(String, String)> {
     spaced(&without_accents(title)).split_whitespace().map(|w| (numeral(w).to_owned(), w.to_owned())).collect()
+}
+
+/// `Kıyı Feneri` and `KIYI.FENERI` are one; `V` stays a letter and `X` too.
+pub fn plain_key(title: &str) -> String {
+    spaced(&without_accents(title)).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn without_accents(title: &str) -> String {

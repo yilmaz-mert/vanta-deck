@@ -1,6 +1,7 @@
 import emptyBackups from "@/assets/ink/empty-backups.png";
 import emptyDownloads from "@/assets/ink/empty-downloads.png";
 import emptyLibrary from "@/assets/ink/empty-library.png";
+import emptyMedia from "@/assets/ink/empty-media.png";
 import emptyNetwork from "@/assets/ink/empty-network.png";
 import ensoOpen from "@/assets/ink/enso-open.png";
 import stateDropped from "@/assets/ink/state-dropped.png";
@@ -19,6 +20,7 @@ import tabWashB from "@/assets/ink/tab-wash-b.png";
 import emptyLibraryWet from "@/assets/ink/empty-library-wet.png";
 import emptyDownloadsWet from "@/assets/ink/empty-downloads-wet.png";
 import emptyBackupsWet from "@/assets/ink/empty-backups-wet.png";
+import emptyMediaWet from "@/assets/ink/empty-media-wet.png";
 import emptyNetworkWet from "@/assets/ink/empty-network-wet.png";
 import errorBlotWet from "@/assets/ink/error-blot-wet.png";
 import ensoOpenWet from "@/assets/ink/enso-open-wet.png";
@@ -36,6 +38,7 @@ const INK = {
   downloads: { src: emptyDownloads, w: 286, h: 210 },
   backups: { src: emptyBackups, w: 262, h: 194 },
   network: { src: emptyNetwork, w: 436, h: 178 },
+  media: { src: emptyMedia, w: 380, h: 196 },
   ensoOpen: { src: ensoOpen, w: 512, h: 512 },
   washSoft: { src: washSoft, w: 640, h: 259 },
   // Game status marks (Step 16.19), drawn at about 20 px: a brush tick, a broken stroke, a drop.
@@ -69,6 +72,7 @@ const WET: Partial<Record<InkName, { src: string; w: number; h: number }>> = {
   downloads: { src: emptyDownloadsWet, w: 143, h: 105 },
   backups: { src: emptyBackupsWet, w: 131, h: 97 },
   network: { src: emptyNetworkWet, w: 218, h: 89 },
+  media: { src: emptyMediaWet, w: 190, h: 98 },
   errorBlot: { src: errorBlotWet, w: 160, h: 79 },
   ensoOpen: { src: ensoOpenWet, w: 256, h: 256 },
 };

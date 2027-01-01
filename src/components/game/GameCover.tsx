@@ -101,7 +101,7 @@ export function CoverPlate({ id, title }: { id: string; title: string }) {
   const seed = seedOf(id);
   return (
     // Small thumbnails (< 5rem wide) show only the centred initials.
-    <div className="absolute inset-0 flex flex-col justify-end bg-elevated p-[9%] @max-[5rem]:items-center @max-[5rem]:justify-center @max-[5rem]:p-0">
+    <div className="absolute inset-0 flex flex-col justify-end bg-elevated p-[9%] text-left @max-[5rem]:items-center @max-[5rem]:justify-center @max-[5rem]:p-0">
       <svg
         aria-hidden
         viewBox="0 0 200 300"

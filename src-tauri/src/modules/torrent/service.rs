@@ -20,6 +20,7 @@
 
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -80,7 +81,7 @@ use crate::core::folder_rights;
 use crate::core::held_folders::{Held, HeldFolders, Hold, Holder};
 use crate::core::inno::same_folder;
 use crate::core::links::is_link;
-use crate::core::playable::{Arrival, DownloadRef, Fetch, FileRef, Playable, PlayFileState, Supply, Wish};
+use crate::core::playable::{Arrival, DownloadRef, Fetch, FileRef, Listing, Playable, PlayableFiles, PlayFileState, Supply, Wish};
 use crate::core::sidecar::LockedBinary;
 use crate::core::title::named_alike;
 use crate::core::{internet, magnet, shell, toast};
@@ -221,6 +222,12 @@ struct Inner {
     not_loaded: Mutex<Vec<NotLoaded>>,
     /// The user was told that the list cannot be written, and it still cannot.
     list_stuck: AtomicBool,
+    /// Every saved download is in the engine or in `not_loaded` (`Listing::ready`).
+    all_known: AtomicBool,
+    /// Told when a film came, went or moved.
+    films: PlayableFiles,
+    /// What the films of the engine were like at the last look (`film_mark`).
+    films_seen: Mutex<u64>,
     inspections: Mutex<Inspections>,
     /// Running previews, so a cancel stops the work too.
     resolving: Mutex<HashMap<u64, JoinHandle<()>>>,
@@ -398,7 +405,7 @@ fn fixed_error<E>(message: &'static str) -> impl Fn(E) -> AppError {
 }
 
 impl Torrents {
-    pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy, holders: HeldFolders, session_dir: PathBuf) -> AppResult<Self> {
+    pub fn new(app: AppHandle, db: Db, bus: EventBus, busy: Busy, holders: HeldFolders, films: PlayableFiles, session_dir: PathBuf) -> AppResult<Self> {
         let (_, seed) = db.run_blocking(|c| repo::settings(c))?;
         // Before the session resumes: a download finishing then finds its plan.
         let autopilot = restored_autopilot(&db)?;
@@ -419,6 +426,9 @@ impl Torrents {
                 copied: Mutex::new(None),
                 not_loaded: Mutex::new(Vec::new()),
                 list_stuck: AtomicBool::new(false),
+                all_known: AtomicBool::new(false),
+                films,
+                films_seen: Mutex::new(0),
                 inspections: Mutex::new(Inspections::default()),
                 resolving: Mutex::new(HashMap::new()),
                 seed_on_complete: AtomicBool::new(seed),
@@ -495,7 +505,10 @@ impl Torrents {
                 torrents.open_saved().await
             };
             match saved {
-                Ok(saved) if saved.is_empty() => return,
+                Ok(saved) if saved.is_empty() => {
+                    let stuck = torrents.inner.list_stuck.load(Ordering::SeqCst);
+                    return torrents.knows_all(!stuck);
+                }
                 Ok(_) => {}
                 Err(err) => return tracing::warn!(error = %err, "could not read the list of downloads"),
             }
@@ -518,6 +531,8 @@ impl Torrents {
             return Ok(session);
         }
         let saved = self.open_saved().await?;
+        // Until each of them is on one side or the other.
+        self.inner.all_known.store(false, Ordering::SeqCst);
         let started = if self.inner.list_stuck.load(Ordering::SeqCst) {
             Err(AppError::Remote("İndirme listesi yazılamadı; Windows sürücüsünde yer açıp yeniden dene".into()))
         } else {
@@ -533,6 +548,7 @@ impl Torrents {
             Ok(session) => session,
             Err(err) => {
                 self.publish_rows(self.rows(None));
+                self.knows_all(!self.inner.list_stuck.load(Ordering::SeqCst));
                 return Err(err);
             }
         };
@@ -542,9 +558,15 @@ impl Torrents {
             slot.running = Some(session.clone());
             slot.needed_at = Instant::now();
         }
+        self.knows_all(true);
         self.spawn_progress_loop(&session);
         tracing::info!("torrent session started");
         Ok(session)
+    }
+
+    fn knows_all(&self, all: bool) {
+        self.inner.all_known.store(all, Ordering::SeqCst);
+        self.inner.films.changed();
     }
 
     /// The downloads the last run left, in a list the engine can read
@@ -990,6 +1012,63 @@ impl Torrents {
         Some((session, handle))
     }
 
+    /// Every film and series of the list (`core::playable`). Starts no session. Blocking.
+    fn listing(&self) -> AppResult<Listing> {
+        let mut listing = Listing { ready: self.inner.all_known.load(Ordering::SeqCst), ..Listing::default() };
+        listing.waiting.extend(lock(&self.inner.not_loaded).iter().map(|waiting| waiting.saved.info_hash.clone()));
+        if let Some(session) = self.running() {
+            for handle in handles(&session) {
+                let hash = handle.info_hash().as_string();
+                if handle.metadata.load().is_none() {
+                    listing.waiting.push(hash);
+                } else if known_content(&mut lock(&self.inner.contents), &handle) == Some(Content::Video) {
+                    match playable_of(session.clone(), &handle) {
+                        Ok(film) => listing.films.push(film),
+                        Err(_) => listing.waiting.push(hash),
+                    }
+                }
+            }
+        }
+        // Read after the engine: a download that finishes meanwhile is in both, never in neither.
+        for (id, record) in self.inner.db.run_blocking(|c| repo::list_completed(c))? {
+            let known = listing.films.iter().any(|film| film.info_hash == record.info_hash);
+            if known || record.setup_wiped || payload::content_of_files(&record.files) != Some(Content::Video) {
+                continue;
+            }
+            if self.ensure_not_moving(id).is_err() {
+                listing.waiting.push(record.info_hash);
+                continue;
+            }
+            let files = record.files.into_iter().map(|file| Listed { file, whole: Some(true) }).collect();
+            match playable::files(Path::new(&record.output_folder), files) {
+                Ok(files) => listing.films.push(Playable { info_hash: record.info_hash, name: record.name, files }),
+                // One that cannot be told of stops none of the others.
+                Err(_) => listing.waiting.push(record.info_hash),
+            }
+        }
+        Ok(listing)
+    }
+
+    /// Says so when a film of the engine came, went, or has one more whole
+    /// file than a second ago. Only a hint: what is whole is asked then.
+    fn watch_films(&self, session: &Arc<Session>) {
+        let mut hasher = DefaultHasher::new();
+        for handle in handles(session) {
+            if known_content(&mut lock(&self.inner.contents), &handle) != Some(Content::Video) {
+                continue;
+            }
+            let stats = handle.stats();
+            let status = status_of(&stats.state, stats.finished);
+            let whole = handle.with_metadata(|meta| meta.file_infos.iter().zip(&stats.file_progress).filter(|(file, done)| **done >= file.len).count()).unwrap_or_default();
+            let chosen = handle.only_files().map(|files| files.len());
+            (handle.info_hash().as_string(), std::mem::discriminant(&status), whole, chosen).hash(&mut hasher);
+        }
+        let mark = hasher.finish();
+        if std::mem::replace(&mut *lock(&self.inner.films_seen), mark) != mark {
+            self.inner.films.changed();
+        }
+    }
+
     /// Not in the engine, but nobody can say yet that it is gone.
     fn may_come_back(&self, info_hash: &str) -> bool {
         self.running().is_none() || lock(&self.inner.not_loaded).iter().any(|waiting| waiting.saved.info_hash == info_hash)
@@ -1183,6 +1262,7 @@ impl Torrents {
         let (dir, gone) = (self.inner.session_dir.clone(), saved.clone());
         blocking(move || saved::forget(&dir, &gone)).await?;
         lock(&self.inner.not_loaded).retain(|waiting| waiting.saved.id != saved.id);
+        self.inner.films.changed();
         self.drop_plan(saved.info_hash).await;
         self.gone(saved.id).await;
         self.publish_rows(self.list());
@@ -1252,6 +1332,7 @@ impl Torrents {
         }
         drop(handle);
         let deleted = take_out(&session, id, folder, files).await?;
+        self.inner.films.changed();
         lock(&self.inner.settled).remove(&id);
         lock(&self.inner.contents).remove(&id);
         self.drop_plan(info_hash).await;
@@ -1409,6 +1490,7 @@ impl Torrents {
                 }
                 let archived = torrents.settle_finished(session).await;
                 let rows = torrents.rows(Some(session));
+                torrents.watch_films(session);
                 torrents.ask_internet();
                 // A preview being read needs the session as much as a download.
                 let holds = !handles(session).is_empty() || !lock(&torrents.inner.resolving).is_empty();
@@ -1613,6 +1695,7 @@ impl Torrents {
     /// The list, with the downloads that just finished and the plans that were
     /// let go: told once, by the window or by Windows.
     async fn publish_told(&self, just_finished: Vec<JustFinished>, plans_dropped: Vec<PlanDropped>) {
+        self.inner.films.changed();
         match self.completed(false).await {
             Ok(items) => {
                 let news = {
@@ -1819,6 +1902,16 @@ impl Torrents {
     /// The library moved a game: the finished downloads and installs that lay
     /// in its folder are in the new place.
     async fn game_folder_moved(&self, from: String, to: String) {
+        // A film in it may be in no download any more.
+        let (films, paths) = (self.inner.films.clone(), (PathBuf::from(&from), PathBuf::from(&to)));
+        let told = blocking(move || {
+            films.moved(&paths.0, &paths.1);
+            films.changed();
+            Ok(())
+        });
+        if let Err(err) = told.await {
+            tracing::warn!(error = %err, "the library of films was not told of a moved game");
+        }
         match self.inner.db.run(move |c| repo::relocate(c, Path::new(&from), Path::new(&to))).await {
             Ok(true) => {
                 tracing::info!("a finished download followed its moved game");
@@ -2080,21 +2173,28 @@ impl Torrents {
                 return Err(MoveError::InUse.into());
             }
             let spellings = other_spellings(&listed, &route.source);
+            let films = &torrents.inner.films;
+            let film_spellings = films.spellings(&route.source);
             let followed = std::cell::Cell::new(false);
+            // Joining an empty rest would leave a separator at the end.
+            let below = |folder: &Path, rest: &Path| if rest.as_os_str().is_empty() { folder.to_path_buf() } else { folder.join(rest) };
             let commit = |folder: &Path| -> AppResult<()> {
                 // On the disk before the original goes, as for a ready game.
                 let any = torrents.inner.db.run_blocking(|c| {
                     db::durably(c, |c| {
                         let mut any = repo::relocate(c, &route.source, folder)?;
-                        for (stored, below) in &spellings {
-                            // Joining an empty rest would leave a separator at the end.
-                            let new = if below.as_os_str().is_empty() { folder.to_path_buf() } else { folder.join(below) };
-                            any |= repo::relocate(c, stored, &new)?;
+                        for (stored, rest) in &spellings {
+                            any |= repo::relocate(c, stored, &below(folder, rest))?;
                         }
                         Ok(any)
                     })
                 })?;
                 followed.set(any);
+                // One that is in no download any more.
+                films.moved(&route.source, folder);
+                for (stored, rest) in &film_spellings {
+                    films.moved(stored, &below(folder, rest));
+                }
                 Ok(())
             };
             let leftover = torrents.move_folder(FILM_EVENT, "", &route, &slot.cancel, &commit)?;
@@ -2104,6 +2204,7 @@ impl Torrents {
         .await
         .inspect_err(|err| tracing::info!(error = %err, "a film was not taken into the film folder"))?;
         tracing::info!(followed, leftover = taken.leftover.is_some(), "a film is in the film folder");
+        self.inner.films.changed();
         if followed {
             self.publish_completed().await;
         }
@@ -3342,6 +3443,10 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
 impl Supply for Torrents {
     fn of(&self, download: &DownloadRef) -> AppResult<Playable> {
         self.playable(download)
+    }
+
+    fn all(&self) -> AppResult<Listing> {
+        self.listing()
     }
 
     fn arrival(&self, file: &FileRef) -> AppResult<Arrival> {

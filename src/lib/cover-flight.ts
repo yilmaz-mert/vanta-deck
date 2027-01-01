@@ -1,6 +1,6 @@
 /**
- * Step 16 D4: the cover a game is opened from glides to where it stands on
- * the game's page, and back to its card when the page is left.
+ * Step 16 D4: the cover a game (or a film) is opened from glides to where it
+ * stands on its page, and back to its card when the page is left.
  *
  * A stand-in (the "ghost") is put over the clicked cover at once, before
  * React renders anything, and moves to the cover's new place as soon as that
@@ -39,10 +39,10 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let current: (() => void) | null = null;
 
 /**
- * Call on the click, just before `openGame`. `from` is the element whose box
+ * Call on the click, just before the page opens (`openGame`, `openTitle`). `from` is the element whose box
  * is the cover (border included); its first child is the picture.
  */
-export function flyToGame(id: string, from: HTMLElement): void {
+export function flyToPage(id: string, from: HTMLElement): void {
   const picture = from.firstElementChild;
   if (picture instanceof HTMLElement) launch(id, from, picture, "page");
 }
@@ -71,13 +71,13 @@ export function openStageOf(id: string): void {
   else end();
 }
 
-/** Call on "back to the library", just before `closeGame`. */
+/** Call on "back", just before `closeGame` or `closeTitle`. */
 export function flyToGrid(id: string): void {
   const cover = document.querySelector(`[data-cover-slot="${CSS.escape(id)}"]`)?.firstElementChild;
   if (cover instanceof HTMLElement) launch(id, cover, cover, "grid");
 }
 
-/** The game page's cover, or the game's card in the library grid. */
+/** The page's cover, or the card in the grid. */
 function landingOf(id: string, to: "page" | "grid"): HTMLElement | null {
   if (to === "grid") return document.querySelector<HTMLElement>(`[data-cover-id="${CSS.escape(id)}"]`);
   const cover = document.querySelector(`[data-cover-slot="${CSS.escape(id)}"]`)?.firstElementChild;

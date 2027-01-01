@@ -6,12 +6,13 @@ export const shell = {
     "cloud-save": "Cloud Save",
     catalog: "Oyun Kataloğu",
     downloads: "İndirmeler",
+    media: "Filmler & Diziler",
     hardware: "Donanım & Fanlar",
     network: "Ağ",
     maintenance: "Bakım & Otomasyon",
   },
   /** Labels of the menu groups (`navigation.ts`). */
-  groups: { games: "Oyunlar", system: "Sistem" },
+  groups: { games: "Oyunlar", watching: "İzleme", system: "Sistem" },
   /** Command palette search terms per page (in addition to the title). */
   keywords: {
     overview: ["dashboard", "ana sayfa", "overview"],
@@ -19,6 +20,7 @@ export const shell = {
     "cloud-save": ["yedek", "google drive", "kayıt"],
     catalog: ["katalog", "repack", "json", "hydra", "oyun ara", "sürüm"],
     downloads: ["torrent", "magnet", "indir", "download"],
+    media: ["film", "dizi", "anime", "izle", "bölüm", "sezon", "movies", "series"],
     maintenance: ["depolama", "disk", "bağımlılık", "önbellek", "temizlik", "otomasyon", "güç planı", "oyun modu"],
     hardware: ["fan", "sıcaklık", "sensör", "cpu", "gpu", "ekran kartı", "işlemci", "hardware"],
     network: ["goodbyedpi", "zapret", "dns", "doh", "dpi", "internet", "network"],
@@ -33,7 +35,7 @@ export const shell = {
   appVersion: "Uygulama sürümü",
   openPalette: "Komut paletini aç",
   /** In the title bar and in the palette it opens. */
-  searchHint: "Komut veya oyun ara…",
+  searchHint: "Komut, oyun ya da film ara…",
   windowControls: "Pencere kontrolleri",
   /** Something could not be drawn: one page, or the whole window. */
   failed: {

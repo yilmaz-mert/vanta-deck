@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::contract::Kept;
+use super::episodes::BEGUN;
 use super::model::{Hdr, PlayerSettings};
 use crate::core::error::AppResult;
 
@@ -21,9 +22,9 @@ pub struct Place {
     pub at: i64,
 }
 
-const PUT: &str = "INSERT INTO player_positions (film, position, duration, finished, watched, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+const PUT: &str = "INSERT INTO player_positions (film, position, duration, finished, watched, by_user, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
     ON CONFLICT (film) DO UPDATE SET position = excluded.position, duration = COALESCE(excluded.duration, duration),
-        finished = excluded.finished, watched = MAX(watched, excluded.watched), at = excluded.at";
+        finished = excluded.finished, watched = MAX(watched, excluded.watched), by_user = excluded.by_user, at = excluded.at";
 
 /// Where a film is now, and how far that is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,19 +35,27 @@ pub struct Reached {
     pub finished: bool,
     /// Its end was really seen, not only looked at.
     pub watched: bool,
+    /// Only because somebody said so: its end was not seen here.
+    pub by_user: bool,
 }
 
 pub fn put(c: &Connection, film: &str, reached: Reached, at: i64) -> AppResult<()> {
-    let Reached { position, duration, finished, watched } = reached;
-    c.execute(PUT, params![film, position, duration, finished, watched, at])?;
+    let Reached { position, duration, finished, watched, by_user } = reached;
+    c.execute(PUT, params![film, position, duration, finished, watched, by_user, at])?;
+    Ok(())
+}
+
+/// As if it had never been opened.
+pub fn forget(c: &Connection, film: &str) -> AppResult<()> {
+    c.execute("DELETE FROM player_positions WHERE film = ?1", [film])?;
     Ok(())
 }
 
 /// What Emaki kept while we were not there, unless we know better.
-pub fn take_over(c: &mut Connection, kept: &[Kept]) -> AppResult<()> {
+pub fn take_over(c: &mut Connection, kept: &[&Kept]) -> AppResult<()> {
     let tx = c.transaction()?;
     for one in kept {
-        tx.execute(&format!("{PUT} WHERE excluded.at > at"), params![one.id, one.position, one.duration, one.watched, one.watched, one.at])?;
+        tx.execute(&format!("{PUT} WHERE excluded.at > at"), params![one.id, one.position, one.duration, one.watched, one.watched, false, one.at])?;
     }
     Ok(tx.commit()?)
 }
@@ -59,6 +68,24 @@ pub fn places<'a>(c: &Connection, films: impl Iterator<Item = &'a str>) -> AppRe
         found.extend(place.map(|place| (film.to_owned(), place)));
     }
     Ok(found)
+}
+
+/// Somebody says so, without the film. When it was watched last stays as it is:
+/// `at` is 0 for one that never was. What is not watched goes on where it was
+/// left, and is as good as never opened where there is no such place (it was
+/// played to its credits, wherever those begin): a row without one would be
+/// "the last one opened", and what is next after all.
+pub fn mark(c: &mut Connection, films: &[String], watched: bool) -> AppResult<()> {
+    let tx = c.transaction()?;
+    for film in films {
+        if watched {
+            tx.execute("INSERT INTO player_positions (film, position, finished, watched, by_user, at) VALUES (?1, 0, 1, 1, 1, 0) ON CONFLICT (film) DO UPDATE SET by_user = CASE finished WHEN 1 THEN by_user ELSE 1 END, finished = 1, watched = 1", [film])?;
+        } else {
+            tx.execute("DELETE FROM player_positions WHERE film = ?1 AND (duration IS NULL OR position < ?2 OR position > duration * 0.9 OR (finished = 1 AND by_user = 0))", params![film, BEGUN])?;
+            tx.execute("UPDATE player_positions SET finished = 0, watched = 0, by_user = 0 WHERE film = ?1", [film])?;
+        }
+    }
+    Ok(tx.commit()?)
 }
 
 /// The languages somebody picked while watching something of a series ([`super::episodes::Video::series`]).
@@ -149,18 +176,34 @@ mod tests {
     #[test]
     fn once_watched_stays_watched_and_the_newer_place_wins() -> AppResult<()> {
         Db::open_in_memory()?.run_blocking(|c| {
-            let reached = |position, duration, finished, watched| Reached { position, duration, finished, watched };
+            let reached = |position, duration, finished, watched| Reached { position, duration, finished, watched, by_user: false };
             put(c, "a", reached(95.0, Some(100.0), true, true), 10)?;
             put(c, "a", reached(20.0, None, false, false), 20)?;
             let place = |c: &Connection| Ok::<_, crate::core::error::AppError>(places(c, ["a", "b"].into_iter())?.remove("a"));
             assert_eq!(place(c)?, Some(Place { position: 20.0, duration: Some(100.0), finished: false, watched: true, at: 20 }));
-            take_over(c, &[kept("a", 5.0, false, 19), kept("b", 7.0, true, 1)])?;
+            take_over(c, &[&kept("a", 5.0, false, 19), &kept("b", 7.0, true, 1)])?;
             assert_eq!(place(c)?.map(|place| place.position), Some(20.0), "older than what we know");
-            take_over(c, &[kept("a", 50.0, false, 21)])?;
+            take_over(c, &[&kept("a", 50.0, false, 21)])?;
             assert_eq!(place(c)?.map(|place| (place.position, place.watched)), Some((50.0, true)));
             assert_eq!(places(c, ["b"].into_iter())?.get("b").map(|place| place.finished), Some(true));
             put(c, "c", reached(100.0, Some(100.0), true, false), 1)?;
             assert_eq!(places(c, ["c"].into_iter())?.get("c").map(|place| (place.finished, place.watched)), Some((true, false)));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn what_somebody_says_of_a_film_can_be_taken_back() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            let all: Vec<String> = ["begun", "over", "never"].map(str::to_owned).into();
+            put(c, "begun", Reached { position: 40.0, duration: Some(100.0), finished: false, watched: false, by_user: false }, 5)?;
+            put(c, "over", Reached { position: 65.0, duration: Some(100.0), finished: true, watched: true, by_user: false }, 6)?;
+            let now = |c: &Connection| Ok::<_, crate::core::error::AppError>(places(c, all.iter().map(String::as_str))?.into_iter().map(|(film, place)| (film, (place.position, place.finished, place.watched, place.at))).collect::<HashMap<_, _>>());
+            mark(c, &all, true)?;
+            let marked = [("begun".to_owned(), (40.0, true, true, 5)), ("over".to_owned(), (65.0, true, true, 6)), ("never".to_owned(), (0.0, true, true, 0))];
+            assert_eq!(now(c)?, HashMap::from(marked));
+            mark(c, &all, false)?;
+            assert_eq!(now(c)?, HashMap::from([("begun".to_owned(), (40.0, false, false, 5))]), "it goes on where it was left, and not in its credits");
             Ok(())
         })
     }

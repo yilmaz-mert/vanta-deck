@@ -18,7 +18,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { firstRead, startAtNewest, useCatalogCovers } from "@/features/catalog";
-import { flyToGame, openStageOf, StartChoices, StoreFindDialog } from "@/features/library";
+import { StartChoices, StoreFindDialog } from "@/features/library";
+import { flyToPage, openStageOf } from "@/lib/cover-flight";
 import { cleanableBytes, ensureDriveTotals, ensureGameStorage, ensureSystemScan, isCrowded, openHub, usedPercent, useSystem } from "@/features/maintenance-hub";
 import { awaitedFrom } from "@/lib/stores";
 import { assetUrl, type CatalogItem, type CloudGame, ipc } from "@/lib/tauri";
@@ -276,7 +277,7 @@ function CoverShelf() {
                   <button
                     type="button"
                     onClick={(e) => {
-                      flyToGame(game.id, e.currentTarget);
+                      flyToPage(game.id, e.currentTarget);
                       openGame(game.id);
                     }}
                     aria-label={t.library.details(game.title)}

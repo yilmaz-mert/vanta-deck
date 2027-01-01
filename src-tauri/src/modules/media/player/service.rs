@@ -24,7 +24,7 @@ use super::model::{
     CallNote, Episode, EpisodeState, Episodes, NONE, NowPlaying, PlayerError, PlayerProblem, PlayerSettings, PlayerSettingsPatch, PlayerState, PlayerStep, ShownSettings, spoken, told,
 };
 use super::process::{Hear, Input};
-use super::repo::{self, Call, Choice, Reached};
+use super::repo::{self, Call, Choice, Place, Reached};
 use crate::core::appearance::Locale;
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::db::Db;
@@ -181,6 +181,11 @@ struct Playing {
     position: f64,
     duration: Option<f64>,
     watched: bool,
+    /// Somebody said so while it was open. It counts more than what the player
+    /// says, until the film is opened again or is played to its end. "Not seen"
+    /// only once its credits ran: before that, the player has not said otherwise,
+    /// and what is played from here on counts.
+    said: Option<bool>,
     saved: Instant,
     /// The tracks that play, by their numbers.
     audio: Option<i64>,
@@ -190,6 +195,18 @@ struct Playing {
     subtitle_picked: bool,
     /// We added a file that came late, and the player has not said so yet.
     subtitle_added: bool,
+}
+
+impl Playing {
+    /// What is kept of it. `None`: nothing, it is at its end and somebody says it was not seen.
+    fn reached(&self) -> Option<Reached> {
+        if self.said == Some(false) && self.watched {
+            return None;
+        }
+        let by_user = self.said == Some(true) && !self.watched;
+        let watched = self.watched || by_user;
+        Some(Reached { position: self.position, duration: self.duration, finished: watched, watched, by_user })
+    }
 }
 
 #[derive(Clone)]
@@ -308,6 +325,41 @@ impl<M: Machine> Player<M> {
         self.state().films().map(|film| Held { folder: film.path.clone(), hold: Hold::InUse(Holder::Watching) }).collect()
     }
 
+    /// Where one stands in the films of these ids, the open one too. Blocking.
+    pub fn places(&self, ids: &[String]) -> AppResult<HashMap<String, Place>> {
+        let mut places = self.0.db.run_blocking(|c| repo::places(c, ids.iter().map(String::as_str)))?;
+        let now = self.0.machine.now();
+        let state = self.state();
+        if let Some(playing) = state.on().filter(|playing| playing.position > 0.0 && ids.contains(&playing.film.id)) {
+            let before = places.get(&playing.film.id);
+            let place = playing.reached().map(|Reached { position, duration, finished, watched, .. }| Place {
+                position,
+                duration: duration.or_else(|| before.and_then(|place| place.duration)),
+                finished,
+                watched: watched || before.is_some_and(|place| place.watched),
+                at: now,
+            });
+            match place {
+                Some(place) => places.insert(playing.film.id.clone(), place),
+                None => places.remove(&playing.film.id),
+            };
+        }
+        Ok(places)
+    }
+
+    /// Somebody says these were watched, or were not. Blocking.
+    pub fn mark(&self, ids: &[String], watched: bool) -> AppResult<()> {
+        // First: a place that is written down meanwhile says the same.
+        if let Some(playing) = self.state().playing.as_mut().filter(|playing| ids.contains(&playing.film.id)) {
+            playing.said = if watched { Some(true) } else { playing.watched.then_some(false) };
+        }
+        self.0.db.run_blocking(|c| repo::mark(c, ids, watched)).inspect_err(|_| {
+            if let Some(playing) = self.state().playing.as_mut().filter(|playing| ids.contains(&playing.film.id)) {
+                playing.said = None;
+            }
+        })
+    }
+
     pub async fn episodes(&self, download: DownloadRef) -> AppResult<Episodes> {
         self.catch_up().await;
         self.blocking(move |player| {
@@ -331,7 +383,7 @@ impl<M: Machine> Player<M> {
                 Episode {
                     position: now.map(|now| now.position).or_else(|| place.filter(|place| episodes::is_begun(place)).map(|place| place.position)),
                     duration: now.and_then(|now| now.duration).or_else(|| place.and_then(|place| place.duration)),
-                    watched: place.is_some_and(|place| place.watched) || now.is_some_and(|now| now.watched),
+                    watched: place.is_some_and(|place| place.watched) || now.and_then(Playing::reached).is_some_and(|now| now.watched),
                     playing: now.is_some(),
                     coming: coming.remove(&video.id),
                     state: match video.file.state {
@@ -354,7 +406,7 @@ impl<M: Machine> Player<M> {
 
     /// A film may have gone on without us, after the app was closed for
     /// example: the player says where it is now when it is greeted.
-    async fn catch_up(&self) {
+    pub async fn catch_up(&self) {
         let _one = self.0.catching_up.lock().await;
         {
             let mut state = self.state();
@@ -670,7 +722,7 @@ impl<M: Machine> Player<M> {
                     let selected = |kind| tracks.iter().find(|track| track.kind == kind && track.selected).map(|track| track.id);
                     let (audio, subtitle) = (selected(TrackKind::Audio), selected(TrackKind::Sub));
                     let subtitle_languages = tracks.iter().filter(|track| track.kind == TrackKind::Sub && !track.forced).filter_map(|track| track.language.clone()).collect();
-                    let first = Playing { film, over: None, lost: false, paused: None, position: 0.0, duration, watched: false, saved: Instant::now(), audio, subtitle, subtitle_languages, subtitle_picked: false, subtitle_added: false };
+                    let first = Playing { film, over: None, lost: false, paused: None, position: 0.0, duration, watched: false, said: None, saved: Instant::now(), audio, subtitle, subtitle_languages, subtitle_picked: false, subtitle_added: false };
                     state.playing = Some(first);
                 }
                 self.0.nudge.notify_one();
@@ -699,10 +751,10 @@ impl<M: Machine> Player<M> {
                     if save {
                         playing.saved = Instant::now();
                     }
-                    (save.then_some(playing.duration), turned)
+                    (save.then(|| playing.reached()), turned)
                 };
-                if let Some(duration) = save {
-                    self.put(&id, Reached { position, duration, finished: watched, watched })?;
+                if let Some(reached) = save {
+                    self.put(&id, reached)?;
                 }
                 if turned {
                     self.tell();
@@ -751,19 +803,26 @@ impl<M: Machine> Player<M> {
             }
             Event::Ended { id, reason, position, duration, watched } => {
                 tracing::info!(reason, "a film has ended");
+                let finished = reason == "finished";
+                // Where nobody knows how long it is, its end is all there is to see.
+                let watched = watched || (finished && duration.is_none());
+                let mut reached = Some(Reached { position, duration, finished: watched || finished, watched, by_user: false });
                 {
                     let mut state = self.state();
                     if let Some(playing) = state.playing.as_mut().filter(|playing| playing.film.id == id) {
                         (playing.over, playing.lost, playing.paused) = (Some(position), reason == "sourceLost", Some(Instant::now()));
+                        if finished {
+                            playing.said = None;
+                        } else {
+                            (playing.position, playing.duration, playing.watched) = (position, duration.or(playing.duration), watched);
+                            reached = playing.reached();
+                        }
                     }
                     if let Some(run) = state.of_run(generation) {
                         run.idle = Instant::now();
                     }
                 }
-                let finished = reason == "finished";
-                // Where nobody knows how long it is, its end is all there is to see.
-                let watched = watched || (finished && duration.is_none());
-                let kept = self.put(&id, Reached { position, duration, finished: watched || finished, watched });
+                let kept = self.put(&id, reached);
                 self.tell();
                 kept?;
                 self.say(&Request::Forget { ids: vec![&id] });
@@ -834,15 +893,23 @@ impl<M: Machine> Player<M> {
     /// out of its own.
     fn take_over(&self, kept: &[Kept]) -> AppResult<()> {
         if !kept.is_empty() {
-            self.0.db.run_blocking(|c| repo::take_over(c, kept))?;
+            // Of the film that is open, somebody may have said what the player does not know.
+            let said = self.state().playing.as_ref().filter(|playing| playing.said.is_some()).map(|playing| playing.film.id.clone());
+            let ours: Vec<&Kept> = kept.iter().filter(|one| said.as_ref() != Some(&one.id)).collect();
+            self.0.db.run_blocking(|c| repo::take_over(c, &ours))?;
             self.say(&Request::Forget { ids: kept.iter().map(|one| one.id.as_str()).collect() });
+            // Whoever shows them asks again.
+            self.0.films.changed();
         }
         Ok(())
     }
 
-    fn put(&self, id: &str, reached: Reached) -> AppResult<()> {
+    fn put(&self, id: &str, reached: Option<Reached>) -> AppResult<()> {
         let now = self.0.machine.now();
-        self.0.db.run_blocking(|c| repo::put(c, id, reached, now))
+        self.0.db.run_blocking(|c| match reached {
+            Some(reached) => repo::put(c, id, reached, now),
+            None => repo::forget(c, id),
+        })
     }
 
     fn save(&self, playing: &Playing) {
@@ -850,8 +917,7 @@ impl<M: Machine> Player<M> {
         if playing.position <= 0.0 || playing.over.is_some() {
             return;
         }
-        let &Playing { position, duration, watched, .. } = playing;
-        if let Err(err) = self.put(&playing.film.id, Reached { position, duration, finished: watched, watched }) {
+        if let Err(err) = self.put(&playing.film.id, playing.reached()) {
             tracing::warn!(error = %err, "the place in a film was not kept");
         }
     }

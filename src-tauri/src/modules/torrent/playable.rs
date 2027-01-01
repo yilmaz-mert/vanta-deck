@@ -23,7 +23,10 @@ pub struct Listed {
     pub whole: Option<bool>,
 }
 
-/// The videos (without samples) and subtitles of `files` in `folder`. Blocking.
+/// The videos (without samples) and subtitles of `files` in `folder`. What is a
+/// film and what is not say the lengths of the download. A file that was whole
+/// is there with the length it has now: somebody may have taken a sound track
+/// out of it since, or mended a subtitle. Blocking.
 pub fn files(folder: &Path, files: Vec<Listed>) -> AppResult<Vec<PlayFile>> {
     let content = payload::content_of(files.iter().map(|listed| (listed.file.path.as_str(), listed.file.bytes)));
     if content != Some(Content::Video) {
@@ -37,13 +40,12 @@ pub fn files(folder: &Path, files: Vec<Listed>) -> AppResult<Vec<PlayFile>> {
     let offered = files.into_iter().enumerate().filter_map(|(index, Listed { file, whole })| {
         let role = role_of(index, &file.path)?;
         let path = place(folder, &file.path)?;
-        let state = match whole {
-            None => PlayFileState::Checking,
-            Some(false) => PlayFileState::Arriving,
-            Some(true) if is_there(&path, file.bytes) => PlayFileState::Ready,
-            Some(true) => PlayFileState::Missing,
+        let (state, bytes) = match whole {
+            None => (PlayFileState::Checking, file.bytes),
+            Some(false) => (PlayFileState::Arriving, file.bytes),
+            Some(true) => length(&path).map_or((PlayFileState::Missing, file.bytes), |now| (PlayFileState::Ready, now)),
         };
-        Some(PlayFile { listed: file.path, path, bytes: file.bytes, role, state })
+        Some(PlayFile { listed: file.path, path, bytes, role, state })
     });
     Ok(offered.collect())
 }
@@ -64,8 +66,9 @@ pub fn place(folder: &Path, listed: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-fn is_there(path: &Path, bytes: u64) -> bool {
-    bytes > 0 && fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !is_link(&meta) && meta.len() == bytes)
+/// `None`: it is not there, or there is nothing in it.
+fn length(path: &Path) -> Option<u64> {
+    fs::symlink_metadata(path).ok().filter(|meta| meta.is_file() && !is_link(meta) && meta.len() > 0).map(|meta| meta.len())
 }
 
 #[cfg(test)]
@@ -87,7 +90,7 @@ mod tests {
         use PlayRole::{Subtitle, Video};
         let root = scratch("playable")?;
         fs::create_dir_all(root.join("S01"))?;
-        for (name, bytes) in [("E01.mkv", 500), ("E02.mkv", 500), ("E03.mkv", 400), ("E01.srt", 20)] {
+        for (name, bytes) in [("E01.mkv", 500), ("E02.mkv", 500), ("E03.mkv", 5), ("E06.mkv", 0), ("E01.srt", 20)] {
             fs::write(root.join("S01").join(name), vec![0; bytes])?;
         }
         let found = files(
@@ -99,20 +102,23 @@ mod tests {
                 listed("S01/E03.mkv", 500, Some(true)),
                 listed("S01/E04.mkv", 500, Some(true)),
                 listed("S01/E05.mkv", 500, None),
+                listed("S01/E06.mkv", 500, Some(true)),
                 listed("Sample/sample.mkv", 30, Some(true)),
                 listed("S01/E01.srt", 20, Some(true)),
-                listed("setup.exe", 10, Some(true)),
+                listed("setup.exe", 900, Some(true)),
             ],
         )?;
         let expected = [
             ("S01/E01.mkv", Video, Ready),
             ("S01/E02.mkv", Video, Arriving),
-            ("S01/E03.mkv", Video, Missing),
+            ("S01/E03.mkv", Video, Ready),
             ("S01/E04.mkv", Video, Missing),
             ("S01/E05.mkv", Video, Checking),
+            ("S01/E06.mkv", Video, Missing),
             ("S01/E01.srt", Subtitle, Ready),
         ];
         assert_eq!(shown(&found), expected);
+        assert_eq!(found.iter().map(|file| file.bytes).collect::<Vec<_>>(), [500, 500, 5, 500, 500, 500, 20], "made smaller since, and still the film");
         assert_eq!(found.first().map(|file| file.path.clone()), Some(root.join("S01").join("E01.mkv")));
         Ok(fs::remove_dir_all(root)?)
     }

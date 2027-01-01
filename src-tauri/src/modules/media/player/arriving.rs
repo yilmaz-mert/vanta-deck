@@ -247,21 +247,8 @@ impl<M: Machine> Player<M> {
         if let Some(known) = known.or_else(|| self.state().lengths.get(id).copied()) {
             return Some(known);
         }
-        let mut file = None;
-        let read = |at: u64, len: usize| {
-            use std::io::{Read, Seek, SeekFrom};
-            if arrival.whole_to(at) < at.checked_add(len as u64)? {
-                return None;
-            }
-            if file.is_none() {
-                file = std::fs::File::open(&arrival.path).ok();
-            }
-            let file = file.as_mut()?;
-            let mut bytes = vec![0; len];
-            file.seek(SeekFrom::Start(at)).ok()?;
-            file.read_exact(&mut bytes).ok()?;
-            Some(bytes)
-        };
+        let mut file = duration::reader(&arrival.path);
+        let read = |at: u64, len: usize| if arrival.whole_to(at) < at.checked_add(len as u64)? { None } else { file(at, len) };
         let found = duration::of(arrival.bytes, read)?;
         self.state().lengths.insert(id.to_owned(), found);
         Some(found)

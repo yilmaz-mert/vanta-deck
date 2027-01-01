@@ -27,12 +27,12 @@ import { GameCloudSection } from "@/features/cloud-save/GameCloudSection";
 import { ReinstallRow } from "@/features/torrent";
 import { getT, useT } from "@/i18n";
 import { shownOrigin } from "@/lib/copies";
+import { flyToGrid } from "@/lib/cover-flight";
 import { hasStoreSwitch, isPackaged, ORIGIN_NAME, shownStoreId, startsThroughStore, STORE_NAME } from "@/lib/stores";
 import { assetUrl, errorMessage, type Game, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 import { CopiesRow } from "./CopiesRow";
-import { flyToGrid } from "./cover-flight";
 import { LaunchNotesPanel } from "./LaunchNotesPanel";
 import { MoveGameRow } from "./MoveGameButton";
 import { PatchNotesSection } from "./PatchNotesSection";

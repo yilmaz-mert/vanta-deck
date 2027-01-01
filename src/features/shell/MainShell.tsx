@@ -11,6 +11,7 @@ import { ensureQuitQuestion } from "@/app/quit";
 import { ensureSleepCountdown } from "@/app/sleep";
 import { ensureLibrary, useLibrary } from "@/app/library";
 import { ensurePlayQuiet } from "@/app/play-quiet";
+import { ensureMedia } from "@/app/media";
 import { ensurePlayer } from "@/app/player";
 import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
@@ -23,6 +24,7 @@ import "@/features/game-mode/gameModeCommands";
 import { usePaletteHotkeys } from "@/features/command-palette/usePaletteHotkeys";
 import "@/features/library/libraryCommands";
 import "@/features/maintenance-hub/maintenanceCommands";
+import "@/features/media/mediaCommands";
 import "@/features/hardware/hardwareCommands";
 import "@/features/network/networkCommands";
 import { OverviewPage } from "@/features/overview/OverviewPage";
@@ -50,22 +52,23 @@ import {
   HardwarePage,
   LibraryPage,
   MaintenancePage,
+  MediaPage,
   NetworkPage,
   SettingsDialog,
   UninstallDialog,
   WARM_UP,
 } from "./views";
 
-/** One width for every page; the cover grid widens further, a game's page keeps the reading width. */
+/** One width for every page; a cover grid widens further, the page of a game or a film keeps the reading width. */
 function pageWidth(page: PageId, inDetail: boolean): string {
-  if (page === "library") return inDetail ? "max-w-[1440px]" : "max-w-[1800px]";
+  if (page === "library" || page === "media") return inDetail ? "max-w-[1440px]" : "max-w-[1800px]";
   return "max-w-[1600px]";
 }
 
 export function MainShell() {
   usePaletteHotkeys();
   const page = useUiStore((s) => s.page);
-  const detailGameId = useUiStore((s) => s.detailGameId);
+  const detailId = useUiStore((s) => (s.page === "media" ? s.detailTitleId : s.detailGameId));
   const scrollRoot = usePageScroll();
 
   useLayoutEffect(() => mark("commit"), []);
@@ -80,6 +83,7 @@ export function MainShell() {
     ensureCatalog();
     ensureTorrents();
     ensurePlayer();
+    ensureMedia();
     ensureAutomation();
     ensureSleepCountdown();
     ensureQuitQuestion();
@@ -123,12 +127,12 @@ export function MainShell() {
           {/* Outside the key: a page still being loaded comes in when it is there, not before. */}
           <Suspense fallback={null}>
             <div
-              key={page === "library" ? `library-${detailGameId ?? ""}` : page}
+              key={page === "library" || page === "media" ? `${page}-${detailId ?? ""}` : page}
               className={cn(
                 "page-in @container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",
                 // A page that marks itself `data-fill-viewport` takes exactly the window's height (tall windows only).
                 "tall:has-[[data-fill-viewport]]:h-full",
-                pageWidth(page, detailGameId !== null),
+                pageWidth(page, detailId !== null),
               )}
             >
               <PageBoundary page={page}>
@@ -164,6 +168,8 @@ function PageView({ page }: { page: PageId }) {
       return <CatalogPage />;
     case "downloads":
       return <DownloadsPage />;
+    case "media":
+      return <MediaPage />;
     case "maintenance":
       return <MaintenancePage />;
     case "network":

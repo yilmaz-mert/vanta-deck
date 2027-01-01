@@ -18,8 +18,10 @@ export interface Wanted {
 }
 
 interface PlayerStore {
-  /** `null` until read. */
+  /** `null` until read, and after that when it could not be. */
   state: PlayerState | null;
+  /** It was asked: without an answer there is none to watch with. */
+  known: boolean;
   /** Bumps when a film opens, stops or ends: what the lists say has changed. Not with every step of the download. */
   revision: number;
   /** On its way to the screen. */
@@ -38,10 +40,13 @@ interface VideosOf {
   opening: number;
 }
 
-export const usePlayer = create<PlayerStore>()(() => ({ state: null, revision: 0, opening: null, asking: null, installing: false, videosOf: null }));
+export const usePlayer = create<PlayerStore>()(() => ({ state: null, known: false, revision: 0, opening: null, asking: null, installing: false, videosOf: null }));
 
 /** There is a player to watch with, or one to download. */
 export const useCanWatch = (): boolean => usePlayer((s) => s.state?.available === true);
+
+/** As [`useCanWatch`], and `null` until it is known: where a button must not change its place, it waits. */
+export const useWatching = (): boolean | null => usePlayer((s) => (s.known ? s.state?.available === true : null));
 
 let openings = 0;
 export const openVideos = (of: Omit<VideosOf, "opening">): void => usePlayer.setState({ videosOf: { ...of, opening: ++openings } });
@@ -55,7 +60,7 @@ function show(state: PlayerState): void {
   usePlayer.setState((s) => {
     const [was, now] = [s.state?.playing ?? null, state.playing];
     const same = was?.id === now?.id && was?.paused === now?.paused && (s.state?.preparing ?? null) === state.preparing;
-    return { state, revision: same ? s.revision : s.revision + 1 };
+    return { state, known: true, revision: same ? s.revision : s.revision + 1 };
   });
 }
 
@@ -74,6 +79,7 @@ export function ensurePlayer(): void {
       if (came === before) show(state);
     } catch {
       // Without it a film's card opens its folder, as if there were no player.
+      usePlayer.setState({ known: true });
     }
   });
 }

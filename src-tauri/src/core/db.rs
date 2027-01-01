@@ -672,6 +672,59 @@ const MIGRATIONS: &[&str] = &[
         listed    TEXT NOT NULL,
         at        INTEGER NOT NULL
     ) WITHOUT ROWID;",
+    // 49 — The library of films and series (`modules::media::library`): what
+    // there is, and what somebody decided about it. What a file's name says is
+    // read again every time and not kept. `by_user`: nothing writes over it.
+    // `media_names`: files called this belong to that title. `media_packs`: a
+    // download (its info hash), also after it left the list (`disk`). A file's
+    // id is the player's. `whole`: it was there whole once; `gone_at`: it is
+    // not there any more, and what was watched and corrected stays. The
+    // numbers of a file are only filled when somebody said them. `seconds`: how
+    // long it says it is; 0: it was read and says nothing.
+    "CREATE TABLE media_titles (
+        id       TEXT PRIMARY KEY,
+        kind     TEXT NOT NULL CHECK (kind IN ('film', 'series')),
+        anime    INTEGER NOT NULL DEFAULT 0,
+        name     TEXT NOT NULL,
+        year     INTEGER,
+        by_user  INTEGER NOT NULL DEFAULT 0,
+        added_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE media_names (
+        name_key TEXT NOT NULL,
+        kind     TEXT NOT NULL CHECK (kind IN ('film', 'series')),
+        year     INTEGER NOT NULL DEFAULT 0,
+        title    TEXT NOT NULL REFERENCES media_titles(id) ON DELETE CASCADE,
+        by_user  INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (name_key, kind, year)
+    ) WITHOUT ROWID;
+    CREATE INDEX media_names_title ON media_names(title);
+    CREATE TABLE media_packs (
+        id     TEXT PRIMARY KEY,
+        origin TEXT NOT NULL CHECK (origin IN ('download', 'disk')),
+        name   TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE media_files (
+        id         TEXT PRIMARY KEY,
+        pack       TEXT NOT NULL REFERENCES media_packs(id) ON DELETE CASCADE,
+        listed     TEXT NOT NULL,
+        path       TEXT NOT NULL,
+        bytes      INTEGER NOT NULL,
+        role       TEXT NOT NULL CHECK (role IN ('video', 'subtitle')),
+        whole      INTEGER NOT NULL DEFAULT 0,
+        title      TEXT REFERENCES media_titles(id) ON DELETE SET NULL,
+        by_user    INTEGER NOT NULL DEFAULT 0,
+        season     INTEGER,
+        episode    INTEGER,
+        extra      INTEGER NOT NULL DEFAULT 0,
+        added_at   INTEGER NOT NULL,
+        gone_at    INTEGER,
+        seconds    INTEGER
+    ) WITHOUT ROWID;
+    CREATE INDEX media_files_pack ON media_files(pack);
+    CREATE INDEX media_files_title ON media_files(title);
+    -- `finished` only because somebody said so: the place is still one to go on from.
+    ALTER TABLE player_positions ADD COLUMN by_user INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Clone)]
@@ -1181,6 +1234,29 @@ mod tests {
         db.run_blocking(|c| {
             let counts: (i64, i64) = c.query_row("SELECT (SELECT COUNT(*) FROM player_positions), (SELECT COUNT(*) FROM player_calls)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!(counts, (1, 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_49_adds_the_films_beside_their_places() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..48] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 48)?;
+        conn.execute("INSERT INTO player_positions (film, position, at) VALUES ('f', 12.5, 1)", [])?;
+        conn.execute("INSERT INTO player_calls (film, info_hash, listed, at) VALUES ('f', 'ab', 'a.mkv', 1)", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let counts: (i64, i64, i64) =
+                c.query_row("SELECT (SELECT COUNT(*) FROM player_positions), (SELECT COUNT(*) FROM player_calls), (SELECT COUNT(*) FROM media_files)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            assert_eq!(counts, (1, 1, 0));
+            c.execute("INSERT INTO media_titles (id, kind, name, added_at) VALUES ('t', 'film', 'A', 1)", [])?;
+            c.execute("INSERT INTO media_packs (id, origin, name) VALUES ('ab', 'download', 'A')", [])?;
+            c.execute("INSERT INTO media_files (id, pack, listed, path, bytes, role, title, added_at) VALUES ('f', 'ab', 'a.mkv', 'Q:\\a.mkv', 1, 'video', 't', 1)", [])?;
+            c.execute("DELETE FROM media_titles", [])?;
+            assert_eq!(c.query_row("SELECT title FROM media_files", [], |r| r.get::<_, Option<String>>(0))?, None, "its files are still there");
             Ok(())
         })
     }

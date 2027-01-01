@@ -6,6 +6,8 @@
 //! - [`init`] manages the [`Films`] state the `commands` use, reports the open
 //!   film to `core::busy` and its very file to `core::held_folders`, and looks
 //!   for a newer Emaki twice a day if the user lets Vanta Deck look for updates.
+//! - [`Films::places`](Player::places) and [`Films::mark`](Player::mark): where one
+//!   stands in films and what somebody says of it, for the library. [`duration`]: how long a file is.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` only.
 //! - Pushes `vanta://player-state` when something the page shows has changed,
 //!   and `vanta://player-note` when a film somebody waits for can be watched
@@ -34,8 +36,8 @@
 
 pub mod commands;
 mod contract;
-mod duration;
-mod episodes;
+pub(super) mod duration;
+pub(super) mod episodes;
 mod flow;
 mod model;
 mod process;
@@ -64,6 +66,7 @@ use crate::core::toast;
 use model::{CallNote, PlayerState};
 use process::{Hear, Input};
 use service::{Machine, Player};
+pub use repo::Place;
 
 pub type Films = Player<Windows>;
 

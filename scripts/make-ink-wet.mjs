@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { blur, decodeAlpha, distanceToInk, encodeMask, halve, noise } from "./ink-png.mjs";
 
 /** The drawings an `EmptyState` (or the empty Downloads page) shows. */
-const NAMES = ["empty-library", "empty-downloads", "empty-backups", "empty-network", "error-blot", "enso-open"];
+const NAMES = ["empty-library", "empty-downloads", "empty-backups", "empty-network", "empty-media", "error-blot", "enso-open"];
 
 const folder = fileURLToPath(new URL("../src/assets/ink/", import.meta.url));
 

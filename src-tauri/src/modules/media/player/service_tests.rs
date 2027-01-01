@@ -10,7 +10,7 @@ use super::super::model::Hdr;
 use super::super::release::SPEC;
 use super::*;
 use crate::core::error::ErrorCode;
-use crate::core::playable::{Arrival, Fetch, FileRef, PlayFile, PlayRole, Supply, Wish};
+use crate::core::playable::{Arrival, Fetch, FileRef, Listing, PlayFile, PlayRole, Supply, Wish};
 use crate::core::released_program::tests::{note, put, trusting};
 use crate::core::test_support::scratch;
 
@@ -163,6 +163,10 @@ impl Supply for Downloads {
         Ok(Playable { info_hash: "ab".into(), name: "Show".into(), files })
     }
 
+    fn all(&self) -> AppResult<Listing> {
+        Ok(Listing::default())
+    }
+
     fn arrival(&self, file: &FileRef) -> AppResult<Arrival> {
         held(&self.arrivals).get(&file.listed).cloned().ok_or(AppError::NotFound("file".into()))
     }
@@ -259,7 +263,7 @@ impl World {
 }
 
 fn id(episode: usize) -> String {
-    episodes::id_of("ab", &format!("Show.S01E0{episode}.mkv"))
+    crate::modules::media::names::id_of("ab", &format!("Show.S01E0{episode}.mkv"))
 }
 
 fn code<T>(done: AppResult<T>) -> Option<String> {
@@ -332,6 +336,67 @@ async fn a_film_stays_in_its_window_after_its_end() -> AppResult<()> {
     assert!(world.player.held().is_empty());
     let list = world.player.episodes(DownloadRef::Finished(1)).await?;
     assert_eq!(list.episodes.iter().map(|e| (e.watched, e.position)).collect::<Vec<_>>(), [(true, None), (false, None), (false, None)]);
+    world.end()
+}
+
+#[tokio::test]
+async fn taking_back_what_was_said_starts_at_the_first_episode() -> AppResult<()> {
+    let world = World::new(Some("0.1.0"))?;
+    let all = [id(1), id(2)];
+    for watched in [true, false] {
+        world.player.mark(&all, watched)?;
+    }
+    assert_eq!(world.player.episodes(DownloadRef::Finished(1)).await?.up_next, Some(id(1)), "never opened");
+    for (episode, position) in [(1, 2990.0), (2, 2995.0)] {
+        world.player.put(&id(episode), Some(Reached { position, duration: Some(3000.0), finished: true, watched: true, by_user: false }))?;
+    }
+    world.player.mark(&all, false)?;
+    assert_eq!(world.player.episodes(DownloadRef::Finished(1)).await?.up_next, Some(id(1)), "to see all of it again");
+    world.end()
+}
+
+#[tokio::test]
+async fn what_somebody_says_of_the_open_film_counts() -> AppResult<()> {
+    let world = World::new(Some("0.1.0"))?;
+    let of = |world: &World| world.player.places(&[id(1)]).map(|places| places.get(&id(1)).map(|place| (place.position, place.finished, place.watched)));
+    let closed = |world: &World, at: f64, watched: bool| {
+        world.says(ended(1, "closed", at, watched));
+        world.says(json!({ "type": "windowClosed" }));
+    };
+    world.play(1).await?;
+    world.says(position(1, 700.0, true, false));
+    world.player.mark(&[id(1)], true)?;
+    assert_eq!(of(&world)?, Some((700.0, true, true)));
+    closed(&world, 705.0, false);
+    assert_eq!(of(&world)?, Some((705.0, true, true)), "closing it takes nothing back");
+    assert_eq!(world.player.episodes(DownloadRef::Finished(1)).await?.up_next, Some(id(2)));
+
+    // In its credits, and not seen.
+    world.play(1).await?;
+    world.says(position(1, 2900.0, false, true));
+    world.player.mark(&[id(1)], false)?;
+    world.says(position(1, 2910.0, true, true));
+    assert_eq!(of(&world)?, None);
+    closed(&world, 2912.0, true);
+    assert_eq!(of(&world)?, None, "as if it was never opened");
+    // The player kept what it thinks, and says so when it is greeted for the next one.
+    world.play(1).await?;
+    world.says(position(1, 2900.0, false, true));
+    world.player.mark(&[id(1)], false)?;
+    world.manner(|manner| manner.kept = json!([{ "id": id(1), "position": 2911.0, "duration": 3000.0, "watched": true, "at": NOW + 5 }]));
+    world.play(2).await?;
+    world.manner(|manner| manner.kept = json!([]));
+    assert_eq!(of(&world)?, None, "nobody asked the player");
+
+    // What is played after it was said is seen all the same, to its credits or to its end.
+    for (reason, at) in [("closed", 2950.0), ("finished", 3000.0)] {
+        world.play(1).await?;
+        world.says(position(1, 1000.0, false, false));
+        world.player.mark(&[id(1)], false)?;
+        world.says(ended(1, reason, at, true));
+        world.says(json!({ "type": "windowClosed" }));
+        assert_eq!(of(&world)?, Some((at, true, true)), "{reason}");
+    }
     world.end()
 }
 

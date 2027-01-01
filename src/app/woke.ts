@@ -14,6 +14,8 @@ export interface Woke {
   page: string;
   /** The game whose page was open; `null`: the library's grid (or another page). */
   detailGameId: string | null;
+  /** The same for a film or a series. */
+  detailTitleId: string | null;
   history: PastNotice[];
   /** Launch arguments (and a note that could not be saved) typed and not stored. */
   drafts: ExtrasDrafts;
@@ -23,8 +25,8 @@ const TONES = new Set(["success", "error", "info"]);
 const KINDS = new Set(["download", "install", "backup", "rule", "other"]);
 
 /** What to leave: the history without the buttons (functions do not cross). */
-export function leave(page: string, detailGameId: string | null, history: readonly PastNotice[], drafts: ExtrasDrafts): Woke {
-  return { page, detailGameId, history: history.map(({ action: _action, ...rest }) => rest), drafts };
+export function leave({ page, detailGameId, detailTitleId }: Pick<Woke, "page" | "detailGameId" | "detailTitleId">, history: readonly PastNotice[], drafts: ExtrasDrafts): Woke {
+  return { page, detailGameId, detailTitleId, history: history.map(({ action: _action, ...rest }) => rest), drafts };
 }
 
 const text = (v: unknown): v is string => typeof v === "string";
@@ -71,6 +73,7 @@ export function readWoke(value: unknown, pages: readonly string[]): Woke | null 
   const w = value as Record<string, unknown>;
   if (!text(w.page) || !pages.includes(w.page)) return null;
   const detailGameId = text(w.detailGameId) ? w.detailGameId : null;
+  const detailTitleId = text(w.detailTitleId) ? w.detailTitleId : null;
   const history = Array.isArray(w.history) ? w.history.map(readNotice).filter((n): n is PastNotice => n !== null) : [];
-  return { page: w.page, detailGameId, history, drafts: readDrafts(w.drafts) };
+  return { page: w.page, detailGameId, detailTitleId, history, drafts: readDrafts(w.drafts) };
 }

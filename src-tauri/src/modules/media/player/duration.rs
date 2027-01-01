@@ -1,9 +1,13 @@
 //! How long a film is, read from the few bytes of it that say so: before it
-//! was ever opened, and while most of it is still on its way. Pure.
+//! was ever opened, and while most of it is still on its way. Pure, but for [`reader`].
 //!
 //! Matroska/WebM: `Segment/Info` (`TimecodeScale`, `Duration`), near the start.
 //! MP4/MOV: `moov/mvhd`, at the start or the end. The file is untrusted: every
 //! read is small, every loop is counted, nothing recurses.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 /// Elements or boxes looked at on one level.
 const MOST: usize = 64;
@@ -23,6 +27,21 @@ pub fn of(bytes: u64, mut read: impl FnMut(u64, usize) -> Option<Vec<u8>>) -> Op
     let start = read(0, 12)?;
     let found = if number(start.get(..4)?) == u64::from(EBML) { matroska(bytes, &mut read) } else { mp4(bytes, &mut read) };
     found.filter(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds <= LONGEST)
+}
+
+/// What [`of`] reads from: opened at the first read, and closed with it.
+pub fn reader(path: &Path) -> impl FnMut(u64, usize) -> Option<Vec<u8>> + use<> {
+    let (path, mut file) = (path.to_path_buf(), None);
+    move |at, len| {
+        if file.is_none() {
+            file = File::open(&path).ok();
+        }
+        let file: &mut File = file.as_mut()?;
+        let mut bytes = vec![0; len];
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }
 }
 
 fn number(bytes: &[u8]) -> u64 {

@@ -63,6 +63,7 @@ export function wakeUp(): void {
   const ui = useUiStore.getState();
   ui.navigate(woke.page as PageId);
   if (woke.page === "library" && woke.detailGameId !== null) ui.openGame(woke.detailGameId);
+  if (woke.page === "media" && woke.detailTitleId !== null) ui.openTitle(woke.detailTitleId);
   restoreHistory(woke.history);
   useExtrasDrafts.setState({ drafts: woke.drafts });
 }
@@ -161,7 +162,7 @@ async function whatIsLeft(): Promise<Woke | null> {
   await saveNotes();
   if (busyHere()) return null;
   const ui = useUiStore.getState();
-  return leave(ui.page, ui.detailGameId, useNotices.getState().history, useExtrasDrafts.getState().drafts);
+  return leave(ui, useNotices.getState().history, useExtrasDrafts.getState().drafts);
 }
 
 let listening = false;
