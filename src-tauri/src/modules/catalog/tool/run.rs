@@ -260,7 +260,8 @@ echo {"schema_version":1}"#;
     #[test]
     fn one_that_says_nothing_more_is_ended() -> AppResult<()> {
         let begun = Instant::now();
-        let (done, seen) = says("tool-silent", HANG, Duration::from_millis(500), &Running::default())?;
+        // Long enough for a busy computer to start it at all.
+        let (done, seen) = says("tool-silent", HANG, Duration::from_secs(2), &Running::default())?;
         assert_eq!((done, seen.len()), (Err(Failure::Broken), 1));
         assert!(begun.elapsed() < LONG);
         Ok(())

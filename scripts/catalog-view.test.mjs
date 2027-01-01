@@ -81,8 +81,7 @@ test("a magnet goes to the torrent dialog; without one the card offers its links
   assert.equal(cardAction({ hasMagnet: false, directHosts: [] }), "none");
 });
 
-test("covers are asked once per title, only for unknown ones, one call at a time", () => {
-  const asked = new Set();
+test("covers are asked once per title, only for unknown ones, from the top, one call at a time", () => {
   const page = [
     item(1),
     item(2, { coverChecked: true }),
@@ -90,10 +89,9 @@ test("covers are asked once per title, only for unknown ones, one call at a time
     item(4, { coverKey: "game 1", cleanTitle: "Game 1" }),
     item(5),
   ];
-  assert.deepEqual(coversToAsk(page, asked), ["Game 1", "Game 5"]);
-  assert.deepEqual(coversToAsk(page, asked), [], "not asked twice");
+  assert.deepEqual(coversToAsk(page), ["Game 1", "Game 5"]);
   const many = Array.from({ length: 40 }, (_, i) => item(100 + i));
-  assert.equal(coversToAsk(many, new Set()).length, MAX_COVER_TITLES);
+  assert.equal(coversToAsk(many).length, MAX_COVER_TITLES);
 });
 
 test("a finished cover reaches every card of that title", () => {

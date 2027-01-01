@@ -5,23 +5,23 @@ import { coversToAsk, withCover } from "./catalog-view";
 /**
  * Lazy covers of the entries on screen: asks Rust for those not looked up
  * yet (known ones come back at once, the rest as events) and puts each on
- * its entries. A title is asked once per catalog `revision`.
+ * its entries. Asked once for each list shown and each catalog `revision`,
+ * always for all it lacks: Rust lets go of what an earlier list still waited
+ * for, so a list without gaps asks for nothing, and that is said too.
  */
 export function useCatalogCovers(items: CatalogItem[], setItems: Dispatch<SetStateAction<CatalogItem[]>>, revision: number): void {
-  const asked = useRef(new Set<string>());
+  const asked = useRef("");
 
   useEffect(() => {
-    asked.current = new Set();
-  }, [revision]);
-
-  useEffect(() => {
-    const titles = coversToAsk(items, asked.current);
-    if (titles.length === 0) return;
+    // A cover put on its card makes a new array of the same list.
+    const list = `${revision}:${items.map((i) => i.id).join()}`;
+    if (items.length === 0 || list === asked.current) return;
+    asked.current = list;
     ipc.catalog
-      .resolveCovers(titles)
+      .resolveCovers(coversToAsk(items))
       .then((known) => setItems((list) => known.reduce(withCover, list)))
       .catch(() => {}); // a failed lookup leaves the placeholder; the next visit asks again
-  }, [items, setItems]);
+  }, [items, setItems, revision]);
 
   useEffect(() => {
     let off: (() => void) | undefined;

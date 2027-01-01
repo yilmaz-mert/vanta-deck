@@ -352,8 +352,9 @@ impl Catalog {
             .await
     }
 
-    /// Covers of the cards on screen (clean titles, at most one page): the
-    /// known ones now, the rest as `vanta://catalog-covers-updated` events.
+    /// Covers of the cards on screen (clean titles from the top, at most one
+    /// page): the known ones now, the rest as `vanta://catalog-covers-updated`
+    /// events. What was asked for before and has not begun is let go.
     pub async fn resolve_covers(&self, titles: Vec<String>) -> AppResult<Vec<CoverResolved>> {
         if titles.len() > MAX_COVER_TITLES {
             return Err(AppError::InvalidInput(format!("En fazla {MAX_COVER_TITLES} kapak birden istenebilir")));

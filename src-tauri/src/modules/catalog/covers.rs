@@ -5,7 +5,7 @@
 //! looked up once and the answer is shared by every entry with that name
 //! (`catalog_covers`); "no cover" is asked again after a week.
 //!
-//! A lookup (at most 3 at once, Steam requests spaced out):
+//! A lookup (at most [`LOOKUPS_AT_ONCE`], Steam requests spaced out):
 //! 1. The store search picks an app id by name (`core::title::match_score`).
 //!    When no result fits — Steam answers an unknown edition with unrelated
 //!    best-sellers — it is asked again for the other names
@@ -23,15 +23,16 @@
 //! is kept in memory for [`FAILURE_PAUSE`] instead, so a page visited again
 //! does not queue the same lookups at once ([`Lookups`]).
 //!
-//! The queue has no cancel, so it keeps itself short: when a lookup's turn
-//! comes and [`STILL_WANTED`] newer ones have been asked for since (the user
-//! paged on), it ends without a request and without an event.
+//! Only what is on screen waits: each request names the cards shown now, from
+//! the top, and takes the place of whatever still waited for the cards before
+//! (half a word typed brings a page of its own). Those are let go without a
+//! request and without an event; the page asks again when it shows them again.
 //!
 //! Every address but that last one is on a fixed Steam host; all are fetched through `core::net`;
 //! nothing remote reaches the webview, which gets the local path in
 //! `vanta://catalog-covers-updated`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -41,7 +42,6 @@ use std::time::{Duration, Instant};
 use image::ImageReader;
 use image::codecs::jpeg::JpegEncoder;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Semaphore;
 
 use super::model::CoverResolved;
 use super::repo::{self, CoverTarget};
@@ -60,7 +60,7 @@ pub const COVERS_UPDATED_EVENT: &str = "vanta://catalog-covers-updated";
 const POSTERS: [&str; 2] = ["library_600x900_2x.jpg", "library_600x900.jpg"];
 /// The wide store picture: better than nothing.
 const HEADER: &str = "header.jpg";
-const LOOKUPS_AT_ONCE: usize = 3;
+const LOOKUPS_AT_ONCE: usize = 6;
 /// Least time between two Steam API requests.
 const REQUEST_SPACING: Duration = Duration::from_millis(350);
 const MAX_ANSWER_BYTES: usize = 512 * 1024;
@@ -72,9 +72,6 @@ const MAX_SOURCE_PIXELS: u64 = 40_000_000;
 const JPEG_QUALITY: u8 = 82;
 /// A result must share every word of the name (`match_score` > 300).
 const MIN_SCORE: u32 = 301;
-/// A lookup is still made when at most this many were asked for after it
-/// (two pages of cards); an older one is a page the user has left.
-const STILL_WANTED: u64 = 48;
 /// A title whose lookup failed (timeout, refusal) is not asked for again this soon.
 const FAILURE_PAUSE: Duration = Duration::from_secs(5 * 60);
 
@@ -88,7 +85,6 @@ struct Inner {
     db: Db,
     http: reqwest::Client,
     dir: PathBuf,
-    permits: Semaphore,
     last_request: tokio::sync::Mutex<Option<Instant>>,
     lookups: Mutex<Lookups>,
 }
@@ -96,34 +92,48 @@ struct Inner {
 /// The lookup queue's bookkeeping (pure: no network, no clock of its own).
 #[derive(Default)]
 struct Lookups {
-    /// Keys queued or being looked up: a second request for one waits for the first's event.
-    in_flight: HashSet<String>,
-    /// Counts every lookup asked for; each gets the next number.
-    asked: u64,
+    /// The cards on screen without an answer yet, from the top.
+    waiting: VecDeque<CoverTarget>,
+    /// Keys being looked up: a second request for one waits for the first's event.
+    running: HashSet<String>,
+    /// Counts the requests; the newest one is what is on screen.
+    requests: u64,
     /// Keys whose last lookup failed, and when.
     failed: HashMap<String, Instant>,
 }
 
 impl Lookups {
-    /// The lookup's number when `key` is to be looked up; `None` when it
-    /// already is, or failed less than [`FAILURE_PAUSE`] ago.
-    fn enqueue(&mut self, key: &str, now: Instant) -> Option<u64> {
+    /// A new request came in; its number.
+    fn asked(&mut self) -> u64 {
+        self.requests += 1;
+        self.requests
+    }
+
+    /// `targets` are what request `number` still needs: they wait instead of
+    /// what waited before, but for those already on their way and those that
+    /// failed less than [`FAILURE_PAUSE`] ago. A request that a newer one has
+    /// overtaken changes nothing.
+    fn show(&mut self, number: u64, targets: Vec<CoverTarget>, now: Instant) {
+        if number != self.requests {
+            return;
+        }
         self.failed.retain(|_, at| now.saturating_duration_since(*at) < FAILURE_PAUSE);
-        if self.failed.contains_key(key) || !self.in_flight.insert(key.to_owned()) {
+        self.waiting = targets.into_iter().filter(|t| !self.running.contains(&t.key) && !self.failed.contains_key(&t.key)).collect();
+    }
+
+    /// The next one to look up, while there is room for one more.
+    fn next(&mut self) -> Option<CoverTarget> {
+        if self.running.len() >= LOOKUPS_AT_ONCE {
             return None;
         }
-        self.asked += 1;
-        Some(self.asked)
+        let target = self.waiting.pop_front()?;
+        self.running.insert(target.key.clone());
+        Some(target)
     }
 
-    /// Whether lookup `ticket` is still worth a request now that its turn has come.
-    fn still_wanted(&self, ticket: u64) -> bool {
-        self.asked.saturating_sub(ticket) <= STILL_WANTED
-    }
-
-    /// `key`'s lookup ended (or was dropped); `failed`: Steam gave no answer.
+    /// `key`'s lookup ended; `failed`: Steam gave no answer.
     fn finish(&mut self, key: &str, failed: bool, now: Instant) {
-        self.in_flight.remove(key);
+        self.running.remove(key);
         if failed {
             self.failed.insert(key.to_owned(), now);
         }
@@ -146,24 +156,27 @@ impl Covers {
                 db,
                 http,
                 dir,
-                permits: Semaphore::new(LOOKUPS_AT_ONCE),
                 last_request: tokio::sync::Mutex::new(None),
                 lookups: Mutex::new(Lookups::default()),
             }),
         }
     }
 
-    /// The covers of `keys` that are already known come back now; the rest
-    /// are looked up in the background and announced one by one.
+    /// `keys` are the cards on screen, from the top. The covers already known
+    /// come back now; the rest are looked up in the background and announced
+    /// one by one, unless the next request comes first.
     pub async fn resolve(&self, keys: Vec<String>) -> AppResult<Vec<CoverResolved>> {
         let now = unix_now();
+        let number = self.lookups().asked();
         let (known, wanted) = self
             .inner
             .db
             .run(move |c| {
                 let mut known = Vec::new();
                 let mut wanted = Vec::new();
-                for target in repo::cover_targets(c, &keys)? {
+                let mut targets = repo::cover_targets(c, &keys)?;
+                targets.sort_by_key(|t| keys.iter().position(|key| *key == t.key));
+                for target in targets {
                     match repo::cached_cover(c, &target.key, now)? {
                         Some(image_path) => known.push(CoverResolved { key: target.key, image_path }),
                         None => wanted.push(target),
@@ -172,44 +185,40 @@ impl Covers {
                 Ok((known, wanted))
             })
             .await?;
-        for target in wanted {
-            let Some(ticket) = self.lookups().enqueue(&target.key, Instant::now()) else {
-                continue;
-            };
+        self.lookups().show(number, wanted, Instant::now());
+        self.start_waiting();
+        Ok(known)
+    }
+
+    /// Starts as many of the waiting lookups as there is room for; each one
+    /// that ends makes room for the next.
+    fn start_waiting(&self) {
+        loop {
+            let Some(target) = self.lookups().next() else { return };
             let covers = self.clone();
             tauri::async_runtime::spawn(async move {
-                let resolved = covers.look_up(&target, ticket).await;
-                if let Some(resolved) = resolved
-                    && let Err(err) = covers.inner.app.emit(COVERS_UPDATED_EVENT, resolved)
-                {
+                let resolved = covers.look_up(&target).await;
+                covers.start_waiting();
+                if let Err(err) = covers.inner.app.emit(COVERS_UPDATED_EVENT, resolved) {
                     tracing::warn!(error = %err, "could not emit catalog-covers-updated");
                 }
             });
         }
-        Ok(known)
     }
 
     fn lookups(&self) -> std::sync::MutexGuard<'_, Lookups> {
         self.inner.lookups.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// One title, start to end. `None`: dropped unasked, the page has moved on.
-    async fn look_up(&self, target: &CoverTarget, ticket: u64) -> Option<CoverResolved> {
+    /// One title, start to end.
+    async fn look_up(&self, target: &CoverTarget) -> CoverResolved {
         let key = target.key.as_str();
-        let Ok(_slot) = self.inner.permits.acquire().await else {
-            self.lookups().finish(key, false, Instant::now());
-            return Some(CoverResolved { key: key.to_owned(), image_path: None });
-        };
-        if !self.lookups().still_wanted(ticket) {
-            self.lookups().finish(key, false, Instant::now());
-            return None;
-        }
         let found = self.find(target).await;
         let failed = found.is_err();
         // Stored first: a request in between finds the answer, not an empty queue.
         let image_path = record(&self.inner.db, key, found).await;
         self.lookups().finish(key, failed, Instant::now());
-        Some(CoverResolved { key: key.to_owned(), image_path })
+        CoverResolved { key: key.to_owned(), image_path }
     }
 
     async fn find(&self, target: &CoverTarget) -> AppResult<Outcome> {
@@ -512,27 +521,61 @@ mod tests {
         Ok(())
     }
 
+    fn targets<S: ToString>(keys: impl IntoIterator<Item = S>) -> Vec<CoverTarget> {
+        keys.into_iter().map(|key| CoverTarget { key: key.to_string(), title: String::new() }).collect()
+    }
+
+    /// Everything there is room for now, in its order.
+    fn started(lookups: &mut Lookups) -> Vec<String> {
+        std::iter::from_fn(|| lookups.next()).map(|t| t.key).collect()
+    }
+
+    /// Typing "graveyard keeper": the page "gra" brought must not come first.
     #[test]
-    fn only_the_newest_lookups_are_made_and_a_failure_waits() {
+    fn what_is_on_screen_now_goes_before_what_was() {
+        let now = Instant::now();
+        let mut lookups = Lookups::default();
+        let half = lookups.asked();
+        lookups.show(half, targets(0..24), now);
+        assert_eq!(started(&mut lookups), ["0", "1", "2", "3", "4", "5"], "from the top, as many as there is room for");
+
+        let (late, whole) = (lookups.asked(), lookups.asked());
+        lookups.show(whole, targets(["keeper", "5", "keeper 2"]), now);
+        lookups.show(late, targets(["old"]), now);
+        assert!(started(&mut lookups).is_empty(), "no room yet");
+        lookups.finish("0", false, now);
+        assert_eq!(started(&mut lookups), ["keeper"]);
+        lookups.finish("1", false, now);
+        lookups.finish("2", false, now);
+        assert_eq!(started(&mut lookups), ["keeper 2"], "5 is on its way already; the rest of the first page and an overtaken request are let go");
+
+        let back = lookups.asked();
+        lookups.show(back, targets(["7", "keeper"]), now);
+        assert_eq!(started(&mut lookups), ["7"], "let go is not forgotten: it is looked up when it is shown again");
+        for shown in [targets(["8"]), Vec::new()] {
+            let number = lookups.asked();
+            lookups.show(number, shown, now);
+        }
+        lookups.finish("7", false, now);
+        assert!(started(&mut lookups).is_empty(), "everything on screen has its cover");
+    }
+
+    #[test]
+    fn a_failed_lookup_waits_before_the_next() {
         let start = Instant::now();
         let mut lookups = Lookups::default();
-        let first = lookups.enqueue("a", start);
-        assert_eq!(first, Some(1));
-        assert_eq!(lookups.enqueue("a", start), None, "already queued");
-        for n in 0..STILL_WANTED {
-            assert!(lookups.enqueue(&format!("k{n}"), start).is_some());
-        }
-        assert!(first.is_some_and(|t| lookups.still_wanted(t)), "{STILL_WANTED} newer ones: still on the page");
-        assert!(lookups.enqueue("one more", start).is_some());
-        assert!(first.is_some_and(|t| !lookups.still_wanted(t)), "the page was left");
-        assert!(lookups.still_wanted(lookups.asked));
-
+        let ask = |lookups: &mut Lookups, now| {
+            let number = lookups.asked();
+            lookups.show(number, targets(["a"]), now);
+            started(lookups).len()
+        };
+        assert_eq!(ask(&mut lookups, start), 1);
         lookups.finish("a", true, start);
-        assert_eq!(lookups.enqueue("a", start + Duration::from_secs(60)), None, "failed a minute ago");
+        assert_eq!(ask(&mut lookups, start + Duration::from_secs(60)), 0, "failed a minute ago");
         let later = start + FAILURE_PAUSE;
-        assert!(lookups.enqueue("a", later).is_some(), "asked again after the pause");
+        assert_eq!(ask(&mut lookups, later), 1, "asked again after the pause");
         lookups.finish("a", false, later);
-        assert!(lookups.enqueue("a", later).is_some(), "an answer or a drop leaves no pause");
+        assert_eq!(ask(&mut lookups, later), 1, "an answer leaves no pause");
         assert!(lookups.failed.is_empty(), "expired failures are let go");
     }
 

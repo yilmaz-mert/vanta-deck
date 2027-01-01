@@ -111,20 +111,15 @@ export function cardAction(item: Pick<CatalogItem, "hasMagnet" | "directHosts">)
   return item.directHosts.length > 0 ? "links" : "none";
 }
 
-/**
- * Clean titles whose cover is still unknown and not asked for yet (one per
- * cover key), at most one call's worth. `asked` is updated so the next
- * render does not ask again.
- */
-export function coversToAsk(items: readonly CatalogItem[], asked: Set<string>): string[] {
-  const titles: string[] = [];
+/** Clean titles whose cover is still unknown (one per cover key), from the top, at most one call's worth. */
+export function coversToAsk(items: readonly CatalogItem[]): string[] {
+  const titles = new Map<string, string>();
   for (const item of items) {
-    if (titles.length >= MAX_COVER_TITLES) break;
-    if (item.coverChecked || item.coverPath !== null || asked.has(item.coverKey)) continue;
-    asked.add(item.coverKey);
-    titles.push(item.cleanTitle);
+    if (titles.size >= MAX_COVER_TITLES) break;
+    if (item.coverChecked || item.coverPath !== null || titles.has(item.coverKey)) continue;
+    titles.set(item.coverKey, item.cleanTitle);
   }
-  return titles;
+  return [...titles.values()];
 }
 
 /** The cards with `cover` applied to every entry of that title (the same list when none has it). */
