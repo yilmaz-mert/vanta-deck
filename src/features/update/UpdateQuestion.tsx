@@ -16,6 +16,7 @@ const ICONS: Record<BusyKind, LucideIcon> = {
   saveBackup: CloudUpload,
   download: ArrowDownToLine,
   watching: Film,
+  watchingDownload: Film,
 };
 
 /**

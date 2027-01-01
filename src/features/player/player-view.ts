@@ -1,13 +1,14 @@
 /**
  * What the player's parts of the page say. Pure: also run by `pnpm test`.
- * - `cardFoot`: a finished film's line and its button.
+ * - `cardFoot`: a finished film's line and its button; `runningFoot`: the same for a download that still runs.
+ * - `comingSaid`: what a video that arrives says, `callable`: whether one can wait for it.
  * - `setupShare`: how far the one-time download is.
  * - `languageOptions`, `picked`, `withFirst`, `withSecond`: the two language
  *   choices in Settings.
  */
 import type { Messages } from "../../i18n/index.ts";
-import { formatClock } from "../../lib/format.ts";
-import type { Episode, Episodes, PlayerState, PlayerStep } from "../../lib/tauri.ts";
+import { formatClock, formatEta } from "../../lib/format.ts";
+import type { Coming, Episode, Episodes, PlayerState, PlayerStep } from "../../lib/tauri.ts";
 
 /** `asList`: there is more than one video to pick from. `warning`: there is nothing to open. */
 export interface CardFoot {
@@ -41,6 +42,50 @@ export function cardFoot({ episodes, upNext }: Episodes, m: Messages): CardFoot 
     return own.some((e) => e.watched) ? c.next(short(next.title)) : c.count(there, series);
   };
   return { text: text(), warning: next === null && !open, goesOn: goesOn(next), asList: episodes.length > 1, series };
+}
+
+/** In a column of the list, and as a sentence. What stops the download comes before how long it takes. */
+export function comingSaid({ flow, fetch }: Coming, preparing: boolean, m: Messages): { short: string; text: string } {
+  const c = m.player.coming;
+  if (preparing) return c.preparing;
+  if (flow.kind === "now") return c.now;
+  if (fetch !== "arriving") return c[fetch];
+  if (flow.kind !== "in") return c[flow.kind];
+  const time = formatEta(flow.seconds);
+  return { short: c.wait.short(time), text: c.wait.text(time) };
+}
+
+/** It can be waited for; a wish that was made can always be taken back. */
+export const callable = ({ coming }: Pick<Episode, "coming">): boolean => coming !== null && (coming.called || (coming.flow.kind !== "now" && coming.fetch !== "failed"));
+
+/** One that arrives can be opened at any time; only a download that failed brings nothing more. */
+export const canOpen = ({ state, coming }: Pick<Episode, "state" | "coming">): boolean => state === "ready" || (state === "arriving" && coming?.fetch !== "failed");
+
+/** The video the button of a running download opens, and what is said of it; `null`: there is none. */
+export function runningFoot({ episodes, upNext }: Episodes, preparing: string | null, m: Messages): { episode: Episode; text: string } | null {
+  const c = m.player.card;
+  const own = episodes.filter((e) => !e.extra);
+  const episode =
+    episodes.find((e) => e.playing) ??
+    episodes.find((e) => e.id === preparing) ??
+    // Rust names one that was watched, or an extra, only when no other can begin yet; here the next one that comes is told.
+    episodes.find((e) => e.id === upNext && !((e.watched || e.extra) && e.position === null)) ??
+    own.find((e) => e.state === "arriving" && !e.watched) ??
+    episodes.find((e) => e.id === upNext) ??
+    // Nothing of any is there: the first one that comes.
+    own.find((e) => e.state === "arriving") ??
+    own[0] ??
+    episodes[0];
+  if (episode === undefined) return null;
+  const said = () => {
+    if (episode.playing) return c.open;
+    if (episode.coming !== null) return comingSaid(episode.coming, episode.id === preparing, m).text;
+    if (episode.state === "checking") return m.player.coming.checking.text;
+    if (episode.state === "missing") return c.gone;
+    if (episode.position !== null) return c.leftAt(formatClock(episode.position));
+    return episode.watched ? c.watched : c.ready;
+  };
+  return { episode, text: own.length > 1 ? m.player.coming.of(short(episode.title), said()) : said() };
 }
 
 export const goesOn = (episode: Pick<Episode, "position"> | null): boolean => episode !== null && episode.position !== null;

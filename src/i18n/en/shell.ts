@@ -68,6 +68,7 @@ export const shell: Messages["shell"] = {
       gameMove: { label: "Moving a folder", effect: "The move is cancelled and the partial copy deleted. The files stay in the old folder." },
       gameRemoval: { label: "Deleting a game", effect: "Deleting stops and part of the game stays on the disk. You can finish later with «Delete game»." },
       saveRestore: { label: "Restoring saves", effect: "The restore is cancelled and your saves stay as they are now." },
+      watchingDownload: { label: "Film watched while it downloads", effect: "The film closes; your place and what has come so far are kept." },
       other: { label: "Running", effect: "It is cut short." },
     },
     stay: "Keep it open",
@@ -99,6 +100,7 @@ export const shell: Messages["shell"] = {
         saveBackup: "The backup may stop halfway; your save files are not touched.",
         download: "It picks up where it was.",
         watching: "The film stays open and goes on by itself.",
+        watchingDownload: "The film closes: it was opened while it was downloading and plays through Vanta Deck. Your place and what has come so far are kept.",
       },
       later: "Later",
       confirm: "Restart and update",
@@ -124,6 +126,7 @@ export const shell: Messages["shell"] = {
       saveBackup: "Save backup",
       download: "Download",
       watching: "Film",
+      watchingDownload: "Film watched while it downloads",
     },
   },
   /** The title bar's notice history (Step 16.11). */

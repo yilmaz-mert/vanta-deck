@@ -26,7 +26,7 @@ import { coversWaiting } from "./library";
 import { ALL_NAV_ITEMS, type PageId } from "./navigation";
 import { keepUnseen, type Notice, notify, restoreHistory, showSummary, summarize, useNotices } from "./notices";
 import { quietLine } from "./play-quiet";
-import { usePlayer } from "./player";
+import { noteNotice, usePlayer } from "./player";
 import { useQuit } from "./quit";
 import { useFilmMove } from "./film-move";
 import { useReadyMove } from "./ready-move";
@@ -118,6 +118,8 @@ function noticesOf(missed: readonly MissedEvent[]): Omit<Notice, "id">[] {
       }
       case "installProgress":
         return [installEndNotice(m.payload), setupKeptNotice(m.payload)].filter((n) => n !== null);
+      case "playerNote":
+        return [noteNotice(m.payload)];
     }
   });
 }

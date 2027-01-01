@@ -11,7 +11,9 @@
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` window only.
 //! - Shows downloads and a Vanta engine install on the taskbar button (`taskbar`).
 //! - Reports running downloads and the install on screen to `core::busy`.
-//! - Tells the player which files of a film can be watched (`core::playable`).
+//! - Tells the player which files of a film can be watched, which parts of one
+//!   that arrives are there, and fetches the place it is watched at first
+//!   (`core::playable`, `ahead`).
 //! - Pushes `vanta://torrent-confirm` (preview steps),
 //!   `vanta://torrent-progress` (the list with 96-bin piece maps, the speed of
 //!   the last minute and this session's total; looked at every second, sent
@@ -48,10 +50,11 @@
 //! pinned `arc-unpack-vanta` sidecar, checked against its SHA-256 before
 //! every start (`sidecar`, `engine`).
 //!
-//! Inside: `announce` (Windows notifications for downloads and planned installs, pure) · `automation` (what automation paused or limited, pure) · `autopilot` (Kur ve unut: plans, the line and the chain, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `stall` (running downloads that get nothing: why, and when they stop holding up the sleep, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `film_folder` (which folder on the PC may be taken into the film folder) · `playable` (which of a film's files can be watched now) · `played` (whether a library game lives in a download: its files are not deleted then) · `library_ask` (asking the library about a game no chain installed) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
+//! Inside: `ahead` (what of a file is there, and the one place that is fetched first) · `announce` (Windows notifications for downloads and planned installs, pure) · `automation` (what automation paused or limited, pure) · `autopilot` (Kur ve unut: plans, the line and the chain, pure) · `completion` (all downloads done, pure) · `progress` (the last figures of a failed download, the last minute and this session's total, pure) · `space` (room on the target drive) · `stall` (running downloads that get nothing: why, and when they stop holding up the sleep, pure) · `pieces` (piece map bins, pure) · `installer` (setup/MD5/target rules, partial clean-up) · `payload` (what a finished download is: repack, installer, ready game, archive) · `film_folder` (which folder on the PC may be taken into the film folder) · `playable` (which of a film's files can be watched now) · `played` (whether a library game lives in a download: its files are not deleted then) · `library_ask` (asking the library about a game no chain installed) · `install_run` (the run on screen: one slot, wizard and engine monitors, liveness, cancel, dismissal, restore) · `engine` (the engine's JSONL, progress, arguments, RAM plan, component allow-list; pure) · `sidecar` (binary lookup, share-locked SHA-256 check, probe, run folders) · `paths` (destination and file-path rules) · `inspect` (previews
 //! waiting for an answer) · `repo` (SQL) · `saved` (librqbit's list of the downloads, its copy and its repair) · `service` (session, network, files).
 //! Depends only on `core`.
 
+mod ahead;
 mod announce;
 mod automation;
 mod autopilot;
@@ -100,8 +103,8 @@ pub fn init(app: &AppHandle, db: Db, bus: EventBus, busy: &Busy, holders: &HeldF
     busy.watch(move || watched.busy());
     let watched = torrents.clone();
     holders.watch(move || watched.held_folders());
-    let asked = torrents.clone();
-    films.answer_with(move |download| asked.playable(download));
+    films.answer_with(torrents.clone());
+    torrents.spawn_ahead();
     app.manage(torrents.clone());
     // Finished downloads (each names its own) and how each install ended, while `main` slept.
     away_log::keep(app, service::COMPLETED_EVENT, Keep::Every);

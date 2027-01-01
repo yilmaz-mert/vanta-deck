@@ -6,11 +6,12 @@ export const torrent: Messages["torrent"] = {
   title: "Downloads",
   status: { checking: "Checking", downloading: "Downloading", seeding: "Seeding", paused: "Paused", completed: "Completed", error: "Error" },
   waiting: "Waiting",
-  waitingFor: { nobody: "Connected to nobody", incomplete: "Nobody connected has it all", noData: "No data coming in" },
+  waitingFor: { nobody: "Connected to nobody", incomplete: "Nobody connected has it all", noData: "No data coming in", film: "Making way for the film" },
   waitingHint: {
     nobody: "Nothing has come in for a while. Connected to nobody right now.",
     incomplete: "Nothing has come in for a while. Nobody connected right now has all the files.",
     noData: "Nothing has come in for a while. Somebody connected right now has all the files.",
+    film: "A film is being watched while it downloads, and gets all the speed. This download goes on by itself once the film is closed.",
   },
   footerIdle: { checking: "Checking files…", downloading: "", seeding: "", paused: "Paused · no transfer", completed: "Completed", error: "Stopped" },
   failure: {

@@ -14,6 +14,9 @@ use crate::core::playable::{PlayFile, PlayFileState, PlayRole, Playable};
 const BEGUN: f64 = 30.0;
 /// Of one film; a request is one line.
 const MOST_SUBTITLES: usize = 100;
+/// Subtitles that come before the film: so many bytes and files of them.
+const SUBTITLES_FIRST: u64 = 8 * 1024 * 1024;
+const MOST_FIRST: usize = 60;
 /// `ASIDE` of `file-roles.ts`: made about the film. Samples never get here.
 const ASIDE: &[&str] = &["extra", "extras", "featurette", "featurettes", "bonus", "trailer", "trailers", "behind the scenes"];
 
@@ -80,11 +83,25 @@ pub fn videos(download: &Playable) -> Vec<Video> {
     found
 }
 
-/// The one after `id`, once it is there. None is skipped.
-pub fn after<'a>(videos: &'a [Video], id: &str) -> Option<&'a Video> {
+/// The one after `id`, whether it is there or not. None is skipped.
+pub fn following<'a>(videos: &'a [Video], id: &str) -> Option<&'a Video> {
     let mut rest = videos.iter().skip_while(|video| video.id != id);
     let this = rest.next()?;
-    rest.next().filter(|next| !this.extra && !next.extra && next.file.state == PlayFileState::Ready)
+    rest.next().filter(|next| !this.extra && !next.extra)
+}
+
+/// Whether it can be opened. `begun`: its first part is there while the rest arrives.
+fn is_there(video: &Video, begun: impl Fn(&Video) -> bool) -> bool {
+    match video.file.state {
+        PlayFileState::Ready => true,
+        PlayFileState::Arriving => begun(video),
+        PlayFileState::Checking | PlayFileState::Missing => false,
+    }
+}
+
+/// The one after `id`, once it can be opened.
+pub fn after<'a>(videos: &'a [Video], id: &str, begun: impl Fn(&Video) -> bool) -> Option<&'a Video> {
+    following(videos, id).filter(|next| is_there(next, begun))
 }
 
 pub fn is_begun(place: &Place) -> bool {
@@ -92,9 +109,9 @@ pub fn is_begun(place: &Place) -> bool {
 }
 
 /// What "watch" means for the whole download: the one that was watched last if
-/// it is not over, else the next one that is there and was not watched.
-pub fn up_next<'a>(videos: &'a [Video], places: &HashMap<String, Place>) -> Option<&'a Video> {
-    let ready = |video: &&Video| video.file.state == PlayFileState::Ready;
+/// it is not over, else the next one that can be opened and was not watched.
+pub fn up_next<'a>(videos: &'a [Video], places: &HashMap<String, Place>, begun: impl Fn(&Video) -> bool) -> Option<&'a Video> {
+    let ready = |video: &&Video| is_there(video, &begun);
     let unwatched = |video: &&Video| ready(video) && !video.extra && !places.get(&video.id).is_some_and(|place| place.watched);
     let last = videos.iter().enumerate().filter_map(|(index, video)| Some((index, places.get(&video.id)?))).max_by_key(|(_, place)| place.at);
     if let Some((index, place)) = last {
@@ -109,16 +126,35 @@ pub fn up_next<'a>(videos: &'a [Video], places: &HashMap<String, Place>) -> Opti
     videos.iter().find(unwatched).or_else(|| videos.iter().find(ready))
 }
 
-/// The subtitle files that belong to `video`. `beside`: what lies in the
-/// video's folder and is not part of the download.
-pub fn subtitles(video: &Video, all: &[Video], files: &[PlayFile], beside: &[std::path::PathBuf]) -> Vec<SideSubtitle> {
+/// Whether a subtitle file belongs to `video`, by its name in the download.
+fn belongs_to(video: &Video, all: &[Video]) -> impl Fn(&str) -> bool {
     let own = stem(&video.file.listed).to_lowercase();
     let alone = all.iter().filter(|other| !other.extra).count() == 1 && !video.extra;
-    let belongs = |listed: &str| {
+    move |listed: &str| {
         let name = stem(listed).to_lowercase();
         let named = |text: &str| text == own || text.strip_prefix(&own).is_some_and(|rest| rest.starts_with(|c: char| !c.is_alphanumeric()));
         alone || named(&name) || folders(listed).any(|folder| folder.to_lowercase() == own)
-    };
+    }
+}
+
+/// The subtitle files of `video` that are still on their way: few and small,
+/// so they come before the film. By their names in the download.
+pub fn subtitles_to_come(video: &Video, all: &[Video], files: &[PlayFile]) -> Vec<String> {
+    let belongs = belongs_to(video, all);
+    let mut found: Vec<&PlayFile> = files.iter().filter(|file| file.role == PlayRole::Subtitle && file.state == PlayFileState::Arriving && belongs(&file.listed)).collect();
+    found.sort_by_key(|file| file.bytes);
+    let mut room = SUBTITLES_FIRST;
+    let small = found.into_iter().take_while(|file| {
+        room = room.saturating_sub(file.bytes);
+        room > 0
+    });
+    small.take(MOST_FIRST).map(|file| file.listed.clone()).collect()
+}
+
+/// The subtitle files that belong to `video`. `beside`: what lies in the
+/// video's folder and is not part of the download.
+pub fn subtitles(video: &Video, all: &[Video], files: &[PlayFile], beside: &[std::path::PathBuf]) -> Vec<SideSubtitle> {
+    let belongs = belongs_to(video, all);
     let listed = files.iter().filter(|file| file.role == PlayRole::Subtitle && file.state == PlayFileState::Ready && belongs(&file.listed));
     let mut found: Vec<(String, std::path::PathBuf)> = listed.map(|file| (file.listed.clone(), file.path.clone())).collect();
     for path in beside {
@@ -332,6 +368,12 @@ fn words(listed: &str) -> Vec<String> {
     stem(listed).to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
 }
 
+/// Only the foreign speech, as its name says: nobody who wants subtitles wants just those.
+pub fn is_forced(name: &str, video: &str) -> bool {
+    let forced = |name: &str| words(name).iter().any(|word| word == "forced");
+    forced(name) && !forced(video)
+}
+
 /// `subtitleLanguage` of `file-roles.ts`: `Film.tr.srt`, `2_Turkish.srt`,
 /// `Film.eng.forced.srt`. What it shares with the video is the title:
 /// `It.srt` beside `It.mkv` is no Italian.
@@ -422,7 +464,7 @@ mod tests {
         let list = |second: PlayFileState| videos(&pack(&[("E01.mkv", Ready), ("E02.mkv", second), ("E03.mkv", Ready)]));
         let next = |videos: &[Video], places: &[(usize, Place)]| {
             let places = places.iter().filter_map(|(index, place)| Some((videos.get(*index)?.id.clone(), place.clone()))).collect();
-            up_next(videos, &places).map(|video| video.file.listed.clone())
+            up_next(videos, &places, |_| false).map(|video| video.file.listed.clone())
         };
         let all = list(Ready);
         assert_eq!(next(&all, &[]).as_deref(), Some("E01.mkv"));
@@ -443,9 +485,9 @@ mod tests {
     fn no_episode_is_skipped_by_itself() {
         let id = |listed: &str| id_of("ab", listed);
         let videos = videos(&pack(&[("E01.mkv", Ready), ("E02.mkv", Ready), ("E03.mkv", Arriving), ("E04.mkv", Ready), ("Extras/a.mkv", Ready)]));
-        assert_eq!(after(&videos, &id("E01.mkv")).map(|video| video.id.clone()), Some(id("E02.mkv")));
-        assert!(after(&videos, &id("E02.mkv")).is_none(), "it is still on its way");
-        assert!(after(&videos, &id("E04.mkv")).is_none() && after(&videos, "x").is_none());
+        assert_eq!(after(&videos, &id("E01.mkv"), |_| false).map(|video| video.id.clone()), Some(id("E02.mkv")));
+        assert!(after(&videos, &id("E02.mkv"), |_| false).is_none(), "it is still on its way");
+        assert!(after(&videos, &id("E04.mkv"), |_| true).is_none() && after(&videos, "x", |_| true).is_none());
     }
 
     #[test]

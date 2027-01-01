@@ -330,6 +330,7 @@ pub fn run() {
             player_cmd::player_install,
             player_cmd::player_episodes,
             player_cmd::player_play,
+            player_cmd::player_call,
             player_cmd::set_player_settings,
             update_cmd::update_status,
             update_cmd::update_check,

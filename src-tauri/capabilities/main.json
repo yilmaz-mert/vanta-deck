@@ -235,6 +235,7 @@
     "allow-player-install",
     "allow-player-episodes",
     "allow-player-play",
+    "allow-player-call",
     "allow-set-player-settings"
   ]
 }

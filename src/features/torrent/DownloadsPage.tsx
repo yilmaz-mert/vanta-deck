@@ -34,6 +34,7 @@ import { holdsLibraryGame, sharesFolder } from "./library-game";
 import { PieceMapBar } from "./PieceMapBar";
 import { ReadyGameDialog } from "./ReadyGameDialog";
 import { RemoveFilesDialog } from "./RemoveFilesDialog";
+import { RunningFilmFoot } from "./RunningFilmFoot";
 
 const isUnfinished = (row: TorrentRow) => row.status === "downloading" || row.status === "paused";
 
@@ -504,6 +505,7 @@ function chartLabel(down: number, up: number, peak: number): string {
 // ── One download: header, numbers, live chart and progress in one card ──
 
 function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
+  const canWatch = useCanWatch();
   const t = useT();
   const p = t.torrent.page;
   const history = useTorrents((s) => s.history);
@@ -562,6 +564,7 @@ function FocusedDownload({ row, onRemove }: { row: TorrentRow; onRemove: () => v
       <RowProgress row={row} className="mt-4" />
       <Failure row={row} className="mt-2.5" />
       {row.installPlan ? <PlanMark plan={row.installPlan} className="mt-2.5" /> : null}
+      {row.content === "video" && canWatch ? <RunningFilmFoot row={row} className="mt-3 -mb-1.5" /> : null}
     </Panel>
   );
 }
@@ -647,6 +650,7 @@ function AggregateCard() {
  * exactly as tall side by side; a failed one says why in the footer's place.
  */
 function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void }) {
+  const canWatch = useCanWatch();
   const t = useT();
   const p = t.torrent.page;
   const live = row.status === "downloading" || row.status === "seeding";
@@ -687,10 +691,13 @@ function DownloadRow({ row, onRemove }: { row: TorrentRow; onRemove: () => void 
             </span>
           </>
         ) : (
-          <span className="text-faint">{t.torrent.footerIdle[row.status]}</span>
+          <span className="min-w-0 truncate text-faint" title={row.waiting ? t.torrent.waitingHint[row.waiting] : undefined}>
+            {row.waiting ? t.torrent.waitingFor[row.waiting] : t.torrent.footerIdle[row.status]}
+          </span>
         )}
         {live ? <TimeLeft row={row} className="ml-auto min-w-0 truncate" /> : null}
       </p>
+      {row.content === "video" && canWatch ? <RunningFilmFoot row={row} className="mt-2 -mb-1" /> : null}
     </li>
   );
 }

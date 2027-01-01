@@ -10,6 +10,10 @@
 //!   user lets go of everything.
 //! - A temporary limit is remembered so the saved one can be put back. It
 //!   never loosens the user's own saved limit: the stricter one applies.
+//! - While a film is watched that does not come fast enough, the other running
+//!   downloads make way ([`AutoHold::make_way`]) and go on after it. One the
+//!   user starts again by hand is left running for the rest of that film. When
+//!   automation pauses everything meanwhile, they are its to resume.
 //! - The held downloads are saved next to the session (librqbit keeps the
 //!   paused flag across runs): after a crash they are resumed on the next start.
 
@@ -21,6 +25,10 @@ pub type TorrentState = (usize, bool);
 #[derive(Debug, Default)]
 pub struct AutoHold {
     paused: HashSet<usize>,
+    /// Paused for the film; in `paused` or here, never in both.
+    way: HashSet<usize>,
+    /// Touched by the user since the film was opened.
+    spared: HashSet<usize>,
     temp_limit: Option<u32>,
 }
 
@@ -29,7 +37,40 @@ impl AutoHold {
     pub fn pause(&mut self, torrents: &[TorrentState]) -> Vec<usize> {
         let running: Vec<usize> = torrents.iter().filter(|(_, paused)| !paused).map(|(id, _)| *id).collect();
         self.paused.extend(running.iter().copied());
+        // After the film they would run in the middle of the game.
+        self.paused.extend(self.way.drain());
         running
+    }
+
+    /// The running downloads to pause for `film`; they are remembered.
+    pub fn make_way(&mut self, torrents: &[TorrentState], film: usize) -> Vec<usize> {
+        let others = torrents.iter().filter(|(id, paused)| !paused && *id != film && !self.spared.contains(id) && !self.paused.contains(id));
+        let running: Vec<usize> = others.map(|(id, _)| *id).collect();
+        self.way.extend(running.iter().copied());
+        running
+    }
+
+    /// Nothing has to make way any more: those to resume. Forgets them.
+    pub fn end_way(&mut self, torrents: &[TorrentState]) -> Vec<usize> {
+        let held = std::mem::take(&mut self.way);
+        torrents.iter().filter(|(id, paused)| *paused && held.contains(id)).map(|(id, _)| *id).collect()
+    }
+
+    /// Another film, or none: whether `film` itself was paused for the last one
+    /// and has to run now.
+    pub fn film_is(&mut self, film: Option<usize>) -> bool {
+        self.spared.clear();
+        film.is_some_and(|film| self.way.remove(&film))
+    }
+
+    /// Paused for the film.
+    pub fn makes_way(&self, id: usize) -> bool {
+        self.way.contains(&id)
+    }
+
+    /// Paused by automation, for a game.
+    pub fn holds(&self, id: usize) -> bool {
+        self.paused.contains(&id)
     }
 
     /// The downloads automation paused that are still paused: those to resume.
@@ -39,23 +80,33 @@ impl AutoHold {
         torrents.iter().filter(|(id, paused)| *paused && held.contains(id)).map(|(id, _)| *id).collect()
     }
 
-    /// The user paused, resumed or removed this download by hand. Returns
+    /// The user paused or resumed this download by hand. Returns
     /// whether automation was holding it.
     pub fn let_go(&mut self, id: usize) -> bool {
-        self.paused.remove(&id)
+        self.spared.insert(id);
+        self.paused.remove(&id) | self.way.remove(&id)
     }
 
-    /// The user paused or resumed everything by hand. Returns whether
-    /// automation was holding anything.
-    pub fn let_go_all(&mut self) -> bool {
-        let had = !self.paused.is_empty();
+    /// The download left the engine, which gives its number to another one
+    /// later. Returns whether it was held.
+    pub fn gone(&mut self, id: usize) -> bool {
+        self.spared.remove(&id);
+        self.paused.remove(&id) | self.way.remove(&id)
+    }
+
+    /// The user paused or resumed everything by hand (`all` of them). Returns
+    /// whether automation was holding anything.
+    pub fn let_go_all(&mut self, all: &[usize]) -> bool {
+        let had = !self.paused.is_empty() || !self.way.is_empty();
         self.paused.clear();
+        self.way.clear();
+        self.spared.extend(all.iter().copied());
         had
     }
 
     /// The held downloads, sorted: what is saved for crash recovery.
     pub fn held(&self) -> Vec<usize> {
-        let mut ids: Vec<usize> = self.paused.iter().copied().collect();
+        let mut ids: Vec<usize> = self.paused.union(&self.way).copied().collect();
         ids.sort_unstable();
         ids
     }
@@ -130,12 +181,46 @@ mod tests {
     fn pause_all_by_hand_lets_go_of_everything_and_removed_ones_are_skipped() {
         let mut hold = AutoHold::default();
         hold.pause(&[(1, false), (2, false)]);
-        assert!(hold.let_go_all());
-        assert!(!hold.let_go_all());
+        assert!(hold.let_go_all(&[1, 2]));
+        assert!(!hold.let_go_all(&[1, 2]));
         assert!(hold.resume(&[(1, true), (2, true)]).is_empty());
 
         hold.pause(&[(1, false), (2, false)]);
         assert_eq!(hold.resume(&[(2, true)]), [2], "a removed download is simply gone");
+    }
+
+    #[test]
+    fn the_others_make_way_for_a_film_and_go_on_after_it() {
+        let mut hold = AutoHold::default();
+        // 1 is the film, 3 was paused by the user.
+        assert_eq!(hold.make_way(&[(1, false), (2, false), (3, true), (4, false)], 1), [2, 4]);
+        assert!(hold.makes_way(2) && !hold.makes_way(1) && !hold.holds(2));
+        assert!(hold.make_way(&[(1, false), (2, true), (3, true), (4, true)], 1).is_empty(), "asked again");
+        assert_eq!(hold.held(), [2, 4], "a crash now does not leave them paused");
+        // 4 is started by hand: it stays so, however slow the film gets.
+        assert!(hold.let_go(4));
+        assert!(hold.make_way(&[(1, false), (2, true), (4, false)], 1).is_empty());
+        assert_eq!(hold.end_way(&[(1, false), (2, true), (3, true), (4, false)]), [2]);
+        assert_eq!(hold.make_way(&[(1, false), (2, false), (4, false)], 1), [2], "for the same film 4 is still spared");
+        // The next film is one of those that made way.
+        assert!(hold.film_is(Some(2)) && !hold.film_is(Some(2)));
+        assert_eq!(hold.make_way(&[(1, false), (2, false), (4, false)], 2), [1, 4]);
+        // The number of one that is gone belongs to another later.
+        assert!(hold.let_go(4) && !hold.gone(4) && hold.gone(1));
+        assert_eq!(hold.make_way(&[(1, true), (2, false), (4, false)], 2), [4]);
+        assert!(hold.let_go_all(&[1, 2, 4]));
+        assert!(hold.make_way(&[(1, false), (2, false), (4, false)], 2).is_empty(), "\"resume all\" means all");
+    }
+
+    #[test]
+    fn a_game_that_starts_meanwhile_takes_them_over() {
+        let mut hold = AutoHold::default();
+        assert_eq!(hold.make_way(&[(1, false), (2, false)], 1), [2]);
+        assert_eq!(hold.pause(&[(1, false), (2, true)]), [1]);
+        assert!(hold.end_way(&[(1, true), (2, true)]).is_empty(), "the film is closed while the game runs");
+        assert_eq!(hold.resume(&[(1, true), (2, true)]), [1, 2]);
+        // And the film that goes on after the game may ask again.
+        assert_eq!(hold.make_way(&[(1, false), (2, false)], 1), [2]);
     }
 
     #[test]

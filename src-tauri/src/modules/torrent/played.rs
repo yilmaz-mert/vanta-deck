@@ -10,7 +10,8 @@
 //! - [`ensure_unshared`]: whether another download of the list has its files
 //!   in the same place: they are not this one's to delete either.
 //! - [`ensure_unused`]: whether another module uses one of its files right now
-//!   (`core::held_folders`); [`other_user`]: which uses those are.
+//!   (`core::held_folders`); [`other_user`]: which uses those are;
+//!   [`ensure_not_watched`]: only whether a film is open from it.
 //!
 //! Every deletion of downloaded files passes here. Paths are compared as the
 //! folders they really are (links, short names, case).
@@ -97,6 +98,13 @@ pub fn ensure_unused(folder: &Path, files: &[CompletedFile], held: &[Held]) -> A
         "Bu klasördeki oyunun kayıtları şu an yedekleniyor ya da geri yükleniyor; hiçbir şey silinmedi. Birazdan yeniden dene"
     };
     Err(AppError::InvalidCoded { message: message.into(), code: ErrorCode::new(code) })
+}
+
+/// The same for a film alone: taken out of the list, a download that runs
+/// never brings the rest of one that is watched. Blocking.
+pub fn ensure_not_watched(folder: &Path, files: &[CompletedFile], held: &[Held]) -> AppResult<()> {
+    let watched: Vec<Held> = held.iter().filter(|held| held.hold == Hold::InUse(Holder::Watching)).cloned().collect();
+    ensure_unused(folder, files, &watched)
 }
 
 pub struct LibraryGames {
@@ -250,6 +258,8 @@ mod tests {
         }
         let watching = Hold::InUse(Holder::Watching);
         assert_eq!(refused(r"Q:\Downloads\Show\S01\E02.mkv", watching).as_deref(), Some("torrent.inUseWatching"));
+        let only_watched = |hold| ensure_not_watched(Path::new(r"Q:\Downloads\Show"), &own, &[Held { folder: r"Q:\Downloads\Show\S01\E02.mkv".into(), hold }]).is_err();
+        assert!(only_watched(watching) && !only_watched(Hold::InUse(Holder::Saves)), "nothing is deleted there");
         assert_eq!(refused(r"Q:\Downloads\Show 2\S01\E02.mkv", watching), None, "the same episode of another download");
         for hold in [Hold::Shared, Hold::Own, Hold::InUse(Holder::Download), Hold::InUse(Holder::Sharing), Hold::InUse(Holder::Install)] {
             assert_eq!(refused(r"Q:\Downloads\Show", hold), None, "{hold:?}: its own");

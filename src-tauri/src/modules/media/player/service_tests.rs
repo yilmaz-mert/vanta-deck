@@ -1,6 +1,7 @@
 //! The player against a machine that starts no program: a thread that answers
 //! the way Emaki does.
 
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
 use serde_json::{Value, json};
@@ -9,9 +10,13 @@ use super::super::model::Hdr;
 use super::super::release::SPEC;
 use super::*;
 use crate::core::error::ErrorCode;
-use crate::core::playable::{PlayFile, PlayRole};
+use crate::core::playable::{Arrival, Fetch, FileRef, PlayFile, PlayRole, Supply, Wish};
 use crate::core::released_program::tests::{note, put, trusting};
 use crate::core::test_support::scratch;
+
+#[expect(clippy::single_range_in_vec_init, reason = "the one part that is there")]
+#[path = "arriving_tests.rs"]
+mod arriving;
 
 const NOW: i64 = 1_800_000_000;
 
@@ -42,6 +47,9 @@ struct Fake {
     /// Nobody answers there.
     offline: std::sync::atomic::AtomicBool,
     shown: Mutex<Vec<PlayerState>>,
+    notes: Mutex<Vec<CallNote>>,
+    /// Something is on the whole screen.
+    game_on: std::sync::atomic::AtomicBool,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -49,7 +57,7 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn speak(tell: &Tell, line: Option<&Value>) {
-    (held(tell))(line.map(|line| line.to_string().into_bytes()).as_deref());
+    (held(tell))(line.map(|line| line.to_string().into_bytes()).as_deref(), Instant::now());
 }
 
 impl Machine for Fake {
@@ -118,6 +126,53 @@ impl Machine for Fake {
     fn tell(&self, state: PlayerState) {
         held(&self.shown).push(state);
     }
+
+    fn may_call(&self) -> bool {
+        !self.game_on.load(Ordering::SeqCst)
+    }
+
+    fn call(&self, note: CallNote) {
+        held(&self.notes).push(note);
+    }
+}
+
+/// The torrent module: the states and the parts of `E01`…, each 9 bytes long unless `arrives` says more.
+#[derive(Clone, Default)]
+struct Downloads {
+    folder: PathBuf,
+    states: Arc<Mutex<Vec<PlayFileState>>>,
+    /// By the file's name.
+    arrivals: Arc<Mutex<HashMap<String, Arrival>>>,
+    wishes: Arc<Mutex<Vec<Option<Wish>>>>,
+    /// A subtitle file of the third episode, once somebody says how it stands.
+    subtitle: Arc<Mutex<Option<PlayFileState>>>,
+    /// One for the foreign speech only is there as well.
+    forced: Arc<std::sync::atomic::AtomicBool>,
+}
+
+const SUBTITLE: &str = "Show.S01E03.tr.srt";
+
+impl Supply for Downloads {
+    fn of(&self, _: &DownloadRef) -> AppResult<Playable> {
+        let file = |listed: String, state, role| PlayFile { path: self.folder.join(&listed), listed, bytes: 9, role, state };
+        let mut files: Vec<PlayFile> = held(&self.states).iter().enumerate().map(|(number, state)| file(format!("Show.S01E0{}.mkv", number + 1), *state, PlayRole::Video)).collect();
+        files.extend(held(&self.subtitle).map(|state| file(SUBTITLE.into(), state, PlayRole::Subtitle)));
+        if self.forced.load(Ordering::SeqCst) {
+            files.push(file("Show.S01E03.tr.forced.srt".into(), PlayFileState::Ready, PlayRole::Subtitle));
+        }
+        Ok(Playable { info_hash: "ab".into(), name: "Show".into(), files })
+    }
+
+    fn arrival(&self, file: &FileRef) -> AppResult<Arrival> {
+        held(&self.arrivals).get(&file.listed).cloned().ok_or(AppError::NotFound("file".into()))
+    }
+
+    fn want(&self, wish: Option<Wish>) {
+        let mut wishes = held(&self.wishes);
+        if wishes.last() != Some(&wish) {
+            wishes.push(wish);
+        }
+    }
 }
 
 struct World {
@@ -126,6 +181,7 @@ struct World {
     /// The states of `E01`…, as the torrent module would say them.
     files: Arc<Mutex<Vec<PlayFileState>>>,
     holders: HeldFolders,
+    downloads: Downloads,
 }
 
 const ENGINE_READY: fn() -> Vec<Value> = || vec![json!({ "type": "engine", "state": "fetching", "done": 5, "total": 10 }), json!({ "type": "engine", "state": "ready", "done": 10, "total": 10 })];
@@ -142,24 +198,20 @@ impl World {
             releases: true,
             offline: Default::default(),
             shown: Mutex::default(),
+            notes: Mutex::default(),
+            game_on: Default::default(),
         };
         if let Some(version) = version {
             put(&Package::new(&SPEC, root.clone(), trusting), version, "first")?;
         }
         let states = Arc::new(Mutex::new(vec![PlayFileState::Ready, PlayFileState::Ready, PlayFileState::Arriving]));
         let (films, holders) = (PlayableFiles::default(), HeldFolders::default());
-        let (asked, folder) = (states.clone(), root.join("films"));
-        films.answer_with(move |_| {
-            let file = |(number, state): (usize, &PlayFileState)| {
-                let listed = format!("Show.S01E0{}.mkv", number + 1);
-                PlayFile { path: folder.join(&listed), listed, bytes: 9, role: PlayRole::Video, state: *state }
-            };
-            Ok(Playable { info_hash: "ab".into(), name: "Show".into(), files: held(&asked).iter().enumerate().map(file).collect() })
-        });
+        let downloads = Downloads { folder: root.join("films"), states: states.clone(), ..Downloads::default() };
+        films.answer_with(downloads.clone());
         let player = Player::open(fake, Db::open_in_memory()?, films, holders.clone(), root.clone(), trusting)?;
         let watched = player.clone();
         holders.watch(move || Ok(watched.held()));
-        Ok(Self { root, player, files: states, holders })
+        Ok(Self { root, player, files: states, holders, downloads })
     }
 
     fn manner(&self, change: impl FnOnce(&mut Manner)) {
@@ -309,7 +361,9 @@ async fn the_next_episode_is_offered_once_it_has_arrived() -> AppResult<()> {
     let world = World::new(Some("0.1.0"))?;
     world.play(2).await?;
     assert!(world.told()[0]["next"].is_null());
+    held(&world.files)[2] = PlayFileState::Checking;
     assert_eq!(code(world.play(3).await).as_deref(), Some("player.notReady"));
+    held(&world.files)[2] = PlayFileState::Arriving;
     tokio::time::sleep(TEND * 4).await;
     assert!(world.told().is_empty());
     held(&world.files)[2] = PlayFileState::Ready;

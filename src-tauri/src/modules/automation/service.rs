@@ -855,7 +855,7 @@ fn reason(item: &BusyItem) -> String {
         BusyKind::SaveRestore => format!("{title} kayıtları geri yükleniyor"),
         BusyKind::SaveBackup => format!("{title} kayıtları yedekleniyor"),
         BusyKind::Download => format!("{title} iniyor"),
-        BusyKind::Watching => format!("{title} izleniyor"),
+        BusyKind::Watching | BusyKind::WatchingDownload => format!("{title} izleniyor"),
     }
 }
 

@@ -129,6 +129,8 @@ pub enum Waiting {
     Incomplete,
     /// Connected to someone who has all of it, and still nothing comes.
     NoData,
+    /// Paused by us: a film that is watched while it arrives comes first.
+    Film,
 }
 
 /// Payload of `vanta://torrent-progress`: all a window shows of the downloads.

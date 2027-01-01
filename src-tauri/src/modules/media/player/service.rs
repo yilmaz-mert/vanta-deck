@@ -3,7 +3,14 @@
 //! What Emaki says arrives on the thread that reads it ([`Player::heard`]), in
 //! order; whoever waits for an answer looks at the state again after each
 //! line. The state's lock is never held while something blocks.
+//!
+//! A whole file is opened from the disk. One that still arrives is handed to
+//! the player by our own server; what that takes is in [`arriving`].
 
+#[path = "arriving.rs"]
+mod arriving;
+
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,10 +21,10 @@ use tokio::sync::{oneshot, watch};
 use super::contract::{CONTRACT, EngineState, Event, Kept, Next, Open, Request, Resume, SideSubtitle, Source, Track, TrackKind};
 use super::episodes::{self, Video};
 use super::model::{
-    Episode, EpisodeState, Episodes, NONE, NowPlaying, PlayerError, PlayerProblem, PlayerSettings, PlayerSettingsPatch, PlayerState, PlayerStep, ShownSettings, spoken, told,
+    CallNote, Episode, EpisodeState, Episodes, NONE, NowPlaying, PlayerError, PlayerProblem, PlayerSettings, PlayerSettingsPatch, PlayerState, PlayerStep, ShownSettings, spoken, told,
 };
 use super::process::{Hear, Input};
-use super::repo::{self, Choice, Reached};
+use super::repo::{self, Call, Choice, Reached};
 use crate::core::appearance::Locale;
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::db::Db;
@@ -27,6 +34,7 @@ use crate::core::playable::{DownloadRef, Playable, PlayableFiles, PlayFileState}
 use crate::core::released_program::{self, Installed, Package, Source as Releases};
 use crate::core::signed_release::{Download, Trust};
 use crate::core::sidecar::LockedBinary;
+use arriving::Arriving;
 
 /// It answers a greeting at once; the first time a virus scanner looks at it.
 const ANSWER_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
@@ -47,6 +55,9 @@ const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 500 });
 const IDLE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 90 });
 const TEND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 10_000 });
 const SAVE_EVERY: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+/// A film that arrives can take long: whoever asked for it does not wait longer
+/// than that, and hears of it if it fails later.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
 /// A film that stands still for so long keeps the computer awake no more.
 const STILL: Duration = Duration::from_secs(30 * 60);
 
@@ -67,6 +78,10 @@ pub trait Machine: Send + Sync + 'static {
     /// The screen the app's window is on, by its Windows name. Blocking.
     fn screen(&self) -> Option<String>;
     fn tell(&self, state: PlayerState);
+    /// Nothing is on the whole screen, or the app is looked at.
+    fn may_call(&self) -> bool;
+    /// Says it on the page, or as a Windows notification when that is not looked at.
+    fn call(&self, note: CallNote);
 }
 
 pub struct Player<M: Machine>(Arc<Inner<M>>);
@@ -95,6 +110,8 @@ struct Inner<M> {
     catching_up: tokio::sync::Mutex<()>,
     /// How many want to greet it: an update nobody asked for makes way.
     wanted: watch::Sender<usize>,
+    /// Something changed for the films that arrive.
+    nudge: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -117,6 +134,14 @@ struct State {
     /// We know the places of the films that went on without us.
     caught_up: bool,
     closing: bool,
+    /// The loop of `arriving` runs.
+    following: bool,
+    /// The films somebody waits for, and for how many looks each has been ready.
+    calls: Vec<(Call, u32)>,
+    /// How long films are that were never opened, by their ids.
+    lengths: HashMap<String, f64>,
+    /// Films that arrive and were replaced before they opened.
+    parting: Vec<(Instant, Arc<Arriving>)>,
 }
 
 struct Run {
@@ -150,6 +175,8 @@ struct Playing {
     film: Film,
     /// Where it ended.
     over: Option<f64>,
+    /// It ended there because nothing more came, not because that is its end.
+    lost: bool,
     paused: Option<Instant>,
     position: f64,
     duration: Option<f64>,
@@ -158,6 +185,11 @@ struct Playing {
     /// The tracks that play, by their numbers.
     audio: Option<i64>,
     subtitle: Option<i64>,
+    /// Of the subtitles in it that say everything.
+    subtitle_languages: Vec<String>,
+    subtitle_picked: bool,
+    /// We added a file that came late, and the player has not said so yet.
+    subtitle_added: bool,
 }
 
 #[derive(Clone)]
@@ -169,6 +201,8 @@ struct Film {
     path: PathBuf,
     /// Whether the player knows what comes after it.
     has_next: bool,
+    /// It still arrived when it was opened: it is ours to hand over to its end.
+    arriving: Option<Arc<Arriving>>,
 }
 
 impl State {
@@ -191,7 +225,8 @@ impl<M: Machine> Player<M> {
     pub fn open(machine: M, db: Db, films: PlayableFiles, holders: HeldFolders, root: PathBuf, trust: Trust) -> AppResult<Self> {
         let package = Arc::new(Package::new(&super::release::SPEC, root.clone(), trust));
         let (settings, ready) = db.run_blocking(|c| repo::settings(c))?;
-        let state = State { settings, ready, has_local: machine.local().is_some(), version: package.version(), ..State::default() };
+        let calls = db.run_blocking(|c| repo::calls(c))?.into_iter().map(|call| (call, 0)).collect();
+        let state = State { settings, ready, calls, has_local: machine.local().is_some(), version: package.version(), ..State::default() };
         Ok(Self(Arc::new(Inner {
             machine,
             db,
@@ -206,7 +241,15 @@ impl<M: Machine> Player<M> {
             setting: Mutex::default(),
             catching_up: tokio::sync::Mutex::default(),
             wanted: watch::Sender::new(0),
+            nudge: tokio::sync::Notify::new(),
         })))
+    }
+
+    /// Goes on waiting for the films of the last time.
+    pub fn wait_for_calls(&self) {
+        if !self.state().calls.is_empty() {
+            self.follow();
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -236,6 +279,7 @@ impl<M: Machine> Player<M> {
                 title: playing.film.title.clone(),
                 paused: playing.paused.is_some(),
             }),
+            preparing: state.opening.as_ref().filter(|opening| opening.film.arriving.is_some()).map(|opening| opening.film.id.clone()),
             settings: ShownSettings { audio: settings.audio.clone(), subtitles: settings.subtitles.clone(), hdr: settings.hdr, media_controls: settings.media_controls },
         }
     }
@@ -249,11 +293,13 @@ impl<M: Machine> Player<M> {
     /// is left out: the computer may go to sleep.
     pub fn busy(&self) -> Vec<BusyItem> {
         let state = self.state();
-        let still = state.playing.as_ref().is_some_and(|playing| playing.paused.is_some_and(|since| since.elapsed() >= STILL));
-        if still && state.opening.is_none() {
-            return Vec::new();
-        }
-        state.films().map(|film| BusyItem { kind: BusyKind::Watching, title: film.title.clone() }).last().into_iter().collect()
+        // Nobody can go on in it, and nothing comes: as good as paused.
+        let stuck = |film: &Film| film.arriving.as_ref().is_some_and(|arriving| arriving.waits() && arriving.stands_still());
+        let still = |playing: &Playing| playing.paused.is_some_and(|since| since.elapsed() >= STILL) || stuck(&playing.film);
+        let opening = state.opening.as_ref().filter(|opening| !stuck(&opening.film)).map(|opening| &opening.film);
+        let playing = state.playing.as_ref().filter(|playing| !still(playing)).map(|playing| &playing.film);
+        let item = |film: &Film| BusyItem { kind: if film.arriving.is_some() { BusyKind::WatchingDownload } else { BusyKind::Watching }, title: film.title.clone() };
+        opening.or(playing).map(item).into_iter().collect()
     }
 
     /// The very files that are open, for `core::held_folders`: from memory, so
@@ -268,7 +314,15 @@ impl<M: Machine> Player<M> {
             let download = player.0.films.of(&download)?;
             let videos = episodes::videos(&download);
             let places = player.0.db.run_blocking(|c| repo::places(c, videos.iter().map(|video| video.id.as_str())))?;
-            let up_next = episodes::up_next(&videos, &places).map(|video| video.id.clone());
+            let arrivals = player.arrivals(&download.info_hash, &videos);
+            let begun = |video: &Video| arrivals.get(&video.id).is_some_and(arriving::is_begun);
+            let up_next = episodes::up_next(&videos, &places, begun).map(|video| video.id.clone());
+            let mut coming: HashMap<String, _> = HashMap::new();
+            for (id, arrival) in &arrivals {
+                let place = places.get(id);
+                let from = place.filter(|place| episodes::is_begun(place)).map(|place| place.position);
+                coming.insert(id.clone(), player.coming(id, arrival, from, place.and_then(|place| place.duration)));
+            }
             let state = player.state();
             let playing = |id: &str| state.on().filter(|playing| playing.film.id == id);
             let shown = videos.into_iter().map(|video| {
@@ -279,6 +333,7 @@ impl<M: Machine> Player<M> {
                     duration: now.and_then(|now| now.duration).or_else(|| place.and_then(|place| place.duration)),
                     watched: place.is_some_and(|place| place.watched) || now.is_some_and(|now| now.watched),
                     playing: now.is_some(),
+                    coming: coming.remove(&video.id),
                     state: match video.file.state {
                         PlayFileState::Ready => EpisodeState::Ready,
                         PlayFileState::Arriving => EpisodeState::Arriving,
@@ -427,11 +482,11 @@ impl<M: Machine> Player<M> {
             state.generation
         };
         let weak = Arc::downgrade(&self.0);
-        let hear = move |line: Option<&[u8]>| {
+        let hear = move |line: Option<&[u8]>, at: Instant| {
             if let Some(inner) = weak.upgrade() {
                 let player = Self(inner);
                 match line {
-                    Some(line) => player.heard(generation, line),
+                    Some(line) => player.heard(generation, line, at),
                     None => player.gone(generation),
                 }
             }
@@ -541,7 +596,7 @@ impl<M: Machine> Player<M> {
     fn look_for_next(&self, info_hash: String, id: &str) -> AppResult<()> {
         let download = self.0.films.of(&DownloadRef::Hash(info_hash))?;
         let videos = episodes::videos(&download);
-        let Some(next) = episodes::after(&videos, id) else { return Ok(()) };
+        let Some(next) = episodes::after(&videos, id, self.has_begun(&download.info_hash)) else { return Ok(()) };
         let said = self.say(&Request::Next { id, next: Next { id: next.id.clone(), title: next.title.clone() } });
         if let Some(playing) = self.state().playing.as_mut().filter(|playing| playing.film.id == id) {
             playing.film.has_next = said;
@@ -552,7 +607,7 @@ impl<M: Machine> Player<M> {
     // ── What it says ──────────────────────────────────────────────────────
 
     /// On the thread that reads it. Blocking (the database).
-    fn heard(&self, generation: u64, line: &[u8]) {
+    fn heard(&self, generation: u64, line: &[u8], at: Instant) {
         let event = match serde_json::from_slice(line) {
             Ok(event) => event,
             Err(err) => {
@@ -565,13 +620,13 @@ impl<M: Machine> Player<M> {
             let Some(run) = state.of_run(generation) else { return };
             run.heard = run.heard.wrapping_add(1);
         }
-        if let Err(err) = self.take(generation, event) {
+        if let Err(err) = self.take(generation, event, at) {
             tracing::warn!(error = %err, "what the player said could not be kept");
         }
         self.stir();
     }
 
-    fn take(&self, generation: u64, event: Event) -> AppResult<()> {
+    fn take(&self, generation: u64, event: Event, said: Instant) -> AppResult<()> {
         match event {
             Event::Ready { contract, version, engine, kept } => {
                 // A film can be watched even if none of this can be written down.
@@ -614,16 +669,27 @@ impl<M: Machine> Player<M> {
                     let Some(film) = opened.or_else(|| state.playing.take_if(again).map(|playing| playing.film)) else { return Ok(()) };
                     let selected = |kind| tracks.iter().find(|track| track.kind == kind && track.selected).map(|track| track.id);
                     let (audio, subtitle) = (selected(TrackKind::Audio), selected(TrackKind::Sub));
-                    state.playing = Some(Playing { film, over: None, paused: None, position: 0.0, duration, watched: false, saved: Instant::now(), audio, subtitle });
+                    let subtitle_languages = tracks.iter().filter(|track| track.kind == TrackKind::Sub && !track.forced).filter_map(|track| track.language.clone()).collect();
+                    let first = Playing { film, over: None, lost: false, paused: None, position: 0.0, duration, watched: false, saved: Instant::now(), audio, subtitle, subtitle_languages, subtitle_picked: false, subtitle_added: false };
+                    state.playing = Some(first);
                 }
+                self.0.nudge.notify_one();
                 self.tell();
+            }
+            Event::Buffering { id, seek_age } => {
+                let film = self.state().films().find(|film| film.id == id).and_then(|film| film.arriving.clone());
+                if let Some((arriving, age)) = film.zip(seek_age) {
+                    arriving.cut(age, said);
+                }
+                self.0.nudge.notify_one();
             }
             Event::Position { id, position, duration, paused, watched } => {
                 let (save, turned) = {
                     let mut state = self.state();
                     let Some(playing) = state.playing.as_mut().filter(|playing| playing.film.id == id) else { return Ok(()) };
                     // It is said once more when somebody presses pause at the end.
-                    if playing.over.is_some_and(|end| position > end - WENT_BACK) {
+                    // One whose source was lost goes on behind that place too.
+                    if playing.over.is_some_and(|end| position > end - WENT_BACK && !(playing.lost && position > end + WENT_BACK)) {
                         return Ok(());
                     }
                     let turned = playing.over.take().is_some() || playing.paused.is_some() != paused;
@@ -649,6 +715,12 @@ impl<M: Machine> Player<M> {
                     let Some(playing) = state.playing.as_mut().filter(|playing| playing.film.id == id) else { return Ok(()) };
                     let was = (playing.audio, playing.subtitle);
                     (playing.audio, playing.subtitle) = (number(&audio), number(&subtitle));
+                    // That was us, not the user.
+                    let ours = std::mem::take(&mut playing.subtitle_added) && playing.audio == was.0 && subtitle.as_ref().is_some_and(|track| track.external);
+                    if ours {
+                        return Ok(());
+                    }
+                    playing.subtitle_picked |= playing.subtitle != was.1;
                     (playing.film.series.clone(), was)
                 };
                 // It says both, and one of them was picked: a film whose sound needs
@@ -682,7 +754,7 @@ impl<M: Machine> Player<M> {
                 {
                     let mut state = self.state();
                     if let Some(playing) = state.playing.as_mut().filter(|playing| playing.film.id == id) {
-                        (playing.over, playing.paused) = (Some(position), Some(Instant::now()));
+                        (playing.over, playing.lost, playing.paused) = (Some(position), reason == "sourceLost", Some(Instant::now()));
                     }
                     if let Some(run) = state.of_run(generation) {
                         run.idle = Instant::now();
@@ -700,7 +772,7 @@ impl<M: Machine> Player<M> {
                 let playing = {
                     let mut state = self.state();
                     if let Some(opening) = &mut state.opening {
-                        opening.closed = Some(Instant::now());
+                        opening.closed = Some(said);
                     }
                     if let Some(run) = state.of_run(generation) {
                         (run.has_window, run.idle) = (false, Instant::now());
@@ -715,6 +787,10 @@ impl<M: Machine> Player<M> {
             }
             Event::Failed { id, code } => {
                 tracing::warn!(code, "the player failed");
+                if id.is_none() && code == "badRequest" {
+                    // A line it did not understand; the film goes on.
+                    return Ok(());
+                }
                 let done = {
                     let mut state = self.state();
                     let fetching = matches!(state.step, Some(PlayerStep::Engine { .. }));
@@ -730,6 +806,9 @@ impl<M: Machine> Player<M> {
                         }
                     }
                 };
+                if done.is_some() {
+                    self.tell();
+                }
                 if let Some(done) = done.and_then(|opening| opening.done) {
                     let _ = done.send(PlayerError::of(&code));
                 }
@@ -877,7 +956,8 @@ impl<M: Machine> Player<M> {
 
     /// Opens the video `id` of a download where it was left, or without `id`
     /// the one that is next. Comes back once its picture is there, or the user
-    /// has closed it or taken another one.
+    /// has closed it or taken another one. One that still arrives may wait for
+    /// long: then it comes back earlier, and what goes wrong later is called.
     pub async fn play(&self, download: DownloadRef, id: Option<String>) -> AppResult<()> {
         let wanted = id.clone();
         let info_hash = self
@@ -890,15 +970,43 @@ impl<M: Machine> Player<M> {
             return Err(PlayerError::SetupNeeded.into());
         }
         // The next one is known only now: what was watched without us came with the greeting.
-        let (serial, mut done) = self
-            .blocking(move |player| {
-                let id = match id {
-                    Some(id) => id,
-                    None => player.up_next(&info_hash)?,
-                };
-                player.open_film(&info_hash, &id)
+        let (known, wanted) = (info_hash.clone(), id);
+        let id = self
+            .blocking(move |player| match wanted {
+                Some(id) => Ok(id),
+                None => player.up_next(&known),
             })
             .await?;
+        let asked = self.open_film(&info_hash, &id).await?;
+        if !asked.arrives {
+            return match asked.done {
+                Some(done) => self.opens(asked.serial, done).await,
+                None => Ok(()),
+            };
+        }
+        let Some(done) = asked.done else {
+            // It is on its way already: whoever asked first hears how that ends.
+            self.until(PATIENCE, |state| state.opening.as_ref().is_none_or(|opening| opening.serial != asked.serial).then_some(())).await;
+            return Ok(());
+        };
+        let (tell, mut told) = oneshot::channel();
+        let player = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let ended = player.opens(asked.serial, done).await;
+            if let Err(Err(err)) = tell.send(ended) {
+                player.0.machine.call(CallNote::Failed { info_hash, id, title: asked.title, problem: (&err).into() });
+            }
+        });
+        if let Ok(ended) = tokio::time::timeout(PATIENCE, &mut told).await {
+            return ended.unwrap_or(Ok(()));
+        }
+        told.close();
+        // It may have come in this very moment.
+        told.try_recv().unwrap_or(Ok(()))
+    }
+
+    /// Until the film `serial` is there, or will not be.
+    async fn opens(&self, serial: u64, mut done: oneshot::Receiver<PlayerError>) -> AppResult<()> {
         loop {
             match tokio::time::timeout(LOOK, &mut done).await {
                 Ok(Ok(failure)) => return Err(failure.into()),
@@ -907,6 +1015,18 @@ impl<M: Machine> Player<M> {
                 Err(_) => {}
             }
             let mut state = self.state();
+            if let Some(opening) = state.opening.as_mut().filter(|opening| opening.serial == serial)
+                && let Some(arriving) = &opening.film.arriving
+            {
+                // The window that went away was the one before: this one asks for its film.
+                if opening.closed.is_some_and(|closed| arriving.asked_since(closed)) {
+                    opening.closed = None;
+                }
+                // The time runs only while the player has what it asked for.
+                if arriving.waits() {
+                    opening.since = Instant::now();
+                }
+            }
             let over = |opening: &Opening| opening.serial == serial && (opening.closed.is_some_and(|since| since.elapsed() >= CLOSED_FOR) || opening.since.elapsed() >= OPEN_WITHIN);
             if let Some(opening) = state.opening.take_if(|opening| over(opening)) {
                 drop(state);
@@ -924,7 +1044,7 @@ impl<M: Machine> Player<M> {
     fn up_next(&self, info_hash: &str) -> AppResult<String> {
         let videos = episodes::videos(&self.0.films.of(&DownloadRef::Hash(info_hash.to_owned()))?);
         let places = self.0.db.run_blocking(|c| repo::places(c, videos.iter().map(|video| video.id.as_str())))?;
-        Ok(episodes::up_next(&videos, &places).ok_or(PlayerError::Missing)?.id.clone())
+        Ok(episodes::up_next(&videos, &places, self.has_begun(info_hash)).ok_or(PlayerError::Missing)?.id.clone())
     }
 
     /// Blocking.
@@ -933,36 +1053,64 @@ impl<M: Machine> Player<M> {
         let videos = episodes::videos(&download);
         let video = videos.iter().find(|video| video.id == id).cloned().ok_or(PlayerError::Missing)?;
         match video.file.state {
-            PlayFileState::Ready => Ok((download, videos, video)),
+            PlayFileState::Ready | PlayFileState::Arriving => Ok((download, videos, video)),
             PlayFileState::Missing => Err(PlayerError::Missing.into()),
-            PlayFileState::Arriving | PlayFileState::Checking => Err(PlayerError::NotReady.into()),
+            PlayFileState::Checking => Err(PlayerError::NotReady.into()),
         }
     }
 
     /// Reports the file as in use first and looks at it again then: whoever
     /// wants to delete or move it asks the other way round, so one of us sees
-    /// the other. Blocking.
-    fn open_film(&self, info_hash: &str, id: &str) -> AppResult<(u64, oneshot::Receiver<PlayerError>)> {
-        let by_hash = DownloadRef::Hash(info_hash.to_owned());
-        let (_, _, video) = self.find(&by_hash, id)?;
-        let film = Film { id: id.to_owned(), info_hash: info_hash.to_owned(), series: video.series, title: video.title, path: video.file.path.clone(), has_next: false };
+    /// the other.
+    async fn open_film(&self, info_hash: &str, id: &str) -> AppResult<Asked> {
+        let (by_hash, wanted) = (DownloadRef::Hash(info_hash.to_owned()), id.to_owned());
+        let (video, plan) = self
+            .blocking(move |player| {
+                let (download, videos, video) = player.find(&by_hash, &wanted)?;
+                // Whoever opens it needs no call any more.
+                player.end_call(&wanted)?;
+                let arrives = video.file.state == PlayFileState::Arriving;
+                let plan = arrives.then(|| player.plan(&download, &videos, &video)).transpose()?;
+                Ok((video, plan))
+            })
+            .await?;
+        let arriving = match plan {
+            Some(plan) => Some(Arc::new(Arriving::open(plan).await?)),
+            None => None,
+        };
+        let title = video.title.clone();
+        let film = Film { id: id.to_owned(), info_hash: info_hash.to_owned(), series: video.series, title: video.title, path: video.file.path.clone(), has_next: false, arriving: arriving.clone() };
         let (tell, done) = oneshot::channel();
         let serial = {
             let mut state = self.state();
             if state.closing {
                 return Err(AppError::Cancelled);
             }
+            // Asked for again while it waits for its first bytes: it only starts to wait again.
+            if let Some(same) = state.opening.as_ref().filter(|opening| arriving.is_some() && opening.film.id == id && opening.film.arriving.is_some() && opening.closed.is_none()) {
+                return Ok(Asked { serial: same.serial, done: None, arrives: true, title });
+            }
             state.generation += 1;
             let serial = state.generation;
-            state.opening = Some(Opening { serial, film, done: Some(tell), closed: None, since: Instant::now() });
+            let replaced = state.opening.replace(Opening { serial, film, done: Some(tell), closed: None, since: Instant::now() });
+            if let Some(replaced) = replaced {
+                self.part_with(&mut state, replaced.film);
+            }
             serial
         };
-        let asked = self.ask_to_open(&by_hash, id, &video.file.path, serial);
+        if let Some(arriving) = &arriving {
+            self.tell();
+            self.follow();
+            self.await_subtitles(serial, arriving).await;
+        }
+        let (info_hash, wanted, path) = (info_hash.to_owned(), id.to_owned(), video.file.path);
+        let asked = self.blocking(move |player| player.ask_to_open(&DownloadRef::Hash(info_hash), &wanted, &path, serial)).await;
         if asked.is_err() {
             self.state().opening.take_if(|opening| opening.serial == serial);
+            self.tell();
         }
         self.stir();
-        asked.map(|()| (serial, done))
+        asked.map(|()| Asked { serial, done: Some(done), arrives: arriving.is_some(), title })
     }
 
     fn ask_to_open(&self, download: &DownloadRef, id: &str, path: &Path, serial: u64) -> AppResult<()> {
@@ -974,9 +1122,16 @@ impl<M: Machine> Player<M> {
         let (places, choice) = self.0.db.run_blocking(|c| Ok((repo::places(c, [id].into_iter())?, repo::choice(c, &video.series)?)))?;
         let resume = places.get(id).filter(|place| episodes::is_begun(place)).map(|place| Resume { position: place.position, stopped_at: place.at });
         let subtitles: Vec<SideSubtitle> = episodes::subtitles(&video, &videos, &download.files, &beside(path, &download));
-        let next = episodes::after(&videos, id).map(|next| Next { id: next.id.clone(), title: next.title.clone() });
-        if let Some(opening) = self.state().opening.as_mut().filter(|opening| opening.serial == serial) {
+        let next = episodes::after(&videos, id, self.has_begun(&download.info_hash)).map(|next| Next { id: next.id.clone(), title: next.title.clone() });
+        let arriving = {
+            let mut state = self.state();
+            // Another one was asked for meanwhile.
+            let Some(opening) = state.opening.as_mut().filter(|opening| opening.serial == serial) else { return Ok(()) };
             opening.film.has_next = next.is_some();
+            opening.film.arriving.clone()
+        };
+        if let Some(arriving) = &arriving {
+            self.keep_late_subtitles(arriving, &download, &videos, &video, &subtitles);
         }
         let locale = self.0.machine.locale();
         let settings = self.state().settings.clone();
@@ -986,7 +1141,7 @@ impl<M: Machine> Player<M> {
         let open = Open {
             id,
             title: &video.title,
-            source: Source::File { path },
+            source: arriving.as_ref().map_or(Source::File { path }, |arriving| arriving.source()),
             resume,
             subtitles: &subtitles,
             audio: first(choice.audio, &settings.audio),
@@ -996,12 +1151,18 @@ impl<M: Machine> Player<M> {
         };
         let mut line = serde_json::to_vec(&Request::Open(open)).map_err(|_| PlayerError::Failed)?;
         line.push(b'\n');
-        let state = self.state();
+        let mut state = self.state();
         // Another one was asked for meanwhile, and its line may be out already: the last one asked for is the one that opens.
-        if state.opening.as_ref().is_none_or(|opening| opening.serial != serial) {
-            return Ok(());
+        let Some(opening) = state.opening.as_mut().filter(|opening| opening.serial == serial) else { return Ok(()) };
+        // A window that went away until now was not its own.
+        (opening.closed, opening.since) = (None, Instant::now());
+        if state.run.as_ref().is_none_or(|run| run.input.send(line).is_err()) {
+            return Err(PlayerError::Failed.into());
         }
-        if state.run.as_ref().is_some_and(|run| run.input.send(line).is_ok()) { Ok(()) } else { Err(PlayerError::Failed.into()) }
+        if let Some(arriving) = arriving {
+            arriving.is_sent();
+        }
+        Ok(())
     }
 
     // ── The end ───────────────────────────────────────────────────────────
@@ -1013,14 +1174,25 @@ impl<M: Machine> Player<M> {
             let mut state = self.state();
             state.closing = true;
             state.opening = None;
+            state.parting.clear();
             (state.playing.take(), state.run.take())
         };
+        self.0.nudge.notify_one();
         if let Some(playing) = playing {
             self.save(&playing);
         }
         drop(run);
         self.stir();
     }
+}
+
+/// A film that was asked for.
+struct Asked {
+    serial: u64,
+    /// `None`: it was on its way already.
+    done: Option<oneshot::Receiver<PlayerError>>,
+    arrives: bool,
+    title: String,
 }
 
 /// Subtitles in the video's own folder that are not part of the download.
@@ -1084,7 +1256,7 @@ impl<M: Machine> Releases for Shop<M> {
         let input = self
             .player
             .blocking(move |player| {
-                let hear = move |line: Option<&[u8]>| drop(tell.send(line.map(<[u8]>::to_vec)));
+                let hear = move |line: Option<&[u8]>, _: Instant| drop(tell.send(line.map(<[u8]>::to_vec)));
                 player.0.machine.start(&path, &player.0.data, Box::new(hear)).map_err(|err| told(err.into()))
             })
             .await?;

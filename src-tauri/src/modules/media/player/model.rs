@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::contract::Settings;
+use super::flow::Flow;
 use crate::core::appearance::Locale;
 use crate::core::error::{AppError, ErrorCode};
+use crate::core::playable::Fetch;
 use crate::core::released_program::Fault;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,7 +118,19 @@ pub struct PlayerState {
     /// Why the last setup failed.
     pub problem: Option<PlayerProblem>,
     pub playing: Option<NowPlaying>,
+    /// The film whose window is there and waits for its first picture, while it still arrives.
+    pub preparing: Option<String>,
     pub settings: ShownSettings,
+}
+
+/// What the player has to say without being asked. Mirrored by `PlayerNote`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CallNote {
+    /// Somebody wanted to hear it: it can be watched without a break now.
+    Ready { info_hash: String, id: String, title: String },
+    /// A film that was asked for a while ago did not open after all.
+    Failed { info_hash: String, id: String, title: String, problem: PlayerProblem },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -178,6 +192,49 @@ pub struct Episode {
     pub duration: Option<f64>,
     pub watched: bool,
     pub playing: bool,
+    /// While it arrives.
+    pub coming: Option<Coming>,
+}
+
+/// Mirrored by `Coming`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Coming {
+    /// What is there, each from and to between 0 and 1.
+    pub parts: Vec<(f64, f64)>,
+    pub flow: Flow,
+    pub fetch: ComingFetch,
+    /// The user wants to hear once it can be watched without a break.
+    pub called: bool,
+}
+
+/// `Fetch` as the page words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ComingFetch {
+    Arriving,
+    Nobody,
+    Offline,
+    Paused,
+    GameMode,
+    MakesWay,
+    Checking,
+    Failed,
+}
+
+impl From<Fetch> for ComingFetch {
+    fn from(fetch: Fetch) -> Self {
+        match fetch {
+            Fetch::Arriving { .. } | Fetch::Done => Self::Arriving,
+            Fetch::Nobody => Self::Nobody,
+            Fetch::Offline => Self::Offline,
+            Fetch::Paused => Self::Paused,
+            Fetch::GameMode => Self::GameMode,
+            Fetch::MakesWay => Self::MakesWay,
+            Fetch::Checking => Self::Checking,
+            Fetch::Failed => Self::Failed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -255,6 +312,12 @@ impl PlayerError {
             "file" => Self::EngineFile,
             _ => Self::Failed,
         }
+    }
+}
+
+impl From<&AppError> for PlayerProblem {
+    fn from(err: &AppError) -> Self {
+        Self { message: err.to_string(), code: err.code() }
     }
 }
 

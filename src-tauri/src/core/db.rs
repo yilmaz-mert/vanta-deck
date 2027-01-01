@@ -663,6 +663,15 @@ const MIGRATIONS: &[&str] = &[
         ready             INTEGER NOT NULL DEFAULT 0
     );
     INSERT INTO player_settings (id) VALUES (1);",
+    // 48 — "Tell me when it is ready": films that still arrive and whose user
+    // wants to hear once they can be watched without a break. A row goes when
+    // that was said. `listed`: the file's name in its torrent.
+    "CREATE TABLE player_calls (
+        film      TEXT PRIMARY KEY,
+        info_hash TEXT NOT NULL,
+        listed    TEXT NOT NULL,
+        at        INTEGER NOT NULL
+    ) WITHOUT ROWID;",
 ];
 
 #[derive(Clone)]
@@ -1156,6 +1165,22 @@ mod tests {
             c.execute("INSERT INTO player_positions (film, position, at) VALUES ('f', 12.5, 1)", [])?;
             let begun: (i64, i64) = c.query_row("SELECT finished, watched FROM player_positions", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!(begun, (0, 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_48_adds_the_films_somebody_waits_for() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..47] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 47)?;
+        conn.execute("INSERT INTO player_positions (film, position, at) VALUES ('f', 12.5, 1)", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let counts: (i64, i64) = c.query_row("SELECT (SELECT COUNT(*) FROM player_positions), (SELECT COUNT(*) FROM player_calls)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            assert_eq!(counts, (1, 0));
             Ok(())
         })
     }

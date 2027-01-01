@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { cardFoot, firstOptions, LANGUAGES, languageOptions, picksLanguage, placeOf, secondOptions, setupShare, setupState, withFirst, withSecond } from "../src/features/player/player-view.ts";
+import { callable, canOpen, cardFoot, comingSaid, firstOptions, LANGUAGES, languageOptions, picksLanguage, placeOf, runningFoot, secondOptions, setupShare, setupState, withFirst, withSecond } from "../src/features/player/player-view.ts";
 import { en } from "../src/i18n/en/index.ts";
 import { tr } from "../src/i18n/tr/index.ts";
 import { formatClock } from "../src/lib/format.ts";
@@ -80,4 +80,48 @@ test("two choices, never the same one twice", () => {
   assert.deepEqual(["ja", "en", "", "none"].map((first) => withFirst(["tr", "en"], first)), [["ja", "en"], ["en"], [], ["none"]]);
   assert.deepEqual([withSecond(["tr"], "en"), withSecond(["tr", "en"], ""), withSecond([], "en")], [["tr", "en"], ["tr"], []]);
   assert.deepEqual([["tr"], [], ["none"]].map(picksLanguage), [true, false, false]);
+});
+
+const coming = (flow, more = {}) => ({ parts: [[0, 0.3]], flow, fetch: "arriving", called: false, ...more });
+const arriving = (title, flow, more = {}, rest = {}) => video(title, { state: "arriving", coming: coming(flow, more), ...rest });
+
+test("a video that arrives says how it can be watched, or what stops it", () => {
+  const said = (flow, more, preparing = false, m = tr) => comingSaid(coming(flow, more), preparing, m);
+  assert.deepEqual(said({ kind: "now" }), { short: "İzlenebilir", text: "Kesintisiz izlenebilir" });
+  assert.deepEqual(said({ kind: "in", seconds: 250 }), { short: "~4 dk sonra", text: "Kesintisiz izlemek için yaklaşık 4 dk beklemek gerek" });
+  assert.equal(said({ kind: "tooSlow" }).text, "Bu hızla kesintisiz izlenemez");
+  assert.equal(said({ kind: "unknown" }, { fetch: "gameMode" }).text, "Oyun modu ya da bir kural indirmeyi duraklattı");
+  // All that is ahead is there: it does not matter that nothing more comes.
+  assert.equal(said({ kind: "now" }, { fetch: "nobody" }).short, "İzlenebilir");
+  assert.equal(said({ kind: "in", seconds: 250 }, {}, true).short, "Hazırlanıyor");
+  for (const fetch of ["nobody", "offline", "paused", "gameMode", "makesWay", "checking", "failed"]) for (const m of [tr, en]) assert.ok(said({ kind: "unknown" }, { fetch }, false, m).text.length > 5);
+});
+
+test("what one can wait for, and what can be opened", () => {
+  const of = (flow, more) => arriving("a", flow, more);
+  assert.deepEqual([of({ kind: "in", seconds: 9 }), of({ kind: "now" }), of({ kind: "now" }, { called: true }), of({ kind: "unknown" }, { fetch: "failed" }), video("a", { coming: null })].map(callable), [true, false, true, false, false]);
+  assert.deepEqual([of({ kind: "tooSlow" }), of({ kind: "unknown" }, { fetch: "failed" }), video("a", { coming: null }), video("a", { state: "missing", coming: null })].map(canOpen), [true, false, true, false]);
+});
+
+test("the card of a download that still runs", () => {
+  const foot = (episodes, upNext = null, preparing = null) => {
+    const shown = runningFoot({ infoHash: "ab", episodes, upNext }, preparing, tr);
+    return shown && [shown.episode.id, shown.text];
+  };
+  const wait = { kind: "in", seconds: 250 };
+  assert.equal(foot([]), null);
+  assert.deepEqual(foot([arriving("Film (2019)", wait)]), ["Film (2019)", "Kesintisiz izlemek için yaklaşık 4 dk beklemek gerek"]);
+  // Nothing of any is there: the first one; then the one that is next.
+  const two = [arriving("Show S01E01", wait), arriving("Show S01E02", { kind: "now" })];
+  assert.deepEqual(foot(two)[0], "Show S01E01");
+  assert.deepEqual(foot(two, "Show S01E02"), ["Show S01E02", "S01E02: Kesintisiz izlenebilir"]);
+  assert.deepEqual(foot(two, "Show S01E02", "Show S01E01"), ["Show S01E01", "S01E01: Hazırlanıyor: ilk kısım inince film başlar"]);
+  assert.deepEqual(foot([video("Show S01E01", { coming: null, position: 72 }), two[1]], "Show S01E01")[1], "S01E01: Kaldığın yer: 1:12");
+  assert.equal(foot([arriving("Film (2019)", wait, {}, { playing: true })])[1], "Oynatıcıda açık");
+  // The one before it was watched, and this one cannot begin yet: it is told, not the old one.
+  assert.equal(foot([video("Show S01E01", { coming: null, watched: true }), two[1]], "Show S01E01")[0], "Show S01E02");
+  assert.equal(foot([video("Show S01E01", { coming: null, watched: true }), video("Show S01E02", { coming: null, watched: true })], "Show S01E01")[0], "Show S01E01");
+  assert.deepEqual(foot([arriving("Film (2019)", wait), video("Trailer", { extra: true, coming: null })], "Trailer")[0], "Film (2019)");
+  const stopped = { state: "checking", coming: coming({ kind: "unknown" }, { fetch: "failed" }) };
+  assert.equal(foot([video("Film (2019)", stopped)])[1], "İndirme bir hata yüzünden durdu");
 });

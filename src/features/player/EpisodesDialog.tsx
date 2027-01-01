@@ -7,10 +7,11 @@ import { useT } from "@/i18n";
 import { formatSize } from "@/lib/format";
 import type { DownloadRef, Episode } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { goesOn, placeOf } from "./player-view";
-import { WatchButton } from "./WatchButtons";
+import { ArrivedBar } from "./ArrivedBar";
+import { canOpen, comingSaid, goesOn, placeOf } from "./player-view";
+import { CallButton, WatchButton } from "./WatchButtons";
 
-/** An episode that arrives can be opened at once. */
+/** What has come, and how long one would wait, changes all the time. */
 const ASK_EVERY_MS = 4_000;
 
 /** The videos of a download, running or finished (`openVideos`). */
@@ -43,20 +44,23 @@ function Videos({ download, name, off }: { download: DownloadRef; name: string; 
   const shown = list ?? kept.current;
   const own = shown?.episodes.filter((e) => !e.extra) ?? [];
   const extras = shown?.episodes.filter((e) => e.extra) ?? [];
+  // The bells' column stays once it was there: nothing moves when the last video has come.
+  const bells = useRef(false);
+  bells.current ||= shown?.episodes.some((e) => e.coming !== null) ?? false;
   const ready = shown?.episodes.filter((e) => e.state === "ready").length ?? 0;
 
   return (
-    <DialogContent title={<span className="line-clamp-2 break-words">{name}</span>} description={shown === null ? (failure === null ? t.looking : t.failed) : t.ready(ready, shown.episodes.length)}>
+    <DialogContent title={<span className="line-clamp-2 break-words">{name}</span>} description={shown === null ? (failure === null ? t.looking : t.failed) : t.ready(ready, shown.episodes.length, shown.episodes.some((e) => e.state !== "ready" && canOpen(e)))}>
       <DialogBody className="pr-[14px] [scrollbar-gutter:stable]">
         {shown === null ? (
           <p className="flex h-12 items-center gap-2 text-[13px] text-muted-foreground">{failure === null ? <VantaLoader size={16} /> : failure}</p>
         ) : (
           <>
-            <Rows label={t.label} episodes={own} download={asked} />
+            <Rows label={t.label} episodes={own} download={asked} bells={bells.current} />
             {extras.length === 0 ? null : (
               <>
                 <h3 className="mt-5 mb-2 text-[12px] font-medium text-muted-foreground">{t.extras}</h3>
-                <Rows label={t.extras} episodes={extras} download={asked} />
+                <Rows label={t.extras} episodes={extras} download={asked} bells={bells.current} />
               </>
             )}
           </>
@@ -66,11 +70,11 @@ function Videos({ download, name, off }: { download: DownloadRef; name: string; 
   );
 }
 
-function Rows({ label, episodes, download }: { label: string; episodes: readonly Episode[]; download: DownloadRef }) {
+function Rows({ label, episodes, download, bells }: { label: string; episodes: readonly Episode[]; download: DownloadRef; bells: boolean }) {
   return (
     <ul aria-label={label} className="divide-y divide-hairline overflow-hidden rounded-xl border border-hairline bg-canvas">
       {episodes.map((episode) => (
-        <Row key={episode.id} episode={episode} download={download} />
+        <Row key={episode.id} episode={episode} download={download} bells={bells} />
       ))}
     </ul>
   );
@@ -79,19 +83,35 @@ function Rows({ label, episodes, download }: { label: string; episodes: readonly
 const ICONS = { ready: Film, arriving: ArrowDownToLine, checking: ShieldCheck, missing: CircleAlert } as const;
 
 /** Every column has its own width: a row that turns from "downloading" to "watch" moves nothing. */
-function Row({ episode, download }: { episode: Episode; download: DownloadRef }) {
-  const t = useT().player.list;
-  const Icon = episode.playing ? MonitorPlay : episode.state === "ready" && episode.watched ? Check : ICONS[episode.state];
+function Row({ episode, download, bells }: { episode: Episode; download: DownloadRef; bells: boolean }) {
+  const m = useT();
+  const t = m.player.list;
+  const preparing = usePlayer((s) => s.state?.preparing === episode.id);
+  const Icon = episode.playing ? MonitorPlay : episode.state === "ready" && episode.watched ? Check : episode.coming?.fetch === "failed" ? CircleAlert : ICONS[episode.state];
   const place = placeOf(episode);
-  const said = episode.playing ? t.open : episode.state !== "ready" ? t.state[episode.state] : episode.watched && place === null ? t.watched : null;
+  const coming = episode.coming === null ? null : comingSaid(episode.coming, preparing, m);
+  const said = () => {
+    if (episode.playing) return t.open;
+    if (coming !== null) return coming.short;
+    if (episode.state === "checking" || episode.state === "missing") return t.state[episode.state];
+    return episode.watched && place === null ? t.watched : null;
+  };
+  const status = said();
   return (
     <li className="flex h-12 items-center gap-3 pr-2 pl-4 text-[13px]">
       <Icon className={cn("size-4 shrink-0", episode.playing ? "text-brand" : episode.state === "missing" ? "text-warning" : "text-muted-foreground")} aria-hidden />
-      <span className={cn("min-w-0 flex-1 truncate", episode.state === "ready" ? "text-foreground" : "text-muted-foreground")} title={episode.file}>
-        {episode.title}
+      <span className="relative min-w-0 flex-1">
+        <span className={cn("block truncate", canOpen(episode) ? "text-foreground" : "text-muted-foreground")} title={episode.file}>
+          {episode.title}
+        </span>
+        {/* Under the name and out of the flow: a row with it is as the others. */}
+        {episode.coming === null || episode.state !== "arriving" ? null : <ArrivedBar parts={episode.coming.parts} muted={episode.coming.fetch !== "arriving"} className="absolute inset-x-0 top-full mt-1" />}
       </span>
-      <span className={cn("w-[132px] shrink-0 truncate text-right text-[12px] text-muted-foreground", said === null && "numeric")}>{said ?? place ?? formatSize(episode.bytes)}</span>
-      <WatchButton className="shrink-0" download={download} id={episode.id} goesOn={goesOn(episode)} disabled={episode.state !== "ready"} />
+      <span className={cn("w-[132px] shrink-0 truncate text-right text-[12px] tabular-nums text-muted-foreground", status === null && "numeric")} title={coming?.text}>
+        {status ?? place ?? formatSize(episode.bytes)}
+      </span>
+      {bells ? <CallButton download={download} episode={episode} /> : null}
+      <WatchButton className="shrink-0" download={download} id={episode.id} goesOn={goesOn(episode)} disabled={!canOpen(episode)} />
     </li>
   );
 }

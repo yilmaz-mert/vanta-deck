@@ -8,14 +8,16 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
+use std::time::Instant;
 
 use super::contract::LINE_LIMIT;
 use crate::core::elevate::CREATE_NO_WINDOW;
 
 /// Lines for it. A thread writes them: a full pipe must not stop us.
 pub type Input = mpsc::Sender<Vec<u8>>;
-/// Gets every line it says, in order, on a thread of its own; `None` once it has ended.
-pub type Hear = Box<dyn Fn(Option<&[u8]>) + Send>;
+/// Gets every line it says, in order, on a thread of its own, and when it was
+/// said; `None` once it has ended.
+pub type Hear = Box<dyn Fn(Option<&[u8]>, Instant) + Send>;
 
 /// `data`: where Emaki keeps mpv and the places it could not hand over. Blocking, but short.
 pub fn start(program: &Path, data: &Path, hear: Hear) -> io::Result<Input> {
@@ -40,7 +42,11 @@ fn run(mut command: Command, hear: Hear) -> io::Result<Input> {
         }
     })?;
     thread("player-log", move || log(stderr))?;
-    thread("player-out", move || listen(child, stdout, &hear))?;
+    // Read by one and heard by another: "so many seconds ago" counts from when
+    // it was said, however long the line before it takes.
+    let (said, lines) = mpsc::channel::<(Option<Vec<u8>>, Instant)>();
+    thread("player-heard", move || lines.iter().for_each(|(line, at)| hear(line.as_deref(), at)))?;
+    thread("player-out", move || listen(child, stdout, &said))?;
     Ok(input)
 }
 
@@ -48,15 +54,15 @@ fn thread(name: &str, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
     std::thread::Builder::new().name(name.to_owned()).spawn(work).map(drop)
 }
 
-fn listen(mut child: Child, stdout: Option<ChildStdout>, hear: &Hear) {
+fn listen(mut child: Child, stdout: Option<ChildStdout>, said: &mpsc::Sender<(Option<Vec<u8>>, Instant)>) {
     if let Some(stdout) = stdout {
-        each_line(stdout, LINE_LIMIT, |line| hear(Some(line)));
+        each_line(stdout, LINE_LIMIT, |line| drop(said.send((Some(line.to_vec()), Instant::now()))));
     }
     match child.wait() {
         Ok(status) => tracing::info!(code = status.code(), "the player has ended"),
         Err(err) => tracing::warn!(error = %err, "the end of the player could not be waited for"),
     }
-    hear(None);
+    let _ = said.send((None, Instant::now()));
 }
 
 /// What it says for people. Neither a path nor a title is in it (its contract).
@@ -112,7 +118,7 @@ mod tests {
         let (tell, heard) = mpsc::channel();
         let mut command = Command::new(shell());
         command.arg("/c").arg(&file);
-        let input = run(command, Box::new(move |line| drop(tell.send(line.map(|line| String::from_utf8_lossy(line).into_owned())))))?;
+        let input = run(command, Box::new(move |line, _| drop(tell.send(line.map(|line| String::from_utf8_lossy(line).into_owned())))))?;
         let next = || heard.recv_timeout(Duration::from_secs(20)).ok().flatten();
         assert!(input.send(b"one\r\n".to_vec()).is_ok());
         assert_eq!(next().as_deref(), Some("got one"));

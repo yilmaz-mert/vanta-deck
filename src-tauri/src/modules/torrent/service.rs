@@ -29,13 +29,15 @@ use librqbit::api::{Api, TorrentIdOrHash};
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse, ManagedTorrent, Session,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse, ManagedTorrent, PeerConnectionOptions, Session,
     SessionOptions, SessionPersistenceConfig, TorrentStatsState,
 };
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 
+use super::ahead::{self, Pointer};
 use super::announce::{self, Announcer, Card, Chain, News};
 use super::automation::AutoHold;
 use super::autopilot::{self, Autopilot, Halt, Situation};
@@ -51,7 +53,7 @@ use super::model::{
     AfterDownload, AutoInstallStage, AutoInstallStop, AutoInstallView, CompletedDownload, CompletedFile, CompletedRecord, CompletedUpdate, Content, DeletedSetup, DestinationSpace, DownloadFailure, FilmFolder,
     InspectSource, InspectState, InspectUpdate, InstallEngine, InstallOptionsInput, InstallPhase, InstallPlan, InstallProgress, InstallTarget,
     JustFinished, PREVIEW_FILES, PartialInstall, PayloadKind, PlacedGame, PlanDrop, PlanDropped, PriorityMode, ProbeReport, Preview, PreviewFile, SetupFate, SetupInfo, TakenFilm, TorrentProgress, TorrentRow,
-    TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, MAX_LIMIT_KBPS,
+    TorrentSettings, TorrentSettingsInput, TorrentStatus, VerifyUpdate, Waiting, MAX_LIMIT_KBPS,
 };
 use super::pieces;
 use super::playable::{self, Listed};
@@ -78,7 +80,7 @@ use crate::core::folder_rights;
 use crate::core::held_folders::{Held, HeldFolders, Hold, Holder};
 use crate::core::inno::same_folder;
 use crate::core::links::is_link;
-use crate::core::playable::{DownloadRef, Playable};
+use crate::core::playable::{Arrival, DownloadRef, Fetch, FileRef, Playable, PlayFileState, Supply, Wish};
 use crate::core::sidecar::LockedBinary;
 use crate::core::title::named_alike;
 use crate::core::{internet, magnet, shell, toast};
@@ -129,6 +131,17 @@ const SHOWN_FOR: Duration = Duration::from_secs(1);
 /// (its DHT and its file writes with it); the next preview or download
 /// starts a new one.
 const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
+/// How often the place a film is watched at is looked at without a new one:
+/// its download may have been started again, and new ones may have come.
+const AHEAD_TICK: Duration = Duration::from_secs(2);
+/// The downloads that made way for a film stay paused for so long when nobody sends it anything.
+const LULL: Duration = Duration::from_secs(45);
+/// What each peer of a film is asked for at once (the engine's own is 128):
+/// with less on its way, the place one goes to comes sooner. Not less than
+/// this, or one far away is never asked for as much as it could send.
+const FILM_WINDOW: usize = 64;
+/// How long an answer to "is the internet there" is used for a film.
+const ONLINE_FOR: Duration = Duration::from_secs(60);
 
 /// The running session and when it was last needed.
 struct SessionSlot<S = Session> {
@@ -225,6 +238,13 @@ struct Inner {
     meter: Mutex<Meter>,
     /// Running downloads that get nothing.
     stall: Mutex<stall::Clock>,
+    /// Whoever pauses or resumes for automation or a film: one at a time, from
+    /// reading how they stand to having carried it out.
+    holding: tokio::sync::Mutex<()>,
+    /// The place a film is watched at (`ahead`).
+    ahead: watch::Sender<Option<Wish>>,
+    /// When it was asked last if the internet is there, and that it was not.
+    offline: Mutex<(Option<Instant>, bool)>,
     /// What the windows have.
     sent: Mutex<Sent>,
     /// Which windows can be seen (progress goes only to those).
@@ -408,6 +428,9 @@ impl Torrents {
                 downloading_seen: Mutex::new(HashSet::new()),
                 meter: Mutex::new(Meter::default()),
                 stall: Mutex::new(stall::Clock::default()),
+                holding: tokio::sync::Mutex::default(),
+                ahead: watch::Sender::new(None),
+                offline: Mutex::new((None, false)),
                 sent: Mutex::new(Sent::default()),
                 viewers,
                 verifying: Mutex::new(HashSet::new()),
@@ -587,7 +610,7 @@ impl Torrents {
         lock(&self.inner.settled).clear();
         lock(&self.inner.downloading_seen).clear();
         lock(&self.inner.contents).clear();
-        if lock(&self.inner.auto).let_go_all() {
+        if lock(&self.inner.auto).let_go_all(&[]) {
             self.save_hold().await;
         }
         match tokio::time::timeout(STOP_TIMEOUT, session.stop()).await {
@@ -604,6 +627,8 @@ impl Torrents {
         // Downloads automation paused for a game must not stay paused in the
         // saved session: the next run would find them stopped for no reason.
         self.automation(TorrentAutomationCommand::ResumeAll).await;
+        // Nor those that made way for a film.
+        self.make_way(&session, None).await;
         match tokio::time::timeout(STOP_TIMEOUT, session.stop()).await {
             Ok(()) => tracing::info!("torrent session stopped"),
             Err(_) => tracing::warn!("torrent session did not stop in time"),
@@ -742,6 +767,8 @@ impl Torrents {
             // The folder was just made empty for this torrent alone.
             overwrite: true,
             only_files,
+            // Only here: the engine does not write it down, and takes its own again after a restart.
+            peer_opts: film.then(|| PeerConnectionOptions { max_request_window: Some(FILM_WINDOW), ..PeerConnectionOptions::default() }),
             ..AddTorrentOptions::default()
         };
         let added = session.add_torrent(AddTorrent::from_bytes(ready.torrent), Some(options)).await;
@@ -831,8 +858,10 @@ impl Torrents {
                 Change::Moving { id, after } => tracing::info!(torrent_id = id, after_secs = after.as_secs(), "a stalled download gets data again"),
             }
         }
+        let auto = lock(&self.inner.auto);
         for row in rows {
-            row.waiting = stall.waiting(row.id);
+            let makes_way = row.status == TorrentStatus::Paused && auto.makes_way(row.id);
+            row.waiting = if makes_way { Some(Waiting::Film) } else { stall.waiting(row.id) };
         }
     }
 
@@ -942,8 +971,7 @@ impl Torrents {
             }
             DownloadRef::Hash(hash) => {
                 // The record is written before the engine lets go of it: one of the two has it.
-                let running = self.running().and_then(|session| Some((handles(&session).into_iter().find(|handle| handle.info_hash().as_string() == *hash)?, session)));
-                if let Some((handle, session)) = running {
+                if let Some((session, handle)) = self.in_engine(hash) {
                     return playable_of(session, &handle);
                 }
                 self.inner.db.run_blocking(|c| repo::completed_of(c, hash))?
@@ -954,6 +982,150 @@ impl Torrents {
         let listed = if record.setup_wiped { Vec::new() } else { record.files };
         let listed = listed.into_iter().map(|file| Listed { file, whole: Some(true) }).collect();
         Ok(Playable { info_hash: record.info_hash, name: record.name, files: playable::files(Path::new(&record.output_folder), listed)? })
+    }
+
+    fn in_engine(&self, info_hash: &str) -> Option<(Arc<Session>, Arc<ManagedTorrent>)> {
+        let session = self.running()?;
+        let handle = handles(&session).into_iter().find(|handle| handle.info_hash().as_string() == info_hash)?;
+        Some((session, handle))
+    }
+
+    /// Not in the engine, but nobody can say yet that it is gone.
+    fn may_come_back(&self, info_hash: &str) -> bool {
+        self.running().is_none() || lock(&self.inner.not_loaded).iter().any(|waiting| waiting.saved.info_hash == info_hash)
+    }
+
+    /// What the download of a film is doing.
+    fn fetch_of(&self, handle: &ManagedTorrent) -> Fetch {
+        let stats = handle.stats();
+        match stats.state {
+            _ if stats.finished => Fetch::Done,
+            TorrentStatsState::Initializing { .. } => Fetch::Checking,
+            TorrentStatsState::Error => Fetch::Failed,
+            TorrentStatsState::Paused => {
+                let hold = lock(&self.inner.auto);
+                if hold.holds(handle.id()) {
+                    Fetch::GameMode
+                } else if hold.makes_way(handle.id()) {
+                    Fetch::MakesWay
+                } else {
+                    Fetch::Paused
+                }
+            }
+            TorrentStatsState::Live => match stats.live.map_or(0, |live| live.snapshot.peer_stats.live) {
+                0 if self.is_offline() => Fetch::Offline,
+                0 => Fetch::Nobody,
+                peers => Fetch::Arriving { peers },
+            },
+        }
+    }
+
+    /// The last answer; asked again in the background once that is old.
+    fn is_offline(&self) -> bool {
+        let mut offline = lock(&self.inner.offline);
+        if offline.0.is_none_or(|asked| asked.elapsed() >= ONLINE_FOR) {
+            offline.0 = Some(Instant::now());
+            let torrents = self.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let away = internet::connected() == Some(false);
+                lock(&torrents.inner.offline).1 = away;
+            });
+        }
+        offline.1
+    }
+
+    /// Fetches the place a film is watched at first, for as long as one is.
+    pub fn spawn_ahead(&self) {
+        let torrents = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut wishes = torrents.inner.ahead.subscribe();
+            let mut pointer = Pointer::default();
+            let mut film: Option<String> = None;
+            // What it has fetched, and when that last grew.
+            let (mut fetched, mut came): (u64, Option<Instant>) = (0, None);
+            loop {
+                let wish = wishes.borrow_and_update().clone();
+                let found = wish.as_ref().and_then(|wish| torrents.in_engine(&wish.file.info_hash));
+                let handle = found.as_ref().map(|(_, handle)| handle);
+                pointer.point(wish.as_ref().zip(handle).map(|(wish, handle)| (handle, wish.file.listed.as_str(), wish.at))).await;
+                if let Some(session) = torrents.running() {
+                    let now = wish.as_ref().map(|wish| wish.file.info_hash.clone());
+                    if now != film {
+                        (film, fetched, came) = (now, 0, None);
+                        let _one = torrents.inner.holding.lock().await;
+                        let made_way = lock(&torrents.inner.auto).film_is(handle.map(|handle| handle.id()));
+                        if let Some(handle) = handle.filter(|_| made_way) {
+                            let _ = start(&session, handle).await;
+                            torrents.save_hold().await;
+                        }
+                    }
+                    let alone = wish.as_ref().is_some_and(|wish| wish.alone);
+                    let got = handle.and_then(|handle| handle.stats().live).map_or(0, |live| live.snapshot.fetched_bytes);
+                    if got != fetched {
+                        (fetched, came) = (got, (got > 0).then(Instant::now));
+                    }
+                    // It is not worth it for one that gets nothing itself, connected or not. But each
+                    // pause costs the others their connections and half-finished pieces, so they wait
+                    // a while for it.
+                    let comes = came.is_some_and(|came| came.elapsed() < LULL);
+                    match handle.filter(|_| alone && comes).map(|handle| (handle, torrents.fetch_of(handle))) {
+                        Some((handle, Fetch::Arriving { .. })) => torrents.make_way(&session, Some(handle)).await,
+                        Some((_, Fetch::Nobody | Fetch::Offline)) => {}
+                        _ => torrents.make_way(&session, None).await,
+                    }
+                }
+                drop(found);
+                let next = wishes.changed();
+                let closed = if wish.is_none() { next.await.is_err() } else { tokio::time::timeout(AHEAD_TICK, next).await.is_ok_and(|next| next.is_err()) };
+                if closed {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The other running downloads stop for `film`; without one those go on
+    /// that stopped for it (`AutoHold`).
+    async fn make_way(&self, session: &Arc<Session>, film: Option<&Arc<ManagedTorrent>>) {
+        let _one = self.inner.holding.lock().await;
+        let all = handles(session);
+        let ids = {
+            let mut hold = lock(&self.inner.auto);
+            match film {
+                Some(film) => {
+                    let running = all.iter().filter(|handle| {
+                        let stats = handle.stats();
+                        // One that is being checked takes nothing from the film, and would begin again.
+                        !stats.finished && matches!(stats.state, TorrentStatsState::Live) && !handle.is_paused()
+                    });
+                    let running: Vec<(usize, bool)> = running.map(|handle| (handle.id(), false)).collect();
+                    hold.make_way(&running, film.id())
+                }
+                None => {
+                    let states: Vec<(usize, bool)> = all.iter().map(|handle| (handle.id(), handle.is_paused())).collect();
+                    hold.end_way(&states)
+                }
+            }
+        };
+        if ids.is_empty() {
+            return;
+        }
+        // Written down before the first is paused, crossed out after the last goes on: a crash leaves
+        // none of them paused for good.
+        if film.is_some() {
+            self.save_hold().await;
+        }
+        for handle in all.iter().filter(|handle| ids.contains(&handle.id())) {
+            let done = if film.is_some() { session.pause(handle).await } else { session.unpause(handle).await };
+            if let Err(err) = done {
+                tracing::debug!(error = %err, "a download did not make way for a film, or did not go on after it");
+            }
+        }
+        if film.is_none() {
+            self.save_hold().await;
+        }
+        tracing::info!(count = ids.len(), pausing = film.is_some(), "downloads made way for a film, or go on after it");
+        self.publish_progress(session);
     }
 
     pub async fn pause(&self, id: usize) -> AppResult<()> {
@@ -1012,7 +1184,7 @@ impl Torrents {
         blocking(move || saved::forget(&dir, &gone)).await?;
         lock(&self.inner.not_loaded).retain(|waiting| waiting.saved.id != saved.id);
         self.drop_plan(saved.info_hash).await;
-        self.let_go(Some(saved.id)).await;
+        self.gone(saved.id).await;
         self.publish_rows(self.list());
         Ok(())
     }
@@ -1072,13 +1244,18 @@ impl Torrents {
             blocking(move || ensure_deletable(&own, &checked, &games, &others, &holders)).await?;
             finished = handle.stats().finished.then(|| completed_record(&handle, unix_now())).transpose()?;
             files = Some(all);
+        } else if !handle.stats().finished {
+            // Nothing is deleted, but the rest of a film that is watched would never come.
+            let all = torrent_files(&handle, true)?;
+            let (own, holders) = (folder.clone(), self.inner.holders.clone());
+            blocking(move || played::ensure_not_watched(&own, &all, &holders.current()?)).await?;
         }
         drop(handle);
         let deleted = take_out(&session, id, folder, files).await?;
         lock(&self.inner.settled).remove(&id);
         lock(&self.inner.contents).remove(&id);
         self.drop_plan(info_hash).await;
-        self.let_go(Some(id)).await;
+        self.gone(id).await;
         self.publish_progress(&session);
         let Err(err) = deleted else { return Ok(()) };
         tracing::warn!(error = %err, "could not delete all files of a removed download");
@@ -1354,7 +1531,7 @@ impl Torrents {
         lock(&self.inner.settled).remove(&torrent_id);
         // The engine gives the number to another torrent later.
         lock(&self.inner.contents).remove(&torrent_id);
-        self.let_go(Some(torrent_id)).await;
+        self.gone(torrent_id).await;
         tracing::info!(torrent_id, completed_id = id, "finished download left the engine; its files are free");
         Ok((id, self.plan_finished(id, finished).await))
     }
@@ -2813,6 +2990,7 @@ impl Torrents {
     /// earlier command did (`AutoHold`). Without a session there is nothing
     /// to pause, and a limit waits for the session to start.
     async fn automation(&self, command: TorrentAutomationCommand) {
+        let _one = self.inner.holding.lock().await;
         let session = self.running();
         let session = session.as_ref();
         match command {
@@ -2825,12 +3003,17 @@ impl Torrents {
                     let mut hold = lock(&self.inner.auto);
                     if pausing { hold.pause(&states) } else { hold.resume(&states) }
                 };
-                self.save_hold().await;
+                if pausing {
+                    self.save_hold().await;
+                }
                 for handle in all.iter().filter(|h| ids.contains(&h.id())) {
                     let done = if pausing { session.pause(handle).await } else { session.unpause(handle).await };
                     if let Err(err) = done {
                         tracing::debug!(error = %err, pausing, "automation could not change a download");
                     }
+                }
+                if !pausing {
+                    self.save_hold().await;
                 }
                 tracing::info!(count = ids.len(), pausing, "automation changed downloads");
                 self.publish_progress(session);
@@ -2861,12 +3044,23 @@ impl Torrents {
 
     /// The user paused, resumed or removed a download (`None`: all of them)
     /// by hand: automation lets go of it, and the saved hold follows.
+    /// It left the engine.
+    async fn gone(&self, id: usize) {
+        let _one = self.inner.holding.lock().await;
+        let held = lock(&self.inner.auto).gone(id);
+        if held {
+            self.save_hold().await;
+        }
+    }
+
     async fn let_go(&self, id: Option<usize>) {
+        let all: Vec<usize> = self.running().as_ref().map(handles).unwrap_or_default().iter().map(|handle| handle.id()).collect();
+        let _one = self.inner.holding.lock().await;
         let changed = {
             let mut hold = lock(&self.inner.auto);
             match id {
                 Some(id) => hold.let_go(id),
-                None => hold.let_go_all(),
+                None => hold.let_go_all(&all),
             }
         };
         if changed {
@@ -3143,6 +3337,40 @@ fn process_exists(pid: u32) -> bool {
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await?
+}
+
+impl Supply for Torrents {
+    fn of(&self, download: &DownloadRef) -> AppResult<Playable> {
+        self.playable(download)
+    }
+
+    fn arrival(&self, file: &FileRef) -> AppResult<Arrival> {
+        let gone = || AppError::NotFound("İndirme".into());
+        let Some((session, handle)) = self.in_engine(&file.info_hash) else {
+            // Finished, and out of the engine: all of it is there, or it is no film any more.
+            let finished = self.playable(&DownloadRef::Hash(file.info_hash.clone())).map_err(|err| match err {
+                // The engine has not read its list yet, or could not take this one.
+                AppError::NotFound(_) if self.may_come_back(&file.info_hash) => AppError::Conflict("İndirme listesi henüz hazır değil".into()),
+                err => err,
+            })?;
+            let listed = finished.files.into_iter().find(|known| known.listed == file.listed);
+            let known = listed.filter(|known| known.state == PlayFileState::Ready).ok_or_else(gone)?;
+            return Ok(Arrival { path: known.path, bytes: known.bytes, whole: std::iter::once(0..known.bytes).collect(), speed: 0, limit: None, fetch: Fetch::Done });
+        };
+        let limit = session.ratelimits.get_config().download_bps.map(|limit| u64::from(limit.get()));
+        let (bytes, whole) = ahead::whole_parts(session, &handle, &file.listed).ok_or_else(gone)?;
+        let path = playable::place(handle.output_folder(), &file.listed).ok_or_else(gone)?;
+        let speed = lock(&self.inner.meter).pace(handle.id());
+        Ok(Arrival { path, bytes, whole: whole.unwrap_or_default(), speed, limit, fetch: self.fetch_of(&handle) })
+    }
+
+    fn want(&self, wish: Option<Wish>) {
+        self.inner.ahead.send_if_modified(|now| {
+            let new = *now != wish;
+            *now = wish;
+            new
+        });
+    }
 }
 
 /// How the session runs, with its state in `dir`.
@@ -3513,7 +3741,7 @@ fn torrent_files(handle: &ManagedTorrent, chosen: bool) -> AppResult<Vec<Complet
 }
 
 /// `a\b\c.bin` → `a/b/c.bin` (only plain parts are kept).
-fn relative_path(path: &Path) -> String {
+pub(super) fn relative_path(path: &Path) -> String {
     path.components()
         .filter_map(|c| match c {
             std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),

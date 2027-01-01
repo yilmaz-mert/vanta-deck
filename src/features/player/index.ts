@@ -2,5 +2,5 @@
 export { EpisodesDialog } from "./EpisodesDialog";
 export { PlayerSection } from "./PlayerSection";
 export { PlayerSetupHost } from "./PlayerSetupHost";
-export { cardFoot } from "./player-view";
-export { VideosIcon, WatchButton } from "./WatchButtons";
+export { canOpen, cardFoot, goesOn, runningFoot } from "./player-view";
+export { CallButton, VideosIcon, WatchButton } from "./WatchButtons";

@@ -252,6 +252,7 @@ const COMMANDS: &[&str] = &[
     "player_install",
     "player_episodes",
     "player_play",
+    "player_call",
     "set_player_settings",
     "update_status",
     "update_check",

@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn a_running_game_or_film_is_no_reason_to_stay_awake_anything_else_is() {
-        assert!(!keeps_awake(BusyKind::Game) && !keeps_awake(BusyKind::Watching));
+        assert!(!keeps_awake(BusyKind::Game) && !keeps_awake(BusyKind::Watching) && !keeps_awake(BusyKind::WatchingDownload));
         for kind in [
             BusyKind::Install,
             BusyKind::SetupWizard,

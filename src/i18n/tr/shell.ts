@@ -72,6 +72,7 @@ export const shell = {
       gameMove: { label: "Klasör taşıma", effect: "Taşıma iptal olur, yarım kopya silinir. Dosyalar eski klasörde kalır." },
       gameRemoval: { label: "Oyun silme", effect: "Silme durur, oyunun bir kısmı diskte kalır. Sonra «Oyunu sil» ile bitirebilirsin." },
       saveRestore: { label: "Kayıt geri yükleme", effect: "Geri yükleme iptal olur, kayıtların şimdiki hâliyle kalır." },
+      watchingDownload: { label: "İnerken izlenen film", effect: "Film kapanır; kaldığın yer ve inen kısım saklanır." },
       other: { label: "Süren iş", effect: "Yarıda kesilir." },
     },
     stay: "Açık kalsın",
@@ -103,6 +104,7 @@ export const shell = {
         saveBackup: "Yedekleme yarıda kalabilir; kayıt dosyalarına bir şey olmaz.",
         download: "Kaldığı yerden sürer.",
         watching: "Film açık kalır ve kendi başına sürer.",
+        watchingDownload: "Film kapanır, çünkü inerken açıldı ve Vanta Deck üzerinden oynuyor. Kaldığın yer ve inen kısım saklanır.",
       },
       later: "Sonra",
       confirm: "Yeniden başlat ve güncelle",
@@ -128,6 +130,7 @@ export const shell = {
       saveBackup: "Kayıt yedekleme",
       download: "İndirme",
       watching: "Film",
+      watchingDownload: "İnerken izlenen film",
     },
   },
   /** The title bar's notice history (Step 16.11). */

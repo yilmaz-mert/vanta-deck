@@ -49,7 +49,7 @@ pub fn files(folder: &Path, files: Vec<Listed>) -> AppResult<Vec<PlayFile>> {
 }
 
 /// `None`: a name Windows would read as something else, or a link on the way.
-fn place(folder: &Path, listed: &str) -> Option<PathBuf> {
+pub fn place(folder: &Path, listed: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = listed.split('/').collect();
     let (name, inside) = parts.split_last().filter(|_| parts.iter().all(|part| paths::is_safe_part(part)))?;
     let mut path = folder.to_path_buf();

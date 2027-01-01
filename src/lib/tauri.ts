@@ -100,7 +100,7 @@ export interface GlobalShortcutStatus {
 }
 
 /** `busy::BusyKind` — what the app can be in the middle of. */
-export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "gameRemoval" | "saveRestore" | "saveBackup" | "uninstaller" | "download" | "watching";
+export type BusyKind = "game" | "install" | "setupWizard" | "gameMove" | "gameRemoval" | "saveRestore" | "saveBackup" | "uninstaller" | "download" | "watching" | "watchingDownload";
 
 /** `busy::BusyItem` */
 export interface BusyItem {
@@ -942,14 +942,16 @@ export interface TorrentProgress {
   sessionBytes: number;
 }
 
-/** `model::Waiting` — why a running download gets nothing, as far as the engine sees. */
+/** `model::Waiting` — why a download gets nothing, as far as the engine sees. */
 export type Waiting =
   /** Connected to nobody. */
   | "nobody"
   /** Nobody among those connected has all of it. */
   | "incomplete"
   /** Connected to someone who has all of it, and still nothing comes. */
-  | "noData";
+  | "noData"
+  /** Paused by Vanta Deck: a film that is watched while it arrives comes first. */
+  | "film";
 
 /** `model::TorrentRow` */
 export interface TorrentRow {
@@ -967,7 +969,7 @@ export interface TorrentRow {
   uploadSpeed: number;
   uploadedBytes: number;
   etaSecs: number | null;
-  /** Running, but nothing has come for about five minutes; `null` = it gets data, or does not run. */
+  /** Running, but nothing has come for about five minutes, or it makes way for a film; `null` = it gets data, or does not run. */
   waiting: Waiting | null;
   error: DownloadFailure | null;
   /** Piece map in 96 bins, each 0–100 (% of its pieces present); empty once finished. */
@@ -1137,6 +1139,24 @@ export interface Episode {
   duration: number | null;
   watched: boolean;
   playing: boolean;
+  /** While it arrives. */
+  coming: Coming | null;
+}
+
+/** `player::flow::Flow`: can it be watched to its end without a break? `unknown`: nobody knows how long it is, or nothing comes right now. */
+export type Flow = { kind: "now" } | { kind: "in"; seconds: number } | { kind: "tooSlow" } | { kind: "unknown" };
+
+/** `player::model::ComingFetch`: how its download stands. */
+export type ComingFetch = "arriving" | "nobody" | "offline" | "paused" | "gameMode" | "makesWay" | "checking" | "failed";
+
+/** `player::model::Coming`. */
+export interface Coming {
+  /** What is there, each from and to between 0 and 1. */
+  parts: [number, number][];
+  flow: Flow;
+  fetch: ComingFetch;
+  /** The user wants to hear once it can be watched without a break. */
+  called: boolean;
 }
 
 /** `player::model::Episodes`. */
@@ -1173,8 +1193,15 @@ export interface PlayerState {
   /** Why the last setup failed. */
   problem: { message: string; code: ErrorCode | null } | null;
   playing: { infoHash: string; id: string; title: string; paused: boolean } | null;
+  /** The film that waits for its first picture while it still arrives. */
+  preparing: string | null;
   settings: PlayerSettings;
 }
+
+/** `player::model::CallNote`: what the player says without being asked. `failed`: it was asked for a while ago and did not open after all. */
+export type PlayerNote =
+  | { kind: "ready"; infoHash: string; id: string; title: string }
+  | { kind: "failed"; infoHash: string; id: string; title: string; problem: { message: string; code: ErrorCode | null } };
 
 /** `model::DeletedSetup`. */
 export interface DeletedSetup {
@@ -2442,6 +2469,7 @@ interface Commands {
   player_install: { args: NoArgs; result: null };
   player_episodes: { args: { download: DownloadRef }; result: Episodes };
   player_play: { args: { download: DownloadRef; id: string | null }; result: null };
+  player_call: { args: { download: DownloadRef; id: string; on: boolean }; result: null };
   set_player_settings: { args: { settings: Partial<PlayerSettings> }; result: PlayerState };
   torrent_verify_setup: { args: { id: number }; result: VerifyReport };
   torrent_install_probe: { args: { id: number; target: string }; result: ProbeReport };
@@ -2980,6 +3008,8 @@ export const ipc = {
     episodes: (download: DownloadRef) => call("player_episodes", { download }),
     /** Opens one where it was left, or the one that is next (`null`); `player.setupNeeded` = `install` has to run first. Comes back once the picture is there. */
     play: (download: DownloadRef, id: string | null) => call("player_play", { download, id }),
+    /** "Tell me when it is ready" for a video that arrives (`events.onPlayerNote`), or no more. */
+    call: (download: DownloadRef, id: string, on: boolean) => call("player_call", { download, id, on }),
     setSettings: (settings: Partial<PlayerSettings>) => call("set_player_settings", { settings }),
   },
   clawdstage: {
@@ -3104,6 +3134,13 @@ function isPlayerState(p: unknown): p is PlayerState {
   return isRecord(p) && typeof p.available === "boolean" && typeof p.ready === "boolean" && (p.step === null || isRecord(p.step)) && (p.playing === null || isRecord(p.playing)) && isRecord(p.settings) && Array.isArray(p.settings.audio) && Array.isArray(p.settings.subtitles);
 }
 
+/** Mirrors `player::NOTE_EVENT`. */
+const PLAYER_NOTE_EVENT = "vanta://player-note";
+
+function isPlayerNote(p: unknown): p is PlayerNote {
+  return isRecord(p) && typeof p.infoHash === "string" && typeof p.id === "string" && typeof p.title === "string" && (p.kind === "ready" || (p.kind === "failed" && isRecord(p.problem) && typeof p.problem.message === "string"));
+}
+
 /** Mirrors `catalog::covers::COVERS_UPDATED_EVENT`. */
 const CATALOG_COVERS_UPDATED_EVENT = "vanta://catalog-covers-updated";
 
@@ -3187,7 +3224,8 @@ export type MissedEvent =
   | { kind: "automationNotice"; payload: AutomationNotice }
   | { kind: "libraryPresence"; payload: LibraryPresence }
   | { kind: "torrentCompleted"; payload: CompletedUpdate }
-  | { kind: "installProgress"; payload: InstallProgress };
+  | { kind: "installProgress"; payload: InstallProgress }
+  | { kind: "playerNote"; payload: PlayerNote };
 
 function readMissed(entry: unknown): MissedEvent | null {
   if (!isRecord(entry)) return null;
@@ -3207,6 +3245,8 @@ function readMissed(entry: unknown): MissedEvent | null {
       return isCompletedUpdate(p) ? { kind: "torrentCompleted", payload: p } : null;
     case INSTALL_PROGRESS_EVENT:
       return isInstallProgress(p) ? { kind: "installProgress", payload: p } : null;
+    case PLAYER_NOTE_EVENT:
+      return isPlayerNote(p) ? { kind: "playerNote", payload: p } : null;
     default:
       return null;
   }
@@ -3361,6 +3401,7 @@ const isBusyKind = oneOf<BusyKind>({
   uninstaller: true,
   download: true,
   watching: true,
+  watchingDownload: true,
 });
 
 function isBusyItem(p: unknown): p is BusyItem {
@@ -3402,7 +3443,7 @@ function isUpdateStatus(p: unknown): p is UpdateStatus {
 
 const isDownloadFailure = oneOf<DownloadFailure>({ diskFull: true, driveMissing: true, notLoaded: true, other: true });
 
-const isWaiting = oneOf<Waiting>({ nobody: true, incomplete: true, noData: true });
+const isWaiting = oneOf<Waiting>({ nobody: true, incomplete: true, noData: true, film: true });
 
 const isTorrentStatus = oneOf<TorrentStatus>({
   checking: true,
@@ -3699,6 +3740,12 @@ export const events = {
     isTauri()
       ? listen<unknown>(PLAYER_STATE_EVENT, (e) => {
           if (isPlayerState(e.payload)) handler(e.payload);
+        })
+      : Promise.resolve(noopUnlisten),
+  onPlayerNote: (handler: (note: PlayerNote) => void): Promise<UnlistenFn> =>
+    isTauri()
+      ? listen<unknown>(PLAYER_NOTE_EVENT, (e) => {
+          if (isPlayerNote(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
   onCatalogCoversUpdated: (handler: (cover: CatalogCover) => void): Promise<UnlistenFn> =>

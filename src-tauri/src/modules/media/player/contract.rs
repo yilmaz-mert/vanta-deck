@@ -22,6 +22,10 @@ pub enum Request<'a> {
     Open(Open<'a>),
     /// What comes after the film `id` has arrived meanwhile.
     Next { id: &'a str, next: Next },
+    AddSubtitle(SideSubtitle),
+    /// Why the film waits. What of it is there we show ourselves: over there
+    /// `ranges` has no use yet, and so no unit.
+    Availability { id: &'a str, ranges: [(f64, f64); 0], reason: Wait },
     /// We have written these positions down.
     Forget { ids: Vec<&'a str> },
     Close,
@@ -60,6 +64,21 @@ pub struct Open<'a> {
 pub enum Source<'a> {
     /// A whole file.
     File { path: &'a Path },
+    /// One that arrives, from our own server.
+    Stream { url: &'a str, headers: [(&'a str, &'a str); 1] },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Wait {
+    Unknown,
+    Arriving { peers: u32, seconds: Option<u32> },
+    Nobody,
+    Paused,
+    GameMode,
+    SpeedLimit,
+    Offline,
+    Checking,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -122,6 +141,12 @@ pub enum Event {
         audio: Option<Track>,
         subtitle: Option<Track>,
     },
+    /// `seek_age`: so many seconds ago somebody went elsewhere, and it still waits.
+    Buffering {
+        id: String,
+        #[serde(default)]
+        seek_age: Option<f64>,
+    },
     SettingsChanged {
         hdr: Hdr,
         subtitle_scale: f64,
@@ -162,6 +187,12 @@ pub struct Track {
     pub language: Option<String>,
     #[serde(default)]
     pub selected: bool,
+    /// A subtitle file beside the film.
+    #[serde(default)]
+    pub external: bool,
+    /// Only the foreign speech.
+    #[serde(default)]
+    pub forced: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -214,6 +245,19 @@ mod tests {
             serde_json::to_value(Request::Settings(settings))?,
             json!({ "type": "settings", "ui": "tr", "audio": [], "subtitles": ["none"], "hdr": "off", "subtitleScale": 1.0, "subtitlePosition": 100.0, "mediaControls": true })
         );
+        assert_eq!(
+            serde_json::to_value(Source::Stream { url: "http://127.0.0.1:4711/film", headers: [("X-Emaki", "s")] })?,
+            json!({ "kind": "stream", "url": "http://127.0.0.1:4711/film", "headers": [["X-Emaki", "s"]] })
+        );
+        assert_eq!(
+            serde_json::to_value(Request::Availability { id: "42", ranges: [], reason: Wait::Arriving { peers: 3, seconds: Some(9) } })?,
+            json!({ "type": "availability", "id": "42", "ranges": [], "reason": { "kind": "arriving", "peers": 3, "seconds": 9 } })
+        );
+        assert_eq!(serde_json::to_value(Wait::GameMode)?, json!({ "kind": "gameMode" }));
+        assert_eq!(
+            serde_json::to_value(Request::AddSubtitle(SideSubtitle { path: r"C:\a.srt".into(), language: Some("tr".into()), title: None }))?,
+            json!({ "type": "addSubtitle", "path": r"C:\a.srt", "language": "tr", "title": null })
+        );
         assert_eq!(serde_json::to_value(Request::PrepareEngine)?, json!({ "type": "prepareEngine" }));
         assert_eq!(serde_json::to_value(Request::Forget { ids: vec!["1"] })?, json!({ "type": "forget", "ids": ["1"] }));
         Ok(())
@@ -227,12 +271,14 @@ mod tests {
             Event::Ready { contract: 1, version: "0.1.0".into(), engine: EngineState::Missing, kept: vec![Kept { id: "a".into(), position: 1.5, duration: None, watched: true, at: 9 }] }
         );
         assert_eq!(read(json!({ "type": "settingsChanged", "hdr": "off", "subtitleScale": 1.2, "subtitlePosition": 90.0 }))?, Event::SettingsChanged { hdr: Hdr::Off, subtitle_scale: 1.2, subtitle_position: 90.0 });
-        assert_eq!(read(json!({ "type": "tracksChanged", "id": "a", "audio": { "id": 1, "kind": "audio", "language": "ja" }, "subtitle": null }))?, Event::TracksChanged { id: "a".into(), audio: Some(Track { id: 1, kind: TrackKind::Audio, language: Some("ja".into()), selected: false }), subtitle: None });
-        let sub = Track { id: 2, kind: TrackKind::Sub, language: None, selected: true };
-        let tracks = json!([{ "id": 1, "kind": "video", "language": null, "selected": false }, { "id": 2, "kind": "sub", "language": null, "selected": true }]);
-        assert_eq!(read(json!({ "type": "opened", "id": "a", "duration": 2.0, "tracks": tracks }))?, Event::Opened { id: "a".into(), duration: Some(2.0), tracks: vec![Track { id: 1, kind: TrackKind::Other, language: None, selected: false }, sub] });
+        assert_eq!(read(json!({ "type": "tracksChanged", "id": "a", "audio": { "id": 1, "kind": "audio", "language": "ja" }, "subtitle": null }))?, Event::TracksChanged { id: "a".into(), audio: Some(Track { id: 1, kind: TrackKind::Audio, language: Some("ja".into()), selected: false, external: false, forced: false }), subtitle: None });
+        let sub = Track { id: 2, kind: TrackKind::Sub, language: None, selected: true, external: true, forced: false };
+        let tracks = json!([{ "id": 1, "kind": "video", "language": null, "selected": false }, { "id": 2, "kind": "sub", "language": null, "selected": true, "external": true }]);
+        assert_eq!(read(json!({ "type": "opened", "id": "a", "duration": 2.0, "tracks": tracks }))?, Event::Opened { id: "a".into(), duration: Some(2.0), tracks: vec![Track { id: 1, kind: TrackKind::Other, language: None, selected: false, external: false, forced: false }, sub] });
         assert_eq!(read(json!({ "type": "windowClosed" }))?, Event::WindowClosed);
-        assert_eq!(read(json!({ "type": "buffering", "id": "a", "waiting": true, "position": 1.0 }))?, Event::Unknown);
+        assert_eq!(read(json!({ "type": "buffering", "id": "a", "waiting": true, "position": 1.0, "seekAge": 0.5 }))?, Event::Buffering { id: "a".into(), seek_age: Some(0.5) });
+        assert_eq!(read(json!({ "type": "buffering", "id": "a", "waiting": false, "position": 1.0, "seekAge": null }))?, Event::Buffering { id: "a".into(), seek_age: None });
+        assert_eq!(read(json!({ "type": "probed", "id": "a" }))?, Event::Unknown);
         Ok(())
     }
 }

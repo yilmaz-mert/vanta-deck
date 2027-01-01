@@ -39,10 +39,10 @@ mod tests {
 
     #[test]
     fn everything_but_a_download_is_waited_for() {
-        use BusyKind::{Download, Game, GameMove, GameRemoval, Install, SaveBackup, SaveRestore, SetupWizard, Uninstaller, Watching};
-        let all = [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Download, Watching];
+        use BusyKind::{Download, Game, GameMove, GameRemoval, Install, SaveBackup, SaveRestore, SetupWizard, Uninstaller, Watching, WatchingDownload};
+        let all = [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Download, Watching, WatchingDownload];
         let waiting: Vec<BusyKind> = blockers(all.iter().map(|kind| item(*kind)).collect()).into_iter().map(|i| i.kind).collect();
-        assert_eq!(waiting, [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Watching]);
+        assert_eq!(waiting, [Game, Install, SetupWizard, GameMove, GameRemoval, Uninstaller, SaveRestore, SaveBackup, Watching, WatchingDownload]);
         assert!(blockers(vec![item(Download), item(Download)]).is_empty(), "downloads resume after the restart");
         assert!(blockers(Vec::new()).is_empty());
     }

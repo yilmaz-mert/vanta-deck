@@ -1,6 +1,6 @@
 //! What the player remembers (`player_*` tables): the place in every film,
-//! the languages picked for a download, and the settings. No title and no
-//! path is in it.
+//! the languages picked for a download, the settings, and the films somebody
+//! waits for. No title is in it, and no path but a waiting film's name in its download.
 
 use std::collections::HashMap;
 
@@ -83,6 +83,31 @@ pub fn choose(c: &Connection, series: &str, choice: &Choice) -> AppResult<()> {
     Ok(())
 }
 
+/// A film somebody wants to be told of once it can be watched without a break.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub film: String,
+    pub info_hash: String,
+    pub listed: String,
+}
+
+/// The oldest first.
+pub fn calls(c: &Connection) -> AppResult<Vec<Call>> {
+    let mut stmt = c.prepare("SELECT film, info_hash, listed FROM player_calls ORDER BY at, film")?;
+    let rows = stmt.query_map([], |r| Ok(Call { film: r.get(0)?, info_hash: r.get(1)?, listed: r.get(2)? }))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn call(c: &Connection, call: &Call, at: i64) -> AppResult<()> {
+    c.execute("INSERT INTO player_calls (film, info_hash, listed, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (film) DO NOTHING", params![call.film, call.info_hash, call.listed, at])?;
+    Ok(())
+}
+
+pub fn end_call(c: &Connection, film: &str) -> AppResult<()> {
+    c.execute("DELETE FROM player_calls WHERE film = ?1", [film])?;
+    Ok(())
+}
+
 /// The settings, and whether both programs were here the last time.
 pub fn settings(c: &Connection) -> AppResult<(PlayerSettings, bool)> {
     let list = |text: String| text.split(',').filter(|part| !part.is_empty()).map(str::to_owned).collect();
@@ -136,6 +161,20 @@ mod tests {
             assert_eq!(places(c, ["b"].into_iter())?.get("b").map(|place| place.finished), Some(true));
             put(c, "c", reached(100.0, Some(100.0), true, false), 1)?;
             assert_eq!(places(c, ["c"].into_iter())?.get("c").map(|place| (place.finished, place.watched)), Some((true, false)));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_film_is_called_for_once() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            let of = |film: &str| Call { film: film.into(), info_hash: "ab".into(), listed: format!("{film}.mkv") };
+            call(c, &of("b"), 1)?;
+            call(c, &of("a"), 2)?;
+            call(c, &of("b"), 3)?;
+            assert_eq!(calls(c)?, [of("b"), of("a")], "in the order they were asked for");
+            end_call(c, "b")?;
+            assert_eq!(calls(c)?, [of("a")]);
             Ok(())
         })
     }

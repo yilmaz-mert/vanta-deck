@@ -17,6 +17,8 @@ use super::model::{SpeedSample, TorrentProgress, TorrentRow, TorrentStatus};
 
 /// What the chart shows, one sample a second (`HISTORY_SECONDS` in the frontend).
 const HISTORY_SECONDS: usize = 60;
+/// How much one second changes the evened out speed: about the last quarter of a minute counts.
+const PACE: f64 = 0.12;
 
 #[derive(Debug, Clone, Copy)]
 struct Known {
@@ -31,6 +33,8 @@ pub struct Meter {
     downloaded: u64,
     /// Oldest first.
     history: VecDeque<SpeedSample>,
+    /// Bytes a second of each running download, evened out.
+    paces: HashMap<usize, f64>,
 }
 
 impl Meter {
@@ -76,9 +80,29 @@ impl Meter {
         self.known.get(&id).map(|known| known.total_bytes.saturating_sub(known.progress_bytes))
     }
 
+    /// How fast download `id` comes, without the jumps of the moment: a film is
+    /// planned by it. 0 while it does not run.
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a speed")]
+    pub fn pace(&self, id: usize) -> u64 {
+        self.paces.get(&id).map_or(0, |pace| *pace as u64)
+    }
+
+    #[expect(clippy::cast_precision_loss, reason = "a speed")]
+    fn keep_pace(&mut self, rows: &[TorrentRow]) {
+        let running = rows.iter().filter(|row| row.status == TorrentStatus::Downloading).map(|row| (row.id, row.download_speed as f64));
+        self.paces = running
+            .map(|(id, now)| {
+                // It gets there from its first bytes, not from nothing.
+                let before = self.paces.get(&id).copied().filter(|before| *before > 0.0).unwrap_or(now);
+                (id, before + (now - before) * PACE)
+            })
+            .collect();
+    }
+
     /// A second passed with these downloads: one more sample. The chart begins
     /// with the first one that runs and starts over once the list is empty.
     pub fn second(&mut self, rows: &[TorrentRow]) {
+        self.keep_pace(rows);
         if rows.is_empty() {
             self.history.clear();
             return;
@@ -126,6 +150,25 @@ mod tests {
             content: None,
             install_plan: None,
         }
+    }
+
+    #[test]
+    fn a_speed_is_evened_out_and_ends_with_the_download() {
+        let mut meter = Meter::default();
+        let running = |speed| [TorrentRow { download_speed: speed, ..row(1, TorrentStatus::Downloading, 1, 9) }];
+        meter.second(&running(0));
+        assert_eq!(meter.pace(1), 0);
+        meter.second(&running(1000));
+        assert_eq!(meter.pace(1), 1000, "from the first bytes on");
+        meter.second(&running(0));
+        assert_eq!(meter.pace(1), 880, "one empty second is no standstill");
+        for _ in 0..60 {
+            meter.second(&running(0));
+        }
+        assert!(meter.pace(1) < 1);
+        meter.second(&running(500));
+        meter.second(&[row(1, TorrentStatus::Paused, 1, 9)]);
+        assert_eq!((meter.pace(1), meter.pace(2)), (0, 0));
     }
 
     fn shown(rows: &[TorrentRow]) -> Vec<(u64, u64, bool)> {

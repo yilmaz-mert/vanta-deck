@@ -6,9 +6,10 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { getT } from "@/i18n";
-import { type DownloadRef, type Episodes, errorMessage, events, IpcCallError, ipc, type PlayerSettings, type PlayerState } from "@/lib/tauri";
+import { type DownloadRef, type Episodes, errorMessage, events, IpcCallError, ipc, type PlayerNote, type PlayerSettings, type PlayerState } from "@/lib/tauri";
+import { describeError } from "@/lib/error-text";
 import { everyWhileVisible } from "@/lib/visible-interval";
-import { notify } from "./notices";
+import { type Notice, notify } from "./notices";
 
 /** A video to open. Without `id` it is the one that is next in the download. */
 export interface Wanted {
@@ -53,7 +54,7 @@ function show(state: PlayerState): void {
   came += 1;
   usePlayer.setState((s) => {
     const [was, now] = [s.state?.playing ?? null, state.playing];
-    const same = was?.id === now?.id && was?.paused === now?.paused;
+    const same = was?.id === now?.id && was?.paused === now?.paused && (s.state?.preparing ?? null) === state.preparing;
     return { state, revision: same ? s.revision : s.revision + 1 };
   });
 }
@@ -64,6 +65,7 @@ let initialized = false;
 export function ensurePlayer(): void {
   if (initialized) return;
   initialized = true;
+  void events.onPlayerNote((note) => notify(noteNotice(note)));
   // An answer that is older than an event does not take its place.
   void events.onPlayerState(show).then(async () => {
     const before = came;
@@ -87,6 +89,26 @@ export async function watch(film: Wanted): Promise<void> {
     else notify({ tone: "error", title: getT().player.notices.failed, message: errorMessage(e) });
   } finally {
     usePlayer.setState({ opening: null });
+  }
+}
+
+/** A film somebody waited for can be watched, or one did not open after all. Also for what happened while the window slept. */
+export function noteNotice(note: PlayerNote): Omit<Notice, "id"> {
+  const m = getT();
+  const n = m.player.notices;
+  const film: Wanted = { download: { kind: "hash", id: note.infoHash }, id: note.id };
+  // It plays by itself, so a game that runs holds it back.
+  if (note.kind === "ready") return { tone: "success", title: n.canWatch(note.title), message: n.canWatchHint, kind: "other", subject: note.title, action: { label: m.player.watch, run: () => void watch(film) } };
+  return { tone: "error", title: n.failedFor(note.title), message: describeError(note.problem.message, note.problem.code, m) };
+}
+
+/** "Tell me when it is ready", or no more. */
+export async function callWhenReady(download: DownloadRef, id: string, on: boolean): Promise<void> {
+  try {
+    await ipc.player.call(download, id, on);
+    usePlayer.setState((s) => ({ revision: s.revision + 1 }));
+  } catch (e) {
+    notify({ tone: "error", title: getT().player.notices.callFailed, message: errorMessage(e) });
   }
 }
 

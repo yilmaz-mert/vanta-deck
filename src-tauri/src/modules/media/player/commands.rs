@@ -33,6 +33,12 @@ pub async fn player_play(player: State<'_, Films>, download: DownloadRef, id: Op
     player.play(download, id).await
 }
 
+/// "Tell me when it is ready" for a film that still arrives, or no more.
+#[tauri::command]
+pub async fn player_call(player: State<'_, Films>, download: DownloadRef, id: String, on: bool) -> AppResult<()> {
+    player.call(download, id, on).await
+}
+
 #[tauri::command]
 pub async fn set_player_settings(player: State<'_, Films>, settings: PlayerSettingsPatch) -> AppResult<PlayerState> {
     player.set_settings(settings).await
