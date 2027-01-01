@@ -87,6 +87,11 @@ workspace = true
 # 0.2.3: `vanta-webview-memory`, lints of its own too: `unsafe` in one function. No other package has any.
 [workspace]
 members = ["crates/vanta-dpi-service", "crates/vanta-hw-service", "crates/vanta-webview-memory"]
+exclude = ["vendor/librqbit"]
+
+# Films that are watched while they arrive: the released 9.1.0 with a few changed lines (vendor/librqbit/VANTA.md).
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
