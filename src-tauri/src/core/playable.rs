@@ -48,6 +48,8 @@ pub enum DownloadRef {
 pub struct Playable {
     pub info_hash: String,
     pub name: String,
+    /// Other films lie beside this one: only what is named after it is its own.
+    pub shares_folder: bool,
     /// What the user chose to download and can be played or read beside it, as
     /// the torrent lists it.
     pub files: Vec<PlayFile>,
@@ -169,6 +171,12 @@ pub struct Listing {
     /// The list of downloads was read. Before that, one that is not in here
     /// may still come.
     pub ready: bool,
+    /// Where films are downloaded to, if the user set such a folder. What lies
+    /// in it beside the downloads belongs to the library too.
+    pub film_folder: Option<PathBuf>,
+    /// The folders of every download and of whatever is being put in its place,
+    /// films or not: what is in them is not the library's to find.
+    pub taken: Vec<PathBuf>,
 }
 
 /// The module that downloads.
@@ -193,6 +201,9 @@ pub trait Shelf: Send + Sync + 'static {
     fn spellings(&self, folder: &Path) -> Vec<(PathBuf, PathBuf)>;
     /// A folder is somewhere else now. Blocking.
     fn moved(&self, from: &Path, to: &Path);
+    /// Files of a download that is no more which nobody chose: the engine made
+    /// them, and they have their full length though they are no films. Blocking.
+    fn left_behind(&self, rest: &Playable);
 }
 
 #[derive(Clone)]
@@ -252,6 +263,13 @@ impl PlayableFiles {
         }
     }
 
+    /// [`Shelf::left_behind`].
+    pub fn left_behind(&self, rest: &Playable) {
+        if let Some(shelf) = self.shelf() {
+            shelf.left_behind(rest);
+        }
+    }
+
     /// Something of a film came, went, or is somewhere else.
     pub fn changed(&self) {
         self.changed.send_modify(|count| *count = count.wrapping_add(1));
@@ -298,7 +316,7 @@ mod tests {
     struct Says(fn(&DownloadRef) -> AppResult<Playable>);
 
     fn named(name: &str) -> Playable {
-        Playable { info_hash: "ab".into(), name: name.into(), files: Vec::new() }
+        Playable { info_hash: "ab".into(), name: name.into(), shares_folder: false, files: Vec::new() }
     }
 
     impl Supply for Says {
@@ -317,6 +335,7 @@ mod tests {
     struct Kept;
 
     impl Shelf for Kept {
+        fn left_behind(&self, _: &Playable) {}
         fn of(&self, _: &str) -> AppResult<Playable> {
             Ok(named("kept"))
         }

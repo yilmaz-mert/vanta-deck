@@ -30,6 +30,7 @@ type PlainClawdstageText = { [K in keyof ClawdstageTexts]: ClawdstageTexts[K] ex
 
 type CatalogToolTexts = Messages["errors"]["catalogTool"];
 type PlayerTexts = Messages["errors"]["player"];
+type MediaTexts = Messages["errors"]["media"];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
@@ -372,6 +373,10 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "player.cannotPlay":
     case "player.settings":
       return e.player[coded.code.slice("player.".length) as keyof PlayerTexts];
+    case "media.notReady":
+    case "media.folderMissing":
+    case "media.folderSystem":
+      return e.media[coded.code.slice("media.".length) as keyof MediaTexts];
     case "clawdstage.notReady":
       return withValue("secs", e.clawdstage.notReady);
     case "clawdstage.busy":

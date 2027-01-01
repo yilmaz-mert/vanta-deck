@@ -10,6 +10,8 @@
 
 use sha2::{Digest, Sha256};
 
+use crate::core::title::plain_key;
+
 /// The name of a file for good: the same after a move, a restart and another
 /// download of the same torrent. Says nothing about the film.
 pub fn id_of(info_hash: &str, listed: &str) -> String {
@@ -45,6 +47,47 @@ const SPECIALS: &[&str] = &["special", "specials", "ova", "ovas", "oad", "özel 
 
 fn is_special_folder(folder: &str) -> bool {
     SPECIALS.contains(&plain(folder).trim().to_lowercase().as_str())
+}
+
+/// Folders beside a film that hold its subtitles.
+const SUBTITLES: &[&str] = &["sub", "subs", "subtitle", "subtitles", "vobsub", "vobsubs", "altyazı", "altyazi", "altyazılar", "altyazilar"];
+
+/// The folder a film or a show has for itself, from the one `dir` (parts with
+/// `/`) its file is in: up from a season, the subtitles and what was made about it.
+pub fn home_of(dir: &str) -> &str {
+    let mut end = 0;
+    for part in dir.split('/') {
+        if is_aside_folder(part) || SUBTITLES.contains(&part.to_lowercase().as_str()) {
+            break;
+        }
+        end += part.len() + usize::from(end > 0);
+    }
+    let mut home = dir.get(..end).unwrap_or(dir);
+    while !home.is_empty() {
+        let (before, last) = home.rsplit_once('/').unwrap_or(("", home));
+        if season_folder(last).is_none() {
+            break;
+        }
+        home = before;
+    }
+    home
+}
+
+/// Which season a folder is that says nothing else; `None`: it has a name of its own.
+pub fn season_folder(name: &str) -> Option<String> {
+    if is_special_folder(name) {
+        return Some("S00".into());
+    }
+    let name = plain(name);
+    let words: Vec<&str> = name.split(' ').collect();
+    matches!(season_at(&words), Some((0, Some(_)))).then_some(name.clone())
+}
+
+/// It is called after the show `key` (`The Show - Special`).
+pub fn is_called_after(title: &str, key: &str) -> bool {
+    let title = plain(title);
+    let words: Vec<&str> = title.split(' ').collect();
+    (1..=words.len()).any(|end| words.get(..end).is_some_and(|words| plain_key(&words.join(" ")) == key))
 }
 
 /// Made about the film, by the folder it is in.
@@ -141,6 +184,11 @@ fn year(word: &str) -> Option<u32> {
     word.parse().ok().filter(|year| word.len() == 4 && (1900..=2035).contains(year))
 }
 
+/// The file is a number and nothing else: an episode only if what is around it says so.
+pub fn bare_number(listed: &str) -> Option<u32> {
+    counted(&plain(stem(listed)))
+}
+
 pub fn digits(text: &str) -> usize {
     text.bytes().take_while(u8::is_ascii_digit).count()
 }
@@ -184,12 +232,18 @@ pub struct Named {
     pub hdr: Option<&'static str>,
     /// Of the sound, as far as somebody wrote it down.
     pub languages: Vec<&'static str>,
+    /// It is called like a film or an episode: it says which one, its year, or
+    /// how it was made. `Holiday.mp4` is not.
+    pub sure: bool,
 }
 
 /// Words of [`MAKING`] that a title can have too: `Charlotte's Web`, `Dual`.
 const MAYBE_TITLE: &[&str] = &["web", "dual", "multi", "extended", "proper", "repack", "unrated", "dvd", "4k"];
 
 const EPISODE_WORDS: &[&str] = &["episode", "ep", "bölüm", "bolum"];
+
+/// Folders with a year behind them that are no film: `Movies 2024`. As [`plain_key`] gives them.
+const SHELVES: &[&str] = &["movies", "movie", "films", "film", "filmler", "filmlerim", "videos", "video", "videolar", "videolarim", "series", "diziler", "downloads", "indirilenler"];
 
 struct Mark {
     /// The word it begins with: what is before it is the show.
@@ -219,18 +273,22 @@ pub fn read(pack: &str, listed: &str, alone: bool) -> Named {
         named.season = mark.season.or(folder_season).or(pack_season);
         named.episode = Some(mark.from);
         named.episode_to = Some(mark.to).filter(|to| *to > mark.from);
+        named.sure = true;
         words.iter().skip(mark.after).position(|word| is_surely_making(word)).map(|at| at + mark.after)
     } else {
         let (title, year, begun) = film_in(&words);
         (named.title, named.year) = (title, year.or_else(|| bracketed_year(stem(listed))));
-        // `abc.mkv` in `Some.Film.2019.1080p`.
+        // `abc.mkv` in `Some.Film.2019.1080p`, but not in `Movies 2024`. Of
+        // several only those that are called like the folder.
         if named.year.is_none()
-            && alone
             && let (title, Some(year), _) = film_in(&around)
+            && let key = plain_key(&title)
             && !title.is_empty()
+            && (key == plain_key(&named.title) || (alone && !SHELVES.contains(&key.as_str())))
         {
             (named.title, named.year) = (title, Some(year));
         }
+        named.sure = named.year.is_some() || begun.is_some();
         begun
     };
     if let Some(begun) = begun {
@@ -270,10 +328,12 @@ fn mark(words: &[&str], season_known: bool, alone: bool) -> Option<Mark> {
             return Some(Mark { at: season.map_or(at, |(at, _)| at), after, season: season.and_then(|(_, season)| season), from, to: from });
         }
     }
-    // `Season 1/02 - Name.mkv`; `300.mkv` alone is a film.
+    // `Season 1/02 - Name.mkv`, also as the only one of it; `300.mkv` alone is a film.
     let first = number(0).filter(|_| words.first().is_some_and(|word| trimmed(word).len() <= 3))?;
     let only = words.len() == 1 && !alone;
-    (only || (season_known && !alone)).then_some(Mark { at: 0, after: 1, season: None, from: first, to: first })
+    // `90.Day.Show.S05.Special.mkv` alone: that season is its own word, the number its title's.
+    let season_known = season_known && !(alone && season_at(words).is_some());
+    (only || season_known).then_some(Mark { at: 0, after: 1, season: None, from: first, to: first })
 }
 
 /// A number that counts episodes: no year, and no height of a picture.
@@ -516,6 +576,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_film_has_a_folder_of_its_own() {
+        for (dir, home) in [
+            ("", ""),
+            ("Films/Some Film (2019)", "Films/Some Film (2019)"),
+            ("Show/Season 1", "Show"),
+            ("Show/2. Sezon", "Show"),
+            ("Show/S01 1080p", "Show"),
+            ("Show/Season 1/Özel Bölümler", "Show"),
+            ("Show/Subs/Show.S01E01", "Show"),
+            ("Show/Season 1/Altyazı", "Show"),
+            ("Film/Extras/Talks", "Film"),
+            ("Show S01", "Show S01"),
+            ("Season 1", ""),
+            ("Season of the Fox (2011)", "Season of the Fox (2011)"),
+        ] {
+            assert_eq!(home_of(dir), home, "{dir}");
+        }
+    }
+
+    #[test]
+    fn a_home_video_is_not_called_like_a_film() {
+        for (listed, sure) in [("Some.Film.2019.mkv", true), ("Some.Film.1080p.mkv", true), ("Show S01E02.mkv", true), ("Holiday.mp4", false), ("VID_20190412_101112.mp4", false), ("01 - Giriş.mp4", false)] {
+            assert_eq!(read("Videos", listed, false).sure, sure, "{listed}");
+        }
+    }
+
     /// Places of films hang on these for good: they were taken before this file was made.
     #[test]
     fn a_files_name_for_good_never_changes() {
@@ -590,6 +677,12 @@ mod tests {
             assert_eq!(told("x", listed, true), expected, "{listed}");
         }
         assert_eq!(told("Some.Film.2019.1080p.BluRay", "abc.mkv", true), "Some Film y2019", "the file says nothing");
+        assert_eq!(told("Movies 2024", "Some.Film.1080p.mkv", true), "Some Film", "the folder says nothing of it");
+        assert_eq!(told("Some Film (2019)", "Some.Film.1080p.mkv", false), "Some Film y2019", "another copy lies beside it");
+        for (name, expected) in [("90.Day.Show.S05.Tell.All.1080p.WEB", "90 Day Show S05 Tell All"), ("3.Seasons.in.Town.2009.1080p", "3 Seasons in Town y2009")] {
+            assert_eq!(told(name, &format!("{name}.mkv"), true), expected, "its own number");
+        }
+        assert_eq!(told("Show Name S02", "01 - Pilot.mkv", true), "Show Name s2 e1");
         assert_eq!(told("Three.Films.1999-2003", "First.Film.1999.mkv", false), "First Film y1999");
     }
 

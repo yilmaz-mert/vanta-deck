@@ -244,6 +244,12 @@
     "allow-media-merge",
     "allow-media-mark",
     "allow-media-place-file",
-    "allow-media-reveal"
+    "allow-media-reveal",
+    "allow-media-roots",
+    "allow-media-root-remove",
+    "allow-media-scan",
+    "allow-media-scan-cancel",
+    "allow-media-scan-add",
+    "allow-media-leave-out"
   ]
 }

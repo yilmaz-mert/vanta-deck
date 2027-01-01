@@ -15,9 +15,9 @@ use crate::core::test_support::{junction, scratch};
 use crate::modules::media::names::id_of;
 use crate::modules::media::player::Place;
 
-type Shared<T> = Arc<Mutex<T>>;
+pub(super) type Shared<T> = Arc<Mutex<T>>;
 
-fn of<T>(shared: &Shared<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn of<T>(shared: &Shared<T>) -> std::sync::MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -54,30 +54,40 @@ impl Stands for Player {
         }
         Ok(())
     }
+
+    fn carry(&self, from: &str, to: &str) -> AppResult<()> {
+        let mut places = of(&self.0);
+        if let Some(place) = places.get(from).cloned() {
+            places.entry(to.into()).or_insert(place);
+        }
+        Ok(())
+    }
 }
 
-struct Bench {
-    folder: PathBuf,
-    db: Db,
-    downloads: Shared<AppResult<Listing>>,
-    places: Shared<HashMap<String, Place>>,
-    films: PlayableFiles,
-    library: Library,
+pub(super) struct Bench {
+    pub(super) folder: PathBuf,
+    pub(super) db: Db,
+    pub(super) downloads: Shared<AppResult<Listing>>,
+    pub(super) places: Shared<HashMap<String, Place>>,
+    pub(super) films: PlayableFiles,
+    pub(super) library: Library,
+    /// The last look through a folder.
+    pub(super) scanned: Mutex<String>,
 }
 
 impl Bench {
-    fn new() -> AppResult<Self> {
+    pub(super) fn new() -> AppResult<Self> {
         let folder = scratch("media")?;
         let db = Db::open_in_memory()?;
         let (films, downloads, places) = (PlayableFiles::default(), Arc::new(Mutex::new(Ok(Listing { ready: true, ..Listing::default() }))), Shared::<HashMap<String, Place>>::default());
         films.answer_with(Downloads(downloads.clone()));
         let library = Library::open(db.clone(), films.clone(), Player(places.clone()), Box::new(|| 100))?;
         films.keep_with(library.clone());
-        Ok(Self { folder, db, downloads, places, films, library })
+        Ok(Self { folder, db, downloads, places, films, library, scanned: Mutex::default() })
     }
 
     /// A download with files that are there; `~` before a name: it still arrives.
-    fn downloads(&self, packs: &[(&str, &str, &[&str])]) -> AppResult<()> {
+    pub(super) fn downloads(&self, packs: &[(&str, &str, &[&str])]) -> AppResult<()> {
         let mut films = Vec::new();
         for (hash, name, listed) in packs {
             let mut files = Vec::new();
@@ -89,40 +99,40 @@ impl Bench {
                 let role = if Path::new(listed).extension().is_some_and(|ext| ext == "srt") { PlayRole::Subtitle } else { PlayRole::Video };
                 files.push(PlayFile { listed: listed.into(), path, bytes: 4, role, state });
             }
-            films.push(Playable { info_hash: (*hash).into(), name: (*name).into(), files });
+            films.push(Playable { info_hash: (*hash).into(), name: (*name).into(), shares_folder: false, files });
         }
-        *of(&self.downloads) = Ok(Listing { films, waiting: Vec::new(), ready: true });
+        *of(&self.downloads) = Ok(Listing { films, ready: true, ..Listing::default() });
         Ok(())
     }
 
-    async fn look(&self) {
+    pub(super) async fn look(&self) {
         let missing = self.library.sync(Vec::new()).await;
         if !missing.is_empty() {
             self.library.sync(missing).await;
         }
     }
 
-    fn stands(&self, hash: &str, listed: &str, position: f64, watched: bool, at: i64) {
+    pub(super) fn stands(&self, hash: &str, listed: &str, position: f64, watched: bool, at: i64) {
         of(&self.places).insert(id_of(hash, listed), Place { position, duration: Some(3000.0), finished: watched, watched, at });
     }
 
-    async fn cards(&self) -> AppResult<Vec<TitleCard>> {
+    pub(super) async fn cards(&self) -> AppResult<Vec<TitleCard>> {
         let mut cards = self.library.list().await?.titles;
         cards.sort_by(|a, b| (&a.name, a.year).cmp(&(&b.name, b.year)));
         Ok(cards)
     }
 
-    async fn names(&self) -> AppResult<Vec<String>> {
+    pub(super) async fn names(&self) -> AppResult<Vec<String>> {
         Ok(self.cards().await?.iter().map(|card| format!("{}{}", card.name, card.year.map(|year| format!(" ({year})")).unwrap_or_default())).collect())
     }
 
-    async fn page(&self, name: &str) -> AppResult<TitlePage> {
+    pub(super) async fn page(&self, name: &str) -> AppResult<TitlePage> {
         let card = self.cards().await?.into_iter().find(|card| card.name == name).ok_or_else(|| AppError::NotFound(name.into()))?;
         self.library.title(card.id).await
     }
 
     /// `S1E2`, `E28` or the file's name.
-    async fn next(&self, name: &str) -> AppResult<Option<String>> {
+    pub(super) async fn next(&self, name: &str) -> AppResult<Option<String>> {
         let next = self.page(name).await?.card.up_next;
         Ok(next.map(|next| match (next.season, next.episode, next.absolute) {
             (Some(season), Some(episode), _) => format!("S{season}E{episode}"),
@@ -131,7 +141,7 @@ impl Bench {
         }))
     }
 
-    fn end(self) -> AppResult<()> {
+    pub(super) fn end(self) -> AppResult<()> {
         Ok(std::fs::remove_dir_all(&self.folder)?)
     }
 }
@@ -270,7 +280,7 @@ fn in_season(to: &str, episode: Option<u32>, alike: bool) -> FilePlace {
     FilePlace { to: PlaceTo::Title { id: to.into() }, season: Some(1), episode, extra: false, alike }
 }
 
-fn facts(name: &str, year: Option<u32>, kind: Kind) -> TitleFacts {
+pub(super) fn facts(name: &str, year: Option<u32>, kind: Kind) -> TitleFacts {
     TitleFacts { name: name.into(), year, kind, anime: false }
 }
 
@@ -463,7 +473,7 @@ async fn nothing_is_lost_while_the_downloads_cannot_be_read() -> AppResult<()> {
     let bench = Bench::new()?;
     bench.downloads(&[("aa", "Film.2019", &["Film.2019.mkv", "~Other.Film.2020.mkv"])])?;
     bench.look().await;
-    for listing in [Err(AppError::Cancelled), Ok(Listing::default()), Ok(Listing { waiting: vec!["aa".into()], ready: true, films: Vec::new() })] {
+    for listing in [Err(AppError::Cancelled), Ok(Listing::default()), Ok(Listing { waiting: vec!["aa".into()], ready: true, ..Listing::default() })] {
         let read = listing.is_ok();
         *of(&bench.downloads) = listing;
         bench.look().await;
@@ -493,7 +503,7 @@ async fn nothing_that_runs_by_itself_changes_what_somebody_said() -> AppResult<(
     assert_eq!((page.card.ask, page.same_as.and_then(|other| other.year)), (Some(Ask::SameFilm), Some(2021)));
     bench.library.rename(dune.id.clone(), facts("Dune", None, Kind::Film)).await?;
 
-    packs.extend([("dd", "Show.S01E03", &["Show.S01E03.mkv"] as &[&str]), ("ee", "Dune", &["Dune.mkv"])]);
+    packs.extend([("dd", "Show.S01E03", &["Show.S01E03.mkv"] as &[&str]), ("ee", "Dune again", &["Dune.mkv"])]);
     for round in 0..3 {
         // Gone, back, and with what is new.
         bench.downloads(if round == 1 { &[] } else { &packs })?;

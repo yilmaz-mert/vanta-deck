@@ -7,7 +7,13 @@
 //!   and reports their folders to `core::held_folders`.
 //! - `commands::*` are the IPC surface (registered in `lib.rs`), `main` only.
 //! - Pushes `vanta://media-changed` when the list may have changed. What
-//!   changed is not said: whoever shows it asks again.
+//!   changed is not said: whoever shows it asks again. `vanta://media-scan`
+//!   says how far the look through a folder is.
+//!
+//! Beside the downloads it reads folders: the film folder of the downloads by
+//! itself, others once the user added them and saw what is in them. Nothing in
+//! a folder is moved, renamed or deleted, and a folder is read when the page is
+//! opened, at most every ten minutes.
 //!
 //! What a file's name says ([`names`](super::names)) is read again every time
 //! and never kept, only how long a film says it is (reading that takes a slow
@@ -19,13 +25,17 @@
 //! No path and no name of a film gets into the log or an event.
 //!
 //! Inside: `repo` (SQL) · `sync` (what the downloads hold against what is
-//! known; pure) · `group` (whose a file is; pure) · `view` (the list and the
+//! known; pure) · `scan` (films in folders that were in no download) ·
+//! `group` (whose a file is; pure) · `view` (the list and the
 //! pages; pure) · `service` · `model`.
 
 pub mod commands;
+#[cfg(test)]
+mod folder_tests;
 mod group;
 mod model;
 mod repo;
+mod scan;
 mod service;
 mod sync;
 #[cfg(test)]
@@ -48,6 +58,7 @@ pub use service::Library;
 use service::Stands;
 
 const CHANGED_EVENT: &str = "vanta://media-changed";
+const SCAN_EVENT: &str = "vanta://media-scan";
 /// Several changes come together.
 const SETTLE: Duration = Duration::from_millis(500);
 /// A file that is not there is looked for once more before it counts as gone.
@@ -60,6 +71,10 @@ impl Stands for Films {
 
     fn mark(&self, files: &[String], watched: bool) -> AppResult<()> {
         Films::mark(self, files, watched)
+    }
+
+    fn carry(&self, from: &str, to: &str) -> AppResult<()> {
+        Films::carry(self, from, to)
     }
 }
 
@@ -89,6 +104,11 @@ pub fn init(app: &AppHandle, db: Db, holders: &HeldFolders, films: &PlayableFile
             // meanwhile comes before the rest of it.
             while !changes.has_changed().unwrap_or(true) && library.measure().await {
                 shell::emit_to_main(&app, CHANGED_EVENT, ());
+            }
+            // Beside all of this: a full drive takes longer than a download may wait.
+            if library.is_to_read() {
+                let library = library.clone();
+                tauri::async_runtime::spawn(async move { library.read_folders().await });
             }
             if changes.changed().await.is_err() {
                 return;

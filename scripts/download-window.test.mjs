@@ -96,7 +96,7 @@ test("a set of discs is picked from disc by disc", () => {
 });
 
 test("the window sorts files with the list Rust tells a film by", async () => {
-  const rust = await readFile(new URL("../src-tauri/src/modules/torrent/payload.rs", import.meta.url), "utf8");
+  const rust = await readFile(new URL("../src-tauri/src/core/film_files.rs", import.meta.url), "utf8");
   const list = /const VIDEO: &\[&str\] = &\[([^\]]+)\]/.exec(rust)?.[1] ?? "";
   const extensions = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(extensions.length > 10);

@@ -67,6 +67,8 @@ use model::{CallNote, PlayerState};
 use process::{Hear, Input};
 use service::{Machine, Player};
 pub use repo::Place;
+#[cfg(test)]
+pub use service::beside;
 
 pub type Films = Player<Windows>;
 

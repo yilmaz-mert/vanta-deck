@@ -9,13 +9,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::model::{CompletedFile, Content};
-use super::{paths, payload};
+use super::paths;
 use crate::core::error::{AppError, AppResult, ErrorCode};
+use crate::core::film_files::{content_of, is_subtitle, videos};
 use crate::core::links::is_link;
 use crate::core::playable::{PlayFile, PlayFileState, PlayRole};
-
-/// The list of `file-roles.ts` (`SUBTITLE`).
-const SUBTITLE: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "sup", "vtt", "smi"];
 
 pub struct Listed {
     pub file: CompletedFile,
@@ -28,15 +26,12 @@ pub struct Listed {
 /// is there with the length it has now: somebody may have taken a sound track
 /// out of it since, or mended a subtitle. Blocking.
 pub fn files(folder: &Path, files: Vec<Listed>) -> AppResult<Vec<PlayFile>> {
-    let content = payload::content_of(files.iter().map(|listed| (listed.file.path.as_str(), listed.file.bytes)));
+    let content = content_of(files.iter().map(|listed| (listed.file.path.as_str(), listed.file.bytes)));
     if content != Some(Content::Video) {
         return Err(AppError::InvalidCoded { message: "Bu indirmede film ya da dizi yok".into(), code: ErrorCode::new("torrent.nothingToPlay") });
     }
-    let videos = payload::videos(files.iter().map(|listed| (listed.file.path.as_str(), listed.file.bytes)));
-    let role_of = |index: usize, path: &str| {
-        let extension = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
-        if videos.contains(&index) { Some(PlayRole::Video) } else { SUBTITLE.contains(&extension.as_str()).then_some(PlayRole::Subtitle) }
-    };
+    let videos = videos(files.iter().map(|listed| (listed.file.path.as_str(), listed.file.bytes)));
+    let role_of = |index: usize, path: &str| if videos.contains(&index) { Some(PlayRole::Video) } else { is_subtitle(path).then_some(PlayRole::Subtitle) };
     let offered = files.into_iter().enumerate().filter_map(|(index, Listed { file, whole })| {
         let role = role_of(index, &file.path)?;
         let path = place(folder, &file.path)?;

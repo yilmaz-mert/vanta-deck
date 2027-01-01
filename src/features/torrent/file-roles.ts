@@ -87,7 +87,7 @@ export function leftOut(files: readonly Named[], left: ReadonlySet<number>): Lef
 
 export type MediaRole = "episode" | "subtitle" | "other";
 
-/** The list of `payload.rs` (`VIDEO`, `TS_MIN`). */
+/** The list of `core/film_files.rs` (`VIDEO`, `TS_MIN`). */
 const VIDEO = /\.(mkv|mp4|m4v|avi|mov|wmv|webm|mpg|mpeg|m2ts|mts|ts|vob|evo|ogm|ogv|flv|divx|rmvb|3gp)$/i;
 const TS_MIN = 10 * 1024 * 1024;
 const SUBTITLE = /\.(srt|ass|ssa|sub|idx|sup|vtt|smi)$/i;
@@ -124,7 +124,7 @@ export function videosAre(paths: readonly string[]): "episode" | "film" | "video
   return paths.length === 1 ? "film" : "videos";
 }
 
-/** The list of `payload.rs` (`DISC_FOLDERS`). */
+/** The list of `core/film_files.rs` (`DISC_FOLDERS`). */
 const DISC = /^(bdmv|video_ts|hvdvd_ts)$/i;
 
 export interface Unit {

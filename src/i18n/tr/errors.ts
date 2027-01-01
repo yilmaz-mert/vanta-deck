@@ -78,7 +78,7 @@ export const errors = {
     shared: "Klasör yalnızca bu oyunun değil: başka oyunların da durduğu bir klasör, sistem klasörü ya da sürücünün kendisi. Silinseydi başka dosyalar da giderdi.",
     sharedWithGame: "Bu klasörde kütüphanedeki başka bir oyun da var; önce onu listeden çıkar.",
     insideOtherGame: "Bu klasör kütüphanedeki başka bir oyunun klasörünün içinde; silinseydi o oyun eksik kalırdı. Yalnızca listeden çıkarabilirsin.",
-    holdsDownload: "Bu klasörün içinde indirmelerin de var; silinmez.",
+    holdsDownload: "Bu klasörün içinde indirmelerin ya da filmlerin de var; silinmez.",
     inUseDownload: "Bu klasörü İndirmeler'deki bir indirme kullanıyor; bitmesini bekle ya da onu İndirmeler'den sil, sonra yeniden dene.",
     inUseSharing: "Bu klasördeki indirme hâlâ paylaşılıyor; İndirmeler'de paylaşımı durdur, sonra yeniden dene.",
     inUseInstall: "Bu klasörde bir kurulum ya da dosya denetimi sürüyor; bitince yeniden dene.",
@@ -242,6 +242,12 @@ export const errors = {
     engineFile: "Video motorunun (mpv) dosyası yazılamadı ya da açılamadı. Diskte yer olduğunu ve bir virüs programının engellemediğini denetleyip yeniden dene.",
     cannotPlay: "Bu video açılamadı. Dosya bozuk ya da desteklenmeyen bir biçimde olabilir.",
     settings: "Oynatıcı ayarı kaydedilemedi: seçim geçersiz.",
+  },
+  /** The films' list (`modules/media/library/service.rs`). */
+  media: {
+    notReady: "İndirmeler henüz okunamadı; birazdan yeniden dene.",
+    folderMissing: "Klasör bulunamadı. Silinmiş ya da sürücüsü bağlı olmayabilir.",
+    folderSystem: "Bu klasör Windows'un ya da programların klasörü; filmlerin durduğu klasörü seç.",
   },
   /** The ClawdStage module (`modules/clawdstage/model.rs`). */
   clawdstage: {

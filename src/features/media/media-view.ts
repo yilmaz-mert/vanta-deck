@@ -23,6 +23,8 @@ export interface Filter {
   kind: KindFilter;
   time: TimeLimit;
   sort: MediaSort;
+  /** Without what was seen to the end. */
+  unseen: boolean;
 }
 
 const ofKind = (title: TitleCard, kind: KindFilter): boolean =>
@@ -41,11 +43,11 @@ export const isSeen = (title: Pick<TitleCard, "watched" | "goesOn">): boolean =>
 const touched = (title: TitleCard): number => Math.max(title.seenAt ?? 0, title.addedAt);
 
 /** With a time picked: what fits and was not seen comes first, then what was; what has no known length stays, last. */
-export function pick(titles: readonly TitleCard[], { query, kind, time, sort }: Filter): TitleCard[] {
+export function pick(titles: readonly TitleCard[], { query, kind, time, sort, unseen }: Filter): TitleCard[] {
   const needle = fold(query.trim());
   const secs = time * 60;
   const found = titles.filter(
-    (t) => ofKind(t, kind) && (needle === "" || [t.name, ...t.names].some((name) => fold(name).includes(needle))) && (secs === 0 || (t.upNext !== null && (t.left === null || t.left <= secs))),
+    (t) => ofKind(t, kind) && !(unseen && isSeen(t)) && (needle === "" || [t.name, ...t.names].some((name) => fold(name).includes(needle))) && (secs === 0 || (t.upNext !== null && (t.left === null || t.left <= secs))),
   );
   const names = collator({ numeric: true, sensitivity: "base" });
   const byName = (a: TitleCard, b: TitleCard) => names.compare(a.name, b.name);
@@ -60,6 +62,9 @@ export function pick(titles: readonly TitleCard[], { query, kind, time, sort }: 
   const place = (t: TitleCard) => (secs === 0 ? 0 : t.left === null ? 2 : isSeen(t) ? 1 : 0);
   return found.sort((a, b) => place(a) - place(b) || order[sort](a, b));
 }
+
+/** Titles that only wait for their drive. */
+export const waitsForDrive = (titles: readonly TitleCard[]): number => titles.filter((t) => t.upNext === null && t.state === "away").length;
 
 /** Begun and not finished, and a series whose next episode is here: the last one first. */
 export const goingOn = (titles: readonly TitleCard[], most = 3): TitleCard[] =>

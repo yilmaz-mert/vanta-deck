@@ -99,6 +99,7 @@ function settingsOf(tab: SettingsTab, m: Messages): readonly Setting[] {
         { id: "player-subtitles", title: p.subtitles, more: [p.off] },
         { id: "player-hdr", title: p.hdr, more: Object.values(p.hdrModes) },
         { id: "player-media-controls", title: p.mediaControls, more: [p.mediaControlsHint] },
+        { id: "media-folders", title: m.media.folders.title, more: [m.media.addFolder, m.media.folders.own] },
       ];
     }
     case "services": {

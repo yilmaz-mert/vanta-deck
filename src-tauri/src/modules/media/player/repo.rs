@@ -70,6 +70,12 @@ pub fn places<'a>(c: &Connection, films: impl Iterator<Item = &'a str>) -> AppRe
     Ok(found)
 }
 
+/// The same film under another name; what is known of that one stays.
+pub fn carry(c: &Connection, from: &str, to: &str) -> AppResult<()> {
+    c.execute("INSERT OR IGNORE INTO player_positions (film, position, duration, finished, watched, by_user, at) SELECT ?2, position, duration, finished, watched, by_user, at FROM player_positions WHERE film = ?1", [from, to])?;
+    Ok(())
+}
+
 /// Somebody says so, without the film. When it was watched last stays as it is:
 /// `at` is 0 for one that never was. What is not watched goes on where it was
 /// left, and is as good as never opened where there is no such place (it was
@@ -171,6 +177,22 @@ mod tests {
 
     fn kept(id: &str, position: f64, watched: bool, at: i64) -> Kept {
         Kept { id: id.into(), position, duration: Some(100.0), watched, at }
+    }
+
+    #[test]
+    fn a_place_goes_along_and_takes_none_away() -> AppResult<()> {
+        Db::open_in_memory()?.run_blocking(|c| {
+            let reached = |position| Reached { position, duration: Some(3000.0), finished: false, watched: true, by_user: false };
+            put(c, "old", reached(900.0), 5)?;
+            carry(c, "old", "new")?;
+            carry(c, "none", "other")?;
+            put(c, "old", reached(100.0), 6)?;
+            carry(c, "old", "new")?;
+            let found = places(c, ["new", "other"].into_iter())?;
+            assert_eq!(found.len(), 1);
+            assert_eq!(found.get("new").map(|place| (place.position, place.watched, place.at)), Some((900.0, true, 5)));
+            Ok(())
+        })
     }
 
     #[test]

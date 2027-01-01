@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use super::model::{Content, Preview};
-use super::payload;
 use crate::core::error::{AppError, AppResult};
+use crate::core::film_files::content_of;
 
 /// Previews open at the same time.
 pub const MAX_OPEN: usize = 8;
@@ -38,7 +38,7 @@ impl Ready {
     pub fn chosen_content(&self, selected: Option<&[usize]>) -> Option<Content> {
         let Some(selected) = selected else { return self.preview.content };
         let chosen = selected.iter().filter_map(|position| self.preview.files.get(*position));
-        payload::content_of(chosen.map(|file| (file.path.as_str(), file.bytes)))
+        content_of(chosen.map(|file| (file.path.as_str(), file.bytes)))
     }
 
     /// The torrent file indices to pass to the engine for the user's choice

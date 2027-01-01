@@ -1210,6 +1210,62 @@ export interface TitleCard {
   goesOn: boolean;
   upNext: Watchable | null;
   ask: TitleAsk | null;
+  /** None of its files is a download's: it may be taken off the list while they stay. */
+  onDisk: boolean;
+}
+
+/** `model::MediaRoot`: a folder that is read for films. */
+export interface MediaRoot {
+  /** `null`: the film folder of the downloads. */
+  id: number | null;
+  path: string;
+  addedAt: number | null;
+  /** Videos in it that are not called like a film and that nobody added; `null`: not read yet. */
+  unknown: number | null;
+  /** It is not there now. */
+  missing: boolean;
+}
+
+/** `model::ScanGroup`: a title that was found in a folder and is not in the list. */
+export interface ScanGroup {
+  id: number;
+  name: string;
+  kind: TitleKind;
+  year: number | null;
+  /** It is called like a film or a show. */
+  sure: boolean;
+  /** It was left out before. */
+  unwanted: boolean;
+  videos: number;
+  bytes: number;
+  /** Below the folder; empty: in the folder itself. */
+  folder: string;
+}
+
+/** `model::MediaScan`. Nothing of it is kept until `addFound`. */
+export interface MediaScan {
+  token: string;
+  groups: ScanGroup[];
+  /** Videos that are in the list already. */
+  known: number;
+  /** Copies of film discs, which are left alone. */
+  discs: number;
+  /** There is more in it than was looked at. */
+  cut: boolean;
+  /** The folder is read already. */
+  reads: boolean;
+}
+
+/** `model::ScanSeen`. */
+export interface ScanSeen {
+  files: number;
+  videos: number;
+}
+
+/** `model::ScanAdded`. */
+export interface ScanAdded {
+  titles: number;
+  files: number;
 }
 
 /** `model::MediaList`. */
@@ -2626,6 +2682,12 @@ interface Commands {
   media_mark: { args: { fileIds: string[]; watched: boolean }; result: null };
   media_place_file: { args: { fileId: string; place: FilePlace }; result: string };
   media_reveal: { args: { fileId: string }; result: null };
+  media_roots: { args: NoArgs; result: MediaRoot[] };
+  media_root_remove: { args: { id: number }; result: MediaRoot[] };
+  media_scan: { args: { path: string; token: string }; result: MediaScan };
+  media_scan_cancel: { args: { token: string }; result: null };
+  media_scan_add: { args: { token: string; groups: number[] }; result: ScanAdded };
+  media_leave_out: { args: { id: string; out: boolean }; result: null };
   player_state: { args: NoArgs; result: PlayerState };
   player_install: { args: NoArgs; result: null };
   player_episodes: { args: { download: DownloadRef }; result: Episodes };
@@ -3174,6 +3236,18 @@ export const ipc = {
     placeFile: (fileId: string, place: FilePlace) => call("media_place_file", { fileId, place }),
     /** Shows a file in Explorer. */
     reveal: (fileId: string) => call("media_reveal", { fileId }),
+    /** The folders that are read for films, the film folder first. */
+    roots: () => call("media_roots", {}),
+    /** Not read any more; its titles leave the list, its files stay. Answers with the folders left. */
+    removeRoot: (id: number) => call("media_root_remove", { id }),
+    /** What is in a picked folder; one at a time. How far it is comes with `events.onMediaScan`. */
+    scan: (path: string, token: string) => call("media_scan", { path, token }),
+    /** Ends the look, or forgets what it found. */
+    cancelScan: (token: string) => call("media_scan_cancel", { token }),
+    /** Takes the chosen titles in; the folder is read from now on, also without any. */
+    addFound: (token: string, groups: number[]) => call("media_scan_add", { token, groups }),
+    /** A title leaves the list though its files stay, or comes back. */
+    leaveOut: (id: string, out: boolean) => call("media_leave_out", { id, out }),
   },
   /** Main window only. Each answers with the state after it. */
   /** The film player. The page names a download and one of its videos; paths stay in Rust. */
@@ -3305,6 +3379,9 @@ function isCatalogToolStep(p: unknown): p is CatalogToolStep {
 
 /** Mirrors `media::player::STATE_EVENT`. */
 const MEDIA_CHANGED_EVENT = "vanta://media-changed";
+/** Mirrors `media::library::SCAN_EVENT`. */
+const MEDIA_SCAN_EVENT = "vanta://media-scan";
+const isScanSeen = (p: unknown): p is ScanSeen => isRecord(p) && typeof p.files === "number" && typeof p.videos === "number";
 const PLAYER_STATE_EVENT = "vanta://player-state";
 
 /** Its settings and what it is at; the rest is Rust's own type, sent whole. */
@@ -3915,6 +3992,8 @@ export const events = {
         })
       : Promise.resolve(noopUnlisten),
   /** Films or series came, went or changed: ask again. */
+  /** How far the look through a folder is (`ipc.media.scan`). */
+  onMediaScan: (handler: (seen: ScanSeen) => void): Promise<UnlistenFn> => (isTauri() ? listen<unknown>(MEDIA_SCAN_EVENT, (e) => isScanSeen(e.payload) && handler(e.payload)) : Promise.resolve(noopUnlisten)),
   onMediaChanged: (handler: () => void): Promise<UnlistenFn> => (isTauri() ? listen<unknown>(MEDIA_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten)),
   onPlayerState: (handler: (state: PlayerState) => void): Promise<UnlistenFn> =>
     isTauri()

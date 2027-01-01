@@ -160,7 +160,7 @@ impl Supply for Downloads {
         if self.forced.load(Ordering::SeqCst) {
             files.push(file("Show.S01E03.tr.forced.srt".into(), PlayFileState::Ready, PlayRole::Subtitle));
         }
-        Ok(Playable { info_hash: "ab".into(), name: "Show".into(), files })
+        Ok(Playable { info_hash: "ab".into(), name: "Show".into(), shares_folder: false, files })
     }
 
     fn all(&self) -> AppResult<Listing> {

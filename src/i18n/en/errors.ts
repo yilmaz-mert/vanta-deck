@@ -68,7 +68,7 @@ export const errors: Messages["errors"] = {
     shared: "The folder isn't this game's alone: other games are in it, or it is a system folder or a whole drive. Deleting it would take other files along.",
     sharedWithGame: "Another game of the library is in this folder too; take that one off the list first.",
     insideOtherGame: "This folder is inside another library game's folder; deleting it would leave that game incomplete. You can only take it off the list.",
-    holdsDownload: "Some of your downloads are in this folder too, so it is not deleted.",
+    holdsDownload: "Some of your downloads or films are in this folder too, so it is not deleted.",
     inUseDownload: "A download in Downloads is using this folder; wait for it to finish or delete it in Downloads, then try again.",
     inUseSharing: "The download in this folder is still being shared; stop sharing it in Downloads, then try again.",
     inUseInstall: "An installation or a file check is running in this folder; try again when it's done.",
@@ -227,6 +227,11 @@ export const errors: Messages["errors"] = {
     engineFile: "The video engine's (mpv) file could not be written or opened. Check that the disk has room and that your antivirus doesn't block it, then try again.",
     cannotPlay: "This video could not be opened. The file may be damaged or in a format that isn't supported.",
     settings: "The player setting was not saved: the choice is not valid.",
+  },
+  media: {
+    notReady: "The downloads have not been read yet; try again in a moment.",
+    folderMissing: "The folder was not found. It may have been deleted, or its drive isn't connected.",
+    folderSystem: "This folder belongs to Windows or to programs; choose the folder your films are in.",
   },
   /** The ClawdStage module (`modules/clawdstage/model.rs`). */
   clawdstage: {

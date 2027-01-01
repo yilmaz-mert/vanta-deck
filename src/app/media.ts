@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { getT } from "@/i18n";
-import { errorMessage, events, IpcCallError, ipc, type TitleCard, type TitlePage } from "@/lib/tauri";
+import { dialogs, errorMessage, events, IpcCallError, ipc, type TitleCard, type TitlePage } from "@/lib/tauri";
 import { everyWhileVisible } from "@/lib/visible-interval";
 import { notify } from "./notices";
 import { usePlayer, watch } from "./player";
@@ -19,9 +19,11 @@ interface MediaStore {
   failure: string | null;
   /** Bumps with every change Rust tells. */
   revision: number;
+  /** The folder whose films are shown before any is added (`ScanDialog`). */
+  scan: { path: string; /** A new one with every request: the same folder is looked at again. */ turn: number } | null;
 }
 
-export const useMedia = create<MediaStore>()(() => ({ titles: null, ready: false, failure: null, revision: 0 }));
+export const useMedia = create<MediaStore>()(() => ({ titles: null, ready: false, failure: null, revision: 0, scan: null }));
 
 let asked = 0;
 export async function readTitles(): Promise<void> {
@@ -53,6 +55,10 @@ export function ensureMedia(): void {
   // Where one stands in a film changes when the player says something.
   usePlayer.subscribe((now, before) => {
     if (now.revision !== before.revision) refresh();
+  });
+  // Another page took its place: the window does not come back by itself.
+  useUiStore.subscribe((now) => {
+    if (now.page !== "media" && useMedia.getState().scan !== null) closeFilmScan();
   });
 }
 
@@ -128,6 +134,40 @@ export async function markWatched(files: string[], watched: boolean): Promise<vo
   } catch (e) {
     notify({ tone: "error", title: getT().media.notices.fixFailed, message: errorMessage(e) });
   }
+}
+
+let turn = 0;
+
+/** Goes to the films' page and shows what is in a folder (any page may call this). */
+export function requestFilmScan(path: string): void {
+  useUiStore.getState().navigate("media");
+  useMedia.setState({ scan: { path, turn: ++turn } });
+}
+export const closeFilmScan = (): void => useMedia.setState({ scan: null });
+
+/** Folder picker, then what is in it. */
+export async function pickAndScanFilms(): Promise<void> {
+  const path = await dialogs.pickFolder(getT().media.scan.pick);
+  if (path) requestFilmScan(path);
+}
+
+/** Takes a title off the list; its files stay, and one click brings it back. */
+export async function leaveOut({ id, name }: Pick<TitleCard, "id" | "name">): Promise<void> {
+  const n = getT().media.notices;
+  const put = async (out: boolean): Promise<boolean> => {
+    try {
+      await ipc.media.leaveOut(id, out);
+      refresh();
+      return true;
+    } catch (e) {
+      notify({ tone: "error", title: getT().media.notices.fixFailed, message: errorMessage(e) });
+      return false;
+    }
+  };
+  if (!(await put(true))) return;
+  const ui = useUiStore.getState();
+  if (ui.detailTitleId === id) ui.closeTitle();
+  notify({ tone: "info", title: n.leftOut(name), message: n.filesStay, action: { label: n.undo, run: () => void put(false) } });
 }
 
 /** The time of day, new with every minute, only while the window is seen. */

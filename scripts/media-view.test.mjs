@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as view from "../src/features/media/media-view.ts";
+import { addAction, startChosen, withAll } from "../src/features/media/scan-view.ts";
 import { getT, setLocale } from "../src/i18n/index.ts";
 import { fold } from "../src/lib/fold.ts";
 
@@ -13,7 +14,7 @@ const seen = (n, o = {}) => episode(n, [version(`e${n}`, { watched: true })], o)
 const here = (n, o = {}) => episode(n, [version(`e${n}`)], o);
 const season = (episodes, number = 1) => ({ number, episodes });
 const page = (seasons, next, o = {}) => ({ card: card({ kind: "series", upNext: next === null ? null : up(1, 1, null, next), ...o }), seasons, versions: [], unplaced: [], extras: [], why: null });
-const filter = (o) => ({ query: "", kind: "all", time: 0, sort: "name", ...o });
+const filter = (o) => ({ query: "", kind: "all", time: 0, sort: "name", unseen: false, ...o });
 const names = (titles) => titles.map((t) => t.name);
 const tr = () => (setLocale("tr"), getT());
 const en = () => (setLocale("en"), getT());
@@ -34,6 +35,33 @@ test("with a time picked: what fits, then what was seen, then what nobody measur
   tr();
   assert.deepEqual(names(view.pick(titles, filter({ time: 120 }))), ["C", "E", "B", "A"]);
   assert.deepEqual(names(view.pick(titles, filter({ sort: "length" }))), ["E", "B", "C", "D", "A", "F"]);
+});
+
+test("without what was seen: one begun again stays", () => {
+  const titles = [card({ name: "A" }), card({ name: "B", watched: true }), card({ name: "C", watched: true, goesOn: true })];
+  assert.deepEqual(names(view.pick(titles, filter({ unseen: true }))), ["A", "C"]);
+  assert.deepEqual(names(view.pick(titles, filter({ unseen: false }))), ["A", "B", "C"]);
+});
+
+test("only a title that can open nothing waits for its drive", () => {
+  const away = { state: "away", upNext: null };
+  assert.equal(view.waitsForDrive([card(away), card({ ...away, state: "gone" }), card({ state: "away" }), card()]), 1);
+});
+
+test("a folder: what is called like a film is ticked, what was left out before is not", () => {
+  const group = (id, o = {}) => ({ id, name: `${id}`, kind: "film", year: null, sure: true, unwanted: false, videos: 1, bytes: 1, folder: "", ...o });
+  const groups = [group(0), group(1, { unwanted: true }), group(2, { sure: false })];
+  const first = startChosen(groups);
+  assert.deepEqual([...first], [0]);
+  const sure = groups.filter((g) => g.sure);
+  const some = withAll(new Set([0, 2]), sure, true);
+  assert.deepEqual([...some].sort(), [0, 1, 2]);
+  assert.deepEqual([...withAll(some, sure, false)], [2], "what is not among them stays");
+  assert.deepEqual([...first], [0], "nothing is changed in place");
+  assert.equal(addAction({ reads: false, groups }, 0), "folder");
+  assert.equal(addAction({ reads: true, groups }, 0), "leave", "or the next read brings it in");
+  assert.equal(addAction({ reads: true, groups: groups.slice(1) }, 0), "none");
+  assert.equal(addAction({ reads: true, groups }, 1), "titles");
 });
 
 test("a series stays in the row on top between two episodes", () => {

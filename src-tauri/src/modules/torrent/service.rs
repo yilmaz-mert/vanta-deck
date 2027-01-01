@@ -75,6 +75,7 @@ use crate::core::db::{self, Db};
 use crate::core::error::{AppError, AppResult, ErrorCode};
 use crate::core::event_bus::{DomainEvent, DownloadSource, EventBus, InstallLibraryOutcome, TorrentAutomationCommand};
 use crate::core::fence::Fence;
+use crate::core::film_files::content_of;
 use crate::core::folder_move::{self, MoveError, MoveProgress, Route};
 use crate::core::folder_remove::{TreeSize, holds_something, tree_size};
 use crate::core::folder_rights;
@@ -1003,7 +1004,7 @@ impl Torrents {
         self.ensure_not_moving(id)?;
         let listed = if record.setup_wiped { Vec::new() } else { record.files };
         let listed = listed.into_iter().map(|file| Listed { file, whole: Some(true) }).collect();
-        Ok(Playable { info_hash: record.info_hash, name: record.name, files: playable::files(Path::new(&record.output_folder), listed)? })
+        Ok(Playable { info_hash: record.info_hash, name: record.name, shares_folder: false, files: playable::files(Path::new(&record.output_folder), listed)? })
     }
 
     fn in_engine(&self, info_hash: &str) -> Option<(Arc<Session>, Arc<ManagedTorrent>)> {
@@ -1015,6 +1016,8 @@ impl Torrents {
     /// Every film and series of the list (`core::playable`). Starts no session. Blocking.
     fn listing(&self) -> AppResult<Listing> {
         let mut listing = Listing { ready: self.inner.all_known.load(Ordering::SeqCst), ..Listing::default() };
+        listing.film_folder = self.inner.db.run_blocking(|c| repo::media_dir(c))?.map(PathBuf::from);
+        listing.taken = self.held_folders()?.into_iter().filter(|held| held.hold != Hold::Shared).map(|held| held.folder).collect();
         listing.waiting.extend(lock(&self.inner.not_loaded).iter().map(|waiting| waiting.saved.info_hash.clone()));
         if let Some(session) = self.running() {
             for handle in handles(&session) {
@@ -1041,7 +1044,7 @@ impl Torrents {
             }
             let files = record.files.into_iter().map(|file| Listed { file, whole: Some(true) }).collect();
             match playable::files(Path::new(&record.output_folder), files) {
-                Ok(files) => listing.films.push(Playable { info_hash: record.info_hash, name: record.name, files }),
+                Ok(files) => listing.films.push(Playable { info_hash: record.info_hash, name: record.name, shares_folder: false, files }),
                 // One that cannot be told of stops none of the others.
                 Err(_) => listing.waiting.push(record.info_hash),
             }
@@ -1330,8 +1333,17 @@ impl Torrents {
             let (own, holders) = (folder.clone(), self.inner.holders.clone());
             blocking(move || played::ensure_not_watched(&own, &all, &holders.current()?)).await?;
         }
+        let rest = if delete_files { None } else { left_behind(session.clone(), &handle) };
         drop(handle);
         let deleted = take_out(&session, id, folder, files).await?;
+        if let Some(rest) = rest {
+            let films = self.inner.films.clone();
+            blocking(move || {
+                films.left_behind(&rest);
+                Ok(())
+            })
+            .await?;
+        }
         self.inner.films.changed();
         lock(&self.inner.settled).remove(&id);
         lock(&self.inner.contents).remove(&id);
@@ -2469,6 +2481,8 @@ impl Torrents {
             .await?;
         self.inner.seed_on_complete.store(seed, Ordering::Relaxed);
         lock(&self.inner.auto).drop_temp_limit();
+        // The library reads the film folder.
+        self.inner.films.changed();
         // A running session takes the new limits at once; a session started
         // later reads them from the database.
         if let Some(session) = self.running() {
@@ -3750,7 +3764,7 @@ fn ready_from(listed: &ListOnlyResponse, destination: impl FnOnce(Option<Content
     let name = listed.info.name().map(|n| n.into_owned()).unwrap_or_else(|| info_hash.clone());
     // By every file, not only by those the preview lists.
     let paths: Vec<(String, u64)> = files.iter().map(|(parts, len)| (parts.join("/"), *len)).collect();
-    let content = payload::content_of(paths.iter().map(|(path, len)| (path.as_str(), *len)));
+    let content = content_of(paths.iter().map(|(path, len)| (path.as_str(), *len)));
     let preview = Preview {
         name,
         total_bytes: files.iter().map(|(_, len)| len).sum(),
@@ -3813,21 +3827,33 @@ fn completed_record(handle: &ManagedTorrent, now: i64) -> AppResult<CompletedRec
 /// The files the user chose, and which of them are whole: all their pieces
 /// were checked. While it is being checked itself nobody can tell.
 fn playable_of(session: Arc<Session>, handle: &ManagedTorrent) -> AppResult<Playable> {
+    let files = playable::files(handle.output_folder(), listed_of(session, handle, true)?)?;
+    Ok(Playable { info_hash: handle.info_hash().as_string(), name: name_of(handle), shares_folder: false, files })
+}
+
+/// The films the user left out and the engine made files for all the same: a
+/// piece they share with a chosen one was written into them. `None`: there are none.
+fn left_behind(session: Arc<Session>, handle: &ManagedTorrent) -> Option<Playable> {
+    let rest: Vec<Listed> = listed_of(session, handle, false).ok()?.into_iter().filter(|listed| listed.whole != Some(true)).collect();
+    let files = playable::files(handle.output_folder(), rest).ok()?;
+    Some(Playable { info_hash: handle.info_hash().as_string(), name: name_of(handle), shares_folder: false, files })
+}
+
+fn listed_of(session: Arc<Session>, handle: &ManagedTorrent, chosen: bool) -> AppResult<Vec<Listed>> {
     let have = Api::new(session, None).api_dump_haves(TorrentIdOrHash::Id(handle.id())).ok().map(|(have, _)| have);
     let only = handle.only_files();
-    let listed = handle
+    handle
         .with_metadata(|meta| {
             let files = meta.file_infos.iter().enumerate();
-            let chosen = files.filter(|(index, file)| !file.attrs.padding && only.as_ref().is_none_or(|only| only.contains(index)));
-            chosen
+            let files = files.filter(|(index, file)| !file.attrs.padding && only.as_ref().is_none_or(|only| only.contains(index)) == chosen);
+            files
                 .map(|(_, file)| Listed {
                     file: CompletedFile { path: relative_path(&file.relative_filename), bytes: file.len },
                     whole: have.as_ref().map(|have| file.len > 0 && file.piece_range_usize().all(|piece| have.get(piece).is_some_and(|bit| *bit))),
                 })
                 .collect()
         })
-        .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))?;
-    Ok(Playable { info_hash: handle.info_hash().as_string(), name: name_of(handle), files: playable::files(handle.output_folder(), listed)? })
+        .map_err(|_| AppError::Remote("İndirmenin dosya listesi okunamadı".into()))
 }
 
 /// The files the user chose (`chosen`), or the ones left out; never padding.
@@ -5000,8 +5026,8 @@ mod tests {
         let (made, got) = (base.join("made"), base.join("got"));
         std::fs::create_dir_all(made.join("extra"))?;
         std::fs::create_dir_all(&got)?;
-        // `extra/a.bin` ends in the piece `b.bin` begins in.
-        std::fs::write(made.join("extra").join("a.bin"), vec![1_u8; 100_000])?;
+        // They share one piece, where the first of them ends and the other begins.
+        std::fs::write(made.join("extra").join("a.mkv"), vec![1_u8; 100_000])?;
         std::fs::write(made.join("b.bin"), vec![2_u8; 100_000])?;
         let failed = fixed_error::<anyhow::Error>("test");
         let options = CreateTorrentOptions { piece_length: Some(PIECE), ..CreateTorrentOptions::default() };
@@ -5017,7 +5043,8 @@ mod tests {
         // The chosen file is there already, so the check finds it complete.
         std::fs::copy(made.join("b.bin"), got.join("b.bin"))?;
         std::fs::create_dir_all(got.join("extra"))?;
-        std::fs::copy(made.join("extra").join("a.bin"), got.join("extra").join("a.bin"))?;
+        // Only what it shares with the other one is right, and it is as long as it should be.
+        std::fs::write(got.join("extra").join("a.mkv"), [vec![1_u8; 40_000], vec![0_u8; 20_000], vec![1_u8; 40_000]].concat())?;
         let options = AddTorrentOptions {
             output_folder: Some(got.to_string_lossy().into_owned()),
             overwrite: true,
@@ -5033,7 +5060,11 @@ mod tests {
         }
         let record = completed_record(&handle, 0)?;
         assert_eq!(record.files, [CompletedFile { path: "b.bin".into(), bytes: 100_000 }]);
-        assert!(got.join("extra").join("a.bin").exists());
+        assert!(got.join("extra").join("a.mkv").exists());
+        let listed = listed_of(session.clone(), &handle, false)?;
+        assert_eq!(listed.iter().map(|listed| listed.file.path.as_str()).collect::<Vec<_>>(), ["extra/a.mkv"]);
+        let rest = left_behind(session.clone(), &handle).map(|rest| rest.files.into_iter().map(|file| (file.listed, file.state)).collect::<Vec<_>>());
+        assert_eq!(rest, Some(vec![("extra/a.mkv".to_owned(), PlayFileState::Arriving)]), "nobody would know it is no film");
         leave_engine(&session, &handle).await?;
         assert!(!got.join("extra").exists(), "the file left out and its folder are gone");
         assert_eq!(std::fs::read(got.join("b.bin"))?, vec![2_u8; 100_000]);

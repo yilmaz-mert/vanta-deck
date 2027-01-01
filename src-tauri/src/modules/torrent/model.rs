@@ -27,16 +27,7 @@ pub struct PreviewFile {
     pub bytes: u64,
 }
 
-/// What a download is when it is no game (`payload::content_of`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Content {
-    /// A film, or episodes: played as they are.
-    Video,
-    /// A copy of a film disc (`BDMV`, `VIDEO_TS`): one film in many files that
-    /// only make sense together.
-    Disc,
-}
+pub use crate::core::film_files::Content;
 
 /// What a torrent holds, shown before anything is downloaded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -2,7 +2,7 @@
 //! here, and the rule between them is in the statements themselves: what runs
 //! by itself never touches a row somebody has decided about (`by_user`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -31,13 +31,25 @@ pub struct Name {
     pub title: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pack {
-    /// The download's info hash.
+    /// The download's info hash, or a name of our own (`disk:…`).
     pub id: String,
-    /// It is in no download any more.
+    /// It is in no download, or not any more.
     pub on_disk: bool,
     pub name: String,
+    /// The [`Root`] it was found in.
+    pub root: Option<i64>,
+    /// Other films lie beside it.
+    pub shares_folder: bool,
+}
+
+/// A folder the user added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Root {
+    pub id: i64,
+    pub path: PathBuf,
+    pub added_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +75,29 @@ pub struct FileRow {
     pub seconds: Option<u32>,
 }
 
-/// All of it. A few thousand rows at most.
+impl Default for FileRow {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            pack: String::new(),
+            listed: String::new(),
+            path: PathBuf::new(),
+            bytes: 0,
+            role: PlayRole::Video,
+            whole: false,
+            title: None,
+            by_user: false,
+            season: None,
+            episode: None,
+            extra: false,
+            added_at: 0,
+            gone_at: None,
+            seconds: None,
+        }
+    }
+}
+
+/// All of it but what was left out. A few thousand rows at most.
 #[derive(Debug, Default)]
 pub struct Kept {
     pub titles: Vec<Title>,
@@ -85,51 +119,82 @@ pub fn kept(c: &Connection) -> AppResult<Kept> {
         .query_map([], |r| Ok(Name { key: r.get(0)?, kind: Kind::from_tag(&r.get::<_, String>(1)?), year: Some(r.get(2)?).filter(|year| *year > 0), title: r.get(3)? }))?
         .collect::<Result<_, _>>()?;
     let packs = c
-        .prepare("SELECT id, origin = 'disk', name FROM media_packs ORDER BY id")?
-        .query_map([], |r| Ok(Pack { id: r.get(0)?, on_disk: r.get(1)?, name: r.get(2)? }))?
+        .prepare("SELECT id, origin = 'disk', name, root, shares_folder FROM media_packs ORDER BY id")?
+        .query_map([], |r| Ok(Pack { id: r.get(0)?, on_disk: r.get(1)?, name: r.get(2)?, root: r.get(3)?, shares_folder: r.get(4)? }))?
         .collect::<Result<_, _>>()?;
-    let files = c
-        .prepare("SELECT id, pack, listed, path, bytes, role = 'video', whole, title, by_user, season, episode, extra, added_at, gone_at, seconds FROM media_files ORDER BY pack, listed")?
-        .query_map([], |r| {
-            Ok(FileRow {
-                id: r.get(0)?,
-                pack: r.get(1)?,
-                listed: r.get(2)?,
-                path: PathBuf::from(r.get::<_, String>(3)?),
-                bytes: u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
-                role: if r.get(5)? { PlayRole::Video } else { PlayRole::Subtitle },
-                whole: r.get(6)?,
-                title: r.get(7)?,
-                by_user: r.get(8)?,
-                season: r.get(9)?,
-                episode: r.get(10)?,
-                extra: r.get(11)?,
-                added_at: r.get(12)?,
-                gone_at: r.get(13)?,
-                seconds: r.get(14)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
+    let files = c.prepare(&format!("{FILE} WHERE left_out IS NULL ORDER BY pack, listed"))?.query_map([], file_of)?.collect::<Result<_, _>>()?;
     Ok(Kept { titles, names, packs, files })
+}
+
+const FILE: &str = "SELECT id, pack, listed, path, bytes, role = 'video', whole, title, by_user, season, episode, extra, added_at, gone_at, seconds, left_out = 'user' FROM media_files";
+
+fn file_of(r: &Row<'_>) -> rusqlite::Result<FileRow> {
+    Ok(FileRow {
+        id: r.get(0)?,
+        pack: r.get(1)?,
+        listed: r.get(2)?,
+        path: PathBuf::from(r.get::<_, String>(3)?),
+        bytes: u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+        role: if r.get(5)? { PlayRole::Video } else { PlayRole::Subtitle },
+        whole: r.get(6)?,
+        title: r.get(7)?,
+        by_user: r.get(8)?,
+        season: r.get(9)?,
+        episode: r.get(10)?,
+        extra: r.get(11)?,
+        added_at: r.get(12)?,
+        gone_at: r.get(13)?,
+        seconds: r.get(14)?,
+    })
+}
+
+/// What is there and not in the list; with `true`, because somebody wanted it so.
+pub fn left_out(c: &Connection) -> AppResult<Vec<(FileRow, bool)>> {
+    Ok(c.prepare(&format!("{FILE} WHERE left_out IS NOT NULL ORDER BY pack, listed"))?.query_map([], |r| Ok((file_of(r)?, r.get(15)?)))?.collect::<Result<_, _>>()?)
+}
+
+pub fn roots(c: &Connection) -> AppResult<Vec<Root>> {
+    let rows = c.prepare("SELECT id, path, added_at FROM media_roots ORDER BY added_at, id")?.query_map([], |r| Ok(Root { id: r.get(0)?, path: PathBuf::from(r.get::<_, String>(1)?), added_at: r.get(2)? }))?.collect::<Result<_, _>>()?;
+    Ok(rows)
 }
 
 // ── What runs by itself ───────────────────────────────────────────────────
 
 pub fn put_pack(c: &Connection, pack: &Pack) -> AppResult<()> {
     let origin = if pack.on_disk { "disk" } else { "download" };
-    c.prepare_cached("INSERT INTO media_packs (id, origin, name) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET origin = excluded.origin, name = excluded.name")?
-        .execute(params![pack.id, origin, pack.name])?;
+    c.prepare_cached(
+        "INSERT INTO media_packs (id, origin, name, root, shares_folder) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET origin = excluded.origin, name = excluded.name, root = excluded.root, shares_folder = excluded.shares_folder",
+    )?
+    .execute(params![pack.id, origin, pack.name, pack.root, pack.shares_folder])?;
     Ok(())
 }
 
-/// Where a file is and how it is. Whose it is stays as it was.
+/// Where a file is and how it is, and it is in the list. Whose it is stays as it was.
 pub fn put_file(c: &Connection, file: &FileRow) -> AppResult<()> {
     let role = if file.role == PlayRole::Video { "video" } else { "subtitle" };
     c.prepare_cached(
         "INSERT INTO media_files (id, pack, listed, path, bytes, role, whole, added_at, gone_at, seconds) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT (id) DO UPDATE SET listed = excluded.listed, path = excluded.path, bytes = excluded.bytes, role = excluded.role, whole = excluded.whole, gone_at = excluded.gone_at, seconds = excluded.seconds",
+         ON CONFLICT (id) DO UPDATE SET listed = excluded.listed, path = excluded.path, bytes = excluded.bytes, role = excluded.role, whole = excluded.whole, gone_at = excluded.gone_at, seconds = excluded.seconds, left_out = NULL",
     )?
     .execute(params![file.id, file.pack, file.listed, file.path.to_string_lossy(), i64::try_from(file.bytes).unwrap_or(i64::MAX), role, file.whole, file.added_at, file.gone_at, file.seconds])?;
+    Ok(())
+}
+
+/// Where a file is now, in the list or not. One that never was whole is no more so there.
+pub fn put_path(c: &Connection, file: &str, path: &Path) -> AppResult<()> {
+    c.prepare_cached("UPDATE media_files SET path = ?2, gone_at = CASE WHEN whole THEN NULL ELSE gone_at END WHERE id = ?1")?.execute(params![file, path.to_string_lossy()])?;
+    Ok(())
+}
+
+/// The folder a pack is in now.
+pub fn put_pack_root(c: &Connection, pack: &str, root: Option<i64>) -> AppResult<()> {
+    c.prepare_cached("UPDATE media_packs SET root = ?2 WHERE id = ?1")?.execute(params![pack, root])?;
+    Ok(())
+}
+
+pub fn shares_folder(c: &Connection, pack: &str, shares: bool) -> AppResult<()> {
+    c.prepare_cached("UPDATE media_packs SET shares_folder = ?2 WHERE id = ?1 AND shares_folder != ?2 AND origin = 'disk'")?.execute(params![pack, shares])?;
     Ok(())
 }
 
@@ -142,6 +207,12 @@ pub fn measured(c: &Connection, file: &str, seconds: u32) -> AppResult<()> {
 /// Once a file belongs somewhere, its name does not move it.
 pub fn belongs(c: &Connection, file: &str, title: &str) -> AppResult<()> {
     c.prepare_cached("UPDATE media_files SET title = ?2 WHERE id = ?1 AND by_user = 0 AND title IS NULL")?.execute([file, title])?;
+    Ok(())
+}
+
+/// `to` is the same film as `from`, and what somebody said of that one counts for it.
+pub fn is_same_film(c: &Connection, from: &str, to: &str) -> AppResult<()> {
+    c.execute("UPDATE media_files SET (title, by_user, season, episode, extra) = (SELECT title, by_user, season, episode, extra FROM media_files WHERE id = ?1) WHERE id = ?2 AND title IS NULL", [from, to])?;
     Ok(())
 }
 
@@ -208,6 +279,51 @@ pub fn decide_file(c: &Connection, file: &str, title: &str, season: Option<u32>,
 /// A file somebody has not decided about goes along with one they have.
 pub fn goes_along(c: &Connection, file: &str, title: &str) -> AppResult<()> {
     c.execute("UPDATE media_files SET title = ?2 WHERE id = ?1 AND by_user = 0", [file, title])?;
+    Ok(())
+}
+
+pub fn add_root(c: &Connection, path: &Path, now: i64) -> AppResult<i64> {
+    c.execute("INSERT INTO media_roots (path, added_at) VALUES (?1, ?2)", params![path.to_string_lossy(), now])?;
+    Ok(c.last_insert_rowid())
+}
+
+pub fn put_root(c: &Connection, root: &Root) -> AppResult<()> {
+    c.execute("UPDATE media_roots SET path = ?2 WHERE id = ?1", params![root.id, root.path.to_string_lossy()])?;
+    Ok(())
+}
+
+/// The folder goes off the list; what was found in it is `heir`'s from now on,
+/// or leaves the list too.
+pub fn remove_root(c: &Connection, id: i64, heir: Option<Option<i64>>) -> AppResult<()> {
+    match heir {
+        Some(heir) => c.execute("UPDATE media_packs SET root = ?2 WHERE root = ?1", params![id, heir])?,
+        None => c.execute("UPDATE media_files SET left_out = 'folder' WHERE left_out IS NULL AND pack IN (SELECT id FROM media_packs WHERE root = ?1 AND origin = 'disk')", [id])?,
+    };
+    c.execute("DELETE FROM media_roots WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Somebody does not want a title in the list, or wants it back: only what is
+/// in no download. Gives how many files that were.
+pub fn leave_out(c: &Connection, title: &str, out: bool) -> AppResult<usize> {
+    let sql = if out {
+        "UPDATE media_files SET left_out = 'user' WHERE title = ?1 AND left_out IS NULL AND pack IN (SELECT id FROM media_packs WHERE origin = 'disk')"
+    } else {
+        "UPDATE media_files SET left_out = NULL WHERE title = ?1 AND left_out = 'user'"
+    };
+    Ok(c.execute(sql, [title])?)
+}
+
+/// Somebody wanted its title again after the file itself was gone: it is one that
+/// was deleted from now on, and no longer one that nobody wanted.
+pub fn wanted_again(c: &Connection, file: &str, now: i64) -> AppResult<()> {
+    c.execute("UPDATE media_files SET left_out = NULL, gone_at = COALESCE(gone_at, ?2) WHERE id = ?1", params![file, now])?;
+    Ok(())
+}
+
+/// A file that was found and is not wanted: it is not asked about again.
+pub fn unwanted(c: &Connection, file: &str) -> AppResult<()> {
+    c.execute("UPDATE media_files SET left_out = 'user' WHERE id = ?1", [file])?;
     Ok(())
 }
 

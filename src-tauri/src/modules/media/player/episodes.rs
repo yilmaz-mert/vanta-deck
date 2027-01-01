@@ -26,6 +26,8 @@ pub struct Video {
     pub file: PlayFile,
     /// A trailer, an interview…: after the episodes, and never the next one.
     pub extra: bool,
+    /// [`Playable::shares_folder`].
+    shared: bool,
 }
 
 fn series_of(download: &Playable, listed: &str) -> String {
@@ -48,6 +50,7 @@ pub fn videos(download: &Playable) -> Vec<Video> {
             series: series_of(download, &file.listed),
             title: title_of(&download.name, &file.listed),
             extra: is_aside(&file.listed),
+            shared: download.shares_folder,
             file: file.clone(),
         })
         .collect();
@@ -109,15 +112,23 @@ pub fn up_next<'a>(videos: &'a [Video], places: &HashMap<String, Place>, begun: 
     videos.iter().find(unwatched).or_else(|| videos.iter().find(ready))
 }
 
+/// Whether the file `listed` is called after a video: `Film.tr.srt` is after
+/// `Film.mkv`, and so is everything in a folder called `Film`. `own`: the
+/// video's [`stem`] in lower case.
+pub fn is_named_after(listed: &str, own: &str) -> bool {
+    follows(&stem(listed).to_lowercase(), own) || folders(listed).any(|folder| folder.to_lowercase() == own)
+}
+
+/// Whether the stem `name` is `own` or begins with it, as words.
+pub fn follows(name: &str, own: &str) -> bool {
+    name.strip_prefix(own).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+}
+
 /// Whether a subtitle file belongs to `video`, by its name in the download.
 fn belongs_to(video: &Video, all: &[Video]) -> impl Fn(&str) -> bool {
     let own = stem(&video.file.listed).to_lowercase();
-    let alone = all.iter().filter(|other| !other.extra).count() == 1 && !video.extra;
-    move |listed: &str| {
-        let name = stem(listed).to_lowercase();
-        let named = |text: &str| text == own || text.strip_prefix(&own).is_some_and(|rest| rest.starts_with(|c: char| !c.is_alphanumeric()));
-        alone || named(&name) || folders(listed).any(|folder| folder.to_lowercase() == own)
-    }
+    let alone = all.iter().filter(|other| !other.extra).count() == 1 && !video.extra && !video.shared;
+    move |listed: &str| alone || is_named_after(listed, &own)
 }
 
 /// The subtitle files of `video` that are still on their way: few and small,
@@ -155,10 +166,6 @@ pub fn subtitles(video: &Video, all: &[Video], files: &[PlayFile], beside: &[std
         .into_iter()
         .map(|(name, path)| SideSubtitle { language: subtitle_language(&name, &video.file.listed), title: Some(stem(&name).to_owned()), path })
         .collect()
-}
-
-pub fn is_subtitle(name: &str) -> bool {
-    ["srt", "ass", "ssa", "sub", "idx", "sup", "vtt", "smi"].iter().any(|extension| has_extension(name, extension))
 }
 
 fn has_extension(name: &str, extension: &str) -> bool {
@@ -234,6 +241,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+    use crate::core::film_files::is_subtitle;
 
     fn file(listed: &str, state: PlayFileState) -> PlayFile {
         let role = if is_subtitle(listed) { PlayRole::Subtitle } else { PlayRole::Video };
@@ -241,7 +249,7 @@ mod tests {
     }
 
     fn pack(files: &[(&str, PlayFileState)]) -> Playable {
-        Playable { info_hash: "ab".into(), name: "Show.Name.S01.1080p.WEB-DL".into(), files: files.iter().map(|(listed, state)| file(listed, *state)).collect() }
+        Playable { info_hash: "ab".into(), name: "Show.Name.S01.1080p.WEB-DL".into(), shares_folder: false, files: files.iter().map(|(listed, state)| file(listed, *state)).collect() }
     }
 
     use PlayFileState::{Arriving, Missing, Ready};
@@ -265,7 +273,7 @@ mod tests {
 
     #[test]
     fn episodes_that_came_one_by_one_are_of_one_series() {
-        let series = |info_hash: &str, name: &str, listed: &str| series_of(&Playable { info_hash: info_hash.into(), name: name.into(), files: Vec::new() }, listed);
+        let series = |info_hash: &str, name: &str, listed: &str| series_of(&Playable { info_hash: info_hash.into(), name: name.into(), shares_folder: false, files: Vec::new() }, listed);
         let one = series("ab", "The.Show.S01E01.1080p", "The.Show.S01E01.1080p.mkv");
         for (name, listed) in [("The.Show.S01E02.2160p", "the show - S01E02.mkv"), ("The Show S02", "S02/S02E01.mkv")] {
             assert_eq!(series("cd", name, listed), one, "{listed}");

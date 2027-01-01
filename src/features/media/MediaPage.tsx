@@ -1,6 +1,6 @@
-import { CircleHelp, Clapperboard, Download, RotateCw, Search, SearchX } from "lucide-react";
-import { Suspense, useDeferredValue, useEffect, useMemo, useState } from "react";
-import { readTitles, useMedia, useMinute } from "@/app/media";
+import { CircleHelp, Clapperboard, Download, EyeOff, FolderPlus, RotateCw, Search, SearchX } from "lucide-react";
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { pickAndScanFilms, readTitles, useMedia, useMinute } from "@/app/media";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
@@ -13,22 +13,31 @@ import { Rich } from "@/i18n/rich";
 import { formatEta } from "@/lib/format";
 import { ipc } from "@/lib/tauri";
 import { useSteady } from "@/lib/use-steady";
+import { cn } from "@/lib/utils";
 import { GoOnRow } from "./GoOnRow";
 import { useMediaView } from "./media-store";
-import { counts, type KindFilter, type MediaSort, pick, SORTS, type TimeLimit, TIMES } from "./media-view";
+import { counts, isSeen, type KindFilter, type MediaSort, pick, SORTS, type TimeLimit, TIMES, waitsForDrive } from "./media-view";
 import { MediaGrid } from "./MediaGrid";
 import { TitleDetailView } from "./views";
 
+const ScanDialog = lazy(() => import("./ScanDialog").then((m) => ({ default: m.ScanDialog })));
+
 export function MediaPage() {
   const detailId = useUiStore((s) => s.detailTitleId);
+  const scan = useMedia((s) => s.scan);
   // Folders may have changed outside; what did comes as an event.
   useEffect(() => void ipc.media.look().catch(() => {}), []);
-  return detailId ? (
-    <Suspense fallback={null}>
-      <TitleDetailView id={detailId} />
-    </Suspense>
-  ) : (
-    <MediaGridView />
+  return (
+    <>
+      {detailId ? (
+        <Suspense fallback={null}>
+          <TitleDetailView id={detailId} />
+        </Suspense>
+      ) : (
+        <MediaGridView />
+      )}
+      <Suspense fallback={null}>{scan !== null ? <ScanDialog key={scan.turn} path={scan.path} /> : null}</Suspense>
+    </>
   );
 }
 
@@ -42,6 +51,7 @@ function MediaGridView() {
   const kind = useMediaView((s) => s.kind);
   const time = useMediaView((s) => s.time);
   const sort = useMediaView((s) => s.sort);
+  const unseen = useMediaView((s) => s.unseen);
   const set = useMediaView((s) => s.set);
   const clear = useMediaView((s) => s.clear);
   const navigate = useUiStore((s) => s.navigate);
@@ -51,20 +61,32 @@ function MediaGridView() {
   const all = titles ?? [];
   const kinds = counts(all);
   const asks = all.filter((x) => x.ask !== null).length;
+  const away = waitsForDrive(all);
   // What is filtered for may be gone by now. The questions have a button of their own, also where there is no choice of kinds.
   const shownKind = (kind === "asks" ? asks > 0 : kinds.some((k) => k.kind === kind)) ? kind : "all";
-  const visible = useMemo(() => pick(titles ?? [], { query: deferredQuery, kind: shownKind, time, sort }), [titles, deferredQuery, shownKind, time, sort]);
+  // A question is worth an answer, seen or not.
+  const hides = unseen && shownKind !== "asks";
+  const visible = useMemo(() => pick(titles ?? [], { query: deferredQuery, kind: shownKind, time, sort, unseen: hides }), [titles, deferredQuery, shownKind, time, sort, hides]);
   const waiting = useSteady(titles === null && failure === null);
   const slow = useLong(titles !== null && !ready && all.length === 0);
   // The last question was answered: the next one does not turn the page by itself.
   useEffect(() => {
     if (titles !== null && asks === 0 && kind === "asks") set({ kind: "all" });
   }, [titles, asks, kind, set]);
-  const toDownloads = (
-    <Button className="mt-5" onClick={() => navigate("downloads")}>
-      <Download />
-      {m.empty.downloads}
+  const addFolder = (
+    <Button onClick={() => void pickAndScanFilms()}>
+      <FolderPlus />
+      {m.addFolder}
     </Button>
+  );
+  const toDownloads = (
+    <div className="mt-5 flex gap-2">
+      <Button onClick={() => navigate("downloads")}>
+        <Download />
+        {m.empty.downloads}
+      </Button>
+      {addFolder}
+    </div>
   );
 
   return (
@@ -72,12 +94,15 @@ function MediaGridView() {
       <PageHeader
         title={t.shell.pages.media}
         actions={
-          asks > 0 ? (
-            <Button size="sm" title={m.asks.how} aria-pressed={shownKind === "asks"} onClick={() => set(shownKind === "asks" ? { kind: "all" } : { kind: "asks", query: "", time: 0 })}>
-              <CircleHelp />
-              {shownKind === "asks" ? m.asks.all : m.asks.line(asks)}
-            </Button>
-          ) : null
+          <>
+            {asks > 0 ? (
+              <Button title={m.asks.how} aria-pressed={shownKind === "asks"} onClick={() => set(shownKind === "asks" ? { kind: "all" } : { kind: "asks", query: "", time: 0 })}>
+                <CircleHelp />
+                {shownKind === "asks" ? m.asks.all : m.asks.line(asks)}
+              </Button>
+            ) : null}
+            {all.length > 0 ? addFolder : null}
+          </>
         }
       />
       <p role="status" className="sr-only">
@@ -122,11 +147,19 @@ function MediaGridView() {
               options={TIMES.map((x) => ({ value: String(x), label: x === 0 ? m.time.any : m.time.within(formatEta(x * 60)) }))}
             />
             <Select aria-label={m.sorting} className="w-auto min-w-[136px] shrink-0" value={sort} onValueChange={(v) => set({ sort: v as MediaSort })} options={SORTS.map((s) => ({ value: s, label: m.sorts[s] }))} />
+            {unseen || all.some(isSeen) ? (
+              <Button size="icon" variant="ghost" aria-label={m.hideSeen} title={m.hideSeen} aria-pressed={unseen} onClick={() => set({ unseen: !unseen })} className={cn("size-9 border border-hairline", unseen && "border-hairline-strong bg-row-selected text-foreground")}>
+                <EyeOff />
+              </Button>
+            ) : null}
           </div>
           {visible.length > 0 ? (
-            <MediaGrid titles={visible} now={time === 0 ? null : now} />
+            <>
+              <MediaGrid titles={visible} now={time === 0 ? null : now} />
+              {away > 0 ? <p className="mt-6 text-[12px] text-faint">{m.awayLine(away)}</p> : null}
+            </>
           ) : (
-            <EmptyState icon={SearchX} title={m.noMatch.title} description={deferredQuery.trim() !== "" ? m.noMatch.search(deferredQuery.trim()) : time > 0 ? m.noMatch.time : m.noMatch.kind}>
+            <EmptyState icon={SearchX} title={m.noMatch.title} description={deferredQuery.trim() !== "" ? m.noMatch.search(deferredQuery.trim()) : time > 0 ? m.noMatch.time : hides ? m.noMatch.seen : m.noMatch.kind}>
               <Button className="mt-5" onClick={clear}>
                 {m.noMatch.clear}
               </Button>

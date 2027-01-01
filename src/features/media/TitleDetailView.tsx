@@ -1,6 +1,6 @@
-import { ArrowLeft, Check, Clapperboard, Ellipsis, FolderOpen, Pencil, Play, RotateCcw, RotateCw } from "lucide-react";
+import { ArrowLeft, Check, Clapperboard, Ellipsis, FolderOpen, ListX, Pencil, Play, RotateCcw, RotateCw } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { markWatched, revealFile, useMinute, useTitle, watchTitle } from "@/app/media";
+import { leaveOut, markWatched, revealFile, useMinute, useTitle, watchTitle } from "@/app/media";
 import { usePlayer, useWatching } from "@/app/player";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
@@ -8,7 +8,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { ColophonGroup, ColophonLine } from "@/components/ui/colophon";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
 import { type Messages, useT } from "@/i18n";
@@ -168,6 +168,14 @@ function Head({ page, now }: { page: TitlePage; now: number }) {
           <MenuItem icon={Pencil} onSelect={() => setFixing(true)}>
             {p.fix}
           </MenuItem>
+          {card.onDisk ? (
+            <>
+              <MenuSeparator />
+              <MenuItem icon={ListX} hint={m.media.notices.filesStay} onSelect={() => void leaveOut(card)}>
+                {p.leaveOut}
+              </MenuItem>
+            </>
+          ) : null}
         </Menu>
       </div>
       <Suspense fallback={null}>{fixing ? <FixDialog card={card} onClose={() => setFixing(false)} /> : null}</Suspense>

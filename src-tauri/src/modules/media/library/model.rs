@@ -71,6 +71,8 @@ pub struct TitleCard {
     pub left: Option<f64>,
     /// It was begun.
     pub goes_on: bool,
+    /// Nothing of it is in a download: the list can do without it.
+    pub on_disk: bool,
     pub up_next: Option<Watchable>,
     pub ask: Option<Ask>,
 }
@@ -81,6 +83,67 @@ pub struct MediaList {
     /// The downloads were read: before that a film may be missing.
     pub ready: bool,
     pub titles: Vec<TitleCard>,
+}
+
+/// A folder the library reads: the film folder of the downloads, or one that was added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaRoot {
+    /// `None`: the film folder.
+    pub id: Option<i64>,
+    pub path: String,
+    pub added_at: Option<i64>,
+    /// Videos in it that are not called like a film and that nobody added; `None`: not read yet.
+    pub unknown: Option<usize>,
+    /// It is not there now: its drive is away, or it was deleted.
+    pub missing: bool,
+}
+
+/// One title that was found in a folder and is not in the list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanGroup {
+    pub id: usize,
+    pub name: String,
+    pub kind: Kind,
+    pub year: Option<u32>,
+    /// It is called like a film or a show.
+    pub sure: bool,
+    /// Somebody did not want it before.
+    pub unwanted: bool,
+    pub videos: usize,
+    pub bytes: u64,
+    /// Below the folder; empty: in the folder itself.
+    pub folder: String,
+}
+
+/// What is in a folder. Nothing of it is written down until it is added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaScan {
+    pub token: String,
+    pub groups: Vec<ScanGroup>,
+    /// Videos that are in the list already.
+    pub known: usize,
+    /// Copies of film discs, which are left alone.
+    pub discs: usize,
+    /// There is more in it than was looked at.
+    pub cut: bool,
+    /// The library reads this folder already.
+    pub reads: bool,
+}
+
+/// How far the look through a folder is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ScanSeen {
+    pub files: usize,
+    pub videos: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ScanAdded {
+    pub titles: usize,
+    pub files: usize,
 }
 
 /// So far only a file's name says it. Mirrored by `TrackLanguage`.

@@ -73,6 +73,7 @@ test("every code Rust sends has a text in both languages", () => {
     ["torrent.nothingToPlay", {}],
     ["uninstall.inUseWatching", {}],
     ...["setupNeeded", "unavailable", "notReady", "missing", "inUse", "signature", "antivirus", "needsApp", "failed", "engineBlocked", "engineNetwork", "engineFile", "cannotPlay", "settings"].map((code) => [`player.${code}`, {}]),
+    ...["notReady", "folderMissing", "folderSystem"].map((code) => [`media.${code}`, {}]),
     ["torrent.driveMissing", {}],
     ["torrent.filesLeft", {}],
     ["torrent.filesKept", {}],

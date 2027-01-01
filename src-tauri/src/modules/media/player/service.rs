@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, watch};
 
 use super::contract::{CONTRACT, EngineState, Event, Kept, Next, Open, Request, Resume, SideSubtitle, Source, Track, TrackKind};
-use super::episodes::{self, Video};
+use super::episodes::{self, Video, follows, is_named_after};
 use super::model::{
     CallNote, Episode, EpisodeState, Episodes, NONE, NowPlaying, PlayerError, PlayerProblem, PlayerSettings, PlayerSettingsPatch, PlayerState, PlayerStep, ShownSettings, spoken, told,
 };
@@ -29,11 +29,13 @@ use crate::core::appearance::Locale;
 use crate::core::busy::{BusyItem, BusyKind};
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
+use crate::core::film_files::{is_subtitle, is_video};
 use crate::core::held_folders::{Held, HeldFolders, Hold, Holder};
 use crate::core::playable::{DownloadRef, Playable, PlayableFiles, PlayFileState};
 use crate::core::released_program::{self, Installed, Package, Source as Releases};
 use crate::core::signed_release::{Download, Trust};
 use crate::core::sidecar::LockedBinary;
+use crate::modules::media::names::stem;
 use arriving::Arriving;
 
 /// It answers a greeting at once; the first time a virus scanner looks at it.
@@ -345,6 +347,11 @@ impl<M: Machine> Player<M> {
             };
         }
         Ok(places)
+    }
+
+    /// One stands in `to` where one stood in `from`: it is the same film. Blocking.
+    pub fn carry(&self, from: &str, to: &str) -> AppResult<()> {
+        self.0.db.run_blocking(|c| repo::carry(c, from, to))
     }
 
     /// Somebody says these were watched, or were not. Blocking.
@@ -1262,11 +1269,16 @@ struct Asked {
 }
 
 /// Subtitles in the video's own folder that are not part of the download.
-fn beside(video: &Path, download: &Playable) -> Vec<PathBuf> {
+/// Where other films lie there too, `Film Two.srt` is not one of `Film`.
+pub fn beside(video: &Path, download: &Playable) -> Vec<PathBuf> {
     let entries = video.parent().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().filter_map(Result::ok);
-    let files = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()) && episodes::is_subtitle(&entry.file_name().to_string_lossy()));
+    let files: Vec<(String, PathBuf)> = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path())).collect();
+    let own = video.file_name().map(|name| stem(&name.to_string_lossy()).to_lowercase()).unwrap_or_default();
+    let others = files.iter().filter(|(name, _)| download.shares_folder && is_video(&name.to_lowercase(), u64::MAX)).map(|(name, _)| stem(name).to_lowercase());
+    let longer: Vec<String> = others.filter(|other| other.len() > own.len() && follows(other, &own)).collect();
+    let subtitles = files.iter().filter(|(name, _)| is_subtitle(name) && !longer.iter().any(|other| is_named_after(name, other)));
     // One that is still on its way is a file already, with nothing in it.
-    files.map(|entry| entry.path()).filter(|path| !download.files.iter().any(|file| file.path == *path)).collect()
+    subtitles.map(|(_, path)| path.clone()).filter(|path| !download.files.iter().any(|file| file.path == *path)).collect()
 }
 
 /// Somebody waits for the process as long as this lives.

@@ -725,6 +725,20 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX media_files_title ON media_files(title);
     -- `finished` only because somebody said so: the place is still one to go on from.
     ALTER TABLE player_positions ADD COLUMN by_user INTEGER NOT NULL DEFAULT 0;",
+    // 50 — Folders with films that were in no download. The film folder of the
+    // downloads is none of these: it is read by itself. `root`: the folder a
+    // pack was found in. `shares_folder`: other films lie beside it.
+    // `left_out`: not in the list though it is there, because its folder was
+    // taken off the list or because somebody did not want it; what was watched
+    // and corrected stays for the day it comes back.
+    "CREATE TABLE media_roots (
+        id       INTEGER PRIMARY KEY,
+        path     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        added_at INTEGER NOT NULL
+    );
+    ALTER TABLE media_packs ADD COLUMN root INTEGER REFERENCES media_roots(id) ON DELETE SET NULL;
+    ALTER TABLE media_packs ADD COLUMN shares_folder INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE media_files ADD COLUMN left_out TEXT CHECK (left_out IN ('folder', 'user'));",
 ];
 
 #[derive(Clone)]
@@ -1257,6 +1271,28 @@ mod tests {
             c.execute("INSERT INTO media_files (id, pack, listed, path, bytes, role, title, added_at) VALUES ('f', 'ab', 'a.mkv', 'Q:\\a.mkv', 1, 'video', 't', 1)", [])?;
             c.execute("DELETE FROM media_titles", [])?;
             assert_eq!(c.query_row("SELECT title FROM media_files", [], |r| r.get::<_, Option<String>>(0))?, None, "its files are still there");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_50_keeps_the_films_there_are() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..49] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 49)?;
+        conn.execute("INSERT INTO media_packs (id, origin, name) VALUES ('ab', 'disk', 'A')", [])?;
+        conn.execute("INSERT INTO media_files (id, pack, listed, path, bytes, role, added_at) VALUES ('f', 'ab', 'a.mkv', 'Q:\\a.mkv', 1, 'video', 1)", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let film: (Option<i64>, bool, Option<String>) =
+                c.query_row("SELECT p.root, p.shares_folder, f.left_out FROM media_packs p JOIN media_files f ON f.pack = p.id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            assert_eq!(film, (None, false, None));
+            c.execute("INSERT INTO media_roots (id, path, added_at) VALUES (1, 'Q:\\Films', 1)", [])?;
+            c.execute("UPDATE media_packs SET root = 1", [])?;
+            c.execute("DELETE FROM media_roots", [])?;
+            assert_eq!(c.query_row("SELECT root FROM media_packs", [], |r| r.get::<_, Option<i64>>(0))?, None, "the pack is still there");
             Ok(())
         })
     }

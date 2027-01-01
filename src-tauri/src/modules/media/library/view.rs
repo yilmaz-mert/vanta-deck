@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::group::{Told, told};
 use super::model::{Ask, Kind, LanguageFrom, MediaList, SameAs, Season, TitleCard, TitleEpisode, TitlePage, TrackLanguage, Version, VersionState, Watchable, Why};
-use super::repo::{FileRow, Kept, Title};
+use super::repo::{FileRow, Kept, Pack, Title};
 use crate::core::playable::{PlayFile, PlayFileState, PlayRole, Playable};
 use crate::core::title::plain_key;
 use crate::modules::media::names::name_of;
@@ -269,6 +269,7 @@ impl<'a> Whole<'a> {
             seconds: duration,
             left: duration.map(|duration| (duration - begun.map_or(0.0, |place| place.position)).max(0.0)),
             goes_on: begun.is_some(),
+            on_disk: self.videos.iter().chain(&self.extras).filter(|entry| entry.is_listed()).all(|entry| kept.packs.iter().any(|pack| pack.on_disk && pack.id == entry.told.file.pack)),
             up_next: next.map(|(numbers, entry)| Watchable {
                 pack: entry.told.file.pack.clone(),
                 file_id: entry.told.file.id.clone(),
@@ -420,12 +421,12 @@ fn subtitles_of(kept: &Kept, whole: &Whole<'_>) -> HashMap<String, Vec<TrackLang
     packs.sort_unstable();
     packs.dedup();
     for pack in packs {
-        let name = kept.packs.iter().find(|known| known.id == pack).map(|known| known.name.clone()).unwrap_or_default();
-        let files: Vec<&FileRow> = kept.files.iter().filter(|file| file.pack == pack && file.gone_at.is_none()).collect();
+        let Some(pack) = kept.packs.iter().find(|known| known.id == pack) else { continue };
+        let files: Vec<&FileRow> = kept.files.iter().filter(|file| file.pack == pack.id && file.gone_at.is_none()).collect();
         if !files.iter().any(|file| file.role == PlayRole::Subtitle) {
             continue;
         }
-        let playable = playable(pack, name, files.into_iter(), |file| if file.whole { PlayFileState::Ready } else { PlayFileState::Arriving });
+        let playable = playable(pack, files.into_iter(), |file| if file.whole { PlayFileState::Ready } else { PlayFileState::Arriving });
         let videos = episodes::videos(&playable);
         for video in &videos {
             let languages = by_name(episodes::subtitles(video, &videos, &playable.files, &[]).into_iter().filter_map(|side| side.language));
@@ -436,7 +437,7 @@ fn subtitles_of(kept: &Kept, whole: &Whole<'_>) -> HashMap<String, Vec<TrackLang
 }
 
 /// A pack as the player knows one.
-pub fn playable<'a>(pack: &str, name: String, files: impl Iterator<Item = &'a FileRow>, state: impl Fn(&FileRow) -> PlayFileState) -> Playable {
+pub fn playable<'a>(pack: &Pack, files: impl Iterator<Item = &'a FileRow>, state: impl Fn(&FileRow) -> PlayFileState) -> Playable {
     let files = files.map(|file| PlayFile { listed: file.listed.clone(), path: file.path.clone(), bytes: file.bytes, role: file.role, state: state(file) });
-    Playable { info_hash: pack.to_owned(), name, files: files.collect() }
+    Playable { info_hash: pack.id.clone(), name: pack.name.clone(), shares_folder: pack.shares_folder, files: files.collect() }
 }

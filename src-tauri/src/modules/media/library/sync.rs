@@ -21,6 +21,9 @@ use super::repo::{FileRow, Kept, Pack};
 use crate::core::playable::{Listing, PlayFileState};
 use crate::modules::media::names::id_of;
 
+/// How the packs are called that were in no download.
+pub const FOUND: &str = "disk:";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
     There,
@@ -52,7 +55,7 @@ pub fn plan(kept: &Kept, listing: &Listing, missing: &HashSet<String>, look: &dy
     }
 
     for film in &listing.films {
-        let pack = Pack { id: film.info_hash.clone(), on_disk: false, name: film.name.clone() };
+        let pack = Pack { id: film.info_hash.clone(), name: film.name.clone(), ..Pack::default() };
         if packs.get(pack.id.as_str()) != Some(&&pack) {
             plan.changes.packs.push(pack);
         }
@@ -70,7 +73,7 @@ pub fn plan(kept: &Kept, listing: &Listing, missing: &HashSet<String>, look: &dy
                 role: file.role,
                 whole: true,
                 gone_at: None,
-                ..old.cloned().unwrap_or(FileRow { added_at: now, ..blank() })
+                ..old.cloned().unwrap_or(FileRow { added_at: now, ..FileRow::default() })
             };
             row.seconds = row.seconds.filter(|_| old.is_some_and(|old| old.bytes == file.bytes));
             let comes = match file.state {
@@ -116,7 +119,13 @@ pub fn plan(kept: &Kept, listing: &Listing, missing: &HashSet<String>, look: &dy
         }
     }
 
-    for pack in kept.packs.iter().filter(|pack| !listing.films.iter().any(|film| film.info_hash == pack.id)) {
+    // One place is one film: a download's own row comes before one that was found.
+    let mut places: HashSet<String> = listing.films.iter().flat_map(|film| &film.files).map(|file| place_of(&file.path)).collect();
+    let mut live = places.clone();
+    live.extend(kept.files.iter().filter(|file| file.gone_at.is_none()).map(|file| place_of(&file.path)));
+    let mut left: Vec<&Pack> = kept.packs.iter().filter(|pack| !listing.films.iter().any(|film| film.info_hash == pack.id)).collect();
+    left.sort_by_key(|pack| pack.id.starts_with(FOUND));
+    for pack in left {
         let files = of_pack.get(pack.id.as_str()).map(Vec::as_slice).unwrap_or_default();
         if !listing.ready || listing.waiting.contains(&pack.id) {
             for file in files.iter().filter(|file| file.gone_at.is_none()) {
@@ -137,30 +146,24 @@ pub fn plan(kept: &Kept, listing: &Listing, missing: &HashSet<String>, look: &dy
             plan.changes.packs.push(Pack { on_disk: true, ..pack.clone() });
         }
         for file in files {
+            let place = place_of(&file.path);
+            if file.gone_at.is_none() {
+                if !places.insert(place) {
+                    plan.put(FileRow { gone_at: Some(now), ..(*file).clone() });
+                    continue;
+                }
+            } else if live.contains(&place) {
+                // One that went before does not come back to a place another one has.
+                continue;
+            }
             plan.on_disk(file, look);
         }
     }
     plan.changes
 }
 
-fn blank() -> FileRow {
-    FileRow {
-        id: String::new(),
-        pack: String::new(),
-        listed: String::new(),
-        path: std::path::PathBuf::new(),
-        bytes: 0,
-        role: crate::core::playable::PlayRole::Video,
-        whole: false,
-        title: None,
-        by_user: false,
-        season: None,
-        episode: None,
-        extra: false,
-        added_at: 0,
-        gone_at: None,
-        seconds: None,
-    }
+fn place_of(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
 }
 
 struct Plan<'a> {
@@ -216,11 +219,11 @@ mod tests {
 
     fn film(hash: &str, files: &[(&str, PlayFileState)]) -> Playable {
         let files = files.iter().map(|(listed, state)| PlayFile { listed: (*listed).into(), path: Path::new(r"Q:\Films").join(listed), bytes: 9, role: PlayRole::Video, state: *state });
-        Playable { info_hash: hash.into(), name: "A Film".into(), files: files.collect() }
+        Playable { info_hash: hash.into(), name: "A Film".into(), shares_folder: false, files: files.collect() }
     }
 
     fn listing(films: Vec<Playable>) -> Listing {
-        Listing { films, waiting: Vec::new(), ready: true }
+        Listing { films, ready: true, ..Listing::default() }
     }
 
     /// The library after `changes`.
@@ -264,7 +267,7 @@ mod tests {
     #[test]
     fn nothing_goes_while_nobody_can_tell() {
         let kept = first();
-        let waiting = Listing { waiting: vec!["ab".into()], ready: true, films: Vec::new() };
+        let waiting = Listing { waiting: vec!["ab".into()], ready: true, ..Listing::default() };
         for (name, listing) in [("not read", Listing::default()), ("not loaded", waiting)] {
             let changes = plan(&kept, &listing, &HashSet::new(), GONE, 9);
             assert!(changes.files.is_empty() && changes.packs.is_empty() && changes.missing.is_empty(), "{name}");
@@ -333,6 +336,20 @@ mod tests {
         assert!(whole.files.iter().any(|file| file.path == Path::new(r"R:\a.mkv")));
         let lost = after(&kept, &plan(&kept, &listing(vec![elsewhere(PlayFileState::Arriving)]), &HashSet::new(), GONE, 10));
         assert!(lost.files.iter().any(|file| file.path == Path::new(r"R:\a.mkv") && !file.whole), "the old one is not there");
+    }
+
+    #[test]
+    fn one_place_is_one_film() {
+        let mut kept = first();
+        kept.packs.push(Pack { id: format!("{FOUND}x"), on_disk: true, name: "A Film".into(), ..Pack::default() });
+        kept.files.push(FileRow { id: "f".into(), pack: format!("{FOUND}x"), listed: "a.mkv".into(), path: r"q:\films\A.mkv".into(), bytes: 9, whole: true, added_at: 1, ..FileRow::default() });
+        let here = listing(vec![film("ab", &[("a.mkv", PlayFileState::Ready), ("b.mkv", PlayFileState::Ready)])]);
+        let now = after(&kept, &plan(&kept, &here, &HashSet::new(), THERE, 9));
+        let gone_at = |kept: &Kept, id: &str| kept.files.iter().find(|file| file.id == id).and_then(|file| file.gone_at);
+        assert_eq!(gone_at(&now, "f"), Some(9), "the download's own row stays");
+        let now = after(&now, &plan(&now, &listing(Vec::new()), &HashSet::new(), THERE, 12));
+        assert!(gone_at(&now, "f").is_some() && gone_at(&now, &id_of("ab", "a.mkv")).is_none(), "also without the download");
+        assert!(plan(&now, &listing(Vec::new()), &HashSet::new(), THERE, 13).files.is_empty());
     }
 
     #[test]

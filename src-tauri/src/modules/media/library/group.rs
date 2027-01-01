@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::model::Kind;
-use super::repo::{FileRow, Kept, Name, Title};
+use super::repo::{FileRow, Kept, Name, Pack, Title};
+use super::scan::Known;
 use crate::core::playable::PlayRole;
 use crate::core::title::plain_key;
 use crate::modules::media::names::{Named, is_aside, read};
@@ -27,18 +28,31 @@ pub struct Told<'a> {
 
 impl Told<'_> {
     pub fn called(&self) -> Called {
-        let key = plain_key(&self.named.title);
-        let key = if key.is_empty() { self.file.listed.to_lowercase() } else { key };
-        Called { key, kind: if self.named.episode.is_some() { Kind::Series } else { Kind::Film }, year: self.named.year }
+        called(&self.named, &self.file.listed)
     }
 }
 
+pub fn called(named: &Named, listed: &str) -> Called {
+    let key = plain_key(&named.title);
+    let key = if key.is_empty() { listed.to_lowercase() } else { key };
+    Called { key, kind: if named.episode.is_some() { Kind::Series } else { Kind::Film }, year: named.year }
+}
+
+/// Two names of one title, as far as they say: a show's may leave the year out.
+pub fn is_same(a: &Called, b: &Called) -> bool {
+    (&a.key, a.kind) == (&b.key, b.kind) && (a.year == b.year || (a.kind == Kind::Series && (a.year.is_none() || b.year.is_none())))
+}
+
 /// Every video, pack after pack.
-pub fn told<'a>(kept: &'a Kept) -> Vec<Vec<Told<'a>>> {
-    let names: HashMap<&str, &str> = kept.packs.iter().map(|pack| (pack.id.as_str(), pack.name.as_str())).collect();
+pub fn told(kept: &Kept) -> Vec<Vec<Told<'_>>> {
+    told_of(&kept.packs, kept.files.iter())
+}
+
+/// `files`: ordered by their packs.
+fn told_of<'a>(packs: &[Pack], files: impl Iterator<Item = &'a FileRow>) -> Vec<Vec<Told<'a>>> {
+    let names: HashMap<&str, &str> = packs.iter().map(|pack| (pack.id.as_str(), pack.name.as_str())).collect();
     let mut packs: Vec<Vec<&'a FileRow>> = Vec::new();
-    // Ordered by their packs.
-    for file in kept.files.iter().filter(|file| file.role == PlayRole::Video) {
+    for file in files.filter(|file| file.role == PlayRole::Video) {
         match packs.last_mut().filter(|pack| pack.first().is_some_and(|first| first.pack == file.pack)) {
             Some(pack) => pack.push(file),
             None => packs.push(vec![file]),
@@ -56,6 +70,65 @@ pub fn told<'a>(kept: &'a Kept) -> Vec<Vec<Told<'a>>> {
         files.into_iter().zip(said).map(|(file, (named, extra))| Told { file, named, extra }).collect()
     };
     packs.into_iter().map(with_names).collect()
+}
+
+/// How a title stands in the list, whichever folder its files are in.
+#[derive(Debug, Default)]
+pub struct Stand<'a> {
+    /// Some of it is in the list and there.
+    pub listed: bool,
+    /// What of it somebody did not want.
+    pub out: Vec<&'a FileRow>,
+    /// Seasons somebody did not want, and nothing of which is in the list.
+    pub seasons: HashSet<u32>,
+}
+
+/// Every video that is known, by the title it has or would get.
+pub struct Standing<'a> {
+    names: &'a [Name],
+    /// How it is known, its season and what it is called.
+    rows: Vec<(&'a FileRow, Known, Option<u32>, Called)>,
+    by_title: HashMap<&'a str, Vec<usize>>,
+    /// Those nobody gave a title to.
+    by_key: HashMap<String, Vec<usize>>,
+}
+
+impl<'a> Standing<'a> {
+    pub fn of_all(names: &'a [Name], packs: &[Pack], files: &'a [(FileRow, Known)]) -> Self {
+        let hows: HashMap<&str, Known> = files.iter().map(|(file, how)| (file.id.as_str(), *how)).collect();
+        let mut ordered: Vec<&FileRow> = files.iter().map(|(file, _)| file).collect();
+        ordered.sort_by_key(|file| &file.pack);
+        let mut standing = Self { names, rows: Vec::new(), by_title: HashMap::new(), by_key: HashMap::new() };
+        for told in told_of(packs, ordered.into_iter()).into_iter().flatten() {
+            let (file, called) = (told.file, told.called());
+            let Some(how) = hows.get(file.id.as_str()) else { continue };
+            let at = standing.rows.len();
+            match &file.title {
+                Some(title) => standing.by_title.entry(title).or_default().push(at),
+                None if told.extra => continue,
+                None => standing.by_key.entry(called.key.clone()).or_default().push(at),
+            }
+            standing.rows.push((file, *how, if file.by_user { file.season } else { told.named.season }, called));
+        }
+        standing
+    }
+
+    pub fn of(&self, called: &Called) -> Stand<'a> {
+        let titled = known(self.names, called).and_then(|title| self.by_title.get(title.as_str()));
+        let loose = self.by_key.get(&called.key).into_iter().flatten().filter(|at| self.rows.get(**at).is_some_and(|(.., own)| is_same(own, called)));
+        let (mut stand, mut listed) = (Stand::default(), HashSet::<u32>::new());
+        for (file, how, season, _) in titled.into_iter().flatten().chain(loose).filter_map(|at| self.rows.get(*at)) {
+            if *how == Known::Unwanted {
+                stand.out.push(file);
+                stand.seasons.extend(season);
+            } else if *how == Known::Listed && file.gone_at.is_none() {
+                stand.listed = true;
+                listed.extend(season);
+            }
+        }
+        stand.seasons.retain(|season| !listed.contains(season));
+        stand
+    }
 }
 
 #[derive(Debug, Default)]
@@ -126,7 +199,7 @@ mod tests {
     fn library(packs: &[(&str, &str, &[&str])]) -> Kept {
         let mut kept = Kept::default();
         for (id, name, files) in packs {
-            kept.packs.push(Pack { id: (*id).into(), on_disk: false, name: (*name).into() });
+            kept.packs.push(Pack { id: (*id).into(), name: (*name).into(), ..Pack::default() });
             kept.files.extend(files.iter().map(|listed| FileRow {
                 id: format!("{id}/{listed}"),
                 pack: (*id).into(),
