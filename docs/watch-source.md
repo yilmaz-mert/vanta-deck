@@ -43,10 +43,10 @@ watch-source.exe <komut> --db <dosya>
 `sync` sürerken stderr'e, satır başına bir JSON:
 
 ```json
-{"progress":{"read":100,"total":400,"found":90}}
+{"progress":{"read":100,"total":400,"found":90,"records":1200}}
 ```
 
-`read` okunan, `total` toplam (bilinmiyorsa yazma), `found` bulunan yapım sayısıdır (isteğe bağlı). Başka satırlar da yazabilirsin, Vanta onları geçer.
+`read` okunan, `total` toplam (bilinmiyorsa yazma), `found` bulunan yapım, `records` kaydedilen kayıt sayısıdır (son ikisi isteğe bağlı). İlk okumada sayfa, yüzdenin altında `read`, `total` ve `records`'u yazar. Başka satırlar da yazabilirsin, Vanta onları geçer.
 
 ### Hata
 
@@ -98,8 +98,10 @@ UTF-8 JSON:
         {
           "number": 1,
           "magnet": "magnet:?xt=urn:btih:<sezonun tamamı>",
+          "magnet_span": { "first": 1, "last": 12 },
           "episodes": [
-            { "number": 1, "name": "<bölüm adı>", "runtime_minutes": 42, "magnet": "magnet:?xt=urn:btih:<özet>" }
+            { "number": 1, "name": "<bölüm adı>", "runtime_minutes": 42, "magnet": "magnet:?xt=urn:btih:<özet>",
+              "released_at": "2026-12-29T06:40:23Z", "quality": "1080p", "size": 1460000000 }
           ]
         }
       ]
@@ -111,6 +113,7 @@ UTF-8 JSON:
 - `cursor`: bildiklerin değişince değişen herhangi bir metin.
 - `complete`: kaynak en az bir kez sonuna dek okunduysa `true`. `false` iken Vanta hiçbir şey yazmaz.
 - Listede olmayan yapım katalogdan çıkar: her seferinde hepsini ver. Boş liste hata sayılır, kataloğu silmez.
+- Sayı olmayan ya da ondalıklı bölümler (`12.5`, `OVA`) `0`. sezona (özel bölümler) 1, 2, 3… diye yazılır; `name` bölümün kendi metnidir. Bu numaralar liste değişince kayabilir, bir özel bölüm adından tanınır.
 - `kind` yalnızca `film` ya da `series`'tir. Anime, `series` (ya da `film`) olarak verilir ve `anime: true` ile işaretlenir; `anime` diye bir `kind` yoktur.
 
 | Alan | Kural |
@@ -120,9 +123,13 @@ UTF-8 JSON:
 | `name` | Zorunlu, en çok 300 karakter |
 | `anime` | `true` ise yalnızca Anime sekmesinde durur, film de olsa |
 | `genres` | En çok 12; sayfada yazdığın gibi görünür |
-| `cover_url` | `https`, herkese açık bir adres, en çok 4 MB. Yoksa adın baş harfleri görünür |
+| `cover_url` | `https`, herkese açık bir adres, en çok 4 MB. Yoksa sade bir plaka görünür |
 | `added_at` | "Son eklenen" sıralaması buna bakar. Yoksa ilk görüldüğü an |
 | `magnet` | Film ya da dizinin tamamı, bir sezon ya da bir bölüm için. Olmayan yerde indirme düğmesi çıkmaz |
+| `magnet_span` | Sezonun `magnet`'inin hangi bölümleri tuttuğu (`first` ≤ `last`). Yalnızca `magnet` varken sayılır. Tek sezonu olan ve paketi bütün bölümleri tutan yapımda sayfanın asıl düğmesi "Sezonu indir…" olur |
+| `released_at` | Bölümün indirmesinin çıktığı an (RFC 3339). Gelecekteki bir an şimdiye indirilir |
+| `quality` | `1080p` gibi, en çok 16 karakter |
+| `size` | Bayt; `0` ya da bilinmiyorsa yazma |
 
 Zorunlu üç alan dışındaki her şey isteğe bağlıdır. Kurala uymayan yapım atlanır, ötekiler kalır. Magnet adresleri sayfaya gönderilmez; İndir yalnızca indirme penceresini açar.
 

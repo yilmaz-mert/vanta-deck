@@ -65,7 +65,7 @@ impl Machine for Fake {
         let (cursor, games) = held(&self.games).clone();
         match command {
             "sync" => {
-                progress(Progress { read: 100, total: Some(200), found: Some(90) });
+                progress(Progress { read: 100, total: Some(200), found: Some(90), records: None });
                 if let Some(failure) = held(&self.syncs).pop_front() {
                     return Err(failure);
                 }

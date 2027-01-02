@@ -11,7 +11,20 @@ export const watchCatalog = {
   year: "Yıl",
   anyYear: "Her yıl",
   decade,
-  sorts: { added: "Son eklenen", year: "Yeniden eskiye", name: "Ada göre" },
+  sorts: { added: "Son eklenen", name: "Ada göre", episodes: "En çok bölümü olan", year: "Yıla göre" },
+  /** The one kind there is, in place of the tabs: `Anime · 1.257`. */
+  only: (kind: string, count: string) => `${kind} · ${count}`,
+  views: { label: "Görünüm", list: "Liste", grid: "Izgara" },
+  /** The button of the filters, and how many are on. */
+  filter: "Süz",
+  filterOn: (n: number) => `Süz (${n})`,
+  filters: { title: "Süz", fresh: "Yalnızca yeniler", freshHint: "Son bakışından sonra gelenler", batch: "Toplu paketi olanlar", batchHint: "Bir sezonun tamamı tek indirmede", clear: "Temizle" },
+  /** Since the page was last opened. */
+  fresh: "Yeni",
+  /** A whole season comes in one download. */
+  batch: "Toplu paket",
+  batchSpan: (first: number, last: number) => (first === last ? `Toplu paket · ${first}. bölüm` : `Toplu paket · ${first}–${last}. bölümler`),
+  days: { today: "Bugün", yesterday: "Dün" },
   /** The way from a row to its tab; the long one is read aloud. */
   all: "Tümü",
   allOf: (tab: string) => `${tab}: tümünü göster`,
@@ -31,6 +44,12 @@ export const watchCatalog = {
     body: "Liste ilk kez okunuyor. Beklemen gerekmez, sen gezinirken de devam eder.",
     steps: { downloading: "Katalog programı indiriliyor", reading: "Kaynak okunuyor", storing: "Liste kaydediliyor" },
     failed: "Katalog hazırlanamadı",
+    /** `540 / 1.257 dizi okundu · 12.400 kayıt`. */
+    countedOf: "{read} / {all} yapım okundu",
+    counted: "{read} yapım okundu",
+    records: " · {records} kayıt",
+    /** Fewer were read than a moment ago: the program began again. */
+    restarted: "Baştan okunuyor",
   },
   /** Over the list, before the reason; what was read before stays listed. */
   refreshFailedHere: "Katalog yenilenemedi.",
@@ -47,8 +66,8 @@ export const watchCatalog = {
   noneOfBody: "Katalogda bu türden bir yapım yok. Ötekiler Hepsi sekmesinde.",
   noMatch: {
     title: "Eşleşen yapım yok",
-    both: (query: string) => `Seçtiğin tür ve yılda «${query}» ile eşleşen bir yapım yok.`,
-    filters: "Seçtiğin tür ve yıla uyan bir yapım yok.",
+    both: (query: string) => `Süzgeçlere uyanlar arasında «${query}» ile eşleşen bir yapım yok.`,
+    filters: "Seçtiğin süzgeçlere uyan bir yapım yok.",
   },
   notFound: "Bu yapım artık katalogda değil",
   notFoundBody: "Katalog yenilenirken kaldırılmış olabilir.",

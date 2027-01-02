@@ -2,6 +2,7 @@
  * 2:3 cover art. With no cached cover, a monochrome geometric plate derived
  * from the game id stands in — the same game always gets the same plate.
  */
+import type { ReactNode } from "react";
 import { upper } from "@/i18n";
 import type { Game } from "@/lib/tauri";
 import { assetUrl } from "@/lib/tauri";
@@ -9,7 +10,8 @@ import { cn } from "@/lib/utils";
 
 type CoverGame = Pick<Game, "id" | "title" | "coverPath">;
 
-export function GameCover({ game, className, eager = false }: { game: CoverGame; className?: string; eager?: boolean }) {
+/** `plate`: what stands in without a picture; the initials plate when none is given. */
+export function GameCover({ game, className, eager = false, plate }: { game: CoverGame; className?: string; eager?: boolean; plate?: ReactNode }) {
   const src = assetUrl(game.coverPath);
   return (
     <div className={cn("@container relative aspect-[2/3] overflow-hidden bg-elevated", className)}>
@@ -33,14 +35,14 @@ export function GameCover({ game, className, eager = false }: { game: CoverGame;
           className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-200 ease-out data-loaded:opacity-100 motion-reduce:transition-none"
         />
       ) : (
-        <CoverPlate id={game.id} title={game.title} />
+        (plate ?? <CoverPlate id={game.id} title={game.title} />)
       )}
     </div>
   );
 }
 
 /** 32-bit FNV-1a: a stable seed per game id. */
-function seedOf(text: string): number {
+export function seedOf(text: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -56,7 +58,7 @@ function initialsOf(title: string): string {
 }
 
 /** Four line-drawn motifs on a 200×300 plate; stroke = currentColor. */
-function Motif({ variant, seed }: { variant: number; seed: number }) {
+export function Motif({ variant, seed }: { variant: number; seed: number }) {
   const shift = (seed >>> 8) % 60;
   switch (variant) {
     case 0: // concentric rings off-centre

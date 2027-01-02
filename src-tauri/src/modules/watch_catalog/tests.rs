@@ -257,3 +257,36 @@ fn only_what_is_on_screen_waits_for_its_cover() {
     queue.show(ids(0..1), now + Duration::from_secs(600));
     assert_eq!(queue.next().as_deref(), Some("0"), "a failure is tried again after a while");
 }
+
+#[tokio::test]
+async fn what_the_program_says_of_each_episode_reaches_its_page() -> AppResult<()> {
+    let seasons = json!([
+        { "number": 1, "magnet": magnet('c'), "magnet_span": { "first": 1, "last": 2 }, "episodes": [
+            { "number": 1, "released_at": "2026-12-01T10:00:00Z", "quality": "1080p", "size": 1_400_000_000_u64, "magnet": magnet('d') },
+            { "number": 2, "released_at": "2099-01-01T00:00:00Z", "quality": "a very long quality text", "size": 0 }
+        ] },
+        { "number": 2, "magnet_span": { "first": 1, "last": 12 }, "episodes": [{ "number": 1 }] },
+        { "number": 3, "magnet": magnet('e'), "magnet_span": { "first": 9, "last": 2 } }
+    ]);
+    let world = World::new(true, vec![answer("1", &[series("s", &seasons), film("f")])])?;
+    world.source.run(Why::Page).await;
+    let mut cards: Vec<_> = world.db.run(|c| repo::list(c, NOW)).await?.into_iter().map(|e| (e.id, e.episodes, e.batch)).collect();
+    cards.sort();
+    assert_eq!(cards, [("f".into(), 0, false), ("s".into(), 3, true)]);
+
+    let detail = world.db.run(|c| repo::detail(c, "s")).await?;
+    let spans: Vec<_> = detail.seasons.iter().map(|season| season.batch_span.map(|span| (span.first, span.last))).collect();
+    assert_eq!(spans, [Some((1, 2)), None, None], "a span needs its magnet, and goes forwards");
+    let first = &detail.seasons[0].episodes[0];
+    assert_eq!((first.released_at, first.quality.as_deref(), first.bytes), (Some(1_796_119_200), Some("1080p"), Some(1_400_000_000)));
+    let second = &detail.seasons[0].episodes[1];
+    assert_eq!((second.released_at, second.quality.as_deref(), second.bytes), (Some(NOW), Some("a very long qual"), None), "not in the future, cut, no empty size");
+    world.end()
+}
+
+#[test]
+fn seasons_stored_before_the_new_fields_are_read_as_they_are() -> Result<(), serde_json::Error> {
+    let old: Vec<read::Season> = serde_json::from_str(r#"[{"number":1,"magnet":null,"episodes":[{"number":1,"name":null,"seconds":null,"magnet":null}]}]"#)?;
+    assert_eq!((old[0].span, old[0].episodes[0].released_at, old[0].episodes[0].bytes), (None, None, None));
+    Ok(())
+}

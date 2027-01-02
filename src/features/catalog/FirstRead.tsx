@@ -6,6 +6,7 @@ import { EnsoProgress } from "@/components/brand/EnsoProgress";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Growing } from "@/components/ui/growing";
 import { formatCount, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { describeError } from "@/lib/error-text";
@@ -57,20 +58,6 @@ function PagesRead({ step: { posts, total, games } }: { step: CatalogToolStep })
       <Rich text={all === null ? f.counted : f.countedOf} values={{ read: <Growing count={posts} room={all} />, all }} />
       {games === null ? null : <Rich text={f.found} values={{ games: <Growing count={games} room={all} /> }} />}
     </>
-  );
-}
-
-/** Keeps the room of the number it grows towards, so the line stands still. */
-function Growing({ count, room }: { count: number; room: string | null }) {
-  return (
-    <span className="inline-grid justify-items-end">
-      <span className="col-start-1 row-start-1">{formatCount(count)}</span>
-      {room === null ? null : (
-        <span aria-hidden className="invisible col-start-1 row-start-1">
-          {room}
-        </span>
-      )}
-    </span>
   );
 }
 

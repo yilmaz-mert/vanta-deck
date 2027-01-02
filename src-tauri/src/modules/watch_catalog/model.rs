@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::read::Span;
 use crate::core::error::ErrorCode;
 use crate::core::source_tool::{Outcome, Phase, Step};
 
@@ -41,6 +42,10 @@ pub struct WatchEntry {
     /// There is a picture to fetch (`watch_catalog_covers`).
     pub cover_waits: bool,
     pub added_at: i64,
+    /// Episodes listed, the specials too; `0` for a film.
+    pub episodes: u32,
+    /// One download holds a whole season.
+    pub batch: bool,
     pub offer: Offer,
 }
 
@@ -58,6 +63,8 @@ pub struct WatchSeason {
     /// `0`: the specials.
     pub number: u32,
     pub has_download: bool,
+    /// The episodes the season's one download holds, if the program said so.
+    pub batch_span: Option<Span>,
     pub episodes: Vec<WatchEpisode>,
 }
 
@@ -68,6 +75,10 @@ pub struct WatchEpisode {
     pub name: Option<String>,
     pub seconds: Option<u32>,
     pub has_download: bool,
+    /// Unix seconds: when its download came out.
+    pub released_at: Option<i64>,
+    pub quality: Option<String>,
+    pub bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -90,11 +101,13 @@ pub struct WatchStep {
     pub read: u64,
     /// Only if the program said so.
     pub total: Option<u64>,
+    /// Records stored so far; only if the program counts them.
+    pub records: Option<u64>,
 }
 
 impl From<Step> for WatchStep {
     fn from(Step { phase, progress }: Step) -> Self {
-        Self { phase, read: progress.read, total: progress.total }
+        Self { phase, read: progress.read, total: progress.total, records: progress.records }
     }
 }
 

@@ -24,8 +24,9 @@ const LINE_LIMIT: u64 = 64 * 1024;
 const END_TRIES: u32 = 50;
 const END_PAUSE: Duration = Duration::from_millis(100);
 
-/// `{"progress":{"read":100,"total":8493,"found":90}}`. fitgirl-sync, which
-/// was there first, calls them `posts` and `games`.
+/// `{"progress":{"read":100,"total":8493,"found":90,"records":1200}}`.
+/// fitgirl-sync, which was there first, calls the first and the third `posts`
+/// and `games`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Progress {
     /// Pages read so far.
@@ -36,6 +37,8 @@ pub struct Progress {
     /// Entries found so far; not every tool counts them.
     #[serde(alias = "games")]
     pub found: Option<u64>,
+    /// Records stored so far (media-sync: releases); not every tool counts them.
+    pub records: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,11 +245,11 @@ mod tests {
     fn the_answer_comes_from_stdout_and_the_progress_from_stderr() -> AppResult<()> {
         let script = r#"echo reading page 1 1>&2
 echo {"progress":{"posts":100,"total":8493}} 1>&2
-echo {"progress":{"read":200,"total":null,"found":180}} 1>&2
+echo {"progress":{"read":200,"total":null,"found":180,"records":2400}} 1>&2
 echo {"schema_version":1}"#;
         let (done, seen) = says("tool-answer", script, LONG, &Running::default())?;
         assert_eq!(done.map(|answer| String::from_utf8_lossy(&answer).trim().to_owned()), Ok(r#"{"schema_version":1}"#.to_owned()));
-        assert_eq!(seen, [Progress { read: 100, total: Some(8493), found: None }, Progress { read: 200, total: None, found: Some(180) }]);
+        assert_eq!(seen, [Progress { read: 100, total: Some(8493), found: None, records: None }, Progress { read: 200, total: None, found: Some(180), records: Some(2400) }]);
         Ok(())
     }
 

@@ -5,8 +5,8 @@ import * as view from "../src/features/watch-catalog/watch-catalog-view.ts";
 import { getT, setLocale } from "../src/i18n/index.ts";
 import { ofTab } from "../src/lib/media-tabs.ts";
 
-const entry = (name, o = {}) => ({ id: name, kind: "film", anime: false, name, originalName: null, year: null, genres: [], seconds: null, coverPath: null, coverWaits: false, addedAt: 0, offer: "none", ...o });
-const season = (number, episodes) => ({ number, episodes: Array.from({ length: episodes }, (_, i) => ({ number: i + 1, name: null, seconds: null, hasDownload: false })), hasDownload: false });
+const entry = (name, o = {}) => ({ id: name, kind: "film", anime: false, name, originalName: null, year: null, genres: [], seconds: null, coverPath: null, coverWaits: false, addedAt: 0, episodes: 0, batch: false, offer: "none", ...o });
+const season = (number, episodes) => ({ number, episodes: Array.from({ length: episodes }, (_, i) => ({ number: i + 1, name: null, seconds: null, hasDownload: false, releasedAt: null, quality: null, bytes: null })), hasDownload: false, batchSpan: null });
 const names = (entries) => entries.map((e) => e.name);
 const tr = () => (setLocale("tr"), getT());
 const en = () => (setLocale("en"), getT());
@@ -31,8 +31,8 @@ test("what has no year or genre is only missing where one was chosen, and comes 
   tr();
   const entries = [entry("Yılsız"), entry("Eski", { year: 1999, genres: ["Dram"] }), entry("Yeni", { year: 2024, genres: ["Dram", "Gerilim"] })];
   assert.deepEqual(names(view.pick(entries, "", view.ANY, "year")), ["Yeni", "Eski", "Yılsız"]);
-  assert.deepEqual(names(view.pick(entries, "", { genre: "Gerilim", decade: null }, "name")), ["Yeni"]);
-  assert.deepEqual(names(view.pick(entries, "", { genre: "Dram", decade: 1990 }, "name")), ["Eski"]);
+  assert.deepEqual(names(view.pick(entries, "", { ...view.ANY, genre: "Gerilim" }, "name")), ["Yeni"]);
+  assert.deepEqual(names(view.pick(entries, "", { ...view.ANY, genre: "Dram", decade: 1990 }, "name")), ["Eski"]);
 });
 
 test("the search finds the original name too, however it is typed", () => {
@@ -49,9 +49,10 @@ test("genres and decades are read from what is listed; a choice nothing answers 
   const [genres, decades] = [view.genresOf(entries), view.decadesOf(entries)];
   assert.deepEqual(genres, ["Çizgi", "Dram", "Şiir"]);
   assert.deepEqual(decades, [2020, 1980]);
-  assert.deepEqual(view.stillThere({ genre: "Dram", decade: 1990 }, genres, decades), { genre: "Dram", decade: null });
+  assert.deepEqual(view.stillThere({ ...view.ANY, genre: "Dram", decade: 1990 }, genres, decades), { ...view.ANY, genre: "Dram" });
   assert.equal(view.narrowed("  ", view.ANY), false);
-  assert.equal(view.narrowed("", { genre: null, decade: 2020 }), true);
+  assert.equal(view.narrowed("", { ...view.ANY, decade: 2020 }), true);
+  assert.equal(view.filtersOn({ ...view.ANY, fresh: true, batch: true }), 2);
 });
 
 test("the lines on a card and on a page, in both languages", () => {
@@ -62,6 +63,9 @@ test("the lines on a card and on a page, in both languages", () => {
   const t = tr();
   assert.equal(view.cardLine(film, t), "2026 · Dram");
   assert.equal(view.cardLine(anime, t), "Anime");
+  assert.equal(view.cardLine({ ...anime, episodes: 12 }, t), "12 bölüm");
+  assert.equal(view.listLine({ ...anime, episodes: 12, batch: true }, t, false), "12 bölüm · Toplu paket");
+  assert.equal(view.listLine({ ...anime, episodes: 12 }, t, true), "Anime · 12 bölüm");
   assert.match(view.aboutLine(film, [], t), /^2026 · Film · 1 sa 52 dk$/);
   assert.equal(view.aboutLine(series, seasons, t), "2024 · Dizi · 2 sezon");
   assert.equal(view.aboutLine(anime, [season(1, 12)], t), "Anime · 12 bölüm");
@@ -71,8 +75,51 @@ test("the lines on a card and on a page, in both languages", () => {
   assert.equal(view.aboutLine(series, seasons, en()), "2024 · Series · 2 seasons");
 });
 
-test("how far a reading is, when somebody knows", () => {
-  const at = (phase, read, total) => view.readShare({ phase, read, total });
+test("how far a reading is: never 100 before it is stored, never back while the same reading goes on", () => {
+  const step = (phase, read, total) => ({ phase, read, total, records: null });
+  const at = (phase, read, total) => view.readShare(step(phase, read, total));
   assert.deepEqual([view.readShare(null), at("downloading", 0, null), at("reading", 5, null), at("reading", 5, 0)], [null, null, null, null]);
-  assert.deepEqual([at("reading", 5, 20), at("reading", 30, 20), at("storing", 0, null)], [0.25, 1, 1]);
+  assert.deepEqual([at("reading", 5, 20), at("reading", 20, 20), at("reading", 30, 20), at("storing", 0, null)], [0.2425, 0.98, 0.98, 0.99]);
+  let shown = view.steadyShare(null, step("reading", 10, 20));
+  shown = view.steadyShare(shown, step("reading", 10, 20));
+  assert.deepEqual(shown, { share: 0.485, read: 10, restarted: false }, "the same step twice changes nothing");
+  shown = view.steadyShare(shown, step("reading", 2, 20));
+  assert.equal(shown.restarted, true, "fewer were read: it began again");
+  shown = view.steadyShare(shown, step("reading", 3, 20));
+  assert.equal(shown.restarted, true, "and says so for the rest of that reading");
+  assert.equal(view.steadyShare(shown, step("storing", 0, null)).restarted, false);
+  assert.deepEqual(view.steadyShare(null, null), { share: null, read: 0, restarted: false });
+});
+
+test("an order is offered only where it orders something", () => {
+  assert.deepEqual(view.sortsOf([entry("F")]), ["added", "name"]);
+  assert.deepEqual(view.sortsOf([entry("S", { kind: "series", episodes: 3, year: 2020 })]), ["added", "name", "episodes", "year"]);
+  assert.equal(view.sortOr("year", ["added", "name"]), "added");
+  const many = [entry("A", { episodes: 3 }), entry("B", { episodes: 12 })];
+  assert.deepEqual(names(view.pick(many, "", view.ANY, "episodes")), ["B", "A"]);
+});
+
+test("new is what came after the last visit, and only then", () => {
+  const entries = [entry("Eski", { addedAt: 100 }), entry("Yeni", { addedAt: 300 })];
+  assert.deepEqual(names(view.pick(entries, "", { ...view.ANY, fresh: true }, "name", 200)), ["Yeni"]);
+  assert.deepEqual(names(view.pick(entries, "", { ...view.ANY, fresh: true }, "name", null)), [], "the first visit has nothing new");
+  assert.deepEqual(names(view.pick([...entries, entry("Paket", { batch: true })], "", { ...view.ANY, batch: true }, "name")), ["Paket"]);
+});
+
+test("the list has a heading for each day of the last week and for each month before it", () => {
+  const now = new Date(2027, 0, 2, 20, 0).getTime();
+  const at = (y, m, d, h = 12) => Math.floor(new Date(y, m, d, h).getTime() / 1000);
+  const entries = [entry("a", { addedAt: at(2027, 0, 2, 19) }), entry("b", { addedAt: at(2027, 0, 2, 8) }), entry("c", { addedAt: at(2027, 0, 1) }), entry("d", { addedAt: at(2026, 11, 20) }), entry("e", { addedAt: at(2026, 11, 3) }), entry("f", { addedAt: at(2026, 10, 9) })];
+  const rows = view.rowsOf(entries, "added", now).map((row) => ("day" in row ? (row.month ? "M" : "D") + view.dayAge(row.day, now)[0] : row.entry.name));
+  assert.deepEqual(rows, ["Dt", "a", "b", "Dy", "c", "Mo", "d", "e", "Mo", "f"]);
+  assert.deepEqual(view.rowsOf(entries, "name", now).length, entries.length, "no headings in another order");
+});
+
+test("the page's own button downloads a season only if it is the one season and its download holds all of it", () => {
+  const s = (number, n, hasDownload, span) => ({ ...season(number, n), hasDownload, batchSpan: span });
+  assert.equal(view.heroSeason([s(1, 12, true, { first: 1, last: 12 })])?.number, 1);
+  assert.equal(view.heroSeason([s(0, 2, false, null), s(1, 12, true, { first: 1, last: 12 })])?.number, 1, "the specials are not a season");
+  assert.equal(view.heroSeason([s(1, 12, true, { first: 1, last: 11 })]), null);
+  assert.equal(view.heroSeason([s(1, 12, true, null)]), null, "nobody said what it holds");
+  assert.equal(view.heroSeason([s(1, 12, true, { first: 1, last: 12 }), s(2, 3, false, null)]), null);
 });

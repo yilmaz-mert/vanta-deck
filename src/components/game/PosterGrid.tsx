@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils";
 import { GameCover } from "./GameCover";
 
 const GAP = 16;
-/** Name and line under a poster (`PosterCard`). */
-const BODY_HEIGHT = 50;
+/** Two lines of a name and one of facts under a poster (`PosterCard`): a long name is not cut at the first word. */
+const BODY_HEIGHT = 70;
 const minCardWidth = (gridWidth: number) => Math.min(Math.max(gridWidth / 9, 156), 210);
 
 let left: string | null = null;
@@ -79,6 +79,8 @@ export function PosterCard({
   onOpen,
   at,
   of,
+  plate,
+  mark,
   children,
 }: {
   id: string;
@@ -92,6 +94,10 @@ export function PosterCard({
   at: number;
   /** How many there are, also those that are not drawn. */
   of: number;
+  /** What stands in without a picture (`GameCover`). */
+  plate?: ReactNode;
+  /** Lies on the poster and is always seen: how far it was watched, or that it was. */
+  mark?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -111,7 +117,8 @@ export function PosterCard({
             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
           )}
         >
-          <GameCover game={{ id, title: name, coverPath }} />
+          <GameCover game={{ id, title: name, coverPath }} plate={plate} />
+          {mark}
           {/* The button's ground; without one the poster stays as it is. */}
           {children === undefined ? null : (
             <span
@@ -123,7 +130,7 @@ export function PosterCard({
         {children}
       </div>
       <div className="px-0.5 pt-2.5" style={{ height: BODY_HEIGHT }}>
-        <h3 className="truncate text-[13px] font-medium text-foreground" title={name}>
+        <h3 className="line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground" title={name}>
           {name}
         </h3>
         <p className={cn("mt-0.5 truncate text-[12px] tabular-nums", strong ? "text-muted-foreground" : "text-faint")} title={line}>

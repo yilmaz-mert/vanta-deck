@@ -820,6 +820,10 @@ export interface WatchEntry {
   coverWaits: boolean;
   /** Unix seconds. */
   addedAt: number;
+  /** Episodes listed, the specials too; `0` for a film. */
+  episodes: number;
+  /** One download holds a whole season. */
+  batch: boolean;
   /** What its button opens: nothing, the download window, or its page, where a season or an episode is chosen. */
   offer: "none" | "one" | "parts";
 }
@@ -835,6 +839,8 @@ export interface WatchSeason {
   /** `0`: the specials. */
   number: number;
   hasDownload: boolean;
+  /** The episodes the season's one download holds; `null`: it has none, or nobody said. */
+  batchSpan: { first: number; last: number } | null;
   episodes: readonly WatchEpisode[];
 }
 
@@ -843,6 +849,11 @@ export interface WatchEpisode {
   name: string | null;
   seconds: number | null;
   hasDownload: boolean;
+  /** Unix seconds; when its download came out. */
+  releasedAt: number | null;
+  /** `1080p`; the best there is. */
+  quality: string | null;
+  bytes: number | null;
 }
 
 export interface WatchStep {
@@ -850,6 +861,8 @@ export interface WatchStep {
   read: number;
   /** Only if the program said so. */
   total: number | null;
+  /** Records stored so far; only if the program counts them. */
+  records: number | null;
 }
 
 /** `watch_catalog::model::WatchSourceState`. */

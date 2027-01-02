@@ -117,6 +117,8 @@ pub fn list(c: &Connection, now: i64) -> AppResult<Vec<WatchEntry>> {
             cover_path: r.get(8)?,
             cover_waits: r.get(9)?,
             added_at: r.get(10)?,
+            episodes: u32::try_from(seasons.iter().map(|s| s.episodes.len()).sum::<usize>()).unwrap_or(u32::MAX),
+            batch: seasons.iter().any(|s| s.magnet.is_some()),
             offer: read::offer(magnet.as_deref(), &seasons),
         })
     })?;
@@ -126,8 +128,16 @@ pub fn list(c: &Connection, now: i64) -> AppResult<Vec<WatchEntry>> {
 pub fn detail(c: &Connection, id: &str) -> AppResult<WatchDetail> {
     let found = c.query_row("SELECT summary, seasons FROM watch_entries WHERE id = ?1", [id], |r| Ok((r.get(0)?, json::<Vec<Season>>(r, 1)?))).optional()?;
     let (summary, seasons) = found.ok_or_else(missing)?;
-    let episode = |e: read::Episode| WatchEpisode { number: e.number, name: e.name, seconds: e.seconds, has_download: e.magnet.is_some() };
-    let season = |s: Season| WatchSeason { number: s.number, has_download: s.magnet.is_some(), episodes: s.episodes.into_iter().map(episode).collect() };
+    let episode = |e: read::Episode| WatchEpisode {
+        number: e.number,
+        name: e.name,
+        seconds: e.seconds,
+        has_download: e.magnet.is_some(),
+        released_at: e.released_at,
+        quality: e.quality,
+        bytes: e.bytes,
+    };
+    let season = |s: Season| WatchSeason { number: s.number, has_download: s.magnet.is_some(), batch_span: s.span, episodes: s.episodes.into_iter().map(episode).collect() };
     Ok(WatchDetail { summary, seasons: seasons.into_iter().map(season).collect() })
 }
 

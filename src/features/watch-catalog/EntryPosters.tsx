@@ -4,6 +4,7 @@ import { useUiStore } from "@/app/ui-store";
 import { downloadEntry, wantCover } from "@/app/watch-catalog";
 import { GameCover } from "@/components/game/GameCover";
 import { PosterGrid, PosterRow } from "@/components/game/PosterGrid";
+import { TitlePlate } from "@/components/game/TitlePlate";
 import { Button } from "@/components/ui/button";
 import { formatCount, useT } from "@/i18n";
 import { Dotted } from "@/i18n/rich";
@@ -64,7 +65,7 @@ const EntryCard = memo(function EntryCard({ entry, at, of }: { entry: WatchEntry
         aria-label={m.media.card.open(name)}
         className="block w-full overflow-hidden rounded-t-[9px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <GameCover game={{ id, title: name, coverPath: entry.coverPath }} />
+        <GameCover game={{ id, title: name, coverPath: entry.coverPath }} plate={<TitlePlate id={id} kind={entry.kind} />} />
       </button>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col px-3 pt-2.5 pb-3">
         <h3 className="line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground" title={name}>
