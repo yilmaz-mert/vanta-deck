@@ -8,10 +8,11 @@
 //!
 //! - [`name_of`] — the name it gives its torrent.
 //!
-//! A normalized magnet keeps only the info hash (`xt=urn:btih:`, 40 hex or 32
-//! base32 characters), a short name (`dn`) and up to 10 `http(s)`/`udp`
-//! trackers (`tr`), so what is stored and handed to the torrent client is
-//! small and predictable. Used by `catalog` and `torrent`.
+//! A normalized magnet keeps only the info hash (`xt=urn:btih:`, 40 hex
+//! digits in lower case; a base32 hash is turned into them), a short name
+//! (`dn`) and up to 10 `http(s)`/`udp` trackers (`tr`), so what is stored and
+//! handed to the torrent client is small and predictable. Used by `catalog`
+//! and `torrent`.
 
 use std::net::IpAddr;
 
@@ -101,11 +102,26 @@ fn clean(raw: &str) -> Option<String> {
     Some(magnet)
 }
 
-/// 40 hex digits, or 32 base32 characters (kept in lowercase).
+/// 40 hex digits as they are, or 32 base32 characters turned into those 40:
+/// the torrent client reads base32 only in upper case, and what is stored is
+/// then the hash it hands back itself.
 fn info_hash(hash: &str) -> Option<String> {
-    let hex = hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit());
-    let base32 = hash.len() == 32 && hash.chars().all(|c| matches!(c, 'a'..='z' | '2'..='7'));
-    (hex || base32).then(|| hash.to_owned())
+    if hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Some(hash.to_owned());
+    }
+    (hash.len() == 32).then(|| from_base32(hash)).flatten()
+}
+
+/// Four characters of five bits are five hex digits. Lower case (the caller
+/// has lowered it); anything outside the alphabet is no hash.
+fn from_base32(hash: &str) -> Option<String> {
+    let digits = hash.bytes().map(|b| match b {
+        b'a'..=b'z' => Some(u32::from(b - b'a')),
+        b'2'..=b'7' => Some(u32::from(b - b'2') + 26),
+        _ => None,
+    });
+    let digits = digits.collect::<Option<Vec<u32>>>()?;
+    Some(digits.chunks(4).map(|four| format!("{:05x}", four.iter().fold(0, |n, d| n << 5 | d))).collect())
 }
 
 fn tracker_scheme(value: &str) -> bool {
@@ -131,8 +147,22 @@ mod tests {
         assert!(parse("magnet:?xt=urn:btih:xyz").is_err());
         assert!(parse("magnet:?xt=urn:sha1:0123456789abcdef0123456789abcdef01234567").is_err());
         assert!(parse(&format!("magnet:?xt=urn:btih:{HASH}&dn={}", "a".repeat(3_000))).is_err());
-        // Base32 hashes are accepted.
-        assert!(parse("magnet:?xt=urn:btih:abcdefghijklmnopqrstuvwxyz234567").is_ok());
+        assert!(parse("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef").is_err(), "32 hex digits are neither a hex nor a base32 hash");
+        assert!(parse("magnet:?xt=urn:btih:abcdefgh1jklmnopqrstuvwxyz234567").is_err(), "1 and 8 are outside the base32 alphabet");
+    }
+
+    /// The torrent client reads base32 only in upper case, and the links of
+    /// some catalogs carry no other kind.
+    #[test]
+    fn a_base32_hash_becomes_the_same_hash_in_hex() -> AppResult<()> {
+        for (given, hex) in [
+            ("abcdefghijklmnopqrstuvwxyz234567", "00443214c74254b635cf84653a56d7c675be77df"),
+            ("GP3EESZBZLFNQUK4CTFJFMSNJNE3SZUZ", "33f6424b21cacad8515c14ca92b24d4b49b96699"),
+            ("hmf3gifqk4owpibnadfnbyp4kqrqbeof", "3b0bb320b0571d67a02d00cad0e1fc54230091c5"),
+        ] {
+            assert_eq!(parse(&format!("magnet:?xt=urn:btih:{given}"))?, format!("magnet:?xt=urn:btih:{hex}"), "{given}");
+        }
+        Ok(())
     }
 
     #[test]
