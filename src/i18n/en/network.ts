@@ -164,7 +164,7 @@ export const network: Messages["network"] = {
         all_except_excluded: "Every site that is not under Excluded is handled. Some sites may get slower or not open.",
       },
       switches: {
-        autoLearn: { title: "Learn blocks automatically", hint: "Adds sites whose connection is reset, or that don't answer over several tries, to the list." },
+        autoLearn: { title: "Learn blocks automatically", hint: "Adds sites to the list when several connections in a row are reset or get no answer." },
         discordUdpVoice: { title: "Discord voice (UDP)", hint: "Turn it on if a voice channel stays at \"Connecting\". Not needed when chat and voice already work." },
         quicDrop: { title: "Turn off QUIC", hint: "Makes browsers use TCP instead of QUIC. Try it when a site fails only in the browser; it affects every site." },
       },

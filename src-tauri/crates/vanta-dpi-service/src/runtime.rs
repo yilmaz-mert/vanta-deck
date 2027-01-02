@@ -417,11 +417,13 @@ mod tests {
     }
 
     fn block(runtime: &Runtime, host: &str) {
-        let hello = Tcp::default().bytes(&client_hello(host, 0));
-        let reset = Tcp { outbound: false, rst: true, ..Default::default() }.bytes(b"");
         let mut engine = runtime.lock_engine();
-        engine.process(true, &hello, Instant::now());
-        engine.process(false, &reset, Instant::now());
+        for local_port in [1, 2] {
+            let hello = Tcp { local_port, ..Default::default() }.bytes(&client_hello(host, 0));
+            let reset = Tcp { local_port, outbound: false, rst: true, ..Default::default() }.bytes(b"");
+            engine.process(true, &hello, Instant::now());
+            engine.process(false, &reset, Instant::now());
+        }
     }
 
     #[test]

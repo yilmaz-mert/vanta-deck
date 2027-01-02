@@ -166,7 +166,7 @@ export const network = {
       switches: {
         autoLearn: {
           title: "Otomatik engel öğrenme",
-          hint: "Bağlantısı sıfırlanan ya da birkaç denemede yanıt vermeyen siteleri kendiliğinden listeye ekler.",
+          hint: "Birkaç bağlantısı üst üste sıfırlanan ya da yanıtsız kalan siteleri kendiliğinden listeye ekler.",
         },
         discordUdpVoice: { title: "Discord sesi (UDP)", hint: "Ses kanalı \"Bağlanıyor\"da kalıyorsa aç. Yazışma ve sesin çalışıyorsa gerekmez." },
         quicDrop: { title: "QUIC'i kapat", hint: "Tarayıcıyı QUIC yerine TCP'ye döndürür. Bir site yalnızca tarayıcıda açılmıyorsa dene; bütün siteleri etkiler." },

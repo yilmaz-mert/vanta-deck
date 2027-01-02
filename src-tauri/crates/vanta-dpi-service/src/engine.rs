@@ -230,8 +230,16 @@ mod tests {
         Tcp::default().bytes(&client_hello(host, 0))
     }
 
-    fn reset() -> Vec<u8> {
-        Tcp { outbound: false, rst: true, ..Default::default() }.bytes(b"")
+    fn reset_to(local_port: u16) -> Vec<u8> {
+        Tcp { local_port, outbound: false, rst: true, ..Default::default() }.bytes(b"")
+    }
+
+    /// Two separate connections to `host`, each cut at once: what teaches a name.
+    fn cut_twice(engine: &mut Engine, host: &str, at: Instant) {
+        for port in [1, 2] {
+            assert_eq!(engine.process(true, &hello_from(port, host), at), Verdict::Pass);
+            assert_eq!(engine.process(false, &reset_to(port), at), Verdict::Pass);
+        }
     }
 
     fn replaced(verdict: Verdict) -> Result<Vec<TransformedPacket>, String> {
@@ -318,12 +326,11 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_teaches_the_name_and_the_next_connection_is_bypassed() -> TestResult {
+    fn two_resets_teach_the_name_and_the_next_connection_is_bypassed() -> TestResult {
         let mut engine = engine("{}")?;
         let now = Instant::now();
         let soon = now + Duration::from_millis(30);
-        assert_eq!(engine.process(true, &hello("www.blocked.net"), now), Verdict::Pass);
-        assert_eq!(engine.process(false, &reset(), soon), Verdict::Pass);
+        cut_twice(&mut engine, "www.blocked.net", now);
         let expected = Detected { domain: "www.blocked.net".into(), sign: BlockSign::TcpReset };
         assert_eq!(engine.take_detected(soon), [expected]);
         replaced(engine.process(true, &hello("www.blocked.net"), soon))?;
@@ -339,19 +346,22 @@ mod tests {
             for _ in 0..3 {
                 first.process(true, &hello(host), now);
             }
-            first.process(false, &reset(), now);
+            cut_twice(&mut first, host, now);
         }
         assert!(first.take_detected(now + Duration::from_secs(5)).is_empty());
 
-        first.process(true, &hello("mine.example"), now);
+        for port in [1, 2] {
+            first.process(true, &hello_from(port, "mine.example"), now);
+        }
         first.set_policy(Config::parse(br#"{"exclude":["mine.example"]}"#)?.policy()?);
-        first.process(false, &reset(), now);
+        for port in [1, 2] {
+            first.process(false, &reset_to(port), now);
+        }
         assert!(first.take_detected(now).is_empty());
         assert_eq!(first.process(true, &hello("mine.example"), now), Verdict::Pass);
 
         let mut off = engine(r#"{"autoLearn":false}"#)?;
-        off.process(true, &hello("blocked.net"), now);
-        off.process(false, &reset(), now);
+        cut_twice(&mut off, "blocked.net", now);
         assert!(off.take_detected(now).is_empty());
         Ok(())
     }
@@ -408,7 +418,7 @@ mod tests {
             }
             engine.process(true, &hello_from(9, "example.org"), now);
             engine.process(false, &reply_to(9), now);
-            engine.process(false, &Tcp { local_port: 1, outbound: false, rst: true, ..Default::default() }.bytes(b""), now);
+            cut_twice(&mut engine, host, now);
             assert!(engine.take_detected(now + Duration::from_secs(5)).is_empty(), "{host}");
         }
         Ok(())

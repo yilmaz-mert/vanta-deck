@@ -1,13 +1,15 @@
 //! The passive block detector. It only watches connections that already
 //! happen; it never probes a site itself.
 //!
-//! Two signs of a block on a connection we left alone:
+//! Two signs of a block on connections we left alone, both on several
+//! *separate* ones to one name with no answer in between:
 //! - a TCP reset right after the ClientHello (the DPI box cut it), or
-//! - several *separate* connections to one name that stay unanswered (it
-//!   swallowed them) while another name does get an answer.
+//! - silence (it swallowed them) while another name does get an answer.
 //!
-//! One connection repeating itself is a lost packet, and silence everywhere
-//! is a network that is down: neither says anything about the name.
+//! One connection repeating itself is a lost packet, one reset is a server
+//! that was busy, and silence everywhere is a network that is down: none says
+//! anything about the name. A site that opened untouched a short while ago is
+//! probably only stuck for a moment, so it takes more of the same ([`Proof`]).
 
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -21,11 +23,28 @@ const MAX_SILENT_NAMES: usize = 512;
 const RESET_WINDOW: Duration = Duration::from_millis(1500);
 /// Attempts are counted together within this time.
 const SILENCE_WINDOW: Duration = Duration::from_secs(30);
-/// How long the first attempt must have stayed unanswered. Browsers open
-/// several connections at once, so two ClientHellos alone prove nothing.
-const SILENCE_GRACE: Duration = Duration::from_secs(3);
-/// Connections from different local ports.
-const SILENCE_ATTEMPTS: usize = 2;
+/// Resets are counted together within this time: a page that failed is often
+/// tried again only after a while.
+const RESETS_WINDOW: Duration = Duration::from_secs(10 * 60);
+const MAX_RESET_NAMES: usize = 512;
+/// How long an untouched answer speaks for a name.
+const OPEN_FOR: Duration = Duration::from_secs(60 * 60);
+const MAX_OPEN_NAMES: usize = 2048;
+
+/// What it takes to call a name blocked.
+#[derive(Debug, Clone, Copy)]
+struct Proof {
+    /// Connections from different local ports that were all cut, or all swallowed.
+    connections: usize,
+    /// How long the first one must have stayed unanswered. Browsers open several
+    /// at once, so ClientHellos alone prove nothing.
+    silence: Duration,
+}
+
+const USUAL: Proof = Proof { connections: 2, silence: Duration::from_secs(3) };
+/// For a name that answered within [`OPEN_FOR`].
+const WAS_OPEN: Proof = Proof { connections: 4, silence: Duration::from_secs(20) };
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockSign {
@@ -66,9 +85,13 @@ struct Flow {
 #[derive(Debug)]
 pub struct Detector {
     flows: BoundedMap<FlowKey, Flow>,
-    /// Name → local ports of its unanswered connections, at most
-    /// [`SILENCE_ATTEMPTS`]. The age counts from the first one.
+    /// Name → local ports of its unanswered connections, no more than are ever
+    /// asked for. The age counts from the first one.
     silent: BoundedMap<String, Vec<u16>>,
+    /// Name → local ports of its connections that were reset; likewise.
+    cut: BoundedMap<String, Vec<u16>>,
+    /// Names that answered untouched.
+    open: BoundedMap<String, ()>,
     answers: LastAnswers,
 }
 
@@ -77,6 +100,8 @@ impl Default for Detector {
         Self {
             flows: BoundedMap::new(MAX_FLOWS, SILENCE_WINDOW),
             silent: BoundedMap::new(MAX_SILENT_NAMES, SILENCE_WINDOW),
+            cut: BoundedMap::new(MAX_RESET_NAMES, RESETS_WINDOW),
+            open: BoundedMap::new(MAX_OPEN_NAMES, OPEN_FOR),
             answers: LastAnswers::default(),
         }
     }
@@ -104,19 +129,30 @@ impl LastAnswers {
     }
 }
 
+/// Adds a connection to `name` and says how many there are now.
+fn count(ports: &mut BoundedMap<String, Vec<u16>>, name: &str, port: u16, now: Instant) -> usize {
+    let name = name.to_owned();
+    let Some(known) = ports.get_mut(&name, now) else {
+        ports.insert(name, vec![port], now);
+        return 1;
+    };
+    if known.len() < WAS_OPEN.connections && !known.contains(&port) {
+        known.push(port);
+    }
+    known.len()
+}
+
+fn proof_for(open: &BoundedMap<String, ()>, name: &String, now: Instant) -> Proof {
+    if open.contains(name, now) { WAS_OPEN } else { USUAL }
+}
+
 impl Detector {
     /// `true` when this connection was not known yet (not a retransmission).
     pub fn client_hello(&mut self, key: FlowKey, domain: &str, watch: Watch, now: Instant) -> bool {
         let domain = domain.to_owned();
         let is_new = self.flows.get_mut(&key, now).is_none_or(|flow| flow.domain != domain);
         if watch == Watch::Block {
-            match self.silent.get_mut(&domain, now) {
-                Some(ports) if ports.len() < SILENCE_ATTEMPTS && !ports.contains(&key.local_port) => {
-                    ports.push(key.local_port);
-                }
-                Some(_) => {}
-                None => self.silent.insert(domain.clone(), vec![key.local_port], now),
-            }
+            count(&mut self.silent, &domain, key.local_port, now);
         }
         self.flows.insert(key, Flow { domain, sent_at: now, watch }, now);
         is_new
@@ -127,6 +163,8 @@ impl Detector {
         if let Some(flow) = self.flows.remove(key, now) {
             if flow.watch == Watch::Block {
                 self.silent.remove(&flow.domain, now);
+                self.cut.remove(&flow.domain, now);
+                self.open.insert(flow.domain.clone(), (), now);
             }
             self.answers.add(flow.domain, now);
         }
@@ -137,7 +175,12 @@ impl Detector {
         if flow.watch == Watch::AnswerOnly || now.saturating_duration_since(flow.sent_at) >= RESET_WINDOW {
             return None;
         }
+        // It was answered, though only with a reset: no silence.
         self.silent.remove(&flow.domain, now);
+        if count(&mut self.cut, &flow.domain, key.local_port, now) < proof_for(&self.open, &flow.domain, now).connections {
+            return None;
+        }
+        self.cut.remove(&flow.domain, now);
         Some(Detected { domain: flow.domain, sign: BlockSign::TcpReset })
     }
 
@@ -148,11 +191,14 @@ impl Detector {
     pub fn tick(&mut self, now: Instant) -> Vec<Detected> {
         self.flows.sweep(now);
         self.silent.sweep(now);
-        let answers = &self.answers;
+        self.cut.sweep(now);
+        self.open.sweep(now);
+        let (answers, open) = (&self.answers, &self.open);
         self.silent
             .extract(|domain, first, ports| {
-                ports.len() >= SILENCE_ATTEMPTS
-                    && now.saturating_duration_since(first) >= SILENCE_GRACE
+                let proof = proof_for(open, domain, now);
+                ports.len() >= proof.connections
+                    && now.saturating_duration_since(first) >= proof.silence
                     && answers.since(first, domain)
             })
             .into_iter()
@@ -185,15 +231,89 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_right_after_an_untouched_hello_is_a_block() {
+    fn a_second_connection_reset_right_after_its_hello_is_a_block() {
         let start = Instant::now();
         let mut detector = Detector::default();
         assert!(detector.client_hello(key(1), "blocked.net", Watch::Block, start));
+        assert_eq!(detector.reset(&key(1), after(start, 40)), None, "one alone may be a busy server");
+        assert_eq!(detector.reset(&key(1), after(start, 41)), None, "the same one again");
+        assert!(detector.client_hello(key(2), "blocked.net", Watch::Block, after(start, 42)));
         let expected = Detected { domain: "blocked.net".into(), sign: BlockSign::TcpReset };
-        assert_eq!(detector.reset(&key(1), after(start, 40)), Some(expected));
-        assert_eq!(detector.reset(&key(1), after(start, 41)), None);
+        assert_eq!(detector.reset(&key(2), after(start, 50)), Some(expected));
         network_is_up(&mut detector, after(start, 50));
         assert!(detector.tick(after(start, 5000)).is_empty());
+    }
+
+    /// A connection to `host` that is cut at once.
+    fn cut(detector: &mut Detector, port: u16, host: &str, at: Instant) -> Option<Detected> {
+        detector.client_hello(key(port), host, Watch::Block, at);
+        detector.reset(&key(port), after(at, 20))
+    }
+
+    /// A connection to `host` that works.
+    fn opens(detector: &mut Detector, port: u16, host: &str, at: Instant) {
+        detector.client_hello(key(port), host, Watch::Block, at);
+        detector.server_reply(&key(port), after(at, 20));
+    }
+
+    #[test]
+    fn a_reset_now_and_then_is_not_a_block() {
+        let start = Instant::now();
+        let mut detector = Detector::default();
+        for round in 0..20u16 {
+            let at = after(start, u64::from(round) * 1000);
+            assert_eq!(cut(&mut detector, round * 2, "busy.net", at), None, "{round}");
+            opens(&mut detector, round * 2 + 1, "busy.net", after(at, 100));
+        }
+        assert_eq!(cut(&mut detector, 100, "rare.net", start), None);
+        assert_eq!(cut(&mut detector, 101, "rare.net", start + RESETS_WINDOW), None, "the first is forgotten");
+    }
+
+    #[test]
+    fn a_site_that_was_just_open_takes_more_resets_until_that_is_long_ago() {
+        let start = Instant::now();
+        let mut detector = Detector::default();
+        opens(&mut detector, 1, "open.net", start);
+        let at = after(start, 1000);
+        let results: Vec<_> = (2..=5).map(|port| cut(&mut detector, port, "open.net", at).is_some()).collect();
+        assert_eq!(results, [false, false, false, true], "a block that is new is still found");
+
+        opens(&mut detector, 6, "old.net", start);
+        let later = start + OPEN_FOR + Duration::from_secs(1);
+        assert!(cut(&mut detector, 7, "old.net", later).is_none());
+        assert!(cut(&mut detector, 8, "old.net", later).is_some(), "the usual two again");
+    }
+
+    /// kick.com, in the field: several connections of a site that had just worked got stuck.
+    #[test]
+    fn a_site_that_was_just_open_may_be_stuck_for_a_moment() {
+        let start = Instant::now();
+        let mut detector = Detector::default();
+        opens(&mut detector, 1, "kick.example", start);
+        let at = after(start, 1000);
+        for port in 2..=7 {
+            detector.client_hello(key(port), "kick.example", Watch::Block, at);
+        }
+        network_is_up(&mut detector, after(at, 100));
+        assert!(detector.tick(after(at, 19_000)).is_empty());
+        assert_eq!(detector.tick(after(at, 20_000)).len(), 1, "but not for this long");
+
+        for port in 12..=14 {
+            detector.client_hello(key(port), "kick.example", Watch::Block, after(at, 21_000));
+        }
+        network_is_up(&mut detector, after(at, 21_100));
+        assert!(detector.tick(after(at, 48_000)).is_empty(), "too few of them");
+    }
+
+    /// Only an untouched answer speaks for a name: a bypassed one says nothing about a block.
+    #[test]
+    fn a_bypassed_answer_does_not_make_a_name_open() {
+        let start = Instant::now();
+        let mut detector = Detector::default();
+        detector.client_hello(key(1), "blocked.net", Watch::AnswerOnly, start);
+        detector.server_reply(&key(1), start);
+        assert!(cut(&mut detector, 2, "blocked.net", start).is_none());
+        assert!(cut(&mut detector, 3, "blocked.net", start).is_some());
     }
 
     #[test]
@@ -208,6 +328,7 @@ mod tests {
         for port in [2, 3, 4] {
             assert_eq!(detector.reset(&key(port), after(start, 50)), None);
         }
+        assert!(detector.cut.is_empty(), "none of them counts as a first one either");
     }
 
     #[test]
@@ -256,15 +377,15 @@ mod tests {
         let mut detector = Detector::default();
         detector.client_hello(key(1), "flaky.net", Watch::Block, start);
         detector.server_reply(&key(1), after(start, 50));
-        for port in [2, 3] {
+        for port in 2..=5 {
             detector.client_hello(key(port), "flaky.net", Watch::Block, after(start, 50));
         }
-        assert!(detector.tick(after(start, 5000)).is_empty());
+        assert!(detector.tick(after(start, 25_000)).is_empty());
         // The older of the two remembered answers is found as well.
-        network_is_up(&mut detector, after(start, 5100));
-        detector.client_hello(key(4), "flaky.net", Watch::AnswerOnly, after(start, 5200));
-        detector.server_reply(&key(4), after(start, 5200));
-        assert_eq!(detector.tick(after(start, 5300)).len(), 1);
+        network_is_up(&mut detector, after(start, 25_100));
+        detector.client_hello(key(6), "flaky.net", Watch::AnswerOnly, after(start, 25_200));
+        detector.server_reply(&key(6), after(start, 25_200));
+        assert_eq!(detector.tick(after(start, 25_300)).len(), 1);
     }
 
     #[test]
@@ -294,10 +415,14 @@ mod tests {
         let start = Instant::now();
         let mut detector = Detector::default();
         for port in 0..10_000u16 {
-            detector.client_hello(key(port), &format!("{port}.net"), Watch::Block, after(start, u64::from(port) / 10));
+            let at = after(start, u64::from(port) / 10);
+            detector.client_hello(key(port), &format!("{port}.net"), Watch::Block, at);
             assert!(detector.flow_count() <= MAX_FLOWS && detector.silent.len() <= MAX_SILENT_NAMES);
+            cut(&mut detector, port, &format!("{port}.org"), at);
+            opens(&mut detector, port, &format!("{port}.com"), at);
+            assert!(detector.cut.len() <= MAX_RESET_NAMES && detector.open.len() <= MAX_OPEN_NAMES);
         }
-        detector.tick(after(start, 60_000));
-        assert_eq!((detector.flow_count(), detector.silent.len()), (0, 0));
+        detector.tick(start + OPEN_FOR + Duration::from_secs(2));
+        assert_eq!((detector.flow_count(), detector.silent.len(), detector.cut.len(), detector.open.len()), (0, 0, 0, 0));
     }
 }

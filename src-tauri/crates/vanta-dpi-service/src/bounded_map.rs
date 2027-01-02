@@ -38,6 +38,10 @@ impl<K: Eq + Hash + Clone, V> BoundedMap<K, V> {
         self.entries.get_mut(key).filter(|(at, _)| now.saturating_duration_since(*at) < ttl).map(|(_, value)| value)
     }
 
+    pub fn contains(&self, key: &K, now: Instant) -> bool {
+        self.entries.get(key).is_some_and(|(at, _)| now.saturating_duration_since(*at) < self.ttl)
+    }
+
     pub fn remove(&mut self, key: &K, now: Instant) -> Option<V> {
         let (at, value) = self.entries.remove(key)?;
         (now.saturating_duration_since(at) < self.ttl).then_some(value)
@@ -94,6 +98,8 @@ mod tests {
         let mut map = BoundedMap::new(8, Duration::from_secs(1));
         map.insert("a", 1, start);
         let late = start + Duration::from_secs(2);
+        assert!(map.contains(&"a", start));
+        assert!(!map.contains(&"a", late));
         assert_eq!(map.get_mut(&"a", late), None);
         map.sweep(late);
         assert!(map.is_empty());
