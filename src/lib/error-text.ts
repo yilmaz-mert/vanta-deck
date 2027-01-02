@@ -29,6 +29,7 @@ type ClawdstageTexts = Messages["errors"]["clawdstage"];
 type PlainClawdstageText = { [K in keyof ClawdstageTexts]: ClawdstageTexts[K] extends string ? K : never }[keyof ClawdstageTexts];
 
 type CatalogToolTexts = Messages["errors"]["catalogTool"];
+type WatchSourceTexts = Messages["errors"]["watchSource"];
 type PlayerTexts = Messages["errors"]["player"];
 type MediaTexts = Messages["errors"]["media"];
 
@@ -358,6 +359,14 @@ export function codedText(coded: ErrorCode, m: Messages): string | null {
     case "catalogTool.needsApp":
     case "catalogTool.failed":
       return e.catalogTool[coded.code.slice("catalogTool.".length) as keyof CatalogToolTexts];
+    case "watchSource.unreachable":
+    case "watchSource.refused":
+    case "watchSource.siteChanged":
+    case "watchSource.signature":
+    case "watchSource.antivirus":
+    case "watchSource.needsApp":
+    case "watchSource.failed":
+      return e.watchSource[coded.code.slice("watchSource.".length) as keyof WatchSourceTexts];
     case "player.setupNeeded":
     case "player.unavailable":
     case "player.notReady":

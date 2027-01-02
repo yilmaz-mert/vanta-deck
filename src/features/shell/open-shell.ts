@@ -4,13 +4,13 @@
  * come early and then stand empty for 300 ms.
  */
 import { wakeUp } from "@/app/deep-sleep";
-import { useUiStore } from "@/app/ui-store";
+import { openedOn, useUiStore } from "@/app/ui-store";
 import { MainShell } from "./MainShell";
 import { loadFirstPage } from "./views";
 
 export async function openShell(): Promise<typeof MainShell> {
   wakeUp();
-  const { page, detailGameId, detailTitleId } = useUiStore.getState();
-  await loadFirstPage(page, detailGameId !== null || detailTitleId !== null);
+  const ui = useUiStore.getState();
+  await loadFirstPage(ui.page, openedOn(ui) !== null);
   return MainShell;
 }

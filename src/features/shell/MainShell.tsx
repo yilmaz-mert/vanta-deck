@@ -16,7 +16,7 @@ import { ensurePlayer } from "@/app/player";
 import type { PageId } from "@/app/navigation";
 import { usePageScroll } from "@/app/page-scroll";
 import { ensureTorrents, useTorrents } from "@/app/torrents";
-import { useUiStore } from "@/app/ui-store";
+import { openedOn, useUiStore } from "@/app/ui-store";
 import { ensurePresence, useUninstall } from "@/app/uninstall";
 import "@/features/cloud-save/cloudCommands";
 import "@/features/catalog/catalogCommands";
@@ -57,18 +57,22 @@ import {
   SettingsDialog,
   UninstallDialog,
   WARM_UP,
+  WatchCatalogPage,
 } from "./views";
 
-/** One width for every page; a cover grid widens further, the page of a game or a film keeps the reading width. */
+/** Pages with a grid of covers, where a cover opens a page of its own. */
+const GRID_PAGES: readonly PageId[] = ["library", "media", "watch-catalog"];
+
+/** One width for every page; a cover grid widens further, the page of a game or a title keeps the reading width. */
 function pageWidth(page: PageId, inDetail: boolean): string {
-  if (page === "library" || page === "media") return inDetail ? "max-w-[1440px]" : "max-w-[1800px]";
+  if (GRID_PAGES.includes(page)) return inDetail ? "max-w-[1440px]" : "max-w-[1800px]";
   return "max-w-[1600px]";
 }
 
 export function MainShell() {
   usePaletteHotkeys();
   const page = useUiStore((s) => s.page);
-  const detailId = useUiStore((s) => (s.page === "media" ? s.detailTitleId : s.detailGameId));
+  const detailId = useUiStore(openedOn);
   const scrollRoot = usePageScroll();
 
   useLayoutEffect(() => mark("commit"), []);
@@ -127,7 +131,7 @@ export function MainShell() {
           {/* Outside the key: a page still being loaded comes in when it is there, not before. */}
           <Suspense fallback={null}>
             <div
-              key={page === "library" || page === "media" ? `${page}-${detailId ?? ""}` : page}
+              key={GRID_PAGES.includes(page) ? `${page}-${detailId ?? ""}` : page}
               className={cn(
                 "page-in @container relative mx-auto flex min-h-full w-full flex-col px-8 pt-8 pb-12",
                 // A page that marks itself `data-fill-viewport` takes exactly the window's height (tall windows only).
@@ -170,6 +174,8 @@ function PageView({ page }: { page: PageId }) {
       return <DownloadsPage />;
     case "media":
       return <MediaPage />;
+    case "watch-catalog":
+      return <WatchCatalogPage />;
     case "maintenance":
       return <MaintenancePage />;
     case "network":

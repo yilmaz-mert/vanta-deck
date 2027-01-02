@@ -24,12 +24,18 @@ const LINE_LIMIT: u64 = 64 * 1024;
 const END_TRIES: u32 = 50;
 const END_PAUSE: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// `{"progress":{"read":100,"total":8493,"found":90}}`. fitgirl-sync, which
+/// was there first, calls them `posts` and `games`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Progress {
-    pub posts: u64,
+    /// Pages read so far.
+    #[serde(alias = "posts")]
+    pub read: u64,
+    /// All of them, if the source said so.
     pub total: Option<u64>,
-    /// Since 0.4.0.
-    pub games: Option<u64>,
+    /// Entries found so far; not every tool counts them.
+    #[serde(alias = "games")]
+    pub found: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +71,7 @@ impl Running {
         if let Some(child) = &mut slot.child
             && let Err(err) = child.kill()
         {
-            tracing::warn!(error = %err, "the catalog's tool could not be stopped");
+            tracing::warn!(error = %err, "a catalog's tool could not be stopped");
         }
     }
 
@@ -82,7 +88,7 @@ impl Running {
         }
         slot.stopped = false;
         let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|err| {
-            tracing::warn!(error = %err, "the catalog's tool did not start");
+            tracing::warn!(error = %err, "a catalog's tool did not start");
             Failure::Broken
         })?;
         let outputs = (child.stdout.take(), child.stderr.take());
@@ -151,7 +157,7 @@ pub fn run(mut command: Command, running: &Running, silence: Duration, progress:
     if exit == Some(0) {
         return answer.filter(|bytes| !bytes.is_empty()).ok_or(Failure::Broken);
     }
-    tracing::info!(silent, exit, code = code.clone().flatten(), "the catalog's tool did not finish");
+    tracing::info!(silent, exit, code = code.clone().flatten(), "a catalog's tool did not finish");
     Err(code.flatten().map_or(Failure::Broken, Failure::Said))
 }
 
@@ -236,11 +242,11 @@ mod tests {
     fn the_answer_comes_from_stdout_and_the_progress_from_stderr() -> AppResult<()> {
         let script = r#"echo reading page 1 1>&2
 echo {"progress":{"posts":100,"total":8493}} 1>&2
-echo {"progress":{"posts":200,"total":null,"games":180}} 1>&2
+echo {"progress":{"read":200,"total":null,"found":180}} 1>&2
 echo {"schema_version":1}"#;
         let (done, seen) = says("tool-answer", script, LONG, &Running::default())?;
         assert_eq!(done.map(|answer| String::from_utf8_lossy(&answer).trim().to_owned()), Ok(r#"{"schema_version":1}"#.to_owned()));
-        assert_eq!(seen, [Progress { posts: 100, total: Some(8493), games: None }, Progress { posts: 200, total: None, games: Some(180) }]);
+        assert_eq!(seen, [Progress { read: 100, total: Some(8493), found: None }, Progress { read: 200, total: None, found: Some(180) }]);
         Ok(())
     }
 

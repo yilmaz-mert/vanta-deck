@@ -43,6 +43,8 @@ interface UiState {
   detailGameId: string | null;
   /** The film or series whose page is open; `null` shows the grid. Cleared by `navigate`. */
   detailTitleId: string | null;
+  /** What is open of the watch catalog; `null` shows its list. Cleared by `navigate`. */
+  detailEntryId: string | null;
   sidebarCollapsed: boolean;
   paletteOpen: boolean;
   /** Settings is a window over the current page, not a page. */
@@ -60,6 +62,9 @@ interface UiState {
   /** Opens the page of a film or a series; an open Settings window closes. */
   openTitle: (id: string) => void;
   closeTitle: () => void;
+  /** Opens the page of something in the watch catalog; an open Settings window closes. */
+  openEntry: (id: string) => void;
+  closeEntry: () => void;
   /** Opens Settings over the current page, on the given tab or the last one used; `setting` scrolls to that `data-setting`. */
   openSettings: (tab?: SettingsTab, setting?: string) => void;
   closeSettings: () => void;
@@ -121,23 +126,31 @@ function readPrefs(persisted: unknown): Prefs {
   };
 }
 
+/** Nothing is open on any page that has a grid. */
+const NOTHING_OPEN = { detailGameId: null, detailTitleId: null, detailEntryId: null } satisfies Partial<UiState>;
+
+/** What is open on a page that has a grid: a game, a title, an entry of the catalog. `null`: its grid, or a page without one. */
+export const openedOn = ({ page, detailGameId, detailTitleId, detailEntryId }: Pick<UiState, "page" | "detailGameId" | "detailTitleId" | "detailEntryId">): string | null =>
+  page === "library" ? detailGameId : page === "media" ? detailTitleId : page === "watch-catalog" ? detailEntryId : null;
+
 export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
       page: "overview",
-      detailGameId: null,
-      detailTitleId: null,
+      ...NOTHING_OPEN,
       sidebarCollapsed: DEFAULT_PREFS.sidebarStartsCollapsed,
       paletteOpen: false,
       settingsOpen: false,
       settingsTab: "appearance",
       settingsFocus: null,
       prefs: DEFAULT_PREFS,
-      navigate: (page) => set({ page, detailGameId: null, detailTitleId: null, settingsOpen: false }),
-      openGame: (id) => set({ page: "library", detailGameId: id, detailTitleId: null, settingsOpen: false }),
+      navigate: (page) => set({ page, ...NOTHING_OPEN, settingsOpen: false }),
+      openGame: (id) => set({ page: "library", ...NOTHING_OPEN, detailGameId: id, settingsOpen: false }),
       closeGame: () => set({ detailGameId: null }),
-      openTitle: (id) => set({ page: "media", detailTitleId: id, detailGameId: null, settingsOpen: false }),
+      openTitle: (id) => set({ page: "media", ...NOTHING_OPEN, detailTitleId: id, settingsOpen: false }),
       closeTitle: () => set({ detailTitleId: null }),
+      openEntry: (id) => set({ page: "watch-catalog", ...NOTHING_OPEN, detailEntryId: id, settingsOpen: false }),
+      closeEntry: () => set({ detailEntryId: null }),
       openSettings: (tab, setting) =>
         set((s) => ({ settingsOpen: true, settingsTab: tab ?? s.settingsTab, settingsFocus: setting === undefined ? null : { id: setting } })),
       closeSettings: () => set({ settingsOpen: false }),

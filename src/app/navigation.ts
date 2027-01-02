@@ -14,6 +14,7 @@ import {
   Download,
   LayoutGrid,
   type LucideIcon,
+  MonitorPlay,
   Radar,
   Wrench,
 } from "lucide-react";
@@ -25,6 +26,7 @@ export type PageId =
   | "catalog"
   | "downloads"
   | "media"
+  | "watch-catalog"
   | "hardware"
   | "network"
   | "maintenance";
@@ -58,7 +60,10 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     id: "watching",
-    items: [{ id: "media", icon: Clapperboard }],
+    items: [
+      { id: "media", icon: Clapperboard },
+      { id: "watch-catalog", icon: MonitorPlay },
+    ],
   },
   {
     id: "system",

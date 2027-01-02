@@ -1,8 +1,10 @@
-//! What the page is told of the tool, and why it can fail.
+//! What the page is told of the tool, and the words for why it can fail.
 
 use serde::Serialize;
 
 use crate::core::error::{AppError, ErrorCode};
+pub use crate::core::source_tool::Phase as ToolPhase;
+use crate::core::source_tool::{Step, ToolFault};
 
 /// What a run is doing now. Mirrored by `CatalogToolStep` in `src/lib/tauri.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -16,15 +18,10 @@ pub struct ToolStep {
     pub total: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ToolPhase {
-    /// The tool itself, or a newer version of it.
-    Downloading,
-    /// It reads the site.
-    Reading,
-    /// What it read goes into the catalog.
-    Storing,
+impl From<Step> for ToolStep {
+    fn from(Step { phase, progress }: Step) -> Self {
+        Self { phase, posts: progress.read, games: progress.found, total: progress.total }
+    }
 }
 
 /// Mirrored by `CatalogToolState` in `src/lib/tauri.ts`. How its last run went
@@ -44,45 +41,15 @@ pub struct CatalogToolState {
 }
 
 /// Each has a code the frontend words (`src/lib/error-text.ts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ToolError {
-    #[error("Oyun sitesine ulaşılamadı")]
-    Unreachable,
-    /// Refused us, or answered with something that is no answer.
-    #[error("Oyun sitesi isteği yanıtlamadı")]
-    Refused,
-    /// A new version of the tool is needed, and there is none yet.
-    #[error("Oyun sitesinin yapısı değişti; katalog aracının yeni sürümü gerekiyor")]
-    SiteChanged,
-    /// The signature or a checksum does not fit.
-    #[error("Katalog aracının indirilen dosyası doğrulanamadı")]
-    Signature,
-    #[error("Virüs programı katalog aracını engelledi")]
-    Antivirus,
-    /// The tool, or its newest version, talks to a newer Vanta Deck.
-    #[error("Katalog aracı daha yeni bir Vanta Deck istiyor")]
-    NeedsApp,
-    /// It did not start, broke off or gave no sign of life.
-    #[error("Katalog aracı çalışmadı")]
-    Failed,
-}
-
-impl ToolError {
-    pub fn code(self) -> ErrorCode {
-        ErrorCode::new(match self {
-            Self::Unreachable => "catalogTool.unreachable",
-            Self::Refused => "catalogTool.refused",
-            Self::SiteChanged => "catalogTool.siteChanged",
-            Self::Signature => "catalogTool.signature",
-            Self::Antivirus => "catalogTool.antivirus",
-            Self::NeedsApp => "catalogTool.needsApp",
-            Self::Failed => "catalogTool.failed",
-        })
-    }
-}
-
-impl From<ToolError> for AppError {
-    fn from(err: ToolError) -> Self {
-        Self::RemoteCoded { message: err.to_string(), code: err.code() }
-    }
+pub fn words(fault: ToolFault) -> AppError {
+    let (code, message) = match fault {
+        ToolFault::Unreachable => ("catalogTool.unreachable", "Oyun sitesine ulaşılamadı"),
+        ToolFault::Refused => ("catalogTool.refused", "Oyun sitesi isteği yanıtlamadı"),
+        ToolFault::SiteChanged => ("catalogTool.siteChanged", "Oyun sitesinin yapısı değişti; katalog aracının yeni sürümü gerekiyor"),
+        ToolFault::Signature => ("catalogTool.signature", "Katalog aracının indirilen dosyası doğrulanamadı"),
+        ToolFault::Antivirus => ("catalogTool.antivirus", "Virüs programı katalog aracını engelledi"),
+        ToolFault::NeedsApp => ("catalogTool.needsApp", "Katalog aracı daha yeni bir Vanta Deck istiyor"),
+        ToolFault::Failed => ("catalogTool.failed", "Katalog aracı çalışmadı"),
+    };
+    AppError::RemoteCoded { message: message.into(), code: ErrorCode::new(code) }
 }

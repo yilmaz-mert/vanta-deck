@@ -10,8 +10,7 @@ import { fold } from "../../lib/fold.ts";
 import { formatEta } from "../../lib/format.ts";
 import type { Season, TitleCard, TitleEpisode, TitlePage, Version, Watchable } from "../../lib/tauri.ts";
 
-export const TABS = ["all", "film", "series", "anime"] as const;
-export type MediaTab = (typeof TABS)[number];
+export { type MediaTab, ofTab, TABS } from "../../lib/media-tabs.ts";
 export const SORTS = ["recent", "added", "name", "length"] as const;
 export type MediaSort = (typeof SORTS)[number];
 /** Minutes; `0`: any length. */
@@ -27,9 +26,6 @@ export interface Filter {
   /** Without what was seen to the end. */
   unseen: boolean;
 }
-
-/** Anime has a tab of its own, its films too: the other two are without it. */
-export const ofTab = (titles: readonly TitleCard[], tab: MediaTab): TitleCard[] => titles.filter((t) => tab === "all" || (tab === "anime" ? t.anime : !t.anime && t.kind === tab));
 
 /** Seen to the end, and not begun again. */
 export const isSeen = (title: Pick<TitleCard, "watched" | "goesOn">): boolean => title.watched && !title.goesOn;

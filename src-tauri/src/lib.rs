@@ -37,6 +37,7 @@ use crate::modules::network::{self, commands as network_cmd, dpi::commands as dp
 use crate::modules::storage::{self, commands as storage_cmd};
 use crate::modules::torrent::{self, commands as torrent_cmd};
 use crate::modules::update::{self, commands as update_cmd};
+use crate::modules::watch_catalog::{self, commands as watch_cmd};
 
 /// Builds and runs the Tauri app. Returns only when the app exits.
 pub fn run() {
@@ -347,6 +348,13 @@ pub fn run() {
             media_cmd::media_scan_cancel,
             media_cmd::media_scan_add,
             media_cmd::media_leave_out,
+            watch_cmd::watch_catalog_state,
+            watch_cmd::watch_catalog_open,
+            watch_cmd::watch_catalog_refresh,
+            watch_cmd::watch_catalog_list,
+            watch_cmd::watch_catalog_detail,
+            watch_cmd::watch_catalog_covers,
+            watch_cmd::watch_catalog_download,
             update_cmd::update_status,
             update_cmd::update_check,
             update_cmd::update_install,
@@ -404,6 +412,8 @@ fn start(app: &mut tauri::App, bus: &EventBus, busy: &Busy, log_dir: Option<&Pat
     steps.done("player");
     media_library::init(app.handle(), db.clone(), &holders, &films)?;
     steps.done("media");
+    watch_catalog::init(app.handle(), db.clone(), bus.clone(), busy, &data_dir, may_ask)?;
+    steps.done("watch_catalog");
     storage::init(app.handle(), db.clone(), &data_dir);
     steps.done("storage");
     maintenance::init(app.handle(), db.clone(), &data_dir);
@@ -489,8 +499,9 @@ fn wind_down(app: &tauri::AppHandle) {
     // And the fan profile a rule asked for.
     hardware::shutdown(app);
     storage::shutdown(app);
-    // Its tool may be cut short anywhere; an update's installer finds it gone.
+    // Their tools may be cut short anywhere; an update's installer finds them gone.
     catalog::shutdown(app);
+    watch_catalog::shutdown(app);
     // Each bounded to 5 s, and side by side: none needs another to be done.
     // - Saves being put back are finished, never left half replaced.
     // - A game being moved keeps its original; the partial copy goes.

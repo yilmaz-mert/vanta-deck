@@ -34,19 +34,17 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use image::ImageReader;
-use image::codecs::jpeg::JpegEncoder;
 use tauri::{AppHandle, Emitter};
 
 use super::model::CoverResolved;
 use super::repo::{self, CoverTarget};
 use super::title_clean::{cover_queries, same_game};
 use crate::core::clock::unix_now;
+use crate::core::cover_file::{MAX_PICTURE_BYTES, file_stem, shrink, write_atomically};
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
 use crate::core::net::{self, NetError, Validators};
@@ -64,12 +62,6 @@ const LOOKUPS_AT_ONCE: usize = 6;
 /// Least time between two Steam API requests.
 const REQUEST_SPACING: Duration = Duration::from_millis(350);
 const MAX_ANSWER_BYTES: usize = 512 * 1024;
-const MAX_PICTURE_BYTES: usize = 4 * 1024 * 1024;
-/// Stored width (the card shows ~200 px; 2× for high-DPI screens).
-pub const MAX_WIDTH: u32 = 480;
-const MAX_SOURCE_SIDE: u32 = 8_192;
-const MAX_SOURCE_PIXELS: u64 = 40_000_000;
-const JPEG_QUALITY: u8 = 82;
 /// A result must share every word of the name (`match_score` > 300).
 const MIN_SCORE: u32 = 301;
 /// A title whose lookup failed (timeout, refusal) is not asked for again this soon.
@@ -349,37 +341,12 @@ pub fn pick_app(title: &str, results: &[(u32, String)]) -> Option<u32> {
     best.map(|(id, _)| id)
 }
 
-/// Decodes `bytes` (refusing huge pictures first), fits it into
-/// [`MAX_WIDTH`] and returns a JPEG.
-pub fn shrink(bytes: &[u8]) -> AppResult<Vec<u8>> {
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let (w, h) = reader.into_dimensions()?;
-    if w == 0 || h == 0 || w > MAX_SOURCE_SIDE || h > MAX_SOURCE_SIDE || u64::from(w) * u64::from(h) > MAX_SOURCE_PIXELS {
-        return Err(AppError::InvalidInput("Görsel çok büyük".into()));
-    }
-    let decoded = image::load_from_memory(bytes)?;
-    let fitted = if w > MAX_WIDTH { decoded.thumbnail(MAX_WIDTH, MAX_SOURCE_SIDE) } else { decoded };
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).encode_image(&fitted.to_rgb8())?;
-    Ok(out)
-}
-
-/// A stable file name for a cover key.
-pub fn file_stem(key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(key.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
-
-/// Writes next to `path` and renames, so a card never loads half a file.
-async fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> AppResult<()> {
-    let partial = path.with_extension("part");
-    tokio::fs::write(&partial, bytes).await?;
-    tokio::fs::rename(&partial, path).await?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use image::ImageReader;
+
     use super::*;
 
     const MIDNIGHT: &str = "Castlevania: Belmont's Curse – Midnight Edition";

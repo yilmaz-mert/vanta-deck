@@ -13,7 +13,7 @@ use crate::core::test_support::scratch;
 async fn real_tool_from_the_download_to_the_magnet() -> AppResult<()> {
     let root = scratch("fitgirl-real")?;
     let db = Db::open(&root.join("vanta.db"))?;
-    let tool = Arc::new(Tool::open(db.clone(), root.join("fitgirl"), Box::new(|step| println!("{step:?}")))?);
+    let tool = Arc::new(open(db.clone(), root.join("fitgirl"), Box::new(|step| println!("{step:?}")))?);
     let begun = Instant::now();
     let first = tool.run(Why::Page).await;
     println!("first: {first:?} in {:?}", begun.elapsed());
@@ -27,7 +27,7 @@ async fn real_tool_from_the_download_to_the_magnet() -> AppResult<()> {
             .await?;
         assert!(magnet.contains(&format!("btih:{hash}")), "{page}: {magnet}");
     }
-    let state = tool.state().await?;
+    let state = state(&tool).await?;
     println!("{state:?}");
     assert!(state.ready && state.version.is_some());
     drop((tool, db));

@@ -212,6 +212,15 @@ export const errors: Messages["errors"] = {
     needsApp: "The catalog tool needs a newer Vanta Deck. Update Vanta Deck.",
     failed: "The catalog tool didn't run. Try again.",
   },
+  watchSource: {
+    unreachable: "The catalog program couldn't reach its source. Check your internet connection.",
+    refused: "The source didn't answer the request. Try again in a while.",
+    siteChanged: "The source has changed. It is read again once a new version of the catalog program is out.",
+    signature: "The downloaded catalog program couldn't be verified, so it wasn't installed. Try again in a while.",
+    antivirus: "Your antivirus blocked or deleted the catalog program. Allow it, then try again.",
+    needsApp: "The catalog program needs a newer Vanta Deck. Update Vanta Deck.",
+    failed: "The catalog program didn't run or gave no readable answer. Try again.",
+  },
   player: {
     setupNeeded: "The player isn't on this computer yet; it has to be downloaded once.",
     unavailable: "No version of the player has been published yet.",

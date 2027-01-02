@@ -226,6 +226,16 @@ export const errors = {
     needsApp: "Katalog aracı daha yeni bir Vanta Deck istiyor. Vanta Deck'i güncelle.",
     failed: "Katalog aracı çalışmadı. Yeniden dene.",
   },
+  /** The user's own program behind İzleme Kataloğu (`modules/watch_catalog/source.rs`). */
+  watchSource: {
+    unreachable: "Katalog programı kaynağına ulaşamadı. İnternet bağlantını denetle.",
+    refused: "Kaynak isteği yanıtlamadı. Biraz sonra yeniden dene.",
+    siteChanged: "Kaynağın yapısı değişti. Katalog programının yeni sürümü çıkınca yeniden okunur.",
+    signature: "İndirilen katalog programı doğrulanamadı, bu yüzden kurulmadı. Biraz sonra yeniden dene.",
+    antivirus: "Virüsten koruma programı katalog programını engelledi ya da sildi. Ona izin verip yeniden dene.",
+    needsApp: "Katalog programı daha yeni bir Vanta Deck istiyor. Vanta Deck'i güncelle.",
+    failed: "Katalog programı çalışmadı ya da okunabilir bir yanıt vermedi. Yeniden dene.",
+  },
   /** The film player (`modules/media/player/model.rs`). */
   player: {
     setupNeeded: "Oynatıcı bu bilgisayarda henüz yok; önce bir kez indirilmesi gerekiyor.",

@@ -22,8 +22,8 @@ use super::parse::{self, ParsedCatalog};
 use super::repo::{self, Prepared, SourceRow};
 use super::suggested::{self, SuggestedCatalog};
 use super::tool::model::{CatalogToolState, ToolStep};
-use super::tool::{Outcome, Tool, Why, Windows};
-use crate::core::busy::{Busy, BusyKind};
+use super::tool::{self, Outcome, Tool, Why, Windows};
+use crate::core::busy::Busy;
 use crate::core::clock::unix_now;
 use crate::core::db::Db;
 use crate::core::error::{AppError, AppResult};
@@ -39,10 +39,6 @@ pub const CATALOG_REFRESH_EVENT: &str = "vanta://catalog-refresh-progress";
 /// Pushed as a run of the catalog's own source goes on; `null` at its end. To
 /// whoever listens now: a page that opens later asks for the state itself.
 pub const CATALOG_TOOL_EVENT: &str = "vanta://catalog-tool";
-
-/// How soon after the start, and how often, it is seen whether the daily run is due.
-const FIRST_CHECK: Duration = Duration::from_secs(2 * 60);
-const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// Whether the user lets Vanta Deck look for updates by itself.
 pub type MayAsk = fn(&AppHandle) -> bool;
@@ -87,7 +83,7 @@ impl Catalog {
                 tracing::warn!(error = %err, "could not emit catalog-tool");
             }
         };
-        let tool = Arc::new(Tool::open(db.clone(), tool_dir, Box::new(tell))?);
+        let tool = Arc::new(tool::open(db.clone(), tool_dir, Box::new(tell))?);
         Ok(Self { inner: Arc::new(Inner { app, db, bus, http, covers, browser, busy: Mutex::new(()), tool }) })
     }
 
@@ -130,7 +126,7 @@ impl Catalog {
     }
 
     pub async fn tool_state(&self) -> AppResult<CatalogToolState> {
-        self.inner.tool.state().await
+        tool::state(&self.inner.tool).await
     }
 
     /// The catalog's page is open: the first reading begins (or goes on where
@@ -153,24 +149,10 @@ impl Catalog {
         outcome
     }
 
-    /// Runs the tool once a day, not while a game runs. As long as the app
-    /// lives, also in the tray.
+    /// The tool's daily run (`core::source_tool`).
     pub fn follow_the_day(&self, busy: Busy, may_ask: MayAsk) {
-        let catalog = self.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(FIRST_CHECK).await;
-            loop {
-                let playing = || busy.current().iter().any(|item| item.kind == BusyKind::Game);
-                match catalog.inner.tool.due().await {
-                    Ok(true) if !playing() => {
-                        catalog.run_tool(Why::Daily { may_ask: may_ask(&catalog.inner.app) }).await;
-                    }
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(error = %err, "could not see whether the catalog's daily run is due"),
-                }
-                tokio::time::sleep(CHECK_EVERY).await;
-            }
-        });
+        let (app, catalog) = (self.inner.app.clone(), self.clone());
+        self.inner.tool.follow_the_day(busy, move || may_ask(&app), move || catalog.changed());
     }
 
     pub async fn forget_switched_off(&self) -> AppResult<()> {
@@ -233,7 +215,7 @@ impl Catalog {
                 repo::source(c, id)
             })
             .await?;
-        if id == self.inner.tool.source_id() {
+        if id == self.inner.tool.shelf().source_id {
             if !enabled {
                 self.inner.tool.stop();
             } else if self.inner.tool.page_opened().await? {
@@ -248,7 +230,7 @@ impl Catalog {
     /// turn, the catalog's own one beside them. A failing source records its
     /// error and does not stop the rest.
     pub async fn refresh(&self, only: Option<i64>) -> AppResult<CatalogRefreshReport> {
-        let tool = self.inner.tool.source_id();
+        let tool = self.inner.tool.shelf().source_id;
         let of_tool = async { if only.is_none_or(|id| id == tool) { Some(self.run_tool(Why::User).await) } else { None } };
         let of_json = async { if only == Some(tool) { Ok(CatalogRefreshReport::default()) } else { self.refresh_json(only).await } };
         let (outcome, report) = tokio::join!(of_tool, of_json);

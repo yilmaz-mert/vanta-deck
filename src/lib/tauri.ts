@@ -801,6 +801,69 @@ export interface CatalogToolState {
   switchedOff: number;
 }
 
+/** `watch_catalog::model::WatchEntry`: a film, a series or an anime the user's own program lists. No address and no magnet is among it. */
+export interface WatchEntry {
+  id: string;
+  kind: "film" | "series";
+  /** An anime film stays a film, and is found on the Anime tab. */
+  anime: boolean;
+  name: string;
+  originalName: string | null;
+  year: number | null;
+  /** The most fitting first, as the source writes them. */
+  genres: readonly string[];
+  /** A film's length. */
+  seconds: number | null;
+  /** A picture on this PC; `null`: a plate with its initials. */
+  coverPath: string | null;
+  /** There is a picture to fetch (`ipc.watchCatalog.covers`). */
+  coverWaits: boolean;
+  /** Unix seconds. */
+  addedAt: number;
+  /** What its button opens: nothing, the download window, or its page, where a season or an episode is chosen. */
+  offer: "none" | "one" | "parts";
+}
+
+/** `watch_catalog::model::WatchDetail`: what only its own page shows. */
+export interface WatchDetail {
+  summary: string | null;
+  /** Empty for a film. */
+  seasons: readonly WatchSeason[];
+}
+
+export interface WatchSeason {
+  /** `0`: the specials. */
+  number: number;
+  hasDownload: boolean;
+  episodes: readonly WatchEpisode[];
+}
+
+export interface WatchEpisode {
+  number: number;
+  name: string | null;
+  seconds: number | null;
+  hasDownload: boolean;
+}
+
+export interface WatchStep {
+  phase: "downloading" | "reading" | "storing";
+  read: number;
+  /** Only if the program said so. */
+  total: number | null;
+}
+
+/** `watch_catalog::model::WatchSourceState`. */
+export interface WatchSourceState {
+  /** There is a program to ask. */
+  connected: boolean;
+  /** `null` while it does not run. */
+  step: WatchStep | null;
+  /** It has been read at least once. */
+  ready: boolean;
+  lastError: string | null;
+  lastErrorCode: ErrorCode | null;
+}
+
 /** How an entry relates to the library (`possibleUpdate`: looks newer than the installed game). */
 export type LibraryMatch = "none" | "installed" | "possibleUpdate";
 
@@ -2541,6 +2604,13 @@ interface Commands {
   app_start_with_windows: { args: NoArgs; result: StartWithWindows };
   app_set_start_with_windows: { args: { on: boolean }; result: StartWithWindows };
   update_status: { args: NoArgs; result: UpdateStatus };
+  watch_catalog_state: { args: NoArgs; result: WatchSourceState };
+  watch_catalog_open: { args: NoArgs; result: WatchSourceState };
+  watch_catalog_refresh: { args: NoArgs; result: { failed: boolean; added: number } };
+  watch_catalog_list: { args: NoArgs; result: WatchEntry[] };
+  watch_catalog_detail: { args: { id: string }; result: WatchDetail };
+  watch_catalog_covers: { args: { ids: string[] }; result: null };
+  watch_catalog_download: { args: { id: string; season: number | null; episode: number | null }; result: null };
   update_check: { args: NoArgs; result: UpdateStatus };
   update_install: { args: { confirmed: boolean }; result: UpdateStatus };
   update_set_auto_check: { args: { on: boolean }; result: UpdateStatus };
@@ -3080,6 +3150,19 @@ export const ipc = {
     /** Opens the entry's `index`-th https link in the browser (Rust reads it). */
     openLink: (id: number, index: number) => call("catalog_open_link", { id, index }),
   },
+  /** The watch catalog: what the user's own program lists. Rust fetches and runs it; links never reach the webview. */
+  watchCatalog: {
+    state: () => call("watch_catalog_state", {}),
+    /** The page is open: the first reading begins if it is still to come. */
+    open: () => call("watch_catalog_open", {}),
+    refresh: () => call("watch_catalog_refresh", {}),
+    list: () => call("watch_catalog_list", {}),
+    detail: (id: string) => call("watch_catalog_detail", { id }),
+    /** The cards on screen without a cover (≤ 60); each comes via `onWatchCatalogCover`. */
+    covers: (ids: string[]) => call("watch_catalog_covers", { ids }),
+    /** Sends a magnet to the torrent confirmation dialog (Rust reads it). Without a season: the whole. */
+    download: (id: string, season: number | null, episode: number | null) => call("watch_catalog_download", { id, season, episode }),
+  },
   /** Embedded torrent client. Nothing downloads without a confirmed preview. */
   torrents: {
     /** Starts a preview; its steps arrive through `events.onTorrentConfirm`. */
@@ -3383,6 +3466,13 @@ const CATALOG_TOOL_EVENT = "vanta://catalog-tool";
 function isCatalogToolStep(p: unknown): p is CatalogToolStep {
   return isRecord(p) && (p.phase === "downloading" || p.phase === "reading" || p.phase === "storing") && typeof p.posts === "number" && (p.total === null || typeof p.total === "number") && (p.games === null || typeof p.games === "number");
 }
+
+/** Mirror the events of `watch_catalog::service`. */
+const WATCH_CHANGED_EVENT = "vanta://watch-catalog-changed";
+const WATCH_TOOL_EVENT = "vanta://watch-catalog-tool";
+const WATCH_COVER_EVENT = "vanta://watch-catalog-cover";
+const isWatchStep = (p: unknown): p is WatchStep => isRecord(p) && (p.phase === "downloading" || p.phase === "reading" || p.phase === "storing") && typeof p.read === "number" && (p.total === null || typeof p.total === "number");
+const isWatchCover = (p: unknown): p is Pick<WatchEntry, "id" | "coverPath"> => isRecord(p) && typeof p.id === "string" && (p.coverPath === null || typeof p.coverPath === "string");
 
 /** Mirrors `media::player::STATE_EVENT`. */
 const MEDIA_CHANGED_EVENT = "vanta://media-changed";
@@ -3998,6 +4088,12 @@ export const events = {
           if (e.payload === null || isCatalogToolStep(e.payload)) handler(e.payload);
         })
       : Promise.resolve(noopUnlisten),
+  onWatchCatalogChanged: (handler: () => void): Promise<UnlistenFn> => (isTauri() ? listen<unknown>(WATCH_CHANGED_EVENT, () => handler()) : Promise.resolve(noopUnlisten)),
+  /** `null` = it has ended. */
+  onWatchCatalogTool: (handler: (step: WatchStep | null) => void): Promise<UnlistenFn> =>
+    isTauri() ? listen<unknown>(WATCH_TOOL_EVENT, (e) => (e.payload === null || isWatchStep(e.payload)) && handler(e.payload)) : Promise.resolve(noopUnlisten),
+  onWatchCatalogCover: (handler: (cover: Pick<WatchEntry, "id" | "coverPath">) => void): Promise<UnlistenFn> =>
+    isTauri() ? listen<unknown>(WATCH_COVER_EVENT, (e) => isWatchCover(e.payload) && handler(e.payload)) : Promise.resolve(noopUnlisten),
   /** Films or series came, went or changed: ask again. */
   /** How far the look through a folder is (`ipc.media.scan`). */
   onMediaScan: (handler: (seen: ScanSeen) => void): Promise<UnlistenFn> => (isTauri() ? listen<unknown>(MEDIA_SCAN_EVENT, (e) => isScanSeen(e.payload) && handler(e.payload)) : Promise.resolve(noopUnlisten)),

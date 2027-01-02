@@ -5,12 +5,14 @@ import { usePlayer, useWatching } from "@/app/player";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
+import { backFrom } from "@/components/game/PosterGrid";
 import { Button } from "@/components/ui/button";
 import { ColophonGroup, ColophonLine } from "@/components/ui/colophon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Menu, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
+import { Summary } from "@/components/ui/summary";
 import { type Messages, useT } from "@/i18n";
 import { Dotted } from "@/i18n/rich";
 import { flyToGrid } from "@/lib/cover-flight";
@@ -21,7 +23,6 @@ import { cn } from "@/lib/utils";
 import { AskPanel } from "./AskPanel";
 import { EpisodeList, type Placing } from "./EpisodeList";
 import { anySeen, endsAt, filesOf, firstSeason, isSeen, seasonLine, seasonTitle, standLine, watchLabel, whyLine } from "./media-view";
-import { backFrom } from "./MediaGrid";
 import { SeasonStrip } from "./SeasonStrip";
 import { FileButtons, VersionList } from "./Versions";
 
@@ -190,22 +191,6 @@ function Head({ page, now }: { page: TitlePage; now: number }) {
       {stand === null ? null : <p className={cn("text-[13px] tabular-nums text-muted-foreground", facts === null && why === null ? "mt-3" : "mt-1.5")}>{stand}</p>}
       {page.summary === null ? null : <Summary text={page.summary} />}
     </>
-  );
-}
-
-function Summary({ text }: { text: string }) {
-  const p = useT().media.page;
-  const [all, setAll] = useState(false);
-  const long = text.length > 280;
-  return (
-    <div className="mt-5 max-w-[74ch]">
-      <p className={cn("text-[13px] leading-relaxed text-pretty text-muted-foreground select-text", long && !all && "line-clamp-3")}>{text}</p>
-      {long ? (
-        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="mt-1 rounded text-[12px] font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-          {all ? p.less : p.more}
-        </button>
-      ) : null}
-    </div>
   );
 }
 

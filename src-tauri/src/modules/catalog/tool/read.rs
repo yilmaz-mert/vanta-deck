@@ -8,12 +8,13 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use super::super::parse::{MAX_SIZE_CHARS, ParsedEntry, one_line, timestamp, title_of};
+use super::super::parse::{MAX_SIZE_CHARS, ParsedEntry, one_line, title_of};
 use super::super::repo::Prepared;
 use super::super::title_clean;
+use crate::core::clock::timestamp;
+use crate::core::source_tool::answer::{Unreadable, head, items};
 use crate::core::{magnet, net};
 
-const SCHEMA_VERSION: u32 = 1;
 const MB: f64 = 1024.0 * 1024.0;
 /// So many times the original, a packed size was given in the wrong unit: the
 /// site has a game of "1.3 GB" that is "664 GB" packed.
@@ -24,30 +25,6 @@ pub struct Archive {
     /// Where the tool's record of changes stood.
     pub cursor: String,
     pub items: Vec<Prepared>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Unreadable {
-    /// It speaks a newer form than we know.
-    Newer,
-    /// Not the whole archive, or the two answers are not of the same moment:
-    /// what the catalog has is better.
-    Unfinished,
-    Broken,
-}
-
-#[derive(Deserialize)]
-struct Head {
-    schema_version: u32,
-    #[serde(default)]
-    complete: bool,
-    #[serde(default)]
-    cursor: String,
-}
-
-#[derive(Deserialize)]
-struct Items<T> {
-    items: Vec<T>,
 }
 
 #[derive(Deserialize)]
@@ -76,11 +53,6 @@ struct Link {
     magnet: String,
 }
 
-/// Whether the tool gave an answer of the form we know.
-pub fn is_answer(answer: &[u8]) -> bool {
-    head(answer).is_ok()
-}
-
 pub fn read(list: &[u8], magnets: &[u8]) -> Result<Archive, Unreadable> {
     let (of_list, of_magnets) = (head(list)?, head(magnets)?);
     if !of_list.complete || !of_magnets.complete || of_list.cursor != of_magnets.cursor {
@@ -90,19 +62,6 @@ pub fn read(list: &[u8], magnets: &[u8]) -> Result<Archive, Unreadable> {
     let items: Vec<Prepared> = items::<Post>(list)?.into_iter().filter_map(|post| entry(post, &mut games)).collect();
     // An archive without a game is none: it would empty the catalog.
     if items.is_empty() { Err(Unreadable::Broken) } else { Ok(Archive { cursor: of_list.cursor, items }) }
-}
-
-fn head(answer: &[u8]) -> Result<Head, Unreadable> {
-    let head: Head = serde_json::from_slice(answer).map_err(|_| Unreadable::Broken)?;
-    if head.schema_version == SCHEMA_VERSION { Ok(head) } else { Err(Unreadable::Newer) }
-}
-
-fn items<T: for<'a> Deserialize<'a>>(answer: &[u8]) -> Result<Vec<T>, Unreadable> {
-    let items: Items<T> = serde_json::from_slice(answer).map_err(|err| {
-        tracing::warn!(error = %err, "an answer of the catalog's tool cannot be read");
-        Unreadable::Broken
-    })?;
-    Ok(items.items)
 }
 
 /// The magnet of each post's game. A hash can have several links: the first

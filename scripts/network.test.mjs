@@ -83,7 +83,7 @@ test("every provider, state and warning has a text in both languages", () => {
   assert.deepEqual([tr.shell.groups, en.shell.groups], [{ games: "Oyunlar", watching: "İzleme", system: "Sistem" }, { games: "Games", watching: "Watching", system: "System" }]);
   const nav = readFileSync(new URL("../src/app/navigation.ts", import.meta.url), "utf8").split("NAV_GROUPS")[1] ?? "";
   const order = [...nav.matchAll(/\bid: "([a-z-]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(order, ["top", "overview", "downloads", "games", "library", "cloud-save", "catalog", "watching", "media", "system", "hardware", "network", "maintenance"]);
+  assert.deepEqual(order, ["top", "overview", "downloads", "games", "library", "cloud-save", "catalog", "watching", "media", "watch-catalog", "system", "hardware", "network", "maintenance"]);
   assert.deepEqual([tr.shell.pages.network, tr.shell.pages.hardware], ["Ağ", "Donanım & Fanlar"]);
   assert.deepEqual([en.shell.pages.network, en.shell.pages.hardware], ["Network", "Hardware & Fans"]);
 });

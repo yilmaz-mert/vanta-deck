@@ -2,6 +2,7 @@
 import type { PageId } from "@/app/navigation";
 import { EditGameDialog, GameDetailView, MoveGameDialog } from "@/features/library/views";
 import { TitleDetailView } from "@/features/media/views";
+import { EntryDetailView } from "@/features/watch-catalog/views";
 import { warmView } from "@/lib/warm-view";
 
 export const CommandPalette = warmView(() => import("@/features/command-palette/CommandPalette").then((m) => m.CommandPalette));
@@ -16,6 +17,7 @@ export const NetworkPage = warmView(() => import("@/features/network/NetworkPage
 export const HardwarePage = warmView(() => import("@/features/hardware/HardwarePage").then((m) => m.HardwarePage));
 export const LibraryPage = warmView(() => import("@/features/library/LibraryPage").then((m) => m.LibraryPage));
 export const MediaPage = warmView(() => import("@/features/media/MediaPage").then((m) => m.MediaPage));
+export const WatchCatalogPage = warmView(() => import("@/features/watch-catalog/WatchCatalogPage").then((m) => m.WatchCatalogPage));
 export const CloudSavePage = warmView(() => import("@/features/cloud-save/CloudSavePage").then((m) => m.CloudSavePage));
 
 /**
@@ -34,6 +36,8 @@ export const WARM_UP = [
   TitleDetailView,
   CloudSavePage,
   CatalogPage,
+  WatchCatalogPage,
+  EntryDetailView,
   MaintenancePage,
   HardwarePage,
   NetworkPage,
@@ -54,6 +58,9 @@ export async function loadFirstPage(page: PageId, inDetail: boolean): Promise<vo
       return;
     case "media":
       await Promise.all([MediaPage.preload(), inDetail ? TitleDetailView.preload() : undefined]);
+      return;
+    case "watch-catalog":
+      await Promise.all([WatchCatalogPage.preload(), inDetail ? EntryDetailView.preload() : undefined]);
       return;
     case "cloud-save":
       return CloudSavePage.preload();

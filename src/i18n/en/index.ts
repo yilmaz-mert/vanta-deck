@@ -19,5 +19,6 @@ import { settings } from "./settings.ts";
 import { shell } from "./shell.ts";
 import { torrent } from "./torrent.ts";
 import { tray } from "./tray.ts";
+import { watchCatalog } from "./watch-catalog.ts";
 
-export const en: Messages = { common, settings, shell, torrent, library, media, player, remove, catalog, clawdstage, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };
+export const en: Messages = { common, settings, shell, torrent, library, media, watchCatalog, player, remove, catalog, clawdstage, cloud, overview, tray, automation, maintenance, network, hardware, gameMode, errors };

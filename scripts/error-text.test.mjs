@@ -86,6 +86,8 @@ test("every code Rust sends has a text in both languages", () => {
     ["cloud.consentTimeout", { minutes: 5 }],
     // src-tauri/src/modules/catalog/tool/model.rs
     ...["unreachable", "refused", "siteChanged", "signature", "antivirus", "needsApp", "failed"].map((c) => [`catalogTool.${c}`, {}]),
+    // src-tauri/src/modules/watch_catalog/source.rs
+    ...["unreachable", "refused", "siteChanged", "signature", "antivirus", "needsApp", "failed"].map((c) => [`watchSource.${c}`, {}]),
     // src-tauri/src/modules/clawdstage/model.rs
     ...["busy", "notInstalled", "notAgreed", "notRunning", "downloadMismatch", "antivirus", "portTaken", "startFailed", "crashed", "unreachable", "stillClosing", "hooksLeft", "hooksNotChanged", "consentNotSaved", "nothingToHide", "badApplicationId", "badButton", "refused", "filesLeft", "updateFailed"].map((c) => [`clawdstage.${c}`, {}]),
     ["clawdstage.notReady", { secs: 30 }],

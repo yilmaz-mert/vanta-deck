@@ -748,6 +748,36 @@ const MIGRATIONS: &[&str] = &[
         path  TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
         anime INTEGER NOT NULL
     );",
+    // 52 — The watch catalog (`modules::watch_catalog`): what the user's own
+    // program lists, and how its last run went. `id` is the program's.
+    // `genres`, `seasons`: JSON; a season and an episode may have a magnet of
+    // their own. `cover_missing_at`: there was no picture at `cover_url` then.
+    "CREATE TABLE watch_entries (
+        id               TEXT PRIMARY KEY,
+        kind             TEXT NOT NULL CHECK (kind IN ('film', 'series')),
+        anime            INTEGER NOT NULL DEFAULT 0,
+        name             TEXT NOT NULL,
+        original_name    TEXT,
+        year             INTEGER,
+        genres           TEXT NOT NULL DEFAULT '[]',
+        seconds          INTEGER,
+        summary          TEXT,
+        cover_url        TEXT,
+        cover_path       TEXT,
+        cover_missing_at INTEGER,
+        added_at         INTEGER NOT NULL,
+        magnet           TEXT,
+        seasons          TEXT NOT NULL DEFAULT '[]'
+    ) WITHOUT ROWID;
+    CREATE TABLE watch_source (
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        first_read_at   INTEGER,
+        next_run_at     INTEGER NOT NULL DEFAULT 0,
+        cursor          TEXT,
+        last_error      TEXT,
+        last_error_code TEXT
+    );
+    INSERT INTO watch_source (id) VALUES (1);",
 ];
 
 #[derive(Clone)]

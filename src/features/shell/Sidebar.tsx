@@ -48,12 +48,12 @@ export function Sidebar() {
   // `MenuRoom` gives the width, and lets the menu and the page glide to a new one together.
   return (
     <aside className="absolute inset-y-0 left-0 z-10 flex w-(--menu) flex-col border-r border-hairline">
-      <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4">
+      <nav aria-label={t.mainNav} className="flex flex-1 flex-col gap-5 px-2.5 pt-4 short:gap-2.5 short:pt-2">
         {NAV_GROUPS.map((group) => (
           <div key={group.id} role="group" aria-label={group.id === "top" ? undefined : t.groups[group.id]}>
             {/* One height in both states, so the icons below do not jump. */}
             {group.id === "top" ? null : (
-              <div aria-hidden className="relative z-10 mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap">
+              <div aria-hidden className="relative z-10 mb-1.5 flex h-5 items-center justify-between overflow-hidden px-2.5 text-[12px] whitespace-nowrap short:mb-0.5">
                 {collapsed ? <span className="h-px w-full bg-hairline" /> : <span className="text-faint">{t.groups[group.id]}</span>}
               </div>
             )}
@@ -80,7 +80,7 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div className="flex flex-col gap-0.5 border-t border-hairline px-2.5 py-3">
+      <div className="flex flex-col gap-0.5 border-t border-hairline px-2.5 py-3 short:py-2">
         <NavButton
           icon={Settings}
           label={m.settings.title}
