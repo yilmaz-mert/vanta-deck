@@ -321,13 +321,11 @@ async fn one_that_gets_nothing_for_long_lets_the_computer_sleep() -> AppResult<(
     world.eventually("it waits", |world| film(world).is_some_and(|arriving| arriving.waits())).await?;
     assert_eq!(world.player.busy().len(), 1);
     tokio::time::sleep(Duration::from_millis(50)).await;
-    if let Some(arriving) = film(&world) {
-        arriving.stood_since(Instant::now().checked_sub(STILL).ok_or(AppError::Cancelled)?);
-    }
-    assert!(world.player.busy().is_empty());
+    let later = Instant::now() + STILL;
+    assert!(world.player.busy_at(later).is_empty());
     assert_eq!(world.player.held().len(), 1, "it is still open");
     world.arrives(&[0..2 * MB], 0, Fetch::Arriving { peers: 1 });
-    world.eventually("something comes", |world| world.player.busy().len() == 1).await?;
+    world.eventually("something comes", |world| world.player.busy_at(later).len() == 1).await?;
     world.end()
 }
 

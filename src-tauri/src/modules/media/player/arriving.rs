@@ -117,19 +117,14 @@ impl Arriving {
         self.stream.waits()
     }
 
-    /// Nothing of it has come for so long, and nobody went on in it.
-    pub fn stands_still(&self) -> bool {
-        self.course().moved.elapsed() >= STILL
+    /// Nothing of it has come for so long at `now`, and nobody went on in it.
+    pub fn stands_still(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.course().moved) >= STILL
     }
 
     #[cfg(test)]
     pub fn whole_to(&self, at: u64) -> u64 {
         self.stream.arrival().whole_to(at)
-    }
-
-    #[cfg(test)]
-    pub fn stood_since(&self, moved: Instant) {
-        self.course().moved = moved;
     }
 
     /// Takes in how much is there now.

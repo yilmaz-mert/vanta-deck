@@ -311,10 +311,16 @@ impl<M: Machine> Player<M> {
     /// The film that is open, for `core::busy`. One that stands still for long
     /// is left out: the computer may go to sleep.
     pub fn busy(&self) -> Vec<BusyItem> {
+        self.busy_at(Instant::now())
+    }
+
+    /// Tests ask for a later time: a computer that was just started has no
+    /// `Instant` of half an hour ago.
+    fn busy_at(&self, now: Instant) -> Vec<BusyItem> {
         let state = self.state();
         // Nobody can go on in it, and nothing comes: as good as paused.
-        let stuck = |film: &Film| film.arriving.as_ref().is_some_and(|arriving| arriving.waits() && arriving.stands_still());
-        let still = |playing: &Playing| playing.paused.is_some_and(|since| since.elapsed() >= STILL) || stuck(&playing.film);
+        let stuck = |film: &Film| film.arriving.as_ref().is_some_and(|arriving| arriving.waits() && arriving.stands_still(now));
+        let still = |playing: &Playing| playing.paused.is_some_and(|since| now.saturating_duration_since(since) >= STILL) || stuck(&playing.film);
         let opening = state.opening.as_ref().filter(|opening| !stuck(&opening.film)).map(|opening| &opening.film);
         let playing = state.playing.as_ref().filter(|playing| !still(playing)).map(|playing| &playing.film);
         let item = |film: &Film| BusyItem { kind: if film.arriving.is_some() { BusyKind::WatchingDownload } else { BusyKind::Watching }, title: film.title.clone() };

@@ -634,13 +634,11 @@ async fn a_film_that_stands_still_for_long_lets_the_computer_sleep() -> AppResul
     world.play(1).await?;
     world.says(position(1, 60.0, true, false));
     assert_eq!(world.player.busy().len(), 1);
-    if let Some(playing) = &mut world.player.state().playing {
-        playing.paused = Instant::now().checked_sub(STILL);
-    }
-    assert!(world.player.busy().is_empty());
+    let later = Instant::now() + STILL;
+    assert!(world.player.busy_at(later).is_empty());
     assert_eq!(world.player.held().len(), 1, "but its file is still open");
     world.says(position(1, 61.0, false, false));
-    assert_eq!(world.player.busy().len(), 1);
+    assert_eq!(world.player.busy_at(later).len(), 1);
     world.end()
 }
 
